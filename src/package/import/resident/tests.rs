@@ -17,7 +17,7 @@ fn owners(owner: &Owner) -> usize {
 
 /// Whether `ast`'s support module holds the program's own support
 /// functions, not only the `Debug` ops a debugger reads through.
-fn has_own_support(ast: &crate::AST) -> bool {
+fn has_own_support(ast: &rawr_runtime::AST) -> bool {
     ast.shared_support().iter_fn().any(|(_, metadata)| {
         metadata.name.as_str() != crate::resolve::lower_nominal::DEBUG_GENERIC
             && metadata.name.as_str() != crate::resolve::lower_nominal::DEBUG_DECLARED
@@ -162,7 +162,7 @@ mod top_level {
         account, compiler, has_own_support, owners, preview_runtime, retained, snapshot, Cache,
         Outcome, Owner,
     };
-    use crate::{Dynamic, Engine, Shared, AST};
+    use rawr_runtime::{Dynamic, Engine, Shared, AST};
 
     // The generated helper only needs these two Program fields and `locate`. Include its
     // emitted source unchanged so the lifetime regression exercises shipping code.
@@ -380,7 +380,10 @@ mod top_level {
         // Its placement for a debugger holds the native as well.
         drop(candidate);
         let support = Shared::downgrade(ast.shared_support());
-        let callback = owner.engine().eval_ast::<crate::FnPtr>(&ast).unwrap();
+        let callback = owner
+            .engine()
+            .eval_ast::<rawr_runtime::FnPtr>(&ast)
+            .unwrap();
         let live = owners(&owner);
         drop(ast);
         assert!(support.upgrade().is_some());
@@ -417,7 +420,7 @@ mod top_level {
         let live = owners(&owner);
         let functions = ast.clone_functions_only();
         let merged = AST::empty().merge(&functions);
-        let mut module = crate::Module::new();
+        let mut module = rawr_runtime::Module::new();
         module.merge(merged.shared_support());
         let combined = module.clone();
         module.combine(combined);

@@ -5,7 +5,7 @@
 //! error is what rustc gives for the same file.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// What `source`'s `main` prints, compiled as one file with its inline
 /// modules.
@@ -15,12 +15,12 @@ fn printed(source: &str) -> String {
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
     let unit = engine.parse_unit(source).unwrap();
-    let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
+    let evidence = rawr_runtime::diagnostic::Source::new("main.rs", source).unwrap();
     let ast = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));
     engine
-        .call_fn::<()>(&mut crate::Scope::new(), &ast, "main", ())
+        .call_fn::<()>(&mut rawr_runtime::Scope::new(), &ast, "main", ())
         .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
@@ -29,7 +29,7 @@ fn printed(source: &str) -> String {
 fn rejected(source: &str) -> String {
     let engine = Engine::new();
     let unit = engine.parse_unit(source).unwrap();
-    let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
+    let evidence = rawr_runtime::diagnostic::Source::new("main.rs", source).unwrap();
     let error = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .map(|_| ())
@@ -448,9 +448,11 @@ struct NamedKey;
 /// derive's expansion reaches the item's module in iced's todos (#1044).
 #[test]
 fn a_child_glob_reaches_a_use_that_starts_at_another_use() {
-    let mut builder =
-        crate::host::facade::Builder::new("iced", crate::host::facade::Abi::new(1).unwrap())
-            .unwrap();
+    let mut builder = rawr_runtime::host::facade::Builder::new(
+        "iced",
+        rawr_runtime::host::facade::Abi::new(1).unwrap(),
+    )
+    .unwrap();
     builder.module("keyboard").unwrap();
     builder.module("keyboard::key").unwrap();
     builder
@@ -477,7 +479,7 @@ fn main() {
 }
 "#;
     let unit = engine.parse_unit(source).unwrap();
-    let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
+    let evidence = rawr_runtime::diagnostic::Source::new("main.rs", source).unwrap();
     Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));

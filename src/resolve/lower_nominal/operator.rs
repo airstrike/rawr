@@ -12,8 +12,8 @@ impl<'a> Parser<'a> {
             ty,
             span,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin()
     }
@@ -101,7 +101,7 @@ impl<'a> Parser<'a> {
         if rhs.is_none() && matches!(self.inference.resolve(&lhs.ty), Ty::Float(_)) {
             let element = lhs.ty.clone();
             return Ok(self.open_range(
-                crate::std_value::range::Open::From,
+                rawr_runtime::std_value::range::Open::From,
                 element,
                 Some(&lhs),
                 None,
@@ -144,7 +144,7 @@ impl<'a> Parser<'a> {
         if matches!(token, Token::ExclusiveRange) && self.range_ends() {
             let all = span(start, text_end(start, ".."));
             return Ok(self.open_range(
-                crate::std_value::range::Open::Full,
+                rawr_runtime::std_value::range::Open::Full,
                 Ty::Unit,
                 None,
                 None,
@@ -153,9 +153,9 @@ impl<'a> Parser<'a> {
         }
         let high = self.parse_binary(0)?;
         let open = if matches!(token, Token::InclusiveRange) {
-            crate::std_value::range::Open::ToInclusive
+            rawr_runtime::std_value::range::Open::ToInclusive
         } else {
-            crate::std_value::range::Open::To
+            rawr_runtime::std_value::range::Open::To
         };
         let whole = span(start, high.span.end());
         let element = high.ty.clone();
@@ -165,7 +165,7 @@ impl<'a> Parser<'a> {
     /// The value of an `open` range of `element` from its bounds.
     fn open_range(
         &mut self,
-        open: crate::std_value::range::Open,
+        open: rawr_runtime::std_value::range::Open,
         element: Ty,
         low: Option<&ParsedExpr>,
         high: Option<&ParsedExpr>,
@@ -397,7 +397,7 @@ impl<'a> Parser<'a> {
             value.ty = source.clone();
         }
         // A literal past `i64` (`wide_literal`) takes the cast's kind too.
-        let literal = value.source.as_str().parse::<crate::FLOAT>().is_ok()
+        let literal = value.source.as_str().parse::<rawr_runtime::FLOAT>().is_ok()
             || self
                 .pending_wide_literals
                 .iter()
@@ -970,7 +970,7 @@ impl<'a> Parser<'a> {
                     items
                         .iter()
                         .filter(|item| {
-                            item.kind() == crate::host::item::Kind::AssociatedFunction
+                            item.kind() == rawr_runtime::host::item::Kind::AssociatedFunction
                                 && item.signature().parameters().len() == 2
                         })
                         .cloned()
@@ -1007,7 +1007,7 @@ impl<'a> Parser<'a> {
             if self.models.host_items(&path).is_some_and(|items| {
                 items
                     .iter()
-                    .any(|item| item.kind() == crate::host::item::Kind::Method)
+                    .any(|item| item.kind() == rawr_runtime::host::item::Kind::Method)
             }) {
                 let receiver = self.operator_expr(lhs.rendered_source(), host.clone(), lhs.span);
                 self.pending_arguments = Some((vec![rhs.clone()], expression.end()));
@@ -1359,7 +1359,7 @@ impl<'a> Parser<'a> {
             }
             _ => return Ok(None),
         };
-        let engine = crate::Engine::new_raw();
+        let engine = rawr_runtime::Engine::new_raw();
         let inputs = [body.as_str()];
         let (mut stream, _) = engine.lex_raw(&inputs, None);
         let mut body_tokens = Vec::new();

@@ -485,8 +485,8 @@ impl<'a> Parser<'a> {
         &self,
         source: &Ty,
     ) -> Option<(
-        Vec<crate::host::item::Definition>,
-        Option<crate::host::facade::Dependency>,
+        Vec<rawr_runtime::host::item::Definition>,
+        Option<rawr_runtime::host::facade::Dependency>,
     )> {
         let Ty::Host { proof, .. } = source else {
             return Some((Vec::new(), None));
@@ -527,7 +527,7 @@ impl<'a> Parser<'a> {
             .unwrap_or_default()
             .into_iter()
             .filter(|item| {
-                item.kind() == crate::host::item::Kind::Method
+                item.kind() == rawr_runtime::host::item::Kind::Method
                     && item.signature().parameters().is_empty()
             })
             .collect();
@@ -542,9 +542,9 @@ impl<'a> Parser<'a> {
         &mut self,
         target: &Ty,
         source: &Ty,
-        forms: &[crate::host::item::Definition],
+        forms: &[rawr_runtime::host::item::Definition],
     ) {
-        let gives = |parser: &mut Self, item: &crate::host::item::Definition| {
+        let gives = |parser: &mut Self, item: &rawr_runtime::host::item::Definition| {
             parser
                 .instantiate_host_signature(item, Some(source), Some(&[]), Span::NONE)
                 .is_ok_and(|signature| parser.unify_type(&signature.output, target))
@@ -596,7 +596,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn read_instance_conversions(
         &mut self,
-        key: &crate::item::Key,
+        key: &rawr_runtime::item::Key,
         parameters: &[crate::resolve::item::Parameter],
     ) {
         let Some(conversions) = self.models.instances.conversions.get(key) else {
@@ -665,8 +665,8 @@ impl<'a> Parser<'a> {
         &mut self,
         value: ParsedExpr,
         source: &Ty,
-        forms: Vec<crate::host::item::Definition>,
-        owner: Option<crate::host::facade::Dependency>,
+        forms: Vec<rawr_runtime::host::item::Definition>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         end: Position,
     ) -> ParsedExpr {
         let expression = span(value.span.start(), end);
@@ -771,7 +771,7 @@ impl<'a> Parser<'a> {
         };
         let argument =
             self.operator_expr(origin::Fragment::default(), source.clone(), host.receiver);
-        let fits = |parser: &mut Self, item: &crate::host::item::Definition| {
+        let fits = |parser: &mut Self, item: &rawr_runtime::host::item::Definition| {
             parser
                 .instantiate_host_signature(
                     item,
@@ -788,7 +788,7 @@ impl<'a> Parser<'a> {
         let mut fitting = Vec::new();
         for item in items
             .into_iter()
-            .filter(|item| item.kind() == crate::host::item::Kind::AssociatedFunction)
+            .filter(|item| item.kind() == rawr_runtime::host::item::Kind::AssociatedFunction)
         {
             let checkpoint = self.inference.checkpoint();
             if fits(self, &item).is_some() {
@@ -835,7 +835,7 @@ impl<'a> Parser<'a> {
         if item.opens()
             && source.is_text()
             && let Some(lent) = &host.lent
-            && item.frame() == Some(crate::host::item::Frame::Inputs)
+            && item.frame() == Some(rawr_runtime::host::item::Frame::Inputs)
         {
             let helper = self.push_op(Op::Prelude(PreludeOp::StaticText));
             self.write_over(lent, &helper);
@@ -897,7 +897,7 @@ impl<'a> Parser<'a> {
         let mut takes = Vec::new();
         for item in items
             .iter()
-            .filter(|item| item.kind() == crate::host::item::Kind::AssociatedFunction)
+            .filter(|item| item.kind() == rawr_runtime::host::item::Kind::AssociatedFunction)
         {
             let checkpoint = self.inference.checkpoint();
             if let Ok(signature) = self.instantiate_host_signature(item, None, None, Span::NONE)
@@ -933,7 +933,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn check_into_arguments(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         requirements: &[(ImmutableString, Ty, capability::Set)],
         arguments: &[ParsedExpr],
     ) -> Result<(), Error> {
@@ -962,7 +962,7 @@ impl<'a> Parser<'a> {
                     .iter()
                     .zip(arguments)
                     .find_map(|(declared, argument)| match declared.shape() {
-                        crate::host::type_ref::Shape::Parameter(name)
+                        rawr_runtime::host::type_ref::Shape::Parameter(name)
                             if name.to_string() == relation.parameter() =>
                         {
                             Some(argument)
@@ -1142,7 +1142,7 @@ impl<'a> Parser<'a> {
             return false;
         };
         let argument = self.operator_expr(origin::Fragment::default(), source.clone(), Span::NONE);
-        let fits = |parser: &mut Self, item: &crate::host::item::Definition| {
+        let fits = |parser: &mut Self, item: &rawr_runtime::host::item::Definition| {
             parser
                 .instantiate_host_signature(
                     item,
@@ -1158,7 +1158,7 @@ impl<'a> Parser<'a> {
         let mut fitting = Vec::new();
         for item in items
             .iter()
-            .filter(|item| item.kind() == crate::host::item::Kind::AssociatedFunction)
+            .filter(|item| item.kind() == rawr_runtime::host::item::Kind::AssociatedFunction)
         {
             // A facade's number input takes each number of its kind.
             if item.imported_identity().is_none()
@@ -1802,13 +1802,13 @@ pub(super) struct TryConversion {
 /// The `into` forms of a facade value's type, and the value's span.
 /// A library type's `from` functions and the dependency that owns them.
 pub(super) type FromItems = (
-    Vec<crate::host::item::Definition>,
-    Option<crate::host::facade::Dependency>,
+    Vec<rawr_runtime::host::item::Definition>,
+    Option<rawr_runtime::host::facade::Dependency>,
 );
 
 pub(super) struct HostInto {
-    pub(super) forms: Vec<crate::host::item::Definition>,
-    pub(super) owner: Option<crate::host::facade::Dependency>,
+    pub(super) forms: Vec<rawr_runtime::host::item::Definition>,
+    pub(super) owner: Option<rawr_runtime::host::facade::Dependency>,
     pub(super) receiver: Span,
     /// The placeholder before text lent at `'static` (`TextInto::lent`).
     pub(super) lent: Option<String>,
@@ -1859,5 +1859,5 @@ impl Parser<'_> {
 /// is the `into` it gives `Its`.
 pub(super) fn held_std(ty: &Ty) -> bool {
     matches!(ty, Ty::Host { proof, .. }
-        if !crate::std_facade::held_forms(&proof.definition.path()).is_empty())
+        if !rawr_runtime::std_facade::held_forms(&proof.definition.path()).is_empty())
 }

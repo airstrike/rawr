@@ -28,7 +28,7 @@ impl<'a> Parser<'a> {
         let Nominal::Struct { definition, item } = model else {
             return Ok(());
         };
-        if item.form != crate::item::StructForm::Tuple
+        if item.form != rawr_runtime::item::StructForm::Tuple
             || item
                 .fields
                 .iter()
@@ -124,7 +124,7 @@ impl<'a> Parser<'a> {
             return Ok(None);
         };
         match item.form {
-            crate::item::StructForm::Unit => {
+            rawr_runtime::item::StructForm::Unit => {
                 let model = Nominal::Struct {
                     definition: definition.clone(),
                     item: item.clone(),
@@ -149,7 +149,7 @@ impl<'a> Parser<'a> {
                 let source = origin::Fragment::call(&helper, []);
                 return Ok(Some(self.operator_expr(source, ty, expression)));
             }
-            crate::item::StructForm::Tuple => {}
+            rawr_runtime::item::StructForm::Tuple => {}
             _ => return Ok(None),
         }
         let model = Nominal::Struct {
@@ -285,7 +285,8 @@ impl<'a> Parser<'a> {
     pub(super) fn unit_struct(&self, name: &str) -> Option<Ty> {
         match self.models.get(name)? {
             model @ Nominal::Struct { item, .. }
-                if item.form == crate::item::StructForm::Unit && item.generics.is_empty() =>
+                if item.form == rawr_runtime::item::StructForm::Unit
+                    && item.generics.is_empty() =>
             {
                 Some(model.ty())
             }
@@ -302,7 +303,7 @@ impl<'a> Parser<'a> {
         else {
             return None;
         };
-        if item.kind() != crate::item::Kind::VariantConstructor {
+        if item.kind() != rawr_runtime::item::Kind::VariantConstructor {
             return None;
         }
         let Some(Nominal::Enum {
@@ -1261,7 +1262,7 @@ impl<'a> Parser<'a> {
                     let _ = write!(
                         base_clears,
                         "{}({holder}, {slot}); ",
-                        crate::engine::KEYWORD_CLEAR
+                        rawr_runtime::engine::KEYWORD_CLEAR
                     );
                 }
             }
@@ -1332,8 +1333,8 @@ impl<'a> Parser<'a> {
             ty: struct_ty,
             span: span(name_span.start(), end),
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -1438,7 +1439,7 @@ impl<'a> Parser<'a> {
     /// in source order; without `..base`, it starts from `T::default()`.
     pub(super) fn parse_host_struct(
         &mut self,
-        definition: crate::host::type_def::Definition,
+        definition: rawr_runtime::host::type_def::Definition,
         name_span: Span,
     ) -> Result<ParsedExpr, Error> {
         self.expect(Token::LeftBrace, "'{' after a struct name")?;
@@ -1497,19 +1498,20 @@ impl<'a> Parser<'a> {
                 .members(&definition.path())
                 .filter(|item| item.path_ref().name() == field.as_str())
                 .collect::<Vec<_>>();
-            let reader = members
-                .iter()
-                .find(|item| {
-                    item.receiver() == Some(crate::receiver::Mode::Shared)
-                        && item.signature().parameters().is_empty()
-                })
-                .map(|item| item.signature().output().clone())
-                .filter(|output| {
-                    !matches!(output.shape(), crate::host::type_ref::Shape::Builtin(_))
+            let reader =
+                members
+                    .iter()
+                    .find(|item| {
+                        item.receiver() == Some(rawr_runtime::receiver::Mode::Shared)
+                            && item.signature().parameters().is_empty()
+                    })
+                    .map(|item| item.signature().output().clone())
+                    .filter(|output| {
+                        !matches!(output.shape(), rawr_runtime::host::type_ref::Shape::Builtin(_))
                         && members.iter().any(|item| {
                         matches!(item.signature().parameters(), [input] if input == output)
                     })
-                });
+                    });
             let mut field_type = None;
             if let Some(declared) = reader
                 && let Ok(declared) = self.instantiate_host_type(
@@ -1542,7 +1544,8 @@ impl<'a> Parser<'a> {
             Some(base) => {
                 // `..Default::default()` is a value of the struct, as Rust
                 // infers it from the literal.
-                if let Ok(own) = crate::host::type_ref::Type::registered(definition.path().as_str())
+                if let Ok(own) =
+                    rawr_runtime::host::type_ref::Type::registered(definition.path().as_str())
                     && let Ok(own) = self.instantiate_host_type(
                         &own,
                         &mut BTreeMap::new(),
@@ -1573,7 +1576,7 @@ impl<'a> Parser<'a> {
                     .host
                     .members(&definition.path())
                     .filter(|item| {
-                        item.receiver() == Some(crate::receiver::Mode::Shared)
+                        item.receiver() == Some(rawr_runtime::receiver::Mode::Shared)
                             && item.signature().parameters().is_empty()
                     })
                     .map(|item| ImmutableString::from(item.path_ref().name()))
@@ -1649,8 +1652,8 @@ impl<'a> Parser<'a> {
             ty,
             span: span(name_span.start(), end),
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -1685,19 +1688,21 @@ impl<'a> Parser<'a> {
     pub(super) fn imported_struct_value(
         &mut self,
         path: ImmutableString,
-        definition: crate::host::type_def::Definition,
-        owner: Option<crate::host::facade::Dependency>,
+        definition: rawr_runtime::host::type_def::Definition,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         written: &[(&ImmutableString, Span)],
         path_span: Span,
     ) -> Result<Option<ParsedExpr>, Error> {
-        let crate::host::type_def::Shape::Struct { form, fields, .. } = definition.shape() else {
+        let rawr_runtime::host::type_def::Shape::Struct { form, fields, .. } = definition.shape()
+        else {
             return Ok(None);
         };
         let called = matches!(self.peek(), Token::LeftParen | Token::Unit);
         match form {
-            crate::host::type_def::Form::Unit if !matches!(self.peek(), Token::DoubleColon) => {}
-            crate::host::type_def::Form::Tuple if called => {}
-            crate::host::type_def::Form::Tuple
+            rawr_runtime::host::type_def::Form::Unit
+                if !matches!(self.peek(), Token::DoubleColon) => {}
+            rawr_runtime::host::type_def::Form::Tuple if called => {}
+            rawr_runtime::host::type_def::Form::Tuple
                 if !fields.is_empty()
                     && !matches!(self.peek(), Token::DoubleColon)
                     && (self.no_struct || !matches!(self.peek(), Token::LeftBrace)) =>
@@ -1766,7 +1771,7 @@ impl<'a> Parser<'a> {
     /// Described<u32>`.
     #[cfg(feature = "rust-import")]
     pub(super) fn aliased_struct(&mut self, path: &str, span: Span) -> Result<Option<Ty>, Error> {
-        let Some(crate::host::Entry::TypeAlias(alias)) = self.models.host.entry(path) else {
+        let Some(rawr_runtime::host::Entry::TypeAlias(alias)) = self.models.host.entry(path) else {
             return Ok(None);
         };
         let target = alias.target().clone();
@@ -1784,8 +1789,8 @@ impl<'a> Parser<'a> {
         };
         let record = matches!(
             proof.definition.shape(),
-            crate::host::type_def::Shape::Struct {
-                form: crate::host::type_def::Form::Record,
+            rawr_runtime::host::type_def::Shape::Struct {
+                form: rawr_runtime::host::type_def::Form::Record,
                 ..
             }
         );
@@ -1923,12 +1928,12 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_imported_struct(
         &mut self,
         path: ImmutableString,
-        definition: crate::host::type_def::Definition,
-        owner: Option<crate::host::facade::Dependency>,
+        definition: rawr_runtime::host::type_def::Definition,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         known: &[Ty],
         name_span: Span,
     ) -> Result<ParsedExpr, Error> {
-        let crate::host::type_def::Shape::Struct {
+        let rawr_runtime::host::type_def::Shape::Struct {
             form,
             fields,
             constructible,
@@ -1986,8 +1991,8 @@ impl<'a> Parser<'a> {
         let selected_owner = self.models.host.type_owner(&path).cloned();
         let mut prelude = origin::Fragment::default();
         let (mut arguments, end) = match form {
-            crate::host::type_def::Form::Unit => (Vec::new(), name_span.end()),
-            crate::host::type_def::Form::Tuple => {
+            rawr_runtime::host::type_def::Form::Unit => (Vec::new(), name_span.end()),
+            rawr_runtime::host::type_def::Form::Tuple => {
                 let mut arguments = Vec::new();
                 let end = if matches!(self.peek(), Token::Unit) {
                     self.next().1
@@ -2008,7 +2013,7 @@ impl<'a> Parser<'a> {
                 };
                 (arguments, end)
             }
-            crate::host::type_def::Form::Record => {
+            rawr_runtime::host::type_def::Form::Record => {
                 let open = self.expect(Token::LeftBrace, "'{' after imported record struct")?;
                 let RecordFields { named, base } = self.parse_record_fields(open, &path)?;
                 let mut values = BTreeMap::<ImmutableString, (ParsedExpr, Span)>::new();
@@ -2088,8 +2093,8 @@ impl<'a> Parser<'a> {
                                 ty: base.ty.clone(),
                                 span: base.span,
                                 lvalue: None,
-                                outcome: crate::host::usage::Outcome::Conservative,
-                                evaluation: crate::host::usage::Evaluation::Required,
+                                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                                evaluation: rawr_runtime::host::usage::Evaluation::Required,
                             },
                             definition.clone(),
                             field.name().into(),
@@ -2193,7 +2198,7 @@ impl<'a> Parser<'a> {
             arguments: instance.clone(),
         };
         let imported = ImportedOperation {
-            kind: crate::host::structural::Kind::Constructor,
+            kind: rawr_runtime::host::structural::Kind::Constructor,
             operands: arguments
                 .iter()
                 .map(|argument| (argument.ty.clone(), argument.span, false))
@@ -2214,8 +2219,8 @@ impl<'a> Parser<'a> {
             ty: output,
             span: construction,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -2224,10 +2229,10 @@ impl<'a> Parser<'a> {
 /// Whether a crate's field of type `ty` holds a borrow at `'static`: a
 /// `&'static dyn Trait` (D872).
 #[cfg(feature = "rust-import")]
-fn lasting(ty: &crate::host::type_ref::Type) -> bool {
+fn lasting(ty: &rawr_runtime::host::type_ref::Type) -> bool {
     matches!(
         ty.shape(),
-        crate::host::type_ref::Shape::Object(object)
+        rawr_runtime::host::type_ref::Shape::Object(object)
             if object.pointer() == rawr_identity::object::Pointer::Lasting
     )
 }

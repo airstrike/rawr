@@ -4,7 +4,7 @@
 //! name are two items.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// What `source` prints.
 fn printed(source: &str) -> String {

@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::host::ImportAllocation;
-use crate::keep::Keep;
+use rawr_runtime::host::ImportAllocation;
+use rawr_runtime::keep::Keep;
 
 use super::{Attempt, Receipt};
 
@@ -70,7 +70,7 @@ impl ImportAllocation for Pending {
         &mut self,
         items: Option<usize>,
         bytes: Option<usize>,
-    ) -> Result<(), crate::host::Error> {
+    ) -> Result<(), rawr_runtime::host::Error> {
         self.allocation.retain_checked(items, bytes)
     }
 

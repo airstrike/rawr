@@ -14,11 +14,12 @@ use super::{
     trait_object, witness_generics, witness_variable, Lowered, ParsedExpr, Parser,
     CLOSURE_SENTINEL, DEFAULT_DISPATCHER, FALLBACK_INSTANCE, SENTINEL, UNKNOWN_WITNESS,
 };
-use crate::naming::PRIVATE_CLOSURE;
+use crate::method;
 use crate::resolve::{item, Error, Program};
-use crate::resolved;
-use crate::type_def;
-use crate::{capability, method, ImmutableString, Span};
+use rawr_runtime::naming::PRIVATE_CLOSURE;
+use rawr_runtime::resolved;
+use rawr_runtime::type_def;
+use rawr_runtime::{capability, ImmutableString, Span};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -52,7 +53,7 @@ impl<'a> Naming<'a> {
 pub(super) fn write_closures(
     output: &mut location::Generated,
     retained: &mut Vec<location::Pending>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     naming: &mut Naming<'_>,
     lifted: Vec<closure::Lifted>,
     closures: &mut Vec<closure::Callable>,
@@ -246,7 +247,10 @@ pub(super) fn write_trait_dispatchers(
                 (true, "Iterator") if function.name.text == "next" => {
                     let lazy = format!("{SENTINEL}{}", ops.len());
                     ops.push(ExecutableOp::Prelude(PreludeOp::Lazy));
-                    format!("return self.{lazy}({}, ());", crate::std_value::lazy::NEXT)
+                    format!(
+                        "return self.{lazy}({}, ());",
+                        rawr_runtime::std_value::lazy::NEXT
+                    )
                 }
                 _ if let Some(borrowed) = native_borrow(declared, function) => borrowed.to_string(),
                 _ => format!(
@@ -271,13 +275,19 @@ fn passed_parameters(function: &item::Function) -> String {
         .enumerate()
         .map(|(index, parameter)| match &parameter.ty {
             resolved::Type::Reference { mutable: false, .. } => {
-                format!("{}(__rawr_parameter_{index})", crate::engine::KEYWORD_PASS)
+                format!(
+                    "{}(__rawr_parameter_{index})",
+                    rawr_runtime::engine::KEYWORD_PASS
+                )
             }
             ty @ resolved::Type::Reference { mutable: true, .. }
                 if !crate::resolve::direct_mutable_invocation(ty)
                     && function.formatter.as_ref() != Some(&parameter.name.text) =>
             {
-                format!("{}(__rawr_parameter_{index})", crate::engine::KEYWORD_LEND)
+                format!(
+                    "{}(__rawr_parameter_{index})",
+                    rawr_runtime::engine::KEYWORD_LEND
+                )
             }
             _ => format!("__rawr_parameter_{index}"),
         })
@@ -394,12 +404,12 @@ pub(super) fn native_borrow(
     if declared.name.span != Span::NONE || !function.parameters.is_empty() {
         return None;
     }
-    let Some(crate::resolved::Type::Reference { mutable, .. }) = &function.output else {
+    let Some(rawr_runtime::resolved::Type::Reference { mutable, .. }) = &function.output else {
         return None;
     };
     match (&function.receiver, mutable) {
-        (Some(crate::item::Receiver::Shared(_)), false) => Some("return self;"),
-        (Some(crate::item::Receiver::Mutable(_)), true) => Some("return [];"),
+        (Some(rawr_runtime::item::Receiver::Shared(_)), false) => Some("return self;"),
+        (Some(rawr_runtime::item::Receiver::Mutable(_)), true) => Some("return [];"),
         _ => None,
     }
 }
@@ -412,7 +422,11 @@ pub(super) fn native_borrow(
 pub(super) fn write_instance_dispatchers(
     output: &mut location::Generated,
     models: &Models,
-    (trait_name, source, declared): (&ImmutableString, crate::program::source::Id, &item::Trait),
+    (trait_name, source, declared): (
+        &ImmutableString,
+        rawr_runtime::program::source::Id,
+        &item::Trait,
+    ),
     function: &item::Function,
     (parameters, passed): (&str, &str),
     (type_index, object_key, arms): (&str, &str, &BTreeSet<trait_object::Arm>),
@@ -546,7 +560,7 @@ pub(super) fn write_instance_dispatchers(
         if let Some(borrowed) = native_borrow(declared, function) {
             // The view the instance names, where a native value's runtime
             // form isn't it: a text's `[u8]` is its bytes.
-            if let (Some(crate::item::Receiver::Shared(_)), Some([argument])) = (
+            if let (Some(rawr_runtime::item::Receiver::Shared(_)), Some([argument])) = (
                 &function.receiver,
                 arguments.map(|arguments| &arguments[..]),
             ) {
@@ -599,7 +613,7 @@ fn comparison_fallback(trait_name: &str, ops: &mut Vec<ExecutableOp>) -> String 
 /// text's `[u8]` is `str.bytes` (`lending::runs_lending`). Of the native
 /// types a runtime key tells apart, only a text has such a view; a `Vec`'s
 /// and an array's views are the array they are.
-fn native_views(borrowed: &Ty) -> Vec<(crate::INT, PreludeOp)> {
+fn native_views(borrowed: &Ty) -> Vec<(rawr_runtime::INT, PreludeOp)> {
     [Ty::String]
         .iter()
         .filter_map(|source| {
@@ -637,7 +651,7 @@ pub(super) fn builtin_operator(ty: &Ty, trait_name: &str) -> bool {
 pub(super) fn write_into_dispatchers(
     output: &mut location::Generated,
     models: &Models,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     declared: &item::Trait,
     type_index: &str,
     ops: &mut Vec<ExecutableOp>,
@@ -701,7 +715,7 @@ pub(super) fn write_into_dispatchers(
 /// of them std has is checked where the bound is), `From<char> for
 /// String`, `From<char> for u32` and its wider kin, and `From<u8> for
 /// char`. (`From<&str> for String` is the value itself.)
-pub(super) const BUILTIN_CONVERSIONS: [(crate::INT, crate::INT, PreludeOp); 6] = [
+pub(super) const BUILTIN_CONVERSIONS: [(rawr_runtime::INT, rawr_runtime::INT, PreludeOp); 6] = [
     (-2, -5, PreludeOp::IntFromBool),
     (-3, -5, PreludeOp::FloatFromBool),
     (-3, -2, PreludeOp::FloatFromInt),
@@ -711,7 +725,7 @@ pub(super) const BUILTIN_CONVERSIONS: [(crate::INT, crate::INT, PreludeOp); 6] =
 ];
 
 /// The builtin conversions from `source`: each target's code and op.
-pub(super) fn builtin_conversions_from(source: &Ty) -> Vec<(crate::INT, PreludeOp)> {
+pub(super) fn builtin_conversions_from(source: &Ty) -> Vec<(rawr_runtime::INT, PreludeOp)> {
     let Some(code) = builtin_code(source) else {
         return Vec::new();
     };
@@ -723,7 +737,7 @@ pub(super) fn builtin_conversions_from(source: &Ty) -> Vec<(crate::INT, PreludeO
 }
 
 /// The builtin conversions into `target`: each source's code and op.
-pub(super) fn builtin_conversions_into(target: &Ty) -> Vec<(crate::INT, PreludeOp)> {
+pub(super) fn builtin_conversions_into(target: &Ty) -> Vec<(rawr_runtime::INT, PreludeOp)> {
     let Some(code) = builtin_code(target) else {
         return Vec::new();
     };
@@ -741,7 +755,7 @@ pub(super) fn write_static_dispatcher(
     output: &mut location::Generated,
     models: &Models,
     trait_name: &ImmutableString,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     declared: &item::Trait,
     function: &item::Function,
     type_index: &str,
@@ -1075,7 +1089,7 @@ pub(super) fn write_method(
 /// parameters' final values, as each `return` gives them.
 pub(super) fn write_copied_body(
     output: &mut location::Generated,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     declaration: Span,
     span: Span,
     body: &Lowered,
@@ -1089,7 +1103,7 @@ pub(super) fn write_copied_body(
     // The parameters' final values move out, as the body's locals end.
     let moved = copied
         .iter()
-        .map(|name| format!("{}({name})", crate::engine::KEYWORD_MOVE))
+        .map(|name| format!("{}({name})", rawr_runtime::engine::KEYWORD_MOVE))
         .collect::<Vec<_>>();
     output.declaration(
         source,
@@ -1101,7 +1115,7 @@ pub(super) fn write_copied_body(
 
 pub(super) fn write_function(
     output: &mut location::Generated,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     generated_name: &str,
     definition: &item::Function,
     body: &Lowered,
@@ -1152,9 +1166,9 @@ impl<'a> Parser<'a> {
     pub(super) fn dispatch_host_method(
         &mut self,
         receiver: ParsedExpr,
-        definition: &crate::host::type_def::Definition,
-        items: &[crate::host::item::Definition],
-        owner: Option<crate::host::facade::Dependency>,
+        definition: &rawr_runtime::host::type_def::Definition,
+        items: &[rawr_runtime::host::item::Definition],
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         scoped: bool,
         member_span: Span,
         arguments: Vec<ParsedExpr>,
@@ -1179,8 +1193,8 @@ impl<'a> Parser<'a> {
     /// a host method's is.
     pub(super) fn dispatch_host_function(
         &mut self,
-        items: &[crate::host::item::Definition],
-        owner: Option<crate::host::facade::Dependency>,
+        items: &[rawr_runtime::host::item::Definition],
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         arguments: Vec<ParsedExpr>,
         index: usize,
         call: Span,
@@ -1255,9 +1269,9 @@ impl<'a> Parser<'a> {
 /// `names` with each of `from`'s names also in `to`, where `to` names
 /// nothing of its own by that name.
 pub(super) fn inherit_names<V: Clone>(
-    names: &mut BTreeMap<(crate::program::source::Id, ImmutableString), V>,
-    from: crate::program::source::Id,
-    to: crate::program::source::Id,
+    names: &mut BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), V>,
+    from: rawr_runtime::program::source::Id,
+    to: rawr_runtime::program::source::Id,
 ) {
     let inherited = names
         .iter()
@@ -1274,10 +1288,10 @@ pub(super) fn inherit_names<V: Clone>(
 /// own names over them.
 pub(super) fn inherit_block_names<V: Clone>(
     blocks: &super::models::Blocks<V>,
-    names: &mut BTreeMap<(crate::program::source::Id, ImmutableString), V>,
-    from: crate::program::source::Id,
+    names: &mut BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), V>,
+    from: rawr_runtime::program::source::Id,
     derive: Span,
-    to: crate::program::source::Id,
+    to: rawr_runtime::program::source::Id,
 ) {
     for ((source, name), bound) in blocks {
         if *source != from {
@@ -1364,10 +1378,10 @@ pub(super) fn function_copied(definition: &item::Function) -> Vec<usize> {
 /// The `&mut` parameters a function's signature lets it keep past its
 /// call (`kept_parameters`), which the call lends as references to the
 /// caller's places (D1113). A crate trait's provided method run from its
-/// source (`crate::naming::provided`) keeps none, as the trait's own
+/// source (`rawr_runtime::naming::provided`) keeps none, as the trait's own
 /// methods don't (`method_kept`).
 pub(super) fn function_kept(definition: &item::Function) -> Vec<usize> {
-    if definition.body.asynchronous || crate::naming::is_provided(&definition.name.text) {
+    if definition.body.asynchronous || rawr_runtime::naming::is_provided(&definition.name.text) {
         return Vec::new();
     }
     let receiver = this_parameter(definition);

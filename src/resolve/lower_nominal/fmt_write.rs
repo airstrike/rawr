@@ -151,7 +151,7 @@ impl Parser<'_> {
         // any target's, below, and a crate's has no `write_fmt` rawr runs
         // yet.
         let writes = !matches!(ty, Ty::String | Ty::Str | Ty::Host { .. })
-            && (crate::std_table::traits_named("Write")
+            && (rawr_runtime::std_table::traits_named("Write")
                 .iter()
                 .any(|definition| {
                     self.type_implements(&ty, crate::resolve::std_trait::known(definition))

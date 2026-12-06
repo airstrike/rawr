@@ -10,10 +10,10 @@ use super::ty::Ty;
 use super::ty::{Counter, Float, Int, Time};
 #[cfg(feature = "rust-import")]
 use super::{location, sequence, ImportedContext, ParseError};
-#[cfg(feature = "rust-import")]
-use crate::capability;
 use crate::resolve::Error;
-use crate::{ImmutableString, Span, INT};
+#[cfg(feature = "rust-import")]
+use rawr_runtime::capability;
+use rawr_runtime::{ImmutableString, Span, INT};
 use std::any::TypeId;
 
 /// A lifetime's name as Rust writes it, with its `'`.
@@ -125,7 +125,7 @@ pub(super) fn impl_surface_type(
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct ImportedUse {
-    pub(crate) source: crate::program::source::Id,
+    pub(crate) source: rawr_runtime::program::source::Id,
     pub(crate) path: ImmutableString,
     pub(crate) selector: rawr_identity::Selector,
     pub(crate) types: Box<[rawr_import::classify::representability::convert::Type]>,
@@ -189,8 +189,8 @@ pub(crate) struct ImportedMapperUse {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct ImportedFunctionProof {
-    pub(super) item: crate::host::item::Definition,
-    pub(super) owner: crate::host::facade::Dependency,
+    pub(super) item: rawr_runtime::host::item::Definition,
+    pub(super) owner: rawr_runtime::host::facade::Dependency,
     pub(super) span: Span,
     /// A generic function's type parameters, in its declared order, with
     /// the types the use infers for them, as `window::close::<T>` passed
@@ -584,7 +584,7 @@ pub(super) fn imported_surface_type(
 /// block and `async fn` call (D511.3).
 #[cfg(feature = "rust-import")]
 fn is_core_future(proof: &super::ty::HostTyProof) -> bool {
-    proof.definition.path() == crate::future::facade::FUTURE
+    proof.definition.path() == rawr_runtime::future::facade::FUTURE
 }
 
 /// Whether `target`, what a shared reference borrows, is a crate trait's
@@ -664,7 +664,7 @@ fn native_object(
 /// The identity of the crate trait `name` an object of it names (D872).
 #[cfg(feature = "rust-import")]
 pub(super) fn native_object_identity(models: &Models, name: &str) -> Option<[u8; 32]> {
-    let path = crate::host::path::Path::parse(name).ok()?;
+    let path = rawr_runtime::host::path::Path::parse(name).ok()?;
     Some(models.host.trait_header(&path)?.identity())
 }
 
@@ -705,8 +705,8 @@ fn object_call(
     name: &str,
     arguments: &[rawr_import::classify::representability::convert::Type],
 ) -> Option<rawr_import::classify::representability::object::Call> {
-    use crate::host::type_ref::Shape;
-    let path = crate::host::path::Path::parse(name).ok()?;
+    use rawr_runtime::host::type_ref::Shape;
+    let path = rawr_runtime::host::path::Path::parse(name).ok()?;
     let header = models.host.trait_header(&path)?;
     let Shape::Callable { input, output } = header.call().as_ref()?.shape() else {
         return None;
@@ -738,15 +738,15 @@ fn object_call(
 /// doesn't name.
 #[cfg(feature = "rust-import")]
 fn call_type(
-    ty: &crate::host::type_ref::Type,
+    ty: &rawr_runtime::host::type_ref::Type,
     parameters: &[(
         ImmutableString,
         rawr_import::classify::representability::convert::Type,
     )],
 ) -> Option<rawr_import::classify::representability::convert::Type> {
-    use crate::host::type_ref::{Builtin, Shape};
     use rawr_import::classify::representability::convert;
-    let all = |types: &[crate::host::type_ref::Type]| {
+    use rawr_runtime::host::type_ref::{Builtin, Shape};
+    let all = |types: &[rawr_runtime::host::type_ref::Type]| {
         types
             .iter()
             .map(|ty| call_type(ty, parameters))
@@ -792,7 +792,7 @@ fn call_type(
 /// std's native `PathBuf` (D683.3).
 #[cfg(feature = "rust-import")]
 pub(super) fn host_surface_definition(
-    definition: &crate::host::type_def::Definition,
+    definition: &rawr_runtime::host::type_def::Definition,
 ) -> Option<rawr_identity::Definition> {
     use rawr_identity::Definition;
     if let Some(identity) = definition.identity().imported() {
@@ -801,13 +801,15 @@ pub(super) fn host_surface_definition(
     let path = definition.path();
     // A task's `Context`, `Waker` and `Poll`, the core future's own.
     match path.as_str() {
-        crate::future::facade::CONTEXT => return Some(rawr_import::surface::identity::context()),
-        crate::future::facade::WAKER => return Some(rawr_import::surface::identity::waker()),
-        crate::future::facade::POLL => return Some(rawr_import::surface::identity::poll()),
+        rawr_runtime::future::facade::CONTEXT => {
+            return Some(rawr_import::surface::identity::context())
+        }
+        rawr_runtime::future::facade::WAKER => return Some(rawr_import::surface::identity::waker()),
+        rawr_runtime::future::facade::POLL => return Some(rawr_import::surface::identity::poll()),
         _ => {}
     }
     let std = rawr_import::surface::identity::std(
-        path.strip_prefix(crate::std_facade::ROOT)?
+        path.strip_prefix(rawr_runtime::std_facade::ROOT)?
             .strip_prefix("::")?,
     );
     rawr_import::surface::identity::std_path(std.as_bytes())
@@ -869,11 +871,11 @@ pub(super) fn unnamed_signature_type(item: &str, operation: Span, ty: Option<&st
 /// the selector tells for the kinds both share.
 #[cfg(feature = "rust-import")]
 pub(super) const fn structural_use(
-    kind: crate::host::structural::Kind,
+    kind: rawr_runtime::host::structural::Kind,
     selector: &rawr_identity::Selector,
 ) -> &'static str {
-    use crate::host::structural::Kind;
     use rawr_identity::Selector;
+    use rawr_runtime::host::structural::Kind;
     let field = matches!(selector, Selector::StructField(_));
     match kind {
         Kind::Constructor => "constructing it",
@@ -894,7 +896,7 @@ pub(super) const fn structural_use(
 
 /// A type the crate fixes, as the associated type `<S as Future>::Output`
 /// that the type filling `S` binds: Rust's own `Option`, `Result`, tuple or
-/// `Vec` of what it holds, never `rawr::Value`, since native code gives or
+/// `Vec` of what it holds, never `rawr_runtime::Value`, since native code gives or
 /// takes it at that type. Anything else is as `imported_surface_type`
 /// converts it.
 #[cfg(feature = "rust-import")]
@@ -979,7 +981,7 @@ pub(super) fn fixed_instance_surface_type(
 /// never its types (#1330).
 #[cfg(feature = "rust-import")]
 pub(super) fn instance_parameters<'r>(
-    item: &crate::host::item::Definition,
+    item: &rawr_runtime::host::item::Definition,
     requirements: &'r [(ImmutableString, Ty, capability::Set)],
 ) -> Vec<&'r (ImmutableString, Ty, capability::Set)> {
     let lengths = item
@@ -1010,11 +1012,14 @@ pub(super) fn instance_parameters<'r>(
 /// `S::Output` of the type filling `S` does: that type is the crate's,
 /// Rust's own (`fixed_surface_type`).
 #[cfg(feature = "rust-import")]
-pub(super) fn fixed_parameter(item: &crate::host::item::Definition, parameter: &str) -> bool {
+pub(super) fn fixed_parameter(
+    item: &rawr_runtime::host::item::Definition,
+    parameter: &str,
+) -> bool {
     item.signature().relations().iter().any(|relation| {
         relation.associated().is_some()
             && matches!(relation.arguments(),
-                [crate::host::signature::Pattern::Parameter(name)] if name == parameter)
+                [rawr_runtime::host::signature::Pattern::Parameter(name)] if name == parameter)
     })
 }
 
@@ -1025,7 +1030,7 @@ pub(super) fn fixed_parameter(item: &crate::host::item::Definition, parameter: &
 pub(super) fn keyless_type_argument(
     inference: &Inference,
     models: &Models,
-    item: &crate::host::item::Definition,
+    item: &rawr_runtime::host::item::Definition,
     parameter: &str,
     ty: &Ty,
     operation: Span,
@@ -1068,7 +1073,7 @@ pub(crate) fn keyless_item(error: &Error) -> Option<String> {
 /// A const argument of a crate's generic item rustc can't infer either.
 #[cfg(feature = "rust-import")]
 pub(super) fn unknown_const_argument(
-    item: &crate::host::item::Definition,
+    item: &rawr_runtime::host::item::Definition,
     operation: Span,
 ) -> Error {
     Error::InvalidHostOperation {
@@ -1079,7 +1084,7 @@ pub(super) fn unknown_const_argument(
 }
 
 /// A value type Rust can't name in the runner, as a script struct or a
-/// tuple holding one: a generic Rust item takes it as `rawr::Value`
+/// tuple holding one: a generic Rust item takes it as `rawr_runtime::Value`
 /// (D513.2), which carries it as it is.
 #[cfg(feature = "rust-import")]
 pub(super) fn erased(ty: &Ty) -> bool {
@@ -1120,13 +1125,15 @@ pub(super) fn fix_array_length(
 
 /// The const parameter whose length an input `[T; N]` or `&[T; N]` takes.
 #[cfg(feature = "rust-import")]
-pub(super) fn length_parameter(ty: &crate::host::type_ref::Type) -> Option<&ImmutableString> {
+pub(super) fn length_parameter(
+    ty: &rawr_runtime::host::type_ref::Type,
+) -> Option<&ImmutableString> {
     match ty.shape() {
-        crate::host::type_ref::Shape::Array {
-            sequence: crate::host::type_ref::Sequence::Length(name),
+        rawr_runtime::host::type_ref::Shape::Array {
+            sequence: rawr_runtime::host::type_ref::Sequence::Length(name),
             ..
         } => Some(name),
-        crate::host::type_ref::Shape::Reference { target, .. } => length_parameter(target),
+        rawr_runtime::host::type_ref::Shape::Reference { target, .. } => length_parameter(target),
         _ => None,
     }
 }
@@ -1146,10 +1153,10 @@ pub(super) fn array_length(ty: &Ty) -> Option<usize> {
 
 /// `T` of a crate's `RangeInclusive<T>` of a type parameter.
 pub(super) fn range_inclusive_element(
-    ty: &crate::host::type_ref::Type,
-) -> Option<&crate::host::type_ref::Type> {
+    ty: &rawr_runtime::host::type_ref::Type,
+) -> Option<&rawr_runtime::host::type_ref::Type> {
     match ty.shape() {
-        crate::host::type_ref::Shape::RangeInclusive(element) => Some(element),
+        rawr_runtime::host::type_ref::Shape::RangeInclusive(element) => Some(element),
         _ => None,
     }
 }
@@ -1345,7 +1352,7 @@ pub(super) fn instance_surface_type(
         // A tuple of Rust's own types is that tuple. So is one that holds
         // a crate value beside script values, as iced's `new` gives
         // `(Self, Task<Message>)`: native code takes the crate value as
-        // itself and each script value as its proxy, where a `rawr::Value`
+        // itself and each script value as its proxy, where a `rawr_runtime::Value`
         // would carry a handle it can't use.
         Ty::Tuple(members)
             if let Some(converted) = members
@@ -1418,7 +1425,7 @@ pub(super) fn instance_surface_type(
 /// `Range<i64>` of integers or chars' code points.
 pub(super) fn range_type_id(element: &Ty) -> TypeId {
     if matches!(element, Ty::Float(_)) {
-        TypeId::of::<std::ops::Range<crate::FLOAT>>()
+        TypeId::of::<std::ops::Range<rawr_runtime::FLOAT>>()
     } else {
         TypeId::of::<std::ops::Range<INT>>()
     }
@@ -1456,7 +1463,7 @@ pub(super) fn associated_beyond_class(
     if implementation.associated.is_empty() {
         return false;
     }
-    let Some(header) = crate::host::path::Path::parse(&implementation.path)
+    let Some(header) = rawr_runtime::host::path::Path::parse(&implementation.path)
         .ok()
         .and_then(|path| models.host.trait_header(&path))
     else {
@@ -1514,7 +1521,7 @@ pub(super) fn holds_value(ty: &rawr_import::classify::representability::convert:
 }
 
 /// Whether an instance type holds a crate's own value, which native code
-/// holds as itself and a `rawr::Value` could only carry as a handle.
+/// holds as itself and a `rawr_runtime::Value` could only carry as a handle.
 #[cfg(feature = "rust-import")]
 pub(super) fn holds_crate_value(
     ty: &rawr_import::classify::representability::convert::Type,
@@ -1546,7 +1553,7 @@ pub(super) fn holds_crate_value(
     }
 }
 
-/// Whether an instance type holds a value Rust takes as `rawr::Value`.
+/// Whether an instance type holds a value Rust takes as `rawr_runtime::Value`.
 #[cfg(feature = "rust-import")]
 pub(super) fn is_erased(ty: &rawr_import::classify::representability::convert::Type) -> bool {
     use rawr_import::classify::representability::convert::Type;

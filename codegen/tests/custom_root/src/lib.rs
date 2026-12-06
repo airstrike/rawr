@@ -1,5 +1,5 @@
 #[cfg(test)]
-use custom_rawr::package::Compiler;
+use rawr::package::Compiler;
 
 #[test]
 fn custom_root_test() {
@@ -37,7 +37,7 @@ fn custom_root_test() {
 }
 
 #[test]
-fn custom_root_module_test() -> Result<(), custom_rawr::package::eval::Error> {
+fn custom_root_module_test() -> Result<(), rawr::package::eval::Error> {
     #[custom_rawr::plugin::export_module(root = "custom_rawr")]
     pub mod advanced_math {
         use custom_rawr::FLOAT;

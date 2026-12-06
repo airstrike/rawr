@@ -9,7 +9,7 @@ pub mod source;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::program;
+use rawr_runtime::program;
 
 pub use bound::BoundCatalog;
 
@@ -45,7 +45,7 @@ impl Candidate {
     /// and `parses`, the parses it compiled from, which that code reads.
     #[cfg(feature = "rust-import")]
     pub(crate) fn from_package_plain(
-        executable: program::Executable,
+        executable: crate::program::Executable,
         source: source::Graph,
         compiler: crate::package::Compiler<'_>,
         snapshot: &crate::package::snapshot::Snapshot,
@@ -120,7 +120,7 @@ impl Candidate {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn with_top_level(self) -> (Self, crate::AST) {
+    pub(crate) fn with_top_level(self) -> (Self, rawr_runtime::AST) {
         let ast = self.catalog.top_level_ast();
         (self, ast)
     }
@@ -135,16 +135,16 @@ impl Candidate {
     }
 
     /// Why this candidate can't replace `running`, the generation a marked
-    /// `main` runs, as [`crate::island::refusal`] says. `None` when it swaps
+    /// `main` runs, as [`rawr_runtime::island::refusal`] says. `None` when it swaps
     /// in.
     #[cfg(feature = "rust-import")]
     #[must_use]
     pub fn refusal(&self, running: &Generation) -> Option<String> {
-        let next = self.catalog.next(crate::island::Facts::new(
+        let next = self.catalog.next(rawr_runtime::island::Facts::new(
             self.schemas(),
             self.source().entry_source().text(),
         ));
-        crate::island::refusal(&running.facts(), &next)
+        rawr_runtime::island::refusal(&running.facts(), &next)
     }
 
     /// Return this candidate's immutable metadata proof.
@@ -193,8 +193,8 @@ impl Generation {
 
     /// This generation as a refusal compares a candidate with it.
     #[cfg(feature = "rust-import")]
-    fn facts(&self) -> crate::island::Facts<'_> {
-        crate::island::Facts::new(&self.schemas, self.source.entry_source().text())
+    fn facts(&self) -> rawr_runtime::island::Facts<'_> {
+        rawr_runtime::island::Facts::new(&self.schemas, self.source.entry_source().text())
     }
 }
 

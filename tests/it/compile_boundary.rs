@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Engine, Scope};
+use rawr_runtime::{Engine, Scope};
 
 #[derive(Clone)]
 struct HostMessage;
@@ -86,7 +86,7 @@ fn a_function_named_new_remains_callable() {
 #[test]
 fn an_import_of_rawr_attributes_is_neither_item_nor_script() {
     let engine = Engine::new();
-    let unit = engine.parse_unit("use rawr::{preview};\n40 + 2").unwrap();
+    let unit = engine.parse_unit("use rawr::preview;\n40 + 2").unwrap();
 
     assert!(unit.items().is_empty());
     let ast = Compiler::new(&engine).compile("use rawr::preview;\n40 + 2").unwrap();

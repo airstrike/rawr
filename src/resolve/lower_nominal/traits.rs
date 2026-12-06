@@ -47,7 +47,7 @@ impl<'a> Parser<'a> {
             _ => return None,
         };
         let tag = rawr_import::classify::representability::object::tag(&converted)?;
-        let path = crate::host::path::Path::parse(trait_name).ok()?;
+        let path = rawr_runtime::host::path::Path::parse(trait_name).ok()?;
         let identity = self.models.host.trait_header(&path)?.identity();
         self.models
             .host
@@ -68,7 +68,7 @@ impl<'a> Parser<'a> {
     /// its default. `None` for a trait with no such impl.
     #[cfg(feature = "rust-import")]
     pub(super) fn native_trait_call(&mut self, trait_name: &str, arguments: &[Ty]) -> Option<Ty> {
-        let path = crate::host::path::Path::parse(trait_name).ok()?;
+        let path = rawr_runtime::host::path::Path::parse(trait_name).ok()?;
         let header = self.models.host.trait_header(&path)?.clone();
         let call = header.call()?;
         let owner = self.models.host.type_owner(trait_name).cloned();
@@ -111,7 +111,7 @@ impl<'a> Parser<'a> {
         let traits = Shared::clone(&self.models.native_projected);
         let host = self.models.host.clone();
         for trait_name in traits.iter() {
-            let Some(header) = crate::host::path::Path::parse(trait_name.as_str())
+            let Some(header) = rawr_runtime::host::path::Path::parse(trait_name.as_str())
                 .ok()
                 .and_then(|path| host.trait_header(&path))
             else {
@@ -168,7 +168,7 @@ impl<'a> Parser<'a> {
         ty: &Ty,
         identity: [u8; 32],
         arguments: &[Ty],
-        owner: Option<&crate::host::facade::Dependency>,
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
         depth: usize,
     ) -> Result<(), Selection> {
         let ty = self.inference.resolve(ty);
@@ -225,7 +225,7 @@ impl<'a> Parser<'a> {
             if fits {
                 if matches!(
                     header.self_type().shape(),
-                    crate::host::type_ref::Shape::Parameter(_)
+                    rawr_runtime::host::type_ref::Shape::Parameter(_)
                 ) {
                     blanket.push(index);
                 } else {
@@ -434,7 +434,7 @@ impl<'a> Parser<'a> {
         identity: [u8; 32],
         arguments: &[Ty],
     ) -> Option<(Vec<(ImmutableString, Ty)>, UseArguments)> {
-        let path = crate::host::path::Path::parse(script.path.as_str()).ok()?;
+        let path = rawr_runtime::host::path::Path::parse(script.path.as_str()).ok()?;
         let header = self.models.host.trait_header(&path).cloned()?;
         if header.identity() != identity || header.parameters().len() != arguments.len() {
             return None;
@@ -497,7 +497,8 @@ impl<'a> Parser<'a> {
     ) -> Option<()> {
         let host = self.models.host.clone();
         let name = host.trait_name(&identity)?;
-        let header = host.trait_header(&crate::host::path::Path::parse(name.as_str()).ok()?)?;
+        let header =
+            host.trait_header(&rawr_runtime::host::path::Path::parse(name.as_str()).ok()?)?;
         if header.parameters().len() != arguments.len() {
             return None;
         }
@@ -531,10 +532,10 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn apply_impl(
         &mut self,
-        header: &crate::host::facade::ImplHeader,
+        header: &rawr_runtime::host::facade::ImplHeader,
         ty: &Ty,
         arguments: &[Ty],
-        owner: Option<&crate::host::facade::Dependency>,
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
     ) -> Option<ImplBounds> {
         // A header may leave out the trait's defaulted arguments its
         // facade can't write; they are the trait's defaults (#1804).
@@ -989,15 +990,15 @@ impl<'a> Parser<'a> {
             .collect();
         let self_ty = impl_self_ty(definition, &probe);
         let takes = match definition.receiver() {
-            Some(crate::receiver::Mode::Shared) => Ty::Reference {
+            Some(rawr_runtime::receiver::Mode::Shared) => Ty::Reference {
                 mutable: false,
                 target: Box::new(self_ty),
             },
-            Some(crate::receiver::Mode::Mutable) => Ty::Reference {
+            Some(rawr_runtime::receiver::Mode::Mutable) => Ty::Reference {
                 mutable: true,
                 target: Box::new(self_ty),
             },
-            Some(crate::receiver::Mode::Owned) | None => self_ty,
+            Some(rawr_runtime::receiver::Mode::Owned) | None => self_ty,
         };
         self.unifies(&takes, receiver)
     }
@@ -1181,7 +1182,7 @@ impl<'a> Parser<'a> {
         // The inherent methods a crate module whose generic code rawr runs
         // gives one of its crate's own types are inherent: in scope
         // wherever the type is (`crate_source`).
-        if crate::naming::is_inherent(trait_name) {
+        if rawr_runtime::naming::is_inherent(trait_name) {
             return true;
         }
         // A dependency's trait the program implements (`impl
@@ -1631,12 +1632,12 @@ impl<'a> Parser<'a> {
                 && let Some(held) = proof
                     .definition
                     .path()
-                    .strip_prefix(crate::std_facade::ROOT)
+                    .strip_prefix(rawr_runtime::std_facade::ROOT)
                     .and_then(|path| path.strip_prefix("::"))
-                && let Some(item) = crate::std_table::any(&format!("std::{held}"))
+                && let Some(item) = rawr_runtime::std_table::any(&format!("std::{held}"))
                 && let Some(definition) = crate::resolve::std_trait::anywhere(trait_name) =>
             {
-                crate::std_table::impls(definition, item.definition)
+                rawr_runtime::std_table::impls(definition, item.definition)
                     .next()
                     .is_some()
             }
@@ -2442,7 +2443,7 @@ impl<'a> Parser<'a> {
         &self,
         trait_name: &str,
         name: &str,
-    ) -> Option<&(capability::Set, Box<[crate::item::Name]>)> {
+    ) -> Option<&(capability::Set, Box<[rawr_runtime::item::Name]>)> {
         let (_, declared) = self.models.traits.get(trait_name)?;
         let index = declared
             .associated
@@ -2561,9 +2562,9 @@ impl<'a> Parser<'a> {
 /// The tag of an impl's self type `ty`, as `object::tag` tags the type a
 /// program's value is coerced from (D872).
 #[cfg(feature = "rust-import")]
-fn implementor_tag(ty: &crate::host::type_ref::Type) -> Option<String> {
-    use crate::host::type_ref::{Builtin as Host, Shape};
+fn implementor_tag(ty: &rawr_runtime::host::type_ref::Type) -> Option<String> {
     use rawr_import::classify::representability::convert::{Builtin, Type};
+    use rawr_runtime::host::type_ref::{Builtin as Host, Shape};
     let converted = match ty.shape() {
         Shape::Builtin(builtin) => Type::Builtin(match builtin {
             Host::Bool => Builtin::Bool,
@@ -2599,7 +2600,7 @@ fn implementor_tag(ty: &crate::host::type_ref::Type) -> Option<String> {
 /// writes the type.
 #[derive(Clone, Copy)]
 pub(super) struct Assigned<'a> {
-    pub(super) name: &'a crate::item::Name,
+    pub(super) name: &'a rawr_runtime::item::Name,
     pub(super) ty: &'a Ty,
     pub(super) written: Span,
 }

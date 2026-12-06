@@ -79,7 +79,7 @@ pub struct Kept {
     /// registry its last check installed the crates' facades in.
     check: Option<(
         rawr_cli::base::Build,
-        rawr::Engine,
+        rawr_runtime::Engine,
         rawr::package::import::Kept,
     )>,
     /// The parse cells of each directory a load read, remembered.
@@ -193,7 +193,7 @@ impl Kept {
     ) -> (
         &mut rawr_import::api::Kept,
         (
-            &rawr::Engine,
+            &rawr_runtime::Engine,
             &mut rawr::package::import::Kept,
             &mut rawr::project::cargo::Answers,
         ),

@@ -66,13 +66,13 @@ use super::disk::{self, Disk};
 use super::memo::Memo;
 use super::models::Models;
 use super::parts::{Input, Parts};
-use crate::host::outline;
-use crate::program::source;
 use crate::resolve::{item, Program};
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::types::position::Places;
-use crate::{Engine, ImmutableString, Position, Span};
+use rawr_runtime::host::outline;
+use rawr_runtime::program::source;
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::types::position::Places;
+use rawr_runtime::{Engine, ImmutableString, Position, Span};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -102,7 +102,7 @@ pub(super) struct Interface {
     types: BTreeMap<Box<str>, [u8; 32]>,
     /// What each instance of a crate-source module's template reads of the
     /// program's types its types name, by the instance's key (`instance`).
-    instances: BTreeMap<crate::item::Key, [u8; 32]>,
+    instances: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
 }
 
 impl Interface {
@@ -137,7 +137,7 @@ impl Interface {
     /// template reads of the program's types its types name: their
     /// declarations and impls. `None` for any other body, and for an
     /// instance whose types name none.
-    pub(super) fn instance(&self, key: &crate::item::Key) -> Option<[u8; 32]> {
+    pub(super) fn instance(&self, key: &rawr_runtime::item::Key) -> Option<[u8; 32]> {
         self.instances.get(key).copied()
     }
 
@@ -164,7 +164,7 @@ impl Interface {
         native: &Native,
         carrier: Option<[u8; 32]>,
     ) -> Option<Self> {
-        crate::host::facade::Fingerprint::rooted(|| {
+        rawr_runtime::host::facade::Fingerprint::rooted(|| {
             Self::rooted(engine, program, models, remembered, disk, native, carrier)
         })
     }
@@ -326,7 +326,7 @@ struct Instanced {
     /// By the module whose template it is, for each of its instances.
     sources: BTreeMap<source::Id, [u8; 32]>,
     /// By the instance's key, for each instance whose types name one.
-    instances: BTreeMap<crate::item::Key, [u8; 32]>,
+    instances: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
 }
 
 impl Instanced {
@@ -391,12 +391,12 @@ fn declared(named: &BTreeSet<&str>, types: &BTreeMap<Box<str>, [u8; 32]>) -> [u8
 }
 
 /// Whether `namespace` is a program module that holds a crate module's
-/// generic items (`crate::naming::is_name`).
+/// generic items (`rawr_runtime::naming::is_name`).
 fn opened(namespace: &crate::resolve::Namespace) -> bool {
     namespace
         .modules
         .first()
-        .is_some_and(|module| crate::naming::is_name(module))
+        .is_some_and(|module| rawr_runtime::naming::is_name(module))
 }
 
 /// What each template's instances are, by the template's key: each
@@ -404,7 +404,7 @@ fn opened(namespace: &crate::resolve::Namespace) -> bool {
 /// it. A reading of a body is reused only while each template its calls
 /// bind is as it was then (#1755); a demand read, only while each instance
 /// it looked up is (D1166.3).
-pub(super) struct Instances(BTreeMap<crate::item::Key, Template>);
+pub(super) struct Instances(BTreeMap<rawr_runtime::item::Key, Template>);
 
 /// One template's instances (`Instances`): their digest together, and each
 /// one's by the names of its types.
@@ -418,7 +418,11 @@ type Digested = (Box<[ImmutableString]>, [u8; 32]);
 
 /// An instance a kept reading looked up, by its template and its types'
 /// names, and its digest then; `None` when there was none.
-pub(super) type Looked = (crate::item::Key, Box<[ImmutableString]>, Option<[u8; 32]>);
+pub(super) type Looked = (
+    rawr_runtime::item::Key,
+    Box<[ImmutableString]>,
+    Option<[u8; 32]>,
+);
 
 impl Instances {
     /// Each template's instances in `program`. An instance `remembered`
@@ -456,7 +460,7 @@ impl Instances {
                 // signature.
                 let mut from = Written(Sha256::new());
                 from.0.update(b"rawr.lowering.instance/v1");
-                crate::stored::digesting(|| {
+                rawr_runtime::stored::digesting(|| {
                     rmp_serde::encode::write(&mut from, &(names, key, function, method))
                 })
                 .ok()?;
@@ -468,7 +472,7 @@ impl Instances {
                             // A facade a signature names is written as its
                             // root, as the interface writes it: what a reading
                             // reads of a facade is the entries a name reaches.
-                            crate::host::facade::Fingerprint::rooted(|| {
+                            rawr_runtime::host::facade::Fingerprint::rooted(|| {
                                 digest(None, |written| {
                                     write!(written, "{names:?}|{key:?}|")?;
                                     if let Some(definition) = function {
@@ -490,7 +494,7 @@ impl Instances {
 
     /// The instances whose digests are `templates`', each template's in
     /// its instances' order.
-    fn digested(templates: BTreeMap<crate::item::Key, Vec<Digested>>) -> Self {
+    fn digested(templates: BTreeMap<rawr_runtime::item::Key, Vec<Digested>>) -> Self {
         let templates = templates
             .into_iter()
             .map(|(template, instances)| {
@@ -510,7 +514,7 @@ impl Instances {
 
     /// The digest of the instances of the template `key`; `None` when it
     /// is none.
-    pub(super) fn of(&self, key: &crate::item::Key) -> Option<[u8; 32]> {
+    pub(super) fn of(&self, key: &rawr_runtime::item::Key) -> Option<[u8; 32]> {
         self.0.get(key).map(|template| template.all)
     }
 
@@ -534,7 +538,11 @@ impl Instances {
     }
 
     /// The digest of the instance of `template` at `names`.
-    fn instance(&self, template: &crate::item::Key, names: &[ImmutableString]) -> Option<[u8; 32]> {
+    fn instance(
+        &self,
+        template: &rawr_runtime::item::Key,
+        names: &[ImmutableString],
+    ) -> Option<[u8; 32]> {
         self.0.get(template)?.each.get(names).copied()
     }
 }
@@ -543,12 +551,12 @@ impl Instances {
 /// digested by the body that makes the call: a body reads only its own
 /// calls' (`Parser::called_instance`), so reveal reads a body again only
 /// when its own calls' change, not another body's (#1755).
-pub(super) struct Calls(BTreeMap<crate::item::Key, [u8; 32]>);
+pub(super) struct Calls(BTreeMap<rawr_runtime::item::Key, [u8; 32]>);
 
 impl Calls {
     /// Each body's calls in `program`.
     pub(super) fn new(program: &Program) -> Option<Self> {
-        let mut written = BTreeMap::<&crate::item::Key, Written>::new();
+        let mut written = BTreeMap::<&rawr_runtime::item::Key, Written>::new();
         for ((caller, span), names) in &program.instances.calls {
             let written = written
                 .entry(caller)
@@ -564,7 +572,7 @@ impl Calls {
     }
 
     /// The digest of the calls the body `key` makes.
-    pub(super) fn of(&self, key: &crate::item::Key) -> [u8; 32] {
+    pub(super) fn of(&self, key: &rawr_runtime::item::Key) -> [u8; 32] {
         self.0.get(key).copied().unwrap_or([0; 32])
     }
 
@@ -601,7 +609,7 @@ fn from(source: source::Id) -> std::ops::RangeFrom<(source::Id, ImmutableString)
 /// name reaches (`host::outline::Outline`), and what no name reaches of them.
 pub(super) struct Native {
     /// The program's own crates, which it was read for (`Program::own`).
-    own: Box<[crate::ImmutableString]>,
+    own: Box<[rawr_runtime::ImmutableString]>,
     roots: Box<[Box<str>]>,
     outline: Option<outline::Outline>,
 }
@@ -610,7 +618,7 @@ impl Native {
     /// What `program`'s lowering reads of `registry`'s facades, outlined
     /// fresh.
     #[cfg(test)]
-    pub(super) fn new(program: &Program, registry: &crate::host::Registry) -> Self {
+    pub(super) fn new(program: &Program, registry: &rawr_runtime::host::Registry) -> Self {
         Self::outlined(program, registry, |image, held| image.outline(held))
     }
 
@@ -619,8 +627,8 @@ impl Native {
     /// earlier runner of the same image may have kept (#1755).
     pub(super) fn outlined(
         program: &Program,
-        registry: &crate::host::Registry,
-        outline: impl FnOnce(&dyn crate::host::source::Image, &[usize]) -> outline::Outline,
+        registry: &rawr_runtime::host::Registry,
+        outline: impl FnOnce(&dyn rawr_runtime::host::source::Image, &[usize]) -> outline::Outline,
     ) -> Self {
         let held = registry
             .held_facades()
@@ -649,7 +657,7 @@ impl Native {
     }
 
     /// Whether it was read for a program whose own crates are `own`.
-    pub(super) fn is_of(&self, own: &[crate::ImmutableString]) -> bool {
+    pub(super) fn is_of(&self, own: &[rawr_runtime::ImmutableString]) -> bool {
         *self.own == *own
     }
 
@@ -1463,7 +1471,7 @@ impl Reached {
 
 /// One interface's walks, each source's by its index: as its lowering and
 /// as its bodies' reveal read the declarations.
-type Walked = crate::Shared<[(Reached, Reached)]>;
+type Walked = rawr_runtime::Shared<[(Reached, Reached)]>;
 
 /// What a compiler's interfaces keep for the next interface: each text's
 /// outline, each item's and each instance's digest, and the walks an
@@ -1556,13 +1564,13 @@ impl Walk {
 /// What the program holds of an item beside its shell.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 enum Held<'p> {
-    Type(&'p crate::type_def::Definition),
+    Type(&'p rawr_runtime::type_def::Definition),
     Method(&'p crate::method::Definition),
     Impl(&'p [crate::resolve::ImplInstance]),
-    Template(&'p crate::item::Key, &'p [crate::resolve::Instance]),
+    Template(&'p rawr_runtime::item::Key, &'p [crate::resolve::Instance]),
     Instance(
-        &'p crate::item::Key,
-        &'p [(crate::ImmutableString, resolved::Type)],
+        &'p rawr_runtime::item::Key,
+        &'p [(rawr_runtime::ImmutableString, resolved::Type)],
     ),
     #[cfg(not(target_arch = "wasm32"))]
     Native(&'p crate::resolve::record::Native),
@@ -1601,7 +1609,8 @@ fn outside(
             .binary_search(&field.name.span.start())
             .is_err()
     };
-    if declared.form != crate::item::StructForm::Named || declared.fields.iter().all(public) {
+    if declared.form != rawr_runtime::item::StructForm::Named || declared.fields.iter().all(public)
+    {
         return Some(None);
     }
     let mut bare = declared.clone();
@@ -1670,7 +1679,7 @@ fn lowered(
     };
     let dropped =
         |field: &item::Field| !public(field) && plain(&super::ty::Ty::from_resolved(&field.ty));
-    if declared.form != crate::item::StructForm::Named
+    if declared.form != rawr_runtime::item::StructForm::Named
         || declared.lifetimes > 0
         || !declared.generics.is_empty()
         || declared.fields.iter().any(referent)
@@ -1763,7 +1772,7 @@ impl Item<'_> {
             .map(|held| (held, held.instanced(instances)))
             .collect::<Vec<_>>();
         let kind = outlined(&shell.kind);
-        crate::stored::digesting(|| {
+        rawr_runtime::stored::digesting(|| {
             rmp_serde::encode::write(
                 &mut written,
                 &(&shell.key, shell.span, &shell.facades, &kind, &held),
@@ -1879,7 +1888,7 @@ fn declared_names<'k>(
 /// the key of the program's type it names, when it names one.
 fn type_names<'t>(
     ty: &'t resolved::Type,
-    names: &mut Vec<(&'t str, Option<&'t crate::type_def::Key>)>,
+    names: &mut Vec<(&'t str, Option<&'t rawr_runtime::type_def::Key>)>,
 ) {
     match ty {
         resolved::Type::Unit(_) => {}
@@ -1893,7 +1902,7 @@ fn type_names<'t>(
             match &path.target {
                 resolved::Target::Parameter => {}
                 resolved::Target::Script {
-                    identity: crate::type_def::Identity::Script(key),
+                    identity: rawr_runtime::type_def::Identity::Script(key),
                     ..
                 } => names.push((key.name(), Some(key))),
                 _ => names.push((last(&path.name), None)),
@@ -2195,7 +2204,7 @@ fn digest(
     write: impl FnOnce(&mut Written) -> std::fmt::Result,
 ) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    crate::item::unnumbered(|| match places {
+    rawr_runtime::item::unnumbered(|| match places {
         Some(places) => places.writing(|| write(&mut written)),
         None => write(&mut written),
     })
@@ -2205,7 +2214,7 @@ fn digest(
 
 /// What another source's lowering reads of `kind`: it, but for its
 /// functions' and its impls' methods' bodies' tokens and its inert
-/// attributes (`crate::item::inert`). A body's spans and its text when
+/// attributes (`rawr_runtime::item::inert`). A body's spans and its text when
 /// Rawr wrote it stay. A trait's provided bodies stay, as each impl that
 /// doesn't override one receives it.
 fn outlined(kind: &item::Kind) -> item::Kind {
@@ -2232,7 +2241,7 @@ fn outlined(kind: &item::Kind) -> item::Kind {
             for function in &mut implementation.functions {
                 meaningful(&mut function.header.attributes);
                 if !function.body.constant {
-                    function.body.syntax = crate::item::BodySyntax::default();
+                    function.body.syntax = rawr_runtime::item::BodySyntax::default();
                 }
             }
         }
@@ -2245,7 +2254,7 @@ fn outlined(kind: &item::Kind) -> item::Kind {
         item::Kind::Function(function) => {
             meaningful(&mut function.header.attributes);
             if !function.body.constant {
-                function.body.syntax = crate::item::BodySyntax::default();
+                function.body.syntax = rawr_runtime::item::BodySyntax::default();
             }
         }
     }
@@ -2253,8 +2262,8 @@ fn outlined(kind: &item::Kind) -> item::Kind {
 }
 
 /// `attributes` without the inert ones.
-fn meaningful(attributes: &mut Box<[crate::item::Attribute]>) {
-    if attributes.iter().any(crate::item::Attribute::inert) {
+fn meaningful(attributes: &mut Box<[rawr_runtime::item::Attribute]>) {
+    if attributes.iter().any(rawr_runtime::item::Attribute::inert) {
         *attributes = attributes
             .iter()
             .filter(|attribute| !attribute.inert())
@@ -2264,7 +2273,7 @@ fn meaningful(attributes: &mut Box<[crate::item::Attribute]>) {
 }
 
 /// The source of each function's and method's body, by its key.
-fn callers(program: &Program) -> BTreeMap<&crate::item::Key, source::Id> {
+fn callers(program: &Program) -> BTreeMap<&rawr_runtime::item::Key, source::Id> {
     program
         .items
         .iter()
@@ -2367,19 +2376,19 @@ pub(super) struct Outline {
     /// Each name its tokens write, with where it starts and the path it is
     /// below, but the names a declaration gives (a function, a field, a
     /// parameter).
-    identifiers: crate::Shared<[(Box<str>, Position, Head)]>,
+    identifiers: rawr_runtime::Shared<[(Box<str>, Position, Head)]>,
     /// Each name its whole text writes, its bodies' too, with the path it
     /// is below, once.
-    mentioned: crate::Shared<[(Box<str>, Head)]>,
+    mentioned: rawr_runtime::Shared<[(Box<str>, Head)]>,
     /// Each name a `use` writes, with the path the `use` starts with.
-    imports: crate::Shared<[(Box<str>, Head)]>,
+    imports: rawr_runtime::Shared<[(Box<str>, Head)]>,
     /// The path each glob `use` starts with.
-    globs: crate::Shared<[Head]>,
+    globs: rawr_runtime::Shared<[Head]>,
     /// Each module a `mod` declares.
-    modules: crate::Shared<[Box<str>]>,
+    modules: rawr_runtime::Shared<[Box<str>]>,
     /// Where each name no visibility marks starts, in order: a struct's
     /// private fields' among them (`outside`).
-    private: crate::Shared<[Position]>,
+    private: rawr_runtime::Shared<[Position]>,
 }
 
 /// The path a name is below, as a text writes it (#1886): what the name
@@ -2412,7 +2421,7 @@ impl Outline {
                 _ => merged.push((start, end)),
             }
         }
-        let tokens = crate::tokenizer::rust::lex_rust(engine, text);
+        let tokens = rawr_runtime::tokenizer::rust::lex_rust(engine, text);
         let private = private_names(&tokens);
         let paths = Paths::new(&tokens);
         let mut starts = Vec::new();
@@ -2605,7 +2614,7 @@ fn head(start: Option<&str>) -> Head {
 /// starts, after a `{`, a `,` or an attribute's `]`: a private field's
 /// among them. A field a macro names (`$name: u32`) isn't, so it is read
 /// as public.
-fn private_names(tokens: &[(Token, Position)]) -> crate::Shared<[Position]> {
+fn private_names(tokens: &[(Token, Position)]) -> rawr_runtime::Shared<[Position]> {
     let mut names = Vec::new();
     let mut before: Option<&Token> = None;
     for (index, (token, position)) in tokens.iter().enumerate() {
@@ -2652,7 +2661,7 @@ fn inert_attribute(tokens: &[(Token, Position)]) -> Option<usize> {
                 depth += 1;
             }
             Token::RightBracket if depth == 1 => {
-                return crate::item::inert(path.into_iter()).then_some(index + 1);
+                return rawr_runtime::item::inert(path.into_iter()).then_some(index + 1);
             }
             Token::RightBracket => depth -= 1,
             Token::EOF => return None,
@@ -2774,10 +2783,10 @@ struct Outlines {
 mod tests {
     use super::{disk, outlines, Disk, Interface, Models, Native, Outline, Outlined};
     use super::{write_held, Held, Instances, Remembered, Text, Written};
-    use crate::program::source;
     use crate::resolve::Program;
-    use crate::Engine;
-    use crate::ImmutableString;
+    use rawr_runtime::program::source;
+    use rawr_runtime::Engine;
+    use rawr_runtime::ImmutableString;
     use sha2::{Digest as _, Sha256};
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -2799,7 +2808,8 @@ mod tests {
         disk: Option<&mut Disk>,
     ) -> Interface {
         let program = program(engine, text);
-        let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+        let runtime =
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
         let models = Models::new(&program, runtime, engine.host_registry().share(), engine);
         let native = Native::new(&program, &models.host);
         Interface::new(engine, &program, &models, remembered, disk, &native, None).unwrap()
@@ -2985,11 +2995,11 @@ mod tests {
     /// appears (D1166.3, #2698).
     #[test]
     fn a_kept_demand_read_holds_while_the_instances_it_looked_up_do() {
-        let template = crate::item::Key::new(
+        let template = rawr_runtime::item::Key::new(
             "app".into(),
             Box::default(),
             "from".into(),
-            crate::item::Kind::Function,
+            rawr_runtime::item::Kind::Function,
         );
         let names = |name: &str| Box::<[ImmutableString]>::from([ImmutableString::from(name)]);
         let instances = |each: &[(&str, u8)]| {
@@ -3024,11 +3034,11 @@ mod tests {
     /// instance it binds changes (D1167.2, #2698).
     #[test]
     fn a_lowering_stays_kept_while_the_instances_it_binds_do() {
-        let template = crate::item::Key::new(
+        let template = rawr_runtime::item::Key::new(
             "app".into(),
             Box::default(),
             "from".into(),
-            crate::item::Kind::Function,
+            rawr_runtime::item::Kind::Function,
         );
         let names = |name: &str| Box::<[ImmutableString]>::from([ImmutableString::from(name)]);
         let instance = |name: &str| (names(name), template.renamed(format!("from#{name}").into()));

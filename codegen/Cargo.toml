@@ -26,4 +26,5 @@ quote = "1.0.0"
 
 [dev-dependencies]
 rawr = { path = "..", version = "0.5.24", features = ["metadata"] }
+rawr-runtime = { path = "../runtime", version = "0.5.24" }
 trybuild = "1.0.0"

@@ -45,7 +45,7 @@ const MANIFEST_CARRIER: &[u8] = b"static GENERATED_MANIFEST: &[u8] = {\n\
 const RUNTIME_SOURCE: &[u8] = br#"
 pub use std::any::Any;
 pub use std::cell::RefCell;
-pub use __rawr_internal::{Dynamic, ImmutableString};
+pub use __rawr_runtime::{Dynamic, ImmutableString};
 
 #[derive(Clone, Copy)]
 pub struct Adapter { pub identity: [u8; 32], pub signature: [u8; 32], pub selector: [u8; 32], pub instance: [u8; 32], pub item: &'static str, pub bound: bool, pub application: bool, pub root: &'static str, pub witness: u8, pub arguments: u32, pub invoke: Invoke, pub file: &'static str }
@@ -68,7 +68,7 @@ impl Adapter {
 /// runner to.
 pub struct Surface {
     pub tables: &'static [&'static [Adapter]],
-    pub structural: &'static [__rawr_internal::host::structural::Row],
+    pub structural: &'static [__rawr_runtime::host::structural::Row],
     pub manifest: &'static [u8],
     pub bindings: &'static [u8],
     pub fingerprint: [u8; 32],
@@ -78,7 +78,7 @@ pub struct Surface {
 impl Surface {
     pub const fn new(
         tables: &'static [&'static [Adapter]],
-        structural: &'static [__rawr_internal::host::structural::Row],
+        structural: &'static [__rawr_runtime::host::structural::Row],
         manifest: &'static [u8],
         bindings: &'static [u8],
         fingerprint: [u8; 32],
@@ -109,9 +109,9 @@ impl Surface {
 
 pub type Project = fn(
     Box<dyn Any>,
-    &__rawr_internal::host::runtime::Call<'_>,
-    &__rawr_internal::host::runtime::Witness,
-) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>>;
+    &__rawr_runtime::host::runtime::Call<'_>,
+    &__rawr_runtime::host::runtime::Witness,
+) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>>;
 pub struct Arguments<'slice, 'value, 'arena> { pub values: &'slice mut [&'value mut Dynamic], pub arena: &'arena mut Arena }
 
 /// A script value's handle on one arena slot. Every script copy of it
@@ -174,12 +174,12 @@ impl Drop for Release {
             return;
         }
         // A handle may be dropped on any thread; the arena is the owner's.
-        __rawr_internal::future::on_owner(|| {
+        __rawr_runtime::future::on_owner(|| {
             let _ = with_arena(|_| Ok(()));
         });
     }
 }
-pub struct NativeSlot { pub generation: u64, pub value: Option<Box<dyn Any>>, pub homed: Option<Box<dyn Homed>>, pub leased: bool, pub debug: Option<DebugText>, pub display: Option<DebugText>, pub clone: Option<CloneValue>, pub relations: Relations, pub witness: Option<__rawr_internal::host::runtime::Witness>, pub project: Option<Project>, pub mapper: Option<[u8; 16]>, pub default_of: Option<[u8; 32]>, pub opaque: Option<OpaqueTable>, pub send: Option<SendValue>, pub name: &'static str }
+pub struct NativeSlot { pub generation: u64, pub value: Option<Box<dyn Any>>, pub homed: Option<Box<dyn Homed>>, pub leased: bool, pub debug: Option<DebugText>, pub display: Option<DebugText>, pub clone: Option<CloneValue>, pub relations: Relations, pub witness: Option<__rawr_runtime::host::runtime::Witness>, pub project: Option<Project>, pub mapper: Option<[u8; 16]>, pub default_of: Option<[u8; 32]>, pub opaque: Option<OpaqueTable>, pub send: Option<SendValue>, pub name: &'static str }
 
 /// A native value an iced view borrows lives in the application's home
 /// (D568): its slot reaches it there, and holds no value of its own.
@@ -349,13 +349,13 @@ pub struct DeferProbe<T>(pub std::cell::Cell<Option<T>>);
 
 #[allow(dead_code)]
 pub trait DeferSend<T> {
-    fn defer(&self, call: fn(T) -> Dynamic) -> Option<__rawr_internal::crossing::Proxy>;
+    fn defer(&self, call: fn(T) -> Dynamic) -> Option<__rawr_runtime::crossing::Proxy>;
 }
 
 impl<T: Send + 'static> DeferSend<T> for DeferProbe<T> {
-    fn defer(&self, call: fn(T) -> Dynamic) -> Option<__rawr_internal::crossing::Proxy> {
+    fn defer(&self, call: fn(T) -> Dynamic) -> Option<__rawr_runtime::crossing::Proxy> {
         let mut inputs = Some(self.0.take()?);
-        Some(__rawr_internal::crossing::Proxy::deferred(move || {
+        Some(__rawr_runtime::crossing::Proxy::deferred(move || {
             arena_access(|_| ())?;
             inputs.take().map(call)
         }))
@@ -364,11 +364,11 @@ impl<T: Send + 'static> DeferSend<T> for DeferProbe<T> {
 
 #[allow(dead_code)]
 pub trait DeferNot<T> {
-    fn defer(&self, call: fn(T) -> Dynamic) -> Option<__rawr_internal::crossing::Proxy>;
+    fn defer(&self, call: fn(T) -> Dynamic) -> Option<__rawr_runtime::crossing::Proxy>;
 }
 
 impl<T> DeferNot<T> for &DeferProbe<T> {
-    fn defer(&self, _: fn(T) -> Dynamic) -> Option<__rawr_internal::crossing::Proxy> {
+    fn defer(&self, _: fn(T) -> Dynamic) -> Option<__rawr_runtime::crossing::Proxy> {
         None
     }
 }
@@ -385,7 +385,7 @@ pub struct Moved {
     pub display: Option<DebugText>,
     pub clone: Option<CloneValue>,
     pub relations: Relations,
-    pub witness: Option<__rawr_internal::host::runtime::Witness>,
+    pub witness: Option<__rawr_runtime::host::runtime::Witness>,
     pub project: Option<Project>,
     pub mapper: Option<[u8; 16]>,
     pub default_of: Option<[u8; 32]>,
@@ -401,8 +401,8 @@ pub struct Moved {
 /// script value is made there. What holds the proxy, as the `Some` of a
 /// `filter_map`, is known now.
 #[allow(dead_code)]
-pub fn script_proxy(value: Dynamic) -> __rawr_internal::crossing::Proxy {
-    carried_proxy(value).unwrap_or_else(__rawr_internal::crossing::Proxy::new)
+pub fn script_proxy(value: Dynamic) -> __rawr_runtime::crossing::Proxy {
+    carried_proxy(value).unwrap_or_else(__rawr_runtime::crossing::Proxy::new)
 }
 
 /// A script future's output, polled in an arena of its own call or its
@@ -422,7 +422,7 @@ pub fn future_output(value: Dynamic) -> Dynamic {
 /// with the native values it holds there moved out with it, which go to
 /// the arena where it is first used (`script_proxy`); `value` back when
 /// it holds none there.
-fn carried_proxy(mut value: Dynamic) -> Result<__rawr_internal::crossing::Proxy, Dynamic> {
+fn carried_proxy(mut value: Dynamic) -> Result<__rawr_runtime::crossing::Proxy, Dynamic> {
     let moved = arena_access(|arena| arena.call.then(|| (arena.epoch, arena.move_out(&mut value))))
         .flatten()
         .filter(|(_, moved)| !moved.is_empty());
@@ -430,7 +430,7 @@ fn carried_proxy(mut value: Dynamic) -> Result<__rawr_internal::crossing::Proxy,
         return Err(value);
     };
     let mut pending = Some((value, moved));
-    Ok(__rawr_internal::crossing::Proxy::deferred(move || {
+    Ok(__rawr_runtime::crossing::Proxy::deferred(move || {
         let (value, released) = arena_access(|arena| {
             let (mut value, moved) = pending.take()?;
             let released = arena.move_in(&mut value, epoch, moved);
@@ -559,154 +559,154 @@ impl<T> WithoutSend for &DebugProbe<T> {
 
 #[allow(dead_code)]
 pub trait ViaSequenceClone<T> {
-    fn native_sequence_cloning(&self) -> Option<__rawr_internal::place::sequence::Cloning<T>>;
+    fn native_sequence_cloning(&self) -> Option<__rawr_runtime::place::sequence::Cloning<T>>;
 }
 
 impl<T: Clone> ViaSequenceClone<T> for DebugProbe<T> {
-    fn native_sequence_cloning(&self) -> Option<__rawr_internal::place::sequence::Cloning<T>> {
-        Some(__rawr_internal::place::sequence::cloning::<T>())
+    fn native_sequence_cloning(&self) -> Option<__rawr_runtime::place::sequence::Cloning<T>> {
+        Some(__rawr_runtime::place::sequence::cloning::<T>())
     }
 }
 
 #[allow(dead_code)]
 pub trait WithoutSequenceClone<T> {
-    fn native_sequence_cloning(&self) -> Option<__rawr_internal::place::sequence::Cloning<T>>;
+    fn native_sequence_cloning(&self) -> Option<__rawr_runtime::place::sequence::Cloning<T>>;
 }
 
 impl<T> WithoutSequenceClone<T> for &DebugProbe<T> {
-    fn native_sequence_cloning(&self) -> Option<__rawr_internal::place::sequence::Cloning<T>> {
+    fn native_sequence_cloning(&self) -> Option<__rawr_runtime::place::sequence::Cloning<T>> {
         None
     }
 }
 
 #[allow(dead_code)]
 pub trait ViaSequenceCopy<T> {
-    fn native_sequence_copying(&self) -> Option<__rawr_internal::place::sequence::Copying<T>>;
+    fn native_sequence_copying(&self) -> Option<__rawr_runtime::place::sequence::Copying<T>>;
 }
 
 impl<T: Copy> ViaSequenceCopy<T> for DebugProbe<T> {
-    fn native_sequence_copying(&self) -> Option<__rawr_internal::place::sequence::Copying<T>> {
-        Some(__rawr_internal::place::sequence::copying::<T>())
+    fn native_sequence_copying(&self) -> Option<__rawr_runtime::place::sequence::Copying<T>> {
+        Some(__rawr_runtime::place::sequence::copying::<T>())
     }
 }
 
 #[allow(dead_code)]
 pub trait WithoutSequenceCopy<T> {
-    fn native_sequence_copying(&self) -> Option<__rawr_internal::place::sequence::Copying<T>>;
+    fn native_sequence_copying(&self) -> Option<__rawr_runtime::place::sequence::Copying<T>>;
 }
 
 impl<T> WithoutSequenceCopy<T> for &DebugProbe<T> {
-    fn native_sequence_copying(&self) -> Option<__rawr_internal::place::sequence::Copying<T>> {
+    fn native_sequence_copying(&self) -> Option<__rawr_runtime::place::sequence::Copying<T>> {
         None
     }
 }
 
 #[allow(dead_code)]
 pub trait ViaSequenceEqual<T> {
-    fn native_sequence_comparing(&self) -> Option<__rawr_internal::place::sequence::Comparing<T>>;
+    fn native_sequence_comparing(&self) -> Option<__rawr_runtime::place::sequence::Comparing<T>>;
 }
 
 impl<T: PartialEq> ViaSequenceEqual<T> for DebugProbe<T> {
-    fn native_sequence_comparing(&self) -> Option<__rawr_internal::place::sequence::Comparing<T>> {
-        Some(__rawr_internal::place::sequence::comparing::<T>())
+    fn native_sequence_comparing(&self) -> Option<__rawr_runtime::place::sequence::Comparing<T>> {
+        Some(__rawr_runtime::place::sequence::comparing::<T>())
     }
 }
 
 #[allow(dead_code)]
 pub trait WithoutSequenceEqual<T> {
-    fn native_sequence_comparing(&self) -> Option<__rawr_internal::place::sequence::Comparing<T>>;
+    fn native_sequence_comparing(&self) -> Option<__rawr_runtime::place::sequence::Comparing<T>>;
 }
 
 impl<T> WithoutSequenceEqual<T> for &DebugProbe<T> {
-    fn native_sequence_comparing(&self) -> Option<__rawr_internal::place::sequence::Comparing<T>> {
+    fn native_sequence_comparing(&self) -> Option<__rawr_runtime::place::sequence::Comparing<T>> {
         None
     }
 }
 
 #[allow(dead_code)]
 pub trait ViaPlaceDebug<T> {
-    fn native_place_debugging(&self) -> Option<__rawr_internal::place::reading::Debugging<T>>;
+    fn native_place_debugging(&self) -> Option<__rawr_runtime::place::reading::Debugging<T>>;
 }
 
 impl<T: std::fmt::Debug> ViaPlaceDebug<T> for DebugProbe<T> {
-    fn native_place_debugging(&self) -> Option<__rawr_internal::place::reading::Debugging<T>> {
-        Some(__rawr_internal::place::reading::debugging::<T>())
+    fn native_place_debugging(&self) -> Option<__rawr_runtime::place::reading::Debugging<T>> {
+        Some(__rawr_runtime::place::reading::debugging::<T>())
     }
 }
 
 #[allow(dead_code)]
 pub trait WithoutPlaceDebug<T> {
-    fn native_place_debugging(&self) -> Option<__rawr_internal::place::reading::Debugging<T>>;
+    fn native_place_debugging(&self) -> Option<__rawr_runtime::place::reading::Debugging<T>>;
 }
 
 impl<T> WithoutPlaceDebug<T> for &DebugProbe<T> {
-    fn native_place_debugging(&self) -> Option<__rawr_internal::place::reading::Debugging<T>> {
+    fn native_place_debugging(&self) -> Option<__rawr_runtime::place::reading::Debugging<T>> {
         None
     }
 }
 
 #[allow(dead_code)]
 pub trait ViaPlaceDisplay<T> {
-    fn native_place_displaying(&self) -> Option<__rawr_internal::place::reading::Displaying<T>>;
+    fn native_place_displaying(&self) -> Option<__rawr_runtime::place::reading::Displaying<T>>;
 }
 
 impl<T: std::fmt::Display> ViaPlaceDisplay<T> for DebugProbe<T> {
-    fn native_place_displaying(&self) -> Option<__rawr_internal::place::reading::Displaying<T>> {
-        Some(__rawr_internal::place::reading::displaying::<T>())
+    fn native_place_displaying(&self) -> Option<__rawr_runtime::place::reading::Displaying<T>> {
+        Some(__rawr_runtime::place::reading::displaying::<T>())
     }
 }
 
 #[allow(dead_code)]
 pub trait WithoutPlaceDisplay<T> {
-    fn native_place_displaying(&self) -> Option<__rawr_internal::place::reading::Displaying<T>>;
+    fn native_place_displaying(&self) -> Option<__rawr_runtime::place::reading::Displaying<T>>;
 }
 
 impl<T> WithoutPlaceDisplay<T> for &DebugProbe<T> {
-    fn native_place_displaying(&self) -> Option<__rawr_internal::place::reading::Displaying<T>> {
+    fn native_place_displaying(&self) -> Option<__rawr_runtime::place::reading::Displaying<T>> {
         None
     }
 }
 
 #[allow(dead_code)]
 pub trait ViaPlacePartial<T> {
-    fn native_place_partial(&self) -> Option<__rawr_internal::place::reading::Partial<T>>;
+    fn native_place_partial(&self) -> Option<__rawr_runtime::place::reading::Partial<T>>;
 }
 
 impl<T: PartialOrd> ViaPlacePartial<T> for DebugProbe<T> {
-    fn native_place_partial(&self) -> Option<__rawr_internal::place::reading::Partial<T>> {
-        Some(__rawr_internal::place::reading::partial::<T>())
+    fn native_place_partial(&self) -> Option<__rawr_runtime::place::reading::Partial<T>> {
+        Some(__rawr_runtime::place::reading::partial::<T>())
     }
 }
 
 #[allow(dead_code)]
 pub trait WithoutPlacePartial<T> {
-    fn native_place_partial(&self) -> Option<__rawr_internal::place::reading::Partial<T>>;
+    fn native_place_partial(&self) -> Option<__rawr_runtime::place::reading::Partial<T>>;
 }
 
 impl<T> WithoutPlacePartial<T> for &DebugProbe<T> {
-    fn native_place_partial(&self) -> Option<__rawr_internal::place::reading::Partial<T>> {
+    fn native_place_partial(&self) -> Option<__rawr_runtime::place::reading::Partial<T>> {
         None
     }
 }
 
 #[allow(dead_code)]
 pub trait ViaPlaceTotal<T> {
-    fn native_place_total(&self) -> Option<__rawr_internal::place::reading::Total<T>>;
+    fn native_place_total(&self) -> Option<__rawr_runtime::place::reading::Total<T>>;
 }
 
 impl<T: Ord> ViaPlaceTotal<T> for DebugProbe<T> {
-    fn native_place_total(&self) -> Option<__rawr_internal::place::reading::Total<T>> {
-        Some(__rawr_internal::place::reading::total::<T>())
+    fn native_place_total(&self) -> Option<__rawr_runtime::place::reading::Total<T>> {
+        Some(__rawr_runtime::place::reading::total::<T>())
     }
 }
 
 #[allow(dead_code)]
 pub trait WithoutPlaceTotal<T> {
-    fn native_place_total(&self) -> Option<__rawr_internal::place::reading::Total<T>>;
+    fn native_place_total(&self) -> Option<__rawr_runtime::place::reading::Total<T>>;
 }
 
 impl<T> WithoutPlaceTotal<T> for &DebugProbe<T> {
-    fn native_place_total(&self) -> Option<__rawr_internal::place::reading::Total<T>> {
+    fn native_place_total(&self) -> Option<__rawr_runtime::place::reading::Total<T>> {
         None
     }
 }
@@ -850,10 +850,10 @@ macro_rules! insert_native {
 macro_rules! lent_reads {
     ($family:ty, $target:ty) => {{
         fn reach(
-            nonce: __rawr_internal::scope::Nonce,
+            nonce: __rawr_runtime::scope::Nonce,
             visit: &mut dyn FnMut(&dyn std::any::Any),
-        ) -> Result<(), __rawr_internal::scope::Error> {
-            __rawr_internal::scope::with_ref::<$family, _>(nonce, |value| visit(value))
+        ) -> Result<(), __rawr_runtime::scope::Error> {
+            __rawr_runtime::scope::with_ref::<$family, _>(nonce, |value| visit(value))
         }
         fn display(value: &dyn std::any::Any) -> Option<String> {
             #[allow(unused_imports)]
@@ -873,7 +873,7 @@ macro_rules! lent_reads {
             let target = value.downcast_ref::<$target>()?;
             (&$crate::__rawr_runner::debug_probe(target)).native_equal()?(value, other)
         }
-        __rawr_internal::scope::Reads::new(reach, display, debug, equal)
+        __rawr_runtime::scope::Reads::new(reach, display, debug, equal)
     }};
 }
 
@@ -930,7 +930,7 @@ macro_rules! lent_copy {
                 lent.accessor(false).map_err(failed)?;
             let mut copy = Err(Error::TypeMismatch);
             access(lent.nonce().bits(), &mut |value| copy = guard_copy!(value))
-                .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+                .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
             copy
         })
     };
@@ -1238,14 +1238,14 @@ pub fn pointer_count<P: Pointer>(value: &Dynamic) -> Option<(usize, usize)> {
 /// held while the call runs (`Balance`), where it counts them.
 #[allow(dead_code)]
 pub fn take_pointer<P: Pointer>(arena: &mut Arena, value: Dynamic) -> Result<(P, Balance<P>), Error> {
-    let (pointee, strong, only) = __rawr_internal::crossing::pointee(&value).ok_or(Error::TypeMismatch)?;
+    let (pointee, strong, only) = __rawr_runtime::crossing::pointee(&value).ok_or(Error::TypeMismatch)?;
     let handle = pointee.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch)?;
     let pointer = arena.point::<P>(handle.clone())?;
     if only {
         drop(arena.unhome(&handle)?);
         return Ok((pointer, Balance(Vec::new())));
     }
-    __rawr_internal::crossing::link(&value, pointer_count::<P>);
+    __rawr_runtime::crossing::link(&value, pointer_count::<P>);
     // `value` moves into the call, and the one rawr holds stands for one
     // of those left.
     let balance = Balance::of(&pointer, strong.saturating_sub(2));
@@ -1309,7 +1309,7 @@ impl<P: Pointer> Drop for PointerLent<P> {
 /// crossing.
 #[allow(dead_code)]
 pub fn lend_pointer<P: Pointer>(arena: &mut Arena, value: &Dynamic) -> Result<PointerLent<P>, Error> {
-    let (pointee, strong, _) = __rawr_internal::crossing::pointee(value).ok_or(Error::TypeMismatch)?;
+    let (pointee, strong, _) = __rawr_runtime::crossing::pointee(value).ok_or(Error::TypeMismatch)?;
     let handle = pointee.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch)?;
     let key = (handle.epoch, handle.slot, handle.generation);
     let shared = LENT_HOMES.with_borrow(|homes| {
@@ -1319,7 +1319,7 @@ pub fn lend_pointer<P: Pointer>(arena: &mut Arena, value: &Dynamic) -> Result<Po
         return Ok(PointerLent { lent: Some(lent), handle, pointer: std::marker::PhantomData });
     }
     let pointer = arena.point::<P>(handle.clone())?;
-    __rawr_internal::crossing::link(value, pointer_count::<P>);
+    __rawr_runtime::crossing::link(value, pointer_count::<P>);
     let balance = Balance::of(&pointer, strong.saturating_sub(1));
     drop(pointer);
     let homed = arena.unhome(&handle)?;
@@ -1346,7 +1346,7 @@ pub fn give_pointed<P: Pointer>(
         entry.clone = clone;
         entry.relations = relations;
     }
-    Ok(__rawr_internal::crossing::counted(Dynamic::from(handle), pointer_count::<P>))
+    Ok(__rawr_runtime::crossing::counted(Dynamic::from(handle), pointer_count::<P>))
 }
 
 /// [`give_pointed`] with the `Debug`, `Display`, `Clone`, `PartialEq`,
@@ -1417,7 +1417,7 @@ thread_local! {
 /// app()` from inside `launch` (D551.6).
 #[allow(dead_code)]
 pub fn lend<R>(arena: &mut Arena, call: impl FnOnce() -> R) -> R {
-    __rawr_internal::island::lend::lend(arena, call)
+    __rawr_runtime::island::lend::lend(arena, call)
 }
 
 /// An arena for one call on a thread that has none, as iced's executor
@@ -1536,11 +1536,11 @@ pub fn arrive(departed: &mut Option<Box<dyn Any + Send>>) -> bool {
         // loop that polls a task on the owner thread does (#2016).
         if carried
             && home.is_none()
-            && __rawr_internal::island::lend::with::<Arena, _>(|_| ()).is_some()
+            && __rawr_runtime::island::lend::with::<Arena, _>(|_| ()).is_some()
             && let Some(away) = departed.take().and_then(|away| away.downcast::<Departed>().ok())
         {
             let arena = arena_of(*away);
-            if let Some(lent) = __rawr_internal::island::lend::with(|lent: &mut Arena| std::mem::replace(lent, arena)) {
+            if let Some(lent) = __rawr_runtime::island::lend::with(|lent: &mut Arena| std::mem::replace(lent, arena)) {
                 VISITED.with_borrow_mut(|visited| visited.push(Visit::Lent(lent)));
                 return true;
             }
@@ -1615,7 +1615,7 @@ pub fn depart() -> Option<Box<dyn Any + Send>> {
     // The arena `arrive` took the place of, back where it was.
     let mut arena = match VISITED.with_borrow_mut(Vec::pop) {
         Some(Visit::Lent(home)) => {
-            __rawr_internal::island::lend::with(|lent: &mut Arena| std::mem::replace(lent, home))?
+            __rawr_runtime::island::lend::with(|lent: &mut Arena| std::mem::replace(lent, home))?
         }
         visit => {
             let arena = NATIVE_ARENA.with(|cell| cell.borrow_mut().take())?;
@@ -1684,7 +1684,7 @@ pub fn carry(value: &mut Dynamic, arena: &mut Arena) -> Option<Box<dyn Any + Sen
     }
     let home = arena.epoch;
     let mut moved = Vec::new();
-    __rawr_internal::crossing::rebind_captures(value, |capture| {
+    __rawr_runtime::crossing::rebind_captures(value, |capture| {
         moved.extend(arena.move_out(capture));
     });
     if moved.is_empty() {
@@ -1703,7 +1703,7 @@ pub fn carry(value: &mut Dynamic, arena: &mut Arena) -> Option<Box<dyn Any + Sen
         value.generation = 1;
     }
     let mut released = Vec::new();
-    __rawr_internal::crossing::rebind_captures(value, |capture| {
+    __rawr_runtime::crossing::rebind_captures(value, |capture| {
         capture.deep_scan(|held| {
             let Some(mut handle) = held.write_lock::<NativeHandle>() else {
                 return;
@@ -1767,7 +1767,7 @@ pub fn arena_access<R>(call: impl FnOnce(&mut Arena) -> R) -> Option<R> {
     NATIVE_ARENA
         .try_with(|cell| match cell.try_borrow_mut() {
             Ok(mut arena) => Some(call(arena.as_mut()?)),
-            Err(_) => __rawr_internal::island::lend::with(call),
+            Err(_) => __rawr_runtime::island::lend::with(call),
         })
         .ok()
         .flatten()
@@ -1781,7 +1781,7 @@ pub fn arena_read<R>(call: impl FnOnce(&Arena) -> R) -> Option<R> {
     NATIVE_ARENA
         .try_with(|cell| match cell.try_borrow() {
             Ok(arena) => Some(call(arena.as_ref()?)),
-            Err(_) => __rawr_internal::island::lend::with(|arena: &mut Arena| call(arena)),
+            Err(_) => __rawr_runtime::island::lend::with(|arena: &mut Arena| call(arena)),
         })
         .ok()
         .flatten()
@@ -1818,7 +1818,7 @@ pub enum Error {
     NotClone(&'static str),
     /// A value native code lent the call (D558.3), by its type's name,
     /// that can't be reached.
-    Lent(&'static str, __rawr_internal::scope::Error),
+    Lent(&'static str, __rawr_runtime::scope::Error),
     /// A value an iced view borrows, in the application's home, that
     /// can't be reached, as the home says (D568).
     Home(String),
@@ -1870,7 +1870,7 @@ impl Error {
         Some(match self {
             Self::MissingArgument => "an adapter ran without one of its arguments",
             Self::TypeMismatch => "a value reached an adapter as a type its signature doesn't take",
-            Self::Lent(_, __rawr_internal::scope::Error::Mismatch) => {
+            Self::Lent(_, __rawr_runtime::scope::Error::Mismatch) => {
                 "an adapter reached a lent value or a region's value as a type it doesn't hold"
             }
             Self::StaleHandle => "a crate value's handle was used after its value was released",
@@ -2076,8 +2076,8 @@ impl Arena {
 
     /// Why the value at `handle` has no `Debug` text here: its type has
     /// none, or it isn't in this arena. `None` when it has one.
-    pub fn unreadable(&self, handle: &NativeHandle) -> Option<__rawr_internal::debugger::Unreadable> {
-        use __rawr_internal::debugger::Unreadable;
+    pub fn unreadable(&self, handle: &NativeHandle) -> Option<__rawr_runtime::debugger::Unreadable> {
+        use __rawr_runtime::debugger::Unreadable;
         match self.slots.get(handle.slot as usize) {
             Some(entry) if handle.epoch == self.epoch && handle.generation == entry.generation => {
                 entry.debug.is_none().then_some(Unreadable::NoDebug(entry.name))
@@ -2305,7 +2305,7 @@ impl Arena {
     /// allocation ([`InPlace`]) the first time, and isn't copied. A value a
     /// view already shares stays in its `Rc`.
     #[allow(dead_code)]
-    pub fn lend_in_place(&mut self, handle: &NativeHandle, pins: &__rawr_internal::scope::Pins) -> Result<*const dyn Any, Error> {
+    pub fn lend_in_place(&mut self, handle: &NativeHandle, pins: &__rawr_runtime::scope::Pins) -> Result<*const dyn Any, Error> {
         self.settle(handle);
         if let Some(homed) = self.homed(handle) {
             let (keeper, pointer) = homed.lend().ok_or(Error::Leased)?;
@@ -2626,8 +2626,8 @@ impl Arena {
     pub fn project(
         &mut self,
         handle: NativeHandle,
-        call: &__rawr_internal::host::runtime::Call<'_>,
-    ) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
+        call: &__rawr_runtime::host::runtime::Call<'_>,
+    ) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
         if handle.epoch != self.epoch { return Err(runtime_error(Error::StaleHandle)); }
         let index = handle.slot as usize;
         let entry = self.slots.get(index).ok_or_else(|| runtime_error(Error::StaleHandle))?;
@@ -2657,7 +2657,7 @@ impl Arena {
         project(value, call, &witness)
     }
 
-    pub fn witness(&self, handle: NativeHandle) -> Option<&__rawr_internal::host::runtime::Witness> {
+    pub fn witness(&self, handle: NativeHandle) -> Option<&__rawr_runtime::host::runtime::Witness> {
         let index = handle.slot as usize;
         let entry = self.slots.get(index)?;
         // A value lent to a future keeps its witness.
@@ -2671,7 +2671,7 @@ impl Arena {
     pub fn attest(
         &mut self,
         handle: NativeHandle,
-        witness: __rawr_internal::host::runtime::Witness,
+        witness: __rawr_runtime::host::runtime::Witness,
     ) -> Result<(), Error> {
         let index = handle.slot as usize;
         let entry = self.slots.get_mut(index).ok_or(Error::StaleHandle)?;
@@ -2815,7 +2815,7 @@ impl Arena {
             && let Some(nonce) = LENDERS
                 .with_borrow(|lenders| lenders.get(&(handle.epoch, handle.slot, handle.generation)).copied())
         {
-            return __rawr_internal::scope::with_ref::<LenderF<T>, _>(nonce, |value| call(value))
+            return __rawr_runtime::scope::with_ref::<LenderF<T>, _>(nonce, |value| call(value))
                 .map_err(|error| Error::Lent(std::any::type_name::<T>(), error));
         }
         let index = self.index::<T>(&handle)?;
@@ -2949,7 +2949,7 @@ impl Arena {
         let value = self.slots[index].value.take().ok_or(Error::StaleHandle)?;
         let value = value.downcast::<T>().map_err(|_| Error::TypeMismatch)?;
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut yoke = __rawr_internal::island::place::Yoke::new(value, reach);
+        let mut yoke = __rawr_runtime::island::place::Yoke::new(value, reach);
         if yoke.target().is_some() {
             self.slots[index].homed = Some(Box::new(Yoked { id, yoke: RefCell::new(yoke) }));
         } else {
@@ -2988,7 +2988,7 @@ pub fn identity(value: &Dynamic) -> Option<[u64; 3]> {
 /// The native value `value` holds and its type's witness, moved out of
 /// this thread's arena for a static declared in a body, which keeps it for
 /// the program's life (D862).
-pub fn settled(value: &Dynamic) -> Option<Result<__rawr_internal::island::Settled, String>> {
+pub fn settled(value: &Dynamic) -> Option<Result<__rawr_runtime::island::Settled, String>> {
     let handle = value.read_lock::<NativeHandle>()?;
     Some(
         arena_access(|arena| {
@@ -3007,7 +3007,7 @@ pub fn settled(value: &Dynamic) -> Option<Result<__rawr_internal::island::Settle
 #[allow(dead_code)]
 pub fn lasting_argument<T: 'static>(arguments: &Arguments<'_, '_, '_>, index: usize) -> Result<&'static T, Error> {
     let value = arguments.values.get(index).ok_or(Error::MissingArgument)?;
-    __rawr_internal::place::statics::lasting::<T>(value)
+    __rawr_runtime::place::statics::lasting::<T>(value)
         .ok_or_else(|| Error::Value("borrowed value does not live long enough (E0597)".to_owned()))
 }
 
@@ -3017,7 +3017,7 @@ pub fn lasting_argument<T: 'static>(arguments: &Arguments<'_, '_, '_>, index: us
 /// give.
 pub fn lent_in_place(
     value: &Dynamic,
-    pins: Option<&__rawr_internal::scope::Pins>,
+    pins: Option<&__rawr_runtime::scope::Pins>,
 ) -> Option<Result<*const dyn Any, String>> {
     let handle = value.read_lock::<NativeHandle>()?;
     let Some(pins) = pins else {
@@ -3037,8 +3037,8 @@ pub fn lent_in_place(
 /// function by value (#1139), kept in this thread's arena with what its
 /// trampoline found of its type, as a value the runner made is.
 pub fn lodge(
-    given: __rawr_internal::island::Given,
-    witness: Option<&__rawr_internal::host::runtime::Witness>,
+    given: __rawr_runtime::island::Given,
+    witness: Option<&__rawr_runtime::host::runtime::Witness>,
 ) -> Result<Dynamic, String> {
     let (value, name, (debug, display, clone, equal, hash, order)) = given;
     let kept = arena_access(|arena| {
@@ -3062,23 +3062,23 @@ pub fn lodge(
 }
 
 pub fn install_arena(epoch: [u8; 32]) {
-    __rawr_internal::island::moves(moved);
-    __rawr_internal::island::settles(settled);
-    __rawr_internal::island::identifies(identity);
-    __rawr_internal::island::lends(lent_in_place);
-    __rawr_internal::island::lodges(lodge);
-    __rawr_internal::island::arenas(|| Box::new(CallArena::enter()));
-    __rawr_internal::island::travels(arrive, depart);
-    __rawr_internal::island::outputs(future_output);
-    __rawr_internal::island::awaits(native_future);
-    __rawr_internal::host::debug::register::<NativeHandle>();
-    __rawr_internal::host::display::register::<NativeHandle>();
-    __rawr_internal::host::debug::register::<__rawr_internal::scope::Scoped>();
-    __rawr_internal::host::display::register::<__rawr_internal::scope::Scoped>();
-    __rawr_internal::host::debug::register::<__rawr_internal::scope::Projected>();
-    __rawr_internal::host::display::register::<__rawr_internal::scope::Projected>();
-    __rawr_internal::host::debug::register::<__rawr_internal::scope::Lent>();
-    __rawr_internal::host::display::register::<__rawr_internal::scope::Lent>();
+    __rawr_runtime::island::moves(moved);
+    __rawr_runtime::island::settles(settled);
+    __rawr_runtime::island::identifies(identity);
+    __rawr_runtime::island::lends(lent_in_place);
+    __rawr_runtime::island::lodges(lodge);
+    __rawr_runtime::island::arenas(|| Box::new(CallArena::enter()));
+    __rawr_runtime::island::travels(arrive, depart);
+    __rawr_runtime::island::outputs(future_output);
+    __rawr_runtime::island::awaits(native_future);
+    __rawr_runtime::host::debug::register::<NativeHandle>();
+    __rawr_runtime::host::display::register::<NativeHandle>();
+    __rawr_runtime::host::debug::register::<__rawr_runtime::scope::Scoped>();
+    __rawr_runtime::host::display::register::<__rawr_runtime::scope::Scoped>();
+    __rawr_runtime::host::debug::register::<__rawr_runtime::scope::Projected>();
+    __rawr_runtime::host::display::register::<__rawr_runtime::scope::Projected>();
+    __rawr_runtime::host::debug::register::<__rawr_runtime::scope::Lent>();
+    __rawr_runtime::host::display::register::<__rawr_runtime::scope::Lent>();
     NATIVE_ARENA.with(|arena| *arena.borrow_mut() = Some(Arena::new(epoch)));
     // A new program's arena: the handles the last one gave out are stale.
     EXPORTED.with_borrow_mut(std::collections::HashMap::clear);
@@ -3114,7 +3114,7 @@ impl<T: 'static> PlaceHeld<T> {
     /// The value, lent `&mut` to a crate call in a lending region for as
     /// long as the region's owner keeps its leases (`Region::lease`), and
     /// given back to its slot after (#2698).
-    pub fn lend_to<'r>(mut self, region: &__rawr_internal::scope::Region<'r>) -> Result<&'r mut T, Error> {
+    pub fn lend_to<'r>(mut self, region: &__rawr_runtime::scope::Region<'r>) -> Result<&'r mut T, Error> {
         let value = self.value.take().ok_or(Error::StaleHandle)?;
         let handle = self.handle.clone();
         region
@@ -3171,14 +3171,14 @@ impl Drop for PlaceLease {
     }
 }
 
-pub fn place_slot_missing() -> Box<__rawr_internal::EvalAltResult> {
-    __rawr_internal::EvalAltResult::ErrorRuntime("the owned native place is borrowed, moved or on another thread".into(), __rawr_internal::Position::NONE).into()
+pub fn place_slot_missing() -> Box<__rawr_runtime::EvalAltResult> {
+    __rawr_runtime::EvalAltResult::ErrorRuntime("the owned native place is borrowed, moved or on another thread".into(), __rawr_runtime::Position::NONE).into()
 }
 
-impl<T: 'static> __rawr_internal::place::ownership::Owner<T> for PlaceLocal {
+impl<T: 'static> __rawr_runtime::place::ownership::Owner<T> for PlaceLocal {
     type Stored = PlaceSlot;
     type Vector = PlaceLocal;
-    fn store(value: T) -> Result<PlaceSlot, Box<__rawr_internal::EvalAltResult>> {
+    fn store(value: T) -> Result<PlaceSlot, Box<__rawr_runtime::EvalAltResult>> {
         Ok(PLACE_VALUES.with_borrow_mut(|values| {
             values.0 += 1;
             let slot = values.0;
@@ -3189,48 +3189,48 @@ impl<T: 'static> __rawr_internal::place::ownership::Owner<T> for PlaceLocal {
     fn access<R>(
         stored: &PlaceSlot,
         mutable: bool,
-        visit: impl FnOnce(__rawr_internal::place::Access<'_, T>) -> Result<R, Box<__rawr_internal::EvalAltResult>>,
-    ) -> Result<R, Box<__rawr_internal::EvalAltResult>> {
+        visit: impl FnOnce(__rawr_runtime::place::Access<'_, T>) -> Result<R, Box<__rawr_runtime::EvalAltResult>>,
+    ) -> Result<R, Box<__rawr_runtime::EvalAltResult>> {
         let value = PLACE_VALUES.with_borrow_mut(|values| values.1.remove(&stored.0)).ok_or_else(place_slot_missing)?;
         let mut lease = PlaceLease(stored.0, Some(value));
         let value = lease.1.as_mut().and_then(|value| value.downcast_mut::<T>()).ok_or_else(place_slot_missing)?;
-        visit(if mutable { __rawr_internal::place::Access::Mutable(value) } else { __rawr_internal::place::Access::Shared(value) })
+        visit(if mutable { __rawr_runtime::place::Access::Mutable(value) } else { __rawr_runtime::place::Access::Shared(value) })
     }
-    fn take(stored: &PlaceSlot) -> Result<T, Box<__rawr_internal::EvalAltResult>> {
+    fn take(stored: &PlaceSlot) -> Result<T, Box<__rawr_runtime::EvalAltResult>> {
         let value = PLACE_VALUES.with_borrow_mut(|values| values.1.remove(&stored.0)).ok_or_else(place_slot_missing)?;
         value.downcast::<T>().map(|value| *value).map_err(|_| place_slot_missing())
     }
-    fn restore(stored: &PlaceSlot, value: T) -> Result<(), Box<__rawr_internal::EvalAltResult>> {
+    fn restore(stored: &PlaceSlot, value: T) -> Result<(), Box<__rawr_runtime::EvalAltResult>> {
         PLACE_VALUES.with_borrow_mut(|values| values.1.insert(stored.0, Box::new(value)));
         Ok(())
     }
 }
 
-pub fn place_error(error: Error) -> Box<__rawr_internal::EvalAltResult> {
+pub fn place_error(error: Error) -> Box<__rawr_runtime::EvalAltResult> {
     runtime_error(error)
 }
 
-impl<T: 'static> __rawr_internal::place::ownership::Owner<T> for PlaceOwner<T> {
+impl<T: 'static> __rawr_runtime::place::ownership::Owner<T> for PlaceOwner<T> {
     type Stored = NativeHandle;
     // A native vector is owned where it is made, not in the arena, which
     // a callback's return may already hold.
     type Vector = PlaceLocal;
-    fn store(value: T) -> Result<NativeHandle, Box<__rawr_internal::EvalAltResult>> {
+    fn store(value: T) -> Result<NativeHandle, Box<__rawr_runtime::EvalAltResult>> {
         with_arena(|arena| arena.insert(value)).map_err(place_error)
     }
     fn access<R>(
         stored: &NativeHandle,
         mutable: bool,
-        visit: impl FnOnce(__rawr_internal::place::Access<'_, T>) -> Result<R, Box<__rawr_internal::EvalAltResult>>,
-    ) -> Result<R, Box<__rawr_internal::EvalAltResult>> {
+        visit: impl FnOnce(__rawr_runtime::place::Access<'_, T>) -> Result<R, Box<__rawr_runtime::EvalAltResult>>,
+    ) -> Result<R, Box<__rawr_runtime::EvalAltResult>> {
         let mut held = with_arena(|arena| arena.lease_place::<T>(stored.clone())).map_err(place_error)?;
         let value = &mut **held.value.as_mut().expect("native place lease retains its value until restored");
-        visit(if mutable { __rawr_internal::place::Access::Mutable(value) } else { __rawr_internal::place::Access::Shared(value) })
+        visit(if mutable { __rawr_runtime::place::Access::Mutable(value) } else { __rawr_runtime::place::Access::Shared(value) })
     }
-    fn take(stored: &NativeHandle) -> Result<T, Box<__rawr_internal::EvalAltResult>> {
+    fn take(stored: &NativeHandle) -> Result<T, Box<__rawr_runtime::EvalAltResult>> {
         with_arena(|arena| arena.take(stored.clone())).map_err(place_error)
     }
-    fn restore(stored: &NativeHandle, value: T) -> Result<(), Box<__rawr_internal::EvalAltResult>> {
+    fn restore(stored: &NativeHandle, value: T) -> Result<(), Box<__rawr_runtime::EvalAltResult>> {
         with_arena(|arena| { arena.restore(stored.clone(), Box::new(value)); Ok(()) }).map_err(place_error)
     }
 }
@@ -3289,7 +3289,7 @@ impl<T: Send + 'static> Drop for Held<T> {
             if returns.send(restored).is_err() {
                 return;
             }
-            __rawr_internal::future::on_owner(|| {
+            __rawr_runtime::future::on_owner(|| {
                 let _ = with_arena(|_| Ok(()));
             });
         }
@@ -3374,7 +3374,7 @@ impl<T> DefaultAbsent<T> for &DefaultProbe<T> {
 /// own type argument's.
 #[allow(dead_code)]
 pub fn materialize(
-    witness: Option<&__rawr_internal::host::runtime::Witness>,
+    witness: Option<&__rawr_runtime::host::runtime::Witness>,
     convert: impl FnOnce(&mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error>,
 ) -> Result<Dynamic, String> {
     with_arena(|arena| {
@@ -3393,7 +3393,7 @@ pub fn materialize(
 /// gave back: each is checked against the script type it stands for.
 #[allow(dead_code)]
 pub fn materialize_checked(
-    witness: Option<&__rawr_internal::host::runtime::Witness>,
+    witness: Option<&__rawr_runtime::host::runtime::Witness>,
     convert: impl FnOnce(&mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error>,
 ) -> Result<Dynamic, String> {
     let output = materialize(witness, convert)?;
@@ -3407,7 +3407,7 @@ pub fn take_primitive<T: 'static>(arguments: &mut Arguments<'_, '_, '_>, index: 
 }
 
 #[allow(dead_code)]
-pub fn take_std<T: __rawr_internal::crossing::Std>(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<T, Error> {
+pub fn take_std<T: __rawr_runtime::crossing::Std>(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<T, Error> {
     let value = arguments.values.get_mut(index).ok_or(Error::MissingArgument)?;
     T::take((**value).take()).ok_or(Error::TypeMismatch)
 }
@@ -3433,15 +3433,15 @@ pub fn take_range<T: Int>(arguments: &mut Arguments<'_, '_, '_>, index: usize) -
 #[allow(dead_code)]
 pub fn take_text(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<String, Error> {
     let value = arguments.values.get_mut(index).ok_or(Error::MissingArgument)?;
-    **value = __rawr_internal::cow::text((**value).take());
+    **value = __rawr_runtime::std_value::cow::text((**value).take());
     take_string(arguments, index)
 }
 
 #[allow(dead_code)]
 pub fn take_string(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<String, Error> {
     let value = (**arguments.values.get_mut(index).ok_or(Error::MissingArgument)?).take();
-    if let Some(place) = __rawr_internal::place::get(&value) {
-        __rawr_internal::place::take::<__rawr_internal::place::text::Text>(&place, place.witness())
+    if let Some(place) = __rawr_runtime::place::get(&value) {
+        __rawr_runtime::place::take::<__rawr_runtime::place::text::Text>(&place, place.witness())
             .map_err(|error| Error::Value(error.to_string()))
     } else {
         value.try_cast_result::<ImmutableString>().map(|value| value.to_string()).map_err(|_| Error::TypeMismatch)
@@ -3465,9 +3465,9 @@ pub fn native_handle(
 
 /// A script value an erased generic takes, as it is (D513.2).
 #[allow(dead_code)]
-pub fn take_value(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<__rawr_internal::Value, Error> {
+pub fn take_value(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<__rawr_runtime::Value, Error> {
     let value = arguments.values.get_mut(index).ok_or(Error::MissingArgument)?;
-    Ok(__rawr_internal::Value::from((**value).take()))
+    Ok(__rawr_runtime::Value::from((**value).take()))
 }
 
 /// The waker of the task a program's `&mut Context` polls for, which native
@@ -3476,7 +3476,7 @@ pub fn take_value(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result
 pub fn take_waker(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<std::task::Waker, Error> {
     let value = arguments.values.get(index).ok_or(Error::MissingArgument)?;
     value
-        .read_lock::<__rawr_internal::future::Waking>()
+        .read_lock::<__rawr_runtime::future::Waking>()
         .map(|context| context.waker().clone())
         .ok_or(Error::TypeMismatch)
 }
@@ -3484,15 +3484,15 @@ pub fn take_waker(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result
 /// A script future a generic item's `F: Future` takes, as the std future
 /// that runs it (D527).
 #[allow(dead_code)]
-pub fn take_script(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<__rawr_internal::future::Script, Error> {
-    take_future(arguments, index).map(__rawr_internal::future::Future::into_script)
+pub fn take_script(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<__rawr_runtime::future::Script, Error> {
+    take_future(arguments, index).map(__rawr_runtime::future::Future::into_script)
 }
 
 /// The core's future at argument `index`: a script future, or a native
 /// value whose opaque type is a future, as a program's own `impl Straw<..>`
 /// is, which its table makes one of where it was made.
 #[allow(dead_code)]
-pub fn take_future(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<__rawr_internal::future::Future, Error> {
+pub fn take_future(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<__rawr_runtime::future::Future, Error> {
     let mut value = (**arguments.values.get_mut(index).ok_or(Error::MissingArgument)?).take();
     let handle = value.read_lock::<NativeHandle>().map(|handle| handle.clone());
     if let Some(handle) = handle {
@@ -3501,7 +3501,7 @@ pub fn take_future(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Resul
         value = table.future(&mut Arguments { values: &mut values, arena: arguments.arena })?;
     }
     let future = value
-        .try_cast_result::<__rawr_internal::future::Future>()
+        .try_cast_result::<__rawr_runtime::future::Future>()
         .map_err(|_| Error::TypeMismatch)?;
     // Native code may poll it on another thread: the native values its body
     // captured go with it (`carry`).
@@ -3533,11 +3533,11 @@ pub fn native_future(mut value: Dynamic) -> Result<Dynamic, Dynamic> {
 /// script type they stand for, on the thread that owns the program.
 #[allow(dead_code)]
 pub fn check_values(
-    witness: Option<&__rawr_internal::host::runtime::Witness>,
+    witness: Option<&__rawr_runtime::host::runtime::Witness>,
     value: &Dynamic,
 ) -> Result<(), Error> {
     match witness {
-        Some(witness) => __rawr_internal::island::validate(witness, value).map_err(Error::Value),
+        Some(witness) => __rawr_runtime::island::validate(witness, value).map_err(Error::Value),
         None => Ok(()),
     }
 }
@@ -3545,11 +3545,11 @@ pub fn check_values(
 /// The value native code lent the call at argument `index` (D558.3), if
 /// that argument is one.
 #[allow(dead_code)]
-pub fn lent_value(arguments: &Arguments<'_, '_, '_>, index: usize) -> Option<__rawr_internal::scope::Lent> {
+pub fn lent_value(arguments: &Arguments<'_, '_, '_>, index: usize) -> Option<__rawr_runtime::scope::Lent> {
     arguments
         .values
         .get(index)
-        .and_then(|value| value.read_lock::<__rawr_internal::scope::Lent>().map(|lent| *lent))
+        .and_then(|value| value.read_lock::<__rawr_runtime::scope::Lent>().map(|lent| *lent))
 }
 
 /// Whether an argument at `indices` is a value native code lent and keeps
@@ -3569,7 +3569,7 @@ pub fn kept_lent(arguments: &Arguments<'_, '_, '_>, indices: &[usize]) -> bool {
 #[allow(dead_code)]
 pub enum ViewedArgument<T: 'static> {
     Shared(std::rc::Rc<T>),
-    Lent(__rawr_internal::scope::Lent),
+    Lent(__rawr_runtime::scope::Lent),
     Lasting(&'static T),
 }
 
@@ -3580,9 +3580,9 @@ pub enum ViewedArgument<T: 'static> {
 #[allow(dead_code)]
 pub fn kept_lend<T: 'static>(value: &Dynamic) -> bool {
     value
-        .read_lock::<__rawr_internal::scope::Lent>()
+        .read_lock::<__rawr_runtime::scope::Lent>()
         .map(|lent| *lent)
-        .or_else(|| __rawr_internal::island::lent_whole_of::<T>(value))
+        .or_else(|| __rawr_runtime::island::lent_whole_of::<T>(value))
         .is_some_and(|lent| lent.is_kept())
 }
 
@@ -3593,15 +3593,15 @@ impl<T: 'static> ViewedArgument<T> {
     pub fn of(arena: &mut Arena, value: Dynamic) -> Result<Self, Error> {
         // A static's place, of a body or of native code (D862), as a
         // crate's `&easing::EMPHASIZED` static is (#610).
-        if let Some(lasting) = __rawr_internal::place::statics::lasting::<T>(&value) {
+        if let Some(lasting) = __rawr_runtime::place::statics::lasting::<T>(&value) {
             return Ok(Self::Lasting(lasting));
         }
-        if let Some(lent) = value.read_lock::<__rawr_internal::scope::Lent>().map(|lent| *lent) {
+        if let Some(lent) = value.read_lock::<__rawr_runtime::scope::Lent>().map(|lent| *lent) {
             return Ok(Self::Lent(lent));
         }
         // A marked value native code lent whole, as `theme: &'a Theme` of
         // a marked `view<'a>`, by that lend (#1484).
-        if let Some(lent) = __rawr_internal::island::lent_whole_of::<T>(&value) {
+        if let Some(lent) = __rawr_runtime::island::lent_whole_of::<T>(&value) {
             return Ok(Self::Lent(lent));
         }
         let handle = value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch)?;
@@ -3614,13 +3614,13 @@ impl<T: 'static> ViewedArgument<T> {
     /// static's place is itself.
     pub fn reach<'p>(
         self,
-        pins: &'p __rawr_internal::scope::Pins,
-        lender: Option<&__rawr_internal::scope::Region<'p>>,
+        pins: &'p __rawr_runtime::scope::Pins,
+        lender: Option<&__rawr_runtime::scope::Region<'p>>,
     ) -> Result<&'p T, Error> {
         match self {
             Self::Shared(value) => Ok(pins.hold(value)),
             Self::Lent(lent) => lender
-                .ok_or(__rawr_internal::scope::Error::Mismatch)
+                .ok_or(__rawr_runtime::scope::Error::Mismatch)
                 .and_then(|region| region.lent::<T>(lent))
                 .map_err(|error| Error::Lent(lent.name(), error)),
             Self::Lasting(value) => Ok(value),
@@ -3638,8 +3638,8 @@ impl<T: 'static> ViewedArgument<T> {
 #[allow(dead_code)]
 pub enum ViewedSlice<T: 'static> {
     Shared(SliceLent<T>),
-    Lent(__rawr_internal::scope::Lent),
-    Held(__rawr_internal::place::slice::Held<T>),
+    Lent(__rawr_runtime::scope::Lent),
+    Held(__rawr_runtime::place::slice::Held<T>),
 }
 
 #[allow(dead_code)]
@@ -3647,15 +3647,15 @@ impl<T: 'static> ViewedSlice<T> {
     /// The slice `value` names: one native code lent, a native slice place
     /// held where it is, or an array of values in their slots.
     pub fn of(arena: &mut Arena, value: Dynamic) -> Result<Self, Error> {
-        if let Some(lent) = value.read_lock::<__rawr_internal::scope::Lent>().map(|lent| *lent) {
+        if let Some(lent) = value.read_lock::<__rawr_runtime::scope::Lent>().map(|lent| *lent) {
             return Ok(Self::Lent(lent));
         }
-        if let Some(place) = __rawr_internal::place::get(&value) {
-            if let Some(lent) = __rawr_internal::place::slice::kept(&place) {
+        if let Some(place) = __rawr_runtime::place::get(&value) {
+            if let Some(lent) = __rawr_runtime::place::slice::kept(&place) {
                 return Ok(Self::Lent(lent));
             }
             let arena: &mut dyn Any = arena;
-            return match __rawr_internal::place::slice::held::<T>(&place, arena) {
+            return match __rawr_runtime::place::slice::held::<T>(&place, arena) {
                 Some(held) => held.map(Self::Held).map_err(|error| Error::Value(error.to_string())),
                 None => Err(Error::Home("rawr can't keep this slice borrowed past the call yet".into())),
             };
@@ -3675,14 +3675,14 @@ impl<T: 'static> ViewedSlice<T> {
     /// (`scope::kept_slice`).
     pub fn reach<'p>(
         self,
-        pins: &'p __rawr_internal::scope::Pins,
-        lender: Option<&__rawr_internal::scope::Region<'p>>,
+        pins: &'p __rawr_runtime::scope::Pins,
+        lender: Option<&__rawr_runtime::scope::Region<'p>>,
     ) -> Result<&'p [T], Error> {
         match self {
             Self::Shared(slice) => Ok(&pins.hold(std::rc::Rc::new(slice))[..]),
             Self::Lent(lent) => match lender {
                 Some(region) => region.lent_slice::<T>(lent),
-                None => __rawr_internal::scope::kept_slice::<T>(lent),
+                None => __rawr_runtime::scope::kept_slice::<T>(lent),
             }
             .map_err(|error| Error::Lent(lent.name(), error)),
             Self::Held(held) => held.reach(pins).ok_or(Error::TypeMismatch),
@@ -3693,20 +3693,20 @@ impl<T: 'static> ViewedSlice<T> {
 /// The value in a scope frame's region at argument `index` (D558 tier 1),
 /// if that argument is one.
 #[allow(dead_code)]
-pub fn scoped_value(arguments: &Arguments<'_, '_, '_>, index: usize) -> Option<__rawr_internal::scope::Scoped> {
+pub fn scoped_value(arguments: &Arguments<'_, '_, '_>, index: usize) -> Option<__rawr_runtime::scope::Scoped> {
     arguments
         .values
         .get(index)
-        .and_then(|value| value.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped))
+        .and_then(|value| value.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped))
 }
 
 /// The value in a scope frame's region that the `Some` at argument `index`
 /// holds, as an `Option` of an opaque type holds a value a slot made in its
 /// region.
 #[allow(dead_code)]
-pub fn scoped_some(arguments: &Arguments<'_, '_, '_>, index: usize) -> Option<__rawr_internal::scope::Scoped> {
-    let option = arguments.values.get(index)?.read_lock::<__rawr_internal::option::Value>()?;
-    let scoped = option.as_ref()?.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped);
+pub fn scoped_some(arguments: &Arguments<'_, '_, '_>, index: usize) -> Option<__rawr_runtime::scope::Scoped> {
+    let option = arguments.values.get(index)?.read_lock::<__rawr_runtime::option::Value>()?;
+    let scoped = option.as_ref()?.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped);
     scoped
 }
 
@@ -3717,21 +3717,21 @@ pub fn scoped_some(arguments: &Arguments<'_, '_, '_>, index: usize) -> Option<__
 /// region ends first: a call that takes values of several frames runs in
 /// it, as `with_children([a, b])` of two `let`s does (#1329).
 #[allow(dead_code)]
-pub fn scoped_innermost(arguments: &Arguments<'_, '_, '_>, indices: &[usize]) -> Option<__rawr_internal::scope::Scoped> {
-    let scoped = |item: &Dynamic| item.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped);
+pub fn scoped_innermost(arguments: &Arguments<'_, '_, '_>, indices: &[usize]) -> Option<__rawr_runtime::scope::Scoped> {
+    let scoped = |item: &Dynamic| item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped);
     let mut handles = Vec::new();
     for value in indices.iter().filter_map(|index| arguments.values.get(*index)) {
         if let Some(handle) = scoped(value) {
             handles.push(handle);
-        } else if let Some(option) = value.read_lock::<__rawr_internal::option::Value>() {
+        } else if let Some(option) = value.read_lock::<__rawr_runtime::option::Value>() {
             handles.extend(option.as_ref().and_then(scoped));
-        } else if let Some(items) = value.read_lock::<__rawr_internal::Array>() {
+        } else if let Some(items) = value.read_lock::<__rawr_runtime::Array>() {
             for item in items.iter() {
                 match scoped(item) {
                     Some(handle) => handles.push(handle),
                     // A tuple, as each `(key, element)` of an array.
                     None => {
-                        if let Some(members) = item.read_lock::<__rawr_internal::Array>() {
+                        if let Some(members) = item.read_lock::<__rawr_runtime::Array>() {
                             handles.extend(members.iter().filter_map(scoped));
                         }
                     }
@@ -3739,7 +3739,7 @@ pub fn scoped_innermost(arguments: &Arguments<'_, '_, '_>, indices: &[usize]) ->
             }
         }
     }
-    __rawr_internal::scope::innermost(handles)
+    __rawr_runtime::scope::innermost(handles)
 }
 
 /// A value native code lent the call (D558.3) that an argument reaches,
@@ -3827,7 +3827,7 @@ pub fn reach_lent<T: 'static>(
 ) -> Result<(), Error> {
     // A static's place, of a body or of native code (D862), is lent where
     // it is, as rustc lends `&STATIC`; it is never lent mutably (E0596).
-    if let Some(lasting) = __rawr_internal::place::statics::lasting::<T>(&value) {
+    if let Some(lasting) = __rawr_runtime::place::statics::lasting::<T>(&value) {
         if mutable {
             return Err(Error::Value("cannot borrow a static item as mutable (E0596)".to_owned()));
         }
@@ -3841,13 +3841,13 @@ pub fn reach_lent<T: 'static>(
         if mutable {
             return Err(Error::Leased);
         }
-        return __rawr_internal::scope::with_ref::<LenderF<T>, _>(nonce, |value| visit(Reached::Shared(value)))
+        return __rawr_runtime::scope::with_ref::<LenderF<T>, _>(nonce, |value| visit(Reached::Shared(value)))
             .map_err(|error| Error::Lent(std::any::type_name::<T>(), error));
     }
     // An element of a slice native code lends, as a lent slice's `find`
     // gives one, is reached where it is.
-    if let Some(place) = __rawr_internal::place::get(&value) {
-        return __rawr_internal::place::reach_as::<T, _>(&place, mutable, |mut access| {
+    if let Some(place) = __rawr_runtime::place::get(&value) {
+        return __rawr_runtime::place::reach_as::<T, _>(&place, mutable, |mut access| {
             if mutable {
                 visit(Reached::Mutable(access.write()?));
             } else {
@@ -3860,9 +3860,9 @@ pub fn reach_lent<T: 'static>(
     // A marked value native code lent whole is reached by that lend, so
     // native code is given its own reference back, as rustc reborrows it
     // (#1484).
-    let lent = match value.read_lock::<__rawr_internal::scope::Lent>().map(|lent| *lent) {
+    let lent = match value.read_lock::<__rawr_runtime::scope::Lent>().map(|lent| *lent) {
         Some(lent) => lent,
-        None => __rawr_internal::island::lent_whole_of::<T>(&value).ok_or(Error::TypeMismatch)?,
+        None => __rawr_runtime::island::lent_whole_of::<T>(&value).ok_or(Error::TypeMismatch)?,
     };
     let failed = |error| Error::Lent(lent.name(), error);
     let reached = if mutable {
@@ -3872,21 +3872,21 @@ pub fn reach_lent<T: 'static>(
         let access: fn(u64, &mut dyn FnMut(&T)) -> Result<(), u8> = lent.accessor(false).map_err(failed)?;
         access(lent.nonce().bits(), &mut |value| visit(Reached::Shared(value)))
     };
-    reached.map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))
+    reached.map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))
 }
 
 /// Reach a native sequence/text place through its exact descriptor.
 #[allow(dead_code)]
-pub fn reach_place<P: __rawr_internal::place::Policy>(
+pub fn reach_place<P: __rawr_runtime::place::Policy>(
     value: Dynamic,
     mutable: bool,
     visit: &mut dyn FnMut(Reached<'_>),
 ) -> Result<(), Error> {
-    let place = __rawr_internal::place::get(&value).ok_or(Error::TypeMismatch)?;
-    __rawr_internal::place::reach::<P, _>(&place, place.witness(), mutable, |value| {
+    let place = __rawr_runtime::place::get(&value).ok_or(Error::TypeMismatch)?;
+    __rawr_runtime::place::reach::<P, _>(&place, place.witness(), mutable, |value| {
         match value {
-            __rawr_internal::place::Access::Shared(value) => visit(Reached::Shared(value)),
-            __rawr_internal::place::Access::Mutable(value) => visit(Reached::Mutable(value)),
+            __rawr_runtime::place::Access::Shared(value) => visit(Reached::Shared(value)),
+            __rawr_runtime::place::Access::Mutable(value) => visit(Reached::Mutable(value)),
         }
         Ok(())
     }).map_err(|error| Error::Value(error.to_string()))
@@ -3898,12 +3898,12 @@ pub fn reach_place<P: __rawr_internal::place::Policy>(
 #[derive(Clone)]
 pub enum Lender {
     Handle(NativeHandle),
-    Lent(__rawr_internal::scope::Lent),
+    Lent(__rawr_runtime::scope::Lent),
     /// A field a pattern borrowed from another value (#783).
-    Projected(__rawr_internal::scope::Projected),
+    Projected(__rawr_runtime::scope::Projected),
     /// An element of a native slice, as one of a `static BLOCKS:
     /// &[Block]` a pattern reads (#1291).
-    Place(__rawr_internal::place::Place),
+    Place(__rawr_runtime::place::Place),
 }
 
 #[allow(dead_code)]
@@ -3911,13 +3911,13 @@ impl Lender {
     /// The lender `value` names: a value in an arena slot, one native code
     /// lent, or a field borrowed from another value.
     pub fn of(value: &Dynamic) -> Result<Self, Error> {
-        if let Some(lent) = value.read_lock::<__rawr_internal::scope::Lent>() {
+        if let Some(lent) = value.read_lock::<__rawr_runtime::scope::Lent>() {
             return Ok(Self::Lent(*lent));
         }
-        if let Some(projected) = value.read_lock::<__rawr_internal::scope::Projected>() {
+        if let Some(projected) = value.read_lock::<__rawr_runtime::scope::Projected>() {
             return Ok(Self::Projected(projected.clone()));
         }
-        if let Some(place) = __rawr_internal::place::get(value) {
+        if let Some(place) = __rawr_runtime::place::get(value) {
             return Ok(Self::Place(place));
         }
         value
@@ -3930,9 +3930,9 @@ impl Lender {
 /// What a reach of a lender failed with, as the adapter that reached it
 /// reports it.
 #[allow(dead_code)]
-pub fn unreached(error: Box<__rawr_internal::EvalAltResult>) -> Error {
+pub fn unreached(error: Box<__rawr_runtime::EvalAltResult>) -> Error {
     match *error {
-        __rawr_internal::EvalAltResult::ErrorRuntime(message, _) => Error::Unreached(message.to_string()),
+        __rawr_runtime::EvalAltResult::ErrorRuntime(message, _) => Error::Unreached(message.to_string()),
         error => Error::Unreached(error.to_string()),
     }
 }
@@ -3940,13 +3940,13 @@ pub fn unreached(error: Box<__rawr_internal::EvalAltResult>) -> Error {
 /// A receiver's family: its `Fixed` one, so its frame proves its type to a
 /// field's projection (D1163.2).
 #[allow(dead_code)]
-pub type LenderF<T> = __rawr_internal::scope::Fixed<T>;
+pub type LenderF<T> = __rawr_runtime::scope::Fixed<T>;
 
 thread_local! {
     /// The arena slots a lent slice's operation has claimed on this
     /// thread, by arena, slot and generation: a nested operation on a slice the
     /// same value lends shares the claim, as Rust's shared borrows do.
-    pub static LENDERS: RefCell<std::collections::BTreeMap<([u8; 32], u32, u64), __rawr_internal::scope::Nonce>> =
+    pub static LENDERS: RefCell<std::collections::BTreeMap<([u8; 32], u32, u64), __rawr_runtime::scope::Nonce>> =
         const { RefCell::new(std::collections::BTreeMap::new()) };
 }
 
@@ -3967,7 +3967,7 @@ impl Drop for Lending {
 #[allow(dead_code)]
 pub struct Yoked<U: ?Sized + 'static> {
     pub id: u64,
-    pub yoke: RefCell<__rawr_internal::island::place::Yoke<U>>,
+    pub yoke: RefCell<__rawr_runtime::island::place::Yoke<U>>,
 }
 
 impl<U: ?Sized + 'static> Homed for Yoked<U> {
@@ -4014,7 +4014,7 @@ impl<U: ?Sized + 'static> YokeEnd<U> {
 
     /// `body` of the guard's target, while the guard lasts.
     pub fn with<R>(&self, arena: &Arena, body: impl FnOnce(&mut U) -> R) -> Result<R, Error> {
-        let ended = || Error::Lent(std::any::type_name::<U>(), __rawr_internal::scope::Error::Expired);
+        let ended = || Error::Lent(std::any::type_name::<U>(), __rawr_runtime::scope::Error::Expired);
         let yoked = arena
             .homed(&self.handle)
             .and_then(|homed| homed.as_any().downcast_ref::<Yoked<U>>())
@@ -4081,7 +4081,7 @@ impl<U: ?Sized + 'static> Unlend for Unyoke<U> {
 /// The lend that holds the value of the crate value handle `value`, while
 /// its slot has leased it to lend shared.
 #[allow(dead_code)]
-pub fn lender_nonce(value: &Dynamic) -> Option<__rawr_internal::scope::Nonce> {
+pub fn lender_nonce(value: &Dynamic) -> Option<__rawr_runtime::scope::Nonce> {
     let handle = value.read_lock::<NativeHandle>()?;
     LENDERS.with_borrow(|lenders| lenders.get(&(handle.epoch, handle.slot, handle.generation)).copied())
 }
@@ -4094,7 +4094,7 @@ pub fn lender_nonce(value: &Dynamic) -> Option<__rawr_internal::scope::Nonce> {
 pub fn share_lender<T: 'static>(
     lender: &Lender,
     arena: &mut dyn Any,
-) -> Result<std::rc::Rc<dyn Any>, Box<__rawr_internal::EvalAltResult>> {
+) -> Result<std::rc::Rc<dyn Any>, Box<__rawr_runtime::EvalAltResult>> {
     let Lender::Handle(handle) = lender else {
         return Err(place_error(Error::Home("rawr can't keep a slice of this receiver borrowed past the call yet".into())));
     };
@@ -4113,10 +4113,10 @@ pub fn read_matched<T: 'static>(
     arguments: &mut Arguments<'_, '_, '_>,
     read: &mut dyn FnMut(&T),
 ) -> Result<(), Error> {
-    let place = arguments.values.first().and_then(|value| __rawr_internal::place::get(value));
+    let place = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value));
     match (place, lent_value(arguments, 0)) {
         (Some(place), _) => lend(arguments.arena, || {
-            __rawr_internal::place::reach_as::<T, _>(&place, false, |input| {
+            __rawr_runtime::place::reach_as::<T, _>(&place, false, |input| {
                 read(input.read());
                 Ok(())
             })
@@ -4131,11 +4131,11 @@ pub fn read_matched<T: 'static>(
                 read(input);
                 reached = true;
             })
-            .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+            .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
             if reached {
                 Ok(())
             } else {
-                Err(failed(__rawr_internal::scope::Error::Busy))
+                Err(failed(__rawr_runtime::scope::Error::Busy))
             }
         }
         (None, None) => {
@@ -4160,10 +4160,10 @@ pub fn store_field<T: 'static, V>(
     // An element of a native place, as `child` of `let child = &mut
     // tree.children[0]` (#2698): changed where it is, inside one claim of
     // the place, with the arena lent so the claim can reach its owner.
-    if let Some(place) = arguments.values.first().and_then(|value| __rawr_internal::place::get(value)) {
+    if let Some(place) = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value)) {
         let value = value.take().ok_or(Error::TypeMismatch)?;
         lend(arguments.arena, || {
-            __rawr_internal::place::reach_as::<T, _>(&place, true, |mut receiver| {
+            __rawr_runtime::place::reach_as::<T, _>(&place, true, |mut receiver| {
                 store(receiver.write()?, value);
                 Ok(())
             })
@@ -4181,9 +4181,9 @@ pub fn store_field<T: 'static, V>(
                     store(receiver, value);
                 }
             })
-            .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+            .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
             if value.is_some() {
-                return Err(failed(__rawr_internal::scope::Error::Busy));
+                return Err(failed(__rawr_runtime::scope::Error::Busy));
             }
         }
         None => {
@@ -4200,10 +4200,10 @@ pub fn store_field<T: 'static, V>(
 /// project it, and the field is reached through the whole value.
 #[allow(dead_code)]
 pub fn field_frame<T: 'static, F: 'static>(
-    lent: &__rawr_internal::scope::Lent,
-    field: __rawr_internal::scope::Field<T, F>,
-) -> Result<Option<__rawr_internal::scope::Nonce>, Error> {
-    __rawr_internal::scope::field(lent, field).map_err(|error| Error::Lent(field.name(), error))
+    lent: &__rawr_runtime::scope::Lent,
+    field: __rawr_runtime::scope::Field<T, F>,
+) -> Result<Option<__rawr_runtime::scope::Nonce>, Error> {
+    __rawr_runtime::scope::field(lent, field).map_err(|error| Error::Lent(field.name(), error))
 }
 
 /// Read `field` of the value `lent` lends, shared, by `read`: through the
@@ -4213,12 +4213,12 @@ pub fn field_frame<T: 'static, F: 'static>(
 /// value reads through this one body.
 #[allow(dead_code)]
 pub fn read_lent_field<T: 'static, F: 'static>(
-    lent: &__rawr_internal::scope::Lent,
-    field: __rawr_internal::scope::Field<T, F>,
+    lent: &__rawr_runtime::scope::Lent,
+    field: __rawr_runtime::scope::Field<T, F>,
     read: &mut dyn FnMut(&F),
 ) -> Result<(), Error> {
     if let Some(nonce) = field_frame(lent, field)? {
-        return __rawr_internal::scope::with_ref::<__rawr_internal::scope::Fixed<F>, _>(nonce, |value| read(value))
+        return __rawr_runtime::scope::with_ref::<__rawr_runtime::scope::Fixed<F>, _>(nonce, |value| read(value))
             .map_err(|error| Error::Lent(field.name(), error));
     }
     let failed = |error| Error::Lent(lent.name(), error);
@@ -4228,11 +4228,11 @@ pub fn read_lent_field<T: 'static, F: 'static>(
         read(field.of(value));
         reached = true;
     })
-    .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+    .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
     if reached {
         Ok(())
     } else {
-        Err(failed(__rawr_internal::scope::Error::Busy))
+        Err(failed(__rawr_runtime::scope::Error::Busy))
     }
 }
 
@@ -4244,12 +4244,12 @@ pub fn read_lent_field<T: 'static, F: 'static>(
 pub fn store_lent_field<T: 'static, V: 'static>(
     arguments: &mut Arguments<'_, '_, '_>,
     value: V,
-    field: __rawr_internal::scope::Field<T, V>,
+    field: __rawr_runtime::scope::Field<T, V>,
     store: fn(&mut T, V),
 ) -> Result<Dynamic, Error> {
     if let Some(lent) = lent_value(arguments, 0) {
         if let Some(nonce) = field_frame(&lent, field)? {
-            __rawr_internal::scope::with::<__rawr_internal::scope::Fixed<V>, _>(nonce, move |slot| *slot = value)
+            __rawr_runtime::scope::with::<__rawr_runtime::scope::Fixed<V>, _>(nonce, move |slot| *slot = value)
                 .map_err(|error| Error::Lent(field.name(), error))?;
             return Ok(Dynamic::UNIT);
         }
@@ -4267,9 +4267,9 @@ pub fn variant_test<T: 'static>(
     let mut found = false;
     read_matched::<T>(arguments, &mut |input| found = test(input))?;
     Ok(if found {
-        __rawr_internal::option::some(Dynamic::from(()))
+        __rawr_runtime::option::some(Dynamic::from(()))
     } else {
-        __rawr_internal::option::none()
+        __rawr_runtime::option::none()
     })
 }
 
@@ -4280,8 +4280,8 @@ pub fn variant_test<T: 'static>(
 #[allow(dead_code)]
 pub fn reach_lender<T: 'static>(
     lender: &Lender,
-    visit: &mut dyn FnMut(&T) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>>,
-) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
+    visit: &mut dyn FnMut(&T) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>>,
+) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
     let handle = match lender {
         Lender::Projected(projected) => {
             return projected.open(&mut |lent| reach_lender(&Lender::Lent(lent), visit));
@@ -4291,19 +4291,19 @@ pub fn reach_lender<T: 'static>(
             let access: fn(u64, &mut dyn FnMut(&T)) -> Result<(), u8> = lent.accessor(false).map_err(failed)?;
             let mut result = None;
             access(lent.nonce().bits(), &mut |value| result = Some(visit(value)))
-                .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
-            return result.unwrap_or_else(|| Err(failed(__rawr_internal::scope::Error::Busy)));
+                .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
+            return result.unwrap_or_else(|| Err(failed(__rawr_runtime::scope::Error::Busy)));
         }
         Lender::Place(place) => {
-            return __rawr_internal::place::reach_as::<T, _>(place, false, |value| visit(value.read()));
+            return __rawr_runtime::place::reach_as::<T, _>(place, false, |value| visit(value.read()));
         }
         Lender::Handle(handle) => handle,
     };
     fn claimed<T: 'static>(
-        nonce: __rawr_internal::scope::Nonce,
-        visit: &mut dyn FnMut(&T) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>>,
-    ) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
-        __rawr_internal::scope::with_ref::<LenderF<T>, _>(nonce, |value| visit(value))
+        nonce: __rawr_runtime::scope::Nonce,
+        visit: &mut dyn FnMut(&T) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>>,
+    ) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
+        __rawr_runtime::scope::with_ref::<LenderF<T>, _>(nonce, |value| visit(value))
             .map_err(|error| place_error(Error::Value(error.to_string())))?
     }
     let key = (handle.epoch, handle.slot, handle.generation);
@@ -4322,7 +4322,7 @@ pub fn reach_lender<T: 'static>(
             .map_err(place_error)?;
     };
     let value = &**held.value.as_ref().expect("a leased receiver holds its value until restored");
-    __rawr_internal::scope::lend_ref::<LenderF<T>, _>(value, |nonce| {
+    __rawr_runtime::scope::lend_ref::<LenderF<T>, _>(value, |nonce| {
         LENDERS.with_borrow_mut(|lenders| lenders.insert(key, nonce));
         let _lending = Lending(key);
         claimed(nonce, visit)
@@ -4361,8 +4361,8 @@ impl<T: 'static> Lends<T> {
     pub fn reach(
         self,
         lender: &Lender,
-        visit: &mut dyn FnMut(&T) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>>,
-    ) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
+        visit: &mut dyn FnMut(&T) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>>,
+    ) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
         reach_lender(lender, visit)
     }
 
@@ -4372,7 +4372,7 @@ impl<T: 'static> Lends<T> {
         self,
         lender: &Lender,
         arena: &mut dyn Any,
-    ) -> Result<std::rc::Rc<dyn Any>, Box<__rawr_internal::EvalAltResult>> {
+    ) -> Result<std::rc::Rc<dyn Any>, Box<__rawr_runtime::EvalAltResult>> {
         share_lender::<T>(lender, arena)
     }
 
@@ -4383,8 +4383,8 @@ impl<T: 'static> Lends<T> {
         self,
         receiver: std::rc::Rc<dyn Any>,
         slice: impl Fn(&T) -> &[E] + 'static,
-    ) -> __rawr_internal::place::slice::SliceHold<E> {
-        __rawr_internal::place::slice::SliceHold::of(receiver, slice)
+    ) -> __rawr_runtime::place::slice::SliceHold<E> {
+        __rawr_runtime::place::slice::SliceHold::of(receiver, slice)
     }
 }
 
@@ -4397,22 +4397,22 @@ impl<T: 'static> Lends<T> {
 #[allow(dead_code)]
 pub fn reach_lender_mut<T: 'static>(
     lender: &Lender,
-    visit: &mut dyn FnMut(&mut T) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>>,
-) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
+    visit: &mut dyn FnMut(&mut T) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>>,
+) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
     let handle = match lender {
         Lender::Projected(projected) => {
-            return Err(place_error(Error::Lent(projected.name(), __rawr_internal::scope::Error::ReadOnly)));
+            return Err(place_error(Error::Lent(projected.name(), __rawr_runtime::scope::Error::ReadOnly)));
         }
         Lender::Lent(lent) => {
             let failed = |error| place_error(Error::Lent(lent.name(), error));
             let access: fn(u64, &mut dyn FnMut(&mut T)) -> Result<(), u8> = lent.accessor(true).map_err(failed)?;
             let mut result = None;
             access(lent.nonce().bits(), &mut |value| result = Some(visit(value)))
-                .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
-            return result.unwrap_or_else(|| Err(failed(__rawr_internal::scope::Error::Busy)));
+                .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
+            return result.unwrap_or_else(|| Err(failed(__rawr_runtime::scope::Error::Busy)));
         }
         Lender::Place(place) => {
-            return __rawr_internal::place::reach_as::<T, _>(place, true, |mut value| visit(value.write()?));
+            return __rawr_runtime::place::reach_as::<T, _>(place, true, |mut value| visit(value.write()?));
         }
         Lender::Handle(handle) => handle,
     };
@@ -4471,10 +4471,10 @@ fn found_lent(
     lendable: &[(usize, bool, Reach)],
 ) -> Vec<(usize, bool, Dynamic, Reach)> {
     let lent = |value: &Dynamic| {
-        value.is::<__rawr_internal::scope::Lent>()
-            || __rawr_internal::place::get(value).is_some()
+        value.is::<__rawr_runtime::scope::Lent>()
+            || __rawr_runtime::place::get(value).is_some()
             || lender_nonce(value).is_some()
-            || __rawr_internal::island::lends_whole(value)
+            || __rawr_runtime::island::lends_whole(value)
     };
     lendable
         .iter()
@@ -4494,10 +4494,10 @@ fn found_lent(
 /// Whether `value` is an element of a slice a crate value lends, or the
 /// `Some` of an `Option<&T>` holds one.
 fn is_placed(value: &Dynamic) -> bool {
-    __rawr_internal::place::get(value).is_some()
+    __rawr_runtime::place::get(value).is_some()
         || value
             .read_lock::<Option<Dynamic>>()
-            .is_some_and(|option| option.as_ref().and_then(__rawr_internal::place::get).is_some())
+            .is_some_and(|option| option.as_ref().and_then(__rawr_runtime::place::get).is_some())
 }
 
 /// Run `body` with the `&[T]` argument at `index` reached where it is,
@@ -4505,7 +4505,7 @@ fn is_placed(value: &Dynamic) -> bool {
 /// (#1291): the call borrows the elements in place, and none moves or is
 /// copied. `None` for another value, which `body` takes from the arena.
 #[allow(dead_code)]
-pub fn with_slice_argument<E: __rawr_internal::place::Policy>(
+pub fn with_slice_argument<E: __rawr_runtime::place::Policy>(
     arguments: &mut Arguments<'_, '_, '_>,
     index: usize,
     body: &mut dyn FnMut(&mut Arguments<'_, '_, '_>, Option<&[E::Value]>) -> Result<Dynamic, Error>,
@@ -4517,23 +4517,23 @@ pub fn with_slice_argument<E: __rawr_internal::place::Policy>(
         let access: fn(u64, &mut dyn FnMut(&[E::Value])) -> Result<(), u8> = lent.accessor(false).map_err(failed)?;
         let mut result = None;
         access(lent.nonce().bits(), &mut |slice| result = Some(body(&mut *arguments, Some(slice))))
-            .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
-        return result.ok_or_else(|| failed(__rawr_internal::scope::Error::Busy))?;
+            .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
+        return result.ok_or_else(|| failed(__rawr_runtime::scope::Error::Busy))?;
     }
-    let Some(place) = arguments.values.get(index).and_then(|value| __rawr_internal::place::get(value)) else {
+    let Some(place) = arguments.values.get(index).and_then(|value| __rawr_runtime::place::get(value)) else {
         return body(arguments, None);
     };
     // A slice a crate method lends from a receiver its slot shares, read
     // through that share, so a call whose output keeps the slice borrowed
     // shares the same receiver (`ViewedSlice::Held`) and none is leased.
     let arena: &mut dyn Any = &mut *arguments.arena;
-    if let Some(Ok(held)) = __rawr_internal::place::slice::held::<E::Value>(&place, arena) {
+    if let Some(Ok(held)) = __rawr_runtime::place::slice::held::<E::Value>(&place, arena) {
         let slice = held.get().ok_or(Error::TypeMismatch)?;
         return body(arguments, Some(slice));
     }
     let Arguments { values, arena } = arguments;
     lend(arena, || {
-        __rawr_internal::place::slice::reach::<E, _>(&place, place.witness(), false, |slice| {
+        __rawr_runtime::place::slice::reach::<E, _>(&place, place.witness(), false, |slice| {
             Ok(with_arena(|arena| body(&mut Arguments { values, arena }, Some(slice.read()))))
         })
     })
@@ -4547,12 +4547,12 @@ pub fn with_slice_argument<E: __rawr_internal::place::Policy>(
 /// given, pinned for the runner's life ([`pin_slice`]), as rustc promotes
 /// `&[Block::Md("..")]` to a `'static`.
 #[allow(dead_code)]
-pub fn with_lasting_slice_argument<E: __rawr_internal::place::Policy>(
+pub fn with_lasting_slice_argument<E: __rawr_runtime::place::Policy>(
     arguments: &mut Arguments<'_, '_, '_>,
     index: usize,
     body: &mut dyn FnMut(&mut Arguments<'_, '_, '_>, &'static [E::Value]) -> Result<Dynamic, Error>,
 ) -> Result<Dynamic, Error> {
-    let Some(place) = arguments.values.get(index).and_then(|value| __rawr_internal::place::get(value)) else {
+    let Some(place) = arguments.values.get(index).and_then(|value| __rawr_runtime::place::get(value)) else {
         let value = (**arguments.values.get_mut(index).ok_or(Error::MissingArgument)?).take().flatten();
         let handles = value
             .into_array()
@@ -4563,7 +4563,7 @@ pub fn with_lasting_slice_argument<E: __rawr_internal::place::Policy>(
         let slice = pin_slice(lend_slice::<E::Value>(arguments.arena, handles)?);
         return body(arguments, slice);
     };
-    let slice = __rawr_internal::place::slice::lasting_of::<E>(&place).ok_or_else(|| {
+    let slice = __rawr_runtime::place::slice::lasting_of::<E>(&place).ok_or_else(|| {
         Error::Home("borrowed value does not live long enough: argument requires that it is borrowed for `'static` (E0597)".into())
     })?;
     body(arguments, slice)
@@ -4653,7 +4653,7 @@ pub fn nest_lent(
                     .collect();
                 inner.push((*index, Some(value)));
                 result = Some(
-                    __rawr_internal::island::lend::with(|arena: &mut Arena| {
+                    __rawr_runtime::island::lend::with(|arena: &mut Arena| {
                         let mut arguments = Arguments { values: &mut **values, arena };
                         nest_lent(&mut arguments, rest, &mut inner, body)
                     })
@@ -4694,7 +4694,7 @@ pub fn lent_or_leased<'h, 'r: 'h, T: 'static>(
     if let Some(value) = lent_argument(lent, index) {
         return value
             .mutable::<T>()
-            .ok_or(Error::Lent(std::any::type_name::<T>(), __rawr_internal::scope::Error::Mismatch));
+            .ok_or(Error::Lent(std::any::type_name::<T>(), __rawr_runtime::scope::Error::Mismatch));
     }
     let handle = native_handle(arguments, index, false)?;
     Ok(held.insert(arguments.arena.lease_place(handle)?).get_mut())
@@ -4711,7 +4711,7 @@ pub fn lent_or_leased_shared<'h, 'r: 'h, T: 'static>(
     if let Some(value) = lent_argument(lent, index) {
         return value
             .shared::<T>()
-            .ok_or(Error::Lent(std::any::type_name::<T>(), __rawr_internal::scope::Error::Mismatch));
+            .ok_or(Error::Lent(std::any::type_name::<T>(), __rawr_runtime::scope::Error::Mismatch));
     }
     let handle = native_handle(arguments, index, false)?;
     Ok(&*held.insert(arguments.arena.lease_place(handle)?).get_mut())
@@ -4804,7 +4804,7 @@ pub trait Frame {
 /// A frame as its call lends it to the script function it runs.
 pub struct FrameF;
 
-impl __rawr_internal::scope::Family for FrameF {
+impl __rawr_runtime::scope::Family for FrameF {
     type Of<'x> = &'x mut (dyn Frame + 'x);
 }
 
@@ -4828,7 +4828,7 @@ pub fn frame_handle(arena: &mut Arena, nonce: u64, slot: u32, index: usize, tabl
 pub fn frame_index(arena: &Arena, handle: NativeHandle, nonce: u64, slot: u32) -> Result<usize, Error> {
     let reference = arena.shared::<FrameRef, _>(handle, |reference| *reference)?;
     if reference.nonce != nonce || reference.slot != slot {
-        return Err(Error::Lent("a value native code gave a generic function", __rawr_internal::scope::Error::Mismatch));
+        return Err(Error::Lent("a value native code gave a generic function", __rawr_runtime::scope::Error::Mismatch));
     }
     Ok(reference.index)
 }
@@ -4868,8 +4868,8 @@ pub fn frame_static(key: &[u8; 32], entry: usize, arguments: &mut Arguments<'_, 
             keys.iter().find(|(known, _)| known == key).map(|(_, slot)| (*nonce, *slot))
         })
     });
-    let (nonce, slot) = found.ok_or(Error::Lent("a value native code gave a generic function", __rawr_internal::scope::Error::Expired))?;
-    __rawr_internal::scope::with::<FrameF, _>(__rawr_internal::scope::nonce(nonce), |frame| {
+    let (nonce, slot) = found.ok_or(Error::Lent("a value native code gave a generic function", __rawr_runtime::scope::Error::Expired))?;
+    __rawr_runtime::scope::with::<FrameF, _>(__rawr_runtime::scope::nonce(nonce), |frame| {
         frame.call(nonce, slot, entry, arguments)
     })
     .map_err(|error| Error::Lent("a value native code gave a generic function", error))?
@@ -4893,7 +4893,7 @@ pub fn frame_lent(fresh: &[NativeHandle], nonce: u64) {
 pub fn frame_dispatch(arguments: &mut Arguments<'_, '_, '_>, position: usize, slot: u32, entry: usize) -> Result<Dynamic, Error> {
     let handle = native_handle(arguments, position, false)?;
     let reference = arguments.arena.shared::<FrameRef, _>(handle, |reference| *reference)?;
-    __rawr_internal::scope::with::<FrameF, _>(__rawr_internal::scope::nonce(reference.nonce), |frame| {
+    __rawr_runtime::scope::with::<FrameF, _>(__rawr_runtime::scope::nonce(reference.nonce), |frame| {
         frame.call(reference.nonce, slot, entry, arguments)
     })
     .map_err(|error| Error::Lent("a value native code gave a generic function", error))?
@@ -4902,8 +4902,8 @@ pub fn frame_dispatch(arguments: &mut Arguments<'_, '_, '_>, position: usize, sl
 /// Strings a call takes as `&'static str`, as iced's `Font::new` does,
 /// pinned for as long as the runner lives (`scope::lasting`).
 #[allow(dead_code)]
-pub fn static_pins() -> &'static __rawr_internal::scope::Pins {
-    __rawr_internal::scope::lasting()
+pub fn static_pins() -> &'static __rawr_runtime::scope::Pins {
+    __rawr_runtime::scope::lasting()
 }
 
 /// Whether each argument at `positions` is text the program lends at
@@ -4914,7 +4914,7 @@ pub fn lent_static(arguments: &Arguments<'_, '_, '_>, positions: &[usize]) -> bo
         arguments
             .values
             .get(*position)
-            .is_some_and(|value| __rawr_internal::scope::lent_static(value))
+            .is_some_and(|value| __rawr_runtime::scope::lent_static(value))
     })
 }
 
@@ -5074,11 +5074,11 @@ pub fn share_like<T: 'static>(
 #[allow(dead_code)]
 pub fn reach_as_like<T: 'static, R>(
     _witness: std::marker::PhantomData<T>,
-    place: &__rawr_internal::place::Place,
+    place: &__rawr_runtime::place::Place,
     mutable: bool,
-    visit: impl FnOnce(__rawr_internal::place::Access<'_, T>) -> Result<R, Box<__rawr_internal::EvalAltResult>>,
-) -> Result<R, Box<__rawr_internal::EvalAltResult>> {
-    __rawr_internal::place::reach_as(place, mutable, visit)
+    visit: impl FnOnce(__rawr_runtime::place::Access<'_, T>) -> Result<R, Box<__rawr_runtime::EvalAltResult>>,
+) -> Result<R, Box<__rawr_runtime::EvalAltResult>> {
+    __rawr_runtime::place::reach_as(place, mutable, visit)
 }
 
 /// `value`, of the type `witness` names, which Rust code can't write.
@@ -5128,13 +5128,13 @@ pub fn decode_value(input: &mut &[u8]) -> Result<Dynamic, Error> {
             Dynamic::from(given.unwrap_or(NativeHandle { epoch, slot, generation, release: None }))
         }
         7 => match take_bytes(input, 1)?[0] {
-            0 => __rawr_internal::option::none(),
-            1 => __rawr_internal::option::some(decode_value(input)?),
+            0 => __rawr_runtime::option::none(),
+            1 => __rawr_runtime::option::some(decode_value(input)?),
             _ => return Err(Error::Malformed),
         },
         8 => match take_bytes(input, 1)?[0] {
-            0 => __rawr_internal::result::ok(decode_value(input)?),
-            1 => __rawr_internal::result::err(decode_value(input)?),
+            0 => __rawr_runtime::result::ok(decode_value(input)?),
+            1 => __rawr_runtime::result::err(decode_value(input)?),
             _ => return Err(Error::Malformed),
         },
         _ => return Err(Error::Malformed),
@@ -5178,18 +5178,18 @@ pub fn encode_value(value: Dynamic, output: &mut Vec<u8>) -> Result<(), Error> {
         push_bytes(output, &value.slot.to_le_bytes())?;
         push_bytes(output, &value.generation.to_le_bytes())?;
         EXPORTED.with_borrow_mut(|exported| exported.insert((value.epoch, value.slot, value.generation), value));
-    } else if __rawr_internal::option::is(&value) {
+    } else if __rawr_runtime::option::is(&value) {
         let mut value = value;
-        match __rawr_internal::option::take(&mut value).ok_or(Error::TypeMismatch)? {
+        match __rawr_runtime::option::take(&mut value).ok_or(Error::TypeMismatch)? {
             None => push_bytes(output, &[7, 0])?,
             Some(inner) => {
                 push_bytes(output, &[7, 1])?;
                 encode_value(inner, output)?;
             }
         }
-    } else if __rawr_internal::result::is(&value) {
+    } else if __rawr_runtime::result::is(&value) {
         let mut value = value;
-        match __rawr_internal::result::take(&mut value).ok_or(Error::TypeMismatch)? {
+        match __rawr_runtime::result::take(&mut value).ok_or(Error::TypeMismatch)? {
             Ok(inner) => {
                 push_bytes(output, &[8, 0])?;
                 encode_value(inner, output)?;
@@ -5205,10 +5205,10 @@ pub fn encode_value(value: Dynamic, output: &mut Vec<u8>) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn runtime_error(error: Error) -> Box<__rawr_internal::EvalAltResult> {
-    __rawr_internal::EvalAltResult::ErrorRuntime(
+pub fn runtime_error(error: Error) -> Box<__rawr_runtime::EvalAltResult> {
+    __rawr_runtime::EvalAltResult::ErrorRuntime(
         format!("{:?}", error.reported()).into(),
-        __rawr_internal::Position::NONE,
+        __rawr_runtime::Position::NONE,
     )
     .into()
 }
@@ -5220,17 +5220,17 @@ pub const CHECK_VALUES: u8 = 0x80;
 thread_local! {
     /// The witness of each operand of the call an adapter runs: a closure's
     /// parameters take theirs (review 2).
-    pub static OPERANDS: RefCell<Vec<Option<__rawr_internal::host::runtime::Witness>>> =
+    pub static OPERANDS: RefCell<Vec<Option<__rawr_runtime::host::runtime::Witness>>> =
         const { RefCell::new(Vec::new()) };
     /// The witness of the output of the call an adapter runs: a borrow
     /// guard's place gives its reads it, as the call would its output.
-    pub static OUTPUT: RefCell<Option<__rawr_internal::host::runtime::Witness>> =
+    pub static OUTPUT: RefCell<Option<__rawr_runtime::host::runtime::Witness>> =
         const { RefCell::new(None) };
 }
 
 /// The witness of the output of the call the adapter runs.
 #[allow(dead_code)]
-pub fn output_witness() -> Option<__rawr_internal::host::runtime::Witness> {
+pub fn output_witness() -> Option<__rawr_runtime::host::runtime::Witness> {
     OUTPUT.with_borrow(Clone::clone)
 }
 
@@ -5240,7 +5240,7 @@ pub fn output_witness() -> Option<__rawr_internal::host::runtime::Witness> {
 pub fn attest_read(
     arena: &mut Arena,
     value: Dynamic,
-    witness: &Option<__rawr_internal::host::runtime::Witness>,
+    witness: &Option<__rawr_runtime::host::runtime::Witness>,
 ) -> Result<Dynamic, Error> {
     if let Some(witness) = witness {
         attest_within(&value, witness, arena)?;
@@ -5254,7 +5254,7 @@ pub fn attest_read(
 pub fn attest_input(
     arena: &mut Arena,
     value: Dynamic,
-    witness: Option<&Option<__rawr_internal::host::runtime::Witness>>,
+    witness: Option<&Option<__rawr_runtime::host::runtime::Witness>>,
 ) -> Result<Dynamic, Error> {
     match witness {
         Some(Some(witness)) => attest_nested(arena, value, witness),
@@ -5271,7 +5271,7 @@ pub fn attest_input(
 pub fn attest_input_as(
     arena: &mut Arena,
     value: Dynamic,
-    witness: Option<&Option<__rawr_internal::host::runtime::Witness>>,
+    witness: Option<&Option<__rawr_runtime::host::runtime::Witness>>,
     identity: [u8; 32],
 ) -> Result<Dynamic, Error> {
     if let Some(Some(witness)) = witness {
@@ -5289,7 +5289,7 @@ pub fn attest_input_as(
 pub fn attest_nested(
     arena: &mut Arena,
     value: Dynamic,
-    witness: &__rawr_internal::host::runtime::Witness,
+    witness: &__rawr_runtime::host::runtime::Witness,
 ) -> Result<Dynamic, Error> {
     attest_within(&value, witness, arena)?;
     Ok(value)
@@ -5302,7 +5302,7 @@ pub fn attest_nested(
 /// iced's `Result<Vec<Family>, Error>` is.
 pub fn attest_within(
     value: &Dynamic,
-    witness: &__rawr_internal::host::runtime::Witness,
+    witness: &__rawr_runtime::host::runtime::Witness,
     arena: &mut Arena,
 ) -> Result<(), Error> {
     if let Some(handle) = value.read_lock::<NativeHandle>().map(|handle| handle.clone()) {
@@ -5310,22 +5310,22 @@ pub fn attest_within(
     }
     let inner = |at: usize| witness.argument_witness(at);
     // A crate's thread: what it gives is attested where it is joined.
-    if __rawr_internal::crossing::attest_joined(value, || inner(0)) {
+    if __rawr_runtime::crossing::attest_joined(value, || inner(0)) {
         return Ok(());
     }
-    if let Some(option) = value.read_lock::<__rawr_internal::option::Value>() {
+    if let Some(option) = value.read_lock::<__rawr_runtime::option::Value>() {
         return match (&*option, inner(0)) {
             (Some(some), Some(witness)) => attest_within(some, &witness, arena),
             _ => Ok(()),
         };
     }
-    if let Some(result) = value.read_lock::<__rawr_internal::result::Value>() {
+    if let Some(result) = value.read_lock::<__rawr_runtime::result::Value>() {
         return match &*result {
             Ok(ok) => inner(0).map_or(Ok(()), |witness| attest_within(ok, &witness, arena)),
             Err(err) => inner(1).map_or(Ok(()), |witness| attest_within(err, &witness, arena)),
         };
     }
-    if let Some((pointee, _, _)) = __rawr_internal::crossing::pointee(value) {
+    if let Some((pointee, _, _)) = __rawr_runtime::crossing::pointee(value) {
         // The value an `Rc` or `Arc` a crate gave points to, as its type.
         return inner(0).map_or(Ok(()), |witness| attest_within(&pointee, &witness, arena));
     }
@@ -5352,7 +5352,7 @@ pub fn attest_within(
 /// the program's value a `&mut String` or `&mut Vec<T>` lends, which the
 /// value keeps as a native place once the call has it (#716).
 #[allow(dead_code)]
-pub fn operand_witness(index: usize) -> __rawr_internal::host::runtime::Witness {
+pub fn operand_witness(index: usize) -> __rawr_runtime::host::runtime::Witness {
     OPERANDS
         .with_borrow(|operands| operands.get(index).cloned().flatten())
         .expect("rawr: an imported call's operand has no type witness")
@@ -5363,24 +5363,24 @@ pub fn operand_witness(index: usize) -> __rawr_internal::host::runtime::Witness 
 /// call lends it where it is, as rustc's borrow does, and the program
 /// reads and changes it there (#716).
 #[allow(dead_code)]
-pub fn native_place<P: __rawr_internal::place::Policy>(
+pub fn native_place<P: __rawr_runtime::place::Policy>(
     value: P::Value,
-    witness: &__rawr_internal::host::runtime::Witness,
+    witness: &__rawr_runtime::host::runtime::Witness,
 ) -> Result<Dynamic, Error> {
-    __rawr_internal::place::owned::<P>(value, witness).map_err(|error| Error::Value(error.to_string()))
+    __rawr_runtime::place::owned::<P>(value, witness).map_err(|error| Error::Value(error.to_string()))
 }
 
 /// A native value a call took from the owned place `owner` and changed,
 /// given back to that place, which every handle of it reaches (#716), or,
 /// for a program's value, a native place of its own.
 #[allow(dead_code)]
-pub fn restored_place<P: __rawr_internal::place::Policy>(
-    owner: Option<__rawr_internal::place::Place>,
+pub fn restored_place<P: __rawr_runtime::place::Policy>(
+    owner: Option<__rawr_runtime::place::Place>,
     value: P::Value,
-    witness: &__rawr_internal::host::runtime::Witness,
+    witness: &__rawr_runtime::host::runtime::Witness,
 ) -> Result<Dynamic, Error> {
     match owner {
-        Some(place) => __rawr_internal::place::restore::<P>(&place, witness, value)
+        Some(place) => __rawr_runtime::place::restore::<P>(&place, witness, value)
             .map(|()| Dynamic::from(place))
             .map_err(|error| Error::Value(error.to_string())),
         None => native_place::<P>(value, witness),
@@ -5390,7 +5390,7 @@ pub fn restored_place<P: __rawr_internal::place::Policy>(
 /// The witnesses of the `count` parameters of the closure that is operand
 /// `index` of the running call.
 #[allow(dead_code)]
-pub fn closure_inputs(index: usize, count: usize) -> Vec<Option<__rawr_internal::host::runtime::Witness>> {
+pub fn closure_inputs(index: usize, count: usize) -> Vec<Option<__rawr_runtime::host::runtime::Witness>> {
     OPERANDS.with_borrow(|operands| {
         let closure = operands.get(index).cloned().flatten();
         (0..count)
@@ -5401,9 +5401,9 @@ pub fn closure_inputs(index: usize, count: usize) -> Vec<Option<__rawr_internal:
 
 pub fn runtime_invoke(
     adapter: Adapter,
-    call: &__rawr_internal::host::runtime::Call<'_>,
+    call: &__rawr_runtime::host::runtime::Call<'_>,
     values: &mut [&mut Dynamic],
-) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
+) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
     OPERANDS.set((0..values.len()).map(|index| call.operand_witness(index).ok()).collect());
     OUTPUT.set(
         call.output_witness()
@@ -5424,9 +5424,9 @@ pub fn runtime_invoke(
 
 pub fn invoke_in_arena(
     adapter: Adapter,
-    call: &__rawr_internal::host::runtime::Call<'_>,
+    call: &__rawr_runtime::host::runtime::Call<'_>,
     values: &mut [&mut Dynamic],
-) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
+) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
     with_arena(|arena| {
         let receiver = values
             .first()
@@ -5434,11 +5434,11 @@ pub fn invoke_in_arena(
             .and_then(|handle| arena.witness(handle).cloned());
         let lent = values
             .first()
-            .is_some_and(|value| value.is::<__rawr_internal::scope::Lent>());
+            .is_some_and(|value| value.is::<__rawr_runtime::scope::Lent>());
         let mut arguments = Arguments { values, arena };
         // A crate's `#[track_caller]` function this calls panics at the
         // program's call, which the adapter's stands for.
-        let output = __rawr_internal::crossing::adapting(adapter.file, || (adapter.invoke)(&mut arguments))?;
+        let output = __rawr_runtime::crossing::adapting(adapter.file, || (adapter.invoke)(&mut arguments))?;
         // The witness of the call's declared output: a function's, a
         // method's that takes its receiver by value, from its receiver's,
         // or a method's that borrows its receiver, as an async method's
@@ -5454,7 +5454,7 @@ pub fn invoke_in_arena(
                 .or_else(|| call.borrowed_output_witness().ok())
         };
         // A projected iced Task takes this call's output witness.
-        let output = match output.try_cast_result::<__rawr_internal::host::runtime::Unwitnessed>() {
+        let output = match output.try_cast_result::<__rawr_runtime::host::runtime::Unwitnessed>() {
             Ok(pending) => pending.witness(declared().ok_or(Error::Unwitnessed)?).ok_or(Error::Unwitnessed)?,
             Err(output) => output,
         };
@@ -5485,9 +5485,9 @@ pub fn invoke_in_arena(
 }
 
 pub fn runtime_project(
-    call: &__rawr_internal::host::runtime::Call<'_>,
+    call: &__rawr_runtime::host::runtime::Call<'_>,
     values: &mut [&mut Dynamic],
-) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {
+) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {
     if values.len() != 1 {
         return Err(runtime_error(Error::Cardinality));
     }
@@ -5504,8 +5504,8 @@ pub fn runtime_project(
 
 pub fn native_attestation(
     value: &Dynamic,
-    expected: &__rawr_internal::host::runtime::Instantiation<'_>,
-) -> Option<__rawr_internal::host::runtime::Attested> {
+    expected: &__rawr_runtime::host::runtime::Instantiation<'_>,
+) -> Option<__rawr_runtime::host::runtime::Attested> {
     let handle = value.read_lock::<NativeHandle>().map(|value| value.clone())?;
     arena_access(|arena| {
         // A value an imported type's `Default` made takes its witness here.
@@ -5524,11 +5524,11 @@ pub fn native_attestation(
 pub fn native_equal(lhs: &Dynamic, rhs: &Dynamic) -> Option<bool> {
     // A value in a scope frame's region (D558 tier 1), with one of its
     // region or one the arena holds.
-    let scoped = |value: &Dynamic| value.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped);
+    let scoped = |value: &Dynamic| value.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped);
     match (scoped(lhs), scoped(rhs)) {
         (Some(lhs), Some(rhs)) => return lhs.equal(&rhs).ok().flatten(),
         (Some(scoped), None) | (None, Some(scoped)) => {
-            let other = if lhs.is::<__rawr_internal::scope::Scoped>() { rhs } else { lhs };
+            let other = if lhs.is::<__rawr_runtime::scope::Scoped>() { rhs } else { lhs };
             let handle = other.read_lock::<NativeHandle>().map(|value| value.clone())?;
             return arena_access(|arena| arena.with_value(handle, |value| scoped.equal_native(value).ok().flatten()))
                 .flatten()
@@ -5538,11 +5538,11 @@ pub fn native_equal(lhs: &Dynamic, rhs: &Dynamic) -> Option<bool> {
     }
     // A value native code lent the script function (D558.3), with another
     // lent value or one the arena holds.
-    let lent = |value: &Dynamic| value.read_lock::<__rawr_internal::scope::Lent>().map(|lent| *lent);
+    let lent = |value: &Dynamic| value.read_lock::<__rawr_runtime::scope::Lent>().map(|lent| *lent);
     match (lent(lhs), lent(rhs)) {
         (Some(lhs), Some(rhs)) => return lhs.equal(&rhs).ok().flatten(),
         (Some(lent), None) | (None, Some(lent)) => {
-            let other = if lhs.is::<__rawr_internal::scope::Lent>() { rhs } else { lhs };
+            let other = if lhs.is::<__rawr_runtime::scope::Lent>() { rhs } else { lhs };
             let handle = other.read_lock::<NativeHandle>().map(|value| value.clone())?;
             return arena_access(|arena| arena.with_value(handle, |value| lent.equal_native(value).ok().flatten()))
                 .flatten()
@@ -5602,33 +5602,33 @@ fn invoke_adapter(key: &[u8; 32], mut payload: &[u8]) -> Result<Vec<u8>, Error> 
 /// whose native values its witnesses still attest (D1149).
 fn imported_runtime(
     owner: &__rawr_internal::package::import::resident::Owner,
-    definitions: &[__rawr_internal::host::facade::Definition],
+    definitions: &[__rawr_runtime::host::facade::Definition],
     surface: &'static Surface,
-    previous: Option<&__rawr_internal::host::runtime::Registry>,
-) -> Result<__rawr_internal::host::runtime::Registry, __rawr_internal::host::runtime::Error> {
-    __rawr_internal::host::value::register_relations::<NativeHandle>(native_equal, native_compare);
-    __rawr_internal::host::value::register_relations::<__rawr_internal::scope::Scoped>(native_equal, native_compare);
-    __rawr_internal::host::value::register_relations::<__rawr_internal::scope::Lent>(native_equal, native_compare);
+    previous: Option<&__rawr_runtime::host::runtime::Registry>,
+) -> Result<__rawr_runtime::host::runtime::Registry, __rawr_runtime::host::runtime::Error> {
+    __rawr_runtime::host::value::register_relations::<NativeHandle>(native_equal, native_compare);
+    __rawr_runtime::host::value::register_relations::<__rawr_runtime::scope::Scoped>(native_equal, native_compare);
+    __rawr_runtime::host::value::register_relations::<__rawr_runtime::scope::Lent>(native_equal, native_compare);
     register_defaults();
     let mut registry = match previous {
-        Some(previous) => __rawr_internal::host::runtime::Registry::succeeding(previous),
-        None => __rawr_internal::host::runtime::Registry::new(),
+        Some(previous) => __rawr_runtime::host::runtime::Registry::succeeding(previous),
+        None => __rawr_runtime::host::runtime::Registry::new(),
     };
     // The core's future, which a crate's async functions give in a program
     // with no host profile (D513.3), before the bindings that name it.
     registry.install(
-        __rawr_internal::future::facade::runtime()
-            .map_err(__rawr_internal::host::runtime::Error::profile)?,
+        __rawr_runtime::future::facade::runtime()
+            .map_err(__rawr_runtime::host::runtime::Error::profile)?,
     )?;
     let mut native = __rawr_internal::package::import::runner::Runtime::begin(owner)?;
     native.authenticate_structural(definitions, surface.structural)?;
     let mut builders = definitions
         .iter()
         .cloned()
-        .map(__rawr_internal::host::runtime::Builder::new)
+        .map(__rawr_runtime::host::runtime::Builder::new)
         .collect::<Vec<_>>();
     __rawr_profile::bind_runtime(definitions, &mut builders)
-        .map_err(__rawr_internal::host::runtime::Error::profile)?;
+        .map_err(__rawr_runtime::host::runtime::Error::profile)?;
     bind_profile_projections(definitions, &mut builders)?;
     for (definition, mut builder) in definitions.iter().zip(builders) {
         builder.bind_imported_type_attestations(native_attestation)?;
@@ -5657,7 +5657,7 @@ fn imported_runtime(
                 .first()
                 .copied()
                 .copied()
-                .ok_or_else(|| __rawr_internal::host::runtime::Error::profile("generated structural adapter identity"))?;
+                .ok_or_else(|| __rawr_runtime::host::runtime::Error::profile("generated structural adapter identity"))?;
             builder.bind_imported_structural(proof, move |call, values| runtime_invoke(adapter, call, values))?;
         }
         registry.install(builder.finish())?;
@@ -5674,11 +5674,11 @@ fn invoke_rejection(key: &[u8; 32], error: &Error) -> Vec<u8> {
 
 struct Program {
     owner: __rawr_internal::package::import::resident::Owner,
-    ast: Option<__rawr_internal::AST>,
+    ast: Option<__rawr_runtime::AST>,
     candidate: Option<__rawr_internal::reload::Candidate>,
     application_contract: __rawr_profile::ApplicationContract,
     /// Shared by every generation compiled against the same engine.
-    _bindings: std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
+    _bindings: std::sync::Arc<[__rawr_runtime::host::facade::Definition]>,
     /// The surface it compiled against, whose adapters its calls reach.
     surface: &'static Surface,
     /// Whether `main` is Rawr code, which runs on the thread that owns the
@@ -5774,7 +5774,7 @@ fn decode_snapshot(mut input: &[u8]) -> std::io::Result<__rawr_internal::package
     }
     if files.is_empty() { return Err(std::io::Error::other("snapshot files")); }
     __rawr_internal::package::snapshot::Snapshot::new(std::path::PathBuf::from(entry), files)
-        .map(|snapshot| snapshot.with_features(__rawr_internal::features::Enabled::of_lines(features)))
+        .map(|snapshot| snapshot.with_features(__rawr_runtime::features::Enabled::of_lines(features)))
         .map_err(|error| std::io::Error::other(error.to_string()))
 }
 
@@ -5798,10 +5798,10 @@ fn inspector() -> Option<&'static __rawr_internal::inspect::Inspector> {
             // A crate value lives in the arena behind a handle: its type
             // names a value without `Debug`, and an arena a native call up
             // this thread's stack holds can't be read (#533).
-            __rawr_internal::debugger::name_undebuggable_with(|value| {
+            __rawr_runtime::debugger::name_undebuggable_with(|value| {
                 let handle = value.read_lock::<NativeHandle>()?.clone();
                 arena_read(|arena| arena.unreadable(&handle))
-                    .unwrap_or(Some(__rawr_internal::debugger::Unreadable::Held))
+                    .unwrap_or(Some(__rawr_runtime::debugger::Unreadable::Held))
             });
             let inspector = __rawr_internal::inspect::Inspector::bind(std::path::Path::new(&socket))
                 .map_err(|error| eprintln!("rawr: values can't be read from this run: {error}"))
@@ -5822,7 +5822,7 @@ fn inspector() -> Option<&'static __rawr_internal::inspect::Inspector> {
 /// now when it is registered, or when it registers.
 fn take_debugger(
     inspector: &__rawr_internal::inspect::Inspector,
-    engine: &__rawr_internal::Shared<__rawr_internal::Engine>,
+    engine: &__rawr_runtime::Shared<__rawr_runtime::Engine>,
 ) {
     inspector.adopt(engine);
 }
@@ -5864,15 +5864,15 @@ enum Compilation<'a> {
 fn prepare_engine(
     mut native: __rawr_internal::package::import::runner::account::Native,
     surface: &'static Surface,
-    access: __rawr_internal::Access,
+    access: __rawr_runtime::Access,
     tests: Option<&__rawr_internal::package::test::harness::Options>,
     progress: &mut impl FnMut(u8) -> std::io::Result<()>,
 ) -> std::io::Result<(
     __rawr_internal::package::import::resident::Owner,
-    Box<[__rawr_internal::host::facade::Definition]>,
+    Box<[__rawr_runtime::host::facade::Definition]>,
     __rawr_profile::ApplicationContract,
 )> {
-    let mut engine = __rawr_internal::Engine::new();
+    let mut engine = __rawr_runtime::Engine::new();
     engine.set_access(access);
     // What a test prints shows with its failure, as libtest shows it.
     if tests.is_some_and(__rawr_internal::package::test::harness::Options::captures) {
@@ -5881,8 +5881,8 @@ fn prepare_engine(
         // What the program prints to a terminal reaches the run's session
         // too; the owner tells what it copies off a pipe (#2319).
         #[cfg(unix)]
-        if __rawr_internal::teller::is_open() {
-            engine.on_output(__rawr_internal::teller::write);
+        if __rawr_runtime::teller::is_open() {
+            engine.on_output(__rawr_runtime::teller::write);
         }
     }
     // The wake and the breakpoints take the engine whole: it is readied
@@ -5979,7 +5979,7 @@ fn compile_source(
     };
     // `rawr run` runs the program as Cargo builds it: with everything.
     let (owner, bindings, application_contract) =
-        prepare_engine(native, surface, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?;
+        prepare_engine(native, surface, __rawr_runtime::Access::all(), tests.as_ref(), &mut *progress)?;
     let mut cache = compile_cache();
     let (candidate, ast) = __rawr_profile::compile_initial(
         &owner,
@@ -6170,7 +6170,7 @@ mod native_arena_tests {
     /// program's (#1528).
     #[test]
     fn a_lent_value_reached_at_another_type_is_a_rawr_bug() {
-        use __rawr_internal::scope::Error as Lend;
+        use __rawr_runtime::scope::Error as Lend;
         let mismatch = Error::Lent("a slot's region", Lend::Mismatch);
         assert!(mismatch.bug().is_some());
         let panic = std::panic::catch_unwind(|| mismatch.reported()).err().expect("a panic");
@@ -6188,7 +6188,7 @@ const NEUTRAL_PROFILE_HOST_SOURCE: &[u8] = br#"
 /// first polls it and made a Rawr value on the thread that owns the program.
 pub mod __rawr_profile_host {
     pub mod task {
-        use __rawr_internal::{host, Dynamic};
+        use __rawr_runtime::{host, Dynamic};
 
         pub type Materialize =
             Box<dyn FnOnce(Option<&host::runtime::Witness>) -> Result<Dynamic, String> + Send + 'static>;
@@ -6227,7 +6227,7 @@ pub mod __rawr_profile_host {
             // Inside the runtime entry's poll, the call runs now, in the
             // runtime's context, as Rust makes it: `spawn` starts its task
             // and `sleep` fixes its deadline (D527).
-            if __rawr_internal::future::entered() {
+            if __rawr_runtime::future::entered() {
                 let future = make();
                 return Task(Box::new(move || Box::pin(future)));
             }
@@ -6432,13 +6432,13 @@ pub mod __rawr_profile_host {
         pub fn imported(task: Task<Materialize>) -> Dynamic {
             Dynamic::from(host::runtime::Unwitnessed::new(move |witness| {
                 let element = witness.argument_witness(0);
-                Dynamic::from(__rawr_internal::future::Future::native(move || {
+                Dynamic::from(__rawr_runtime::future::Future::native(move || {
                     let future = (task.0)();
                     Box::pin(async move {
                         let materialize = future.await;
                         Box::new(move || {
-                            materialize(element.as_ref()).map_err(__rawr_internal::future::error)
-                        }) as __rawr_internal::future::Finish
+                            materialize(element.as_ref()).map_err(__rawr_runtime::future::error)
+                        }) as __rawr_runtime::future::Finish
                     })
                 }))
             }))
@@ -6449,12 +6449,12 @@ pub mod __rawr_profile_host {
         /// its output is made a Rawr value on the thread that owns the
         /// program, and taken back as the native type the call names.
         pub fn native(task: Task<Materialize>) -> Dynamic {
-            Dynamic::from(__rawr_internal::future::Future::native(move || {
+            Dynamic::from(__rawr_runtime::future::Future::native(move || {
                 let future = (task.0)();
                 Box::pin(async move {
                     let materialize = future.await;
-                    Box::new(move || materialize(None).map_err(__rawr_internal::future::error))
-                        as __rawr_internal::future::Finish
+                    Box::new(move || materialize(None).map_err(__rawr_runtime::future::error))
+                        as __rawr_runtime::future::Finish
                 })
             }))
         }
@@ -6474,7 +6474,7 @@ mod __rawr_profile {
         cache: &mut __rawr_internal::package::import::resident::Cache,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
-    ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {
+    ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_runtime::AST)> {
         let compiled = owner.compiler().compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache));
         // `RAWR_VERBOSE` says what the start's compile did, beside what an
         // earlier runner kept (#1638).
@@ -6495,7 +6495,7 @@ mod __rawr_profile {
         /// The running program's runtime registry, which each generation
         /// it admits binds a next generation of (D475.2, D553.4), so native
         /// values keep their witnesses.
-        static RUNTIME: std::cell::RefCell<Option<(__rawr_internal::host::runtime::Registry, &'static super::Surface)>> =
+        static RUNTIME: std::cell::RefCell<Option<(__rawr_runtime::host::runtime::Registry, &'static super::Surface)>> =
             const { std::cell::RefCell::new(None) };
         /// The program the owner thread admitted last, kept while it runs.
         static ADMITTED: std::cell::RefCell<Option<super::Program>> =
@@ -6556,28 +6556,28 @@ mod __rawr_profile {
         bootstrap: __rawr_internal::reload::installation::Bootstrap,
     ) {
         match bootstrap.admit() {
-            __rawr_internal::island::Admission::Admitted(report) => {
+            __rawr_runtime::island::Admission::Admitted(report) => {
                 if let Some(report) = report {
                     eprintln!("rawr: {report}");
                 }
                 ADMITTED.set(Some(program));
                 super::admitted();
-                __rawr_internal::hot::taken();
+                __rawr_runtime::hot::taken();
             }
-            __rawr_internal::island::Admission::Waiting(reason) => {
+            __rawr_runtime::island::Admission::Waiting(reason) => {
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
                     eprintln!("rawr runner: {reason}; the save waits for the next call");
                 }
-                __rawr_internal::future::defer(move || admit_bound(program, bootstrap));
+                __rawr_runtime::future::defer(move || admit_bound(program, bootstrap));
             }
-            __rawr_internal::island::Admission::Refused(reason) => {
+            __rawr_runtime::island::Admission::Refused(reason) => {
                 eprintln!("rawr: {reason}; restarting the program");
                 // An owner restarts it; a runner with no owner, as a
                 // browser's, only ends.
                 #[cfg(unix)]
-                __rawr_internal::process::leave(__rawr_internal::island::REFUSED);
+                __rawr_runtime::process::leave(__rawr_runtime::island::REFUSED);
                 #[cfg(not(unix))]
-                std::process::exit(__rawr_internal::island::REFUSED);
+                std::process::exit(__rawr_runtime::island::REFUSED);
             }
         }
     }
@@ -6608,19 +6608,19 @@ mod __rawr_profile {
         if let (Some(tests), Some(options)) = (tests, &program.tests) {
             return super::Started::Exit(i32::from(__rawr_internal::package::test::published::run(&tests, options, bootstrap.generation())));
         }
-        let mut result = __rawr_internal::island::invoke_main();
+        let mut result = __rawr_runtime::island::invoke_main();
         // An async `main` gives its future, which the native entry its
         // runtime's attribute carries awaits (D513.4); its `main` registered
         // that entry.
         if let Some(Ok(value)) = &result
-            && value.is::<__rawr_internal::future::Future>()
+            && value.is::<__rawr_runtime::future::Future>()
         {
             let Some(Ok(value)) = result.take() else {
                 unreachable!("the result was just matched");
             };
-            __rawr_internal::island::await_main(value.cast());
+            __rawr_runtime::island::await_main(value.cast());
             // This thread owns the program and runs the entry (D527).
-            return match __rawr_internal::island::take_entry() {
+            return match __rawr_runtime::island::take_entry() {
                 Some(entry) => super::Started::Entry(entry),
                 None => {
                     eprintln!("error[E0752]: `main` function is not allowed to be `async` without a runtime's entry, such as `#[tokio::main]`");
@@ -6628,12 +6628,12 @@ mod __rawr_profile {
                 }
             };
         }
-        if let Some(entry) = __rawr_internal::island::take_entry() {
+        if let Some(entry) = __rawr_runtime::island::take_entry() {
             return super::Started::Entry(entry);
         }
         super::Started::Exit(match result {
             None => 0,
-            Some(Ok(value)) => match value.try_cast::<Result<__rawr_internal::Dynamic, __rawr_internal::Dynamic>>() {
+            Some(Ok(value)) => match value.try_cast::<Result<__rawr_runtime::Dynamic, __rawr_runtime::Dynamic>>() {
                 Some(Err(error)) => {
                     stderr(&format!("Error: {error:?}\n"));
                     1
@@ -6641,8 +6641,8 @@ mod __rawr_profile {
                 _ => 0,
             },
             Some(Err(error)) => {
-                stderr(&__rawr_internal::island::main_failure(&error));
-                __rawr_internal::future::panicked()
+                stderr(&__rawr_runtime::island::main_failure(&error));
+                __rawr_runtime::future::panicked()
             }
         })
     }
@@ -6652,7 +6652,7 @@ mod __rawr_profile {
     fn stderr(text: &str) {
         eprint!("{text}");
         #[cfg(unix)]
-        __rawr_internal::teller::tell(__rawr_internal::Output::Stderr, text);
+        __rawr_runtime::teller::tell(__rawr_runtime::Output::Stderr, text);
     }
 
     pub fn compile_generation(
@@ -6675,7 +6675,7 @@ mod __rawr_profile {
         let parsed = cache.parsed();
         let lowered = cache.lowered();
         let revealed = cache.revealed();
-        let registered = __rawr_internal::Engine::registered_facades();
+        let registered = __rawr_runtime::Engine::registered_facades();
         let compiled = owner.compile_resident(snapshot, cache);
         // `RAWR_VERBOSE` says what the save's compile did again (#1604,
         // #1646).
@@ -6685,26 +6685,26 @@ mod __rawr_profile {
                 cache.parsed() - parsed,
                 cache.revealed() - revealed,
                 cache.lowered() - lowered,
-                __rawr_internal::Engine::registered_facades() - registered,
+                __rawr_runtime::Engine::registered_facades() - registered,
             );
         }
         compiled
     }
     pub fn bind_runtime(
-        _definitions: &[__rawr_internal::host::facade::Definition],
-        _builders: &mut [__rawr_internal::host::runtime::Builder],
+        _definitions: &[__rawr_runtime::host::facade::Definition],
+        _builders: &mut [__rawr_runtime::host::runtime::Builder],
     ) -> Result<(), &'static str> {
         Ok(())
     }
     pub fn install_compiler_bindings(
-        engine: &mut __rawr_internal::Engine,
+        engine: &mut __rawr_runtime::Engine,
         native: &mut __rawr_internal::package::import::runner::account::Native,
         bindings: &'static [u8],
-    ) -> std::io::Result<(Box<[__rawr_internal::host::facade::Definition]>, ApplicationContract)> {
+    ) -> std::io::Result<(Box<[__rawr_runtime::host::facade::Definition]>, ApplicationContract)> {
         // Async code compiles against the core's future (D513.3).
         engine
             .register_host_facade(
-                __rawr_internal::future::facade::definition().map_err(std::io::Error::other)?,
+                __rawr_runtime::future::facade::definition().map_err(std::io::Error::other)?,
             )
             .map_err(std::io::Error::other)?;
         if bindings.is_empty() {
@@ -6775,7 +6775,7 @@ fn next_frame(next: &std::sync::mpsc::Receiver<__RawrFrame>) -> std::io::Result<
 
 fn exit(status: i32) -> ! {
     use std::io::Write as _;
-    __rawr_internal::teller::finish();
+    __rawr_runtime::teller::finish();
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     std::process::exit(status)
@@ -6790,7 +6790,7 @@ struct Live {
     owner: __rawr_internal::package::import::resident::Owner,
     cache: __rawr_internal::package::import::resident::Cache,
     generation: std::sync::Arc<__rawr_internal::reload::Generation>,
-    bindings: std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
+    bindings: std::sync::Arc<[__rawr_runtime::host::facade::Definition]>,
     /// The surface its engine compiles against.
     surface: &'static Surface,
     contract: __rawr_profile::ApplicationContract,
@@ -6839,7 +6839,7 @@ fn offer(
         live.expected = program.source.expected;
         live.source = program.source.clone();
     }
-    __rawr_internal::future::offer(move || {
+    __rawr_runtime::future::offer(move || {
         if let Err(error) = __rawr_profile::admit(program) {
             eprintln!("rawr: the program keeps running the previous generation: {error}");
         }
@@ -6858,8 +6858,8 @@ fn grow(key: &[u8; 32], path: &[u8]) -> (u8, Vec<u8>) {
     {
         use std::os::unix::ffi::OsStrExt as _;
         let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
-        let loaded = __rawr_internal::piece::Digest::running()
-            .and_then(|floor| __rawr_internal::piece::load::<Surface>(path, &floor));
+        let loaded = __rawr_runtime::piece::Digest::running()
+            .and_then(|floor| __rawr_runtime::piece::load::<Surface>(path, &floor));
         match loaded {
             Ok(piece) => {
                 let surface = piece.surface();
@@ -6915,7 +6915,7 @@ impl Hot {
 struct Resident<'a> {
     owner: &'a __rawr_internal::package::import::resident::Owner,
     cache: &'a mut __rawr_internal::package::import::resident::Cache,
-    bindings: &'a std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
+    bindings: &'a std::sync::Arc<[__rawr_runtime::host::facade::Definition]>,
     /// The surface the running engine compiles against.
     surface: &'static Surface,
     contract: &'a __rawr_profile::ApplicationContract,
@@ -7174,7 +7174,7 @@ fn serve_entry(
                 }
                 12 if payload.as_slice() == key => {
                     send_frame(&mut stream, 13, &key)?;
-                    __rawr_internal::process::leave(0);
+                    __rawr_runtime::process::leave(0);
                 }
                 _ => return Err(std::io::Error::other(format!("invalid protocol transition while the program runs (message {tag})"))),
             }
@@ -7410,7 +7410,7 @@ fn run_protocol(
                 // before, when it asks for the frames it asked for then
                 // (#1811).
                 if let Some(directory) = std::env::var_os("RAWR_DIRECTORY") {
-                    __rawr_internal::frames::keep(std::path::Path::new(&directory));
+                    __rawr_runtime::frames::keep(std::path::Path::new(&directory));
                 }
                 let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     __rawr_profile::run(running)
@@ -7420,9 +7420,9 @@ fn run_protocol(
                     // A native `main`, or an async `main`'s runtime entry
                     // (D527).
                     Ok(Started::Entry(entry)) => exit(
-                        std::panic::catch_unwind(entry).unwrap_or_else(|_| __rawr_internal::future::panicked()),
+                        std::panic::catch_unwind(entry).unwrap_or_else(|_| __rawr_runtime::future::panicked()),
                     ),
-                    Err(_) => exit(__rawr_internal::future::panicked()),
+                    Err(_) => exit(__rawr_runtime::future::panicked()),
                 }
             }
             17 if admitted => match invoke_adapter(&key, &payload) {
@@ -7446,7 +7446,7 @@ fn run_protocol(
 /// one is gone.
 fn finish(result: std::io::Result<()>) -> ! {
     match result {
-        Ok(()) => __rawr_internal::process::leave(0),
+        Ok(()) => __rawr_runtime::process::leave(0),
         Err(error) => {
             // The owner may be gone and its pipes with it: a print that
             // panics would end this thread, not the program.
@@ -7490,7 +7490,7 @@ fn run_play(root: std::path::PathBuf) -> ! {
     let prepared = manifest.and_then(|manifest| {
         // A snippet runs on a server whose files, environment and
         // process are not its own: it reaches none of them.
-        __rawr_internal::universe::Universe::new(&__RawrBindings, __rawr_internal::Access::none())
+        __rawr_internal::universe::Universe::new(&__RawrBindings, __rawr_runtime::Access::none())
             .map(|universe| (manifest, universe))
             .map_err(|error| error.to_string())
     });
@@ -7560,10 +7560,10 @@ struct __RawrBindings;
 impl __rawr_internal::universe::Bindings for __RawrBindings {
     fn engine(
         &self,
-        access: __rawr_internal::Access,
+        access: __rawr_runtime::Access,
     ) -> std::io::Result<(
         __rawr_internal::package::import::resident::Owner,
-        Box<[__rawr_internal::host::facade::Definition]>,
+        Box<[__rawr_runtime::host::facade::Definition]>,
     )> {
         install_arena([0; 32]);
         let native = __rawr_internal::package::import::runner::account::Native::decode(GENERATED_MANIFEST)
@@ -7575,8 +7575,8 @@ impl __rawr_internal::universe::Bindings for __RawrBindings {
     fn runtime(
         &self,
         owner: &__rawr_internal::package::import::resident::Owner,
-        definitions: &[__rawr_internal::host::facade::Definition],
-    ) -> Result<__rawr_internal::host::runtime::Registry, __rawr_internal::host::runtime::Error> {
+        definitions: &[__rawr_runtime::host::facade::Definition],
+    ) -> Result<__rawr_runtime::host::runtime::Registry, __rawr_runtime::host::runtime::Error> {
         imported_runtime(owner, definitions, &FLOOR_SURFACE, None)
     }
 }
@@ -7625,11 +7625,11 @@ fn admitted() {
 
 #[cfg(unix)]
 pub(super) fn main() {
-    __rawr_internal::process::unblock_signals();
-    __rawr_internal::hot::publish();
+    __rawr_runtime::process::unblock_signals();
+    __rawr_runtime::hot::publish();
     // What the program prints to a terminal reaches the run's session; the
     // owner tells what it copies off a pipe itself (#2319).
-    __rawr_internal::teller::open(__rawr_internal::teller::Streams::Terminals);
+    __rawr_runtime::teller::open(__rawr_runtime::teller::Streams::Terminals);
     // A program `rawr run` runs shows rawr's menus beside its own (#1990).
     if std::env::var_os("RAWR_RUNNER_LIFECYCLE").is_some_and(|lifecycle| lifecycle == "run") {
         __rawr_internal::inspect::menu::install();
@@ -7657,10 +7657,10 @@ const SHELL_SERVE: &[u8] = br#"    __rawr_internal::universe::browser::serve(&__
 /// a value without `Debug`, and an arena a native call up this thread's
 /// stack holds can't be read (#533). A runner without it says none of
 /// this.
-const SHELL_DEBUGGER: &[u8] = br#"    __rawr_internal::debugger::name_undebuggable_with(|value| {
+const SHELL_DEBUGGER: &[u8] = br#"    __rawr_runtime::debugger::name_undebuggable_with(|value| {
         let handle = value.read_lock::<NativeHandle>()?.clone();
         arena_read(|arena| arena.unreadable(&handle))
-            .unwrap_or(Some(__rawr_internal::debugger::Unreadable::Held))
+            .unwrap_or(Some(__rawr_runtime::debugger::Unreadable::Held))
     });
 "#;
 const PROFILE_RUNNER_MAIN: &[u8] = br#"
@@ -9194,6 +9194,18 @@ fn alias_crates(
 /// Each `(crate, name)` a runner reaches a project dependency by too.
 type Aliases = Vec<(String, String)>;
 
+/// The runner's dependency on rawr's runtime crate, from its dependency
+/// `rawr` on rawr's crate: the `runtime` directory beside it, with no
+/// features of its own, as rawr's turn them on.
+fn runtime_dependency(rawr: &Item) -> Option<Item> {
+    let path = rawr.as_table_like()?.get("path")?.as_str()?;
+    let mut runtime = toml_edit::InlineTable::new();
+    runtime.insert("package", crate::cargo::config::RUNTIME_PACKAGE.into());
+    runtime.insert("path", format!("{path}/runtime").into());
+    runtime.insert("default-features", false.into());
+    Some(Item::Value(toml_edit::Value::InlineTable(runtime)))
+}
+
 /// The runner's manifest, and each `(crate, name)` the runner must also
 /// reach a crate by: a crate Rawr's runner needs under its own name that
 /// the project already depends on under another. Cargo refuses one package
@@ -9245,7 +9257,16 @@ fn runner_manifest_aliased(
                 }
                 continue;
             }
+            let runtime = (key == crate::cargo::config::INTERNAL_ALIAS)
+                .then(|| runtime_dependency(&item))
+                .flatten();
             dependencies.insert(&key, item);
+            // Generated code reaches the runtime through its own name, so
+            // the runner names it beside rawr, whose `runtime` directory
+            // holds it (D1168.3).
+            if let Some(runtime) = runtime {
+                dependencies.insert(crate::cargo::config::RUNTIME_ALIAS, runtime);
+            }
         }
         dependencies.sort_values();
     }
@@ -10851,7 +10872,7 @@ pub fn give_held<T: crate::__RawrHeld>(arena: &mut Arena, value: T) -> Dynamic {
 #[allow(dead_code)]
 pub fn take_held<T: crate::__RawrHeld>(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<T, Error> {
     let place = arguments.values.get_mut(index).ok_or(Error::MissingArgument)?;
-    let proxy = __rawr_internal::crossing::Proxy::from_place(&mut **place);
+    let proxy = __rawr_runtime::crossing::Proxy::from_place(&mut **place);
     Ok(lend(arguments.arena, || <T as crate::__RawrHeld>::from_proxy(proxy)))
 }
 "#;
@@ -11233,9 +11254,9 @@ fn render_profile_projection_bindings(
     output
         .write_all(
             b"\nfn bind_profile_projections(\n\
-              \x20   definitions: &[__rawr_internal::host::facade::Definition],\n\
-              \x20   builders: &mut [__rawr_internal::host::runtime::Builder],\n\
-              ) -> Result<(), __rawr_internal::host::runtime::Error> {\n\
+              \x20   definitions: &[__rawr_runtime::host::facade::Definition],\n\
+              \x20   builders: &mut [__rawr_runtime::host::runtime::Builder],\n\
+              ) -> Result<(), __rawr_runtime::host::runtime::Error> {\n\
               \x20   let _ = (&definitions, &builders);\n",
         )
         .map_err(request::unwritable)?;
@@ -11288,13 +11309,13 @@ fn render_profile_projection_bindings(
             support_attestation = true;
             writeln!(
                 output,
-                "    let owner = definitions.iter().position(|definition| definition.root() == {:?})\n        .ok_or_else(|| __rawr_internal::host::runtime::Error::profile(\"generated support projection owner\"))?;",
+                "    let owner = definitions.iter().position(|definition| definition.root() == {:?})\n        .ok_or_else(|| __rawr_runtime::host::runtime::Error::profile(\"generated support projection owner\"))?;",
                 target.root(),
             )
             .map_err(request::unwritable)?;
             writeln!(
                 output,
-                "    builders.get_mut(owner)\n        .ok_or_else(|| __rawr_internal::host::runtime::Error::profile(\"generated support projection builder\"))?\n        .bind_type_attestation({:?}, |value, expected| {{\n            native_attestation(value, expected)\n                .or_else(|| __rawr_profile::attest_support_endpoint(value, expected))\n        }})?;",
+                "    builders.get_mut(owner)\n        .ok_or_else(|| __rawr_runtime::host::runtime::Error::profile(\"generated support projection builder\"))?\n        .bind_type_attestation({:?}, |value, expected| {{\n            native_attestation(value, expected)\n                .or_else(|| __rawr_profile::attest_support_endpoint(value, expected))\n        }})?;",
                 format!("{}::{}", target.root(), target.path()),
             )
             .map_err(request::unwritable)?;
@@ -11302,13 +11323,13 @@ fn render_profile_projection_bindings(
         }
         writeln!(
             output,
-            "    let owner = definitions.iter().position(|definition| definition.root() == {:?})\n        .ok_or_else(|| __rawr_internal::host::runtime::Error::profile(\"generated projection owner\"))?;",
+            "    let owner = definitions.iter().position(|definition| definition.root() == {:?})\n        .ok_or_else(|| __rawr_runtime::host::runtime::Error::profile(\"generated projection owner\"))?;",
             source.root(),
         )
         .map_err(request::unwritable)?;
         writeln!(
             output,
-            "    builders.get_mut(owner)\n        .ok_or_else(|| __rawr_internal::host::runtime::Error::profile(\"generated projection builder\"))?\n        .bind_projection_with_context({:?}, {:?}, runtime_project)?;",
+            "    builders.get_mut(owner)\n        .ok_or_else(|| __rawr_runtime::host::runtime::Error::profile(\"generated projection builder\"))?\n        .bind_projection_with_context({:?}, {:?}, runtime_project)?;",
             format!("{}::{}", source.root(), source.path()),
             format!("{}::{}", target.root(), target.path()),
         )
@@ -11767,7 +11788,7 @@ fn render_matcher(
     let missed = if reads {
         "Err(Error::TypeMismatch)"
     } else {
-        "Ok(__rawr_internal::option::none())"
+        "Ok(__rawr_runtime::option::none())"
     };
     let bound = (0..fields.len())
         .map(|index| format!("field_{index}"))
@@ -11818,7 +11839,7 @@ fn render_matcher(
         let found = if reads {
             "values.into_iter().next().ok_or(Error::TypeMismatch)"
         } else {
-            "Ok(__rawr_internal::option::some(if values.is_empty() { Dynamic::from(()) } else { Dynamic::from_array(values) }))"
+            "Ok(__rawr_runtime::option::some(if values.is_empty() { Dynamic::from(()) } else { Dynamic::from_array(values) }))"
         };
         let mut values = String::new();
         {
@@ -11832,7 +11853,7 @@ fn render_matcher(
         writeln!(
             output,
             "    if let Some(scoped) = scoped_value(arguments, 0) {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
             #[allow(unreachable_patterns)]
             let output = match region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))? {{ {pattern} => Some({cloned}), _ => None }};
             let Some(fields) = output else {{ return {missed}; }};
@@ -11884,7 +11905,7 @@ fn render_matcher(
     }
     if fields.is_empty() {
         output
-            .write_all(b"    let () = fields;\n    Ok(__rawr_internal::option::some(Dynamic::from(())))\n}\n\n")
+            .write_all(b"    let () = fields;\n    Ok(__rawr_runtime::option::some(Dynamic::from(())))\n}\n\n")
             .map_err(request::unwritable)?;
         return Ok(());
     }
@@ -11902,7 +11923,7 @@ fn render_matcher(
         writeln!(output, "    values.push(({converted})?);").map_err(request::unwritable)?;
     }
     output
-        .write_all(b"    Ok(__rawr_internal::option::some(Dynamic::from_array(values)))\n}\n\n")
+        .write_all(b"    Ok(__rawr_runtime::option::some(Dynamic::from_array(values)))\n}\n\n")
         .map_err(request::unwritable)
 }
 
@@ -11939,7 +11960,7 @@ fn render_copied_fields(
         output,
         "fn {}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{
     let mut copied = {}(arguments)?;
-    __rawr_internal::option::take(&mut copied).flatten().ok_or(Error::TypeMismatch)
+    __rawr_runtime::option::take(&mut copied).flatten().ok_or(Error::TypeMismatch)
 }}
 ",
         matcher.name(plan),
@@ -12051,7 +12072,7 @@ fn render_lent_fields(
     writeln!(
         output,
         "    let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;
-    Ok(Dynamic::from(__rawr_internal::scope::Opening::new({ty:?}, move |rest| {{
+    Ok(Dynamic::from(__rawr_runtime::scope::Opening::new({ty:?}, move |rest| {{
         {reach}::<{ty}>(&lender, &mut |input| {{
             #[allow(irrefutable_let_patterns)]
             let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};{copies}
@@ -12108,7 +12129,7 @@ fn render_projected_fields(
         } else if lendable(ty) {
             render_projection(plan, name, form, fields, index, output)?;
             values.push_str(&format!(
-                "\n        let value_{index} = Dynamic::from(__rawr_internal::scope::Projected::new(parent.clone(), &PROJECTION_{index}, witness.as_ref().and_then(|witness| witness.argument_witness({index}))));"
+                "\n        let value_{index} = Dynamic::from(__rawr_runtime::scope::Projected::new(parent.clone(), &PROJECTION_{index}, witness.as_ref().and_then(|witness| witness.argument_witness({index}))));"
             ));
         } else {
             let mut converted = String::new();
@@ -12188,7 +12209,7 @@ fn lent_field_slice(
     Ok(format!(
         "Lender::of(&parent).and_then(|lender| {{
         let witness = ({witness}).ok_or(Error::Unwitnessed)?;
-        __rawr_internal::place::slice::lent_by::<{policy}>(&witness, move |visit| {{
+        __rawr_runtime::place::slice::lent_by::<{policy}>(&witness, move |visit| {{
             reach_lender::<{ty}>(&lender, &mut |input| {{
                 #[allow(irrefutable_let_patterns)]
                 let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};
@@ -12251,7 +12272,7 @@ fn render_borrowed_field(
     render_projection(plan, name, form, fields, index, output)?;
     writeln!(
         output,
-        "    Ok(Dynamic::from(__rawr_internal::scope::Projected::new(parent, &PROJECTION_{index}, output_witness())))
+        "    Ok(Dynamic::from(__rawr_runtime::scope::Projected::new(parent, &PROJECTION_{index}, output_witness())))
 }}
 "
     )
@@ -12298,7 +12319,7 @@ fn render_projection_of(
 ) -> Result<(), request::Error> {
     // The value is copied out first, so its lock is let go before the
     // field is reached.
-    let lent = "let lent = parent.read_lock::<__rawr_internal::scope::Lent>().map(|lent| *lent);
+    let lent = "let lent = parent.read_lock::<__rawr_runtime::scope::Lent>().map(|lent| *lent);
         if let Some(lent) = lent";
     let (open_lent, text_lent, clone_lent) = match token {
         Some(token) => {
@@ -12307,7 +12328,7 @@ fn render_projection_of(
                 format!(
                     "{lent} {{
             if let Some(nonce) = field_frame(&lent, {token}).map_err(place_error)? {{
-                return body(__rawr_internal::scope::Lent::new(nonce, {rust:?}, None, Some(&SHARED_{index} as __rawr_internal::scope::Accessor)));
+                return body(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, None, Some(&SHARED_{index} as __rawr_runtime::scope::Accessor)));
             }}
         }}
         "
@@ -12343,13 +12364,13 @@ fn render_projection_of(
         output,
         "    fn open_{index}(
         parent: &Dynamic,
-        body: &mut dyn FnMut(__rawr_internal::scope::Lent) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>>,
-    ) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
+        body: &mut dyn FnMut(__rawr_runtime::scope::Lent) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>>,
+    ) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
         {open_lent}reach_lender::<{ty}>(&Lender::of(parent).map_err(place_error)?, &mut |input| {{
             #[allow(irrefutable_let_patterns)]
             let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};
-            __rawr_internal::scope::lend_ref::<Field{index}, _>(field_0, |nonce| {{
-                body(__rawr_internal::scope::Lent::new(nonce, {rust:?}, None, Some(&SHARED_{index} as __rawr_internal::scope::Accessor)))
+            __rawr_runtime::scope::lend_ref::<Field{index}, _>(field_0, |nonce| {{
+                body(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, None, Some(&SHARED_{index} as __rawr_runtime::scope::Accessor)))
             }})
         }})
     }}
@@ -12373,8 +12394,8 @@ fn render_projection_of(
     }}
     fn clone_{index}(
         parent: &Dynamic,
-        witness: Option<&__rawr_internal::host::runtime::Witness>,
-    ) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
+        witness: Option<&__rawr_runtime::host::runtime::Witness>,
+    ) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
         let mut copied = None;
         {clone_lent}{{
             let _ = reach_lender::<{ty}>(&Lender::of(parent).map_err(place_error)?, &mut |input| {{
@@ -12394,7 +12415,7 @@ fn render_projection_of(
         }})
         .map_err(place_error)
     }}
-    static PROJECTION_{index}: __rawr_internal::scope::Projection = __rawr_internal::scope::Projection {{
+    static PROJECTION_{index}: __rawr_runtime::scope::Projection = __rawr_runtime::scope::Projection {{
         name: {rust:?},
         open: open_{index},
         text: text_{index},
@@ -12436,7 +12457,7 @@ fn render_field_family(
     writeln!(
         output,
         "    struct Field{index};
-    impl __rawr_internal::scope::Family for Field{index} {{ type Of<'a> = {rust}; }}"
+    impl __rawr_runtime::scope::Family for Field{index} {{ type Of<'a> = {rust}; }}"
     )
     .map_err(request::unwritable)?;
     render_field_accessors(index, rust, mutable, output)
@@ -12453,7 +12474,7 @@ fn render_fixed_family(
 ) -> Result<(), request::Error> {
     writeln!(
         output,
-        "    type Field{index} = __rawr_internal::scope::Fixed<{rust}>;"
+        "    type Field{index} = __rawr_runtime::scope::Fixed<{rust}>;"
     )
     .map_err(request::unwritable)?;
     render_field_accessors(index, rust, mutable, output)
@@ -12469,13 +12490,13 @@ fn render_field_accessors(
 ) -> Result<(), request::Error> {
     writeln!(
         output,
-        "    const SHARED_{index}: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with_ref::<Field{index}, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);"
+        "    const SHARED_{index}: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_runtime::scope::with_ref::<Field{index}, _>(__rawr_runtime::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_runtime::scope::Error::code);"
     )
     .map_err(request::unwritable)?;
     if mutable {
         writeln!(
             output,
-            "    const MUTABLE_{index}: fn(u64, &mut dyn FnMut(&mut {rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with::<Field{index}, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);"
+            "    const MUTABLE_{index}: fn(u64, &mut dyn FnMut(&mut {rust})) -> Result<(), u8> = |nonce, visit| __rawr_runtime::scope::with::<Field{index}, _>(__rawr_runtime::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_runtime::scope::Error::code);"
         )
         .map_err(request::unwritable)?;
     }
@@ -12492,7 +12513,7 @@ fn lent_field_read(path: &str, name: &str, read: &str) -> String {
             "let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
             .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
         access(lent.nonce().bits(), &mut |receiver| {{ let field = &receiver.{name}; {read} }})
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;"
+            .map_err(|code| Error::Lent(lent.name(), __rawr_runtime::scope::Error::from_code(code)))?;"
         )
     } else {
         format!(
@@ -12505,26 +12526,26 @@ fn lent_field_read(path: &str, name: &str, read: &str) -> String {
 /// The token of the field `name` of the struct `path`, which only
 /// `rawr::field!` mints (D1161.2, D1163.1).
 fn field_token(path: &str, name: &str) -> String {
-    format!("__rawr_internal::field!({path}, {name})")
+    format!("__rawr_runtime::field!({path}, {name})")
 }
 
 /// The start of the lend of `field_{index}`, up to its body's opening
 /// brace: `lend` when it is lent `mutable`, `lend_ref` otherwise.
 fn lend_field(index: usize, mutable: bool) -> String {
     let lend = if mutable { "lend" } else { "lend_ref" };
-    format!("__rawr_internal::scope::{lend}::<Field{index}, _>(field_{index}, |nonce|")
+    format!("__rawr_runtime::scope::{lend}::<Field{index}, _>(field_{index}, |nonce|")
 }
 
 /// The script value of the field `lend_field` lends: a `Lent` reached by
 /// the accessors `render_field_family` made.
 fn lent_field(index: usize, rust: &str, mutable: bool) -> String {
     let writer = if mutable {
-        format!("Some(&MUTABLE_{index} as __rawr_internal::scope::Accessor)")
+        format!("Some(&MUTABLE_{index} as __rawr_runtime::scope::Accessor)")
     } else {
         "None".to_owned()
     };
     format!(
-        "Dynamic::from(__rawr_internal::scope::Lent::new(nonce, {rust:?}, {writer}, Some(&SHARED_{index} as __rawr_internal::scope::Accessor)))"
+        "Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, {writer}, Some(&SHARED_{index} as __rawr_runtime::scope::Accessor)))"
     )
 }
 
@@ -12570,7 +12591,7 @@ fn structural_kind_path(kind: &str) -> String {
 /// What the tables' file imports its rows' runtime types by, so each row
 /// names them by a short name.
 const TABLE_IMPORTS: &str = "#[allow(unused_imports)]\n\
-use __rawr_internal::host::structural::{Kind as RawrKind, Row as RawrRow};\n";
+use __rawr_runtime::host::structural::{Kind as RawrKind, Row as RawrRow};\n";
 
 /// Where the field named `name` that `plan` reads is among its struct's
 /// fields, and the function that splits the struct into them, as Rust
@@ -12761,14 +12782,14 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
         let policy = place::policy(field.ty())?;
         (
             format!(
-                "match witness.as_ref().filter(|witness| <{policy} as __rawr_internal::place::Policy>::accepts(witness)) {{
-                Some(witness) => __rawr_internal::place::lend::<{policy}>(field_0, witness, rest),
+                "match witness.as_ref().filter(|witness| <{policy} as __rawr_runtime::place::Policy>::accepts(witness)) {{
+                Some(witness) => __rawr_runtime::place::lend::<{policy}>(field_0, witness, rest),
                 None => {lent},
             }}"
             ),
             format!(
-                "match witness.as_ref().filter(|witness| <{policy} as __rawr_internal::place::Policy>::accepts(witness)) {{
-                Some(witness) => __rawr_internal::place::field::<{policy}>(nonce, witness).map_err(|error| Error::Value(error.to_string()))?,
+                "match witness.as_ref().filter(|witness| <{policy} as __rawr_runtime::place::Policy>::accepts(witness)) {{
+                Some(witness) => __rawr_runtime::place::field::<{policy}>(nonce, witness).map_err(|error| Error::Value(error.to_string()))?,
                 None => {fielded},
             }}"
             ),
@@ -12787,7 +12808,7 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
         if parent.writable() {{
             if let Some(nonce) = field_frame(parent, {})? {{
                 let value = {fielded};
-                return Ok(Dynamic::from(__rawr_internal::scope::Opening::new({path:?}, move |rest| rest(value))));
+                return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new({path:?}, move |rest| rest(value))));
             }}
         }}
     }}",
@@ -12800,8 +12821,8 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     // output (#2698). The value stays claimed meanwhile.
     let anchored = format!(
         "
-    if let Some(anchor) = __rawr_internal::scope::anchor().filter(|&anchor| matches!(&lender, Lender::Lent(lent) if lent.is_kept_in(anchor))) {{
-        let value = __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
+    if let Some(anchor) = __rawr_runtime::scope::anchor().filter(|&anchor| matches!(&lender, Lender::Lent(lent) if lent.is_kept_in(anchor))) {{
+        let value = __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
             let Lender::Lent(parent) = &lender else {{
                 return Err(Error::Unhandled);
             }};
@@ -12812,19 +12833,19 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
         }})
         .map_err(|error| Error::Lent(\"a lending call's region\", error))??;
         // A frame that holds nothing: the region holds the lend.
-        return Ok(Dynamic::from(__rawr_internal::scope::Opening::new({path:?}, move |rest| rest(value))));
+        return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new({path:?}, move |rest| rest(value))));
     }}",
         field = field.name(),
         kept = lent_field(0, &rust, true).replacen(
-            "Dynamic::from(__rawr_internal::scope::Lent::new(",
-            "Dynamic::from(region.keeping(__rawr_internal::scope::Lent::new(",
+            "Dynamic::from(__rawr_runtime::scope::Lent::new(",
+            "Dynamic::from(region.keeping(__rawr_runtime::scope::Lent::new(",
             1
         ) + ")",
     );
     writeln!(
         output,
         "    let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;{witness}{anchored}{fielded}
-    Ok(Dynamic::from(__rawr_internal::scope::Opening::new({path:?}, move |rest| {{
+    Ok(Dynamic::from(__rawr_runtime::scope::Opening::new({path:?}, move |rest| {{
         reach_lender_mut::<{path}>(&lender, &mut |input| {{
             let field_0 = &mut input.{};
             {lent}
@@ -12889,15 +12910,15 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
     writeln!(
         output,
         "    let parent = (**arguments.values.first().ok_or(Error::MissingArgument)?).clone();
-    if parent.is::<__rawr_internal::scope::Lent>() || parent.is::<__rawr_internal::scope::Projected>() {{
-        return Ok(Dynamic::from(__rawr_internal::scope::Projected::new(parent, &PROJECTION_0, output_witness())));
+    if parent.is::<__rawr_runtime::scope::Lent>() || parent.is::<__rawr_runtime::scope::Projected>() {{
+        return Ok(Dynamic::from(__rawr_runtime::scope::Projected::new(parent, &PROJECTION_0, output_witness())));
     }}"
     )
     .map_err(request::unwritable)?;
     writeln!(
         output,
         "    let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;
-    Ok(Dynamic::from(__rawr_internal::scope::Opening::new({path:?}, move |rest| {{
+    Ok(Dynamic::from(__rawr_runtime::scope::Opening::new({path:?}, move |rest| {{
         reach_lender::<{path}>(&lender, &mut |input| {{
             let field_0 = &input.{};
             {} rest({}))
@@ -13172,7 +13193,7 @@ fn region_operand(
     let body = within_lent(lent, body);
     Ok(format!(
         "\n    if let Some(scoped) = {scoped}(arguments, 0) {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
 {body}
         }})
         .map_err(|error| Error::Lent(scoped.name(), error))?;
@@ -13377,7 +13398,7 @@ pub(super) fn {name}_opaque() -> OpaqueTable {{
     let access: fn(u64, &mut dyn FnMut({reached})) -> Result<(), u8> = lent.accessor({mutable}).map_err(failed)?;
     let mut result = None;
     access(lent.nonce().bits(), &mut |object| result = Some({name}_object(arguments, Some({given}))))
-        .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+        .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
     result.unwrap_or(Err(Error::TypeMismatch))
 }}
 "
@@ -13461,8 +13482,8 @@ fn {name}_sliced(arguments: &mut Arguments<'_, '_, '_>{lent_parameter}{parameter
             .join(", ");
         writeln!(
             output,
-            "    if let Some((nonce, name)) = scoped_innermost(arguments, &[{indices}]).map(|scoped| (scoped.nonce(), scoped.name())).or_else(|| __rawr_internal::scope::anchor().map(|anchor| (anchor, \"a slot's region\"))) {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(nonce, |region| -> Result<Dynamic, Error> {{"
+            "    if let Some((nonce, name)) = scoped_innermost(arguments, &[{indices}]).map(|scoped| (scoped.nonce(), scoped.name())).or_else(|| __rawr_runtime::scope::anchor().map(|anchor| (anchor, \"a slot's region\"))) {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(nonce, |region| -> Result<Dynamic, Error> {{"
         )
         .map_err(encoding)?;
         {
@@ -13786,7 +13807,7 @@ fn render_region_tuple(
             let taken = family.call(family::Reach::Take, "scoped");
             let arena = region_arena(member)?;
             format!(
-                "{{ let item = {item}; let scoped = item.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}"
+                "{{ let item = {item}; let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}"
             )
         } else if region_tuple(member) {
             render_region_tuple(member, &item, depth + 1)?
@@ -14484,9 +14505,9 @@ fn opaque_table_source(
                         format!(
                             "    if let Some(scoped) = scoped_innermost(arguments, &[{indices}]) {{
         #[allow(clippy::all)]
-        fn in_region<{parameters}>(arguments: &mut Arguments<'_, '_, '_>, table: OpaqueTable, _w: std::marker::PhantomData<{spelled}>, scoped: __rawr_internal::scope::Scoped) -> Result<Dynamic, Error> {{
+        fn in_region<{parameters}>(arguments: &mut Arguments<'_, '_, '_>, table: OpaqueTable, _w: std::marker::PhantomData<{spelled}>, scoped: __rawr_runtime::scope::Scoped) -> Result<Dynamic, Error> {{
         let _ = (&table, &_w);
-        __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{"
+        __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{"
                         ),
                         "        })
         .map_err(|error| Error::Lent(scoped.name(), error))?
@@ -14498,7 +14519,7 @@ fn opaque_table_source(
                     None => (
                         format!(
                             "    if let Some(scoped) = scoped_innermost(arguments, &[{indices}]) {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{"
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{"
                         ),
                         "        })
         .map_err(|error| Error::Lent(scoped.name(), error))?;
@@ -14810,7 +14831,7 @@ fn adopted(line: &str, ty: &str, generic: &str) -> String {
     };
     let family = inferred_lifetimes(generic, |_| "'x".to_owned());
     format!(
-        "{}region.adopt({taken}, {{ struct RawrAt<T>(std::marker::PhantomData<T>); impl<T: 'static> __rawr_internal::scope::Family for RawrAt<T> {{ type Of<'x> = {family}; }} fn family<T>(_: std::marker::PhantomData<T>) -> std::marker::PhantomData<RawrAt<T>> {{ std::marker::PhantomData }} family(_w) }});\n",
+        "{}region.adopt({taken}, {{ struct RawrAt<T>(std::marker::PhantomData<T>); impl<T: 'static> __rawr_runtime::scope::Family for RawrAt<T> {{ type Of<'x> = {family}; }} fn family<T>(_: std::marker::PhantomData<T>) -> std::marker::PhantomData<RawrAt<T>> {{ std::marker::PhantomData }} family(_w) }});\n",
         &line[..start]
     )
 }
@@ -15048,7 +15069,7 @@ fn render_adapter_steps(
                 writeln!(
                     output,
                     "    if let Some(scoped) = scoped_value(arguments, 0) {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
             let output = Clone::clone(&region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?.{});
             {converted}
         }})
@@ -15070,8 +15091,8 @@ fn render_adapter_steps(
                 };
                 writeln!(
                     output,
-                    "    if let Some(place) = arguments.values.first().and_then(|value| __rawr_internal::place::get(value)) {{
-        let output = lend(arguments.arena, || __rawr_internal::place::reach_as::<{path}, _>(&place, false, |receiver| Ok({read})))
+                    "    if let Some(place) = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value)) {{
+        let output = lend(arguments.arena, || __rawr_runtime::place::reach_as::<{path}, _>(&place, false, |receiver| Ok({read})))
             .map_err(|error| Error::Value(error.to_string()))?;
         return {{"
                 )
@@ -15093,7 +15114,7 @@ fn render_adapter_steps(
                         "    let parent = (**arguments.values.first().ok_or(Error::MissingArgument)?).clone();
     let lender = Lender::of(&parent)?;
     let witness = output_witness().ok_or(Error::Unwitnessed)?;
-    __rawr_internal::place::slice::lent_by::<{policy}>(&witness, move |visit| reach_lender::<{path}>(&lender, &mut |input| visit(input.{name})))
+    __rawr_runtime::place::slice::lent_by::<{policy}>(&witness, move |visit| reach_lender::<{path}>(&lender, &mut |input| visit(input.{name})))
         .map_err(|error| Error::Value(error.to_string()))",
                         name = field.name()
                     )
@@ -15110,8 +15131,8 @@ fn render_adapter_steps(
                 if !carries_lifetimes(&path) {
                     writeln!(
                         output,
-                        "    if let Some(place) = arguments.values.first().and_then(|value| __rawr_internal::place::get(value)) {{
-        return lend(arguments.arena, || __rawr_internal::place::reach_as::<{path}, _>(&place, false, |receiver| {{ let output = receiver.read().{name}; Ok({converted}) }}))
+                        "    if let Some(place) = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value)) {{
+        return lend(arguments.arena, || __rawr_runtime::place::reach_as::<{path}, _>(&place, false, |receiver| {{ let output = receiver.read().{name}; Ok({converted}) }}))
             .map_err(|error| Error::Value(error.to_string()))?;
     }}",
                         name = field.name()
@@ -15126,7 +15147,7 @@ fn render_adapter_steps(
                 writeln!(output, "    if let Some(lent) = lent_value(arguments, 0) {{
         let mut copied = None;
         {read}
-        return copied.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?;
+        return copied.ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))?;
     }}
     let handle = native_handle(arguments, 0, false)?;
     arguments.arena.shared::<{path}, _>(handle, |input| {{ let output = input.{name}; {converted} }})?", name = field.name()).map_err(request::unwritable)?;
@@ -15147,7 +15168,7 @@ fn render_adapter_steps(
                         "    if let Some(lent) = lent_value(arguments, 0) {{
         let mut output = None;
         {read}
-        let output = output.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?;
+        let output = output.ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))?;
         return {converted};
     }}"
                     )
@@ -15180,7 +15201,7 @@ fn render_adapter_steps(
                         "    if let Some(lent) = lent_value(arguments, 0) {{
         let mut output = None;
         {read}
-        let output = output.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?;
+        let output = output.ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))?;
         return {{"
                     )
                     .map_err(request::unwritable)?;
@@ -15218,7 +15239,7 @@ fn render_adapter_steps(
         let mut copied = None;
         {read}
         let output = copied
-            .ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?
+            .ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))?
             .ok_or_else(|| Error::Value(format!(\"cannot move out of `{name}`, which is behind a shared reference to a `{{}}` (E0507)\", lent.name())))?;
         return {{", name = field.name()).map_err(request::unwritable)?;
                     render_give(field.ty(), "output", output)?;
@@ -15554,11 +15575,11 @@ fn render_adapter_steps(
                     // `&mut` (`scope::anchored_pins`), else for the
                     // runner's life.
                     let reaches = kept_reaches(
-                        "None::<&__rawr_internal::scope::Region<'static>>",
+                        "None::<&__rawr_runtime::scope::Region<'static>>",
                     );
                     writeln!(
                         output,
-                        "    let pins = __rawr_internal::scope::anchored_pins().unwrap_or_else(static_pins);{reaches}\n    let output = lend(arguments.arena, || {call});"
+                        "    let pins = __rawr_runtime::scope::anchored_pins().unwrap_or_else(static_pins);{reaches}\n    let output = lend(arguments.arena, || {call});"
                     )
                 } else {
                     writeln!(output, "    let output = lend(arguments.arena, || {call});")
@@ -16090,7 +16111,7 @@ fn render_adapter_steps(
                             "{}",
                             kept_pins(
                                 "static_pins()",
-                                "None::<&__rawr_internal::scope::Region<'static>>"
+                                "None::<&__rawr_runtime::scope::Region<'static>>"
                             )
                         )
                         .map_err(request::unwritable)?;
@@ -16282,7 +16303,7 @@ fn render_adapter_steps(
                 writeln!(
                     output,
                     "    let witness = output_witness().ok_or(Error::Unwitnessed)?;
-    __rawr_internal::place::slice::lasting::<{policy}>(&witness, || {constant})
+    __rawr_runtime::place::slice::lasting::<{policy}>(&witness, || {constant})
         .map_err(|error| Error::Value(error.to_string()))"
                 )
                 .map_err(request::unwritable)?;
@@ -16295,7 +16316,7 @@ fn render_adapter_steps(
                 writeln!(
                     output,
                     "    let witness = output_witness().ok_or(Error::Unwitnessed)?;
-    __rawr_internal::place::lasting::<{policy}>(&witness, || &{constant})
+    __rawr_runtime::place::lasting::<{policy}>(&witness, || &{constant})
         .map_err(|error| Error::Value(error.to_string()))"
                 )
                 .map_err(request::unwritable)?;
@@ -16536,7 +16557,7 @@ fn render_opening(
         if REGION_ARGUMENTS.get() || carries_lifetime(&ty) {
             return writeln!(
                 output,
-                "    let _ = argument_{position};\n    Err(Error::Lent({name:?}, __rawr_internal::scope::Error::Mismatch))"
+                "    let _ = argument_{position};\n    Err(Error::Lent({name:?}, __rawr_runtime::scope::Error::Mismatch))"
             )
             .map_err(encoding);
         }
@@ -16559,9 +16580,9 @@ fn render_opening(
     // whose type may carry that lifetime and drop on an error, drops first.
     writeln!(
         output,
-        "    {before}let output = __rawr_internal::scope::Opening::new({name:?}, move |rest| {{{rebound}
-        let pins = __rawr_internal::scope::Pins::new();
-        let mut region = __rawr_internal::scope::Region::anchored(&pins);
+        "    {before}let output = __rawr_runtime::scope::Opening::new({name:?}, move |rest| {{{rebound}
+        let pins = __rawr_runtime::scope::Pins::new();
+        let mut region = __rawr_runtime::scope::Region::anchored(&pins);
         let made = {call};
         let value = with_arena(|arena| {{
             let mut values: [&mut Dynamic; 0] = [];
@@ -16570,7 +16591,7 @@ fn render_opening(
             {converted}
         }})
         .map_err(runtime_error)?;
-        let result = __rawr_internal::scope::open_joined(&mut region, || rest(value));{back}
+        let result = __rawr_runtime::scope::open_joined(&mut region, || rest(value));{back}
         result
     {closed}}}){with};
     Ok(Dynamic::from(output))"
@@ -16601,7 +16622,7 @@ fn render_str_receiver(
         .map_err(encoding)?;
     if signature.instance() == Some(&convert::Type::Builtin(convert::Builtin::StaticStr)) {
         return output
-            .write_all(b"    let receiver: &'static str = { static PINS: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant(); PINS.pin(receiver_text) };\n")
+            .write_all(b"    let receiver: &'static str = { static PINS: __rawr_runtime::scope::Pins = __rawr_runtime::scope::Pins::constant(); PINS.pin(receiver_text) };\n")
             .map_err(encoding);
     }
     let returned = substituted(signature.output(), signature, substitutions)?;
@@ -16643,9 +16664,9 @@ fn render_str_receiver(
         } else {
             writeln!(
                 output,
-                "    if let Some(anchor) = __rawr_internal::scope::anchor() {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
-            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_internal::scope::Error::Mismatch))?;
+                "    if let Some(anchor) = __rawr_runtime::scope::anchor() {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
+            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_runtime::scope::Error::Mismatch))?;
             let receiver = pins.pin(receiver_text);
             let made = {call};
             {converted}
@@ -16802,9 +16823,9 @@ fn render_anchored_opening(
     if !lifetimes {
         writeln!(
             output,
-            "    if let Some(anchor) = __rawr_internal::scope::{anchor}() {{
-{taken}        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
-            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_internal::scope::Error::Mismatch))?;{pinned}
+            "    if let Some(anchor) = __rawr_runtime::scope::{anchor}() {{
+{taken}        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
+            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_runtime::scope::Error::Mismatch))?;{pinned}
             let made = {call};
             {converted}
         }})
@@ -16888,8 +16909,8 @@ fn render_static_opening(
     render_to_dynamic(returned, "made", 0, &mut owned)?;
     writeln!(
         output,
-        "    if lent_static(arguments, &[{texts}]) && __rawr_internal::scope::joined().is_none() {{
-{taken}        let pins: &'static __rawr_internal::scope::Pins = {{ static PINS: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant(); &PINS }};{pinned}
+        "    if lent_static(arguments, &[{texts}]) && __rawr_runtime::scope::joined().is_none() {{
+{taken}        let pins: &'static __rawr_runtime::scope::Pins = {{ static PINS: __rawr_runtime::scope::Pins = __rawr_runtime::scope::Pins::constant(); &PINS }};{pinned}
         let made = lend(arguments.arena, || {call});
         return {owned};
     }}",
@@ -16948,7 +16969,7 @@ fn render_imported_defaults(
             write!(
                 output,
                 "    if let Some(made) = (&DefaultProbe::<{path}>::new()).made() {{
-        __rawr_internal::host::value::register_imported_default("
+        __rawr_runtime::host::value::register_imported_default("
             )
             .map_err(encoding)?;
             byte_array(output, ty.identity())?;
@@ -16995,7 +17016,7 @@ fn render_anchored_output(
     // reached in the region (#1413).
     let mut pins = if VIEWED_ARGUMENTS.get() {
         format!(
-            "\n            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_internal::scope::Error::Mismatch))?;{}",
+            "\n            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_runtime::scope::Error::Mismatch))?;{}",
             kept_reaches("Some(&*region)")
         )
     } else {
@@ -17006,8 +17027,8 @@ fn render_anchored_output(
     pins.extend(REGIONAL_CLOSURES.with_borrow_mut(std::mem::take));
     writeln!(
         output,
-        "    if let Some(anchor) = __rawr_internal::scope::anchor() {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{{pins}
+        "    if let Some(anchor) = __rawr_runtime::scope::anchor() {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{{pins}
             let made = lend(arguments.arena, || {call});
             Ok::<Dynamic, Error>(Dynamic::from(region.{inserted}))
         }})
@@ -17069,11 +17090,11 @@ fn render_anchored_given(
     KEPT_REACHES.with_borrow_mut(Vec::clear);
     writeln!(
         output,
-        "    if let Some(anchor) = __rawr_internal::scope::anchor()
+        "    if let Some(anchor) = __rawr_runtime::scope::anchor()
         && kept_lent(arguments, &[{lent}])
     {{
-{taken}        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
-            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_internal::scope::Error::Mismatch))?;
+{taken}        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
+            let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_runtime::scope::Error::Mismatch))?;
             let _ = &pins;{reaches}
             let made = lend(arguments.arena, || {made});
             Ok::<Dynamic, Error>(Dynamic::from(region.{inserted}))
@@ -17184,7 +17205,7 @@ fn frame_copies(
     Ok(FrameCopies {
         rebound,
         before: format!(
-            "{set_aside}let copies = __rawr_internal::scope::Copies::new();\n    let frame_copies = copies.clone();\n    "
+            "{set_aside}let copies = __rawr_runtime::scope::Copies::new();\n    let frame_copies = copies.clone();\n    "
         ),
         back: format!(
             "\n        drop(region);\n        let given = with_arena(|arena| {{ let mut values: [&mut Dynamic; 0] = []; #[allow(unused_variables)] let arguments = &mut Arguments {{ values: &mut values, arena }}; Ok::<_, Error>(vec![{}]) }}).map_err(runtime_error)?;\n        frame_copies.set(given);",
@@ -17403,14 +17424,14 @@ fn render_lending_call(
     };
     writeln!(
         output,
-        "    if let Some(anchor) = __rawr_internal::scope::anchor().filter(|&anchor| {lends}) {{
+        "    if let Some(anchor) = __rawr_runtime::scope::anchor().filter(|&anchor| {lends}) {{
         let receiver_lent = lent_value(arguments, 0);
         let receiver_scoped = scoped_value(arguments, 0);
         let receiver_handle = match (receiver_scoped, receiver_lent) {{
             (None, None) => Some(native_handle(arguments, 0, false)?),
             _ => None,
         }};
-{taken}        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{{open}{reached}
+{taken}        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{{open}{reached}
             let made = match (receiver_lent, receiver_handle) {{
                 (Some(lent), _) => {{
                     #[allow(unused_mut)]
@@ -17424,7 +17445,7 @@ fn render_lending_call(
                 }}
                 (None, None) => match receiver_scoped {{
                     {scoped}
-                    _ => return Err(Error::Lent({container:?}, __rawr_internal::scope::Error::Mismatch)),
+                    _ => return Err(Error::Lent({container:?}, __rawr_runtime::scope::Error::Mismatch)),
                 }},
             }};
             {converted}
@@ -17499,7 +17520,7 @@ fn render_method_opening(
     };
     let scoped = match container_family(path, &container) {
         Some(family) => format!(
-            "Some(scoped) => __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<_, Error> {{
+            "Some(scoped) => __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<_, Error> {{
                 #[allow(unused_mut)]
                 let mut receiver = region.{}.map_err(|error| Error::Lent(scoped.name(), error))?;
                 Ok({call})
@@ -17508,7 +17529,7 @@ fn render_method_opening(
             .and_then(|made| made),",
             family.call(reach, "scoped")
         ),
-        None => "Some(scoped) => Err(Error::Lent(scoped.name(), __rawr_internal::scope::Error::Mismatch)),".to_owned(),
+        None => "Some(scoped) => Err(Error::Lent(scoped.name(), __rawr_runtime::scope::Error::Mismatch)),".to_owned(),
     };
     let returned = substituted(signature.output(), signature, substitutions)?;
     let converted = {
@@ -17527,7 +17548,7 @@ fn render_method_opening(
     let name = format!("{}::{}", rust_path(plan), plan.name());
     // The frame itself, once the call has made its output.
     let frame = format!(
-        "let mut region = __rawr_internal::scope::Region::new();
+        "let mut region = __rawr_runtime::scope::Region::new();
             let value = with_arena(|arena| {{
                 let mut values: [&mut Dynamic; 0] = [];
                 #[allow(unused_variables)]
@@ -17535,7 +17556,7 @@ fn render_method_opening(
                 {converted}
             }})
             .map_err(runtime_error)?;
-            let result = __rawr_internal::scope::open(&mut region, || rest(value));{back}
+            let result = __rawr_runtime::scope::open(&mut region, || rest(value));{back}
             result"
     );
     if signature.scope() == Some(rawr_identity::signature::Scope::Borrows) {
@@ -17553,8 +17574,8 @@ fn render_method_opening(
         let pinned = if kept.is_empty() {
             String::new()
         } else {
-            "let pins = &__rawr_internal::scope::Pins::new();
-            let lender: Option<&__rawr_internal::scope::Region<'_>> = None;"
+            "let pins = &__rawr_runtime::scope::Pins::new();
+            let lender: Option<&__rawr_runtime::scope::Region<'_>> = None;"
                 .to_owned()
         };
         let reached = format!("{pinned}{reached}");
@@ -17576,7 +17597,7 @@ fn render_method_opening(
             );
         let scoped = match container_family(path, &container) {
             Some(family) => format!(
-                "Some(scoped) => __rawr_internal::scope::{claim}::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
+                "Some(scoped) => __rawr_runtime::scope::{claim}::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
             #[allow(unused_mut)]
             let mut receiver = region.{}.map_err(|error| runtime_error(Error::Lent(scoped.name(), error)))?;
             {reached}
@@ -17585,7 +17606,7 @@ fn render_method_opening(
         .map_err(|error| runtime_error(Error::Lent(scoped.name(), error)))?,",
                 family.call(family_reach, "scoped")
             ),
-            None => "Some(scoped) => Err(runtime_error(Error::Lent(scoped.name(), __rawr_internal::scope::Error::Mismatch))),".to_owned(),
+            None => "Some(scoped) => Err(runtime_error(Error::Lent(scoped.name(), __rawr_runtime::scope::Error::Mismatch))),".to_owned(),
         };
         // A `&self` receiver of the arena is shared with the frame, as two
         // shared borrows of it coexist, and a `&mut self` one is leased on
@@ -17596,7 +17617,7 @@ fn render_method_opening(
         let (lasting, held) = if matches!(receiver, Receiver::Shared) {
             (
                 format!(
-                    "let lasting = arguments.values.first().and_then(|value| __rawr_internal::place::statics::lasting::<{container}>(value));"
+                    "let lasting = arguments.values.first().and_then(|value| __rawr_runtime::place::statics::lasting::<{container}>(value));"
                 ),
                 format!(
                     "let held: std::rc::Rc<{container}>;
@@ -17656,7 +17677,7 @@ fn render_method_opening(
         (None, None, None) => Some(native_handle(arguments, 0, false)?),
         _ => None,
     }};
-    {before}let output = __rawr_internal::scope::Opening::new({name:?}, move |rest| {{{rebound}
+    {before}let output = __rawr_runtime::scope::Opening::new({name:?}, move |rest| {{{rebound}
         if let Some(lent) = lent {{
 {lent}
         }}
@@ -17680,13 +17701,13 @@ fn render_method_opening(
         Some(_) => None,
         None => Some(native_handle(arguments, 0, false)?),
     }};
-    {before}let output = __rawr_internal::scope::Opening::new({name:?}, move |rest| {{{rebound}
+    {before}let output = __rawr_runtime::scope::Opening::new({name:?}, move |rest| {{{rebound}
         let made = match scoped {{
             {scoped}
             None => with_arena(|arena| arena.{access}::<{container}, _>(handle.ok_or(Error::Unhandled)?, |receiver| {call})),
         }}
         .map_err(runtime_error)?;
-        let mut region = __rawr_internal::scope::Region::new();
+        let mut region = __rawr_runtime::scope::Region::new();
         let value = with_arena(|arena| {{
             let mut values: [&mut Dynamic; 0] = [];
             #[allow(unused_variables)]
@@ -17694,7 +17715,7 @@ fn render_method_opening(
             {converted}
         }})
         .map_err(runtime_error)?;
-        let result = __rawr_internal::scope::open(&mut region, || rest(value));{back}
+        let result = __rawr_runtime::scope::open(&mut region, || rest(value));{back}
         result
     {closed}}}){with};
     Ok(Dynamic::from(output))"
@@ -17752,7 +17773,7 @@ fn lent_opening(
         }
         format!(
             "
-                    let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_internal::scope::Error::Mismatch))?;
+                    let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_runtime::scope::Error::Mismatch))?;
                     let lender = Some(&*region);
                     let _ = lender;{}{pinned}",
             reach_kept(keeps, "")
@@ -17762,8 +17783,8 @@ fn lent_opening(
         String::new()
     } else {
         format!(
-            "            if let Some(anchor) = __rawr_internal::scope::anchor().filter(|_| lent.is_kept()) {{
-                let value = __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
+            "            if let Some(anchor) = __rawr_runtime::scope::anchor().filter(|_| lent.is_kept()) {{
+                let value = __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
                     let receiver = region.lent::<{container}>(lent).map_err(|error| Error::Lent(lent.name(), error))?;{kept_reached}
                     let made = {call};
                     with_arena(|arena| {{
@@ -17788,14 +17809,14 @@ fn lent_opening(
             access(lent.nonce().bits(), &mut |receiver| {{
                 #[allow(irrefutable_let_patterns, unused_parens)]
                 if let Some({taken}) = taken.take() {{
-                    result = Some((|| -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
+                    result = Some((|| -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
                         {reached}
                         {made}
                     }})());
                 }}
             }})
-            .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
-            return result.ok_or_else(|| failed(__rawr_internal::scope::Error::Busy))?;"
+            .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
+            return result.ok_or_else(|| failed(__rawr_runtime::scope::Error::Busy))?;"
     ))
 }
 
@@ -17826,9 +17847,9 @@ fn arena_anchored(
         .collect::<Vec<_>>()
         .join(" || ");
     format!(
-        "if let Some(anchor) = __rawr_internal::scope::anchor().filter(|_| {lends}) {{
-                    let value = __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
-                        let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_internal::scope::Error::Mismatch))?;
+        "if let Some(anchor) = __rawr_runtime::scope::anchor().filter(|_| {lends}) {{
+                    let value = __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{
+                        let pins = region.pins().ok_or(Error::Lent(\"a slot's region\", __rawr_runtime::scope::Error::Mismatch))?;
                         let lender = Some(&*region);
                         let _ = lender;
                         let receiver: &{container} = match lasting {{
@@ -18036,14 +18057,14 @@ fn render_scoped_receiver(
     // A crate value the receiver keeps is reached at the region's
     // lifetime too (#610).
     let mut pinned = kept_pins(
-        "region.pins().ok_or(Error::Lent(scoped.name(), __rawr_internal::scope::Error::Mismatch))?",
+        "region.pins().ok_or(Error::Lent(scoped.name(), __rawr_runtime::scope::Error::Mismatch))?",
         "Some(&*region)",
     );
     for (position, input) in signature.inputs().iter().enumerate().skip(skip) {
         let position = position - skip;
         if lends_str(input, signature, substitutions) {
             pinned.push_str(&format!(
-                "\n        let argument_{position} = region.pins().ok_or(Error::Lent(scoped.name(), __rawr_internal::scope::Error::Mismatch))?.pin(argument_{position}_owned.clone());"
+                "\n        let argument_{position} = region.pins().ok_or(Error::Lent(scoped.name(), __rawr_runtime::scope::Error::Mismatch))?.pin(argument_{position}_owned.clone());"
             ));
         }
     }
@@ -18115,7 +18136,7 @@ fn render_scoped_receiver(
         return writeln!(
             output,
             "    if let Some(scoped) = {scoped}(arguments, 0) {{
-        {given} __rawr_internal::scope::with_ref::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
+        {given} __rawr_runtime::scope::with_ref::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
             let receiver = region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?;
             let output = {call};
             {converted}
@@ -18134,7 +18155,7 @@ fn render_scoped_receiver(
         return writeln!(
             output,
             "    if let Some(scoped) = {scoped}(arguments, 0) {{
-        {given} __rawr_internal::scope::with_slot::<{family}, _>(scoped, |receiver| -> Result<Dynamic, Error> {{
+        {given} __rawr_runtime::scope::with_slot::<{family}, _>(scoped, |receiver| -> Result<Dynamic, Error> {{
             let output = {call};
             {converted}
         }})
@@ -18146,7 +18167,7 @@ fn render_scoped_receiver(
     writeln!(
         output,
         "    if let Some(scoped) = {scoped}(arguments, 0) {{
-        {given} __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{{pinned}
+        {given} __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{{pinned}
             #[allow(unused_mut)]
             let mut receiver = region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?;
             let output = {call};
@@ -18286,7 +18307,7 @@ fn render_scoped_input(
         return writeln!(
             output,
             "    if let Some(scoped) = scoped_value(arguments, {position}) {{
-        return __rawr_internal::scope::with_slot::<{family}, _>(scoped, |argument_{position}| -> Result<Dynamic, Error> {{
+        return __rawr_runtime::scope::with_slot::<{family}, _>(scoped, |argument_{position}| -> Result<Dynamic, Error> {{
 {body}            let output = {call};
             {converted}
         }})
@@ -18302,7 +18323,7 @@ fn render_scoped_input(
         return writeln!(
             output,
             "    if let Some(scoped) = scoped_value(arguments, {position}) {{
-        return __rawr_internal::scope::with_ref::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
+        return __rawr_runtime::scope::with_ref::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
 {body}            let argument_{position} = region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?;
             let output = {call};
             {converted}
@@ -18315,7 +18336,7 @@ fn render_scoped_input(
     writeln!(
         output,
         "    if let Some(scoped) = scoped_value(arguments, {position}) {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
 {body}            #[allow(unused_mut)]
             let mut argument_{position} = region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?;
             let output = {call};
@@ -18419,9 +18440,9 @@ fn render_receiver_kept(
     writeln!(
         output,
         "    let handle = native_handle(arguments, 0, false)?;
-    let scoped = scoped_value(arguments, {index}).ok_or(Error::Lent({name:?}, __rawr_internal::scope::Error::Mismatch))?;
-    __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
-{body}        let pins = region.pins().ok_or(Error::Lent(scoped.name(), __rawr_internal::scope::Error::Mismatch))?;
+    let scoped = scoped_value(arguments, {index}).ok_or(Error::Lent({name:?}, __rawr_runtime::scope::Error::Mismatch))?;
+    __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
+{body}        let pins = region.pins().ok_or(Error::Lent(scoped.name(), __rawr_runtime::scope::Error::Mismatch))?;
         let receiver: &{container} = pins.hold(arguments.arena.share::<{container}>(handle)?);
         #[allow(unused_mut)]
         let mut argument_{position} = region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?;
@@ -19308,10 +19329,10 @@ fn render_borrowed_receiver(
     };
     writeln!(
         output,
-        "    let place = arguments.values.first().and_then(|value| __rawr_internal::place::get(value));
+        "    let place = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value));
     let output = match (lent_value(arguments, 0), place) {{
         (None, Some(place)) => {{
-            lend(arguments.arena, || __rawr_internal::place::reach_as::<{container}, _>(&place, {mutable}, {place_call}))
+            lend(arguments.arena, || __rawr_runtime::place::reach_as::<{container}, _>(&place, {mutable}, {place_call}))
                 .map_err(|error| Error::Value(error.to_string()))?
         }}
         (Some(lent), _) => {{
@@ -19326,8 +19347,8 @@ fn render_borrowed_receiver(
                     output = Some({lent_call});
                 }}
             }})
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
-            output.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?
+            .map_err(|code| Error::Lent(lent.name(), __rawr_runtime::scope::Error::from_code(code)))?;
+            output.ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))?
         }}
         (None, None) => {{
             let receiver = native_handle(arguments, 0, false)?;
@@ -19526,7 +19547,7 @@ fn render_lender_slice(
     let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;
     let held = lender.clone();
     let lends = lends::<{container}>();
-    __rawr_internal::place::slice::lent_by_holding::<{policy}>(
+    __rawr_runtime::place::slice::lent_by_holding::<{policy}>(
         &witness,
         move |visit| lends.reach(&lender, &mut |receiver| visit({call})),
         move |arena| {{
@@ -19604,7 +19625,7 @@ fn render_scoped_guard(
             writeln!(
                 output,
                 "    if let Some(scoped) = scoped_value(arguments, 0) {{
-        return __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| -> Result<_, Error> {{
+        return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<_, Error> {{
             let receiver = region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?;
             let mut guard = {method};
             let _ = &mut guard;
@@ -19627,7 +19648,7 @@ fn render_scoped_guard(
             writeln!(
                 output,
                 "    if let Some(scoped) = scoped_value(arguments, 0) {{
-        let end = __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(scoped.nonce(), |region| region.{yoke})
+        let end = __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| region.{yoke})
             .and_then(|end| end)
             .map_err(|error| Error::Lent(scoped.name(), error))?;"
             )
@@ -19705,12 +19726,12 @@ fn render_yoked_place(
     let (witness, placed) = if optional {
         writeln!(
             output,
-            "    if !{held} {{\n        return Ok(__rawr_internal::option::none());\n    }}"
+            "    if !{held} {{\n        return Ok(__rawr_runtime::option::none());\n    }}"
         )
         .map_err(encoding)?;
         (
             "output_witness().and_then(|witness| witness.argument_witness(0))",
-            "__rawr_internal::option::some(Dynamic::from(place))",
+            "__rawr_runtime::option::some(Dynamic::from(place))",
         )
     } else {
         ("output_witness()", "Dynamic::from(place)")
@@ -19733,8 +19754,8 @@ fn render_yoked_place(
     writeln!(
         output,
         "    let witness = {witness};{owner}
-    let place = __rawr_internal::island::place::Place::new(move |access: __rawr_internal::island::place::Access<'_>| {{
-        use __rawr_internal::island::place::Access;
+    let place = __rawr_runtime::island::place::Place::new(move |access: __rawr_runtime::island::place::Access<'_>| {{
+        use __rawr_runtime::island::place::Access;
         let reach = |mut stored: Option<Dynamic>| {{
             with_arena(|arena| {{
                 let mut values: Vec<&mut Dynamic> = stored.iter_mut().collect();
@@ -19818,16 +19839,16 @@ fn render_borrowed_std(
     fn project(owner: &{container}) -> &{rust} {{
         {method}()
     }}
-    let borrow: __rawr_internal::crossing::Borrow<{rust}> = std::sync::Arc::new(move |arena: Option<&mut dyn Any>| {{
+    let borrow: __rawr_runtime::crossing::Borrow<{rust}> = std::sync::Arc::new(move |arena: Option<&mut dyn Any>| {{
         let lease = |arena: &mut Arena| arena.lease::<{container}>(receiver.clone());
         let held = match arena {{
             Some(arena) => arena.downcast_mut::<Arena>().ok_or(Error::TypeMismatch).and_then(lease),
             None => with_arena(lease),
         }}
         .map_err(runtime_error)?;
-        Ok(Box::new(Projected(held, project)) as __rawr_internal::crossing::Lending<{rust}>)
+        Ok(Box::new(Projected(held, project)) as __rawr_runtime::crossing::Lending<{rust}>)
     }});
-    <{rust} as __rawr_internal::crossing::Std>::borrowed(borrow).ok_or(Error::TypeMismatch)"
+    <{rust} as __rawr_runtime::crossing::Std>::borrowed(borrow).ok_or(Error::TypeMismatch)"
     )
     .map_err(request::unwritable)
 }
@@ -19915,11 +19936,11 @@ fn render_guard(
         let turbofish = String::from_utf8(turbofish).map_err(request::unwritable)?;
         writeln!(
             output,
-            "    if let Some(receiver) = arguments.values.first().and_then(|value| __rawr_internal::place::statics::lasting::<{container}>(value)) {{
+            "    if let Some(receiver) = arguments.values.first().and_then(|value| __rawr_runtime::place::statics::lasting::<{container}>(value)) {{
         let witness = output_witness().ok_or(Error::Unwitnessed)?;
         #[allow(unused_imports)]
-        use __rawr_internal::place::statics::{{OfferedNone as _, OfferedPlace as _}};
-        if let Some(place) = (&__rawr_internal::place::statics::Offered(receiver.{name}{turbofish}())).offered(witness) {{
+        use __rawr_runtime::place::statics::{{OfferedNone as _, OfferedPlace as _}};
+        if let Some(place) = (&__rawr_runtime::place::statics::Offered(receiver.{name}{turbofish}())).offered(witness) {{
             return Ok(place);
         }}
     }}",
@@ -20034,8 +20055,8 @@ fn render_guard(
             #[allow(irrefutable_let_patterns, unused_parens)]
             if let Some({tuple}) = inputs.take() {{ let mut guard = receiver.{name}{turbofish}({taken}); let _ = &mut guard; copied = Some({copied}); }}
         }})
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
-        let output = copied.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))??;
+            .map_err(|code| Error::Lent(lent.name(), __rawr_runtime::scope::Error::from_code(code)))?;
+        let output = copied.ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))??;
         return {{",
             name = plan.name()
         )
@@ -20045,8 +20066,8 @@ fn render_guard(
             output,
             "    }};
     }}
-    if let Some(place) = arguments.values.first().and_then(|value| __rawr_internal::place::get(value)) {{
-        let output = lend(arguments.arena, || __rawr_internal::place::reach_as::<{container}, _>(&place, false, |receiver| {{ let receiver = receiver.read(); let mut guard = receiver.{name}{turbofish}({taken}); let _ = &mut guard; Ok({copied}) }}))
+    if let Some(place) = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value)) {{
+        let output = lend(arguments.arena, || __rawr_runtime::place::reach_as::<{container}, _>(&place, false, |receiver| {{ let receiver = receiver.read(); let mut guard = receiver.{name}{turbofish}({taken}); let _ = &mut guard; Ok({copied}) }}))
             .map_err(|error| Error::Value(error.to_string()))??;
         return {{",
             name = plan.name()
@@ -21590,7 +21611,7 @@ fn render_slot(
     let regional = match (&family, &given) {
         (Some(family), _) => Some((
             format!("take::<{family}>(scoped)"),
-            format!("<{family} as __rawr_internal::scope::Family>::Of<'x>"),
+            format!("<{family} as __rawr_runtime::scope::Family>::Of<'x>"),
         )),
         (None, Some(given)) => Some((
             given.call(family::Reach::Take, "scoped"),
@@ -21607,22 +21628,22 @@ fn render_slot(
         Some((taken, rust)) => {
             let pins = pins.unwrap_or_else(|| {
                 constant_pins = format!(
-                    "\n    static PINS_{local}: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant();"
+                    "\n    static PINS_{local}: __rawr_runtime::scope::Pins = __rawr_runtime::scope::Pins::constant();"
                 );
                 format!("&PINS_{local}")
             });
             let invoked = format!(
                 "let mut values = {values};
-        let mut region = __rawr_internal::scope::Region::anchored({pins});
-        let value = __rawr_internal::scope::open_anchored(&mut region, || filled.invoke(&mut values, &[{mutable}]));{restores}
+        let mut region = __rawr_runtime::scope::Region::anchored({pins});
+        let value = __rawr_runtime::scope::open_anchored(&mut region, || filled.invoke(&mut values, &[{mutable}]));{restores}
         let scoped = value
-            .read_lock::<__rawr_internal::scope::Scoped>()
+            .read_lock::<__rawr_runtime::scope::Scoped>()
             .map(|scoped| *scoped)
             .unwrap_or_else(|| panic!(\"rawr: a script function gave native code a value that doesn't borrow what it was lent\"));
         let output = region
             .{taken}
             .unwrap_or_else(|error| panic!(\"rawr: {{error}}\"));
-        static SITE: __rawr_internal::scope::Site = __rawr_internal::scope::Site::new();
+        static SITE: __rawr_runtime::scope::Site = __rawr_runtime::scope::Site::new();
         region.keep(&SITE);
         output"
             );
@@ -21727,10 +21748,10 @@ fn render_slot(
     };
     writeln!(
         output,
-        "    static SLOT_{local}: __rawr_internal::crossing::Slot = __rawr_internal::crossing::Slot::new();
+        "    static SLOT_{local}: __rawr_runtime::crossing::Slot = __rawr_runtime::crossing::Slot::new();
     SLOT_{local}
         .set((**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(), {witnesses})
-        .map_err(|error| Error::Value(__rawr_internal::future::message(&error)))?;{constant_pins}
+        .map_err(|error| Error::Value(__rawr_runtime::future::message(&error)))?;{constant_pins}
     #[allow(unused_mut, clippy::needless_lifetimes)]
     fn slot_{local}{generics}({}) -> {rust} {{
         {body}
@@ -22085,7 +22106,7 @@ fn render_function_callable(plan: &Plan, output: &mut Vec<u8>) -> Result<(), req
             write!(output, "argument_{position}").map_err(request::unwritable)?;
             if is_future(ty) {
                 output
-                    .write_all(b": __rawr_internal::Value")
+                    .write_all(b": __rawr_runtime::Value")
                     .map_err(request::unwritable)?;
             }
             output.write_all(b", ").map_err(request::unwritable)?;
@@ -22138,7 +22159,7 @@ fn render_held_future(
     ty: &convert::Type,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
-    let held = format!("__rawr_internal::future::Future::held(argument_{position})");
+    let held = format!("__rawr_runtime::future::Future::held(argument_{position})");
     match future_output(ty) {
         Some(element) if !is_value(element) && *element != convert::Type::Inferred => {
             let mut converted = String::new();
@@ -22464,7 +22485,7 @@ fn render_take_input(
                 output,
                 "    let argument_{local}_proxy;
     let argument_{local}: &{rust} = match lent_argument(lent, {index}) {{
-        Some(value) => value.shared::<{rust}>().ok_or(Error::Lent({rust:?}, __rawr_internal::scope::Error::Mismatch))?,
+        Some(value) => value.shared::<{rust}>().ok_or(Error::Lent({rust:?}, __rawr_runtime::scope::Error::Mismatch))?,
         None => {{
             argument_{local}_proxy = take_held::<{rust}>(arguments, {index})?;
             &argument_{local}_proxy
@@ -22503,7 +22524,7 @@ fn render_take_input(
                 return if option {
                     writeln!(
                         output,
-                        "    let argument_{local} = {{ let mut value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); match __rawr_internal::option::take(&mut value).ok_or(Error::TypeMismatch)? {{ None => None, Some(inner) => Some({viewed}) }} }};"
+                        "    let argument_{local} = {{ let mut value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); match __rawr_runtime::option::take(&mut value).ok_or(Error::TypeMismatch)? {{ None => None, Some(inner) => Some({viewed}) }} }};"
                     )
                 } else {
                     writeln!(
@@ -22519,7 +22540,7 @@ fn render_take_input(
             return if option {
                 writeln!(
                     output,
-                    "    let argument_{local} = {{ let mut value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); match __rawr_internal::option::take(&mut value).ok_or(Error::TypeMismatch)? {{ None => None, Some(inner) => Some({share}?) }} }};"
+                    "    let argument_{local} = {{ let mut value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); match __rawr_runtime::option::take(&mut value).ok_or(Error::TypeMismatch)? {{ None => None, Some(inner) => Some({share}?) }} }};"
                 )
             } else {
                 writeln!(
@@ -22572,7 +22593,7 @@ fn render_take_input(
             return writeln!(
                 output,
                 "    let argument_{local}_witness = operand_witness({index});
-    let argument_{local}_place = {{ let value = &**arguments.values.get({index}).ok_or(Error::MissingArgument)?; if __rawr_internal::place::get(value).is_some() {{ value.clone() }} else {{ Dynamic::UNIT }} }};
+    let argument_{local}_place = {{ let value = &**arguments.values.get({index}).ok_or(Error::MissingArgument)?; if __rawr_runtime::place::get(value).is_some() {{ value.clone() }} else {{ Dynamic::UNIT }} }};
     let mut argument_{local}_copy: Option<{rust}> = None;
     let argument_{local}: &mut {rust} = match lent_argument(lent, {index}) {{
         Some(value) => value.mutable::<{rust}>().ok_or(Error::TypeMismatch)?,
@@ -22587,7 +22608,7 @@ fn render_take_input(
         }
         let witness = if place::available(element) {
             format!(
-                "    let argument_{local}_witness = operand_witness({index});\n    let argument_{local}_owner = arguments.values.get({index}).and_then(|value| __rawr_internal::place::get(&**value));\n"
+                "    let argument_{local}_witness = operand_witness({index});\n    let argument_{local}_owner = arguments.values.get({index}).and_then(|value| __rawr_runtime::place::get(&**value));\n"
             )
         } else {
             String::new()
@@ -22626,7 +22647,7 @@ fn render_take_input(
     {
         return writeln!(
             output,
-            "    let argument_{local} = {{ static PINS: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant(); let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().flatten(); let texts = value.into_array().map_err(|_| Error::TypeMismatch)?.into_iter().map(|text| text.into_immutable_string().map_err(|_| Error::TypeMismatch)).collect::<Result<Vec<_>, Error>>()?; PINS.pin_strs(texts) }};"
+            "    let argument_{local} = {{ static PINS: __rawr_runtime::scope::Pins = __rawr_runtime::scope::Pins::constant(); let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().flatten(); let texts = value.into_array().map_err(|_| Error::TypeMismatch)?.into_iter().map(|text| text.into_immutable_string().map_err(|_| Error::TypeMismatch)).collect::<Result<Vec<_>, Error>>()?; PINS.pin_strs(texts) }};"
         )
         .map_err(request::unwritable);
     }
@@ -22709,7 +22730,7 @@ fn render_take_input(
     {
         return writeln!(
             output,
-            "    let argument_{local}_lent = <{rust} as __rawr_internal::crossing::Std>::lend((**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(), &mut *arguments.arena).ok_or(Error::TypeMismatch)?;\n    let argument_{local} = &*argument_{local}_lent;"
+            "    let argument_{local}_lent = <{rust} as __rawr_runtime::crossing::Std>::lend((**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(), &mut *arguments.arena).ok_or(Error::TypeMismatch)?;\n    let argument_{local} = &*argument_{local}_lent;"
         )
         .map_err(request::unwritable);
     }
@@ -22839,7 +22860,7 @@ fn render_take_input(
         let arena = region_arena(&element)?;
         return writeln!(
             output,
-            "    let argument_{local} = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().into_array().map_err(|_| Error::TypeMismatch).and_then(|items| items.into_iter().map(|item| {{ let scoped = item.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}).collect::<Result<Vec<_>, Error>>())?;"
+            "    let argument_{local} = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().into_array().map_err(|_| Error::TypeMismatch).and_then(|items| items.into_iter().map(|item| {{ let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}).collect::<Result<Vec<_>, Error>>())?;"
         )
         .map_err(request::unwritable);
     }
@@ -22873,7 +22894,7 @@ fn render_take_input(
         let arena = region_arena(&element)?;
         return writeln!(
             output,
-            "    let argument_{local} = {{ let mut value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); __rawr_internal::option::take(&mut value).ok_or(Error::TypeMismatch)?.map(|item| {{ let scoped = item.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}).transpose()? }};"
+            "    let argument_{local} = {{ let mut value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); __rawr_runtime::option::take(&mut value).ok_or(Error::TypeMismatch)?.map(|item| {{ let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}).transpose()? }};"
         )
         .map_err(request::unwritable);
     }
@@ -22888,7 +22909,7 @@ fn render_take_input(
         let arena = region_arena(&region_ty)?;
         return writeln!(
             output,
-            "    let argument_{local} = {{ let item = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); let scoped = item.read_lock::<__rawr_internal::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }}? }};"
+            "    let argument_{local} = {{ let item = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }}? }};"
         )
         .map_err(request::unwritable);
     }
@@ -22937,7 +22958,7 @@ fn render_take_input(
                 "    #[allow(unused_mut)]
     let mut argument_{local}_held: {held};
     let argument_{local}: Option<&{rust}> = match lent_argument(lent, {index}) {{
-        Some(value) => Some(value.shared::<{rust}>().ok_or(Error::Lent({rust:?}, __rawr_internal::scope::Error::Mismatch))?),
+        Some(value) => Some(value.shared::<{rust}>().ok_or(Error::Lent({rust:?}, __rawr_runtime::scope::Error::Mismatch))?),
         None => {{
             argument_{local}_held = {take};
             {borrow}
@@ -23134,9 +23155,9 @@ impl Lease {
                 mutable: false,
                 ty: lent,
             } if let Some(rust) = std_value(lent) => Some(Self {
-                held: format!("<{rust} as __rawr_internal::crossing::Std>::Lent"),
+                held: format!("<{rust} as __rawr_runtime::crossing::Std>::Lent"),
                 take: format!(
-                    "<{rust} as __rawr_internal::crossing::Std>::lend(value_{depth}, &mut *arguments.arena).ok_or(Error::TypeMismatch)?"
+                    "<{rust} as __rawr_runtime::crossing::Std>::lend(value_{depth}, &mut *arguments.arena).ok_or(Error::TypeMismatch)?"
                 ),
                 kind: LeaseKind::Std,
             }),
@@ -23165,7 +23186,7 @@ impl Lease {
             convert::Type::Builtin(convert::Builtin::Str) if future => Some(Self {
                 held: "&'static str".to_owned(),
                 take: format!(
-                    "{{ static PINS: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant(); PINS.pin(value_{depth}.try_cast_result::<ImmutableString>().map_err(|_| Error::TypeMismatch)?) }}"
+                    "{{ static PINS: __rawr_runtime::scope::Pins = __rawr_runtime::scope::Pins::constant(); PINS.pin(value_{depth}.try_cast_result::<ImmutableString>().map_err(|_| Error::TypeMismatch)?) }}"
                 ),
                 kind: LeaseKind::Str { pinned: true },
             }),
@@ -23199,7 +23220,7 @@ impl Lease {
                 Some(Self {
                     held: format!("Option<{}>", inner.held),
                     take: format!(
-                        "{{ let mut value_{depth} = value_{depth}; match __rawr_internal::option::take(&mut value_{depth}).ok_or(Error::TypeMismatch)? {{ None => None, Some(value_{next}) => Some({}) }} }}",
+                        "{{ let mut value_{depth} = value_{depth}; match __rawr_runtime::option::take(&mut value_{depth}).ok_or(Error::TypeMismatch)? {{ None => None, Some(value_{next}) => Some({}) }} }}",
                         inner.take
                     ),
                     kind: LeaseKind::Option(Box::new(inner)),
@@ -23212,7 +23233,7 @@ impl Lease {
                 Some(Self {
                     held: format!("Result<{}, {}>", ok.held, err.held),
                     take: format!(
-                        "{{ let mut value_{depth} = value_{depth}; match __rawr_internal::result::take(&mut value_{depth}).ok_or(Error::TypeMismatch)? {{ Ok(value_{next}) => Ok({}), Err(value_{next}) => Err({}) }} }}",
+                        "{{ let mut value_{depth} = value_{depth}; match __rawr_runtime::result::take(&mut value_{depth}).ok_or(Error::TypeMismatch)? {{ Ok(value_{next}) => Ok({}), Err(value_{next}) => Err({}) }} }}",
                         ok.take, err.take
                     ),
                     kind: LeaseKind::Result(Box::new(ok), Box::new(err)),
@@ -23448,7 +23469,7 @@ fn render_lease(
     // Metadata<'static>` (#1602): a lifetime the type carries is `'static`.
     let lasting = (!*mutable && !future).then(|| {
         format!(
-            "if let Some(lasting) = arguments.values.get({index}).and_then(|value| __rawr_internal::place::statics::lasting::<{rust}>(value)) {{ lasting }} else "
+            "if let Some(lasting) = arguments.values.get({index}).and_then(|value| __rawr_runtime::place::statics::lasting::<{rust}>(value)) {{ lasting }} else "
         )
     });
     let lasting = lasting.as_deref().unwrap_or_default();
@@ -23470,7 +23491,7 @@ fn render_lease(
             "    #[allow(unused_mut)]
     let mut argument_{local}_held: {held}<{rust}>;
     let argument_{local}: {reference}{rust} = match lent_argument(lent, {index}) {{
-        Some(value) => value.{reach}::<{rust}>().ok_or(Error::Lent({rust:?}, __rawr_internal::scope::Error::Mismatch))?,
+        Some(value) => value.{reach}::<{rust}>().ok_or(Error::Lent({rust:?}, __rawr_runtime::scope::Error::Mismatch))?,
         None => {{
             argument_{local}_held = {{ let handle = native_handle(arguments, {index}, false)?; arguments.arena.{lease}(handle)? }};
             {borrow}argument_{local}_held.get_mut()
@@ -23532,8 +23553,8 @@ fn render_reached_around(local: usize, index: usize, rust: &str) -> String {
             let access: fn(u64, &mut dyn FnMut(&mut {rust})) -> Result<(), u8> = lent.accessor(true).map_err(failed)?;
             let mut result = None;
             access(lent.nonce().bits(), &mut |value| result = argument_{local}_rest.take().map(|#[allow(unused_mut)] mut rest| rest(Some(value))))
-                .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
-            result.unwrap_or(Err(failed(__rawr_internal::scope::Error::Busy)))
+                .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
+            result.unwrap_or(Err(failed(__rawr_runtime::scope::Error::Busy)))
         }}
         (None, Some(held)) => (argument_{local}_rest.take().ok_or(Error::MissingArgument)?)(Some(held.get_mut())),
         (None, None) => (argument_{local}_rest.take().ok_or(Error::MissingArgument)?)(None),
@@ -23746,7 +23767,7 @@ fn render_take_optional_callable(
     )?;
     writeln!(
         output,
-        "    let argument_{local} = match __rawr_internal::option::take(&mut **arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).ok_or(Error::TypeMismatch)? {{\n        None => None,\n        Some(inner) => Some({closure}),\n    }};"
+        "    let argument_{local} = match __rawr_runtime::option::take(&mut **arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).ok_or(Error::TypeMismatch)? {{\n        None => None,\n        Some(inner) => Some({closure}),\n    }};"
     )
     .map_err(request::unwritable)
 }
@@ -23785,7 +23806,7 @@ fn carried_family(
 /// The pins a closure called out of any region anchors its call's region
 /// on: they last as long as the runner, as a slot's do out of one, one per
 /// text (`Pins::constant`).
-const LASTING_PINS: &str = "Some({ static PINS: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant(); &PINS })";
+const LASTING_PINS: &str = "Some({ static PINS: __rawr_runtime::scope::Pins = __rawr_runtime::scope::Pins::constant(); &PINS })";
 
 /// Where the inputs of a closure [`render_callable_closure`] makes take
 /// their witnesses from, so script code reads a native value native code
@@ -24066,7 +24087,7 @@ fn render_callable_closure(
             inputs.len()
         ),
         Witnesses::Coerced(value) => format!(
-            "\n        let witnesses = __rawr_internal::object::Coerced::witnesses(&{value}, {});",
+            "\n        let witnesses = __rawr_runtime::object::Coerced::witnesses(&{value}, {});",
             inputs.len()
         ),
     };
@@ -24140,12 +24161,12 @@ fn render_callable_closure(
         Some((_, family)) => format!(
             "{call_arena}let mut values = {values};
             let mut region = match pins {{
-                Some(pins) => __rawr_internal::scope::Region::anchored(pins),
-                None => __rawr_internal::scope::Region::new(),
+                Some(pins) => __rawr_runtime::scope::Region::anchored(pins),
+                None => __rawr_runtime::scope::Region::new(),
             }};
-            let value = __rawr_internal::scope::open_anchored(&mut region, || {call}).unwrap_or_else(|error| panic!(\"{{}}\", __rawr_internal::future::message(&error)));{restores}
+            let value = __rawr_runtime::scope::open_anchored(&mut region, || {call}).unwrap_or_else(|error| panic!(\"{{}}\", __rawr_runtime::future::message(&error)));{restores}
             let scoped = value
-                .read_lock::<__rawr_internal::scope::Scoped>()
+                .read_lock::<__rawr_runtime::scope::Scoped>()
                 .map(|scoped| *scoped);
             let Some(scoped) = scoped else {{
                 {unscoped}
@@ -24153,12 +24174,12 @@ fn render_callable_closure(
             let output = region
                 .take::<{family}>(scoped)
                 .unwrap_or_else(|error| panic!(\"rawr: {{error}}\"));
-            static SITE: __rawr_internal::scope::Site = __rawr_internal::scope::Site::new();
+            static SITE: __rawr_runtime::scope::Site = __rawr_runtime::scope::Site::new();
             region.keep(&SITE);
             output"
         ),
         None => format!(
-            "{call_arena}let mut values = {values};\n            let value = {call}.unwrap_or_else(|error| panic!(\"{{}}\", __rawr_internal::future::message(&error)));{restores}\n            {converted}.unwrap_or_else(|error| panic!(\"rawr: a closure gave back a value native code can't take: {{error:?}}\"))"
+            "{call_arena}let mut values = {values};\n            let value = {call}.unwrap_or_else(|error| panic!(\"{{}}\", __rawr_runtime::future::message(&error)));{restores}\n            {converted}.unwrap_or_else(|error| panic!(\"rawr: a closure gave back a value native code can't take: {{error:?}}\"))"
         ),
     };
     // A script value the closure gives on a thread with no arena, as
@@ -24198,7 +24219,7 @@ fn render_callable_closure(
     };
     let carried = if sent { "\n        let carried;" } else { "" };
     Ok(format!(
-        "{{{carried}\n        let callable = __rawr_internal::future::Callable::new({source})\n            .map_err(|error| Error::Value(__rawr_internal::future::message(&error)))?;{witnesses}{pinned}\n        move |{}|{returns} {{\n            {body}\n        }}\n    }}",
+        "{{{carried}\n        let callable = __rawr_runtime::future::Callable::new({source})\n            .map_err(|error| Error::Value(__rawr_runtime::future::message(&error)))?;{witnesses}{pinned}\n        move |{}|{returns} {{\n            {body}\n        }}\n    }}",
         parameters.join(", "),
     ))
 }
@@ -24303,7 +24324,7 @@ fn render_take(
     if matches!(ty, convert::Type::Builtin(convert::Builtin::StaticStr)) {
         return writeln!(
             output,
-            "    let argument_{local} = {{ static PINS: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant(); PINS.pin(take_primitive::<ImmutableString>(arguments, {index})?) }};"
+            "    let argument_{local} = {{ static PINS: __rawr_runtime::scope::Pins = __rawr_runtime::scope::Pins::constant(); PINS.pin(take_primitive::<ImmutableString>(arguments, {index})?) }};"
         )
         .map_err(request::unwritable);
     }
@@ -24398,7 +24419,7 @@ fn render_take(
             };
             return writeln!(
                 output,
-                "    let argument_{local} = __rawr_internal::future::Items::new((**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(), |value: Dynamic| {converted}.unwrap_or_else(|error| panic!(\"rawr: an iterator gave an item native code can't take: {{error:?}}\"))).map_err(|error| Error::Value(__rawr_internal::future::message(&error)))?;"
+                "    let argument_{local} = __rawr_runtime::future::Items::new((**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(), |value: Dynamic| {converted}.unwrap_or_else(|error| panic!(\"rawr: an iterator gave an item native code can't take: {{error:?}}\"))).map_err(|error| Error::Value(__rawr_runtime::future::message(&error)))?;"
             )
             .map_err(request::unwritable);
         }
@@ -24663,7 +24684,7 @@ fn render_give(
         }
         ty if std_value(ty).is_some() => writeln!(
             output,
-            "    Ok(__rawr_internal::crossing::Std::give({value}))"
+            "    Ok(__rawr_runtime::crossing::Std::give({value}))"
         ),
         ty if is_duration(ty) || is_facade_value(ty) => {
             writeln!(output, "    Ok(Dynamic::from({value}))")
@@ -24904,7 +24925,7 @@ fn render_from_dynamic(
             render_from_dynamic(element, &format!("inner_{depth}"), depth + 1, &mut converted)?;
             write!(
                 output,
-                "<{rust} as __rawr_internal::crossing::StdOf<_>>::take({value}, |inner_{depth}: Dynamic| {converted}).ok_or(Error::TypeMismatch).and_then(|taken| taken)"
+                "<{rust} as __rawr_runtime::crossing::StdOf<_>>::take({value}, |inner_{depth}: Dynamic| {converted}).ok_or(Error::TypeMismatch).and_then(|taken| taken)"
             )
         }
         // Rawr's thread handle, as the crate's own `JoinHandle<T>` it holds
@@ -24917,7 +24938,7 @@ fn render_from_dynamic(
             render_from_dynamic(element, &format!("joined_{depth}"), depth + 1, &mut converted)?;
             write!(
                 output,
-                "__rawr_internal::crossing::join_handle::<{rust}, _>({value}, move |joined_{depth}: Dynamic| ({converted}).map_err(|error| format!(\"{{:?}}\", error.reported()))).ok_or(Error::TypeMismatch)"
+                "__rawr_runtime::crossing::join_handle::<{rust}, _>({value}, move |joined_{depth}: Dynamic| ({converted}).map_err(|error| format!(\"{{:?}}\", error.reported()))).ok_or(Error::TypeMismatch)"
             )
         }
         // Rawr's map or set, as std's of its kind, made from its entries
@@ -24943,7 +24964,7 @@ fn render_from_dynamic(
             render_from_dynamic(element, &pointee, depth + 1, &mut converted)?;
             write!(
                 output,
-                "__rawr_internal::crossing::pointee(&{value}).ok_or(Error::TypeMismatch).and_then(|({pointee}, _, _)| {converted}).map({pointer}::new)"
+                "__rawr_runtime::crossing::pointee(&{value}).ok_or(Error::TypeMismatch).and_then(|({pointee}, _, _)| {converted}).map({pointer}::new)"
             )
         }
         // Rawr's `Rc` or `Arc` of a crate value, as the crate's own pointer
@@ -24997,7 +25018,7 @@ fn render_from_dynamic(
         ),
         convert::Type::Builtin(convert::Builtin::String) => write!(
             output,
-            "{{ let value = {value}; if let Some(place) = __rawr_internal::place::get(&value) {{ __rawr_internal::place::take::<__rawr_internal::place::text::Text>(&place, place.witness()).map_err(|error| Error::Value(error.to_string())) }} else {{ value.try_cast_result::<ImmutableString>().map(|value| value.to_string()).map_err(|_| Error::TypeMismatch) }} }}"
+            "{{ let value = {value}; if let Some(place) = __rawr_runtime::place::get(&value) {{ __rawr_runtime::place::take::<__rawr_runtime::place::text::Text>(&place, place.witness()).map_err(|error| Error::Value(error.to_string())) }} else {{ value.try_cast_result::<ImmutableString>().map(|value| value.to_string()).map_err(|_| Error::TypeMismatch) }} }}"
         ),
         convert::Type::Builtin(convert::Builtin::Str | convert::Builtin::Text) => write!(
             output,
@@ -25009,7 +25030,7 @@ fn render_from_dynamic(
         }
         ty if let Some(rust) = std_value(ty) => write!(
             output,
-            "<{rust} as __rawr_internal::crossing::Std>::take({value}).ok_or(Error::TypeMismatch)"
+            "<{rust} as __rawr_runtime::crossing::Std>::take({value}).ok_or(Error::TypeMismatch)"
         ),
         ty if let Some(time) = std_time(ty) => cast(output, time),
         ty if is_facade_value(ty) => {
@@ -25018,7 +25039,7 @@ fn render_from_dynamic(
         }
         ty if is_value(ty) => write!(
             output,
-            "Ok::<__rawr_internal::Value, Error>(__rawr_internal::Value::from({value}))"
+            "Ok::<__rawr_runtime::Value, Error>(__rawr_runtime::Value::from({value}))"
         ),
         convert::Type::Script { .. } => {
             let rust = concrete_type(ty).ok_or_else(|| request::drift("a script type's proxy"))?;
@@ -25048,7 +25069,7 @@ fn render_from_dynamic(
         {
             write!(
                 output,
-                "{value}.try_cast_result::<__rawr_internal::scope::Scoped>().map_err(|_| Error::TypeMismatch).and_then(|scoped| region.{}.map_err(|error| Error::Lent(scoped.name(), error)))",
+                "{value}.try_cast_result::<__rawr_runtime::scope::Scoped>().map_err(|_| Error::TypeMismatch).and_then(|scoped| region.{}.map_err(|error| Error::Lent(scoped.name(), error)))",
                 family.call(family::Reach::Take, "scoped")
             )
         }
@@ -25073,7 +25094,7 @@ fn render_from_dynamic(
             render_member_from_dynamic(element, &inner, depth + 1, &mut converted)?;
             write!(
                 output,
-                "{{ let mut {value} = {value}; match __rawr_internal::option::take(&mut {value}).ok_or(Error::TypeMismatch)? {{ None => Ok(None), Some({inner}) => ({converted}).map(Some) }} }}"
+                "{{ let mut {value} = {value}; match __rawr_runtime::option::take(&mut {value}).ok_or(Error::TypeMismatch)? {{ None => Ok(None), Some({inner}) => ({converted}).map(Some) }} }}"
             )
         }
         // Rawr's `Range<f64>`, as Rust's `Range<f32>` or `Range<f64>`, and
@@ -25107,7 +25128,7 @@ fn render_from_dynamic(
             render_member_from_dynamic(err, &inner, depth + 1, &mut err_converted)?;
             write!(
                 output,
-                "{{ let mut {value} = {value}; match __rawr_internal::result::take(&mut {value}).ok_or(Error::TypeMismatch)? {{ Ok({inner}) => ({ok_converted}).map(Ok), Err({inner}) => ({err_converted}).map(Err) }} }}"
+                "{{ let mut {value} = {value}; match __rawr_runtime::result::take(&mut {value}).ok_or(Error::TypeMismatch)? {{ Ok({inner}) => ({ok_converted}).map(Ok), Err({inner}) => ({err_converted}).map(Err) }} }}"
             )
         }
         // A `&[u8]` a type parameter takes by value, as an item of iced's
@@ -25195,7 +25216,7 @@ fn render_from_dynamic(
             let array = format!("value.into_array().map_err(|_| Error::TypeMismatch).and_then(|items| items.into_iter().map(|{inner}| {converted}).collect::<Result<Vec<_>, Error>>()){fixed}");
             if matches!(ty, convert::Type::Sequence { owned: true, length: None, .. }) && place::available(ty) {
                 let policy = place::policy(ty)?;
-                write!(output, "{{ let value = {value}; if let Some(place) = __rawr_internal::place::get(&value) {{ __rawr_internal::place::take::<{policy}>(&place, place.witness()).map_err(|error| Error::Value(error.to_string())) }} else {{ {array} }} }}")
+                write!(output, "{{ let value = {value}; if let Some(place) = __rawr_runtime::place::get(&value) {{ __rawr_runtime::place::take::<{policy}>(&place, place.witness()).map_err(|error| Error::Value(error.to_string())) }} else {{ {array} }} }}")
             } else {
                 write!(output, "{{ let value = {value}; {array} }}")
             }
@@ -25266,7 +25287,7 @@ fn render_to_dynamic(
             render_to_dynamic(element, &inner, depth + 1, &mut converted)?;
             write!(
                 output,
-                "match {value} {{ std::task::Poll::Pending => Ok(__rawr_internal::option::none()), std::task::Poll::Ready({inner}) => ({converted}).map(__rawr_internal::option::some) }}"
+                "match {value} {{ std::task::Poll::Pending => Ok(__rawr_runtime::option::none()), std::task::Poll::Ready({inner}) => ({converted}).map(__rawr_runtime::option::some) }}"
             )
         }
         // std's generic value, as the one rawr holds at its own values.
@@ -25275,7 +25296,7 @@ fn render_to_dynamic(
             render_to_dynamic(element, &format!("inner_{depth}"), depth + 1, &mut converted)?;
             write!(
                 output,
-                "__rawr_internal::crossing::StdOf::give({value}, |inner_{depth}| {converted})"
+                "__rawr_runtime::crossing::StdOf::give({value}, |inner_{depth}| {converted})"
             )
         }
         // A crate's thread, as rawr's handle of it: what it gives becomes
@@ -25289,12 +25310,12 @@ fn render_to_dynamic(
                 format!("|joined_{depth}, _| ({converted}).map_err(runtime_error)")
             } else {
                 format!(
-                    "|joined_{depth}, witness| materialize(witness, move |arguments| {{ let _ = &arguments; {converted} }}).map_err(__rawr_internal::future::error)"
+                    "|joined_{depth}, witness| materialize(witness, move |arguments| {{ let _ = &arguments; {converted} }}).map_err(__rawr_runtime::future::error)"
                 )
             };
             write!(
                 output,
-                "Ok::<Dynamic, Error>(__rawr_internal::crossing::joined({value}, move {give}))"
+                "Ok::<Dynamic, Error>(__rawr_runtime::crossing::joined({value}, move {give}))"
             )
         }
         // std's `RangeInclusive` of a crate's type, as iced's
@@ -25370,7 +25391,7 @@ fn render_to_dynamic(
             render_to_dynamic(element, &pointee, depth + 1, &mut converted)?;
             write!(
                 output,
-                "{{ let {pointee} = {pointer}::unwrap_or_clone({value}); {converted} }}.map(__rawr_internal::crossing::shared)"
+                "{{ let {pointee} = {pointer}::unwrap_or_clone({value}); {converted} }}.map(__rawr_runtime::crossing::shared)"
             )
         }
         // The crate's own `Rc` or `Arc`, as rawr's pointer whose value is in
@@ -25380,7 +25401,7 @@ fn render_to_dynamic(
         }
         ty if std_value(ty).is_some() => write!(
             output,
-            "Ok::<Dynamic, Error>(__rawr_internal::crossing::Std::give({value}))"
+            "Ok::<Dynamic, Error>(__rawr_runtime::crossing::Std::give({value}))"
         ),
         ty if is_duration(ty) || is_facade_value(ty) => {
             write!(output, "Ok::<Dynamic, Error>(Dynamic::from({value}))")
@@ -25475,7 +25496,7 @@ fn render_to_dynamic(
             render_to_dynamic(element, &inner, depth + 1, &mut converted)?;
             write!(
                 output,
-                "match {value} {{ None => Ok(__rawr_internal::option::none()), Some({inner}) => ({converted}).map(__rawr_internal::option::some) }}"
+                "match {value} {{ None => Ok(__rawr_runtime::option::none()), Some({inner}) => ({converted}).map(__rawr_runtime::option::some) }}"
             )
         }
         convert::Type::Range(element) => match element.as_ref() {
@@ -25509,7 +25530,7 @@ fn render_to_dynamic(
             render_to_dynamic(err, &inner, depth + 1, &mut err_converted)?;
             write!(
                 output,
-                "match {value} {{ Ok({inner}) => ({ok_converted}).map(__rawr_internal::result::ok), Err({inner}) => ({err_converted}).map(__rawr_internal::result::err) }}"
+                "match {value} {{ Ok({inner}) => ({ok_converted}).map(__rawr_runtime::result::ok), Err({inner}) => ({err_converted}).map(__rawr_runtime::result::err) }}"
             )
         }
         // A `Vec`'s elements are moved out, a slice's cloned.
@@ -25558,8 +25579,8 @@ fn render_to_dynamic(
                 output,
                 "{{ {family} let nonce = region.{lend}::<Field{depth}>({value}).map_err(|error| Error::Lent({rust:?}, error))?; Ok::<Dynamic, Error>({}) }}",
                 lent_field(depth, &rust, *mutable).replacen(
-                    "Dynamic::from(__rawr_internal::scope::Lent::new(",
-                    "Dynamic::from(region.keeping(__rawr_internal::scope::Lent::new(",
+                    "Dynamic::from(__rawr_runtime::scope::Lent::new(",
+                    "Dynamic::from(region.keeping(__rawr_runtime::scope::Lent::new(",
                     1
                 ) + ")"
             )
@@ -26057,7 +26078,7 @@ fn render_give_task(
     };
     writeln!(
         output,
-        "    let task = {{\n        #[allow(unused_imports)]\n        use __rawr_profile_host::task::{{ViaFuture as _, ViaLocal as _, ViaLocalTask as _, ViaTask as _}};\n        (&&__rawr_profile_host::task::Project::new({value})).into_task()\n    }};\n    Ok(__rawr_profile_host::task::{wrap}(task.give(|value| {{\n        move |witness: Option<&__rawr_internal::host::runtime::Witness>| {materialize}(witness, move |arguments| {{ let _ = &arguments; {converted} }})\n    }})))"
+        "    let task = {{\n        #[allow(unused_imports)]\n        use __rawr_profile_host::task::{{ViaFuture as _, ViaLocal as _, ViaLocalTask as _, ViaTask as _}};\n        (&&__rawr_profile_host::task::Project::new({value})).into_task()\n    }};\n    Ok(__rawr_profile_host::task::{wrap}(task.give(|value| {{\n        move |witness: Option<&__rawr_runtime::host::runtime::Witness>| {materialize}(witness, move |arguments| {{ let _ = &arguments; {converted} }})\n    }})))"
     )
     .map_err(request::unwritable)
 }
@@ -27733,7 +27754,7 @@ fn render_lent_cell(
     impl<'a, T: {bounds}> Proxy<'a> for T {{
 {bodies}    }}
     type LentOutput<'a> = Box<dyn Proxy<'a> + 'a>;
-    __rawr_internal::self_cell::self_cell!(
+    __rawr_runtime::self_cell::self_cell!(
         struct Lent {{
             owner: ({types}),
             #[not_covariant]
@@ -27764,7 +27785,7 @@ fn render_lent_cell(
     type LentOutput<'a> = Box<dyn Proxy<'a> + 'a>;
     type Slot<'a> = std::rc::Rc<std::cell::RefCell<LentOutput<'a>>>;
     struct Slots<'a>(std::cell::RefCell<Vec<Option<Slot<'a>>>>);
-    __rawr_internal::self_cell::self_cell!(
+    __rawr_runtime::self_cell::self_cell!(
         struct Lent {{
             owner: ({types}),
             #[not_covariant]
@@ -28972,11 +28993,11 @@ const HELD_SOURCE: &str =
 /// native root's crate (#1249).
 #[allow(dead_code)]
 pub trait __RawrHeld: Sized {
-    fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self;
-    fn into_proxy(self) -> __rawr_internal::crossing::Proxy;
+    fn from_proxy(proxy: __rawr_runtime::crossing::Proxy) -> Self;
+    fn into_proxy(self) -> __rawr_runtime::crossing::Proxy;
     /// `body` of the value lent shared to a program function, as a crate
     /// calls a style closure with its `&Theme` (#1583).
-    fn lent<R>(&self, body: impl FnOnce(__rawr_internal::Dynamic) -> R) -> R;
+    fn lent<R>(&self, body: impl FnOnce(__rawr_runtime::Dynamic) -> R) -> R;
 }
 ";
 
@@ -29081,7 +29102,7 @@ fn class_impl(trait_name: &str) -> &'static str {
 const CLASS_SOURCE: &str =
     "/// A program value of any type where native generic code takes a Rust type
 /// (D1125.1). The value's own type is its tag.
-pub struct __RawrClass(pub __rawr_internal::crossing::Proxy);
+pub struct __RawrClass(pub __rawr_runtime::crossing::Proxy);
 
 /// The class at any type, as an alias of a generic program type names its
 /// parameters by.
@@ -29096,21 +29117,21 @@ impl<T: ?Sized> __RawrClassOf for T {
 
 #[allow(dead_code)]
 impl __RawrClass {
-    pub fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {
+    pub fn from_proxy(proxy: __rawr_runtime::crossing::Proxy) -> Self {
         Self(proxy)
     }
 }
 
 impl crate::__RawrHeld for __RawrClass {
-    fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {
+    fn from_proxy(proxy: __rawr_runtime::crossing::Proxy) -> Self {
         Self(proxy)
     }
 
-    fn into_proxy(self) -> __rawr_internal::crossing::Proxy {
+    fn into_proxy(self) -> __rawr_runtime::crossing::Proxy {
         self.0
     }
 
-    fn lent<R>(&self, body: impl FnOnce(__rawr_internal::Dynamic) -> R) -> R {
+    fn lent<R>(&self, body: impl FnOnce(__rawr_runtime::Dynamic) -> R) -> R {
         body(self.0.lend())
     }
 }
@@ -29132,23 +29153,23 @@ fn render_mirror(
 pub type {name} = ::{krate}::{path};
 
 impl crate::__RawrHeld for {name} {{
-    fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {{
-        let (bytes, natives) = __rawr_internal::island::mirror_out(&proxy.into_dynamic())
+    fn from_proxy(proxy: __rawr_runtime::crossing::Proxy) -> Self {{
+        let (bytes, natives) = __rawr_runtime::island::mirror_out(&proxy.into_dynamic())
             .unwrap_or_else(|error| panic!(\"rawr: a `{path}` can't cross to native code: {{error}}\"));
         ::{krate}::__rawr_island::mirrored({path:?}, &bytes, natives)
     }}
 
-    fn into_proxy(self) -> __rawr_internal::crossing::Proxy {{
+    fn into_proxy(self) -> __rawr_runtime::crossing::Proxy {{
         let (bytes, mut given) = ::{krate}::__rawr_island::unmirrored(self);
-        __rawr_internal::crossing::Proxy::new(
-            __rawr_internal::island::mirror_in(&bytes, &mut given)
+        __rawr_runtime::crossing::Proxy::new(
+            __rawr_runtime::island::mirror_in(&bytes, &mut given)
                 .unwrap_or_else(|error| panic!(\"rawr: a `{path}` can't cross from native code: {{error}}\")),
         )
     }}
 
-    fn lent<R>(&self, body: impl FnOnce(__rawr_internal::Dynamic) -> R) -> R {{
+    fn lent<R>(&self, body: impl FnOnce(__rawr_runtime::Dynamic) -> R) -> R {{
         ::{krate}::__rawr_island::lent_mirror(self, |bytes, given, lent| {{
-            __rawr_internal::island::mirror_lent(bytes, given, lent, body)
+            __rawr_runtime::island::mirror_lent(bytes, given, lent, body)
         }})
         .unwrap_or_else(|error| panic!(\"rawr: a `{path}` can't be lent from native code: {{error}}\"))
     }}
@@ -29551,7 +29572,7 @@ impl Tagged {
     fn entered(&self, name: &str) -> String {
         let Some(value) = &self.value else {
             return format!(
-                "let member: __rawr_internal::crossing::Call = panic!(\"rawr: two program types write `{name}`, which takes no value of either to tell them apart (D1125.2)\");"
+                "let member: __rawr_runtime::crossing::Call = panic!(\"rawr: two program types write `{name}`, which takes no value of either to tell them apart (D1125.2)\");"
             );
         };
         let count = self.members.len();
@@ -29559,12 +29580,12 @@ impl Tagged {
             .members
             .iter()
             .map(|(tag, member)| {
-                format!("({tag:?}, __rawr_internal::crossing::Member::new({member:?}))")
+                format!("({tag:?}, __rawr_runtime::crossing::Member::new({member:?}))")
             })
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "static MEMBERS: [(&str, __rawr_internal::crossing::Member); {count}] = [{members}];
+            "static MEMBERS: [(&str, __rawr_runtime::crossing::Member); {count}] = [{members}];
         let member = match MEMBERS.iter().find(|(tag, _)| {value}.is_of(tag)) {{
             Some((_, member)) => member.enter(),
             None => panic!(\"rawr: no program impl writes `{name}` for this value's type\"),
@@ -29944,7 +29965,7 @@ fn render_impl_function(
     // and each call enters that generation (`crossing::Member`).
     let entered = match callee {
         Callee::Member(path) => format!(
-            "static MEMBER: __rawr_internal::crossing::Member = __rawr_internal::crossing::Member::new({path:?});
+            "static MEMBER: __rawr_runtime::crossing::Member = __rawr_runtime::crossing::Member::new({path:?});
         let member = MEMBER.enter();"
         ),
         Callee::Object(key) => format!("let member = self.0.enter({key:?});"),
@@ -29989,7 +30010,7 @@ fn render_impl_function(
         let fresh = std::mem::take(&mut frame.fresh);
         let (value, nonce) = {{
             let mut erased: &mut (dyn Frame + '_) = &mut frame;
-            __rawr_internal::scope::lend::<FrameF, _>(&mut erased, |nonce| {{
+            __rawr_runtime::scope::lend::<FrameF, _>(&mut erased, |nonce| {{
                 let nonce = nonce.bits();
                 frame_lent(&fresh, nonce);
                 let _current = FrameCurrent::enter(nonce, {keys});
@@ -30049,20 +30070,20 @@ fn render_impl_function(
         Some(family) => {
             (
                 "",
-                format!("<{family} as __rawr_internal::scope::Family>::Of<'static>"),
+                format!("<{family} as __rawr_runtime::scope::Family>::Of<'static>"),
                 format!(
                     "let witnesses = member.witnesses();
         let mut values: [Dynamic; {count}] = {values};
-        let mut region = __rawr_internal::scope::Region::anchored(static_pins());
-        let value = __rawr_internal::scope::open_anchored(&mut region, || member.call(&mut values, &[{mutable}]));{restores}
+        let mut region = __rawr_runtime::scope::Region::anchored(static_pins());
+        let value = __rawr_runtime::scope::open_anchored(&mut region, || member.call(&mut values, &[{mutable}]));{restores}
         let scoped = value
-            .read_lock::<__rawr_internal::scope::Scoped>()
+            .read_lock::<__rawr_runtime::scope::Scoped>()
             .map(|scoped| *scoped)
             .unwrap_or_else(|| panic!(\"rawr: a script function gave native code a value that doesn't borrow what it was lent\"));
         let output = region
             .take::<{family}>(scoped)
             .unwrap_or_else(|error| panic!(\"rawr: {{error}}\"));
-        static SITE: __rawr_internal::scope::Site = __rawr_internal::scope::Site::new();
+        static SITE: __rawr_runtime::scope::Site = __rawr_runtime::scope::Site::new();
         region.keep(&SITE);
         output"
                 ),
@@ -30316,7 +30337,7 @@ impl LentInput {
             ..
         } = self;
         let writer = if *mutable {
-            format!("Some(&REACH_MUT_{position} as __rawr_internal::scope::Accessor)")
+            format!("Some(&REACH_MUT_{position} as __rawr_runtime::scope::Accessor)")
         } else {
             "None".to_owned()
         };
@@ -30331,7 +30352,7 @@ impl LentInput {
             (false, false) => "",
         };
         format!(
-            "Dynamic::from(__rawr_internal::scope::Lent::new(lent_{position}, {rust:?}, {writer}, Some(&REACH_{position} as __rawr_internal::scope::Accessor)){reads}{kept})"
+            "Dynamic::from(__rawr_runtime::scope::Lent::new(lent_{position}, {rust:?}, {writer}, Some(&REACH_{position} as __rawr_runtime::scope::Accessor)){reads}{kept})"
         )
     }
 }
@@ -30377,7 +30398,7 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
             (true, true) => format!("&mut input_{position}"),
         };
         call = format!(
-            "__rawr_internal::scope::{lend}::<Lend{position}, _>({given}, |lent_{position}| {{
+            "__rawr_runtime::scope::{lend}::<Lend{position}, _>({given}, |lent_{position}| {{
         {call}
         }})"
         );
@@ -30386,18 +30407,18 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
         let declared = if family.contains('\'') {
             format!(
                 "struct Lend{position};
-        impl __rawr_internal::scope::Family for Lend{position} {{
+        impl __rawr_runtime::scope::Family for Lend{position} {{
             type Of<'x> = {family};
         }}"
             )
         } else {
-            format!("type Lend{position} = __rawr_internal::scope::Fixed<{family}>;")
+            format!("type Lend{position} = __rawr_runtime::scope::Fixed<{family}>;")
         };
         items.push_str(&format!(
             "        {declared}
         fn reach_{position}(nonce: u64, visit: &mut dyn FnMut(&{target})) -> Result<(), u8> {{
-            __rawr_internal::scope::with_ref::<Lend{position}, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value))
-                .map_err(__rawr_internal::scope::Error::code)
+            __rawr_runtime::scope::with_ref::<Lend{position}, _>(__rawr_runtime::scope::nonce(nonce), |value| visit(value))
+                .map_err(__rawr_runtime::scope::Error::code)
         }}
         static REACH_{position}: fn(u64, &mut dyn FnMut(&{target})) -> Result<(), u8> = reach_{position};
 "
@@ -30405,8 +30426,8 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
         if *borrowed_mutably {
             items.push_str(&format!(
                 "        fn reach_mut_{position}(nonce: u64, visit: &mut dyn FnMut(&mut {target})) -> Result<(), u8> {{
-            __rawr_internal::scope::with::<Lend{position}, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value))
-                .map_err(__rawr_internal::scope::Error::code)
+            __rawr_runtime::scope::with::<Lend{position}, _>(__rawr_runtime::scope::nonce(nonce), |value| visit(value))
+                .map_err(__rawr_runtime::scope::Error::code)
         }}
         static REACH_MUT_{position}: fn(u64, &mut dyn FnMut(&mut {target})) -> Result<(), u8> = reach_mut_{position};
 "
@@ -30414,7 +30435,7 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
         }
         if *reads {
             items.push_str(&format!(
-                "        static READS_{position}: __rawr_internal::scope::Reads = lent_reads!(Lend{position}, {target});
+                "        static READS_{position}: __rawr_runtime::scope::Reads = lent_reads!(Lend{position}, {target});
 "
             ));
         }
@@ -30483,7 +30504,7 @@ fn render_families(output: &mut Vec<u8>) -> Result<(), request::Error> {
             .replace("'x", "'_");
         writeln!(
             output,
-            "pub struct {name};\n\nimpl __rawr_internal::scope::Family for {name} {{\n    type Of<'x> = {text};\n}}\n\nimpl __rawr_internal::scope::Regional for {name} {{\n    fn name() -> &'static str {{\n        {shown:?}\n    }}{debug}{display}{clone}{shorten}{equal}\n}}\n"
+            "pub struct {name};\n\nimpl __rawr_runtime::scope::Family for {name} {{\n    type Of<'x> = {text};\n}}\n\nimpl __rawr_runtime::scope::Regional for {name} {{\n    fn name() -> &'static str {{\n        {shown:?}\n    }}{debug}{display}{clone}{shorten}{equal}\n}}\n"
         )
         .map_err(request::unwritable)?;
     }
@@ -31090,7 +31111,7 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         convert::Type::Nominal { definition, .. }
             if *definition == crate::surface::identity::value() =>
         {
-            "__rawr_internal::Value".to_owned()
+            "__rawr_runtime::Value".to_owned()
         }
         ty if let Some(element) = range_inclusive_element(ty) => {
             format!("std::ops::RangeInclusive<{}>", concrete_type(element)?)
@@ -31134,7 +31155,7 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         }
         // A program's iterator where a crate takes one.
         ty if let Some(item) = items_element(ty) => {
-            format!("__rawr_internal::future::Items<{}>", concrete_type(item)?)
+            format!("__rawr_runtime::future::Items<{}>", concrete_type(item)?)
         }
         ty if let Some(rust) = std_value(ty) => rust,
         ty if let Some(time) = std_time(ty) => time.to_owned(),
@@ -31298,7 +31319,7 @@ fn render_method_head(
     let encoding = request::unwritable;
     // `self: Pin<&mut Self>`: the place the receiver's lease lends, which
     // stays where its slot holds it, as a pinned value must.
-    let pinned = "__rawr_internal::crossing::pin_in_place(&mut *receiver)";
+    let pinned = "__rawr_runtime::crossing::pin_in_place(&mut *receiver)";
     let Some(through) = through_trait(signature, substitutions, None)? else {
         let receiver = if signature.pinned_receiver() {
             pinned
@@ -31910,7 +31931,7 @@ fn render_default(ty: &convert::Type, output: &mut Vec<u8>) -> Result<(), reques
             | convert::Builtin::Text
             | convert::Builtin::Arguments,
         ) => "Dynamic::from(\"\")",
-        convert::Type::Option(_) => "__rawr_internal::option::none()",
+        convert::Type::Option(_) => "__rawr_runtime::option::none()",
         convert::Type::Range(element)
             if matches!(
                 element.as_ref(),
@@ -32144,14 +32165,14 @@ mod tests {
             .expect("the runtime reads a matched value")
             .1;
         for branch in [
-            "__rawr_internal::place::reach_as::<T, _>(&place, false",
+            "__rawr_runtime::place::reach_as::<T, _>(&place, false",
             "lent.accessor(false)",
-            "__rawr_internal::scope::Error::Busy",
+            "__rawr_runtime::scope::Error::Busy",
             "arguments.arena.shared::<T, _>(handle",
         ] {
             assert!(body.contains(branch), "{branch}");
         }
-        assert!(runtime.contains("__rawr_internal::option::some(Dynamic::from(()))"));
+        assert!(runtime.contains("__rawr_runtime::option::some(Dynamic::from(()))"));
     }
 
     /// A lent call's borrowed native argument is one call of the runtime's
@@ -32481,7 +32502,7 @@ mod tests {
         };
         assert_eq!(
             super::concrete_type(&value()).as_deref(),
-            Some("__rawr_internal::Value")
+            Some("__rawr_runtime::Value")
         );
         let mut take = Vec::new();
         super::render_take(0, 1, &value(), &mut take).unwrap();
@@ -32632,11 +32653,11 @@ mod tests {
         super::render_take_callable(0, 0, &call, &signature, &[value], &mut take).unwrap();
         let take = String::from_utf8(take).unwrap();
         assert!(
-            take.contains("__rawr_internal::future::Callable::new((**arguments.values.get_mut(0)"),
+            take.contains("__rawr_runtime::future::Callable::new((**arguments.values.get_mut(0)"),
             "{take}"
         );
         assert!(
-            take.contains("move || -> __rawr_internal::Value {"),
+            take.contains("move || -> __rawr_runtime::Value {"),
             "{take}"
         );
         assert!(take.contains("let mut values = [];"), "{take}");
@@ -32697,16 +32718,16 @@ mod tests {
         let host = std::str::from_utf8(NEUTRAL_PROFILE_HOST_SOURCE).unwrap();
         assert!(host.contains("pub mod __rawr_profile_host {"), "{host}");
         assert!(
-            host.contains("__rawr_internal::future::Future::native(move || {"),
+            host.contains("__rawr_runtime::future::Future::native(move || {"),
             "{host}"
         );
         let neutral = std::str::from_utf8(NEUTRAL_PROFILE_SOURCE).unwrap();
         assert!(
-            neutral.contains("__rawr_internal::future::facade::definition()"),
+            neutral.contains("__rawr_runtime::future::facade::definition()"),
             "{neutral}"
         );
         assert!(
-            neutral.contains("__rawr_internal::island::await_main(value.cast());"),
+            neutral.contains("__rawr_runtime::island::await_main(value.cast());"),
             "{neutral}"
         );
         let runtime = std::str::from_utf8(RUNTIME_SOURCE).unwrap();
@@ -32766,7 +32787,7 @@ mod tests {
         let body = "    let receiver: Pane<'_, (), _> = take_like(arguments, 0, _w)?;\n    let argument_0: Map<_, u8> = take_like(arguments, 0, _w)?;\n";
         let shaped = super::shape_witnesses(body, 0, false, super::Reach::Region);
         assert!(
-            shaped.starts_with("    let receiver: Pane<'_, (), _> = region.adopt(take_like(arguments, 0, { fn shape<'l0, T>(_: std::marker::PhantomData<T>) -> std::marker::PhantomData<Pane<'l0, (), T>> { std::marker::PhantomData } shape(_w) })?, { struct RawrAt<T>(std::marker::PhantomData<T>); impl<T: 'static> __rawr_internal::scope::Family for RawrAt<T> { type Of<'x> = Pane<'x, (), T>; } fn family<T>(_: std::marker::PhantomData<T>) -> std::marker::PhantomData<RawrAt<T>> { std::marker::PhantomData } family(_w) });\n"),
+            shaped.starts_with("    let receiver: Pane<'_, (), _> = region.adopt(take_like(arguments, 0, { fn shape<'l0, T>(_: std::marker::PhantomData<T>) -> std::marker::PhantomData<Pane<'l0, (), T>> { std::marker::PhantomData } shape(_w) })?, { struct RawrAt<T>(std::marker::PhantomData<T>); impl<T: 'static> __rawr_runtime::scope::Family for RawrAt<T> { type Of<'x> = Pane<'x, (), T>; } fn family<T>(_: std::marker::PhantomData<T>) -> std::marker::PhantomData<RawrAt<T>> { std::marker::PhantomData } family(_w) });\n"),
             "{shaped}"
         );
         assert!(
@@ -33160,7 +33181,7 @@ mod tests {
             &[
                 "if !COMPILE_SNAPSHOT { return Ok(None); }",
                 "account::Native::decode(surface.manifest)",
-                "prepare_engine(native, surface, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?",
+                "prepare_engine(native, surface, __rawr_runtime::Access::all(), tests.as_ref(), &mut *progress)?",
                 "__rawr_profile::compile_initial(",
                 "let program = Program { owner,",
             ],
@@ -33202,15 +33223,15 @@ mod tests {
         // A runner with no host profile starts its program by calling `main`
         // bound to the imported runtime.
         assert!(neutral.contains("candidate.bind(program.owner.engine(), runtime)"));
-        assert!(neutral.contains("__rawr_internal::island::invoke_main()"));
+        assert!(neutral.contains("__rawr_runtime::island::invoke_main()"));
         // A native `main` (D501) is an entry the Rawr one registers, which
         // the thread that owns the program runs (#1119), and a reply's
         // native values move out of that thread's arena (#1118).
         assert!(neutral.contains(
-            "if let Some(entry) = __rawr_internal::island::take_entry() {\n            return super::Started::Entry(entry);"
+            "if let Some(entry) = __rawr_runtime::island::take_entry() {\n            return super::Started::Entry(entry);"
         ));
         let runtime = std::str::from_utf8(RUNTIME_SOURCE).expect("runtime source is UTF-8");
-        assert!(runtime.contains("__rawr_internal::island::moves(moved);"));
+        assert!(runtime.contains("__rawr_runtime::island::moves(moved);"));
         let runner = std::str::from_utf8(RUNNER_MAIN).expect("runner source is UTF-8");
         assert!(runner.contains("20 if admitted && payload.as_slice() == key"));
         assert!(runner.contains(".spawn(move || serve_entry(stream, received, key, live))?;"));
@@ -33235,9 +33256,8 @@ mod tests {
             .split_once("owner::main()")
             .expect("the owner's main")
             .0;
-        assert!(main.contains(
-            "__rawr_internal::teller::open(__rawr_internal::teller::Streams::Terminals);"
-        ));
+        assert!(main
+            .contains("__rawr_runtime::teller::open(__rawr_runtime::teller::Streams::Terminals);"));
         let driver = std::str::from_utf8(DRIVER_SOURCE).expect("driver source is UTF-8");
         let prepare = driver
             .split_once("fn prepare_engine(")
@@ -33251,14 +33271,15 @@ mod tests {
             .split_once("} else {")
             .expect("the capture or the session's tee");
         assert!(capture.contains("harness::capture(&mut engine)"));
-        assert!(tee.contains("engine.on_output(__rawr_internal::teller::write);"));
+        assert!(tee.contains("engine.on_output(__rawr_runtime::teller::write);"));
         // What a program's `main` ends with is its output too, and what was
         // kept is told as the runner ends.
         let neutral =
             std::str::from_utf8(NEUTRAL_PROFILE_SOURCE).expect("neutral profile source is UTF-8");
-        assert!(neutral.contains("stderr(&__rawr_internal::island::main_failure(&error));"));
-        assert!(neutral
-            .contains("__rawr_internal::teller::tell(__rawr_internal::Output::Stderr, text);"));
+        assert!(neutral.contains("stderr(&__rawr_runtime::island::main_failure(&error));"));
+        assert!(
+            neutral.contains("__rawr_runtime::teller::tell(__rawr_runtime::Output::Stderr, text);")
+        );
         let runner = std::str::from_utf8(RUNNER_MAIN).expect("runner source is UTF-8");
         let exit = runner
             .split_once("fn exit(status: i32)")
@@ -33268,7 +33289,7 @@ mod tests {
             .split_once("std::process::exit(status)")
             .expect("the exit")
             .0
-            .contains("__rawr_internal::teller::finish();"));
+            .contains("__rawr_runtime::teller::finish();"));
     }
 
     #[test]
@@ -33898,7 +33919,7 @@ mod tests {
             super::render_held_future(0, &future, &mut rendered).expect("a held future renders");
             assert_eq!(
                 rendered,
-                b"__rawr_internal::future::Future::held(argument_0).into_script()"
+                b"__rawr_runtime::future::Future::held(argument_0).into_script()"
             );
         }
     }
@@ -33917,7 +33938,7 @@ mod tests {
         super::render_from_dynamic(&counted, "value", 0, &mut rendered)
             .expect("an `Arc<String>` renders");
         assert!(
-            rendered.starts_with("__rawr_internal::crossing::pointee(&value)")
+            rendered.starts_with("__rawr_runtime::crossing::pointee(&value)")
                 && rendered.ends_with(".map(std::sync::Arc::new)")
                 && !rendered.contains("take_pointer"),
             "{rendered}"
@@ -33927,7 +33948,7 @@ mod tests {
             .expect("an `Arc<String>` renders");
         assert!(
             given.starts_with("{ let pointee_0 = std::sync::Arc::unwrap_or_clone(value);")
-                && given.ends_with(".map(__rawr_internal::crossing::shared)")
+                && given.ends_with(".map(__rawr_runtime::crossing::shared)")
                 && !given.contains("give_pointer"),
             "{given}"
         );

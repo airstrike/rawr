@@ -11,10 +11,10 @@
 
 use std::ops::Range;
 
-use crate::tokenizer::Token;
+use rawr_runtime::tokenizer::Token;
 #[cfg(test)]
-use crate::Engine;
-use crate::Position;
+use rawr_runtime::Engine;
+use rawr_runtime::Position;
 
 /// A code's tokens, each with the bytes it is written over.
 pub(in crate::inspect) struct Tokens<'t> {
@@ -110,7 +110,7 @@ impl<'t> Tokens<'t> {
     /// The tokens of `text` as rawr's lexer reads Rust. A comment is none.
     #[cfg(test)]
     pub(in crate::inspect) fn of(engine: &Engine, text: &'t str) -> Self {
-        let lexed = crate::tokenizer::rust::lex_rust(engine, text);
+        let lexed = rawr_runtime::tokenizer::rust::lex_rust(engine, text);
         Self::on(text, &lexed, None)
     }
 
@@ -713,7 +713,7 @@ mod tests {
     /// The text of the smallest expression around the first `^` under
     /// `line`'s text, and its kind's name.
     fn at(line: &str, marker: &str) -> Option<(String, &'static str)> {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let tokens = Tokens::of(&engine, line);
         let column = marker.find('^').expect("the marker has a caret");
         let nodes = tokens.nodes();
@@ -854,7 +854,7 @@ mod tests {
 
     #[test]
     fn a_code_given_whole_is_one_expression_or_none() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let whole = |code: &str| Tokens::of(&engine, code).whole().map(|node| node.kind);
         assert!(matches!(whole("player.score"), Some(Kind::Field(..))));
         assert!(matches!(

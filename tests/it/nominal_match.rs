@@ -2,8 +2,8 @@ use rawr::package::Compiler;
 use rawr::resolve::Category;
 use rawr::resolve::compile;
 #[cfg(feature = "internals")]
-use rawr::{ASTNode, EnumCase, Expr, Stmt};
-use rawr::{Dynamic, Engine, Position, Scope, host};
+use rawr_runtime::{ASTNode, EnumCase, Expr, Stmt};
+use rawr_runtime::{Dynamic, Engine, Position, Scope, host};
 
 #[test]
 fn rust_shaped_counter_update_matches_unit_variants() {
@@ -750,7 +750,7 @@ fn successful_nominal_match_ast_debug_contains_only_stable_pattern_names() {
 fn nominal_pattern_walk_positions_and_hashes_retain_the_private_proof() {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
-    fn first_case(ast: &rawr::AST) -> EnumCase {
+    fn first_case(ast: &rawr_runtime::AST) -> EnumCase {
         let mut found = None;
         ast.walk(&mut |path| {
             if let Some(ASTNode::Stmt(Stmt::Switch(value, ..))) = path.last() {
@@ -818,7 +818,7 @@ fn nominal_pattern_walk_positions_and_hashes_retain_the_private_proof() {
 #[test]
 #[cfg(feature = "grain")]
 fn grain_preserves_nominal_matches_as_ast_residuals() {
-    use rawr::grain::{Compiler, Vm};
+    use rawr_runtime::grain::{Compiler, Vm};
 
     let engine = Engine::new();
     let ast = engine
@@ -839,8 +839,8 @@ fn grain_preserves_nominal_matches_as_ast_residuals() {
 #[test]
 #[cfg(feature = "grain")]
 fn grain_links_nominal_support_for_fully_lowered_wildcards() {
-    use rawr::grain::format::WriteError;
-    use rawr::grain::{Compiler, Vm};
+    use rawr_runtime::grain::format::WriteError;
+    use rawr_runtime::grain::{Compiler, Vm};
 
     let engine = Engine::new();
     for source in [
@@ -869,7 +869,7 @@ fn grain_links_nominal_support_for_fully_lowered_wildcards() {
 #[test]
 #[cfg(feature = "grain")]
 fn grain_wildcard_match_rejects_stale_nested_schema() {
-    use rawr::grain::{Compiler, Vm};
+    use rawr_runtime::grain::{Compiler, Vm};
 
     let engine = Engine::new();
     let stale = engine.eval::<Dynamic>("enum Message { Value(i64) } Message::Value(42)").unwrap();

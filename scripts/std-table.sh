@@ -53,8 +53,8 @@ if [[ "${1:-}" == "--check" ]]; then
 else
     cp "$out/paths.tsv" "$out/items.tsv" "$out/impls.tsv" "$out/TOOLCHAIN" "$table/"
     # The std facade's declarations are read from the table once, here.
-    RAWR_STD_FACADE_WRITE=1 cargo test --manifest-path "$root/Cargo.toml" -p rawr --lib \
+    RAWR_STD_FACADE_WRITE=1 cargo test --manifest-path "$root/Cargo.toml" -p rawr-runtime --lib \
         std_facade_declared_is_the_std_tables >&2
-    rustfmt +stable --edition 2024 "$root/src/std_facade/declared.rs"
-    echo "std-table: wrote std-table/src and src/std_facade/declared.rs for $channel"
+    rustfmt +stable --edition 2024 "$root/runtime/src/std_facade/declared.rs"
+    echo "std-table: wrote std-table/src and runtime/src/std_facade/declared.rs for $channel"
 fi

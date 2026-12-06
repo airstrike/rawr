@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use super::index::package::{Kind, Package, Visibility};
-use crate::naming::{ITEMS, REGISTRY};
 use crate::package::polyglot::{self, Token};
+use rawr_runtime::naming::{ITEMS, REGISTRY};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.

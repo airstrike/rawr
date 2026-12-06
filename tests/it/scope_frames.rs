@@ -1,5 +1,5 @@
 //! D558 tier 1: a call whose value borrows what it takes gives a scope
-//! frame (`rawr::scope::Opening`). A `let` that binds it opens it, and the
+//! frame (`rawr_runtime::scope::Opening`). A `let` that binds it opens it, and the
 //! rest of the block runs inside the frame's native call, which owns the
 //! borrowed text and lends its region. `break`, `continue`, `return`, `?`
 //! and errors leave the rest as `Err` values and cross the frame, which
@@ -8,8 +8,8 @@
 //! (Check (d), moved onto the frame values the runner gives.)
 
 use rawr::package::Compiler;
-use rawr::scope::{self, Family, Opening, Region, RegionF, Regional, Scoped};
-use rawr::{Dynamic, Engine, EvalAltResult, ImmutableString};
+use rawr_runtime::scope::{self, Family, Opening, Region, RegionF, Regional, Scoped};
+use rawr_runtime::{Dynamic, Engine, EvalAltResult, ImmutableString};
 use std::cell::Cell;
 
 /// `SplitWhitespace<'x>` for every `'x`.
@@ -48,7 +48,7 @@ fn frames() -> (usize, usize) {
 }
 
 fn runtime(message: String) -> Box<EvalAltResult> {
-    EvalAltResult::ErrorRuntime(message.into(), rawr::Position::NONE).into()
+    EvalAltResult::ErrorRuntime(message.into(), rawr_runtime::Position::NONE).into()
 }
 
 fn engine() -> Engine {

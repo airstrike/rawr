@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::harness;
 use super::Test;
-use crate::{diagnostic, program, reload, Dynamic, EvalAltResult};
+use crate::reload;
+use rawr_runtime::{diagnostic, program, Dynamic, EvalAltResult};
 
 /// The tests of the generation published on this thread, whose files are
 /// named from `root`, the package's.
@@ -16,9 +17,9 @@ struct Published {
 
 impl harness::Tests for Published {
     fn call(&mut self, test: &Test) -> Result<Dynamic, Box<EvalAltResult>> {
-        let _entry = crate::future::entry();
-        let missing = || crate::future::error(format!("no test `{}`", test.name()));
-        let program = crate::island::program().ok_or_else(missing)?;
+        let _entry = rawr_runtime::future::entry();
+        let missing = || rawr_runtime::future::error(format!("no test `{}`", test.name()));
+        let program = rawr_runtime::island::program().ok_or_else(missing)?;
         let package = program.package();
         let function = program
             .items()
@@ -28,7 +29,7 @@ impl harness::Tests for Published {
             .invoke(function, &mut [])
             .map_err(|error| match error {
                 program::Error::Evaluation { error, .. } => error,
-                error => crate::future::error(error.to_string()),
+                error => rawr_runtime::future::error(error.to_string()),
             })
     }
 
@@ -36,7 +37,7 @@ impl harness::Tests for Published {
         diagnostic::located(error).unwrap_or_else(|| {
             diagnostic::Report::error(
                 diagnostic::code::ENVIRONMENT_DIAGNOSTIC,
-                crate::future::message(error),
+                rawr_runtime::future::message(error),
             )
             .finish()
         })

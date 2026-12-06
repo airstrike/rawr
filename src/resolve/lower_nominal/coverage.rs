@@ -8,8 +8,8 @@ use super::pattern::Prelude;
 use super::ty::{Int, Ty};
 use super::{cow, instantiate, origin, text_end, without_references, Parser};
 use crate::resolve::{BindingSite, Error};
-use crate::types::nominal;
-use crate::{ast, type_def, ImmutableString, Span};
+use rawr_runtime::types::nominal;
+use rawr_runtime::{ast, type_def, ImmutableString, Span};
 
 /// One constructor of a matched type: an enum variant, or a prelude
 /// constructor (`Some`, `None`, `Ok`, `Err`).
@@ -533,7 +533,7 @@ impl Scalar {
 /// A crate type's name as a witness writes it: its path's last segment. A
 /// type of Rawr's std is named as rustc names std's own (`std_type_name`).
 pub(super) fn host_type_name(
-    definition: &crate::host::type_def::Definition,
+    definition: &rawr_runtime::host::type_def::Definition,
     models: &super::Models,
 ) -> String {
     let path = definition.path();
@@ -911,7 +911,7 @@ impl<'a> Parser<'a> {
             ref polled if self.poll_output(polled).is_some() => true,
             Ty::Host { proof, .. } => matches!(
                 proof.definition.shape(),
-                crate::host::type_def::Shape::Enum { variants, .. } if !variants.is_empty()
+                rawr_runtime::host::type_def::Shape::Enum { variants, .. } if !variants.is_empty()
             ),
             Ty::Script(id, _) => matches!(
                 self.models.definition(id),
@@ -1102,7 +1102,7 @@ impl<'a> Parser<'a> {
             // it is covered as a type whose values aren't told apart: by a
             // wildcard alone, its witness `_`.
             Ty::Host { proof, .. } => {
-                let crate::host::type_def::Shape::Enum {
+                let rawr_runtime::host::type_def::Shape::Enum {
                     variants,
                     non_exhaustive: false,
                 } = proof.definition.shape()
@@ -1138,7 +1138,7 @@ impl<'a> Parser<'a> {
             Nominal::Enum { definition, item } => (definition, item),
             // A struct's one constructor, as a tuple's.
             Nominal::Struct { item, .. } => {
-                return (item.form != crate::item::StructForm::Unit).then(|| {
+                return (item.form != rawr_runtime::item::StructForm::Unit).then(|| {
                     vec![Constructor {
                         key: Key::Tuple,
                         name: item.name.text.clone(),
@@ -1147,7 +1147,7 @@ impl<'a> Parser<'a> {
                             .iter()
                             .map(|field| instantiate(&Ty::from_resolved(&field.ty), &substitution))
                             .collect(),
-                        fields: (item.form == crate::item::StructForm::Named).then(|| {
+                        fields: (item.form == rawr_runtime::item::StructForm::Named).then(|| {
                             item.fields
                                 .iter()
                                 .map(|field| field.name.text.clone())
@@ -1244,7 +1244,8 @@ impl<'a> Parser<'a> {
                 let Ty::Host { proof, .. } = &referenced else {
                     return Ok(partial());
                 };
-                let crate::host::type_def::Shape::Enum { variants, .. } = proof.definition.shape()
+                let rawr_runtime::host::type_def::Shape::Enum { variants, .. } =
+                    proof.definition.shape()
                 else {
                     return Ok(partial());
                 };
@@ -1435,7 +1436,7 @@ impl<'a> Parser<'a> {
                 Ty::Host { proof, .. }
                     if matches!(
                         proof.definition.shape(),
-                        crate::host::type_def::Shape::Enum {
+                        rawr_runtime::host::type_def::Shape::Enum {
                             non_exhaustive: true,
                             ..
                         }
@@ -1729,7 +1730,7 @@ impl<'a> Parser<'a> {
         };
         Ok(Some(match &column {
             Ty::Host { proof, arguments } => match proof.definition.shape() {
-                crate::host::type_def::Shape::Enum {
+                rawr_runtime::host::type_def::Shape::Enum {
                     variants,
                     non_exhaustive: false,
                 } => {
@@ -1772,7 +1773,7 @@ impl<'a> Parser<'a> {
                     }
                     splits
                 }
-                crate::host::type_def::Shape::Enum { .. } => return Ok(None),
+                rawr_runtime::host::type_def::Shape::Enum { .. } => return Ok(None),
                 // A struct's declared fields, or, where the facade reads
                 // them by methods, the fields some pattern names; the
                 // others are `_` in each.
@@ -1780,7 +1781,7 @@ impl<'a> Parser<'a> {
                     let written =
                         ImmutableString::from(host_type_name(&proof.definition, &self.models));
                     let mut names = match shape {
-                        crate::host::type_def::Shape::Struct { fields, .. } => fields
+                        rawr_runtime::host::type_def::Shape::Struct { fields, .. } => fields
                             .iter()
                             .map(|field| (ImmutableString::from(field.name()), at))
                             .collect(),

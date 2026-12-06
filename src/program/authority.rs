@@ -1,8 +1,9 @@
 //! Generation-scoped capability for invoking symbolic items.
 
-use super::{Aspect, Error, Executable, GenerationId};
-use crate::{item, Dynamic, Engine, Shared};
-use crate::{types::nominal, CallFnOptions};
+use super::Executable;
+use rawr_runtime::program::{Aspect, Error, GenerationId};
+use rawr_runtime::{item, Dynamic, Engine, Shared};
+use rawr_runtime::{types::nominal, CallFnOptions};
 use std::fmt;
 
 /// The host-only capability that authorizes one immutable executable.
@@ -62,13 +63,13 @@ impl Authority {
 
     /// The runtime model of this generation's script types.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn model(&self) -> &super::model::Model {
+    pub(crate) fn model(&self) -> &rawr_runtime::program::model::Model {
         self.executable.model()
     }
 
     /// The stable schema of each of this generation's nominal types.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn schemas(&self) -> &super::schema::Manifest {
+    pub(crate) fn schemas(&self) -> &rawr_runtime::program::schema::Manifest {
         self.executable.schemas()
     }
 
@@ -83,7 +84,7 @@ impl Authority {
     /// closure `step` names.
     /// The keys of the statics this generation keeps a value of (#2519).
     #[cfg(feature = "rust-import")]
-    pub(crate) fn kept_statics(&self) -> std::collections::BTreeSet<crate::ImmutableString> {
+    pub(crate) fn kept_statics(&self) -> std::collections::BTreeSet<rawr_runtime::ImmutableString> {
         self.executable.kept_statics()
     }
 
@@ -95,7 +96,7 @@ impl Authority {
     /// The libraries a call of this generation's functions runs with: its
     /// script functions, and the compiler's support for them.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn libraries(&self) -> [&crate::SharedModule; 2] {
+    pub(crate) fn libraries(&self) -> [&rawr_runtime::SharedModule; 2] {
         let ast = self.executable.ast();
         [ast.shared_lib(), ast.shared_support()]
     }
@@ -127,7 +128,7 @@ impl Authority {
         &self,
         retained: &item::Value,
         args: &mut [Dynamic],
-        runtime: Shared<crate::host::runtime::Registry>,
+        runtime: Shared<rawr_runtime::host::runtime::Registry>,
     ) -> Result<Dynamic, Error> {
         self.invoke_inner(retained, args, Some(runtime))
     }
@@ -139,8 +140,8 @@ impl Authority {
     pub(crate) fn next_item(
         &self,
         value: &mut Dynamic,
-        runtime: Shared<crate::host::runtime::Registry>,
-    ) -> Result<Option<Dynamic>, Box<crate::EvalAltResult>> {
+        runtime: Shared<rawr_runtime::host::runtime::Registry>,
+    ) -> Result<Option<Dynamic>, Box<rawr_runtime::EvalAltResult>> {
         self.engine
             .next_hosted(self.executable.ast(), value, runtime)
     }
@@ -151,14 +152,14 @@ impl Authority {
     #[cfg(feature = "rust-import")]
     pub(crate) fn evaluate_top_level(
         &self,
-        runtime: Shared<crate::host::runtime::Registry>,
-    ) -> Result<(), Box<crate::EvalAltResult>> {
+        runtime: Shared<rawr_runtime::host::runtime::Registry>,
+    ) -> Result<(), Box<rawr_runtime::EvalAltResult>> {
         self.engine
             .eval_hosted(self.executable.ast(), runtime)
             .map(drop)
     }
 
-    pub(crate) fn runtime_requirements(&self) -> &[crate::host::runtime::Requirement] {
+    pub(crate) fn runtime_requirements(&self) -> &[rawr_runtime::host::runtime::Requirement] {
         self.executable.runtime_requirements()
     }
 
@@ -166,7 +167,7 @@ impl Authority {
         &self,
         retained: &item::Value,
         args: &mut [Dynamic],
-        runtime: Option<Shared<crate::host::runtime::Registry>>,
+        runtime: Option<Shared<rawr_runtime::host::runtime::Registry>>,
     ) -> Result<Dynamic, Error> {
         let callable = self.verify(retained)?;
         // A closure's captures come before its own arguments.

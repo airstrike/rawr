@@ -320,7 +320,7 @@ fn tests(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
 }
 
 /// The status of a program that ran, or the report of one that didn't.
-fn ended(ran: Result<i32, Option<rawr::diagnostic::Report>>) -> ExitCode {
+fn ended(ran: Result<i32, Option<rawr_runtime::diagnostic::Report>>) -> ExitCode {
     match ran {
         // The program printed its own error as it ran; its status stands.
         Ok(code) => ExitCode::from(u8::try_from(code & 0xff).unwrap_or(1)),
@@ -330,7 +330,7 @@ fn ended(ran: Result<i32, Option<rawr::diagnostic::Report>>) -> ExitCode {
     }
 }
 
-fn failure(report: &rawr::diagnostic::Report) -> ExitCode {
+fn failure(report: &rawr_runtime::diagnostic::Report) -> ExitCode {
     rawr_cli::diagnostic::emit(report);
     ExitCode::FAILURE
 }

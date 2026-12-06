@@ -1,5 +1,5 @@
 error: requires value
-  --> ui_tests/rawr_fn_missing_value.rs:11:11
+  --> ui_tests/rawr_fn_missing_value.rs:11:15
    |
-11 | #[rawr_fn(name)]
-   |           ^^^^
+11 |     #[rawr_fn(name)]
+   |               ^^^^

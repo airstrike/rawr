@@ -8,8 +8,8 @@
 //! block items of their name (`program::Path::block`), and still named
 //! `Point` wherever rustc prints the name.
 
-use crate::item::Parsed;
-use crate::{ImmutableString, Span};
+use rawr_runtime::item::Parsed;
+use rawr_runtime::{ImmutableString, Span};
 use std::collections::BTreeMap;
 
 /// The blocks `items` are declared in, each once, outermost first: a block
@@ -115,15 +115,15 @@ pub(crate) fn owner_path(items: &[Parsed], block: Span, name: &str) -> String {
 
 /// The name rustc prints an impl's owner by in a path: its path's last
 /// segment (`S` of `crate::S`).
-fn written_name(owner: &crate::item::type_ref::Type) -> String {
+fn written_name(owner: &rawr_runtime::item::type_ref::Type) -> String {
     match owner {
-        crate::item::type_ref::Type::Path(path) => path
+        rawr_runtime::item::type_ref::Type::Path(path) => path
             .segments
             .last()
             .map_or_else(String::new, |segment| segment.name.text.to_string()),
-        crate::item::type_ref::Type::Reference { target, .. } => written_name(target),
-        crate::item::type_ref::Type::Unit(_) => "()".to_owned(),
-        crate::item::type_ref::Type::Tuple { .. } => "_".to_owned(),
+        rawr_runtime::item::type_ref::Type::Reference { target, .. } => written_name(target),
+        rawr_runtime::item::type_ref::Type::Unit(_) => "()".to_owned(),
+        rawr_runtime::item::type_ref::Type::Tuple { .. } => "_".to_owned(),
     }
 }
 

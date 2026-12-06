@@ -483,7 +483,7 @@ impl<'a> Parser<'a> {
     /// similarly named trait `std::fmt::Write`, but not `std::io::Write`".
     fn similar_trait(&self, ty: &Ty, trait_name: &str) -> Option<ImmutableString> {
         let last = trait_name.rsplit("::").next()?;
-        let std = crate::std_table::traits_named(last)
+        let std = rawr_runtime::std_table::traits_named(last)
             .iter()
             .filter_map(|definition| {
                 let name = crate::resolve::std_trait::known(definition);
@@ -1464,7 +1464,7 @@ impl<'a> Parser<'a> {
     /// The call's types, `types` in its template's parameter order, are
     /// those of the instance `key` it binds to.
     #[cfg(feature = "rust-import")]
-    pub(super) fn take_instance_types(&mut self, key: &crate::item::Key, types: &[Ty]) {
+    pub(super) fn take_instance_types(&mut self, key: &rawr_runtime::item::Key, types: &[Ty]) {
         let Some(named) = self.models.instances.types.get(key).cloned() else {
             return;
         };
@@ -1649,7 +1649,7 @@ impl<'a> Parser<'a> {
                     && candidate.path.rsplit("::").next() == Some(last)
             })
             .filter_map(|candidate| {
-                let path = crate::host::path::Path::parse(&candidate.path).ok()?;
+                let path = rawr_runtime::host::path::Path::parse(&candidate.path).ok()?;
                 Some(self.models.host.trait_header(&path)?.identity())
             })
             .collect::<BTreeSet<_>>()
@@ -1675,7 +1675,7 @@ impl<'a> Parser<'a> {
             .filter_map(|(_, bound)| bound.opaque_trait())
             .filter(|path| path.rsplit("::").next() == Some(last))
             .filter_map(|path| {
-                let path = crate::host::path::Path::parse(path).ok()?;
+                let path = rawr_runtime::host::path::Path::parse(path).ok()?;
                 Some(self.models.host.trait_header(&path)?.identity())
             })
             .collect::<BTreeSet<_>>()
@@ -1963,7 +1963,7 @@ impl Need {
 
 /// The witness a dispatcher by runtime type passes an impl method for its
 /// generics' witnesses, which no runtime value names.
-pub(super) const UNKNOWN_WITNESS: crate::INT = -1;
+pub(super) const UNKNOWN_WITNESS: rawr_runtime::INT = -1;
 
 /// Whether an impl whose header writes its owner's arguments `written`
 /// (`i32` of `impl Shape for Foo<i32>`) is for the owner's instance at the

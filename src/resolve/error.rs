@@ -1,7 +1,7 @@
 //! Structured Rawr resolution errors.
 
 use super::Imports;
-use crate::{ImmutableString, Span};
+use rawr_runtime::{ImmutableString, Span};
 use std::fmt;
 
 /// Stable category for a resolution failure.
@@ -394,7 +394,7 @@ pub struct Fields {
     pub fields: Option<Span>,
     /// Where each field private to the use and with no `pub` marker
     /// starts, where rustc suggests writing `pub `.
-    pub private: Box<[crate::Position]>,
+    pub private: Box<[rawr_runtime::Position]>,
     /// How many fields the struct declares, which rustc's help counts.
     pub count: usize,
 }
@@ -876,7 +876,7 @@ pub struct OwningParameter {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Expansion {
     /// The source the item is written in.
-    pub(crate) source: crate::program::source::Id,
+    pub(crate) source: rawr_runtime::program::source::Id,
     /// The item's path in its crate: its modules, then its name
     /// (`app::Task`).
     pub(crate) path: ImmutableString,
@@ -1672,7 +1672,7 @@ pub enum Error {
         /// for a `String`, `std::io::Write` for `Stdout`.
         writer: &'static str,
         /// Where rustc puts the `use` of `Write` it suggests.
-        placement: Option<crate::Position>,
+        placement: Option<rawr_runtime::Position>,
     },
     /// `value.member(..)` where only a crate trait out of scope has
     /// `member` for the value's type, which rustc refuses (E0599 "no
@@ -1691,7 +1691,7 @@ pub enum Error {
         /// The method's name in the call.
         at: Span,
         /// Where rustc puts the `use` it suggests.
-        placement: Option<crate::Position>,
+        placement: Option<rawr_runtime::Position>,
     },
     /// An assignment whose left side is a value, not a place, as
     /// `(x + y) = 42` or `f(x) += 1`, which rustc refuses (E0070, E0067 for
@@ -2827,9 +2827,9 @@ pub enum BindingSite {
     /// whether the pattern binds a name.
     Local {
         /// The `let` keyword's start.
-        keyword: crate::Position,
+        keyword: rawr_runtime::Position,
         /// The value's end, before the `;`.
-        value: crate::Position,
+        value: rawr_runtime::Position,
         /// Whether the pattern binds a name, which `let else` keeps.
         binds: bool,
     },
@@ -2877,7 +2877,9 @@ impl Refutable<'_> {
     /// at each place: `else { todo!() }` after the value when the pattern
     /// binds a name, which `let...else` keeps, else `if` before the `let`
     /// and a block after the value, which ignores the values it misses.
-    pub(crate) fn suggestion(&self) -> Option<(String, Vec<(crate::Position, &'static str)>)> {
+    pub(crate) fn suggestion(
+        &self,
+    ) -> Option<(String, Vec<(rawr_runtime::Position, &'static str)>)> {
         let BindingSite::Local {
             keyword,
             value,
@@ -3452,7 +3454,7 @@ impl fmt::Display for Described<'_> {
             // The core's future is the opaque `impl Future` an async body
             // gives, which rustc calls a future.
             ty if ty
-                .strip_prefix(crate::future::facade::FUTURE)
+                .strip_prefix(rawr_runtime::future::facade::FUTURE)
                 .is_some_and(|rest| rest.starts_with('<')) =>
             {
                 formatter.write_str("future")
@@ -3505,8 +3507,8 @@ impl fmt::Display for AssignTwice<'_> {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = Written(self).to_string();
-        let text = crate::tokenizer::raw_names(&text);
-        formatter.write_str(&crate::host::path::public(&text))
+        let text = rawr_runtime::tokenizer::raw_names(&text);
+        formatter.write_str(&rawr_runtime::host::path::public(&text))
     }
 }
 

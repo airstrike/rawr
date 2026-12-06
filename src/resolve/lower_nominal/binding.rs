@@ -31,7 +31,7 @@ impl<'a> Parser<'a> {
             // `mut r: &mut T` is the borrow the parameter is, as `let mut
             // r = parameter;` keeps it: the caller's place, or one a new
             // borrow gives it (`reborrow.rs`).
-            if let crate::item::ParameterPattern::Binding {
+            if let rawr_runtime::item::ParameterPattern::Binding {
                 name,
                 mutable: true,
             } = pattern
@@ -813,7 +813,7 @@ impl<'a> Parser<'a> {
             rendered.push(value.rendered_source());
             rendered.push_text(format!(
                 "; {hold} {keyword} {name} = {}({made});",
-                crate::engine::KEYWORD_MOVE
+                rawr_runtime::engine::KEYWORD_MOVE
             ));
             let rendered = self.with_field_entries(pending, rendered);
             self.write_output(rendered, span(start, value.span.end()));

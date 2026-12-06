@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
-use rawr::features::Enabled;
+use rawr_runtime::features::Enabled;
 
 use serde_json::{json, Value};
 

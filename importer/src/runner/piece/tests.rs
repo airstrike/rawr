@@ -163,9 +163,9 @@ fn an_adapter_module_is_named_by_its_crates_root_and_file() {
 
 const FAMILIES: &str = "#![allow(dead_code, unused_imports)]\nuse super::*;\n\n\
      pub struct RawrFamily5d1a;\n\n\
-     impl __rawr_internal::scope::Family for RawrFamily5d1a {\n    type Of<'x> = Text<'x>;\n}\n\n";
+     impl __rawr_runtime::scope::Family for RawrFamily5d1a {\n    type Of<'x> = Text<'x>;\n}\n\n";
 const IMPLS: &str = "pub struct NativePlace0b2c;\n\n\
-     impl __rawr_internal::place::Policy for NativePlace0b2c {\n    type Value = f32;\n}\n";
+     impl __rawr_runtime::place::Policy for NativePlace0b2c {\n    type Value = f32;\n}\n";
 
 /// A running build whose base holds a family and a place descriptor.
 fn with_base() -> Vec<File> {
@@ -183,7 +183,7 @@ fn with_base() -> Vec<File> {
 fn a_family_a_build_adds_to_the_base_is_the_piece_s() {
     let mut next = with_base();
     let added = "pub struct RawrFamily9e07;\n\n\
-         impl __rawr_internal::scope::Family for RawrFamily9e07 {\n    \
+         impl __rawr_runtime::scope::Family for RawrFamily9e07 {\n    \
          type Of<'x> = __rawr_source_iced_widget::Column<'x, Text<'x>>;\n}";
     let families = format!("{FAMILIES}{added}\n\n");
     let at = next.len() - 2;
@@ -286,7 +286,7 @@ fn a_build_that_changes_only_the_runner_s_tests_grows_a_piece() {
 #[test]
 fn a_sequence_a_build_registers_is_the_piece_s_to_register() {
     let registered = "pub fn register_native_sequences() {\n    \
-         __rawr_internal::place::sequence::register::<NativePlace0b2c>(&[1]).expect(\"unique\");\n}\n";
+         __rawr_runtime::place::sequence::register::<NativePlace0b2c>(&[1]).expect(\"unique\");\n}\n";
     let mut running = with_base();
     running.push(file(
         "rawr-crates/base/src/lib.rs",
@@ -300,7 +300,7 @@ fn a_sequence_a_build_registers_is_the_piece_s_to_register() {
     );
     let added = "pub struct NativePlace7f3e(::__rawr_crate_iced_widget_8f53::Id);";
     let statement =
-        "__rawr_internal::place::sequence::register::<NativePlace7f3e>(&[2]).expect(\"unique\");";
+        "__rawr_runtime::place::sequence::register::<NativePlace7f3e>(&[2]).expect(\"unique\");";
     let mut next = running.clone();
     next[at] = file(
         "rawr-crates/base/src/rawr_impls.rs",

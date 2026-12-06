@@ -18,7 +18,7 @@
 //! two pointers to one native allocation are `ptr_eq`.
 
 use super::*;
-use crate::std_value::counted::{new, std_weak, weak, with_counted, with_weak, Counted};
+use rawr_runtime::std_value::counted::{new, std_weak, weak, with_counted, with_weak, Counted};
 
 /// `Rc`, `Arc` or a `Weak` of one, as a body's path names it before an
 /// associated function: `Rc::<str>::from` writes its target.
@@ -43,8 +43,8 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
         PreludeOp::WeakNew => Ok(weak()),
 
         PreludeOp::WeakUpgrade => with_weak(args[0], |pointer| match pointer.upgrade() {
-            Some(counted) => crate::option::some(Dynamic::from(counted)),
-            None => crate::option::none(),
+            Some(counted) => rawr_runtime::option::some(Dynamic::from(counted)),
+            None => rawr_runtime::option::none(),
         })
         .ok_or_else(not_weak),
         PreludeOp::WeakStrong => {
@@ -88,9 +88,9 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
         // no other pointer, strong or weak, shares it.
         PreludeOp::CountedGetMut => with_counted(args[0], |pointer| {
             if pointer.unique() {
-                crate::option::some(pointer.cell())
+                rawr_runtime::option::some(pointer.cell())
             } else {
-                crate::option::none()
+                rawr_runtime::option::none()
             }
         })
         .ok_or_else(not_one),
@@ -117,10 +117,10 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
                     .ok_or_else(not_one)?;
             let taken = args[0].take();
             Ok(match (op, only) {
-                (PreludeOp::CountedTryUnwrap, true) => crate::result::ok(value),
-                (PreludeOp::CountedTryUnwrap, false) => crate::result::err(taken),
-                (PreludeOp::CountedIntoInner, true) => crate::option::some(value),
-                (PreludeOp::CountedIntoInner, false) => crate::option::none(),
+                (PreludeOp::CountedTryUnwrap, true) => rawr_runtime::result::ok(value),
+                (PreludeOp::CountedTryUnwrap, false) => rawr_runtime::result::err(taken),
+                (PreludeOp::CountedIntoInner, true) => rawr_runtime::option::some(value),
+                (PreludeOp::CountedIntoInner, false) => rawr_runtime::option::none(),
                 _ => value,
             })
         }
@@ -171,7 +171,7 @@ impl Parser<'_> {
         member: &ImmutableString,
         reference: Span,
     ) -> Error {
-        if crate::std_table::item(&format!("{path}::{member}")).is_some() {
+        if rawr_runtime::std_table::item(&format!("{path}::{member}")).is_some() {
             return Error::NotYet {
                 path: format!("{owner}::{member}").into(),
                 reference,
@@ -398,7 +398,7 @@ impl Parser<'_> {
                 let source =
                     self.counted_call(PreludeOp::CountedMakeMut, argument.rendered_source(), []);
                 let value = self.operator_expr(source, element, call);
-                Ok(self.guarded_output(value, crate::host::item::Guard::Mutable))
+                Ok(self.guarded_output(value, rawr_runtime::host::item::Guard::Mutable))
             }
             // The pointer by value: `Ok` or `Some` of the value when it was
             // the only strong one.

@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
-use rawr::{AST, EvalAltResult};
-use rawr::{Engine, FnPtr, INT, Scope};
+use rawr_runtime::{AST, EvalAltResult};
+use rawr_runtime::{Engine, FnPtr, INT, Scope};
 use std::any::TypeId;
 use std::mem::take;
 use std::sync::{Arc, OnceLock, RwLock};

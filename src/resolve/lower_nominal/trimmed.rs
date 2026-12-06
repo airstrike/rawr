@@ -6,8 +6,8 @@
 
 use super::models::Models;
 use crate::resolve::Program;
-use crate::std_table;
-use crate::ImmutableString;
+use rawr_runtime::std_table;
+use rawr_runtime::ImmutableString;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
@@ -44,7 +44,7 @@ pub(super) fn std_name(definition: &'static str, models: &Models) -> Cow<'static
 /// names, as rustc names an `AtomicUsize` `Atomic<usize>`.
 pub(super) fn std_type_name(path: &str, models: &Models) -> Option<String> {
     let rest = path
-        .strip_prefix(crate::std_facade::ROOT)?
+        .strip_prefix(rawr_runtime::std_facade::ROOT)?
         .strip_prefix("::")?;
     let std = format!("std::{rest}");
     let (std, arguments) = match std_table::aliased(&std) {
@@ -165,7 +165,7 @@ pub(super) fn glob_names(program: &Program) -> BTreeSet<ImmutableString> {
             let globbed = imports
                 .iter()
                 .filter_map(|used| match &used.tree {
-                    crate::item::UseTree::Glob { prefix, .. } => {
+                    rawr_runtime::item::UseTree::Glob { prefix, .. } => {
                         let segments: Vec<&str> = prefix
                             .segments
                             .iter()

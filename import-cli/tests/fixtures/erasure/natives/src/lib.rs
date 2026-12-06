@@ -1,4 +1,4 @@
-//! Generic native functions a script type fills as `rawr::Value`, each
+//! Generic native functions a script type fills as `rawr_runtime::Value`, each
 //! observing its argument the way the review's findings name: a `TypeId`
 //! cast, a closure fed a cast value, `Clone` and `Debug` bounds, and a
 //! value passed through whole.

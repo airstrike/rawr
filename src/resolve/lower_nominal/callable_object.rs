@@ -9,8 +9,8 @@
 //! its type.
 
 use super::{invariant, FnCallArgs, NativeCallContext};
-use crate::host::runtime::type_ref::Type;
-use crate::{Dynamic, ImmutableString, RawrResult};
+use rawr_runtime::host::runtime::type_ref::Type;
+use rawr_runtime::{Dynamic, ImmutableString, RawrResult};
 use std::collections::BTreeSet;
 
 /// The coercion of a callable to an object, by the callable's type.
@@ -26,7 +26,7 @@ impl Coercion {
         Self { call }
     }
 
-    pub(super) fn dependencies(&self) -> BTreeSet<crate::host::facade::Dependency> {
+    pub(super) fn dependencies(&self) -> BTreeSet<rawr_runtime::host::facade::Dependency> {
         let mut dependencies = BTreeSet::new();
         if let Some(call) = &self.call {
             call.collect_dependencies(&mut dependencies);
@@ -38,7 +38,9 @@ impl Coercion {
     /// (`Type::renewed`).
     pub(super) fn renewed(
         &self,
-        schema: &dyn Fn(&crate::type_def::Identity) -> Option<crate::program::schema::Fingerprint>,
+        schema: &dyn Fn(
+            &rawr_runtime::type_def::Identity,
+        ) -> Option<rawr_runtime::program::schema::Fingerprint>,
     ) -> Option<Self> {
         Some(Self {
             call: match &self.call {
@@ -52,7 +54,7 @@ impl Coercion {
     pub(super) fn name(&self) -> String {
         format!(
             "\0rawr.object.callable.{:016x}",
-            crate::program::schema::symbol_id(&self.call)
+            rawr_runtime::program::schema::symbol_id(&self.call)
         )
     }
 
@@ -75,7 +77,7 @@ impl Coercion {
             _ => None,
         };
         let tag = ImmutableString::from(rawr_import::classify::representability::object::CALLABLE);
-        Ok(Dynamic::from(crate::object::Coerced::called(
+        Ok(Dynamic::from(rawr_runtime::object::Coerced::called(
             value, tag, witness,
         )))
     }

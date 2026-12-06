@@ -1,8 +1,8 @@
-use rawr::OptimizationLevel;
 use rawr::package::Compiler;
 use rawr::resolve::Category;
 use rawr::resolve::compile;
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::OptimizationLevel;
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 #[test]
 fn nominal_struct_default_fields_and_mutation_execute() {
@@ -72,7 +72,12 @@ fn a_derived_default_runs_a_field_hand_written_default() {
         )
         .unwrap();
 
-    let values = engine.eval_ast::<rawr::Array>(&ast).unwrap().into_iter().map(|value| value.as_int().unwrap()).collect::<Vec<_>>();
+    let values = engine
+        .eval_ast::<rawr_runtime::Array>(&ast)
+        .unwrap()
+        .into_iter()
+        .map(|value| value.as_int().unwrap())
+        .collect::<Vec<_>>();
     assert_eq!(values, [5, 5, 5, 0, 5, 5]);
 }
 

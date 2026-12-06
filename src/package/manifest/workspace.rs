@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::rust::{Dependency, Source};
-use crate::{Position, Span};
+use rawr_runtime::{Position, Span};
 
 /// A package's inherited fields, resolved by Cargo.
 #[derive(Clone, Debug, Default)]

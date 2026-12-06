@@ -1,7 +1,8 @@
 //! Immutable compiler proof bundle pairing stable metadata with lowering.
 
-use crate::{capability, host, item, resolve, signature, type_def};
-use crate::{Engine, ImmutableString, Scope, AST};
+use crate::resolve;
+use rawr_runtime::{capability, host, item, signature, type_def};
+use rawr_runtime::{Engine, ImmutableString, Scope, AST};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -12,24 +13,25 @@ use std::fmt;
 /// compilation cannot be paired with proofs from another.
 ///
 /// ```compile_fail
-/// use rawr::{program::Executable, AST};
+/// use rawr::program::Executable;
+/// use rawr_runtime::AST;
 /// let _ = Executable::new(AST::empty());
 /// ```
 ///
 /// ```compile_fail
 /// use rawr::package::Compiler;
-/// use rawr::Engine;
+/// use rawr_runtime::Engine;
 /// let executable = Compiler::new(&Engine::new()).compile_executable("40 + 2").unwrap();
 /// let _ = executable.ast;
 /// ```
 pub struct Executable {
-    origin: super::origin::Origin,
+    origin: rawr_runtime::program::origin::Origin,
     package: ImmutableString,
-    source: super::source::Id,
-    sources: super::source::Table,
-    generation: super::GenerationId,
-    model: super::model::Model,
-    schemas: super::schema::Manifest,
+    source: rawr_runtime::program::source::Id,
+    sources: rawr_runtime::program::source::Table,
+    generation: rawr_runtime::program::GenerationId,
+    model: rawr_runtime::program::model::Model,
+    schemas: rawr_runtime::program::schema::Manifest,
     callables: BTreeMap<item::Key, Callable>,
     host_dependencies: Box<[host::facade::Dependency]>,
     runtime_requirements: Box<[host::runtime::Requirement]>,
@@ -37,15 +39,15 @@ pub struct Executable {
     /// Source evidence of compiled functions that are not callables (the
     /// functions of trait impls for builtin types), by source: an
     /// error inside one, reached from a callable, still names user source.
-    helper_locations: BTreeMap<super::source::Key, Box<[Location]>>,
+    helper_locations: BTreeMap<rawr_runtime::program::source::Key, Box<[Location]>>,
     ast: AST,
     /// The same contribution also follows closure-captured compiler support.
     #[cfg(feature = "rust-import")]
-    kept: Option<crate::keep::Keep>,
+    kept: Option<rawr_runtime::keep::Keep>,
 }
 
 pub(crate) struct Callable {
-    source: super::source::Id,
+    source: rawr_runtime::program::source::Id,
     value: item::Value,
     arity: usize,
     /// A free function's `&mut` parameter its body takes as `this`
@@ -66,14 +68,14 @@ pub(crate) struct Callable {
 }
 
 struct Locations {
-    source: super::source::Key,
+    source: rawr_runtime::program::source::Key,
     entries: Box<[Location]>,
 }
 
 #[derive(Clone, Copy)]
 struct Location {
-    generated: crate::Span,
-    original: crate::Span,
+    generated: rawr_runtime::Span,
+    original: rawr_runtime::Span,
     nesting: usize,
     /// The compiler wrote the code itself, around the program's statements:
     /// an error in it is located at `original`, but no debugger stops there.
@@ -89,14 +91,14 @@ pub struct Positions {
     helpers: Box<[Location]>,
     /// The program's other sources, each with its own evidence: where
     /// [`Self::locate`] looks when the entry source holds no position.
-    others: Box<[(crate::diagnostic::Source, Positions)]>,
+    others: Box<[(rawr_runtime::diagnostic::Source, Positions)]>,
 }
 
 impl Positions {
     /// The source span of `error`'s deepest position. It is `None` when the
     /// compiler kept no evidence for that position.
     #[must_use]
-    pub fn translate(&self, error: &crate::EvalAltResult) -> Option<crate::Span> {
+    pub fn translate(&self, error: &rawr_runtime::EvalAltResult) -> Option<rawr_runtime::Span> {
         let position = deepest_position(error);
         if position.is_none() {
             return None;
@@ -111,9 +113,9 @@ impl Positions {
     #[must_use]
     pub fn locate<'a>(
         &'a self,
-        entry: &'a crate::diagnostic::Source,
-        error: &crate::EvalAltResult,
-    ) -> Option<(&'a crate::diagnostic::Source, crate::Span)> {
+        entry: &'a rawr_runtime::diagnostic::Source,
+        error: &rawr_runtime::EvalAltResult,
+    ) -> Option<(&'a rawr_runtime::diagnostic::Source, rawr_runtime::Span)> {
         self.locate_position(entry, deepest_position(error))
     }
 
@@ -124,9 +126,9 @@ impl Positions {
     #[must_use]
     pub fn locate_position<'a>(
         &'a self,
-        entry: &'a crate::diagnostic::Source,
-        position: crate::Position,
-    ) -> Option<(&'a crate::diagnostic::Source, crate::Span)> {
+        entry: &'a rawr_runtime::diagnostic::Source,
+        position: rawr_runtime::Position,
+    ) -> Option<(&'a rawr_runtime::diagnostic::Source, rawr_runtime::Span)> {
         if position.is_none() {
             return None;
         }
@@ -146,9 +148,9 @@ impl Positions {
     #[must_use]
     pub fn locate_statement<'a>(
         &'a self,
-        entry: &'a crate::diagnostic::Source,
-        position: crate::Position,
-    ) -> Option<(&'a crate::diagnostic::Source, crate::Span)> {
+        entry: &'a rawr_runtime::diagnostic::Source,
+        position: rawr_runtime::Position,
+    ) -> Option<(&'a rawr_runtime::diagnostic::Source, rawr_runtime::Span)> {
         if position.is_none() {
             return None;
         }
@@ -168,25 +170,25 @@ impl Positions {
     /// `position` in the lowered program as a position in the source's own
     /// text, or none when the evidence does not cover it: code the compiler
     /// wrote around the source's.
-    pub(crate) fn located(&self, position: crate::Position) -> crate::Position {
+    pub(crate) fn located(&self, position: rawr_runtime::Position) -> rawr_runtime::Position {
         if position.is_none() {
             return position;
         }
         self.original(position)
-            .map_or(crate::Position::NONE, |span| span.start())
+            .map_or(rawr_runtime::Position::NONE, |span| span.start())
     }
 
-    fn original(&self, position: crate::Position) -> Option<crate::Span> {
+    fn original(&self, position: rawr_runtime::Position) -> Option<rawr_runtime::Span> {
         self.innermost(position).map(|location| location.original)
     }
 
-    fn innermost(&self, position: crate::Position) -> Option<&Location> {
+    fn innermost(&self, position: rawr_runtime::Position) -> Option<&Location> {
         innermost(&self.callables, position).or_else(|| innermost(&self.helpers, position))
     }
 }
 
 /// The innermost location whose generated span holds `position`.
-fn innermost(entries: &[Location], position: crate::Position) -> Option<&Location> {
+fn innermost(entries: &[Location], position: rawr_runtime::Position) -> Option<&Location> {
     entries
         .iter()
         .filter(|location| {
@@ -208,8 +210,8 @@ pub(crate) enum Dispatch {
     Method(ImmutableString),
     Variant {
         identity: type_def::Identity,
-        schema: super::schema::Fingerprint,
-        variant: crate::types::nominal::variant::Id,
+        schema: rawr_runtime::program::schema::Fingerprint,
+        variant: rawr_runtime::types::nominal::variant::Id,
     },
 }
 
@@ -229,7 +231,7 @@ impl Executable {
         engine: &Engine,
         program: resolve::Program,
         scope: Option<&Scope>,
-        optimization_level: crate::OptimizationLevel,
+        optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<Self, resolve::LoweringFailure> {
         Self::from_resolved_at(engine, program, scope, optimization_level)
     }
@@ -238,7 +240,7 @@ impl Executable {
         engine: &Engine,
         program: resolve::Program,
         scope: Option<&Scope>,
-        optimization_level: crate::OptimizationLevel,
+        optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<Self, resolve::LoweringFailure> {
         Self::from_lowering(engine, program, |program, model| {
             resolve::lower_resolved(engine, program, model, scope, optimization_level)
@@ -259,7 +261,7 @@ impl Executable {
         program: resolve::Program,
         allocation: &mut A,
         scope: Option<&Scope>,
-        optimization_level: crate::OptimizationLevel,
+        optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<(Self, resolve::lower_nominal::ImportedOutput), resolve::ImportedFailure> {
         let mut kept = kept.map(|kept| kept.lend(carrier));
         let mut program = program;
@@ -292,14 +294,14 @@ impl Executable {
         program: resolve::Program,
         lower: impl FnOnce(
             &resolve::Program,
-            &super::model::Model,
+            &rawr_runtime::program::model::Model,
         ) -> Result<(resolve::lower_nominal::Output, T), E>,
     ) -> Result<(Self, T), E> {
         let origin = engine.origin();
         let package = program.package().into();
         let source = program.source().entry();
         let sources = program.source().table().clone();
-        let generation = super::GenerationId::issue();
+        let generation = rawr_runtime::program::GenerationId::issue();
         crate::package::compile::steps::next("lower › runtime model");
         let model = crate::resolve::model::new(generation, &program);
         // A type that names a marked type's mirror names the marked type,
@@ -354,11 +356,11 @@ impl Executable {
 
     /// Return this executable's opaque generation identifier.
     #[must_use]
-    pub const fn generation(&self) -> super::GenerationId {
+    pub const fn generation(&self) -> rawr_runtime::program::GenerationId {
         self.generation
     }
 
-    pub(crate) const fn origin(&self) -> super::origin::Origin {
+    pub(crate) const fn origin(&self) -> rawr_runtime::program::origin::Origin {
         self.origin
     }
 
@@ -366,7 +368,7 @@ impl Executable {
         &self.package
     }
 
-    pub(crate) const fn model(&self) -> &super::model::Model {
+    pub(crate) const fn model(&self) -> &rawr_runtime::program::model::Model {
         &self.model
     }
 
@@ -383,7 +385,7 @@ impl Executable {
 
     /// Return the stable nominal schema manifest sealed into this executable.
     #[must_use]
-    pub const fn schemas(&self) -> &super::schema::Manifest {
+    pub const fn schemas(&self) -> &rawr_runtime::program::schema::Manifest {
         &self.schemas
     }
 
@@ -476,7 +478,7 @@ impl Executable {
     pub(crate) fn into_hosted_ast(self) -> AST {
         let mut ast = self.ast;
         if !self.host_dependencies.is_empty() {
-            ast.set_host(super::hosted::Hosted::new(
+            ast.set_host(rawr_runtime::program::hosted::Hosted::new(
                 self.origin,
                 self.host_dependencies,
                 self.runtime_requirements,
@@ -577,8 +579,8 @@ impl Executable {
     /// The [`Positions`] of the source `key`.
     fn source_positions(
         &self,
-        key: super::source::Key,
-        others: Box<[(crate::diagnostic::Source, Positions)]>,
+        key: rawr_runtime::program::source::Key,
+        others: Box<[(rawr_runtime::diagnostic::Source, Positions)]>,
     ) -> Positions {
         let callables = self
             .callables
@@ -598,7 +600,7 @@ impl Executable {
     /// What keeps the imported support it was lowered with alive, which
     /// that support's completion must name.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn kept(&self) -> Option<&crate::keep::Keep> {
+    pub(crate) fn kept(&self) -> Option<&rawr_runtime::keep::Keep> {
         self.kept.as_ref()
     }
 }
@@ -658,7 +660,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
                         arity: function.parameters.len(),
                         this: crate::resolve::lower_nominal::this_parameter(function),
                         dispatch: Dispatch::Function(if program.source().is_aggregate() {
-                            crate::naming::private_function_name(&key)
+                            rawr_runtime::naming::private_function_name(&key)
                         } else {
                             function.name.text.clone()
                         }),
@@ -699,7 +701,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
                             dispatch: Dispatch::Variant {
                                 identity: owner.clone(),
                                 schema: definition.schema().clone(),
-                                variant: crate::types::nominal::variant::Id::from_name(
+                                variant: rawr_runtime::types::nominal::variant::Id::from_name(
                                     &variant.name,
                                 ),
                             },
@@ -771,7 +773,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
             Some(definition.owner_identity().clone()),
             definition.receiver(),
             definition.fingerprint().clone(),
-            crate::capability::Set::new().fingerprint(),
+            rawr_runtime::capability::Set::new().fingerprint(),
         );
         insert_callable(
             &mut callables,
@@ -797,11 +799,12 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
 /// compiled functions that are not callables, by source.
 fn retain_locations(
     callables: &mut BTreeMap<item::Key, Callable>,
-    sources: &super::source::Table,
+    sources: &rawr_runtime::program::source::Table,
     locations: Box<[crate::resolve::lower_nominal::Location]>,
-) -> BTreeMap<super::source::Key, Box<[Location]>> {
-    let mut grouped: BTreeMap<item::Key, (super::source::Id, Vec<Location>)> = BTreeMap::new();
-    let mut helpers: BTreeMap<super::source::Key, Vec<Location>> = BTreeMap::new();
+) -> BTreeMap<rawr_runtime::program::source::Key, Box<[Location]>> {
+    let mut grouped: BTreeMap<item::Key, (rawr_runtime::program::source::Id, Vec<Location>)> =
+        BTreeMap::new();
+    let mut helpers: BTreeMap<rawr_runtime::program::source::Key, Vec<Location>> = BTreeMap::new();
     for location in locations {
         let Some((key, callable)) = location
             .callable
@@ -858,7 +861,7 @@ fn retain_locations(
         .collect()
 }
 
-fn span_width(span: crate::Span) -> (usize, usize) {
+fn span_width(span: rawr_runtime::Span) -> (usize, usize) {
     (
         span.end()
             .line()
@@ -871,10 +874,10 @@ fn span_width(span: crate::Span) -> (usize, usize) {
     )
 }
 
-fn deepest_position(error: &crate::EvalAltResult) -> crate::Position {
+fn deepest_position(error: &rawr_runtime::EvalAltResult) -> rawr_runtime::Position {
     match error {
-        crate::EvalAltResult::ErrorInFunctionCall(.., inner, outer)
-        | crate::EvalAltResult::ErrorInModule(.., inner, outer) => {
+        rawr_runtime::EvalAltResult::ErrorInFunctionCall(.., inner, outer)
+        | rawr_runtime::EvalAltResult::ErrorInModule(.., inner, outer) => {
             deepest_position(inner).or_else(*outer)
         }
         leaf => leaf.position(),

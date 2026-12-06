@@ -14,10 +14,11 @@ use super::naming::instance_text;
 use super::op::{impl_self_ty, owner_id, owner_key};
 use super::ty::Ty;
 use super::{invariant, method_name, origin, ParsedExpr, Parser, PreludeOp};
-use crate::func::FnCallArgs;
+use crate::method;
 use crate::resolve::Error;
-use crate::types::dynamic::Tag;
-use crate::{method, Dynamic, ImmutableString, RawrResult, Span, INT};
+use rawr_runtime::func::FnCallArgs;
+use rawr_runtime::types::dynamic::Tag;
+use rawr_runtime::{Dynamic, ImmutableString, RawrResult, Span, INT};
 use std::collections::BTreeMap;
 
 /// What a trait object's key is written with until the body's types are
@@ -27,9 +28,9 @@ const PLACEHOLDER: &str = "__rawr_nominal_object_";
 /// The tags a value may already carry for another reader, which no key is.
 const RESERVED: [Tag; 4] = [
     0,
-    crate::types::dynamic::UNSIGNED_TAG,
-    crate::types::dynamic::TUPLE_TAG,
-    crate::types::dynamic::SINGLE_TAG,
+    rawr_runtime::types::dynamic::UNSIGNED_TAG,
+    rawr_runtime::types::dynamic::TUPLE_TAG,
+    rawr_runtime::types::dynamic::SINGLE_TAG,
 ];
 
 /// The key of a concrete type, as a trait object's value carries it: a
@@ -355,7 +356,7 @@ impl Parser<'_> {
     /// arguments.
     fn object_impls(
         &mut self,
-        owner: crate::type_def::Id,
+        owner: rawr_runtime::type_def::Id,
         reached: &Reached,
     ) -> Vec<method::Definition> {
         let definitions = self
@@ -472,8 +473,8 @@ impl Parser<'_> {
         // The trait's path, as the impls of the program's that resolve to
         // it write it in their modules: `Shown` in the crate's own source.
         let implemented = self.models.script_impls.iter().any(|candidate| {
-            matches!(&candidate.owner, crate::resolved::Type::Path(crate::resolved::Path {
-                target: crate::resolved::Target::Script { definition, .. },
+            matches!(&candidate.owner, rawr_runtime::resolved::Type::Path(rawr_runtime::resolved::Path {
+                target: rawr_runtime::resolved::Target::Script { definition, .. },
                 ..
             }) if *definition == owner)
                 && names(candidate.path.as_str())
@@ -493,7 +494,7 @@ impl Parser<'_> {
         };
         // Each supertrait's, as the impl of it writes its last segment, by
         // the key the stand-in's impl of it calls (#2698).
-        let supertraits = crate::host::path::Path::parse(trait_name)
+        let supertraits = rawr_runtime::host::path::Path::parse(trait_name)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path))
             .and_then(|header| header.object().cloned())
@@ -524,7 +525,7 @@ impl Parser<'_> {
     /// can't give or take, as `&mut dyn Visitor`.
     #[cfg(feature = "rust-import")]
     pub(super) fn native_stand_in(&self, trait_name: &str) -> bool {
-        crate::host::path::Path::parse(trait_name)
+        rawr_runtime::host::path::Path::parse(trait_name)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path))
             .is_some_and(|header| header.object().is_some())
@@ -535,7 +536,7 @@ impl Parser<'_> {
     #[cfg(feature = "rust-import")]
     fn impl_functions(
         &self,
-        owner: crate::type_def::Id,
+        owner: rawr_runtime::type_def::Id,
         names: impl Fn(&str) -> bool,
     ) -> BTreeMap<ImmutableString, Vec<method::Definition>> {
         let mut by_name = BTreeMap::<ImmutableString, Vec<method::Definition>>::new();
@@ -616,7 +617,7 @@ impl Parser<'_> {
                     source: span,
                 });
             }
-            let Some(crate::type_def::Identity::Script(script)) = key.owner() else {
+            let Some(rawr_runtime::type_def::Identity::Script(script)) = key.owner() else {
                 return Ok(None);
             };
             let path = script

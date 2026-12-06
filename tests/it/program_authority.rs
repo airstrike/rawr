@@ -1,6 +1,7 @@
 use rawr::package::Compiler;
-use rawr::program::{Aspect, Authority, Error};
-use rawr::{Dynamic, Engine, Shared, item};
+use rawr::program::Authority;
+use rawr_runtime::program::{Aspect, Error};
+use rawr_runtime::{Dynamic, Engine, Shared, item};
 
 fn symbolic(authority: &rawr::program::Authority, name: &str, kind: item::Kind) -> item::Value {
     authority
@@ -41,7 +42,7 @@ fn executable_exposes_stable_function_method_and_variant_values() {
 
     let method = symbolic(&authority, "read", item::Kind::Method);
     assert_eq!(method.key().to_string(), "main::Counter::read");
-    assert_eq!(method.receiver(), Some(rawr::receiver::Mode::Shared));
+    assert_eq!(method.receiver(), Some(rawr_runtime::receiver::Mode::Shared));
 
     let tick = symbolic(&authority, "Tick", item::Kind::VariantConstructor);
     let add = symbolic(&authority, "Add", item::Kind::VariantConstructor);
@@ -175,9 +176,9 @@ fn authority_rejects_wrong_arity_and_constructs_variants() {
     assert!(matches!(
         authority.invoke(&variant, &mut [Dynamic::from(true)]),
         Err(Error::Construction {
-            error: rawr::program::construction::Error::Member { source, .. },
+            error: rawr_runtime::program::construction::Error::Member { source, .. },
             ..
-        }) if matches!(*source, rawr::program::construction::Error::ValueType { .. })
+        }) if matches!(*source, rawr_runtime::program::construction::Error::ValueType { .. })
     ));
     let message = authority.invoke(&variant, &mut [Dynamic::from(42_i64)]).unwrap();
     assert_eq!(message.type_name(), "Rawr enum");
@@ -194,9 +195,9 @@ fn authority_variant_construction_rejects_stale_nested_values() {
     assert!(matches!(
         authority.invoke(&variant, &mut [stale]),
         Err(Error::Construction {
-            error: rawr::program::construction::Error::Member { source, .. },
+            error: rawr_runtime::program::construction::Error::Member { source, .. },
             ..
-        }) if matches!(*source, rawr::program::construction::Error::SchemaMismatch { .. })
+        }) if matches!(*source, rawr_runtime::program::construction::Error::SchemaMismatch { .. })
     ));
 }
 

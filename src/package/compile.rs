@@ -4,7 +4,8 @@
 pub(crate) mod captured;
 pub(crate) mod steps;
 
-use crate::{program, project, resolve, Engine, Scope};
+use crate::{project, resolve};
+use rawr_runtime::{Engine, Scope};
 
 use super::{Error, Graph};
 
@@ -21,8 +22,8 @@ pub(crate) enum Reuse<'a> {
 }
 
 type ExecutableEvidence = (
-    program::Executable,
-    Box<[crate::diagnostic::Source]>,
+    crate::program::Executable,
+    Box<[rawr_runtime::diagnostic::Source]>,
     crate::package::source::Id,
     Option<crate::reload::source::Graph>,
 );
@@ -31,7 +32,7 @@ pub(crate) fn executable(
     engine: &Engine,
     target: &project::Target,
     answers: &mut project::cargo::Answers,
-) -> Result<program::Executable, Error> {
+) -> Result<crate::program::Executable, Error> {
     executable_with_evidence(engine, target, false, answers).map(|(executable, ..)| executable)
 }
 
@@ -42,15 +43,15 @@ pub(crate) fn executable(
 /// project, so the single-file compiler refuses it.
 ///
 /// The program is the single-file compiler's
-/// ([`Executable::into_one_file`](program::Executable::into_one_file)).
+/// ([`Executable::into_one_file`](crate::program::Executable::into_one_file)).
 pub(crate) fn one_file(
     engine: &Engine,
-    (unit, features): (crate::parse::Unit, &crate::features::Enabled),
+    (unit, features): (rawr_runtime::parse::Unit, &rawr_runtime::features::Enabled),
     (identity, text): (&str, &str),
-    (scope, optimization_level): (Option<&Scope>, crate::OptimizationLevel),
-) -> Result<program::Executable, resolve::compile::Error> {
+    (scope, optimization_level): (Option<&Scope>, rawr_runtime::OptimizationLevel),
+) -> Result<crate::program::Executable, resolve::compile::Error> {
     for item in unit.items() {
-        if let crate::item::Parsed::Module(module) = item
+        if let rawr_runtime::item::Parsed::Module(module) = item
             && module.inline.is_none()
         {
             return Err(resolve::Error::UnsupportedNominalSyntax {
@@ -80,13 +81,13 @@ pub(crate) fn one_file(
 pub(crate) fn snapshot(
     compiler: super::Compiler<'_>,
     snapshot: &super::snapshot::Snapshot,
-) -> Result<crate::AST, Error> {
+) -> Result<rawr_runtime::AST, Error> {
     snapshot_program(compiler, snapshot, Reuse::Fresh, |_| ())
         .map(|(executable, ())| executable.into_hosted_ast())
 }
 
 /// The program `snapshot` holds, compiled as a runner compiles its start
-/// ([`snapshot_generation_plain`]), with the [`program::Positions`] that
+/// ([`snapshot_generation_plain`]), with the [`crate::program::Positions`] that
 /// place its steps in its files: code a debugger evaluates checks in the
 /// program as the run checked it (#2292). On a compiler that lends a
 /// native surface, that is a save's covered compile, so a use the
@@ -98,7 +99,7 @@ pub(crate) fn snapshot_with_positions(
     compiler: super::Compiler<'_>,
     snapshot: &super::snapshot::Snapshot,
     parses: Option<&super::Parses>,
-) -> Result<(crate::AST, program::Positions), Error> {
+) -> Result<(rawr_runtime::AST, crate::program::Positions), Error> {
     if let Some(native) = compiler.native() {
         return captured::positioned(compiler, native, snapshot, parses);
     }
@@ -151,7 +152,7 @@ fn snapshot_program<T>(
     snapshot: &super::snapshot::Snapshot,
     reuse: Reuse<'_>,
     read: impl FnOnce(&Graph) -> T,
-) -> Result<(program::Executable, T), Error> {
+) -> Result<(crate::program::Executable, T), Error> {
     let engine = compiler.engine();
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = project::cargo::Answers::new();
@@ -178,8 +179,8 @@ fn snapshot_executable(
     compiler: super::Compiler<'_>,
     kept: Option<&mut resolve::lower_nominal::Lowerings>,
     program: resolve::Program,
-    sources: &[crate::diagnostic::Source],
-) -> Result<program::Executable, Error> {
+    sources: &[rawr_runtime::diagnostic::Source],
+) -> Result<crate::program::Executable, Error> {
     let engine = compiler.engine();
     // Initial, neutral and ordinary checked outputs overlap resident candidates
     // too. Their executable and captured support share this one contribution;
@@ -249,7 +250,7 @@ fn lower_graph(
     engine: &Engine,
     graph: Graph,
     retain_source: bool,
-    (scope, optimization_level): (Option<&Scope>, crate::OptimizationLevel),
+    (scope, optimization_level): (Option<&Scope>, rawr_runtime::OptimizationLevel),
 ) -> Result<ExecutableEvidence, Error> {
     let sources = graph.diagnostic_sources();
     let entry = graph.entry_source().id();

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 /// A compiled program and what its last run printed.
 pub struct Script {
-    engine: rawr::Engine,
-    ast: rawr::AST,
+    engine: rawr_runtime::Engine,
+    ast: rawr_runtime::AST,
     printed: Arc<Mutex<String>>,
 }
 
@@ -18,7 +18,7 @@ impl Script {
     ///
     /// When rawr refuses `source`: a workload's fixture is a program rawr
     /// runs, so a refusal is the fixture's bug or rawr's.
-    pub fn compile(mut engine: rawr::Engine, source: &str) -> Self {
+    pub fn compile(mut engine: rawr_runtime::Engine, source: &str) -> Self {
         let printed = Arc::new(Mutex::new(String::new()));
         let sink = Arc::clone(&printed);
         engine.on_output(move |_, text| {

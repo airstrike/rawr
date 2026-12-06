@@ -6,10 +6,10 @@
 
 use super::ty::{Float, Int};
 use super::{error_object, invariant, origin, span, Models, ParsedExpr, Parser, PreludeOp, Ty};
-use crate::func::FnCallArgs;
 use crate::resolve::Error;
-use crate::tokenizer::Token;
-use crate::{Dynamic, ImmutableString, RawrResult, Span, INT};
+use rawr_runtime::func::FnCallArgs;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{Dynamic, ImmutableString, RawrResult, Span, INT};
 
 /// A type as a downcast names it, rustc's `TypeId`: rawr's name of the type
 /// where a value becomes a trait object. An empty key is a type no program
@@ -59,7 +59,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
     match op {
         PreludeOp::AnyNew => {
             static REGISTERED: std::sync::Once = std::sync::Once::new();
-            REGISTERED.call_once(crate::host::debug::register::<AnyObject>);
+            REGISTERED.call_once(rawr_runtime::host::debug::register::<AnyObject>);
             Ok(Dynamic::from(AnyObject {
                 value: args[0].clone(),
                 ty: Key::new(args[1].clone_cast::<ImmutableString>()),
@@ -78,8 +78,10 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
             let code = args[2].as_int().unwrap_or_default();
             Ok(match found {
                 _ if code == Downcast::Is as INT => found.is_some().into(),
-                Some(value) if code == Downcast::Boxed as INT => crate::result::ok(value),
-                None if code == Downcast::Boxed as INT => crate::result::err(args[0].clone()),
+                Some(value) if code == Downcast::Boxed as INT => rawr_runtime::result::ok(value),
+                None if code == Downcast::Boxed as INT => {
+                    rawr_runtime::result::err(args[0].clone())
+                }
                 found => Dynamic::from(found),
             })
         }

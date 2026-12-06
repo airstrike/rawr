@@ -6,12 +6,12 @@ use rawr_import::classify::representability::convert::{Builtin, Holder, Type};
 
 use super::{of_uses, Program};
 use crate::resolve::lower_nominal::ImportedUse;
-use crate::Span;
+use rawr_runtime::Span;
 
 /// A use of the crate item at `path`, called at `types`.
 fn called(path: &str, types: &[Type]) -> ImportedUse {
     ImportedUse {
-        source: crate::program::source::Id::ROOT,
+        source: rawr_runtime::program::source::Id::ROOT,
         path: path.into(),
         selector: Selector::Function {
             item: Definition::authenticated([0; 32]),
@@ -178,7 +178,7 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     let first = |path: &str| super::FirstUsed {
         path: path.into(),
         arguments: Box::default(),
-        source: crate::program::source::Id::ROOT,
+        source: rawr_runtime::program::source::Id::ROOT,
         span: Span::NONE,
     };
     let opened = super::of_types(
@@ -264,7 +264,7 @@ fn a_reexported_generic_function_a_save_first_names_runs_from_source() {
             super::Namespace::Value,
             "first named",
             Box::default(),
-            crate::program::source::Id::ROOT,
+            rawr_runtime::program::source::Id::ROOT,
             Span::NONE,
         )
     };

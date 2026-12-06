@@ -197,7 +197,7 @@ pub fn export_fn(args: TokenStream, input: TokenStream) -> TokenStream {
     }
 
     // This function is deprecated and does not have custom root support
-    let root: Path = syn::parse_quote!(::rawr);
+    let root: Path = syn::parse_quote!(::rawr_runtime);
 
     output.extend(function_def.generate(&root));
     TokenStream::from(output)
@@ -235,7 +235,7 @@ pub fn register_exported_fn(args: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn set_exported_fn(args: TokenStream) -> TokenStream {
     // This function is deprecated and does not have custom root support
-    let root: Path = syn::parse_quote!(::rawr);
+    let root: Path = syn::parse_quote!(::rawr_runtime);
 
     match crate::register::parse_register_macro(args) {
         Ok((module_expr, export_name, rust_mod_path)) => {
@@ -269,7 +269,7 @@ pub fn set_exported_fn(args: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn set_exported_global_fn(args: TokenStream) -> TokenStream {
     // This function is deprecated and does not have custom root support
-    let root: Path = syn::parse_quote!(::rawr);
+    let root: Path = syn::parse_quote!(::rawr_runtime);
 
     match crate::register::parse_register_macro(args) {
         Ok((module_expr, export_name, rust_mod_path)) => {
@@ -302,20 +302,20 @@ pub fn set_exported_global_fn(args: TokenStream) -> TokenStream {
 ///
 /// ```
 /// #[derive(Clone)]
-/// #[rawr::export]
+/// #[rawr_runtime::export]
 /// pub struct Order {
 ///     pub customer: String,
 ///     pub items: i64,
 /// }
 ///
-/// #[rawr::export]
+/// #[rawr_runtime::export]
 /// impl Order {
 ///     pub fn add(&mut self, n: i64) {
 ///         self.items += n;
 ///     }
 /// }
 ///
-/// #[rawr::export]
+/// #[rawr_runtime::export]
 /// fn tax_rate(state: &str) -> f64 {
 ///     if state == "NY" { 0.08875 } else { 0.0 }
 /// }
@@ -341,7 +341,7 @@ pub fn set_exported_global_fn(args: TokenStream) -> TokenStream {
 pub fn export(args: TokenStream, input: TokenStream) -> TokenStream {
     let args: proc_macro2::TokenStream = args.into();
     if !args.is_empty() {
-        return syn::Error::new(args.span(), "`#[rawr::export]` takes no arguments")
+        return syn::Error::new(args.span(), "`#[rawr_runtime::export]` takes no arguments")
             .to_compile_error()
             .into();
     }

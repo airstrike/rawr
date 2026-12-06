@@ -214,14 +214,14 @@ pub(super) fn render_lends_opening(
         }
         writeln!(
             output,
-            "    if let Some(anchor) = __rawr_internal::scope::anchor().filter(|&anchor| {kept}) {{
-        let value = __rawr_internal::scope::with::<__rawr_internal::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{{reached}
+            "    if let Some(anchor) = __rawr_runtime::scope::anchor().filter(|&anchor| {kept}) {{
+        let value = __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(anchor, |region| -> Result<Dynamic, Error> {{{reached}
             let made = {made};
             Ok(Dynamic::from(region.{insert}))
         }})
         .map_err(|error| Error::Lent(\"a lending call's region\", error))??;
         // A frame that holds nothing: the lending region holds the output.
-        return Ok(Dynamic::from(__rawr_internal::scope::Opening::new({name:?}, move |rest| rest(value))));
+        return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new({name:?}, move |rest| rest(value))));
     }}"
         )
         .map_err(encoding)?;
@@ -229,9 +229,9 @@ pub(super) fn render_lends_opening(
     let mut body = format!(
         "let ({owned},) = taken.take().ok_or(Error::Unhandled).map_err(runtime_error)?;
             let made = {made};
-            let mut region = __rawr_internal::scope::Region::new();
+            let mut region = __rawr_runtime::scope::Region::new();
             let value = Dynamic::from(region.{insert});
-            __rawr_internal::scope::open(&mut region, || rest(value))"
+            __rawr_runtime::scope::open(&mut region, || rest(value))"
     );
     for (position, mutable, element) in lent.iter().rev() {
         let (reach, borrow) = if *mutable {
@@ -248,7 +248,7 @@ pub(super) fn render_lends_opening(
     }
     writeln!(
         output,
-        "    let output = __rawr_internal::scope::Opening::new({name:?}, move |rest| {{
+        "    let output = __rawr_runtime::scope::Opening::new({name:?}, move |rest| {{
         let mut taken = Some(({owned},));
         {body}
     }});

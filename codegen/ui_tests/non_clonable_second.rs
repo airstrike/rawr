@@ -1,5 +1,5 @@
 #![allow(deprecated)]
-use rawr::plugin::*;
+use rawr_runtime::plugin::*;
 
 struct NonClonable {
     a: f32,

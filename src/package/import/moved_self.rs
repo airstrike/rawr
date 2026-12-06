@@ -1,8 +1,8 @@
 //! rustc's note at the `self` of a crate method that moved a value as its
 //! receiver, in the crate's source.
 
-use crate::diagnostic;
-use crate::{Position, Span};
+use rawr_runtime::diagnostic;
+use rawr_runtime::{Position, Span};
 
 /// rustc's note for `moved`, a local a crate method took as its owned
 /// `self`: "`Type::method` takes ownership of the receiver `self`, which

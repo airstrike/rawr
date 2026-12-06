@@ -6,8 +6,8 @@ use super::*;
 impl<'a> Parser<'a> {
     pub(super) fn push_intrinsic(
         &mut self,
-        item: crate::host::item::Definition,
-        owner: Option<crate::host::facade::Dependency>,
+        item: rawr_runtime::host::item::Definition,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         receiver: Option<&ParsedExpr>,
         arguments: &mut Vec<ParsedExpr>,
         output: Ty,
@@ -92,7 +92,7 @@ impl<'a> Parser<'a> {
     /// name, as iced's `Theme: Catalog` of `button`.
     fn keep_host_bounds(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         requirements: &[(ImmutableString, Ty, capability::Set)],
         call: Span,
     ) {
@@ -129,7 +129,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn symbolic_expr(
         &mut self,
-        value: crate::item::Value,
+        value: rawr_runtime::item::Value,
         inputs: Box<[Ty]>,
         output: Ty,
         expression: Span,
@@ -158,8 +158,8 @@ impl<'a> Parser<'a> {
             },
             span: expression,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin()
     }
@@ -203,12 +203,12 @@ impl<'a> Parser<'a> {
                 reason: "symbolic callable output must be one owned, runtime-supported type".into(),
                 call: expression,
             })?;
-        let value = crate::item::Value::new(
+        let value = rawr_runtime::item::Value::new(
             function.key.clone(),
-            crate::item::Kind::Function,
+            rawr_runtime::item::Kind::Function,
             None,
             None,
-            crate::signature::Fingerprint::function(
+            rawr_runtime::signature::Fingerprint::function(
                 false,
                 None,
                 function
@@ -290,9 +290,9 @@ impl<'a> Parser<'a> {
             call: expression,
         })?;
         let owner = definition.owner_identity().clone();
-        let value = crate::item::Value::new(
+        let value = rawr_runtime::item::Value::new(
             definition.key().clone(),
-            crate::item::Kind::AssociatedFunction,
+            rawr_runtime::item::Kind::AssociatedFunction,
             Some(owner),
             None,
             definition.fingerprint().clone(),
@@ -306,18 +306,18 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_host_function(
         &mut self,
-        items: Box<[crate::host::item::Definition]>,
-        owner: Option<crate::host::facade::Dependency>,
+        items: Box<[rawr_runtime::host::item::Definition]>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         name_span: Span,
     ) -> Result<ParsedExpr, Error> {
         // A call names the function where a macro has the same path, as
         // iced's `text` and `text!` do; `text![..]` names the macro.
-        let callable = |item: &crate::host::item::Definition| {
+        let callable = |item: &rawr_runtime::host::item::Definition| {
             matches!(
                 item.kind(),
-                crate::host::item::Kind::Function
-                    | crate::host::item::Kind::IntrinsicFunction
-                    | crate::host::item::Kind::AssociatedFunction
+                rawr_runtime::host::item::Kind::Function
+                    | rawr_runtime::host::item::Kind::IntrinsicFunction
+                    | rawr_runtime::host::item::Kind::AssociatedFunction
             )
         };
         let items = if items.iter().any(|item| item.kind().is_macro()) && items.iter().any(callable)
@@ -335,9 +335,9 @@ impl<'a> Parser<'a> {
             .expect("a host function has at least one declaration");
         if !matches!(
             item.kind(),
-            crate::host::item::Kind::Function
-                | crate::host::item::Kind::IntrinsicFunction
-                | crate::host::item::Kind::AssociatedFunction
+            rawr_runtime::host::item::Kind::Function
+                | rawr_runtime::host::item::Kind::IntrinsicFunction
+                | rawr_runtime::host::item::Kind::AssociatedFunction
         ) {
             return Err(Error::InvalidHostOperation {
                 item: item.path().into(),
@@ -362,7 +362,7 @@ impl<'a> Parser<'a> {
         let borrowing = item.signature().parameters().iter().any(|parameter| {
             matches!(
                 parameter.shape(),
-                crate::host::type_ref::Shape::Reference { mutable: true, .. }
+                rawr_runtime::host::type_ref::Shape::Reference { mutable: true, .. }
             )
         });
         // The call's turbofish is its own, not an argument's call's, as
@@ -392,8 +392,8 @@ impl<'a> Parser<'a> {
     /// A facade function's call with its parsed `arguments`.
     pub(super) fn call_host_function(
         &mut self,
-        items: &[crate::host::item::Definition],
-        owner: Option<crate::host::facade::Dependency>,
+        items: &[rawr_runtime::host::item::Definition],
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         mut arguments: Vec<ParsedExpr>,
         call: Span,
     ) -> Result<ParsedExpr, Error> {
@@ -405,7 +405,10 @@ impl<'a> Parser<'a> {
             && matches!(self.inference.resolve(&argument.ty), Ty::Host { .. })
             && items.iter().all(|item| {
                 item.path_ref().name() == "from"
-                    && matches!(item.kind(), crate::host::item::Kind::AssociatedFunction)
+                    && matches!(
+                        item.kind(),
+                        rawr_runtime::host::item::Kind::AssociatedFunction
+                    )
             })
             && let Some(item) = items.first()
         {
@@ -581,12 +584,12 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn coerce_profile_mapper(
         &mut self,
-        invocation: &crate::host::item::Definition,
+        invocation: &rawr_runtime::host::item::Definition,
         expected: &Ty,
         argument: &mut ParsedExpr,
     ) -> Result<bool, Error> {
         if invocation.imported_identity().is_none()
-            || invocation.kind() != crate::host::item::Kind::AssociatedFunction
+            || invocation.kind() != rawr_runtime::host::item::Kind::AssociatedFunction
         {
             return Ok(false);
         }
@@ -627,12 +630,13 @@ impl<'a> Parser<'a> {
             self.inference.rollback(checkpoint);
             return Ok(false);
         }
-        let seal =
-            crate::digest::event_mapper(&mapper).map_err(|_| Error::InvalidHostOperation {
+        let seal = rawr_runtime::digest::event_mapper(&mapper).map_err(|_| {
+            Error::InvalidHostOperation {
                 item: invocation.path().into(),
                 reason: UNSUPPORTED_MESSAGE_FUNCTION.into(),
                 operation: argument.span,
-            })?;
+            }
+        })?;
         let message = Ty::ProfileMessage {
             payload: input.clone(),
             script: output.clone(),
@@ -656,8 +660,8 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn parse_imported_function_item(
         &mut self,
-        items: Box<[crate::host::item::Definition]>,
-        owner: Option<crate::host::facade::Dependency>,
+        items: Box<[rawr_runtime::host::item::Definition]>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         expression: Span,
     ) -> Result<ParsedExpr, Error> {
         // Both callers name one crate function, as Rust has no overloads.
@@ -668,7 +672,8 @@ impl<'a> Parser<'a> {
             item.imported_identity().is_some()
                 && matches!(
                     item.kind(),
-                    crate::host::item::Kind::Function | crate::host::item::Kind::AssociatedFunction
+                    rawr_runtime::host::item::Kind::Function
+                        | rawr_runtime::host::item::Kind::AssociatedFunction
                 ),
             "only a crate function is named as a function item"
         );
@@ -737,8 +742,8 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_host_function_or_item(
         &mut self,
-        items: Box<[crate::host::item::Definition]>,
-        owner: Option<crate::host::facade::Dependency>,
+        items: Box<[rawr_runtime::host::item::Definition]>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         expression: Span,
     ) -> Result<ParsedExpr, Error> {
         // A crate's function or method named as a value where a std method
@@ -752,9 +757,9 @@ impl<'a> Parser<'a> {
             && item.imported_identity().is_some()
             && matches!(
                 item.kind(),
-                crate::host::item::Kind::Function
-                    | crate::host::item::Kind::AssociatedFunction
-                    | crate::host::item::Kind::Method
+                rawr_runtime::host::item::Kind::Function
+                    | rawr_runtime::host::item::Kind::AssociatedFunction
+                    | rawr_runtime::host::item::Kind::Method
             )
         {
             return self.host_function_value(item.clone(), expression);
@@ -765,7 +770,7 @@ impl<'a> Parser<'a> {
         if !matches!(self.peek(), Token::LeftParen | Token::Unit)
             && let [item] = items.as_ref()
             && item.imported_identity().is_some()
-            && item.kind() == crate::host::item::Kind::Method
+            && item.kind() == rawr_runtime::host::item::Kind::Method
         {
             return self.host_function_value(item.clone(), expression);
         }
@@ -773,7 +778,7 @@ impl<'a> Parser<'a> {
         // the method called on its first argument.
         if matches!(self.peek(), Token::LeftParen)
             && let [item] = items.as_ref()
-            && item.kind() == crate::host::item::Kind::Method
+            && item.kind() == rawr_runtime::host::item::Kind::Method
         {
             let member = item.path_ref().name().to_owned();
             if let Some(tokens) = self.path_method_call(&member, expression, None) {
@@ -794,7 +799,8 @@ impl<'a> Parser<'a> {
             && items[0].imported_identity().is_some()
             && matches!(
                 items[0].kind(),
-                crate::host::item::Kind::Function | crate::host::item::Kind::AssociatedFunction
+                rawr_runtime::host::item::Kind::Function
+                    | rawr_runtime::host::item::Kind::AssociatedFunction
             )
         {
             return self.parse_imported_function_item(items, owner, expression);
@@ -806,9 +812,9 @@ impl<'a> Parser<'a> {
             && item.imported_identity().is_none()
             && matches!(
                 item.kind(),
-                crate::host::item::Kind::Function
-                    | crate::host::item::Kind::AssociatedFunction
-                    | crate::host::item::Kind::Method
+                rawr_runtime::host::item::Kind::Function
+                    | rawr_runtime::host::item::Kind::AssociatedFunction
+                    | rawr_runtime::host::item::Kind::Method
             )
         {
             return self.host_function_value(item.clone(), expression);
@@ -816,7 +822,7 @@ impl<'a> Parser<'a> {
         // `Default::default` takes nothing: a crate trait's `default(mode)`,
         // as iced's `theme::Base`'s, is no claim the type is `Default`.
         let default = items.iter().all(|item| {
-            item.kind() == crate::host::item::Kind::AssociatedFunction
+            item.kind() == rawr_runtime::host::item::Kind::AssociatedFunction
                 && item.path_ref().name() == "default"
                 && item.signature().parameters().is_empty()
         });
@@ -849,12 +855,12 @@ impl<'a> Parser<'a> {
     /// so it takes the parameter types its use expects.
     pub(super) fn host_function_value(
         &mut self,
-        item: crate::host::item::Definition,
+        item: rawr_runtime::host::item::Definition,
         expression: Span,
     ) -> Result<ParsedExpr, Error> {
         let path = item.path().to_string();
         let arity = item.signature().parameters().len();
-        if item.kind() != crate::host::item::Kind::Method {
+        if item.kind() != rawr_runtime::host::item::Kind::Method {
             return self.function_value_closure(&path, arity, None, expression);
         }
         let (owner, member) = path.rsplit_once("::").expect("a method has an owner");
@@ -963,13 +969,13 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_host_value(
         &mut self,
-        item: crate::host::item::Definition,
-        owner: Option<crate::host::facade::Dependency>,
+        item: rawr_runtime::host::item::Definition,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         name_span: Span,
     ) -> Result<ParsedExpr, Error> {
         if !matches!(
             item.kind(),
-            crate::host::item::Kind::Value | crate::host::item::Kind::AssociatedValue
+            rawr_runtime::host::item::Kind::Value | rawr_runtime::host::item::Kind::AssociatedValue
         ) {
             return Err(Error::InvalidHostOperation {
                 item: item.path().into(),
@@ -1012,8 +1018,8 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_host_macro(
         &mut self,
-        items: Box<[crate::host::item::Definition]>,
-        owner: Option<crate::host::facade::Dependency>,
+        items: Box<[rawr_runtime::host::item::Definition]>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         name_span: Span,
     ) -> Result<ParsedExpr, Error> {
         let item = items
@@ -1023,21 +1029,21 @@ impl<'a> Parser<'a> {
         // facade's own macro of the name wins on the facade path (D594.3).
         if !items
             .iter()
-            .any(|item| item.kind() == crate::host::item::Kind::IntrinsicMacro)
+            .any(|item| item.kind() == rawr_runtime::host::item::Kind::IntrinsicMacro)
             && let Some(rules) = items
                 .iter()
-                .find_map(crate::host::item::Definition::macro_rules_source)
+                .find_map(rawr_runtime::host::item::Definition::macro_rules_source)
         {
             return self.expand_macro_rules(rules, name_span);
         }
-        if item.kind() != crate::host::item::Kind::IntrinsicMacro {
+        if item.kind() != rawr_runtime::host::item::Kind::IntrinsicMacro {
             let error = Error::InvalidHostOperation {
                 item: item.path().into(),
                 reason: if matches!(
                     item.kind(),
-                    crate::host::item::Kind::Function
-                        | crate::host::item::Kind::IntrinsicFunction
-                        | crate::host::item::Kind::AssociatedFunction
+                    rawr_runtime::host::item::Kind::Function
+                        | rawr_runtime::host::item::Kind::IntrinsicFunction
+                        | rawr_runtime::host::item::Kind::AssociatedFunction
                 ) {
                     format!(
                         "`{name}` is a function here; write `{name}(..)`",
@@ -1058,8 +1064,8 @@ impl<'a> Parser<'a> {
         // `text!("{} items", n)`.
         let formats = items.iter().all(|item| {
             item.signature().parameters()
-                == [crate::host::type_ref::Type::builtin(
-                    crate::host::type_ref::Builtin::String,
+                == [rawr_runtime::host::type_ref::Type::builtin(
+                    rawr_runtime::host::type_ref::Builtin::String,
                 )]
         });
         if formats && matches!(self.peek(), Token::LeftParen) {
@@ -1133,8 +1139,8 @@ impl<'a> Parser<'a> {
     /// A list macro's call on `arguments`, each of its one repeated type.
     pub(super) fn lower_host_macro(
         &mut self,
-        items: &[crate::host::item::Definition],
-        owner: Option<crate::host::facade::Dependency>,
+        items: &[rawr_runtime::host::item::Definition],
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         mut arguments: Vec<ParsedExpr>,
         call: Span,
     ) -> Result<ParsedExpr, Error> {
@@ -1180,7 +1186,7 @@ impl<'a> Parser<'a> {
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
         // A facade member is named as in Rust: `r#type` is `type`.
-        let member: ImmutableString = match crate::tokenizer::unraw(&member) {
+        let member: ImmutableString = match rawr_runtime::tokenizer::unraw(&member) {
             name if name.len() == member.len() => member,
             name => name.into(),
         };
@@ -1262,7 +1268,7 @@ impl<'a> Parser<'a> {
             && matches!(self.peek(), Token::Unit)
             && let Some(setters) = self.models.host_items(&path).filter(|items| {
                 items.iter().all(|item| {
-                    item.kind() == crate::host::item::Kind::AssociatedFunction
+                    item.kind() == rawr_runtime::host::item::Kind::AssociatedFunction
                         && item.signature().parameters().len() == 2
                 })
             })
@@ -1305,7 +1311,7 @@ impl<'a> Parser<'a> {
             && definition.identity().imported().is_none()
             && matches!(
                 definition.shape(),
-                crate::host::type_def::Shape::Enum { variants, .. }
+                rawr_runtime::host::type_def::Shape::Enum { variants, .. }
                     if variants.iter().any(|variant| variant.name() == member.as_str())
             );
         let items = self
@@ -1318,8 +1324,8 @@ impl<'a> Parser<'a> {
                     .filter(|item| {
                         matches!(
                             item.kind(),
-                            crate::host::item::Kind::Method
-                                | crate::host::item::Kind::IntrinsicMethod
+                            rawr_runtime::host::item::Kind::Method
+                                | rawr_runtime::host::item::Kind::IntrinsicMethod
                         )
                     })
                     .cloned()
@@ -1369,8 +1375,8 @@ impl<'a> Parser<'a> {
             .first()
             .expect("a host method has at least one declaration");
         if items.iter().any(|item| {
-            item.kind() != crate::host::item::Kind::Method
-                && item.kind() != crate::host::item::Kind::IntrinsicMethod
+            item.kind() != rawr_runtime::host::item::Kind::Method
+                && item.kind() != rawr_runtime::host::item::Kind::IntrinsicMethod
         }) {
             return Err(Error::InvalidHostOperation {
                 item: item.path().into(),
@@ -1378,7 +1384,7 @@ impl<'a> Parser<'a> {
                 operation: member_span,
             });
         }
-        let scoped = definition.storage() == crate::host::type_def::Storage::Invocation;
+        let scoped = definition.storage() == rawr_runtime::host::type_def::Storage::Invocation;
         if scoped
             && items
                 .iter()
@@ -1455,7 +1461,7 @@ impl<'a> Parser<'a> {
                 item.signature().parameters().iter().any(|parameter| {
                     matches!(
                         parameter.shape(),
-                        crate::host::type_ref::Shape::Reference { mutable: true, .. }
+                        rawr_runtime::host::type_ref::Shape::Reference { mutable: true, .. }
                     )
                 })
             }) {
@@ -1504,12 +1510,12 @@ impl<'a> Parser<'a> {
     /// to look up.
     pub(super) fn exported_member(
         &mut self,
-        definition: &crate::host::type_def::Definition,
+        definition: &rawr_runtime::host::type_def::Definition,
         member: ImmutableString,
         path: String,
         member_span: Span,
     ) -> Result<(ImmutableString, String), Error> {
-        use crate::host::EXPORTED_FIELD;
+        use rawr_runtime::host::EXPORTED_FIELD;
         if !self.models.host.is_exported(&definition.path()) || member.starts_with(EXPORTED_FIELD) {
             return Ok((member, path));
         }
@@ -1639,7 +1645,7 @@ impl<'a> Parser<'a> {
             .first()
             .and_then(|item| item.signature().parameters().first())
             .and_then(|parameter| match parameter.shape() {
-                crate::host::type_ref::Shape::Reference { mutable, .. } => Some(*mutable),
+                rawr_runtime::host::type_ref::Shape::Reference { mutable, .. } => Some(*mutable),
                 _ => None,
             });
         if let Some(mutable) = borrowed
@@ -1660,7 +1666,7 @@ impl<'a> Parser<'a> {
         receiver: ParsedExpr,
         path: &str,
         base: ImmutableString,
-        setters: &[crate::host::item::Definition],
+        setters: &[rawr_runtime::host::item::Definition],
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
         let Some(lvalue) = receiver.lvalue.clone() else {
@@ -1826,7 +1832,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_applied_method(
         &mut self,
         receiver: ParsedExpr,
-        definition: &crate::host::type_def::Definition,
+        definition: &rawr_runtime::host::type_def::Definition,
         member: ImmutableString,
         path: &str,
         member_span: Span,
@@ -1934,9 +1940,9 @@ impl<'a> Parser<'a> {
     pub(super) fn finish_host_method(
         &mut self,
         receiver: ParsedExpr,
-        definition: &crate::host::type_def::Definition,
-        items: &[crate::host::item::Definition],
-        owner: Option<crate::host::facade::Dependency>,
+        definition: &rawr_runtime::host::type_def::Definition,
+        items: &[rawr_runtime::host::item::Definition],
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         scoped: bool,
         member_span: Span,
         mut arguments: Vec<ParsedExpr>,
@@ -2158,7 +2164,7 @@ impl<'a> Parser<'a> {
     fn guarded(
         &mut self,
         value: ParsedExpr,
-        guard: Option<crate::host::item::Guard>,
+        guard: Option<rawr_runtime::host::item::Guard>,
     ) -> ParsedExpr {
         match guard {
             None => value,
@@ -2175,11 +2181,11 @@ impl<'a> Parser<'a> {
     pub(super) fn guarded_output(
         &mut self,
         mut value: ParsedExpr,
-        guard: crate::host::item::Guard,
+        guard: rawr_runtime::host::item::Guard,
     ) -> ParsedExpr {
         let inner = value.ty.clone();
         match guard {
-            crate::host::item::Guard::OptionShared => {
+            rawr_runtime::host::item::Guard::OptionShared => {
                 // `Some` of a copy of the target, typed as Rust's `Option<&T>`.
                 if let Ty::Option(target) = self.inference.resolve(&inner) {
                     value.ty = Ty::Option(Box::new(Ty::Reference {
@@ -2189,10 +2195,10 @@ impl<'a> Parser<'a> {
                 }
                 return value;
             }
-            crate::host::item::Guard::OptionMutable => return self.optional_guard(value),
-            crate::host::item::Guard::Shared | crate::host::item::Guard::Mutable => {}
+            rawr_runtime::host::item::Guard::OptionMutable => return self.optional_guard(value),
+            rawr_runtime::host::item::Guard::Shared | rawr_runtime::host::item::Guard::Mutable => {}
         }
-        if guard == crate::host::item::Guard::Shared {
+        if guard == rawr_runtime::host::item::Guard::Shared {
             value.ty = Ty::Reference {
                 mutable: false,
                 target: Box::new(inner),
@@ -2432,8 +2438,8 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn imported_to_string_value(
         &mut self,
-        definition: &crate::host::type_def::Definition,
-        facade: Option<crate::host::facade::Dependency>,
+        definition: &rawr_runtime::host::type_def::Definition,
+        facade: Option<rawr_runtime::host::facade::Dependency>,
         member: &str,
         owner_span: Span,
         member_span: Span,
@@ -2481,7 +2487,7 @@ impl<'a> Parser<'a> {
         &self,
         ty: &Ty,
         member: &str,
-    ) -> Option<crate::host::type_def::Definition> {
+    ) -> Option<rawr_runtime::host::type_def::Definition> {
         let (identity, owner, None) = ty.imported_alias_context()? else {
             return None;
         };
@@ -2505,7 +2511,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn imported_member_path(
         &self,
-        definition: &crate::host::type_def::Definition,
+        definition: &rawr_runtime::host::type_def::Definition,
         path: String,
         member: &str,
     ) -> String {
@@ -2532,7 +2538,7 @@ impl<'a> Parser<'a> {
         &self,
         ty: &Ty,
         member: &str,
-    ) -> Option<crate::host::type_def::Definition> {
+    ) -> Option<rawr_runtime::host::type_def::Definition> {
         let (identity, _, _) = ty.imported_alias_context()?;
         self.models
             .host
@@ -2600,7 +2606,7 @@ impl<'a> Parser<'a> {
             Ty::Reference { target, .. } => self.inference.resolve(&target),
             ty => ty,
         };
-        let member = crate::tokenizer::unraw(member);
+        let member = rawr_runtime::tokenizer::unraw(member);
         resolved
             .host_alias()
             .cloned()
@@ -2614,7 +2620,7 @@ impl<'a> Parser<'a> {
 
     /// Whether the method `member` of the crate type `ty` is one an opened
     /// module runs from source as the type's inherent method
-    /// (`crate::naming::is_inherent`): the crate's own item of the name is
+    /// (`rawr_runtime::naming::is_inherent`): the crate's own item of the name is
     /// that same method.
     pub(super) fn source_inherent(&self, ty: &Ty, member: &str) -> bool {
         owner_id(ty).is_some_and(|owner| {
@@ -2625,7 +2631,7 @@ impl<'a> Parser<'a> {
                     definitions.iter().any(|definition| {
                         definition
                             .trait_name()
-                            .is_some_and(|name| crate::naming::is_inherent(name))
+                            .is_some_and(|name| rawr_runtime::naming::is_inherent(name))
                     })
                 })
         })
@@ -2638,7 +2644,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn source_inherent_function(&mut self) -> Option<(Ty, method::Definition)> {
         let trait_name = self.impl_trait.clone()?;
-        if !crate::naming::is_inherent(&trait_name) {
+        if !rawr_runtime::naming::is_inherent(&trait_name) {
             return None;
         }
         let Token::Identifier(member) = self.peek_second() else {
@@ -2670,7 +2676,7 @@ impl<'a> Parser<'a> {
             .find(|definition| {
                 definition
                     .trait_name()
-                    .is_some_and(|name| crate::naming::is_inherent(name))
+                    .is_some_and(|name| rawr_runtime::naming::is_inherent(name))
             })
             .cloned()
     }
@@ -2683,7 +2689,7 @@ impl<'a> Parser<'a> {
         #[cfg(feature = "rust-import")]
         {
             let resolved = self.inference.resolve(ty);
-            let member = crate::tokenizer::unraw(member);
+            let member = rawr_runtime::tokenizer::unraw(member);
             let definition = resolved
                 .host_alias()
                 .cloned()
@@ -2692,7 +2698,7 @@ impl<'a> Parser<'a> {
                 .host_items(&format!("{}::{member}", definition.path()))?
                 .iter()
                 .filter(|item| item.trait_member().is_none())
-                .filter_map(crate::host::item::Definition::receiver)
+                .filter_map(rawr_runtime::host::item::Definition::receiver)
                 .map(super::op::receiver_rank)
                 .min()
         }
@@ -2710,11 +2716,11 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn unread_inherent(
         &self,
-        definition: &crate::host::type_def::Definition,
+        definition: &rawr_runtime::host::type_def::Definition,
         member: &str,
         reference: Span,
     ) -> Option<Error> {
-        let member = crate::tokenizer::unraw(member);
+        let member = rawr_runtime::tokenizer::unraw(member);
         if !definition.inherent(member) {
             return None;
         }
@@ -2736,7 +2742,7 @@ impl<'a> Parser<'a> {
         &self,
         ty: &Ty,
         member: &str,
-    ) -> Option<crate::host::type_def::Definition> {
+    ) -> Option<rawr_runtime::host::type_def::Definition> {
         let (identity, owner, None) = ty.imported_alias_context()? else {
             return None;
         };
@@ -2745,7 +2751,7 @@ impl<'a> Parser<'a> {
             .imported_type_paths(identity, owner)?
             .filter_map(|path| self.models.host.type_(&path))
             .find(|definition| {
-                matches!(definition.shape(), crate::host::type_def::Shape::Struct { fields, .. }
+                matches!(definition.shape(), rawr_runtime::host::type_def::Shape::Struct { fields, .. }
                     if fields.iter().any(|field| field.name() == member))
             })
             .cloned()
@@ -2761,10 +2767,10 @@ impl<'a> Parser<'a> {
     /// opens for it. A borrow of a local (`name.as_str()`) keeps its frame.
     pub(super) fn lend_static_texts(
         &mut self,
-        frame: Option<crate::host::item::Frame>,
+        frame: Option<rawr_runtime::host::item::Frame>,
         arguments: &mut [ParsedExpr],
     ) -> bool {
-        if frame != Some(crate::host::item::Frame::Inputs) {
+        if frame != Some(rawr_runtime::host::item::Frame::Inputs) {
             return false;
         }
         let texts = arguments
@@ -2979,9 +2985,9 @@ impl<'a> Parser<'a> {
     fn moves_field_out(
         &mut self,
         receiver: &ParsedExpr,
-        definition: &crate::host::type_def::Definition,
+        definition: &rawr_runtime::host::type_def::Definition,
     ) -> bool {
-        let crate::host::type_def::Shape::Struct {
+        let rawr_runtime::host::type_def::Shape::Struct {
             constructible: true,
             ..
         } = definition.shape()
@@ -3009,7 +3015,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_imported_field(
         &mut self,
         receiver: ParsedExpr,
-        definition: crate::host::type_def::Definition,
+        definition: rawr_runtime::host::type_def::Definition,
         member: ImmutableString,
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
@@ -3081,7 +3087,7 @@ impl<'a> Parser<'a> {
     pub(super) fn store_imported_field(
         &mut self,
         receiver: ParsedExpr,
-        definition: crate::host::type_def::Definition,
+        definition: rawr_runtime::host::type_def::Definition,
         fields: &[(ImmutableString, Span)],
         below: bool,
         mut assigned: ParsedExpr,
@@ -3151,7 +3157,7 @@ impl<'a> Parser<'a> {
             return Ok(self.operator_expr(source.surrounded("{ ", " }"), Ty::Unit, operation));
         }
         let path: ImmutableString = definition.path().into();
-        let crate::host::type_def::Shape::Struct {
+        let rawr_runtime::host::type_def::Shape::Struct {
             fields: declared, ..
         } = definition.shape()
         else {
@@ -3212,10 +3218,10 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 let lend = ImportedOperation {
-                    kind: crate::host::structural::Kind::LendMut,
+                    kind: rawr_runtime::host::structural::Kind::LendMut,
                     operands: vec![(local.ty.clone(), local.span, true)].into_boxed_slice(),
                     output: inner_ty.clone(),
-                    receiver: Some(crate::receiver::Mode::Mutable),
+                    receiver: Some(rawr_runtime::receiver::Mode::Mutable),
                 };
                 let helper = self.push_imported_op(
                     &path,
@@ -3259,14 +3265,14 @@ impl<'a> Parser<'a> {
         let end = value.span.end();
         let operation = span(start, end);
         let imported = ImportedOperation {
-            kind: crate::host::structural::Kind::Store,
+            kind: rawr_runtime::host::structural::Kind::Store,
             operands: vec![
                 (local.ty.clone(), local.span, true),
                 (value.ty.clone(), value.span, false),
             ]
             .into_boxed_slice(),
             output: Ty::Unit,
-            receiver: Some(crate::receiver::Mode::Mutable),
+            receiver: Some(rawr_runtime::receiver::Mode::Mutable),
         };
         let helper = self.push_imported_op(&path, &selector, Some(imported), operation)?;
         prelude.push(origin::Fragment::call(
@@ -3282,8 +3288,8 @@ impl<'a> Parser<'a> {
     pub(super) fn imported_field_type(
         &mut self,
         receiver: &ParsedExpr,
-        definition: &crate::host::type_def::Definition,
-        field_type: &crate::host::type_ref::Type,
+        definition: &rawr_runtime::host::type_def::Definition,
+        field_type: &rawr_runtime::host::type_ref::Type,
         path: &str,
     ) -> Result<Ty, Error> {
         let resolved = self.inference.resolve(&receiver.ty);
@@ -3347,7 +3353,11 @@ impl<'a> Parser<'a> {
     fn copied_below(
         &mut self,
         ty: &Ty,
-    ) -> Option<(ImmutableString, Span, crate::host::type_def::Definition)> {
+    ) -> Option<(
+        ImmutableString,
+        Span,
+        rawr_runtime::host::type_def::Definition,
+    )> {
         let mut ahead = self.input.clone();
         let (Some((Token::Period, _)), Some((Token::Identifier(member), position))) =
             (ahead.next(), ahead.next())
@@ -3361,7 +3371,7 @@ impl<'a> Parser<'a> {
             return None;
         };
         let definition = proof.definition.clone();
-        let crate::host::type_def::Shape::Struct { fields, .. } = definition.shape() else {
+        let rawr_runtime::host::type_def::Shape::Struct { fields, .. } = definition.shape() else {
             return None;
         };
         let field = fields
@@ -3379,7 +3389,8 @@ impl<'a> Parser<'a> {
         // field where it is, not a copy of it.
         if let (Some((Token::Period, _)), Some((Token::Identifier(method), _))) =
             (ahead.next(), ahead.next())
-            && self.member_receiver(&below, method.as_str()) == Some(crate::receiver::Mode::Mutable)
+            && self.member_receiver(&below, method.as_str())
+                == Some(rawr_runtime::receiver::Mode::Mutable)
         {
             return None;
         }
@@ -3392,7 +3403,7 @@ impl<'a> Parser<'a> {
     pub(super) fn read_imported_field(
         &mut self,
         mut receiver: ParsedExpr,
-        definition: crate::host::type_def::Definition,
+        definition: rawr_runtime::host::type_def::Definition,
         member: ImmutableString,
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
@@ -3402,7 +3413,7 @@ impl<'a> Parser<'a> {
             receiver.lvalue = self.mutable_receiver_place(&receiver);
         }
         let path: ImmutableString = definition.path().into();
-        let crate::host::type_def::Shape::Struct { fields, .. } = definition.shape() else {
+        let rawr_runtime::host::type_def::Shape::Struct { fields, .. } = definition.shape() else {
             return Err(Error::UnknownMember {
                 owner: path,
                 member,
@@ -3467,10 +3478,10 @@ impl<'a> Parser<'a> {
             && self.borrows_field(&receiver, &ty)
         {
             let lend = ImportedOperation {
-                kind: crate::host::structural::Kind::Borrow { field: 0 },
+                kind: rawr_runtime::host::structural::Kind::Borrow { field: 0 },
                 operands: vec![(receiver.ty.clone(), receiver.span, true)].into_boxed_slice(),
                 output: ty.clone(),
-                receiver: Some(crate::receiver::Mode::Shared),
+                receiver: Some(rawr_runtime::receiver::Mode::Shared),
             };
             let helper = self.push_imported_op(&path, selector, Some(lend), operation)?;
             let lent = ParsedExpr {
@@ -3479,8 +3490,8 @@ impl<'a> Parser<'a> {
                 ty,
                 span: operation,
                 lvalue: None,
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             };
             // `theme.colors.error`: the `Copy` field below is copied out of
             // the lent field in a block the lend ends with, as rustc's
@@ -3535,13 +3546,13 @@ impl<'a> Parser<'a> {
         {
             let (kind, mode) = if lent_mut {
                 (
-                    crate::host::structural::Kind::LendMut,
-                    crate::receiver::Mode::Mutable,
+                    rawr_runtime::host::structural::Kind::LendMut,
+                    rawr_runtime::receiver::Mode::Mutable,
                 )
             } else {
                 (
-                    crate::host::structural::Kind::Borrow { field: 0 },
-                    crate::receiver::Mode::Shared,
+                    rawr_runtime::host::structural::Kind::Borrow { field: 0 },
+                    rawr_runtime::receiver::Mode::Shared,
                 )
             };
             let lend = ImportedOperation {
@@ -3557,8 +3568,8 @@ impl<'a> Parser<'a> {
                 ty,
                 span: operation,
                 lvalue: None,
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             };
             let lent = self.scoped_call(lent, true, &[])?;
             self.mutably_lent_fields
@@ -3602,13 +3613,13 @@ impl<'a> Parser<'a> {
             self.consume_imported_value(&receiver, &path, operation)?;
         }
         let imported = ImportedOperation {
-            kind: crate::host::structural::Kind::Field { copy: shared },
+            kind: rawr_runtime::host::structural::Kind::Field { copy: shared },
             operands: vec![(receiver.ty.clone(), receiver.span, true)].into_boxed_slice(),
             output: ty.clone(),
             receiver: Some(if shared {
-                crate::receiver::Mode::Shared
+                rawr_runtime::receiver::Mode::Shared
             } else {
-                crate::receiver::Mode::Owned
+                rawr_runtime::receiver::Mode::Owned
             }),
         };
         let helper = self.push_imported_op(&path, selector, Some(imported), operation)?;
@@ -3676,8 +3687,8 @@ impl<'a> Parser<'a> {
             ty,
             span: operation,
             lvalue,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -3696,10 +3707,10 @@ pub(super) const UNSUPPORTED_MESSAGE_FUNCTION: &str =
 /// one namespace keeps its items, so a wrong call syntax still reaches the
 /// diagnostic that names the right one.
 pub(super) fn macro_or_value(
-    items: Vec<crate::host::item::Definition>,
+    items: Vec<rawr_runtime::host::item::Definition>,
     bang: bool,
-) -> Vec<crate::host::item::Definition> {
-    let is_macro = |item: &crate::host::item::Definition| item.kind().is_macro();
+) -> Vec<rawr_runtime::host::item::Definition> {
+    let is_macro = |item: &rawr_runtime::host::item::Definition| item.kind().is_macro();
     if items.iter().all(is_macro) || !items.iter().any(is_macro) {
         return items;
     }
@@ -3710,20 +3721,20 @@ pub(super) fn macro_or_value(
 }
 
 pub(super) fn value_or_call(
-    items: Vec<crate::host::item::Definition>,
+    items: Vec<rawr_runtime::host::item::Definition>,
     called: bool,
-) -> Vec<crate::host::item::Definition> {
-    let value = |item: &crate::host::item::Definition| {
-        matches!(item.kind(), crate::host::item::Kind::Value)
+) -> Vec<rawr_runtime::host::item::Definition> {
+    let value = |item: &rawr_runtime::host::item::Definition| {
+        matches!(item.kind(), rawr_runtime::host::item::Kind::Value)
     };
     // A tuple variant's constructor, beside the reader a pattern uses.
     let items = if items
         .iter()
-        .any(|item| item.kind() == crate::host::item::Kind::AssociatedFunction)
+        .any(|item| item.kind() == rawr_runtime::host::item::Kind::AssociatedFunction)
     {
         items
             .into_iter()
-            .filter(|item| item.kind() != crate::host::item::Kind::Method)
+            .filter(|item| item.kind() != rawr_runtime::host::item::Kind::Method)
             .collect()
     } else {
         items
@@ -3741,10 +3752,10 @@ pub(super) fn value_or_call(
 /// `style.border` and `style.border(..)`: the field where it is read, the
 /// builders where it is called.
 pub(super) fn field_or_builder(
-    items: Vec<crate::host::item::Definition>,
+    items: Vec<rawr_runtime::host::item::Definition>,
     field: bool,
-) -> Vec<crate::host::item::Definition> {
-    let reader = |item: &crate::host::item::Definition| {
+) -> Vec<rawr_runtime::host::item::Definition> {
+    let reader = |item: &rawr_runtime::host::item::Definition| {
         item.receiver() == Some(receiver::Mode::Shared) && item.signature().parameters().is_empty()
     };
     if items.iter().all(reader) || !items.iter().any(reader) {
@@ -3758,8 +3769,11 @@ pub(super) fn field_or_builder(
 
 /// Whether a library function's numeric `parameter` takes a `source`
 /// number: an integer or a float, as Rust's literal settles.
-pub(super) fn host_number_accepts(parameter: &crate::host::type_ref::Type, source: &Ty) -> bool {
-    use crate::host::type_ref::{Builtin, Shape};
+pub(super) fn host_number_accepts(
+    parameter: &rawr_runtime::host::type_ref::Type,
+    source: &Ty,
+) -> bool {
+    use rawr_runtime::host::type_ref::{Builtin, Shape};
     match parameter.shape() {
         Shape::Builtin(Builtin::I64) => matches!(source, Ty::Int(_)),
         Shape::Builtin(Builtin::F64 | Builtin::F32) => matches!(source, Ty::Float(_)),
@@ -3773,11 +3787,14 @@ pub(super) fn host_number_accepts(parameter: &crate::host::type_ref::Type, sourc
 /// variant, as std's `fmt::Alignment::Left`, is the facade's associated
 /// value of its name instead.
 #[cfg(feature = "rust-import")]
-pub(super) fn names_variant(definition: &crate::host::type_def::Definition, member: &str) -> bool {
+pub(super) fn names_variant(
+    definition: &rawr_runtime::host::type_def::Definition,
+    member: &str,
+) -> bool {
     definition.identity().imported().is_some()
         && matches!(
             definition.shape(),
-            crate::host::type_def::Shape::Enum { variants, .. }
+            rawr_runtime::host::type_def::Shape::Enum { variants, .. }
                 if variants.iter().any(|variant| variant.name() == member)
         )
 }
@@ -3785,11 +3802,11 @@ pub(super) fn names_variant(definition: &crate::host::type_def::Definition, memb
 #[cfg(feature = "rust-import")]
 pub(super) struct ImportedContext<'a> {
     pub(super) native: Option<&'a crate::resolve::native::Capture>,
-    pub(super) allocation: &'a mut dyn crate::host::ImportAllocation,
+    pub(super) allocation: &'a mut dyn rawr_runtime::host::ImportAllocation,
     pub(super) failure: &'a mut Option<rawr_import::surface::Error>,
-    pub(super) source: crate::program::source::Id,
+    pub(super) source: rawr_runtime::program::source::Id,
     pub(super) uses: &'a mut Vec<ImportedUse>,
-    pub(super) dependencies: &'a mut BTreeSet<crate::host::facade::Dependency>,
+    pub(super) dependencies: &'a mut BTreeSet<rawr_runtime::host::facade::Dependency>,
     /// What the pass's lowering read outside the program (`kept::Read`),
     /// which a pass that keeps what it lowers keeps with it.
     pub(super) reads: &'a mut Vec<super::kept::Read>,
@@ -3824,7 +3841,10 @@ impl ImportedContext<'_> {
         Ok(entries)
     }
 
-    pub(super) fn for_source(&mut self, source: crate::program::source::Id) -> ImportedContext<'_> {
+    pub(super) fn for_source(
+        &mut self,
+        source: rawr_runtime::program::source::Id,
+    ) -> ImportedContext<'_> {
         ImportedContext {
             native: self.native,
             allocation: self.allocation,
@@ -3844,7 +3864,7 @@ pub(super) type HostCheck = (ImmutableString, pattern::Syntax, Ty, Option<bool>)
 /// Why a literal can't build an imported value whose public field rawr
 /// can't hold yet: the field and its type, as the crate writes them.
 #[cfg(feature = "rust-import")]
-pub(super) fn unsupported_field(unsupported: &crate::host::type_def::Unsupported) -> String {
+pub(super) fn unsupported_field(unsupported: &rawr_runtime::host::type_def::Unsupported) -> String {
     format!(
         "field `{}` has type `{}`, which rawr can't hold yet",
         unsupported.field, unsupported.ty

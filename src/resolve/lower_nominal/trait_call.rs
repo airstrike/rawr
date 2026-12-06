@@ -292,30 +292,34 @@ impl<'a> Parser<'a> {
         let parts = qualified.split("::").collect::<Vec<_>>();
         // Whether it is a value when not called: a method, or a function
         // of `std::cmp`.
-        let (trait_name, member, valued) =
-            match crate::std_table::resolve(&parts, crate::std_table::Namespace::Value).ok()? {
-                // `std::cmp::max(a, b)`: a free function of `std::cmp`.
-                crate::std_table::Resolved::Path(path)
-                    if path.kind == "fn" && path.definition.starts_with("core::cmp::") =>
-                {
-                    ("cmp", path.definition.rsplit("::").next()?, true)
-                }
-                crate::std_table::Resolved::Member {
-                    owner,
-                    member: Some(member),
-                } if owner.kind == "trait"
-                    && owner.stability == crate::std_table::Stability::Stable
-                    && member.kind == "assoc-fn"
-                    && member.stability == crate::std_table::Stability::Stable =>
-                {
-                    (
-                        crate::resolve::std_trait::known(owner.definition),
-                        member.name(),
-                        member.receiver().is_some(),
-                    )
-                }
-                _ => return None,
-            };
+        let (trait_name, member, valued) = match rawr_runtime::std_table::resolve(
+            &parts,
+            rawr_runtime::std_table::Namespace::Value,
+        )
+        .ok()?
+        {
+            // `std::cmp::max(a, b)`: a free function of `std::cmp`.
+            rawr_runtime::std_table::Resolved::Path(path)
+                if path.kind == "fn" && path.definition.starts_with("core::cmp::") =>
+            {
+                ("cmp", path.definition.rsplit("::").next()?, true)
+            }
+            rawr_runtime::std_table::Resolved::Member {
+                owner,
+                member: Some(member),
+            } if owner.kind == "trait"
+                && owner.stability == rawr_runtime::std_table::Stability::Stable
+                && member.kind == "assoc-fn"
+                && member.stability == rawr_runtime::std_table::Stability::Stable =>
+            {
+                (
+                    crate::resolve::std_trait::known(owner.definition),
+                    member.name(),
+                    member.receiver().is_some(),
+                )
+            }
+            _ => return None,
+        };
         // `Iterator::count`, `From::from` as a value is a closure
         // (`parse_std_trait_call`).
         if !called && !valued && !matches!(trait_name, "From" | "Into" | "Clone" | "ToString") {
@@ -345,12 +349,12 @@ impl<'a> Parser<'a> {
             .map(|binding| binding.qualified.as_str());
         let mut qualified = match binding {
             // `use std::io;` binds the facade's module, which is std's.
-            Some(binding) => match binding.strip_prefix(crate::std_facade::ROOT) {
+            Some(binding) => match binding.strip_prefix(rawr_runtime::std_facade::ROOT) {
                 Some(rest) if rest.is_empty() || rest.starts_with("::") => format!("std{rest}"),
                 _ => binding.to_owned(),
             },
-            None if crate::std_table::is_root(first) => first.to_string(),
-            None => crate::std_table::prelude("2024")
+            None if rawr_runtime::std_table::is_root(first) => first.to_string(),
+            None => rawr_runtime::std_table::prelude("2024")
                 .find(|path| path.path.rsplit("::").next() == Some(first.as_str()))?
                 .path
                 .to_owned(),
@@ -366,7 +370,7 @@ impl<'a> Parser<'a> {
     /// `Write` after `use std::io::Write;`), as std's table resolves it
     /// through the module's `use`s and the prelude: its definition.
     pub(super) fn written_std_trait(&self, segments: &[ImmutableString]) -> Option<&'static str> {
-        crate::std_table::stable_trait(&self.std_spelling(segments)?)
+        rawr_runtime::std_table::stable_trait(&self.std_spelling(segments)?)
     }
 
     /// The std trait `trait_name`'s function `member`, as std's table
@@ -375,14 +379,14 @@ impl<'a> Parser<'a> {
         &self,
         trait_name: &str,
         member: &str,
-    ) -> Option<crate::std_table::Item> {
+    ) -> Option<rawr_runtime::std_table::Item> {
         let uses = self
             .models
             .import(trait_name)
             .map(|binding| (trait_name, binding.qualified.as_str()));
         let definition = crate::resolve::std_trait::named(trait_name, uses)
             .or_else(|| crate::resolve::std_trait::anywhere(trait_name))?;
-        let member = crate::std_table::item(&format!("{definition}::{member}"))?;
+        let member = rawr_runtime::std_table::item(&format!("{definition}::{member}"))?;
         (member.kind == "assoc-fn").then_some(member)
     }
 
@@ -425,10 +429,10 @@ impl<'a> Parser<'a> {
         // `.fold(0, std::cmp::max)`: the closure that calls it.
         if trait_name == "cmp"
             && !matches!(self.peek(), Token::LeftParen | Token::Unit)
-            && let Some(function) = crate::std_table::item(&format!("core::cmp::{member}"))
-            && let Some(declared) = crate::std_table::Declared::parse(function.declaration())
+            && let Some(function) = rawr_runtime::std_table::item(&format!("core::cmp::{member}"))
+            && let Some(declared) = rawr_runtime::std_table::Declared::parse(function.declaration())
         {
-            let arity = crate::std_table::split_list(declared.inputs).len();
+            let arity = rawr_runtime::std_table::split_list(declared.inputs).len();
             return self.function_value_closure(
                 &format!("std::cmp::{member}"),
                 arity,
@@ -442,7 +446,7 @@ impl<'a> Parser<'a> {
         if !matches!(self.peek(), Token::LeftParen | Token::Unit)
             && let Some(function) = self.std_trait_function(trait_name, member)
             && let Some(mode) = std_method::mode_of(&function)
-            && let Some(declared) = crate::std_table::Declared::parse(function.declaration())
+            && let Some(declared) = rawr_runtime::std_table::Declared::parse(function.declaration())
         {
             let own = self.inference.fresh();
             let receiver = match mode {
@@ -452,7 +456,7 @@ impl<'a> Parser<'a> {
                     target: Box::new(own),
                 },
             };
-            let count = crate::std_table::split_list(declared.inputs).len();
+            let count = rawr_runtime::std_table::split_list(declared.inputs).len();
             let inputs = std::iter::once(receiver)
                 .chain((1..count).map(|_| self.inference.fresh()))
                 .collect();
@@ -869,7 +873,9 @@ impl<'a> Parser<'a> {
     ) -> Result<ParsedExpr, Error> {
         let (member, member_span) = self.expect_member_name()?;
         let Some(member) = crate::resolve::std_trait::anywhere(trait_name)
-            .and_then(|definition| crate::std_table::item(&format!("{definition}::{member}")))
+            .and_then(|definition| {
+                rawr_runtime::std_table::item(&format!("{definition}::{member}"))
+            })
             .filter(|found| found.kind == "assoc-fn")
             .map(|found| found.name())
         else {
@@ -1023,8 +1029,8 @@ impl<'a> Parser<'a> {
         let binding = self.models.import(first)?;
         let root = binding.qualified.split("::").next().unwrap_or_default();
         if !matches!(binding.target, item::Import::Module)
-            || crate::std_table::is_root(root)
-            || root == crate::std_facade::ROOT
+            || rawr_runtime::std_table::is_root(root)
+            || root == rawr_runtime::std_facade::ROOT
         {
             return None;
         }
@@ -1032,7 +1038,7 @@ impl<'a> Parser<'a> {
             .chain(rest.iter().map(ImmutableString::as_str))
             .collect::<Vec<_>>()
             .join("::");
-        let parsed = crate::host::path::Path::parse(&path).ok()?;
+        let parsed = rawr_runtime::host::path::Path::parse(&path).ok()?;
         self.models.host.trait_header(&parsed)?;
         Some(path)
     }
@@ -1082,7 +1088,7 @@ impl<'a> Parser<'a> {
                 // that defines the impl, whichever path of the type the
                 // call spells. A type whose impl of the trait no facade
                 // holds yet asks for the trait's member.
-                let header = crate::host::path::Path::parse(trait_path)
+                let header = rawr_runtime::host::path::Path::parse(trait_path)
                     .ok()
                     .and_then(|path| self.models.host.trait_header(&path))
                     .map(|header| (header.identity(), header.parameters().len()));
@@ -1107,7 +1113,7 @@ impl<'a> Parser<'a> {
                         });
                     }
                 }
-                let of_trait = |items: &[crate::host::item::Definition]| {
+                let of_trait = |items: &[rawr_runtime::host::item::Definition]| {
                     items
                         .iter()
                         .filter(|item| match trait_identity {
@@ -1158,10 +1164,12 @@ impl<'a> Parser<'a> {
                             Some((spelled.clone(), items.into()))
                         })?
                     })?;
-                if items
-                    .iter()
-                    .all(|item| matches!(item.kind(), crate::host::item::Kind::AssociatedFunction))
-                {
+                if items.iter().all(|item| {
+                    matches!(
+                        item.kind(),
+                        rawr_runtime::host::item::Kind::AssociatedFunction
+                    )
+                }) {
                     return Some(CrateTraitFunction::Host {
                         dependency: self.models.item_owner(&path).cloned(),
                         items,
@@ -1174,7 +1182,7 @@ impl<'a> Parser<'a> {
                 (trait_identity.is_some()
                     && items
                         .iter()
-                        .all(|item| matches!(item.kind(), crate::host::item::Kind::Method)))
+                        .all(|item| matches!(item.kind(), rawr_runtime::host::item::Kind::Method)))
                 .then(|| CrateTraitFunction::Method {
                     trait_path: trait_path.into(),
                 })
@@ -1309,7 +1317,7 @@ impl<'a> Parser<'a> {
             let owner = proof.definition.path().to_string();
             // Only the impl of the written trait holds its member at the
             // type: another trait's member of the name is none (#2698).
-            let trait_identity = crate::host::path::Path::parse(&binding.qualified)
+            let trait_identity = rawr_runtime::host::path::Path::parse(&binding.qualified)
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path))
                 .map(|header| header.identity());
@@ -1451,15 +1459,15 @@ impl<'a> Parser<'a> {
             // The written type is the receiver's, as Rust takes it.
             if let Some(self_ty) = self_ty {
                 let receiver = match receiver {
-                    crate::item::Receiver::Shared(_) => Ty::Reference {
+                    rawr_runtime::item::Receiver::Shared(_) => Ty::Reference {
                         mutable: false,
                         target: Box::new(self_ty),
                     },
-                    crate::item::Receiver::Mutable(_) => Ty::Reference {
+                    rawr_runtime::item::Receiver::Mutable(_) => Ty::Reference {
                         mutable: true,
                         target: Box::new(self_ty),
                     },
-                    crate::item::Receiver::Boxed { .. } => Ty::Boxed(Box::new(self_ty)),
+                    rawr_runtime::item::Receiver::Boxed { .. } => Ty::Boxed(Box::new(self_ty)),
                     _ => self_ty,
                 };
                 let mut hint = vec![receiver];
@@ -1532,8 +1540,10 @@ impl<'a> Parser<'a> {
         // `Trait::f(&mut x, ..)` of a `&mut self` function: the receiver
         // is the place `x`, which the call changes as `x.f(..)` does.
         let mut lent = false;
-        if matches!(function.receiver, Some(crate::item::Receiver::Mutable(_)))
-            && matches!(self.peek(), Token::LeftParen)
+        if matches!(
+            function.receiver,
+            Some(rawr_runtime::item::Receiver::Mutable(_))
+        ) && matches!(self.peek(), Token::LeftParen)
         {
             let mut ahead = self.input.clone();
             ahead.next();
@@ -1634,13 +1644,12 @@ impl<'a> Parser<'a> {
         if arguments.len() != function.parameters.len() + 1 {
             let receiver_self = self_ty.clone().unwrap_or_else(|| self.inference.fresh());
             let receiver = match receiver_mode {
-                crate::item::Receiver::Shared(_) | crate::item::Receiver::Mutable(_) => {
-                    Ty::Reference {
-                        mutable: matches!(receiver_mode, crate::item::Receiver::Mutable(_)),
-                        target: Box::new(receiver_self),
-                    }
-                }
-                crate::item::Receiver::Boxed { .. } => Ty::Boxed(Box::new(receiver_self)),
+                rawr_runtime::item::Receiver::Shared(_)
+                | rawr_runtime::item::Receiver::Mutable(_) => Ty::Reference {
+                    mutable: matches!(receiver_mode, rawr_runtime::item::Receiver::Mutable(_)),
+                    target: Box::new(receiver_self),
+                },
+                rawr_runtime::item::Receiver::Boxed { .. } => Ty::Boxed(Box::new(receiver_self)),
                 _ => receiver_self,
             };
             let inputs: Vec<Ty> = std::iter::once(receiver)
@@ -1675,7 +1684,7 @@ impl<'a> Parser<'a> {
         // `&self` takes `&x`; `self` takes `x`, as written.
         let by_reference = matches!(
             receiver_mode,
-            crate::item::Receiver::Shared(_) | crate::item::Receiver::Mutable(_)
+            rawr_runtime::item::Receiver::Shared(_) | rawr_runtime::item::Receiver::Mutable(_)
         );
         let receiver_ty = match (by_reference, self.inference.resolve(&receiver.ty)) {
             (true, ty) if lent => ty,
@@ -1693,11 +1702,11 @@ impl<'a> Parser<'a> {
             }
             // `self: Box<Self>` takes `Box<T>`, a `T` at runtime.
             (false, Ty::Boxed(target))
-                if matches!(receiver_mode, crate::item::Receiver::Boxed { .. }) =>
+                if matches!(receiver_mode, rawr_runtime::item::Receiver::Boxed { .. }) =>
             {
                 *target
             }
-            (false, ty) if matches!(receiver_mode, crate::item::Receiver::Boxed { .. }) => {
+            (false, ty) if matches!(receiver_mode, rawr_runtime::item::Receiver::Boxed { .. }) => {
                 return Err(Error::TypeMismatch {
                     expected: format!(
                         "Box<{}>",
@@ -1828,7 +1837,7 @@ impl<'a> Parser<'a> {
             });
         }
         // `self: Box<Self>` takes the box the call's receiver is.
-        if matches!(receiver, crate::item::Receiver::Boxed { .. })
+        if matches!(receiver, rawr_runtime::item::Receiver::Boxed { .. })
             && !self.boxed_calls.contains(&member_span.start())
         {
             return Err(super::postfix::unboxed_call(
@@ -1841,7 +1850,8 @@ impl<'a> Parser<'a> {
         if matches!(self_ty, Ty::Dyn(..))
             && matches!(
                 receiver,
-                crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_)
+                rawr_runtime::item::Receiver::Owned(_)
+                    | rawr_runtime::item::Receiver::OwnedMutable(_)
             )
         {
             return Err(Error::InvalidMethodCall {
@@ -1921,7 +1931,7 @@ impl<'a> Parser<'a> {
         );
         // `t.slot(0)` of a trait's `fn slot(&mut self, i: usize) -> &mut
         // i32`: the place below `t` the output borrows.
-        let borrowed = (matches!(receiver, crate::item::Receiver::Mutable(_))
+        let borrowed = (matches!(receiver, rawr_runtime::item::Receiver::Mutable(_))
             && function.name.text != "index_mut")
             .then(|| self.place_output(&output))
             .flatten();
@@ -1932,7 +1942,7 @@ impl<'a> Parser<'a> {
         // `&mut self` through a generic or a trait object: the receiver's
         // place is changed (a local, an element, a place below a field).
         let mut place = None;
-        if borrowed.is_none() && matches!(receiver, crate::item::Receiver::Mutable(_)) {
+        if borrowed.is_none() && matches!(receiver, rawr_runtime::item::Receiver::Mutable(_)) {
             let root = value.lvalue.as_ref().map(|lvalue| lvalue.binding().clone());
             let mutable = root.as_ref().is_some_and(|root| {
                 self.bindings.get(root.as_str()).is_some_and(|binding| {
@@ -2129,7 +2139,7 @@ impl<'a> Parser<'a> {
     pub(super) fn provided_member_call(
         &mut self,
         value: ParsedExpr,
-        owner: crate::type_def::Id,
+        owner: rawr_runtime::type_def::Id,
         member: &str,
     ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
         let suffix = format!("::__rawr_self::{member}");
@@ -2139,9 +2149,9 @@ impl<'a> Parser<'a> {
             };
             let known = self.trait_known_as(trait_path);
             self.models.script_impls.iter().any(|candidate| {
-                matches!(&candidate.owner, crate::resolved::Type::Path(
-                    crate::resolved::Path {
-                        target: crate::resolved::Target::Script { definition, .. },
+                matches!(&candidate.owner, rawr_runtime::resolved::Type::Path(
+                    rawr_runtime::resolved::Path {
+                        target: rawr_runtime::resolved::Target::Script { definition, .. },
                         ..
                     }
                 ) if *definition == owner)
@@ -2231,12 +2241,14 @@ impl<'a> Parser<'a> {
     pub(super) fn take_self_member_receiver(
         &mut self,
         value: &mut ParsedExpr,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
     ) -> Result<(), Error> {
         let borrowed =
             items.first().and_then(
                 |item| match item.signature().parameters().first()?.shape() {
-                    crate::host::type_ref::Shape::Reference { mutable, .. } => Some(*mutable),
+                    rawr_runtime::host::type_ref::Shape::Reference { mutable, .. } => {
+                        Some(*mutable)
+                    }
                     _ => None,
                 },
             );
@@ -2402,13 +2414,15 @@ impl<'a> Parser<'a> {
             return false;
         };
         // The trait's method over its `Self` takes the receiver first.
-        let shape = |item: &crate::host::item::Definition| {
+        let shape = |item: &rawr_runtime::host::item::Definition| {
             let parameters = item.signature().parameters();
             let receiver = match parameters.first().map(|parameter| parameter.shape()) {
-                Some(crate::host::type_ref::Shape::Reference { mutable: true, .. }) => {
+                Some(rawr_runtime::host::type_ref::Shape::Reference { mutable: true, .. }) => {
                     receiver::Mode::Mutable
                 }
-                Some(crate::host::type_ref::Shape::Reference { .. }) => receiver::Mode::Shared,
+                Some(rawr_runtime::host::type_ref::Shape::Reference { .. }) => {
+                    receiver::Mode::Shared
+                }
                 _ => receiver::Mode::Owned,
             };
             (Some(receiver), parameters.len().saturating_sub(1))
@@ -2531,7 +2545,7 @@ impl<'a> Parser<'a> {
                 .is_some_and(|parameter| {
                     matches!(
                         parameter.shape(),
-                        crate::host::type_ref::Shape::Reference { .. }
+                        rawr_runtime::host::type_ref::Shape::Reference { .. }
                     )
                 })
         });
@@ -2715,7 +2729,7 @@ impl Parser<'_> {
 /// ..> for Sized` is in `labels(&self, ..)`, which names none.
 #[cfg(feature = "rust-import")]
 pub(super) fn leaves_parameter_open(
-    item: &crate::host::item::Definition,
+    item: &rawr_runtime::host::item::Definition,
     owner: &[ImmutableString],
     self_leaves: &[ImmutableString],
 ) -> bool {
@@ -2825,8 +2839,8 @@ struct PathReceiver {
 pub(super) enum CrateTraitFunction {
     /// A crate type's, as the facades hold it at the type.
     Host {
-        items: Box<[crate::host::item::Definition]>,
-        dependency: Option<crate::host::facade::Dependency>,
+        items: Box<[rawr_runtime::host::item::Definition]>,
+        dependency: Option<rawr_runtime::host::facade::Dependency>,
     },
     /// A program type's, of its impl of the trait.
     Script {

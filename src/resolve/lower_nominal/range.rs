@@ -5,8 +5,8 @@
 
 use super::ty::{Float, Ty};
 use super::Parser;
-use crate::std_value::range::{Kind, Open};
-use crate::{capability, Dynamic};
+use rawr_runtime::std_value::range::{Kind, Open};
+use rawr_runtime::{capability, Dynamic};
 use std::ops::{RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 
 /// The runtime type of an `open` range's value.

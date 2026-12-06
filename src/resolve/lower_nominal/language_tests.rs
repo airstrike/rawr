@@ -2,7 +2,7 @@
 //! type-checks as Rust would and evaluates to the Rust result.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 fn run(source: &str) -> i64 {
     Compiler::new(&Engine::new())
@@ -76,8 +76,8 @@ struct UiText;
 struct UiButton;
 
 /// An iced-shaped facade: `Text` and `Button<M>` project to `Element<M>`.
-fn ui_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_def, type_ref};
+fn ui_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_def, type_ref};
     let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
     builder
         .type_::<UiElement>("Element", &["Message"], &[])
@@ -110,7 +110,7 @@ fn ui_facade() -> crate::host::facade::Definition {
         .item(
             item::Definition::method(
                 "Button::on_press",
-                crate::receiver::Mode::Owned,
+                rawr_runtime::receiver::Mode::Owned,
                 on_press.finish(),
             )
             .unwrap(),
@@ -149,9 +149,11 @@ struct UiShell;
 /// (#566).
 #[test]
 fn language_a_lifetime_then_a_type_argument_count_as_one_type_argument() {
-    let mut builder =
-        crate::host::facade::Builder::new("iced", crate::host::facade::Abi::new(1).unwrap())
-            .unwrap();
+    let mut builder = rawr_runtime::host::facade::Builder::new(
+        "iced",
+        rawr_runtime::host::facade::Abi::new(1).unwrap(),
+    )
+    .unwrap();
     builder.module("advanced").unwrap();
     builder
         .type_::<UiShell>("advanced::Shell", &["Message"], &[])
@@ -180,7 +182,7 @@ struct UiPathBuilder;
 #[cfg(feature = "rust-import")]
 #[test]
 fn language_a_closure_takes_the_mut_borrow_iced_path_new_lends() {
-    use crate::host::{facade, item, signature, type_ref};
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("iced", facade::Abi::new(1).unwrap()).unwrap();
     builder.module("widget").unwrap();
     builder.module("widget::canvas").unwrap();
@@ -213,7 +215,7 @@ fn language_a_closure_takes_the_mut_borrow_iced_path_new_lends() {
         .item(
             item::Definition::method(
                 "widget::canvas::path::Builder::line_to",
-                crate::receiver::Mode::Mutable,
+                rawr_runtime::receiver::Mode::Mutable,
                 line_to.finish(),
             )
             .unwrap(),
@@ -399,7 +401,7 @@ fn language_string_building() {
 #[test]
 fn language_print_macros_format_like_format() {
     use std::sync::{Arc, Mutex};
-    let written = Arc::new(Mutex::new(Vec::<(crate::Output, String)>::new()));
+    let written = Arc::new(Mutex::new(Vec::<(rawr_runtime::Output, String)>::new()));
     let mut engine = Engine::new();
     let log = written.clone();
     engine.on_output(move |output, text| log.lock().unwrap().push((output, text.to_owned())));
@@ -418,7 +420,7 @@ fn language_print_macros_format_like_format() {
         "#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-    let (out, err) = (crate::Output::Stdout, crate::Output::Stderr);
+    let (out, err) = (rawr_runtime::Output::Stdout, rawr_runtime::Output::Stderr);
     assert_eq!(
         *written.lock().unwrap(),
         [
@@ -445,7 +447,7 @@ fn language_print_macros_format_like_format() {
 #[test]
 fn language_dbg_writes_the_value_where_it_is_and_returns_it() {
     use std::sync::{Arc, Mutex};
-    let written = Arc::new(Mutex::new(Vec::<(crate::Output, String)>::new()));
+    let written = Arc::new(Mutex::new(Vec::<(rawr_runtime::Output, String)>::new()));
     let mut engine = Engine::new();
     let log = written.clone();
     engine.on_output(move |output, text| log.lock().unwrap().push((output, text.to_owned())));
@@ -469,7 +471,7 @@ fn language_dbg_writes_the_value_where_it_is_and_returns_it() {
     let written = written.lock().unwrap();
     assert!(written
         .iter()
-        .all(|(output, _)| *output == crate::Output::Stderr));
+        .all(|(output, _)| *output == rawr_runtime::Output::Stderr));
     // Each line starts with where the macro is: `[file:line:column]`.
     let texts = written
         .iter()
@@ -1017,8 +1019,8 @@ fn language_std_types_imported_under_another_name() {
 
 /// `Button::style` takes a two-parameter host callable, as iced's
 /// `fn(&Theme, Status) -> Style`.
-fn style_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn style_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<UiButton>("Button", &[], &[]).unwrap();
     let mut new = signature::Builder::new();
@@ -1039,7 +1041,7 @@ fn style_facade() -> crate::host::facade::Definition {
         .item(
             item::Definition::method(
                 "Button::style",
-                crate::receiver::Mode::Owned,
+                rawr_runtime::receiver::Mode::Owned,
                 style.finish(),
             )
             .unwrap(),
@@ -1079,7 +1081,7 @@ pub fn view() -> Button { button().style(shade) }
 fn language_closures_passed_to_the_host() {
     let mut engine = Engine::new();
     engine.register_host_facade(style_facade()).unwrap();
-    let engine = crate::Shared::new(engine);
+    let engine = rawr_runtime::Shared::new(engine);
     let executable = Compiler::new(&engine)
         .compile_executable(
             r#"
@@ -1098,7 +1100,10 @@ pub fn view() -> Button { button().style(|base, pressed| shade(base, pressed) + 
     let result = authority
         .invoke(
             &closure,
-            &mut [crate::Dynamic::from(5_i64), crate::Dynamic::from(true)],
+            &mut [
+                rawr_runtime::Dynamic::from(5_i64),
+                rawr_runtime::Dynamic::from(true),
+            ],
         )
         .unwrap();
     assert_eq!(result.as_int().unwrap(), 10 + 1);
@@ -1121,7 +1126,7 @@ pub fn view() -> Button { button().style(|base: i64| base) }
 fn closures_of_a_method_and_a_function_of_one_name_are_two() {
     let mut engine = Engine::new();
     engine.register_host_facade(style_facade()).unwrap();
-    let engine = crate::Shared::new(engine);
+    let engine = rawr_runtime::Shared::new(engine);
     let executable = Compiler::new(&engine)
         .compile_executable(
             r#"
@@ -1146,7 +1151,10 @@ pub fn both() -> (Button, Button) { (Panel.view(), view()) }
             authority
                 .invoke(
                     &closure,
-                    &mut [crate::Dynamic::from(5_i64), crate::Dynamic::from(true)],
+                    &mut [
+                        rawr_runtime::Dynamic::from(5_i64),
+                        rawr_runtime::Dynamic::from(true),
+                    ],
                 )
                 .unwrap()
                 .as_int()
@@ -1160,8 +1168,8 @@ pub fn both() -> (Button, Button) { (Panel.view(), view()) }
 struct UiStyle;
 
 /// A facade `Style` with iced-shaped field builders and `default()`.
-fn struct_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn struct_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<UiStyle>("Style", &[], &[]).unwrap();
     let style = || type_ref::Type::registered("Style").unwrap();
@@ -1178,7 +1186,7 @@ fn struct_facade() -> crate::host::facade::Definition {
             .item(
                 item::Definition::method(
                     format!("Style::{field}"),
-                    crate::receiver::Mode::Owned,
+                    rawr_runtime::receiver::Mode::Owned,
                     set.finish(),
                 )
                 .unwrap(),
@@ -1486,8 +1494,8 @@ fn language_option_question_mark() {
 struct OptShade(i64);
 
 /// A facade taking and returning Rust's `Option<T>`.
-fn option_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn option_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("opt", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<OptShade>("Shade", &[], &[]).unwrap();
     let int = || type_ref::Type::option(type_ref::Type::builtin(type_ref::Builtin::I64));
@@ -1514,7 +1522,7 @@ fn option_facade() -> crate::host::facade::Definition {
 fn language_option_round_trips_through_the_host() {
     let mut engine = Engine::new();
     engine.register_host_facade(option_facade()).unwrap();
-    let engine = crate::Shared::new(engine);
+    let engine = rawr_runtime::Shared::new(engine);
     let authority = crate::program::compile::authority(
         &engine,
         r#"
@@ -1528,25 +1536,28 @@ pub fn run() -> i64 {
 "#,
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    let mut runtime = crate::host::runtime::Builder::new(option_facade());
+    let mut runtime = rawr_runtime::host::runtime::Builder::new(option_facade());
     runtime
         .bind("opt::bump", |args| {
-            let value = crate::option::cast::<i64>(args[0].take()).expect("an i64 option");
-            Ok(crate::option::from(value.map(|value| value + 1)))
+            let value = rawr_runtime::option::cast::<i64>(args[0].take()).expect("an i64 option");
+            Ok(rawr_runtime::option::from(value.map(|value| value + 1)))
         })
         .unwrap();
     runtime
         .bind("opt::darker", |args| {
-            let value = crate::option::cast::<OptShade>(args[0].take()).expect("a shade option");
-            Ok(crate::option::from(
+            let value =
+                rawr_runtime::option::cast::<OptShade>(args[0].take()).expect("a shade option");
+            Ok(rawr_runtime::option::from(
                 value.map(|shade| OptShade(shade.0 - 1)),
             ))
         })
         .unwrap();
     runtime
-        .bind("opt::make", |_| Ok(crate::Dynamic::from(OptShade(9))))
+        .bind("opt::make", |_| {
+            Ok(rawr_runtime::Dynamic::from(OptShade(9)))
+        })
         .unwrap();
-    let mut registry = crate::host::runtime::Registry::new();
+    let mut registry = rawr_runtime::host::runtime::Registry::new();
     registry.install(runtime.finish()).unwrap();
     let run = authority
         .items()
@@ -1554,7 +1565,7 @@ pub fn run() -> i64 {
         .unwrap()
         .clone();
     let output = authority
-        .invoke_bound(&run, &mut [], crate::Shared::new(registry))
+        .invoke_bound(&run, &mut [], rawr_runtime::Shared::new(registry))
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(output.as_int().unwrap(), 50 + 1 + 100);
 
@@ -1791,8 +1802,8 @@ fn language_result_question_mark() {
 struct ResShade(i64);
 
 /// A facade taking and returning Rust's `Result<T, E>`.
-fn result_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn result_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("res", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<ResShade>("Shade", &[], &[]).unwrap();
     let parsed = || {
@@ -1829,7 +1840,7 @@ fn result_facade() -> crate::host::facade::Definition {
 fn language_result_round_trips_through_the_host() {
     let mut engine = Engine::new();
     engine.register_host_facade(result_facade()).unwrap();
-    let engine = crate::Shared::new(engine);
+    let engine = rawr_runtime::Shared::new(engine);
     let authority = crate::program::compile::authority(
         &engine,
         r#"
@@ -1843,12 +1854,13 @@ pub fn run() -> i64 {
 "#,
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    let mut runtime = crate::host::runtime::Builder::new(result_facade());
+    let mut runtime = rawr_runtime::host::runtime::Builder::new(result_facade());
     runtime
         .bind("res::bump", |args| {
-            let value = crate::result::cast::<i64, crate::ImmutableString>(args[0].take())
-                .expect("an i64 result");
-            Ok(crate::result::from(
+            let value =
+                rawr_runtime::result::cast::<i64, rawr_runtime::ImmutableString>(args[0].take())
+                    .expect("an i64 result");
+            Ok(rawr_runtime::result::from(
                 value
                     .map(|value| value + 1)
                     .map_err(|error| format!("{error}!")),
@@ -1857,9 +1869,9 @@ pub fn run() -> i64 {
         .unwrap();
     runtime
         .bind("res::darker", |args| {
-            let value =
-                crate::result::cast::<ResShade, bool>(args[0].take()).expect("a shade result");
-            Ok(crate::result::from(
+            let value = rawr_runtime::result::cast::<ResShade, bool>(args[0].take())
+                .expect("a shade result");
+            Ok(rawr_runtime::result::from(
                 value
                     .map(|shade| ResShade(shade.0 - 1))
                     .map_err(|flag| !flag),
@@ -1867,9 +1879,11 @@ pub fn run() -> i64 {
         })
         .unwrap();
     runtime
-        .bind("res::make", |_| Ok(crate::Dynamic::from(ResShade(9))))
+        .bind("res::make", |_| {
+            Ok(rawr_runtime::Dynamic::from(ResShade(9)))
+        })
         .unwrap();
-    let mut registry = crate::host::runtime::Registry::new();
+    let mut registry = rawr_runtime::host::runtime::Registry::new();
     registry.install(runtime.finish()).unwrap();
     let run = authority
         .items()
@@ -1877,7 +1891,7 @@ pub fn run() -> i64 {
         .unwrap()
         .clone();
     let output = authority
-        .invoke_bound(&run, &mut [], crate::Shared::new(registry))
+        .invoke_bound(&run, &mut [], rawr_runtime::Shared::new(registry))
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(output.as_int().unwrap(), 50 + 4 + 100);
 
@@ -2301,10 +2315,11 @@ fn language_generic_structs_enums_and_impls() {
         .compile(source)
         .map(|_| ())
         .expect_err("Rust rejects this program");
-    let evidence =
-        crate::diagnostic::Source::new("main.rs", source).expect("a test source has an identity");
-    let bound =
-        crate::diagnostic::render(&error.report(evidence).expect("the error is in the source"));
+    let evidence = rawr_runtime::diagnostic::Source::new("main.rs", source)
+        .expect("a test source has an identity");
+    let bound = rawr_runtime::diagnostic::render(
+        &error.report(evidence).expect("the error is in the source"),
+    );
     assert!(bound.contains("error[E0599]"), "{bound}");
     assert!(bound.contains("`Plain: Clone`"), "{bound}");
 }
@@ -3746,11 +3761,11 @@ fn main() {
     let ast = Compiler::new(&engine)
         .compile_unit(
             unit,
-            crate::diagnostic::Source::new("play.rs", source).unwrap(),
+            rawr_runtime::diagnostic::Source::new("play.rs", source).unwrap(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
     engine
-        .call_fn::<()>(&mut crate::Scope::new(), &ast, "main", ())
+        .call_fn::<()>(&mut rawr_runtime::Scope::new(), &ast, "main", ())
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(lines.lock().unwrap().as_str(), "6 6\n");
 }
@@ -3837,17 +3852,17 @@ fn language_generic_traits() {
 #[test]
 fn language_builtin_runtime_type_keys() {
     use super::builtin_type_key;
-    use crate::Dynamic;
+    use rawr_runtime::Dynamic;
     let keys = [
         builtin_type_key(&Dynamic::from(5_i64)),
         builtin_type_key(&Dynamic::from(1.5_f64)),
         builtin_type_key(&Dynamic::from("text")),
         builtin_type_key(&Dynamic::from(true)),
         builtin_type_key(&Dynamic::from('c')),
-        builtin_type_key(&crate::option::none()),
-        builtin_type_key(&Dynamic::from(crate::Array::new())),
+        builtin_type_key(&rawr_runtime::option::none()),
+        builtin_type_key(&Dynamic::from(rawr_runtime::Array::new())),
         builtin_type_key(&Dynamic::UNIT),
-        builtin_type_key(&crate::result::ok(Dynamic::UNIT)),
+        builtin_type_key(&rawr_runtime::result::ok(Dynamic::UNIT)),
     ];
     assert_eq!(
         keys,
@@ -8566,10 +8581,11 @@ fn language_an_inclusive_range_of_any_integer_kind_is_a_range_of_it() {
         .compile(source)
         .map(|_| ())
         .expect_err("Rust rejects this program");
-    let evidence =
-        crate::diagnostic::Source::new("main.rs", source).expect("a test source has an identity");
-    let shown =
-        crate::diagnostic::render(&error.report(evidence).expect("the error is in the source"));
+    let evidence = rawr_runtime::diagnostic::Source::new("main.rs", source)
+        .expect("a test source has an identity");
+    let shown = rawr_runtime::diagnostic::render(
+        &error.report(evidence).expect("the error is in the source"),
+    );
     for part in [
         "^^^^ expected `RangeInclusive<u8>`, found `RangeInclusive<isize>`",
         "expected due to this",
@@ -9940,8 +9956,8 @@ fn language_one_variant_enum_let_is_irrefutable() {
 struct UiTask;
 
 /// An iced-shaped `Task<M>` with `none`, `done` and `map`.
-fn task_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn task_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<UiTask>("Task", &["Message"], &[]).unwrap();
     let message = || type_ref::Type::parameter("Message").unwrap();
@@ -9966,8 +9982,12 @@ fn task_facade() -> crate::host::facade::Definition {
         .output(task(parent()));
     builder
         .item(
-            item::Definition::method("Task::map", crate::receiver::Mode::Owned, map.finish())
-                .unwrap(),
+            item::Definition::method(
+                "Task::map",
+                rawr_runtime::receiver::Mode::Owned,
+                map.finish(),
+            )
+            .unwrap(),
         )
         .unwrap();
     builder.finish().unwrap()
@@ -9998,7 +10018,7 @@ pub fn unit() -> Task<Message> { let none = Task::<()>::none(); none.map(|_| Mes
 /// `kept::<i64>(four())` gives `four` no type arguments.
 #[test]
 fn language_a_host_calls_turbofish_is_not_its_arguments_calls() {
-    use crate::host::{facade, item, signature, type_ref};
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
     let mut kept = signature::Builder::new();
     kept.type_parameter("T", &[]).unwrap();
@@ -10142,11 +10162,11 @@ impl Drop for Guard {
 }
 
 /// A facade with `guard() -> Guard` and `alive() -> i64`.
-fn guard_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn guard_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("drops", facade::Abi::new(1).unwrap()).unwrap();
     builder
-        .type_::<Guard>("Guard", &[], &[crate::capability::Kind::Clone])
+        .type_::<Guard>("Guard", &[], &[rawr_runtime::capability::Kind::Clone])
         .unwrap();
     let mut guard = signature::Builder::new();
     guard.output(type_ref::Type::registered("Guard").unwrap());
@@ -10165,20 +10185,24 @@ fn guard_facade() -> crate::host::facade::Definition {
 fn run_guarded(source: &str) -> i64 {
     let mut engine = Engine::new();
     engine.register_host_facade(guard_facade()).unwrap();
-    let engine = crate::Shared::new(engine);
+    let engine = rawr_runtime::Shared::new(engine);
     let source = format!("use drops::{{alive, guard, Guard}};\n{source}");
     let authority = crate::program::compile::authority(&engine, &source)
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut runtime = crate::host::runtime::Builder::new(guard_facade());
+    let mut runtime = rawr_runtime::host::runtime::Builder::new(guard_facade());
     runtime
-        .bind("drops::guard", |_| Ok(crate::Dynamic::from(Guard::new())))
+        .bind("drops::guard", |_| {
+            Ok(rawr_runtime::Dynamic::from(Guard::new()))
+        })
         .unwrap();
     runtime
         .bind("drops::alive", |_| {
-            Ok(crate::Dynamic::from(GUARDS.with(std::cell::Cell::get)))
+            Ok(rawr_runtime::Dynamic::from(
+                GUARDS.with(std::cell::Cell::get),
+            ))
         })
         .unwrap();
-    let mut registry = crate::host::runtime::Registry::new();
+    let mut registry = rawr_runtime::host::runtime::Registry::new();
     registry.install(runtime.finish()).unwrap();
     let run = authority
         .items()
@@ -10186,7 +10210,7 @@ fn run_guarded(source: &str) -> i64 {
         .unwrap()
         .clone();
     let output = authority
-        .invoke_bound(&run, &mut [], crate::Shared::new(registry))
+        .invoke_bound(&run, &mut [], rawr_runtime::Shared::new(registry))
         .unwrap_or_else(|error| panic!("{error}"));
     output.as_int().unwrap()
 }
@@ -10337,12 +10361,12 @@ fn language_moves_keep_what_rust_accepts() {
 
 /// What a program prints, line by line, as `?play` shows it.
 fn printed(source: &str) -> String {
-    printed_with(source, crate::Access::none())
+    printed_with(source, rawr_runtime::Access::none())
 }
 
 /// What `source` prints on an engine granted `access`, as `rawr run`
 /// grants everything (D683.4).
-fn printed_with(source: &str, access: crate::Access) -> String {
+fn printed_with(source: &str, access: rawr_runtime::Access) -> String {
     let lines = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let mut engine = Engine::new();
     engine.set_access(access);
@@ -11434,7 +11458,7 @@ fn main() {
 }
 main();
 "#,
-            crate::Access::all(),
+            rawr_runtime::Access::all(),
         ),
         "data/notes/a.txt Some(\"txt\")\n\
          Some(\"data/notes\") Some(\"x\")\n\
@@ -11474,7 +11498,7 @@ fn main() {
 }
 main();
 "#,
-            crate::Access::all(),
+            rawr_runtime::Access::all(),
         ),
         "true 0\nErr(NotFound)\n[x] [a] [ c]\n"
     );
@@ -11524,7 +11548,7 @@ fn main() {
 main();
 "#;
     assert_eq!(
-        printed_with(program, crate::Access::all()),
+        printed_with(program, rawr_runtime::Access::all()),
         "true true\ntrue\n"
     );
     assert_eq!(
@@ -11535,7 +11559,7 @@ fn main() {
 }
 main();
 "#,
-            crate::Access::none(),
+            rawr_runtime::Access::none(),
         ),
         "Err(PermissionDenied)\n"
     );
@@ -11561,7 +11585,7 @@ fn main() {{
 main();
 "#
             ),
-            crate::Access::all(),
+            rawr_runtime::Access::all(),
         ),
         format!("{} {}\nErr(NotFound)\n", bytes.len(), bytes[0])
     );
@@ -11592,7 +11616,7 @@ fn main() {
 }
 main();
 "#,
-            crate::Access::all(),
+            rawr_runtime::Access::all(),
         ),
         "a/a/b.txt\nSome(\"a\") Some(\"a/a/b.txt\")\nNotFound\n"
     );
@@ -11611,7 +11635,7 @@ fn main() {
 }
 main();
 "#,
-            crate::Access::all(),
+            rawr_runtime::Access::all(),
         ),
         "true\n"
     );
@@ -11660,12 +11684,12 @@ fn fails() -> i64 {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    let evidence = crate::diagnostic::Source::new("play.rs", source).unwrap();
+    let evidence = rawr_runtime::diagnostic::Source::new("play.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
     let (ast, positions) = Compiler::new(&engine)
         .compile_unit_with_positions(unit, evidence.clone())
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut scope = crate::Scope::new();
+    let mut scope = rawr_runtime::Scope::new();
     engine
         .call_fn::<()>(&mut scope, &ast, "main", ())
         .unwrap_or_else(|error| panic!("{error}"));
@@ -11687,7 +11711,7 @@ fn fails() -> i64 {
     let error = Compiler::new(&engine)
         .compile_unit(
             unit,
-            crate::diagnostic::Source::new("play.rs", file_module).unwrap(),
+            rawr_runtime::diagnostic::Source::new("play.rs", file_module).unwrap(),
         )
         .unwrap_err();
     assert!(
@@ -11772,13 +11796,13 @@ fn main() {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    let evidence = crate::diagnostic::Source::new("play.rs", source).unwrap();
+    let evidence = rawr_runtime::diagnostic::Source::new("play.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
     let ast = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));
     engine
-        .call_fn::<()>(&mut crate::Scope::new(), &ast, "main", ())
+        .call_fn::<()>(&mut rawr_runtime::Scope::new(), &ast, "main", ())
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
         lines.lock().unwrap().as_str(),
@@ -11791,7 +11815,7 @@ fn main() {
     let error = Compiler::new(&engine)
         .compile_unit(
             unit,
-            crate::diagnostic::Source::new("play.rs", misplaced).unwrap(),
+            rawr_runtime::diagnostic::Source::new("play.rs", misplaced).unwrap(),
         )
         .unwrap_err()
         .to_string();
@@ -11839,10 +11863,10 @@ fn language_float_exclusive_range_is_a_value() {
     "#);
     assert_eq!(value, 7);
     let range = Compiler::new(&Engine::new())
-        .eval::<crate::Dynamic>("pub fn run() -> i64 { 0 } let r = 0.5..1.5; r")
+        .eval::<rawr_runtime::Dynamic>("pub fn run() -> i64 { 0 } let r = 0.5..1.5; r")
         .unwrap();
     assert_eq!(
-        range.try_cast::<std::ops::Range<crate::FLOAT>>(),
+        range.try_cast::<std::ops::Range<rawr_runtime::FLOAT>>(),
         Some(0.5..1.5)
     );
     rejected("pub fn run() -> i64 { let _r = 0.5..1; 0 } run()");
@@ -11859,16 +11883,18 @@ fn language_held_callables_rebind_to_a_new_generation_by_stable_identity() {
     let generation = |source: &str| {
         let mut engine = Engine::new();
         engine.register_host_facade(style_facade()).unwrap();
-        let engine = crate::Shared::new(engine);
+        let engine = rawr_runtime::Shared::new(engine);
         let executable = Compiler::new(&engine)
             .compile_executable(source)
             .unwrap_or_else(|error| panic!("{error}"));
         let authority = crate::program::Authority::new(&engine, executable).unwrap();
         let items = authority.items().cloned().collect::<Vec<_>>();
-        let program = crate::island::shared(crate::Shared::new(crate::reload::BoundCatalog::new(
-            authority,
-            crate::Shared::new(crate::host::runtime::Registry::new()),
-        )));
+        let program = rawr_runtime::island::shared(rawr_runtime::Shared::new(
+            crate::reload::BoundCatalog::new(
+                authority,
+                rawr_runtime::Shared::new(rawr_runtime::host::runtime::Registry::new()),
+            ),
+        ));
         (program, items)
     };
     let (first, items) = generation(
@@ -11909,12 +11935,15 @@ pub fn view(j: i64) -> Button { button().style(move |base, pressed| shade(base, 
             .clone()
     };
     let shade = item("shade");
-    let closure = item("view{closure#").bind(vec![crate::Dynamic::from(3_i64)]);
-    let call = |program: &crate::future::Program, function: &crate::item::Value| {
+    let closure = item("view{closure#").bind(vec![rawr_runtime::Dynamic::from(3_i64)]);
+    let call = |program: &rawr_runtime::future::Program, function: &rawr_runtime::item::Value| {
         program
             .invoke(
                 function,
-                &mut [crate::Dynamic::from(5_i64), crate::Dynamic::from(true)],
+                &mut [
+                    rawr_runtime::Dynamic::from(5_i64),
+                    rawr_runtime::Dynamic::from(true),
+                ],
             )
             .unwrap()
             .as_int()
@@ -12009,13 +12038,13 @@ fn main() {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    let evidence = crate::diagnostic::Source::new("play.rs", source).unwrap();
+    let evidence = rawr_runtime::diagnostic::Source::new("play.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
     let ast = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));
     engine
-        .call_fn::<()>(&mut crate::Scope::new(), &ast, "main", ())
+        .call_fn::<()>(&mut rawr_runtime::Scope::new(), &ast, "main", ())
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(lines.lock().unwrap().as_str(), "Square(1.5) 0 4\n");
     // A name that is no variant stays unknown, as in rustc.
@@ -13281,7 +13310,7 @@ main();
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(ast
         .iter_functions()
-        .all(|function| function.name != crate::naming::GLUE));
+        .all(|function| function.name != rawr_runtime::naming::GLUE));
 }
 
 /// A byte-string literal pattern, `b"tag1"`, matches a `&[u8]` with exactly
@@ -14288,8 +14317,8 @@ struct UiTheme;
 
 /// `Button::style` takes `Fn(&Theme) -> i64`, as iced's style callables
 /// borrow the theme the host gives them.
-fn borrowed_style_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn borrowed_style_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<UiButton>("Button", &[], &[]).unwrap();
     builder.type_::<UiTheme>("Theme", &[], &[]).unwrap();
@@ -14314,7 +14343,7 @@ fn borrowed_style_facade() -> crate::host::facade::Definition {
         .item(
             item::Definition::method(
                 "Button::style",
-                crate::receiver::Mode::Owned,
+                rawr_runtime::receiver::Mode::Owned,
                 style.finish(),
             )
             .unwrap(),
@@ -14324,7 +14353,7 @@ fn borrowed_style_facade() -> crate::host::facade::Definition {
 }
 
 fn compile_with(
-    facade: crate::host::facade::Definition,
+    facade: rawr_runtime::host::facade::Definition,
     source: &str,
 ) -> Result<(), crate::resolve::compile::Error> {
     let mut engine = Engine::new();
@@ -15792,7 +15821,7 @@ fn language_a_module_and_a_function_of_one_name_import_together() {
             .compile(&program)
             .map(|_| ())
             .expect_err("rustc refuses two imports of one name in one namespace");
-        let source = crate::diagnostic::Source::new("main.rs", &program).unwrap();
+        let source = rawr_runtime::diagnostic::Source::new("main.rs", &program).unwrap();
         let report = error.report(source).unwrap();
         assert_eq!(
             (report.code().as_str(), report.message()),

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::{Shared, Span};
+use rawr_runtime::{Shared, Span};
 
 use super::location;
 
@@ -442,7 +442,7 @@ impl From<&str> for Fragment {
 #[cfg(test)]
 mod tests {
     use super::Fragment;
-    use crate::{Position, Span};
+    use rawr_runtime::{Position, Span};
 
     #[test]
     fn structural_composition_offsets_and_prioritizes_nested_origins() {

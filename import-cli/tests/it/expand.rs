@@ -62,7 +62,8 @@ fn expand_in(root: &Path) {
     use rawr_import::expand::{directory, expand, Basis, Item};
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();
-    let graph = rawr::package::Graph::load(&rawr::Engine::new(), &target, &mut answers).unwrap();
+    let graph =
+        rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
     let limits = graph.rust_limits();
     let environment = rawr_import::cargo::config::Environment::capture().unwrap();
     let request = graph

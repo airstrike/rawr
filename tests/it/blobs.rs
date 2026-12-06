@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Blob, Dynamic, Engine, INT};
+use rawr_runtime::{Blob, Dynamic, Engine, INT};
 use std::iter::FromIterator;
 
 /// A script's `Vec<u8>` comes back to the host as an array of integers.

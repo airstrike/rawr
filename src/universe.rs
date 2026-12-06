@@ -41,10 +41,11 @@ pub use outcome::Outcome;
 pub use program::{Program, Reloader};
 pub use runner::set;
 
-use crate::host::facade::Definition;
-use crate::host::runtime::Registry;
+use crate::package;
 use crate::package::import::resident;
-use crate::{host, package, Access};
+use rawr_runtime::host::facade::Definition;
+use rawr_runtime::host::runtime::Registry;
+use rawr_runtime::{host, Access};
 
 /// The generated bindings a binary links: what installs them in an engine
 /// and binds their runtime. A generated runner implements it over its own
@@ -154,7 +155,7 @@ impl Universe {
         entry: PathBuf,
         text: impl Into<Box<str>>,
         files: Vec<(PathBuf, Box<str>)>,
-        features: crate::features::Enabled,
+        features: rawr_runtime::features::Enabled,
     ) -> Result<Program, Error> {
         let sources = program::Sources::given(entry, text.into(), files).with_features(features);
         Program::load(self, sources)
@@ -166,7 +167,7 @@ impl Universe {
     /// `false` once a program shares it.
     pub fn on_output(
         &mut self,
-        output: impl Fn(crate::Output, &str) + Send + Sync + 'static,
+        output: impl Fn(rawr_runtime::Output, &str) + Send + Sync + 'static,
     ) -> bool {
         self.owner
             .engine_mut()

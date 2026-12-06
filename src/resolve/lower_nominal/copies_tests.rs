@@ -18,11 +18,11 @@ impl Clone for Tally {
     }
 }
 
-fn facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("tally", facade::Abi::new(1).unwrap()).unwrap();
     builder
-        .type_::<Tally>("Tally", &[], &[crate::capability::Kind::Debug])
+        .type_::<Tally>("Tally", &[], &[rawr_runtime::capability::Kind::Debug])
         .unwrap();
     let tally = || type_ref::Type::registered("Tally").unwrap();
     let int = || type_ref::Type::builtin(type_ref::Builtin::I64);
@@ -35,8 +35,12 @@ fn facade() -> crate::host::facade::Definition {
     add.parameter(int()).output(type_ref::Type::unit());
     builder
         .item(
-            item::Definition::method("Tally::add", crate::receiver::Mode::Mutable, add.finish())
-                .unwrap(),
+            item::Definition::method(
+                "Tally::add",
+                rawr_runtime::receiver::Mode::Mutable,
+                add.finish(),
+            )
+            .unwrap(),
         )
         .unwrap();
     let mut total = signature::Builder::new();
@@ -45,7 +49,7 @@ fn facade() -> crate::host::facade::Definition {
         .item(
             item::Definition::method(
                 "Tally::total",
-                crate::receiver::Mode::Shared,
+                rawr_runtime::receiver::Mode::Shared,
                 total.finish(),
             )
             .unwrap(),
@@ -55,31 +59,33 @@ fn facade() -> crate::host::facade::Definition {
 }
 
 fn run(source: &str) -> i64 {
-    crate::host::debug::register::<Tally>();
-    let mut engine = crate::Engine::new();
+    rawr_runtime::host::debug::register::<Tally>();
+    let mut engine = rawr_runtime::Engine::new();
     engine.register_host_facade(facade()).unwrap();
-    let engine = crate::Shared::new(engine);
+    let engine = rawr_runtime::Shared::new(engine);
     let authority = crate::program::compile::authority(&engine, source)
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut runtime = crate::host::runtime::Builder::new(facade());
+    let mut runtime = rawr_runtime::host::runtime::Builder::new(facade());
     runtime
-        .bind("tally::Tally::new", |_| Ok(crate::Dynamic::from(Tally(0))))
+        .bind("tally::Tally::new", |_| {
+            Ok(rawr_runtime::Dynamic::from(Tally(0)))
+        })
         .unwrap();
     runtime
         .bind("tally::Tally::add", |args| {
             let n = args[1].as_int().expect("an i64");
             args[0].write_lock::<Tally>().expect("a tally").0 += n;
-            Ok(crate::Dynamic::UNIT)
+            Ok(rawr_runtime::Dynamic::UNIT)
         })
         .unwrap();
     runtime
         .bind("tally::Tally::total", |args| {
-            Ok(crate::Dynamic::from_int(
+            Ok(rawr_runtime::Dynamic::from_int(
                 args[0].read_lock::<Tally>().expect("a tally").0,
             ))
         })
         .unwrap();
-    let mut registry = crate::host::runtime::Registry::new();
+    let mut registry = rawr_runtime::host::runtime::Registry::new();
     registry.install(runtime.finish()).unwrap();
     let run = authority
         .items()
@@ -87,7 +93,7 @@ fn run(source: &str) -> i64 {
         .unwrap()
         .clone();
     authority
-        .invoke_bound(&run, &mut [], crate::Shared::new(registry))
+        .invoke_bound(&run, &mut [], rawr_runtime::Shared::new(registry))
         .unwrap_or_else(|error| panic!("{error}"))
         .as_int()
         .unwrap()
@@ -285,28 +291,28 @@ fn captured_locals_are_read_without_a_copy() {
 #[cfg(feature = "rust-import")]
 #[test]
 fn a_proxy_lends_its_state_to_script_functions_without_a_copy() {
-    use crate::Dynamic;
+    use rawr_runtime::Dynamic;
 
-    struct Serve(crate::future::Program);
+    struct Serve(rawr_runtime::future::Program);
 
-    impl crate::future::Host for Serve {
+    impl rawr_runtime::future::Host for Serve {
         fn invoke(
             &self,
-            function: &crate::item::Value,
+            function: &rawr_runtime::item::Value,
             arguments: &mut [Dynamic],
-        ) -> crate::RawrResultOf<Dynamic> {
+        ) -> rawr_runtime::RawrResultOf<Dynamic> {
             self.0.invoke(function, arguments)
         }
 
-        fn share(&self) -> Option<crate::future::Program> {
+        fn share(&self) -> Option<rawr_runtime::future::Program> {
             Some(self.0.clone())
         }
     }
 
-    crate::host::debug::register::<Tally>();
-    let mut engine = crate::Engine::new();
+    rawr_runtime::host::debug::register::<Tally>();
+    let mut engine = rawr_runtime::Engine::new();
     engine.register_host_facade(facade()).unwrap();
-    let engine = crate::Shared::new(engine);
+    let engine = rawr_runtime::Shared::new(engine);
     let authority = crate::program::compile::authority(
         &engine,
         "use tally::Tally;
@@ -322,7 +328,7 @@ fn a_proxy_lends_its_state_to_script_functions_without_a_copy() {
             }",
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    let mut runtime = crate::host::runtime::Builder::new(facade());
+    let mut runtime = rawr_runtime::host::runtime::Builder::new(facade());
     runtime
         .bind("tally::Tally::new", |_| Ok(Dynamic::from(Tally(0))))
         .unwrap();
@@ -340,9 +346,9 @@ fn a_proxy_lends_its_state_to_script_functions_without_a_copy() {
             ))
         })
         .unwrap();
-    let mut registry = crate::host::runtime::Registry::new();
+    let mut registry = rawr_runtime::host::runtime::Registry::new();
     registry.install(runtime.finish()).unwrap();
-    let registry = crate::Shared::new(registry);
+    let registry = rawr_runtime::Shared::new(registry);
     let item = |name: &str| {
         authority
             .items()
@@ -350,21 +356,20 @@ fn a_proxy_lends_its_state_to_script_functions_without_a_copy() {
             .unwrap()
             .clone()
     };
-    let program = crate::island::shared(crate::Shared::new(crate::reload::BoundCatalog::new(
-        authority.clone(),
-        registry.clone(),
-    )));
-    crate::future::serve(std::rc::Rc::new(Serve(program)));
+    let program = rawr_runtime::island::shared(rawr_runtime::Shared::new(
+        crate::reload::BoundCatalog::new(authority.clone(), registry.clone()),
+    ));
+    rawr_runtime::future::serve(std::rc::Rc::new(Serve(program)));
     let made = authority
         .invoke_bound(&item("make"), &mut [], registry)
         .unwrap_or_else(|error| panic!("{error}"));
     COPIES.with(|copies| copies.set(0));
-    let mut state = crate::crossing::Proxy::new(made);
-    let update = crate::crossing::Slot::new();
+    let mut state = rawr_runtime::crossing::Proxy::new(made);
+    let update = rawr_runtime::crossing::Slot::new();
     update
         .set(Dynamic::from(item("update")), vec![None, None])
         .unwrap();
-    let view = crate::crossing::Slot::new();
+    let view = rawr_runtime::crossing::Slot::new();
     view.set(Dynamic::from(item("view")), vec![None]).unwrap();
     let mut shown = 0;
     for _ in 0..1000 {

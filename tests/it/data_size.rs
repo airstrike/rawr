@@ -1,8 +1,8 @@
-use rawr::{Engine, EvalAltResult, INT, ParseErrorType};
+use rawr_runtime::{Engine, EvalAltResult, INT, ParseErrorType};
 
-use rawr::Array;
 use rawr::package::Compiler;
 use rawr::resolve::compile;
+use rawr_runtime::Array;
 
 #[test]
 fn test_max_string_size() {

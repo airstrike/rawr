@@ -481,7 +481,7 @@ impl<'a> Parser<'a> {
         &mut self,
         source: &Ty,
         target: &Ty,
-    ) -> Option<(crate::host::projection::Key, Ty)> {
+    ) -> Option<(rawr_runtime::host::projection::Key, Ty)> {
         let Ty::Host {
             proof: source_proof,
             arguments: source_arguments,
@@ -519,19 +519,19 @@ impl<'a> Parser<'a> {
             .arguments()
             .iter()
             .map(|argument| match argument {
-                crate::host::type_def::Argument::Source(name) => {
+                rawr_runtime::host::type_def::Argument::Source(name) => {
                     substitutions.get(name.as_str()).cloned()
                 }
-                crate::host::type_def::Argument::Fresh => Some(self.inference.fresh()),
+                rawr_runtime::host::type_def::Argument::Fresh => Some(self.inference.fresh()),
             })
             .collect::<Option<Box<[_]>>>()?;
         Some(Ty::Host {
-            proof: crate::Shared::clone(target_proof),
+            proof: rawr_runtime::Shared::clone(target_proof),
             arguments,
         })
         .map(|projected| {
             (
-                crate::host::projection::Key::new(
+                rawr_runtime::host::projection::Key::new(
                     source_owner.clone(),
                     source_definition.contract(),
                     projection.clone(),

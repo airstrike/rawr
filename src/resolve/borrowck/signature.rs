@@ -10,8 +10,8 @@
 
 use super::region::{Path, Step};
 use crate::resolve::item::Lifetimes;
-use crate::resolved::{Argument, Target, Type};
-use crate::{ImmutableString, Span};
+use rawr_runtime::resolved::{Argument, Target, Type};
+use rawr_runtime::{ImmutableString, Span};
 
 /// How a method takes its receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -482,7 +482,7 @@ impl Reader<'_> {
 /// output (`resolved::OPAQUE_PREFIX`).
 fn opaque(name: &str) -> bool {
     #[cfg(feature = "rust-import")]
-    return name.starts_with(crate::resolved::OPAQUE_PREFIX);
+    return name.starts_with(rawr_runtime::resolved::OPAQUE_PREFIX);
     #[cfg(not(feature = "rust-import"))]
     {
         let _ = name;

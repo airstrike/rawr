@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use crate::package::import::resident;
-use crate::{diagnostic, program, reload};
+use crate::reload;
+use rawr_runtime::{diagnostic, program};
 
 /// Why a [`super::Universe`] or a [`super::Program`] failed.
 #[derive(Debug, thiserror::Error)]
@@ -14,7 +15,7 @@ pub enum Error {
     Install(#[source] std::io::Error),
     /// Binding the generated runtime failed.
     #[error("rawr: the bindings' runtime can't be bound: {0}")]
-    Runtime(#[source] crate::host::runtime::Error),
+    Runtime(#[source] rawr_runtime::host::runtime::Error),
     /// A file of the program couldn't be read.
     #[error("couldn't read `{}`: {source}", path.display())]
     Read {
@@ -40,7 +41,7 @@ pub enum Error {
     Bind(#[source] reload::installation::Error),
     /// The program's top-level items failed as they were evaluated.
     #[error("{0}")]
-    Evaluate(#[source] Box<crate::EvalAltResult>),
+    Evaluate(#[source] Box<rawr_runtime::EvalAltResult>),
     /// The program has no function of this name at its crate root.
     #[error("error[E0425]: cannot find function `{0}` in the program's crate root")]
     Function(Box<str>),

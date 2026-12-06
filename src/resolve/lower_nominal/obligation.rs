@@ -10,7 +10,7 @@ use crate::resolve::{Requirement, Site};
 /// owner's arguments: `T: Debug` of `impl<T: Debug> Summary for
 /// Wrapper<T>`.
 pub(super) struct Impl {
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     generics: Box<[item::Generic]>,
     /// The impl's parameter each of the owner's type arguments is, when it
     /// is one: `T` of `Wrapper<T>`.
@@ -27,7 +27,7 @@ pub(super) struct Impl {
 
 impl Impl {
     pub(super) fn new(
-        source: crate::program::source::Id,
+        source: rawr_runtime::program::source::Id,
         implementation: &item::Impl,
         trait_name: Span,
         parameters: Box<[Option<ImmutableString>]>,
@@ -215,8 +215,8 @@ impl Parser<'_> {
                     matches!(Ty::from_resolved(&field.ty), Ty::Param(name, _) if name == *parameter)
                 })?;
                 match item.form {
-                    crate::item::StructForm::Tuple => called(text, &item.name.text, field)?,
-                    crate::item::StructForm::Named => {
+                    rawr_runtime::item::StructForm::Tuple => called(text, &item.name.text, field)?,
+                    rawr_runtime::item::StructForm::Named => {
                         literal_field(text, &item.name.text, &item.fields[field].name.text)?
                     }
                     _ => return None,

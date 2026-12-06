@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use crate::api::files;
 
 use crate::package::eval;
-use crate::parser::ParseResult;
 use crate::resolve::compile;
-use crate::tokenizer::Token;
-use crate::types::dynamic::Variant;
-use crate::{diagnostic, parse, program, Engine, Scope, AST};
+use rawr_runtime::parser::ParseResult;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::types::dynamic::Variant;
+use rawr_runtime::{diagnostic, parse, Engine, Scope, AST};
 
 /// Compiles source for an [`Engine`], whose host types, functions and
 /// options it compiles against, and runs what it compiled there.
@@ -19,7 +19,7 @@ use crate::{diagnostic, parse, program, Engine, Scope, AST};
 /// ```
 /// # fn main() -> Result<(), rawr::package::eval::Error> {
 /// use rawr::package::Compiler;
-/// use rawr::Engine;
+/// use rawr_runtime::Engine;
 ///
 /// let engine = Engine::new();
 /// let compiler = Compiler::new(&engine);
@@ -79,7 +79,7 @@ impl<'engine> Compiler<'engine> {
         &self,
         scope: Option<&Scope>,
         scripts: impl AsRef<[S]>,
-        optimization_level: crate::OptimizationLevel,
+        optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<AST, compile::Error> {
         self.compile_executable_scripts_with_scope_raw(scope, scripts, None, optimization_level)
             .map(|executable| {
@@ -102,7 +102,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -127,7 +127,7 @@ impl<'engine> Compiler<'engine> {
     ///
     /// ## Constants Propagation
     ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
+    /// If not [`OptimizationLevel::None`][rawr_runtime::OptimizationLevel::None], constants defined within
     /// the scope are propagated throughout the script _including_ functions. This allows functions
     /// to be optimized based on dynamic global constants.
     ///
@@ -137,7 +137,7 @@ impl<'engine> Compiler<'engine> {
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope, OptimizationLevel};
+    /// use rawr_runtime::{Engine, Scope, OptimizationLevel};
     ///
     /// let mut engine = Engine::new();
     ///
@@ -176,7 +176,7 @@ impl<'engine> Compiler<'engine> {
     /// compile them into an [`AST`] using own scope, which can be used later for evaluation.
     ///
     /// The scope is useful for passing constants into the script for optimization when using
-    /// [`OptimizationLevel::Full`][crate::OptimizationLevel::Full].
+    /// [`OptimizationLevel::Full`][rawr_runtime::OptimizationLevel::Full].
     ///
     /// ## Note
     ///
@@ -185,7 +185,7 @@ impl<'engine> Compiler<'engine> {
     ///
     /// ## Constants Propagation
     ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
+    /// If not [`OptimizationLevel::None`][rawr_runtime::OptimizationLevel::None], constants defined within
     /// the scope are propagated throughout the script _including_ functions. This allows functions
     /// to be optimized based on dynamic global constants.
     ///
@@ -195,7 +195,7 @@ impl<'engine> Compiler<'engine> {
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope, OptimizationLevel};
+    /// use rawr_runtime::{Engine, Scope, OptimizationLevel};
     ///
     /// let mut engine = Engine::new();
     ///
@@ -240,7 +240,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -270,7 +270,7 @@ impl<'engine> Compiler<'engine> {
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope, OptimizationLevel};
+    /// use rawr_runtime::{Engine, Scope, OptimizationLevel};
     ///
     /// let mut engine = Engine::new();
     ///
@@ -354,11 +354,11 @@ impl<'engine> Compiler<'engine> {
     ) -> Result<AST, compile::Error> {
         crate::package::compile::one_file(
             self.engine,
-            (unit, &crate::features::Enabled::default()),
+            (unit, &rawr_runtime::features::Enabled::default()),
             (source.identity(), source.text()),
             (Some(&Scope::new()), self.engine.optimization_level()),
         )
-        .map(program::Executable::into_hosted_ast)
+        .map(crate::program::Executable::into_hosted_ast)
     }
 
     /// [`Compiler::compile_unit`], with the [`crate::program::Positions`] that map a
@@ -375,11 +375,11 @@ impl<'engine> Compiler<'engine> {
     ) -> Result<(AST, crate::program::Positions), compile::Error> {
         crate::package::compile::one_file(
             self.engine,
-            (unit, &crate::features::Enabled::default()),
+            (unit, &rawr_runtime::features::Enabled::default()),
             (source.identity(), source.text()),
             (Some(&Scope::new()), self.engine.optimization_level()),
         )
-        .map(program::Executable::into_ast_with_positions)
+        .map(crate::program::Executable::into_ast_with_positions)
     }
 
     /// Evaluate a string as a script, returning the result value or an error.
@@ -389,7 +389,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -409,7 +409,7 @@ impl<'engine> Compiler<'engine> {
     ///
     /// ## Constants Propagation
     ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
+    /// If not [`OptimizationLevel::None`][rawr_runtime::OptimizationLevel::None], constants defined within
     /// the scope are propagated throughout the script _including_ functions.
     ///
     /// This allows functions to be optimized based on dynamic global constants.
@@ -419,7 +419,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
+    /// use rawr_runtime::{Engine, Scope};
     ///
     /// let engine = Engine::new();
     ///
@@ -459,7 +459,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -482,7 +482,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
+    /// use rawr_runtime::{Engine, Scope};
     ///
     /// let engine = Engine::new();
     ///
@@ -514,7 +514,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -534,7 +534,7 @@ impl<'engine> Compiler<'engine> {
     ///
     /// ## Constants Propagation
     ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
+    /// If not [`OptimizationLevel::None`][rawr_runtime::OptimizationLevel::None], constants defined within
     /// the scope are propagated throughout the script _including_ functions.
     ///
     /// This allows functions to be optimized based on dynamic global constants.
@@ -544,7 +544,7 @@ impl<'engine> Compiler<'engine> {
     /// ```
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
+    /// use rawr_runtime::{Engine, Scope};
     ///
     /// let engine = Engine::new();
     ///
@@ -582,7 +582,7 @@ impl<'engine> Compiler<'engine> {
     /// ```no_run
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -611,7 +611,7 @@ impl<'engine> Compiler<'engine> {
     ///
     /// ## Constants Propagation
     ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
+    /// If not [`OptimizationLevel::None`][rawr_runtime::OptimizationLevel::None], constants defined within
     /// the scope are propagated throughout the script _including_ functions.
     ///
     /// This allows functions to be optimized based on dynamic global constants.
@@ -622,7 +622,7 @@ impl<'engine> Compiler<'engine> {
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope, OptimizationLevel};
+    /// use rawr_runtime::{Engine, Scope, OptimizationLevel};
     ///
     /// let mut engine = Engine::new();
     ///
@@ -664,7 +664,7 @@ impl<'engine> Compiler<'engine> {
     /// ```no_run
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -689,7 +689,7 @@ impl<'engine> Compiler<'engine> {
     ///
     /// ## Constants Propagation
     ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
+    /// If not [`OptimizationLevel::None`][rawr_runtime::OptimizationLevel::None], constants defined within
     /// the scope are propagated throughout the script _including_ functions.
     ///
     /// This allows functions to be optimized based on dynamic global constants.
@@ -699,7 +699,7 @@ impl<'engine> Compiler<'engine> {
     /// ```no_run
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
+    /// use rawr_runtime::{Engine, Scope};
     ///
     /// let engine = Engine::new();
     ///
@@ -735,7 +735,7 @@ impl<'engine> Compiler<'engine> {
     /// ```no_run
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::Engine;
+    /// use rawr_runtime::Engine;
     ///
     /// let engine = Engine::new();
     ///
@@ -760,7 +760,7 @@ impl<'engine> Compiler<'engine> {
     ///
     /// ## Constants Propagation
     ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
+    /// If not [`OptimizationLevel::None`][rawr_runtime::OptimizationLevel::None], constants defined within
     /// the scope are propagated throughout the script _including_ functions.
     ///
     /// This allows functions to be optimized based on dynamic global constants.
@@ -770,7 +770,7 @@ impl<'engine> Compiler<'engine> {
     /// ```no_run
     /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
+    /// use rawr_runtime::{Engine, Scope};
     ///
     /// let engine = Engine::new();
     ///
@@ -819,7 +819,7 @@ impl<'engine> Compiler<'engine> {
         &self,
         text: &str,
         identity: &str,
-    ) -> Result<(AST, program::signatures::Signatures), compile::Error> {
+    ) -> Result<(AST, crate::program::signatures::Signatures), compile::Error> {
         self.compile_executable_scripts_with_scope_raw(
             None,
             [text],
@@ -842,9 +842,9 @@ impl<'engine> Compiler<'engine> {
         &self,
         scope: Option<&Scope>,
         scripts: impl AsRef<[S]>,
-        evidence: Option<crate::diagnostic::Source>,
-        optimization_level: crate::OptimizationLevel,
-    ) -> Result<program::Executable, compile::Error> {
+        evidence: Option<rawr_runtime::diagnostic::Source>,
+        optimization_level: rawr_runtime::OptimizationLevel,
+    ) -> Result<crate::program::Executable, compile::Error> {
         let source = scripts
             .as_ref()
             .iter()
@@ -857,7 +857,7 @@ impl<'engine> Compiler<'engine> {
         let unit = self.engine.parse_unit_with(&source, &features)?;
         let identity = evidence
             .as_ref()
-            .map_or("<script>", crate::diagnostic::Source::identity);
+            .map_or("<script>", rawr_runtime::diagnostic::Source::identity);
         crate::package::compile::one_file(
             self.engine,
             (unit, &features),
@@ -891,13 +891,16 @@ impl<'engine> Compiler<'engine> {
                 Token::Fn | Token::Const | Token::Reserved(_) | Token::Identifier(_)
                     if first && starts_item(&token) =>
                 {
-                    Some(format!("found {}", crate::parser::item::found(&token)))
+                    Some(format!(
+                        "found {}",
+                        rawr_runtime::parser::item::found(&token)
+                    ))
                 }
                 _ => None,
             };
             first = false;
             if let Some(found) = statement {
-                return Err(crate::parser::item::unexpected(
+                return Err(rawr_runtime::parser::item::unexpected(
                     format!("expected expression, {found}"),
                     "expected expression",
                     None,
@@ -920,7 +923,7 @@ impl<'engine> Compiler<'engine> {
     }
 
     /// Compile one immutable snapshot as a run compiles it, with the
-    /// [`program::Positions`] that place its steps in its files: a runner
+    /// [`crate::program::Positions`] that place its steps in its files: a runner
     /// lowers it against its retained native surface and refuses a use its
     /// carrier doesn't cover where the use is written, and a program with
     /// no dependencies compiles as `rawr run` compiles it. A source whose
@@ -932,12 +935,12 @@ impl<'engine> Compiler<'engine> {
         &self,
         snapshot: &crate::package::snapshot::Snapshot,
         parses: Option<&crate::package::Parses>,
-    ) -> Result<(AST, program::Positions), crate::package::Error> {
+    ) -> Result<(AST, crate::program::Positions), crate::package::Error> {
         crate::package::compile::snapshot_with_positions(*self, snapshot, parses)
     }
 
     /// Compile one immutable snapshot as `rawr run` compiles a program with
-    /// no dependencies, with the [`program::Positions`] that place its
+    /// no dependencies, with the [`crate::program::Positions`] that place its
     /// steps in its files. A source whose text `parses` holds the parse of
     /// is read from it, and nothing the compile does is kept.
     #[cfg(not(feature = "rust-import"))]
@@ -946,7 +949,7 @@ impl<'engine> Compiler<'engine> {
         &self,
         snapshot: &crate::package::snapshot::Snapshot,
         parses: Option<&crate::package::Parses>,
-    ) -> Result<(AST, program::Positions), crate::package::Error> {
+    ) -> Result<(AST, crate::program::Positions), crate::package::Error> {
         let mut answers = crate::project::cargo::Answers::new();
         match parses {
             Some(parses) => crate::package::Graph::load_snapshot_reading(
@@ -983,7 +986,7 @@ impl<'engine> Compiler<'engine> {
         &self,
         target: &crate::project::Target,
         answers: &mut crate::project::cargo::Answers,
-    ) -> Result<program::Executable, crate::package::Error> {
+    ) -> Result<crate::program::Executable, crate::package::Error> {
         crate::package::compile::executable(self.engine, target, answers)
     }
 
@@ -993,31 +996,37 @@ impl<'engine> Compiler<'engine> {
     pub fn compile_package(
         &self,
         graph: crate::package::Graph,
-    ) -> Result<(AST, Option<crate::ImmutableString>), crate::package::Error> {
+    ) -> Result<(AST, Option<rawr_runtime::ImmutableString>), crate::package::Error> {
         self.compile_package_with_positions(graph)
             .map(|(ast, main, _)| (ast, main))
     }
 
-    /// [`Compiler::compile_package`], with the [`program::Positions`] that map
+    /// [`Compiler::compile_package`], with the [`crate::program::Positions`] that map
     /// a runtime error's position back to the entry source.
     #[doc(hidden)]
     pub fn compile_package_with_positions(
         &self,
         graph: crate::package::Graph,
-    ) -> Result<(AST, Option<crate::ImmutableString>, program::Positions), crate::package::Error>
-    {
+    ) -> Result<
+        (
+            AST,
+            Option<rawr_runtime::ImmutableString>,
+            crate::program::Positions,
+        ),
+        crate::package::Error,
+    > {
         let (executable, ..) =
             crate::package::compile::executable_from_graph(self.engine, graph, false)?;
         let main = executable
             .items()
             .find(|item| {
                 let key = item.key();
-                item.kind() == crate::item::Kind::Function
+                item.kind() == rawr_runtime::item::Kind::Function
                     && key.package() == executable.package()
                     && key.modules().is_empty()
                     && key.name() == "main"
             })
-            .map(|item| crate::naming::private_function_name(item.key()));
+            .map(|item| rawr_runtime::naming::private_function_name(item.key()));
         let (ast, positions) = executable.into_ast_with_positions();
         Ok((ast, main, positions))
     }
@@ -1025,14 +1034,15 @@ impl<'engine> Compiler<'engine> {
     /// Compile one loaded package graph for its tests, as `rustc --test`
     /// builds a crate: its [`AST`] (the top level), its `#[test]`
     /// functions sorted by name, as libtest runs them, and the
-    /// [`program::Positions`] that map a runtime error's position back to
+    /// [`crate::program::Positions`] that map a runtime error's position back to
     /// its source. The engine builds with `cfg(test)` holding when it was
     /// [set to](Engine::set_test) and loaded the graph so.
     #[doc(hidden)]
     pub fn compile_package_tests(
         &self,
         graph: crate::package::Graph,
-    ) -> Result<(AST, Box<[crate::package::Test]>, program::Positions), crate::package::Error> {
+    ) -> Result<(AST, Box<[crate::package::Test]>, crate::program::Positions), crate::package::Error>
+    {
         let declared = crate::package::test::Declared::of(&graph);
         let (executable, ..) =
             crate::package::compile::executable_from_graph(self.engine, graph, false)?;
@@ -1048,7 +1058,7 @@ impl<'engine> Compiler<'engine> {
 ///
 /// ```
 /// # fn main() -> Result<(), rawr::package::eval::Error> {
-/// let result: i64 = rawr::eval("40 + 2")?;
+/// let result: i64 = rawr_runtime::eval("40 + 2")?;
 ///
 /// assert_eq!(result, 42);
 /// # Ok(())

@@ -1,9 +1,10 @@
 //! A resolution error as rustc reports it.
 
-use crate::{resolve, Span};
+use crate::resolve;
+use rawr_runtime::Span;
 
-use crate::diagnostic::suggestion::{Edit, Style};
-use crate::diagnostic::{code, Builder, Error, Report, Section, Source, Suggestion};
+use rawr_runtime::diagnostic::suggestion::{Edit, Style};
+use rawr_runtime::diagnostic::{code, Builder, Error, Report, Section, Source, Suggestion};
 
 pub(crate) fn resolution_report(source: Source, error: &resolve::Error) -> Result<Report, Error> {
     resolution_report_with_sources(source, None, error)
@@ -113,7 +114,7 @@ fn sourced_builder(error: &resolve::Error, source: &Source, primary: Span) -> Bu
         return resolution_builder(error);
     };
     // `r#type` as the source writes it, not Rawr's spelling of it.
-    let member = crate::tokenizer::raw_names(member);
+    let member = rawr_runtime::tokenizer::raw_names(member);
     let member = member.as_ref();
     let Some(kind) = member_kind(source, primary, member) else {
         return resolution_builder(error);
@@ -236,7 +237,7 @@ fn named(span: Span, name: &str) -> Span {
             let column = u16::try_from(column).unwrap_or(u16::MAX);
             Span::new(
                 start,
-                crate::Position::new(line, column.saturating_add(length)),
+                rawr_runtime::Position::new(line, column.saturating_add(length)),
             )
         }
         _ => span,
@@ -262,7 +263,7 @@ fn bound_place(error: &resolve::Error) -> Option<&resolve::Bound> {
 /// an E0599's missing `item` (`method`): "the method was found for
 /// `LocalKey<Cell<T>>`", or a list of them, four at most (five where
 /// there are five) and a count of the rest.
-fn found_for(item: &str, found_for: &[crate::ImmutableString]) -> String {
+fn found_for(item: &str, found_for: &[rawr_runtime::ImmutableString]) -> String {
     if let [one] = found_for {
         return format!("the {item} was found for `{one}`");
     }
@@ -384,7 +385,7 @@ fn member_span(error: &resolve::Error) -> Span {
     else {
         return primary;
     };
-    named(primary, &crate::tokenizer::raw_names(member))
+    named(primary, &rawr_runtime::tokenizer::raw_names(member))
 }
 
 /// A type as rustc names one the script imported: each path's last
@@ -441,7 +442,7 @@ impl<'a> Missing<'a> {
             } => (member, receiver),
             _ => return None,
         };
-        let member = crate::tokenizer::raw_names(member);
+        let member = rawr_runtime::tokenizer::raw_names(member);
         let item = match member_kind(source, at, &member) {
             Some(Member::Associated) if receiver.kind == "enum" => ENUM_ITEM,
             Some(Member::Associated) => TYPE_ITEM,
@@ -578,7 +579,7 @@ pub(crate) fn resolution_report_with_sources(
             )
             .into()
         }
-        _ => crate::ImmutableString::from("first declaration or related definition is here"),
+        _ => rawr_runtime::ImmutableString::from("first declaration or related definition is here"),
     });
     let mut builder = builder.source(source.clone());
     if !error.primary_span().is_none() {
@@ -844,7 +845,7 @@ pub(crate) fn resolution_report_with_sources(
         }
         if let Some((message, helps)) = reports.afterword() {
             let helps = helps.into_iter().map(Into::into).collect();
-            builder = builder.afterword(crate::diagnostic::Afterword::new(message, helps));
+            builder = builder.afterword(rawr_runtime::diagnostic::Afterword::new(message, helps));
         }
     }
     Ok(builder.finish())
@@ -946,7 +947,7 @@ fn sectioned(error: &resolve::Error, source: &Source, at: Span) -> Option<Sectio
             let (line, column) = (item.end().line(), item.end().position());
             let semicolon = line.zip(column).is_some_and(|(line, column)| {
                 let text = source.text();
-                text[crate::diagnostic::offset(text, line, column)..].starts_with(';')
+                text[rawr_runtime::diagnostic::offset(text, line, column)..].starts_with(';')
             });
             let mut end = item.end();
             if semicolon {
@@ -976,7 +977,7 @@ fn referent_section(referent: &resolve::Referent, source: &Source) -> Section {
     );
     let label = referent
         .visible
-        .then(|| crate::ImmutableString::from("you could import this directly"));
+        .then(|| rawr_runtime::ImmutableString::from("you could import this directly"));
     Section::note(note).primary(
         source.clone(),
         super::definition::span(source, referent.declaration),
@@ -1342,7 +1343,7 @@ fn binding_suggestions(error: &resolve::Error, source: &Source) -> Result<Vec<Su
 fn above(
     message: &str,
     code: &str,
-    at: crate::Position,
+    at: rawr_runtime::Position,
     source: &Source,
 ) -> Result<Option<Suggestion>, Error> {
     let (Some(line), Some(column)) = (at.line(), at.position()) else {
@@ -1354,7 +1355,7 @@ fn above(
         .nth(line.saturating_sub(1))
         .map(|line| line.chars().take(column.saturating_sub(1)).collect())
         .unwrap_or_default();
-    let start = crate::Position::new(u16::try_from(line).unwrap_or(u16::MAX), 1);
+    let start = rawr_runtime::Position::new(u16::try_from(line).unwrap_or(u16::MAX), 1);
     let edit = Edit::new(
         source.clone(),
         Span::new(start, start),
@@ -1773,7 +1774,7 @@ fn primary_label(
     error: &resolve::Error,
     source: &Source,
     primary: Span,
-) -> Option<crate::ImmutableString> {
+) -> Option<rawr_runtime::ImmutableString> {
     match error {
         resolve::Error::Syntax { label, .. } | resolve::Error::Macro { label, .. } => {
             Some(label.clone()).filter(|label| !label.is_empty())
@@ -2036,7 +2037,7 @@ fn primary_label(
         resolve::Error::NoField { .. } => Some("unknown field".into()),
         resolve::Error::UnknownMember { member, .. }
             if matches!(
-                member_kind(source, primary, &crate::tokenizer::raw_names(member)),
+                member_kind(source, primary, &rawr_runtime::tokenizer::raw_names(member)),
                 Some(Member::Field)
             ) =>
         {
@@ -2216,7 +2217,7 @@ pub(crate) fn resolution_builder(error: &resolve::Error) -> Builder {
     let message = resolution_message(error);
     let builder = Report::error(
         stable_code,
-        crate::tokenizer::raw_names(&message).into_owned(),
+        rawr_runtime::tokenizer::raw_names(&message).into_owned(),
     );
     match error {
         resolve::Error::Syntax {
@@ -2812,8 +2813,9 @@ fn private(item: crate::resolve::Private) -> code::Code {
 #[cfg(test)]
 mod tests {
 
-    use crate::diagnostic::{code, Source};
-    use crate::{resolve, Position, Span};
+    use crate::resolve;
+    use rawr_runtime::diagnostic::{code, Source};
+    use rawr_runtime::{Position, Span};
 
     /// A slice or a borrow of an imported type keeps its brackets and its
     /// `&` around the type's last segment (#2064).
@@ -2906,7 +2908,7 @@ mod tests {
                 construct,
                 source: at,
             };
-            crate::diagnostic::render(
+            rawr_runtime::diagnostic::render(
                 &super::resolution_report(source.clone(), &error)
                     .expect("the error's span belongs to the source"),
             )

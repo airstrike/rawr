@@ -698,7 +698,7 @@ fn non_send_future(stderr: &str) -> Option<(Box<str>, Box<str>)> {
     Some((function.into(), location.into_boxed_str()))
 }
 
-/// The bound a script type, erased to `rawr::Value`, failed in a
+/// The bound a script type, erased to `rawr_runtime::Value`, failed in a
 /// generated runner: rustc's E0277 naming `Value` (D513.2).
 fn erased_bound(stderr: &str) -> Option<(Box<str>, Box<str>)> {
     let line = stderr
@@ -711,7 +711,7 @@ fn erased_bound(stderr: &str) -> Option<(Box<str>, Box<str>)> {
         let rest = line.split("the trait `").nth(1)?;
         &rest[..rest.find('`')?]
     };
-    if !line.contains("rawr_internal::Value") && !line.contains("rawr::Value") {
+    if !line.contains("rawr_runtime::Value") {
         return None;
     }
     let start = stderr.find(line)?;
@@ -1788,19 +1788,19 @@ mod tests {
 
     use super::*;
 
-    /// rustc's E0277 for a bound `rawr::Value` lacks names the bound and
+    /// rustc's E0277 for a bound `rawr_runtime::Value` lacks names the bound and
     /// where the runner calls the item (D513.2).
     #[test]
     fn an_erased_bound_names_the_trait_rawr_value_lacks() {
         let stderr = "   Compiling rawr-generated-runner v0.0.0\n\
-error[E0277]: the trait bound `__rawr_internal::Value: Default` is not satisfied\n   \
---> src/rawr_adapters_demo_0.rs:12:20\n    |\n12  |     let output = demo::make::<__rawr_internal::Value>();\n";
+error[E0277]: the trait bound `__rawr_runtime::Value: Default` is not satisfied\n   \
+--> src/rawr_adapters_demo_0.rs:12:20\n    |\n12  |     let output = demo::make::<__rawr_runtime::Value>();\n";
         let (bound, location) = erased_bound(stderr).unwrap();
         assert_eq!(&*bound, "Default");
         assert_eq!(&*location, "src/rawr_adapters_demo_0.rs:12:20");
         let other = "error[E0277]: the trait `Default` is not implemented for `Vec<Rc<u8>>`\n";
         assert!(erased_bound(other).is_none());
-        let implemented = "error[E0277]: the trait `Hash` is not implemented for `__rawr_internal::Value`\n  --> src/main.rs:3:4\n";
+        let implemented = "error[E0277]: the trait `Hash` is not implemented for `__rawr_runtime::Value`\n  --> src/main.rs:3:4\n";
         assert_eq!(&*erased_bound(implemented).unwrap().0, "Hash");
     }
 

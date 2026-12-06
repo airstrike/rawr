@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::features::Enabled;
 use crate::package::manifest::rust::{Dependency, GitReference, Source};
 use crate::package::polyglot::{self, Token};
-use crate::ImmutableString;
+use rawr_runtime::features::Enabled;
+use rawr_runtime::ImmutableString;
 
 /// How many re-exports a path may go through: a guard against a cycle of
 /// globs, which rustc rejects.
@@ -702,7 +702,7 @@ fn hidden_dependency(package: &Package, alias: ImmutableString) -> Option<Depend
         features: Box::default(),
         default_features: false,
         optional: false,
-        span: crate::Span::NONE,
+        span: rawr_runtime::Span::NONE,
     })
 }
 
@@ -771,7 +771,7 @@ impl Located {
             features: Box::default(),
             default_features: false,
             optional: false,
-            span: crate::Span::NONE,
+            span: rawr_runtime::Span::NONE,
         })
     }
 }
@@ -1391,9 +1391,9 @@ impl Graph {
             // helpers::*;` gives them.
             return parent.path;
         }
-        std::iter::once(ImmutableString::from(crate::naming::REGISTRY))
+        std::iter::once(ImmutableString::from(rawr_runtime::naming::REGISTRY))
             .chain(module.path.iter().cloned())
-            .chain([ImmutableString::from(crate::naming::ITEMS)])
+            .chain([ImmutableString::from(rawr_runtime::naming::ITEMS)])
             .collect()
     }
 
@@ -1701,7 +1701,7 @@ fn built_features(manifest: &Path) -> Option<Built> {
         ])
         .arg("--manifest-path")
         .arg(manifest)
-        .args(crate::features::Selection::selected().flags())
+        .args(rawr_runtime::features::Selection::selected().flags())
         .output()
         .ok()?;
     if !output.status.success() {
@@ -2204,7 +2204,7 @@ mod tests {
             "use crate::vector::V;\n\npub fn one() -> V {\n    V(1)\n}\n",
         );
         let manifest = root.join("Cargo.toml");
-        let path = ["outer", "user"].map(crate::ImmutableString::from);
+        let path = ["outer", "user"].map(rawr_runtime::ImmutableString::from);
         let imported = super::imported(&manifest, &path);
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].excluded(), []);

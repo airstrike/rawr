@@ -319,7 +319,7 @@ const REACHES: [Reach; 11] = [
         like: "value.mutable_like({w})",
     },
     Reach {
-        turbofish: "__rawr_internal::place::reach_as::<",
+        turbofish: "__rawr_runtime::place::reach_as::<",
         after: "(",
         inferred: true,
         like: "reach_as_like({w}, ",

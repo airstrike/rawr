@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Engine, INT};
+use rawr_runtime::{Engine, INT};
 
 #[test]
 fn test_binary_ops() {
@@ -36,7 +36,7 @@ fn test_binary_ops() {
     assert_eq!(Compiler::new(&engine).eval::<INT>("let mut x = 10; x ^= 4; x").unwrap(), 14);
 
     {
-        use rawr::FLOAT;
+        use rawr_runtime::FLOAT;
 
         assert_eq!(Compiler::new(&engine).eval::<FLOAT>("10.0 + 4.0").unwrap(), 14.0);
         assert_eq!(Compiler::new(&engine).eval::<FLOAT>("10.0 - 4.0").unwrap(), 6.0);

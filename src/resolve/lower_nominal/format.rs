@@ -13,10 +13,10 @@ use super::{
     token_text, Binding, BindingKind, ParseError, ParsedExpr, Parser, STR_PIECES,
 };
 use crate::resolve::{Error, Placeholder};
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::types::dynamic::Union;
-use crate::{capability, Dynamic, ImmutableString, Position, Span, INT};
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::types::dynamic::Union;
+use rawr_runtime::{capability, Dynamic, ImmutableString, Position, Span, INT};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::Range;
@@ -452,7 +452,7 @@ pub(super) fn debug_value_spec(
     spec: Option<&DebugSpec>,
 ) -> String {
     let text = debug_text(value, models, spec);
-    match crate::tokenizer::bare_names(&text) {
+    match rawr_runtime::tokenizer::bare_names(&text) {
         std::borrow::Cow::Borrowed(_) => text,
         std::borrow::Cow::Owned(bare) => bare,
     }
@@ -460,19 +460,19 @@ pub(super) fn debug_value_spec(
 
 pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSpec>) -> String {
     // A stored `&mut` writes what it refers to, as `&mut T`'s `Debug`.
-    if let Some(referent) = crate::Engine::stored_referent(value) {
+    if let Some(referent) = rawr_runtime::Engine::stored_referent(value) {
         return debug_value_spec(&referent, models, spec);
     }
     // An `Rc` or `Arc` writes its value; a `Weak` `(Weak)`.
-    if let Some(inner) = crate::std_value::counted::value(value) {
+    if let Some(inner) = rawr_runtime::std_value::counted::value(value) {
         return debug_value_spec(&inner, models, spec);
     }
-    if crate::std_value::counted::is_weak(value) {
+    if rawr_runtime::std_value::counted::is_weak(value) {
         return "(Weak)".into();
     }
-    if let Some((name, inner)) = crate::std_value::cell::named_value(value) {
+    if let Some((name, inner)) = rawr_runtime::std_value::cell::named_value(value) {
         // std's `Debug` of a `Mutex` no thread poisoned.
-        if crate::std_value::cell::is_mutex(value) {
+        if rawr_runtime::std_value::cell::is_mutex(value) {
             return format!(
                 "Mutex {{ data: {}, poisoned: false, .. }}",
                 debug_value_spec(&inner, models, spec)
@@ -488,7 +488,7 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
     }
     // std's ranges write their bounds around `..` or `..=`, as std's
     // `Debug` of each does.
-    if let Some(bounds) = crate::std_value::range::read(value) {
+    if let Some(bounds) = rawr_runtime::std_value::range::read(value) {
         let bound = |bound: Option<&Dynamic>| {
             bound.map_or_else(String::new, |bound| debug_value_spec(bound, models, spec))
         };
@@ -496,16 +496,16 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
         return format!("{}{dots}{}", bound(bounds.start()), bound(bounds.end()));
     }
     // A `Cow` writes what it derefs to.
-    if let Some(inner) = crate::std_value::cow::payload(value) {
+    if let Some(inner) = rawr_runtime::std_value::cow::payload(value) {
         return debug_value_spec(&inner, models, spec);
     }
-    if let Some(option) = crate::option::read(value) {
+    if let Some(option) = rawr_runtime::option::read(value) {
         return match option {
             Some(inner) => format!("Some({})", debug_value_spec(&inner, models, spec)),
             None => "None".to_string(),
         };
     }
-    if let Some(result) = crate::result::read(value) {
+    if let Some(result) = rawr_runtime::result::read(value) {
         return match result {
             Ok(inner) => format!("Ok({})", debug_value_spec(&inner, models, spec)),
             Err(inner) => format!("Err({})", debug_value_spec(&inner, models, spec)),
@@ -522,7 +522,7 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
                 return item.name.text.to_string();
             }
             // `W(1, "a")`, as Rust's `debug_tuple`.
-            if item.form == crate::item::StructForm::Tuple {
+            if item.form == rawr_runtime::item::StructForm::Tuple {
                 let fields = item.fields.iter().zip(value.fields());
                 let fields =
                     fields.map(|(field, value)| debug_typed(value, &field.ty, models, spec));
@@ -597,7 +597,10 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
                 .map(|value| debug_value_spec(value, models, spec))
                 .collect::<Vec<_>>();
             // A tuple a generic parameter took (`TUPLE_TAG`).
-            match (value.tag() == crate::types::dynamic::TUPLE_TAG, &items[..]) {
+            match (
+                value.tag() == rawr_runtime::types::dynamic::TUPLE_TAG,
+                &items[..],
+            ) {
                 (true, [member]) => format!("({member},)"),
                 (true, _) => format!("({})", items.join(", ")),
                 (false, _) => format!("[{}]", items.join(", ")),
@@ -622,7 +625,7 @@ pub(super) fn debug_typed(
     match (ty, &value.union()) {
         // A stored `&mut` writes what it refers to (D1113).
         (resolved::Type::Reference { target, .. }, Union::Array(..))
-            if let Some(referent) = crate::Engine::stored_referent(value) =>
+            if let Some(referent) = rawr_runtime::Engine::stored_referent(value) =>
         {
             debug_typed(&referent, target, models, spec)
         }
@@ -704,13 +707,13 @@ pub(super) fn debug_typed(
             )
         }
         _ if let Some(element) = ty.option_element()
-            && let Some(Some(inner)) = crate::option::read(value) =>
+            && let Some(Some(inner)) = rawr_runtime::option::read(value) =>
         {
             format!("Some({})", debug_typed(&inner, element, models, spec))
         }
         _ if let Some(element) = ty.box_element() => debug_typed(value, element, models, spec),
         _ if let Some(element) = ty.counted_element()
-            && let Some(inner) = crate::std_value::counted::value(value) =>
+            && let Some(inner) = rawr_runtime::std_value::counted::value(value) =>
         {
             debug_typed(&inner, element, models, spec)
         }
@@ -761,44 +764,45 @@ pub(super) fn needs_declared(ty: &Ty) -> bool {
 /// with no line (0), the declarations' one type, if they have one.
 #[cfg(feature = "debugging")]
 pub(super) fn register_declared_debug(
-    module: &mut crate::Module,
-    models: &crate::Shared<Models>,
+    module: &mut rawr_runtime::Module,
+    models: &rawr_runtime::Shared<Models>,
     declared: std::collections::BTreeMap<ImmutableString, Vec<super::entry::Declared>>,
 ) {
     use std::any::TypeId;
-    let models = crate::Shared::clone(models);
-    let func: crate::Shared<crate::func::native::FnAny> = crate::Shared::new(move |_, args| {
-        let function = args[1].clone_cast::<ImmutableString>();
-        let name = args[2].clone_cast::<ImmutableString>();
-        let line = usize::try_from(args[3].as_int().unwrap_or_default()).unwrap_or_default();
-        let candidates = declared
-            .get(&function)
-            .into_iter()
-            .flatten()
-            .filter(|local| local.name == name.as_str())
-            .collect::<Vec<_>>();
-        let ty = if line > 0 {
-            candidates
-                .iter()
-                .rev()
-                .find(|local| local.line <= line)
-                .or(candidates.first())
-                .and_then(|local| local.ty.as_ref())
-        } else {
-            candidates
-                .first()
-                .and_then(|first| first.ty.as_ref())
-                .filter(|ty| {
-                    candidates
-                        .iter()
-                        .all(|local| local.ty.as_ref() == Some(*ty))
-                })
-        };
-        Ok(ty.map_or(Dynamic::UNIT, |ty| {
-            ImmutableString::from(debug_declared(args[0], ty, &models)).into()
-        }))
-    });
-    crate::FuncRegistration::new(super::naming::DEBUG_DECLARED)
+    let models = rawr_runtime::Shared::clone(models);
+    let func: rawr_runtime::Shared<rawr_runtime::func::native::FnAny> =
+        rawr_runtime::Shared::new(move |_, args| {
+            let function = args[1].clone_cast::<ImmutableString>();
+            let name = args[2].clone_cast::<ImmutableString>();
+            let line = usize::try_from(args[3].as_int().unwrap_or_default()).unwrap_or_default();
+            let candidates = declared
+                .get(&function)
+                .into_iter()
+                .flatten()
+                .filter(|local| local.name == name.as_str())
+                .collect::<Vec<_>>();
+            let ty = if line > 0 {
+                candidates
+                    .iter()
+                    .rev()
+                    .find(|local| local.line <= line)
+                    .or(candidates.first())
+                    .and_then(|local| local.ty.as_ref())
+            } else {
+                candidates
+                    .first()
+                    .and_then(|first| first.ty.as_ref())
+                    .filter(|ty| {
+                        candidates
+                            .iter()
+                            .all(|local| local.ty.as_ref() == Some(*ty))
+                    })
+            };
+            Ok(ty.map_or(Dynamic::UNIT, |ty| {
+                ImmutableString::from(debug_declared(args[0], ty, &models)).into()
+            }))
+        });
+    rawr_runtime::FuncRegistration::new(super::naming::DEBUG_DECLARED)
         .in_internal_namespace()
         .set_into_module_raw(
             module,
@@ -808,7 +812,7 @@ pub(super) fn register_declared_debug(
                 TypeId::of::<ImmutableString>(),
                 TypeId::of::<INT>(),
             ],
-            crate::func::RawrFunc::Pure {
+            rawr_runtime::func::RawrFunc::Pure {
                 func,
                 has_context: false,
                 is_pure: true,
@@ -881,7 +885,9 @@ pub(super) fn debug_declared(value: &Dynamic, ty: &Ty, models: &Models) -> Strin
         (Ty::Reference { target: inner, .. } | Ty::Boxed(inner), _) => {
             debug_declared(value, inner, models)
         }
-        (Ty::Counted(_, inner), _) if let Some(held) = crate::std_value::counted::value(value) => {
+        (Ty::Counted(_, inner), _)
+            if let Some(held) = rawr_runtime::std_value::counted::value(value) =>
+        {
             debug_declared(&held, inner, models)
         }
         (Ty::Reverse(inner), _)
@@ -889,14 +895,18 @@ pub(super) fn debug_declared(value: &Dynamic, ty: &Ty, models: &Models) -> Strin
         {
             format!("Reverse({})", debug_declared(&reverse.0, inner, models))
         }
-        (Ty::Option(inner), _) if let Some(option) = crate::option::read(value) => match option {
-            Some(held) => format!("Some({})", debug_declared(&held, inner, models)),
-            None => "None".into(),
-        },
-        (Ty::Result(ok, err), _) if let Some(result) = crate::result::read(value) => match result {
-            Ok(held) => format!("Ok({})", debug_declared(&held, ok, models)),
-            Err(held) => format!("Err({})", debug_declared(&held, err, models)),
-        },
+        (Ty::Option(inner), _) if let Some(option) = rawr_runtime::option::read(value) => {
+            match option {
+                Some(held) => format!("Some({})", debug_declared(&held, inner, models)),
+                None => "None".into(),
+            }
+        }
+        (Ty::Result(ok, err), _) if let Some(result) = rawr_runtime::result::read(value) => {
+            match result {
+                Ok(held) => format!("Ok({})", debug_declared(&held, ok, models)),
+                Err(held) => format!("Err({})", debug_declared(&held, err, models)),
+            }
+        }
         _ => debug_value(value, models),
     }
 }
@@ -1006,7 +1016,7 @@ impl DebugLeaf {
                 signed: true,
             },
             Union::Float(_, tag, _) => Self::Float {
-                single: *tag == crate::types::dynamic::SINGLE_TAG,
+                single: *tag == rawr_runtime::types::dynamic::SINGLE_TAG,
             },
             Union::Bool(..) => Self::Bool,
             Union::Unit(..) => Self::Unit,
@@ -1107,8 +1117,8 @@ impl DebugSpec {
     /// What the formatter's method `part` reads (`FormatPart`).
     pub(super) fn part(&self, part: FormatPart) -> Dynamic {
         let count = |count: Option<usize>| match count {
-            Some(count) => crate::option::some(Dynamic::from(count as INT)),
-            None => crate::option::none(),
+            Some(count) => rawr_runtime::option::some(Dynamic::from(count as INT)),
+            None => rawr_runtime::option::none(),
         };
         match part {
             FormatPart::Width => count(self.width),
@@ -1120,9 +1130,9 @@ impl DebugSpec {
             FormatPart::ZeroPad => self.zero.into(),
             FormatPart::Align => self
                 .align
-                .and_then(crate::std_facade::alignment)
-                .map_or_else(crate::option::none, |align| {
-                    crate::option::some(Dynamic::from(align))
+                .and_then(rawr_runtime::std_facade::alignment)
+                .map_or_else(rawr_runtime::option::none, |align| {
+                    rawr_runtime::option::some(Dynamic::from(align))
                 }),
         }
     }
@@ -1568,8 +1578,8 @@ impl<'a> Parser<'a> {
                                     ty: binding.ty.clone(),
                                     span: expression,
                                     lvalue: None,
-                                    outcome: crate::host::usage::Outcome::Conservative,
-                                    evaluation: crate::host::usage::Evaluation::Required,
+                                    outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                                    evaluation: rawr_runtime::host::usage::Evaluation::Required,
                                 };
                                 arguments.push((Some(name.as_str().into()), captured));
                                 Ok(arguments.len() - 1)
@@ -2956,8 +2966,8 @@ impl<'a> Parser<'a> {
             }
             // Rust's own `Debug` text of a `Duration` (`1.5s`) or `Instant`.
             Ty::Time(_) => {
-                crate::host::debug::register::<std::time::Duration>();
-                crate::host::debug::register::<crate::Instant>();
+                rawr_runtime::host::debug::register::<std::time::Duration>();
+                rawr_runtime::host::debug::register::<rawr_runtime::Instant>();
                 self.prelude_op(PreludeOp::GenericDebug, [value])
             }
             Ty::Ordering => {

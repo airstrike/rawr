@@ -1,8 +1,8 @@
 //! Types that hold themselves by value, which have no size: rustc's E0072.
 
 use super::{item, Error, LocatedError, Program};
-use crate::resolved;
-use crate::{program, type_def, ImmutableString, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::{program, type_def, ImmutableString, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The program's structs and enums, as what each holds by value.

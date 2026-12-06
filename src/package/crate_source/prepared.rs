@@ -19,7 +19,7 @@ use super::interpreted::Program;
 use super::linked::Linked;
 use super::reach::Reach;
 use super::Prepared;
-use crate::ImmutableString;
+use rawr_runtime::ImmutableString;
 
 /// The function that gives the first opaque type at `opaque`, a path
 /// rustc names it by (`iced_core::layout::{impl#0}::iter::{opaque#0}`), in
@@ -2033,9 +2033,12 @@ mod tests {
         let crates =
             super::Crates::new(graph, &[(Vec::new(), root.join("src/main.rs"), main)], None)
                 .expect("the crates' index");
-        let roots =
-            std::collections::BTreeMap::from([(package, crate::ImmutableString::from("shapes"))]);
-        let scale: Box<[crate::ImmutableString]> = Box::from(["shapes".into(), "scale".into()]);
+        let roots = std::collections::BTreeMap::from([(
+            package,
+            rawr_runtime::ImmutableString::from("shapes"),
+        )]);
+        let scale: Box<[rawr_runtime::ImmutableString]> =
+            Box::from(["shapes".into(), "scale".into()]);
         let modules = std::collections::BTreeMap::from([(
             scale.clone(),
             std::collections::BTreeSet::from(["bound".to_owned()]),
@@ -2065,7 +2068,7 @@ mod tests {
     #[test]
     fn a_from_source_route_keeps_its_items_place_through_the_file() {
         let mut prepared = super::Prepared::default();
-        let module = Box::from([crate::ImmutableString::from("iced_core")]);
+        let module = Box::from([rawr_runtime::ImmutableString::from("iced_core")]);
         prepared
             .sourced
             .insert("iced::never".to_owned(), (module, "never".to_owned()));

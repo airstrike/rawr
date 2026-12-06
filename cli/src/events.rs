@@ -55,9 +55,9 @@ pub const DEBUG_EVENTS: &str = rawr::inspect::EVENTS;
 pub const DEBUGGER_ON_REQUEST: &str = "RAWR_DEBUGGER_ON_REQUEST";
 
 /// Set in a program's environment when no shell started its run: the
-/// session socket where it tells what it prints ([`rawr::teller`]), as
+/// session socket where it tells what it prints ([`rawr_runtime::teller`]), as
 /// it is written to the terminal.
-pub const OUTPUT: &str = rawr::teller::SOCKET;
+pub const OUTPUT: &str = rawr_runtime::teller::SOCKET;
 
 /// Set by a shell that starts a run and sets its breakpoints before the
 /// program runs (#2274): the owner gives it to the first program it
@@ -202,7 +202,7 @@ pub fn restarting(reason: &str) {
 /// A start or a save failed. The last good program, if any, keeps running.
 /// The first diagnostic's message and position are the event's own, for a
 /// reader that shows one line.
-pub fn failed(report: &rawr::diagnostic::Report) {
+pub fn failed(report: &rawr_runtime::diagnostic::Report) {
     let base = std::env::current_dir().unwrap_or_default();
     let diagnostics = crate::diagnostic::shape(report, &base);
     let first = diagnostics.first();
@@ -214,7 +214,7 @@ pub fn failed(report: &rawr::diagnostic::Report) {
         "line": field("line").unwrap_or(Value::Null),
         "column": field("column").unwrap_or(Value::Null),
         "diagnostics": diagnostics,
-        "rendered": rawr::diagnostic::render(report),
+        "rendered": rawr_runtime::diagnostic::render(report),
     }));
 }
 
@@ -230,7 +230,7 @@ pub fn failed_cargo(outcome: &crate::cargo::Outcome) {
         "line": field("line").unwrap_or(Value::Null),
         "column": field("column").unwrap_or(Value::Null),
         "diagnostics": outcome.diagnostics,
-        "rendered": outcome.render(rawr::diagnostic::Color::Never),
+        "rendered": outcome.render(rawr_runtime::diagnostic::Color::Never),
     }));
 }
 

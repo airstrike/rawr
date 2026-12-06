@@ -23,7 +23,7 @@ impl Package {
     /// read `features`.
     pub(super) fn read(
         entry: &Path,
-        features: &rawr::features::Enabled,
+        features: &rawr_runtime::features::Enabled,
     ) -> Result<Self, rawr::universe::Error> {
         Ok(Self {
             entry: entry.to_path_buf(),
@@ -67,7 +67,7 @@ impl Package {
 
 #[cfg(test)]
 mod tests {
-    use rawr::features::Enabled;
+    use rawr_runtime::features::Enabled;
 
     use super::Package;
 

@@ -12,7 +12,7 @@ use super::{
     Access, Block, BlockData, Body, Capture, Fact, Flow, Loan, LoanId, Local, LocalInfo, Origin,
     Place, Point, Projection,
 };
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::{ImmutableString, Position, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A loop being read: where `continue` goes and the blocks that leave it.
@@ -172,7 +172,7 @@ pub(crate) struct Recorder {
     constant: bool,
     /// The edition the body is written in, which decides where a block's
     /// tail temporaries end.
-    edition: crate::edition::Edition,
+    edition: rawr_runtime::edition::Edition,
     /// For the body and each closure being read, innermost last: how many
     /// temporary scopes were open where it starts, and the temporaries of
     /// its tail that end after its locals, as they do before edition 2024.
@@ -192,7 +192,7 @@ pub(crate) struct Recorder {
     /// one these facts do not follow.
     closure_returns: Vec<Vec<Option<Held>>>,
     /// Each closure of the body, as [`Recorder::captures`] found it.
-    closures: BTreeMap<crate::item::Key, Closure>,
+    closures: BTreeMap<rawr_runtime::item::Key, Closure>,
     /// What a call of each closure keeps, by where the closure is written.
     closure_keeps: BTreeMap<Span, Option<Held>>,
 }
@@ -289,7 +289,7 @@ impl Default for Recorder {
             blocks: Vec::new(),
             pinned: BTreeSet::new(),
             constant: false,
-            edition: crate::edition::Edition::default(),
+            edition: rawr_runtime::edition::Edition::default(),
             tails: vec![(0, Vec::new())],
             destructors: BTreeMap::new(),
             calls: BTreeSet::new(),
@@ -304,7 +304,7 @@ impl Default for Recorder {
 
 impl Recorder {
     /// The recorder of a body written in `edition`.
-    pub(crate) fn new(edition: crate::edition::Edition) -> Self {
+    pub(crate) fn new(edition: rawr_runtime::edition::Edition) -> Self {
         Self {
             edition,
             ..Self::default()
@@ -1830,7 +1830,7 @@ impl Recorder {
     }
 
     /// The closure `key` is `closure`.
-    pub(crate) fn set_closure(&mut self, key: crate::item::Key, closure: Closure) {
+    pub(crate) fn set_closure(&mut self, key: rawr_runtime::item::Key, closure: Closure) {
         self.closures.insert(key, closure);
     }
 
@@ -1848,7 +1848,7 @@ impl Recorder {
     /// A call of the closure `key` here gives each parameter its body
     /// stores (`Closure::given`) what the argument at its position holds,
     /// by the arguments' spans.
-    pub(crate) fn give(&mut self, key: &crate::item::Key, arguments: &[Span]) {
+    pub(crate) fn give(&mut self, key: &rawr_runtime::item::Key, arguments: &[Span]) {
         let Some(closure) = self.closures.get(key) else {
             return;
         };
@@ -1864,7 +1864,7 @@ impl Recorder {
     }
 
     /// The closure `key` of this body, if these facts know it.
-    pub(crate) fn closure(&self, key: &crate::item::Key) -> Option<&Closure> {
+    pub(crate) fn closure(&self, key: &rawr_runtime::item::Key) -> Option<&Closure> {
         self.closures.get(key)
     }
 

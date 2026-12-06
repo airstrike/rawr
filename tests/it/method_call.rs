@@ -1,15 +1,15 @@
 use rawr::package::Compiler;
 #[cfg(feature = "internals")]
-use rawr::{ASTNode, Expr};
-use rawr::{Engine, Exports, INT};
+use rawr_runtime::{ASTNode, Expr};
+use rawr_runtime::{Engine, Exports, INT};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
-#[rawr::export]
+#[rawr_runtime::export]
 pub struct TestStruct {
     pub x: i64,
 }
 
-#[rawr::export]
+#[rawr_runtime::export]
 impl TestStruct {
     pub fn update(&mut self, n: i64) {
         self.x += n;
@@ -55,7 +55,7 @@ fn test_method_call_style() {
 fn test_method_call_with_full_optimization() {
     let mut engine = engine();
 
-    engine.set_optimization_level(rawr::OptimizationLevel::Full);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::Full);
 
     engine.register_fn("ymd", |_: INT, _: INT, _: INT| 42 as INT);
 

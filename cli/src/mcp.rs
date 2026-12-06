@@ -245,7 +245,7 @@ impl<'scope> Loop<'scope, '_> {
                     json!({
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": true } },
-                        "serverInfo": { "name": "rawr", "version": rawr::VERSION },
+                        "serverInfo": { "name": "rawr", "version": rawr_runtime::VERSION },
                         "instructions": tools::instructions(&server.root),
                     }),
                 );

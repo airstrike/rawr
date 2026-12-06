@@ -126,7 +126,7 @@ impl<'a> Parser<'a> {
                     definition: model.definition().clone(),
                 });
                 self.write_written(
-                    format!("{helper}({}(self));", crate::engine::KEYWORD_LEND),
+                    format!("{helper}({}(self));", rawr_runtime::engine::KEYWORD_LEND),
                     definition.body(),
                 );
             }
@@ -396,7 +396,7 @@ impl<'a> Parser<'a> {
         let bounds = self.param_env()?;
         let ty = self.inference.resolve(ty);
         let mut found = bounds.iter().filter_map(|(bounded, bound)| {
-            let path = crate::host::path::Path::parse(bound.opaque_trait()?).ok()?;
+            let path = rawr_runtime::host::path::Path::parse(bound.opaque_trait()?).ok()?;
             let header = self.models.host.trait_header(&path)?;
             (header.identity() == identity).then(|| {
                 (
@@ -432,7 +432,7 @@ impl<'a> Parser<'a> {
         &mut self,
         ty: &Ty,
         path: &str,
-    ) -> Option<Vec<crate::host::item::Definition>> {
+    ) -> Option<Vec<rawr_runtime::host::item::Definition>> {
         let traits = self.param_env_traits(ty);
         let family = self.models.host.pending_family(path)?;
         let fitting = family
@@ -471,10 +471,9 @@ impl<'a> Parser<'a> {
                             return false;
                         };
                         let name = function.definition.name.text.as_str();
-                        trait_path
-                            .rsplit("::")
-                            .next()
-                            .is_some_and(|last| name == crate::naming::provided(last, member))
+                        trait_path.rsplit("::").next().is_some_and(|last| {
+                            name == rawr_runtime::naming::provided(last, member)
+                        })
                     })
             })
             .map(ImmutableString::from)
@@ -504,7 +503,7 @@ impl<'a> Parser<'a> {
         bounding
             .into_iter()
             .filter_map(|(_, bound)| {
-                let path = crate::host::path::Path::parse(bound.opaque_trait()?).ok()?;
+                let path = rawr_runtime::host::path::Path::parse(bound.opaque_trait()?).ok()?;
                 Some(self.models.host.trait_header(&path)?.identity())
             })
             .collect()
@@ -574,7 +573,7 @@ impl<'a> Parser<'a> {
         if !contains_inference(&resolved) && !open {
             return Ok(());
         }
-        let Ok(path) = crate::host::path::Path::parse(trait_name) else {
+        let Ok(path) = rawr_runtime::host::path::Path::parse(trait_name) else {
             return Ok(());
         };
         let Some(header) = self.models.host.trait_header(&path).cloned() else {

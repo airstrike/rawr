@@ -6,9 +6,9 @@
 use super::tokens::text_end;
 use super::ty::{Parameter, Ty};
 use super::{Error, ParsedExpr, Parser};
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{ImmutableString, Position, Span};
 
 /// The head of a type-headed path: the type, and the trait and associated
 /// type of its last projection where the projection's base is a generic
@@ -192,7 +192,7 @@ impl Parser<'_> {
             let trait_name = trait_name.clone();
             return self.parse_trait_path_call(Some(resolved), trait_name, head_span, None, start);
         }
-        let mut prelude = crate::std_table::prelude(crate::resolve::std_path::EDITION)
+        let mut prelude = rawr_runtime::std_table::prelude(crate::resolve::std_path::EDITION)
             .filter(|path| path.kind == "trait")
             .filter_map(|path| std_trait(path.path.rsplit("::").next().unwrap_or_default()));
         if let (Some(std), None) = (prelude.next(), prelude.next()) {

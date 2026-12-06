@@ -2,8 +2,8 @@
 //! reads the frame of that function, never a binding of the same name in
 //! another.
 
-use crate::tokenizer::Token;
-use crate::Position;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::Position;
 
 /// The name of the innermost function whose signature or body holds line
 /// `line` and character `column` (both from 1) of the file `lexed` lexes:
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn a_place_is_in_the_innermost_function_around_it() {
-        let lexed = crate::tokenizer::rust::lex_rust(&crate::Engine::new(), FILE);
+        let lexed = rawr_runtime::tokenizer::rust::lex_rust(&rawr_runtime::Engine::new(), FILE);
         assert_eq!(function(&lexed, 2, 5).as_deref(), Some("other"));
         assert_eq!(
             function(&lexed, 1, 10).as_deref(),

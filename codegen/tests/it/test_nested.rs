@@ -1,12 +1,12 @@
 use rawr::package::Compiler;
-use rawr::{Array, Engine, EvalAltResult, FLOAT};
+use rawr_runtime::{Array, Engine, EvalAltResult, FLOAT};
 
 pub mod one_fn_module_nested_attr {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module]
     pub mod advanced_math {
-        use rawr::{EvalAltResult, FLOAT};
+        use rawr_runtime::{EvalAltResult, FLOAT};
 
         #[rawr_fn(return_raw)]
         pub fn get_mystic_number() -> Result<FLOAT, Box<EvalAltResult>> {
@@ -18,7 +18,9 @@ pub mod one_fn_module_nested_attr {
 #[test]
 fn one_fn_module_nested_attr_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_nested::one_fn_module_nested_attr::advanced_math);
+    let m = rawr_runtime::exported_module!(
+        crate::test_nested::one_fn_module_nested_attr::advanced_math
+    );
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
@@ -30,13 +32,13 @@ fn one_fn_module_nested_attr_test() -> Result<(), rawr::package::eval::Error> {
 }
 
 pub mod one_fn_sub_module_nested_attr {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module]
     pub mod advanced_math {
         #[rawr_mod(name = "constants")]
         pub mod my_module {
-            use rawr::{EvalAltResult, FLOAT};
+            use rawr_runtime::{EvalAltResult, FLOAT};
             #[rawr_fn(return_raw)]
             pub fn get_mystic_number() -> Result<FLOAT, Box<EvalAltResult>> {
                 Ok(42.0)
@@ -48,8 +50,9 @@ pub mod one_fn_sub_module_nested_attr {
 #[test]
 fn one_fn_sub_module_nested_attr_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m =
-        rawr::exported_module!(crate::test_nested::one_fn_sub_module_nested_attr::advanced_math);
+    let m = rawr_runtime::exported_module!(
+        crate::test_nested::one_fn_sub_module_nested_attr::advanced_math
+    );
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
@@ -65,12 +68,12 @@ fn one_fn_sub_module_nested_attr_test() -> Result<(), rawr::package::eval::Error
 }
 
 mod export_nested_by_prefix {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module(export_prefix = "foo_")]
     pub mod my_adds {
         pub mod foo_first_adders {
-            use rawr::{FLOAT, INT};
+            use rawr_runtime::{FLOAT, INT};
 
             pub fn add_float(f1: FLOAT, f2: FLOAT) -> FLOAT {
                 f1 + f2
@@ -82,7 +85,7 @@ mod export_nested_by_prefix {
         }
 
         pub mod foo_second_adders {
-            use rawr::{FLOAT, INT};
+            use rawr_runtime::{FLOAT, INT};
 
             pub fn add_float(f1: FLOAT, f2: FLOAT) -> FLOAT {
                 f1 + f2
@@ -96,7 +99,7 @@ mod export_nested_by_prefix {
         #[allow(dead_code)] // used inside a `exported_module!`
         #[rawr_mod(name = "foo_third_adders")]
         pub mod baz_third_adders {
-            use rawr::{FLOAT, INT};
+            use rawr_runtime::{FLOAT, INT};
 
             pub fn add_float(f1: FLOAT, f2: FLOAT) -> FLOAT {
                 f1 + f2
@@ -109,7 +112,7 @@ mod export_nested_by_prefix {
 
         #[allow(dead_code)] // used inside a `exported_module!`
         pub mod bar_fourth_adders {
-            use rawr::{FLOAT, INT};
+            use rawr_runtime::{FLOAT, INT};
 
             pub fn add_float(f1: FLOAT, f2: FLOAT) -> FLOAT {
                 f1 + f2
@@ -125,7 +128,7 @@ mod export_nested_by_prefix {
 #[test]
 fn export_nested_by_prefix_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_nested::export_nested_by_prefix::my_adds);
+    let m = rawr_runtime::exported_module!(crate::test_nested::export_nested_by_prefix::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
     let output_array = Compiler::new(&engine).eval::<Array>(

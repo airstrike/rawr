@@ -14,7 +14,7 @@
 //! last copy, wakes a waiting locker.
 
 use super::*;
-use crate::std_value::cell::{cell, made, mutex, panic, Guard};
+use rawr_runtime::std_value::cell::{cell, made, mutex, panic, Guard};
 
 pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
     if matches!(op, PreludeOp::CellNew | PreludeOp::PlainCellNew) {
@@ -29,7 +29,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
     #[cfg(feature = "rust-import")]
     {
         let place = args[0]
-            .read_lock::<crate::island::place::Place>()
+            .read_lock::<rawr_runtime::island::place::Place>()
             .map(|place| place.clone());
         if let Some(place) = place {
             return match op {
@@ -92,7 +92,7 @@ pub(super) fn update(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
     let context = context.ok_or_else(|| invariant("a place is updated outside a call"))?;
     let apply = args[2]
         .take()
-        .try_cast::<crate::FnPtr>()
+        .try_cast::<rawr_runtime::FnPtr>()
         .ok_or_else(|| invariant("a place's update is no function"))?;
     let mut rhs = Some(args[1].take());
     let mut call = |value: Dynamic| {
@@ -102,7 +102,7 @@ pub(super) fn update(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
     #[cfg(feature = "rust-import")]
     {
         let place = args[0]
-            .read_lock::<crate::island::place::Place>()
+            .read_lock::<rawr_runtime::island::place::Place>()
             .map(|place| place.clone());
         if let Some(place) = place {
             return place.update(&mut call).map(|_| Dynamic::UNIT);
@@ -719,7 +719,7 @@ impl Parser<'_> {
         }
         let (_, guard, ..) = self.cell_guards.get(name)?;
         let taken = origin::Fragment::call(
-            crate::engine::KEYWORD_MOVE,
+            rawr_runtime::engine::KEYWORD_MOVE,
             [origin::Fragment::plain(guard.as_str())],
         );
         self.bindings.get_mut(name.as_str())?.available = false;

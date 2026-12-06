@@ -8,7 +8,7 @@ impl<'a> Parser<'a> {
         &self,
         receiver: &ParsedExpr,
         operation: Span,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
     ) -> Result<(), Error> {
         self.mutable_use(receiver, operation);
         // A `&mut T` reaches its value mutably without being `mut` itself,
@@ -96,7 +96,7 @@ impl<'a> Parser<'a> {
         &mut self,
         receiver: &ParsedExpr,
         operation: Span,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
     ) -> Result<(), Error> {
         if self.type_provides(&receiver.ty, capability::Kind::Copy) {
             return Ok(());

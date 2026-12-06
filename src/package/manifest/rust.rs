@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{InlineTable, Item, Value};
 
 use super::{byte_span, item_span, valid_alias, valid_package_name, Error};
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::{ImmutableString, Position, Span};
 
 const DEFAULT_PROFILE: &str = "dev";
 

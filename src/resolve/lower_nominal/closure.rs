@@ -7,13 +7,13 @@ use super::{
     assignment_token, contains_inference, drops, origin, pattern, places, point_span, span,
     text_end, Binding, BindingKind, ParsedExpr, Parser,
 };
-use crate::engine::HELD_STEPS;
 use crate::resolve::borrowck::record;
 use crate::resolve::borrowck::record::ScopeEnd;
 use crate::resolve::PatternOrigin;
 use crate::resolve::{borrowck, BindingSite, Error};
-use crate::tokenizer::Token;
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::engine::HELD_STEPS;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{ImmutableString, Position, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A closure's capture, as its `Send` sees it: the type it holds, `&T` of
@@ -30,8 +30,8 @@ pub(super) struct Unsent {
 #[derive(Clone)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Lifted {
-    pub(super) key: crate::item::Key,
-    pub(super) value: Option<crate::item::Value>,
+    pub(super) key: rawr_runtime::item::Key,
+    pub(super) value: Option<rawr_runtime::item::Value>,
     /// The captures' parameters first, then the closure's own.
     pub(super) parameters: Vec<ImmutableString>,
     /// Each capture's value where the closure is written.
@@ -47,22 +47,22 @@ pub(super) struct Lifted {
     /// What becomes of its body's suspended frames, when it suspends: a
     /// step a crate pulls from is copied with the iterator a crate clones
     /// (#1056), and any other body resumes each once.
-    pub(super) frames: crate::eval::machine::Frames,
+    pub(super) frames: rawr_runtime::eval::machine::Frames,
 }
 
 /// An executable callable for a lifted closure.
 pub(crate) struct Callable {
-    pub(crate) value: crate::item::Value,
+    pub(crate) value: rawr_runtime::item::Value,
     pub(crate) arity: usize,
     pub(crate) dispatch: ImmutableString,
-    pub(crate) source: crate::program::source::Id,
+    pub(crate) source: rawr_runtime::program::source::Id,
     /// What becomes of its body's suspended frames ([`Lifted::frames`]).
-    pub(crate) frames: crate::eval::machine::Frames,
+    pub(crate) frames: rawr_runtime::eval::machine::Frames,
 }
 
 /// The host type a host callable returns, and how many type arguments it
 /// takes.
-pub(super) type Output = (crate::Shared<HostTyProof>, usize);
+pub(super) type Output = (rawr_runtime::Shared<HostTyProof>, usize);
 
 /// A host callable parameter's input types, when known, and its output.
 pub(super) type Hint = (Option<Box<[Ty]>>, Option<Output>);
@@ -96,7 +96,7 @@ impl<'a> Parser<'a> {
     /// takes a pinned style or `impl Fn(&Theme, Status) -> Style`.
     pub(super) fn hint_closures(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         receiver: Option<&Ty>,
     ) {
         self.deferred_hints = (!items.is_empty()).then(|| (items.into(), receiver.cloned()));
@@ -212,7 +212,7 @@ impl<'a> Parser<'a> {
     /// `slider(0.0..=1.0, value, |c| ..)` takes the `f64` slider's `c`.
     pub(super) fn overload_closure_hint(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         receiver: Option<&Ty>,
         arguments: &[ParsedExpr],
     ) -> Option<Box<[Ty]>> {
@@ -245,7 +245,7 @@ impl<'a> Parser<'a> {
     /// argument does not fit its parameter.
     pub(super) fn inferred_closure_hint(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         receiver: Option<&Ty>,
         arguments: &[ParsedExpr],
         exact: bool,
@@ -415,7 +415,8 @@ impl<'a> Parser<'a> {
         if self.task_output(&future.ty).is_none() && self.future_bound(&future.ty).is_none() {
             future = self.core_future(future, &output, whole)?;
         }
-        let mut source = origin::Fragment::plain(format!("{}(", crate::eval::machine::AWAIT));
+        let mut source =
+            origin::Fragment::plain(format!("{}(", rawr_runtime::eval::machine::AWAIT));
         source.push(future.rendered_source());
         source.push_text(")");
         Ok(self.operator_expr(source, output, whole))
@@ -514,12 +515,12 @@ impl<'a> Parser<'a> {
     ) -> Result<ParsedExpr, Error> {
         let items = self
             .models
-            .host_items(crate::future::facade::AWAITED_PATH)
+            .host_items(rawr_runtime::future::facade::AWAITED_PATH)
             .map(<[_]>::to_vec)
             .ok_or_else(|| self.unsupported("a crate's future in a program without async"))?;
         let owner = self
             .models
-            .item_owner(crate::future::facade::AWAITED_PATH)
+            .item_owner(rawr_runtime::future::facade::AWAITED_PATH)
             .cloned();
         let future = self.call_host_function(&items, owner, vec![value], span)?;
         if let Some(made) = self.task_output(&future.ty) {
@@ -1145,7 +1146,7 @@ impl<'a> Parser<'a> {
         let ty = match &self.callable {
             Some(callable) => {
                 self.closure_count += 1;
-                let key = crate::item::Key::closure(callable, self.closure_count);
+                let key = rawr_runtime::item::Key::closure(callable, self.closure_count);
                 // Passed to the host, the closure is its generated function
                 // with each capture's value bound where it is written.
                 let mut lifted_parameters = Vec::new();
@@ -1180,7 +1181,7 @@ impl<'a> Parser<'a> {
                         lifted_parameters.push(SELF_CAPTURE.into());
                         captures.push(if lent {
                             origin::Fragment::call(
-                                crate::engine::KEYWORD_LEND,
+                                rawr_runtime::engine::KEYWORD_LEND,
                                 [origin::Fragment::plain(local)],
                             )
                         } else {
@@ -1189,13 +1190,13 @@ impl<'a> Parser<'a> {
                     } else if lent {
                         lifted_parameters.push(name.clone());
                         captures.push(origin::Fragment::call(
-                            crate::engine::KEYWORD_LEND,
+                            rawr_runtime::engine::KEYWORD_LEND,
                             [origin::Fragment::plain(name.as_str())],
                         ));
                     } else if moving.contains(name) {
                         lifted_parameters.push(name.clone());
                         captures.push(origin::Fragment::call(
-                            crate::engine::KEYWORD_MOVE,
+                            rawr_runtime::engine::KEYWORD_MOVE,
                             [origin::Fragment::plain(name.as_str())],
                         ));
                     } else if !moved
@@ -1210,7 +1211,7 @@ impl<'a> Parser<'a> {
                         // closure makes is the local's own.
                         lifted_parameters.push(name.clone());
                         captures.push(origin::Fragment::call(
-                            crate::engine::KEYWORD_LEND,
+                            rawr_runtime::engine::KEYWORD_LEND,
                             [origin::Fragment::plain(name.as_str())],
                         ));
                     } else {
@@ -1229,7 +1230,7 @@ impl<'a> Parser<'a> {
                 for holder in holders {
                     let steps: ImmutableString = format!("{holder}{HELD_STEPS}").into();
                     captures.push(origin::Fragment::call(
-                        crate::engine::KEYWORD_LEND,
+                        rawr_runtime::engine::KEYWORD_LEND,
                         [origin::Fragment::plain(holder.as_str())],
                     ));
                     captures.push(origin::Fragment::plain(steps.as_str()));
@@ -1246,7 +1247,7 @@ impl<'a> Parser<'a> {
                     span: expression,
                     header,
                     held: Self::held_setup(&scope.held),
-                    frames: crate::eval::machine::Frames::Resumed,
+                    frames: rawr_runtime::eval::machine::Frames::Resumed,
                 });
                 Ty::FnItem {
                     key: Box::new(key),
@@ -1323,7 +1324,7 @@ impl<'a> Parser<'a> {
                         copied.push_text(format!("let {SELF_CAPTURE} = {SELF_CAPTURE}; "));
                     }
                 } else if moving.contains(name) {
-                    let take = crate::engine::KEYWORD_MOVE;
+                    let take = rawr_runtime::engine::KEYWORD_MOVE;
                     copied.push_text(format!("let {name} = {take}({name}); "));
                 } else if moved {
                     copied.push_text(format!("let {name} = {name}; "));
@@ -1342,9 +1343,9 @@ impl<'a> Parser<'a> {
             // fields borrows them (D1113).
             let mut bound = origin::Fragment::plain(format!(
                 "{{ let {SELF_CAPTURE} = {share}({slot}{this}); ",
-                share = crate::engine::KEYWORD_SHARE,
-                slot = crate::engine::KEYWORD_SLOT_OF,
-                this = crate::engine::KEYWORD_THIS,
+                share = rawr_runtime::engine::KEYWORD_SHARE,
+                slot = rawr_runtime::engine::KEYWORD_SLOT_OF,
+                this = rawr_runtime::engine::KEYWORD_THIS,
             ));
             bound.push(source);
             bound.push_text(" }");
@@ -1368,11 +1369,11 @@ impl<'a> Parser<'a> {
     /// the move.
     pub(super) fn closure_kind_needed(
         &self,
-        ty: &crate::resolved::Type,
+        ty: &rawr_runtime::resolved::Type,
         argument: &ParsedExpr,
     ) -> Result<(), Error> {
-        use crate::item::type_ref::{FN_MUT_TYPE, FN_TYPE};
-        use crate::resolved::{Target, Type};
+        use rawr_runtime::item::type_ref::{FN_MUT_TYPE, FN_TYPE};
+        use rawr_runtime::resolved::{Target, Type};
         let Ty::FnItem { key, .. } = self.inference.resolve(&argument.ty) else {
             return Ok(());
         };
@@ -1404,7 +1405,7 @@ impl<'a> Parser<'a> {
 
 impl<'a> Parser<'a> {
     /// tokio's `join!(a, b, ..)`, at the `!`, written again as Rawr code: an
-    /// `.await` on `rawr::future::__join2` (and the others for each count).
+    /// `.await` on `rawr_runtime::future::__join2` (and the others for each count).
     /// `try_join!` of more than one future is rejected.
     pub(super) fn parse_tokio_macro(
         &mut self,
@@ -1464,7 +1465,7 @@ impl<'a> Parser<'a> {
                 end,
             ));
         }
-        // `(rawr::future::__join2(a, b).await)`: each future is an argument
+        // `(rawr_runtime::future::__join2(a, b).await)`: each future is an argument
         // as written, so a local moves in.
         let mut spliced = vec![
             (Token::LeftParen, at),

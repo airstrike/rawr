@@ -11,7 +11,7 @@
 //! scoped thread may borrow what outlives its scope, which joins it.
 
 use super::*;
-use crate::std_value::thread::Receiver;
+use rawr_runtime::std_value::thread::Receiver;
 
 /// Which of std's thread and channel types a `Ty::Thread` is, with the
 /// errors their methods give.
@@ -50,9 +50,9 @@ impl Kind {
             "ScopedJoinHandle" => Self::ScopedJoinHandle,
             "PoisonError" => Self::PoisonError,
             "LocalKey" => Self::LocalKey,
-            crate::resolved::MPSC_SENDER => Self::Sender,
+            rawr_runtime::resolved::MPSC_SENDER => Self::Sender,
             crate::resolve::MPSC_SYNC_SENDER => Self::SyncSender,
-            crate::resolved::MPSC_RECEIVER => Self::Receiver,
+            rawr_runtime::resolved::MPSC_RECEIVER => Self::Receiver,
             _ => return None,
         })
     }
@@ -190,7 +190,9 @@ pub(crate) struct SyncSender(std::sync::mpsc::SyncSender<Dynamic>);
 
 /// A `thread::scope`'s threads, which it joins before it returns.
 #[derive(Clone)]
-pub(crate) struct Scope(crate::Shared<std::sync::Mutex<Vec<crate::eval::threads::Handle>>>);
+pub(crate) struct Scope(
+    rawr_runtime::Shared<std::sync::Mutex<Vec<rawr_runtime::eval::threads::Handle>>>,
+);
 
 /// The payload `join` gives of a thread that panicked, whose `Debug` is
 /// `Any { .. }`: rawr's panic is its message, which the thread printed.
@@ -229,8 +231,8 @@ pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
                     .send(value),
             };
             Ok(match sent {
-                Ok(()) => crate::result::ok(Dynamic::UNIT),
-                Err(_) => crate::result::err(Dynamic::from(SendError)),
+                Ok(()) => rawr_runtime::result::ok(Dynamic::UNIT),
+                Err(_) => rawr_runtime::result::err(Dynamic::from(SendError)),
             })
         }
         "scope" => scope(context, args[0].take()),
@@ -267,8 +269,8 @@ pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
                 }
             };
             Ok(match received {
-                Ok(value) => crate::result::ok(value),
-                Err(error) => crate::result::err(error),
+                Ok(value) => rawr_runtime::result::ok(value),
+                Err(error) => rawr_runtime::result::err(error),
             })
         }
         "local_key" => local_key(args[0].take(), args[2].take()),
@@ -279,14 +281,14 @@ pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
         }
         "vacant" => Ok(Dynamic::from(local(args[0])?.vacant()?)),
         "ended" => Ok(Dynamic::from(local(args[0])?.ended())),
-        "access_error" => crate::std_facade::thread::access_error(),
+        "access_error" => rawr_runtime::std_facade::thread::access_error(),
         "put" => {
             local(args[0])?.put(args[2].take());
             Ok(Dynamic::UNIT)
         }
         "thread_end" => {
             let context = context.ok_or_else(|| invariant("a thread ends outside a call"))?;
-            crate::eval::thread_local::end(context)?;
+            rawr_runtime::eval::thread_local::end(context)?;
             Ok(Dynamic::UNIT)
         }
         "clone" => Ok(args[0].clone()),
@@ -302,18 +304,20 @@ pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
 /// drop glue the program sees; `destroyed` says whether the thread's end
 /// destroys the value, as std's does one of a type with drop glue in Rust.
 fn local_key(initializer: Dynamic, operand: Dynamic) -> RawrResult {
-    use crate::eval::thread_local::{End, LocalKey};
+    use rawr_runtime::eval::thread_local::{End, LocalKey};
     let malformed = || invariant("a thread-local key is no `[key, glue, destroyed]`");
     let initializer = initializer
-        .try_cast::<crate::FnPtr>()
+        .try_cast::<rawr_runtime::FnPtr>()
         .ok_or_else(|| invariant("a thread-local key's initializer is no function"))?;
-    let mut operand = operand.try_cast::<crate::Array>().ok_or_else(malformed)?;
+    let mut operand = operand
+        .try_cast::<rawr_runtime::Array>()
+        .ok_or_else(malformed)?;
     let (Some(destroyed), Some(glue), Some(key)) = (operand.pop(), operand.pop(), operand.pop())
     else {
         return Err(malformed());
     };
     let key = key.try_cast::<ImmutableString>().ok_or_else(malformed)?;
-    let glue = glue.try_cast::<crate::FnPtr>();
+    let glue = glue.try_cast::<rawr_runtime::FnPtr>();
     let end = match destroyed.as_bool() {
         Ok(true) => End::Destroyed,
         Ok(false) => End::Kept,
@@ -323,9 +327,11 @@ fn local_key(initializer: Dynamic, operand: Dynamic) -> RawrResult {
 }
 
 /// The `LocalKey` `value` is at runtime.
-fn local(value: &Dynamic) -> Result<crate::eval::thread_local::LocalKey, Box<EvalAltResult>> {
+fn local(
+    value: &Dynamic,
+) -> Result<rawr_runtime::eval::thread_local::LocalKey, Box<EvalAltResult>> {
     value
-        .read_lock::<crate::eval::thread_local::LocalKey>()
+        .read_lock::<rawr_runtime::eval::thread_local::LocalKey>()
         .map(|key| key.clone())
         .ok_or_else(|| invariant("a `LocalKey` is not one at runtime"))
 }
@@ -333,7 +339,7 @@ fn local(value: &Dynamic) -> Result<crate::eval::thread_local::LocalKey, Box<Eva
 fn spawn(context: Option<&NativeCallContext<'_>>, closure: Dynamic) -> RawrResult {
     let context = context.ok_or_else(|| invariant("a thread is spawned outside a call"))?;
     let closure = closure
-        .try_cast::<crate::FnPtr>()
+        .try_cast::<rawr_runtime::FnPtr>()
         .ok_or_else(|| invariant("a thread's closure is no function"))?;
     let handle = context
         .global_runtime_state()
@@ -354,9 +360,9 @@ fn halves(sender: Dynamic, receiver: std::sync::mpsc::Receiver<Dynamic>) -> Dyna
 fn scope(context: Option<&NativeCallContext<'_>>, closure: Dynamic) -> RawrResult {
     let context = context.ok_or_else(|| invariant("a scope is made outside a call"))?;
     let closure = closure
-        .try_cast::<crate::FnPtr>()
+        .try_cast::<rawr_runtime::FnPtr>()
         .ok_or_else(|| invariant("a scope's closure is no function"))?;
-    let threads = crate::Shared::new(std::sync::Mutex::new(Vec::new()));
+    let threads = rawr_runtime::Shared::new(std::sync::Mutex::new(Vec::new()));
     let given = closure.call_raw(context, None, [Dynamic::from(Scope(threads.clone()))]);
     let mut panicked = false;
     // A scoped thread may spawn more in the scope before it ends: each
@@ -392,9 +398,9 @@ fn builder_spawn(
 ) -> RawrResult {
     let context = context.ok_or_else(|| invariant("a thread is spawned outside a call"))?;
     let closure = closure
-        .try_cast::<crate::FnPtr>()
+        .try_cast::<rawr_runtime::FnPtr>()
         .ok_or_else(|| invariant("a thread's closure is no function"))?;
-    crate::std_facade::thread::spawn(builder, |std, name| {
+    rawr_runtime::std_facade::thread::spawn(builder, |std, name| {
         let started = context
             .global_runtime_state()
             .threads()
@@ -415,7 +421,7 @@ fn scoped_spawn(
         .ok_or_else(|| invariant("a `Scope` is not one at runtime"))?;
     let handle = spawn(context, closure)?;
     let joined = handle
-        .read_lock::<crate::eval::threads::Handle>()
+        .read_lock::<rawr_runtime::eval::threads::Handle>()
         .map(|handle| handle.clone())
         .ok_or_else(|| invariant("a spawned thread gives no `JoinHandle`"))?;
     threads
@@ -427,23 +433,23 @@ fn scoped_spawn(
 
 fn join(handle: &Dynamic) -> RawrResult {
     let handle = handle
-        .read_lock::<crate::eval::threads::Handle>()
+        .read_lock::<rawr_runtime::eval::threads::Handle>()
         .map(|handle| handle.clone())
         .ok_or_else(|| invariant("a `JoinHandle` is not one at runtime"))?;
     let outcome = handle
         .join()
         .ok_or_else(|| invariant("a `JoinHandle` joined twice"))?;
     Ok(match outcome {
-        Ok(value) => crate::result::ok(value),
+        Ok(value) => rawr_runtime::result::ok(value),
         // The thread printed its panic as it ended; `join` gives its
         // payload.
-        Err(_) => crate::result::err(Dynamic::from(Panic)),
+        Err(_) => rawr_runtime::result::err(Dynamic::from(Panic)),
     })
 }
 
 fn is_finished(handle: &Dynamic) -> RawrResult {
     handle
-        .read_lock::<crate::eval::threads::Handle>()
+        .read_lock::<rawr_runtime::eval::threads::Handle>()
         .map(|handle| Dynamic::from(handle.is_finished()))
         .ok_or_else(|| invariant("a `JoinHandle` is not one at runtime"))
 }
@@ -460,7 +466,7 @@ fn debug(value: &Dynamic) -> String {
         "SendError { .. }".into()
     } else if value.is::<Panic>() {
         "Any { .. }".into()
-    } else if value.is::<crate::eval::thread_local::LocalKey>() {
+    } else if value.is::<rawr_runtime::eval::thread_local::LocalKey>() {
         "LocalKey { .. }".into()
     } else {
         "JoinHandle { .. }".into()
@@ -673,7 +679,7 @@ impl Parser<'_> {
 
     /// Whether `ty` is std's `thread::Builder`, which Rawr's std holds.
     pub(super) fn is_thread_builder(&self, ty: &Ty) -> bool {
-        let path = format!("{}::thread::Builder", crate::std_facade::ROOT);
+        let path = format!("{}::thread::Builder", rawr_runtime::std_facade::ROOT);
         matches!(
             self.inference.resolve(ty),
             Ty::Host { proof, .. } if proof.definition.path().as_str() == path

@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Engine, INT, Scope};
+use rawr_runtime::{Engine, INT, Scope};
 
 #[test]
 fn test_expressions() {

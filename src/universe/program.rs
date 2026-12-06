@@ -8,11 +8,12 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{compile, Error, Outcome, Universe};
-use crate::features::Enabled;
-use crate::host::runtime::Registry;
 use crate::package::import::resident;
 use crate::package::snapshot::Snapshot;
-use crate::{future, island, reload, Dynamic, Engine, Shared};
+use crate::reload;
+use rawr_runtime::features::Enabled;
+use rawr_runtime::host::runtime::Registry;
+use rawr_runtime::{future, island, Dynamic, Engine, Shared};
 
 thread_local! {
     /// The runtime each generation after the first binds a generation of,
@@ -27,7 +28,7 @@ thread_local! {
 /// [`Program::call`], or runs its `main` with [`Program::run`].
 ///
 /// ```ignore
-/// let universe = rawr::universe::Universe::new(&Bindings, rawr::Access::all())?;
+/// let universe = rawr::universe::Universe::new(&Bindings, rawr_runtime::Access::all())?;
 /// let program = universe.load("program/src/main.rs")?;
 /// let reloader = program.reloader();
 /// std::thread::spawn(move || {
@@ -99,7 +100,7 @@ impl Sources {
             source,
         })?;
         let (_, text) = read(entry.clone())?;
-        if crate::frontmatter::is_script(&text) {
+        if rawr_runtime::frontmatter::is_script(&text) {
             return Ok(Self {
                 files: vec![(entry.clone(), text)],
                 entry,
@@ -459,7 +460,7 @@ fn admitted(state: Arc<State>, bootstrap: reload::installation::Bootstrap) {
 /// `main` ends goes to `engine`'s output, where the program's own
 /// `eprintln!` goes: a page shows it, as a terminal shows a process's.
 fn run_main(engine: &Engine) -> i32 {
-    let eprint = |text: &str| engine.write_output(crate::Output::Stderr, text);
+    let eprint = |text: &str| engine.write_output(rawr_runtime::Output::Stderr, text);
     let mut result = island::invoke_main();
     if let Some(Ok(value)) = &result
         && value.is::<future::Future>()
@@ -484,7 +485,7 @@ fn run_main(engine: &Engine) -> i32 {
     match result {
         None => 0,
         Some(Ok(value)) => {
-            let ended = crate::program::Termination::of(value);
+            let ended = rawr_runtime::program::Termination::of(value);
             if let Some(report) = ended.report() {
                 eprint(&format!("{report}\n"));
             }

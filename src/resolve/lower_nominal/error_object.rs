@@ -43,7 +43,7 @@ impl std::fmt::Debug for ErrorObject {
 /// `{error:?}` of a `main` that returned it.
 fn object(error: ErrorObject) -> Dynamic {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
-    REGISTERED.call_once(crate::host::debug::register::<ErrorObject>);
+    REGISTERED.call_once(rawr_runtime::host::debug::register::<ErrorObject>);
     Dynamic::from(error)
 }
 
@@ -65,7 +65,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
             debug: args[1].clone_cast::<ImmutableString>(),
             value: args[2].clone(),
             ty: any_object::Key::new(args[3].clone_cast::<ImmutableString>()),
-            source: crate::option::read(args[4]).flatten(),
+            source: rawr_runtime::option::read(args[4]).flatten(),
         })),
         PreludeOp::ErrorText => {
             let error = read(args[0])?;

@@ -12,8 +12,8 @@
 
 use super::corpus;
 
-use rawr::grain::{Compiler, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 /// What a run produced, in a form two runs can be compared on.
 ///

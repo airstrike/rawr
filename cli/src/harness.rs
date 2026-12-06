@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rawr::package::test::harness::{self, Tests};
 use rawr::package::Test;
-use rawr::{diagnostic, CallFnOptions, Dynamic, Engine, EvalAltResult, Scope, AST};
+use rawr_runtime::{diagnostic, CallFnOptions, Dynamic, Engine, EvalAltResult, Scope, AST};
 
 use crate::base;
 

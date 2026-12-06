@@ -114,7 +114,7 @@ impl Build {
             source,
         })?;
         let mut command = Command::new(executable);
-        rawr::features::Selection::selected().hand(&mut command);
+        rawr_runtime::features::Selection::selected().hand(&mut command);
         rawr_cli::color::hand(&mut command);
         let status = command
             .arg("run")

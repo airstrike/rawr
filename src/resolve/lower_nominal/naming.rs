@@ -1,10 +1,11 @@
 //! The names of generated functions, dispatchers and placeholders in the
 //! lowered text, and how a generated name reads in a diagnostic.
 
-use crate::ast::NOMINAL_MATCH_SENTINEL;
-use crate::naming::private_function_name;
-use crate::resolved;
-use crate::{method, ImmutableString};
+use crate::method;
+use rawr_runtime::ast::NOMINAL_MATCH_SENTINEL;
+use rawr_runtime::naming::private_function_name;
+use rawr_runtime::resolved;
+use rawr_runtime::ImmutableString;
 
 pub(super) const SENTINEL: &str = "__rawr_nominal_op_";
 pub(super) const METHOD_SENTINEL: &str = "__rawr_nominal_method_";
@@ -54,12 +55,12 @@ pub(super) fn method_name(definition: &method::Definition) -> String {
 
 /// A method's generated name, by its key, as `method_name` names its
 /// definition's.
-pub(super) fn method_key_name(key: &crate::item::Key) -> String {
+pub(super) fn method_key_name(key: &rawr_runtime::item::Key) -> String {
     stable(METHOD_SENTINEL, &method::symbol(key))
 }
 
 /// A function's generated name, by its key, as `method_name`.
-pub(super) fn function_name(key: &crate::item::Key) -> String {
+pub(super) fn function_name(key: &rawr_runtime::item::Key) -> String {
     stable(FUNCTION_SENTINEL, &private_function_name(key))
 }
 
@@ -68,7 +69,7 @@ pub(super) fn function_name(key: &crate::item::Key) -> String {
 /// numbered `part` (`Parser::numbering`): the part's numbering, then the
 /// digest of the body's identity, so a body's names never depend on the
 /// bodies before it (D1167.4).
-pub(super) fn body_numbering(part: &str, key: &crate::item::Key) -> ImmutableString {
+pub(super) fn body_numbering(part: &str, key: &rawr_runtime::item::Key) -> ImmutableString {
     format!("{}_", stable(part, &format!("{key:?}"))).into()
 }
 
@@ -175,7 +176,7 @@ fn identifier(trait_name: &str) -> std::borrow::Cow<'_, str> {
 pub(super) fn instance_text(arguments: &[resolved::Type]) -> String {
     arguments
         .iter()
-        .map(crate::resolved::full_type_name)
+        .map(rawr_runtime::resolved::full_type_name)
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -272,7 +273,7 @@ pub(super) fn try_operands_placeholder(index: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::body_numbering;
-    use crate::item::{Key, Kind};
+    use rawr_runtime::item::{Key, Kind};
 
     /// A body's ops and patterns are numbered by its identity in its part,
     /// never by how many the bodies before it lowered to, so a body a save

@@ -3,7 +3,8 @@
 //! reveal reads.
 
 use crate::package::compile::captured::tests::compiler;
-use crate::{host, package, resolve, Engine};
+use crate::{package, resolve};
+use rawr_runtime::{host, Engine};
 
 /// The package: a screen whose struct has a private field, a widget
 /// module that names a `State` of its own, as an iced app's modules do,
@@ -114,7 +115,8 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
     let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
     let program =
         resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
-    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime =
+        crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     let models =
         super::models::Models::new(&program, runtime, engine.host_registry().share(), &engine);
     let native = super::interface::Native::new(&program, &models.host);
@@ -129,7 +131,7 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
     )
     .unwrap();
     let source = (0..program.source.texts().count())
-        .map(crate::program::source::Id::from_index)
+        .map(rawr_runtime::program::source::Id::from_index)
         .find(|source| program.source.identity_at(*source).ends_with(file))
         .unwrap();
     (
@@ -253,7 +255,8 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
         }
     }
     let held = held.unwrap();
-    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime =
+        crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     let models =
         super::models::Models::new(&program, runtime, engine.host_registry().share(), &engine);
     let native = super::interface::Native::new(&program, &models.host);
@@ -326,7 +329,7 @@ fn lowered(
     // The schemas a body's patterns check, which their `Debug` leaves out.
     let mut schemas = Vec::new();
     ast.for_each_fn_def_mut(|function| {
-        schemas.push(crate::program::schema::symbol_id(&function.body));
+        schemas.push(rawr_runtime::program::schema::symbol_id(&function.body));
     });
     format!("{lowered}\n{schemas:?}")
 }

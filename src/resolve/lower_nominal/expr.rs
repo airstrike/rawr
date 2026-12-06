@@ -51,7 +51,7 @@ impl<'a> Parser<'a> {
                 "expected one of `.`, `;`, `?`, `else`, or an operator",
             ),
         };
-        let found = crate::parser::item::found(&token);
+        let found = rawr_runtime::parser::item::found(&token);
         let written = found
             .trim_start_matches("reserved ")
             .trim_start_matches("keyword ")
@@ -253,7 +253,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_expr(&mut self) -> Result<ParsedExpr, Error> {
         let head = self.models.global_head.take();
         let parameter = self.models.parameter_head.take();
-        let value = crate::eval::stack::with_room(|| self.parse_expr_in(false));
+        let value = rawr_runtime::eval::stack::with_room(|| self.parse_expr_in(false));
         self.models.global_head = head;
         self.models.parameter_head = parameter;
         value
@@ -378,7 +378,7 @@ impl<'a> Parser<'a> {
             &operand,
             &drain,
             vec![
-                crate::std_value::lazy::DRAIN.to_string().into(),
+                rawr_runtime::std_value::lazy::DRAIN.to_string().into(),
                 "()".into(),
             ],
         )?;
@@ -980,8 +980,8 @@ impl<'a> Parser<'a> {
                     },
                 );
                 let through_crate = segments > 1
-                    && !crate::std_table::is_root(&root)
-                    && root != crate::std_facade::ROOT;
+                    && !rawr_runtime::std_table::is_root(&root)
+                    && root != rawr_runtime::std_facade::ROOT;
                 let explicit = if matches!(self.peek(), Token::LessThan) {
                     Some(self.parse_trait_path_arguments()?)
                 } else {
@@ -1105,8 +1105,8 @@ impl<'a> Parser<'a> {
                     ty,
                     span: token_span,
                     lvalue: None,
-                    outcome: crate::host::usage::Outcome::Conservative,
-                    evaluation: crate::host::usage::Evaluation::Required,
+                    outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                    evaluation: rawr_runtime::host::usage::Evaluation::Required,
                 }
                 .retain_origin())
             }
@@ -1148,7 +1148,7 @@ impl<'a> Parser<'a> {
             }),
             // `throw`, `do`, `#{ .. }` and the like: rustc's syntax error.
             token => {
-                let found = crate::parser::item::found(&token);
+                let found = rawr_runtime::parser::item::found(&token);
                 let written = found
                     .trim_start_matches("reserved ")
                     .trim_start_matches("keyword ")
@@ -1210,8 +1210,8 @@ impl<'a> Parser<'a> {
             ty: block.value.ty,
             span: block.syntax,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -1431,7 +1431,7 @@ impl<'a> Parser<'a> {
             )]);
             return self.parse_primary();
         }
-        if crate::std_table::is_root(&name) && matches!(self.peek(), Token::DoubleColon) {
+        if rawr_runtime::std_table::is_root(&name) && matches!(self.peek(), Token::DoubleColon) {
             self.check_std_path(&name, name_span)?;
         }
         // `S::Error::custom(..)` or `S::f(..)` of a type parameter native
@@ -1850,13 +1850,13 @@ impl<'a> Parser<'a> {
         if !self.bindings.contains_key(name.as_str())
             && let Some((path, consumed, Token::DoubleColon)) = self.std_path_ahead(&name, |path| {
                 crate::resolve::std_pointer(path).is_some()
-                    || crate::std_value::counted::std_weak(path).is_some()
+                    || rawr_runtime::std_value::counted::std_weak(path).is_some()
             })
             && let Some((counter, weak)) = crate::resolve::std_pointer(&path)
                 .and_then(|pointer| Pointer::named(pointer).counter())
                 .map(|counter| (counter, false))
                 .or_else(|| {
-                    crate::std_value::counted::std_weak(&path)
+                    rawr_runtime::std_value::counted::std_weak(&path)
                         .map(|weak| (Counter::weak_named(weak), true))
                 })
         {
@@ -1958,11 +1958,14 @@ impl<'a> Parser<'a> {
                         .macros
                         .lookup(&name, self.models.context, name_span.start())
                     {
-                        crate::macros::Lookup::Later(definition) => {
+                        rawr_runtime::macros::Lookup::Later(definition) => {
                             crate::resolve::MacroScope::Later(definition)
                         }
-                        crate::macros::Lookup::Elsewhere => crate::resolve::MacroScope::Elsewhere,
-                        crate::macros::Lookup::Found(_) | crate::macros::Lookup::Missing => {
+                        rawr_runtime::macros::Lookup::Elsewhere => {
+                            crate::resolve::MacroScope::Elsewhere
+                        }
+                        rawr_runtime::macros::Lookup::Found(_)
+                        | rawr_runtime::macros::Lookup::Missing => {
                             crate::resolve::MacroScope::Undefined
                         }
                     };
@@ -2150,9 +2153,9 @@ impl<'a> Parser<'a> {
         #[cfg(feature = "rust-import")]
         if let Some(binding) = self.models.import(&name).cloned().filter(|_| !local)
             && let item::Import::Type { definition, owner } = binding.target
-            && let crate::host::type_def::Shape::Struct { form, .. } = definition.shape()
+            && let rawr_runtime::host::type_def::Shape::Struct { form, .. } = definition.shape()
         {
-            if matches!(form, crate::host::type_def::Form::Record)
+            if matches!(form, rawr_runtime::host::type_def::Form::Record)
                 && matches!(self.peek(), Token::LeftBrace)
             {
                 return self.parse_imported_struct(
@@ -2199,8 +2202,8 @@ impl<'a> Parser<'a> {
                 || matches!(self.peek_second(), Token::LessThan)
                     && match &model {
                         Nominal::Struct { item, .. } => match item.form {
-                            crate::item::StructForm::Unit => true,
-                            crate::item::StructForm::Tuple => self.turbofish_ends_path(),
+                            rawr_runtime::item::StructForm::Unit => true,
+                            rawr_runtime::item::StructForm::Tuple => self.turbofish_ends_path(),
                             _ => false,
                         },
                         Nominal::Enum { .. } => false,
@@ -2525,7 +2528,8 @@ impl<'a> Parser<'a> {
                 && items[0].imported_identity().is_some()
                 && matches!(
                     items[0].kind(),
-                    crate::host::item::Kind::Function | crate::host::item::Kind::AssociatedFunction
+                    rawr_runtime::host::item::Kind::Function
+                        | rawr_runtime::host::item::Kind::AssociatedFunction
                 )
             {
                 // The name's own text, which the item's proof points at. A
@@ -2541,8 +2545,8 @@ impl<'a> Parser<'a> {
                     .filter(|item| {
                         matches!(
                             item.kind(),
-                            crate::host::item::Kind::Function
-                                | crate::host::item::Kind::AssociatedFunction
+                            rawr_runtime::host::item::Kind::Function
+                                | rawr_runtime::host::item::Kind::AssociatedFunction
                         )
                     })
                     .map(|item| item.signature().parameters().len())
@@ -2726,8 +2730,8 @@ impl<'a> Parser<'a> {
                 binding: name,
                 ty: binding.ty.clone(),
             }),
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -2775,8 +2779,8 @@ pub(super) struct ParsedExpr {
     pub(super) ty: Ty,
     pub(super) span: Span,
     pub(super) lvalue: Option<Lvalue>,
-    pub(super) outcome: crate::host::usage::Outcome,
-    pub(super) evaluation: crate::host::usage::Evaluation,
+    pub(super) outcome: rawr_runtime::host::usage::Outcome,
+    pub(super) evaluation: rawr_runtime::host::usage::Evaluation,
 }
 
 impl ParsedExpr {

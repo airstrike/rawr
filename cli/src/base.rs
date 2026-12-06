@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use rawr::layer::{Claims, Sheet};
 use rawr::package::Cells;
-use rawr::{diagnostic, project, CallFnOptions, Dynamic, Engine, Scope};
+use rawr::project;
+use rawr_runtime::{diagnostic, CallFnOptions, Dynamic, Engine, Scope};
 
 /// A program as the command loaded it: the one parse every later step of
 /// the command uses, its facts and the parse cells it was loaded through.
@@ -52,7 +53,7 @@ impl Build {
     /// future is polled.
     #[must_use]
     pub fn parser(self) -> Engine {
-        let mut engine = rawr::future::facade::engine();
+        let mut engine = rawr_runtime::future::facade::engine();
         engine.set_test(self == Self::Test);
         engine
     }
@@ -160,7 +161,7 @@ pub fn uses(claims: &Claims) -> String {
 #[must_use]
 pub fn engine(build: Build) -> Engine {
     let mut engine = build.parser();
-    engine.set_access(rawr::Access::all());
+    engine.set_access(rawr_runtime::Access::all());
     engine
 }
 
@@ -182,7 +183,7 @@ pub enum Failed {
 
 /// Run a base program once: how its `main`'s output ends the process, as
 /// std's `Termination` reports it (a script without `main` succeeds).
-pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
+pub fn run(loaded: Loaded) -> Result<rawr_runtime::program::Termination, Failed> {
     let Loaded { target, graph, .. } = loaded;
     let target = &target;
     // The process exits when `main` returns, ending the threads the program
@@ -191,8 +192,8 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
     // What the program prints goes to the terminal, then to the run's
     // session, when it has one (#2288).
     #[cfg(unix)]
-    if rawr::teller::is_open() {
-        engine.on_output(rawr::teller::write);
+    if rawr_runtime::teller::is_open() {
+        engine.on_output(rawr_runtime::teller::write);
     }
     // The inspector serves from the start; its debugger is registered
     // with the running engine when a shell first needs it (#2297).
@@ -229,8 +230,9 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
         served.compiled(engine, std::sync::Arc::clone(&ast));
     }
     locate_panics(target, &positions);
-    let runtime =
-        |error: Box<rawr::EvalAltResult>| Failed::Panic(located(&error, target, &positions));
+    let runtime = |error: Box<rawr_runtime::EvalAltResult>| {
+        Failed::Panic(located(&error, target, &positions))
+    };
     let mut scope = Scope::new();
     let value = engine
         .eval_ast_with_scope::<Dynamic>(&mut scope, &ast)
@@ -240,7 +242,7 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
         if !value.is_unit() {
             println!("{value:?}");
         }
-        return Ok(rawr::program::Termination::of(Dynamic::UNIT));
+        return Ok(rawr_runtime::program::Termination::of(Dynamic::UNIT));
     };
     let returned = engine
         .call_fn_with_options::<Dynamic>(
@@ -251,7 +253,7 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
             (),
         )
         .map_err(runtime)?;
-    Ok(rawr::program::Termination::of(returned))
+    Ok(rawr_runtime::program::Termination::of(returned))
 }
 
 /// Locate a panic on any of the program's threads as [`located`] does.
@@ -268,7 +270,7 @@ pub(crate) fn locate_panics(
 /// lowered program: the compiler's `positions` map it back to its file,
 /// the entry or a module's, or to none in code it wrote.
 pub(crate) fn located(
-    error: &rawr::EvalAltResult,
+    error: &rawr_runtime::EvalAltResult,
     target: &project::Target,
     positions: &rawr::program::Positions,
 ) -> diagnostic::Report {
@@ -341,7 +343,7 @@ impl Served {
     /// The program `engine` runs compiled as `ast`: register the debugger
     /// now, or at a shell's first request for it. Its breakpoints are
     /// placed on `ast` then.
-    fn compiled(self, engine: &'static Engine, ast: std::sync::Arc<rawr::AST>) {
+    fn compiled(self, engine: &'static Engine, ast: std::sync::Arc<rawr_runtime::AST>) {
         let inspector = self.inspector;
         let register = move || {
             inspector.compiled(&ast);

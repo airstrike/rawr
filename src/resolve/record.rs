@@ -3,9 +3,9 @@
 //! as a type the crate's root writes, and compiled as an instance of its
 //! template beside those marked callers need (D629).
 
-use crate::item::type_ref::{Argument, Lifetime, Path, Segment, Type};
-use crate::item::Name;
-use crate::{ImmutableString, Span};
+use rawr_runtime::item::type_ref::{Argument, Lifetime, Path, Segment, Type};
+use rawr_runtime::item::Name;
+use rawr_runtime::{ImmutableString, Span};
 
 /// One recorded instance of a template: the path native code's call names
 /// it by, the types its named generic parameters take, as the crate's root
@@ -15,7 +15,7 @@ use crate::{ImmutableString, Span};
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Native {
     pub(crate) path: ImmutableString,
-    pub(crate) types: Box<[crate::resolved::Type]>,
+    pub(crate) types: Box<[rawr_runtime::resolved::Type]>,
     pub(crate) key: ImmutableString,
 }
 

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 
-use crate::features;
-use crate::features::cfg;
+use rawr_runtime::features;
+use rawr_runtime::features::cfg;
 
 /// The workspace `cargo metadata` describes from one manifest: its
 /// members, each with its library and binary targets.

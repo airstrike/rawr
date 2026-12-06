@@ -1,6 +1,7 @@
 use rawr::package::Compiler;
+use rawr::resolve;
 use rawr::resolve::compile;
-use rawr::{Engine, ParseErrorType, host, resolve};
+use rawr_runtime::{Engine, ParseErrorType, host};
 use std::fs;
 use std::path::{Path, PathBuf};
 

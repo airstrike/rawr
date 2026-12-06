@@ -10,9 +10,9 @@
 
 use super::corpus;
 
-use rawr::grain::format::{ReadError, WriteError};
-use rawr::grain::{Compiler, Program, Vm};
-use rawr::{Dynamic, Engine, INT, Scope};
+use rawr_runtime::grain::format::{ReadError, WriteError};
+use rawr_runtime::grain::{Compiler, Program, Vm};
+use rawr_runtime::{Dynamic, Engine, INT, Scope};
 
 /// What a run produced, in a form two runs can be compared on.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,7 +22,7 @@ struct Outcome {
 }
 
 /// A finished run, reduced to what two of them can be compared on.
-fn snapshot(scope: &Scope, result: Result<Dynamic, Box<rawr::EvalAltResult>>) -> Outcome {
+fn snapshot(scope: &Scope, result: Result<Dynamic, Box<rawr_runtime::EvalAltResult>>) -> Outcome {
     Outcome {
         result: result.map(|value| format!("{value:?}")).map_err(|err| format!("{err:?}")),
         scope: scope.iter_raw().map(|(name, _, value)| (name.to_string(), format!("{value:?}"))).collect(),
@@ -205,7 +205,7 @@ fn a_golden_artifact_written_by_an_older_build_still_runs() {
         // source is easy and silent. These are read off the *artifact*, so they say
         // what the encoder branch coverage actually is rather than what the source
         // looks like it should give.
-        let kinds: std::collections::BTreeSet<String> = rawr::grain::bytecode::disassemble(loaded.code())
+        let kinds: std::collections::BTreeSet<String> = rawr_runtime::grain::bytecode::disassemble(loaded.code())
             .map(|(_, op)| format!("{op:?}").split(['(', ' ', '{']).next().unwrap_or_default().to_string())
             .collect();
         for required in [
@@ -522,7 +522,7 @@ fn a_stripped_program_reports_an_address_the_host_can_resolve() {
     let address = vm.fault_pc().expect("a failed run must name an instruction");
 
     // Host: resolve what came back.
-    let site = rawr::grain::pos::resolve(&table, address as u32).expect("the failing instruction must have a recorded site");
+    let site = rawr_runtime::grain::pos::resolve(&table, address as u32).expect("the failing instruction must have a recorded site");
 
     // The site is the position rawr's own walker reports for the same failure.
     let walked = engine.eval_ast::<Dynamic>(&ast).expect_err("the walker must fail too");

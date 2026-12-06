@@ -2,9 +2,9 @@
 //! instance (`From<&str>`, `From<String>`) or Self type (`Half for f32`,
 //! `Half for f64`) is its own impl, which a call selects by rustc's rules.
 
-use crate::diagnostic::Source;
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::diagnostic::Source;
+use rawr_runtime::Engine;
 
 /// What `source` prints.
 fn printed(source: &str) -> String {

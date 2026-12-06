@@ -392,7 +392,7 @@ pub fn instructions(root: &Path) -> String {
         "rawr {} ({executable}) runs Rust programs for dev builds: a Cargo crate whose files start with `// rawr`, or one .rs file. It reloads them when you save.\n\
          Loop: `new` makes a crate. Edit its files with your own tools. `check` it. `run` a command-line program to its end with args and stdin, or `start` a window or long-running program and `wait` after each save to see it reload or fail. `screenshot` shows its window, and `move`, `click`, `drag`, `scroll`, `key` and `type` send it input, at positions in the screenshot's points. `inspect` reads its values while it runs. `break` pauses it at a line or a function, `eval` runs Rust where it is paused, `step` and `continue` go on from there, and `clear` removes breakpoints. `stop` ends it.\n\
          Relative paths start at {}.\n",
-        rawr::VERSION,
+        rawr_runtime::VERSION,
         root.display()
     );
     for binary in &installed {

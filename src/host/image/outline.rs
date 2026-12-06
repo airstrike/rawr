@@ -21,8 +21,8 @@
 //! of the same image (#1755). A body is read as it lies: each string it
 //! holds, borrowed, never a tree of values.
 
-use crate::host::outline::{Entry, Key, Outline, Reached};
 use rawr_import::surface::facade::image::Facade;
+use rawr_runtime::host::outline::{Entry, Key, Outline, Reached};
 use serde::de::{self, DeserializeSeed as _, IgnoredAny};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};

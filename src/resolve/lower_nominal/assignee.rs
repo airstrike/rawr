@@ -307,7 +307,7 @@ impl Parser<'_> {
                     || matches!(
                         self.named_model(name),
                         Some(Nominal::Struct { item, .. })
-                            if item.form == crate::item::StructForm::Tuple
+                            if item.form == rawr_runtime::item::StructForm::Tuple
                     )
             }
             [owner, variant] => self.variant_of(owner, variant).is_some_and(|unit| !unit),

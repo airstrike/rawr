@@ -1071,7 +1071,7 @@ impl<'a> Parser<'a> {
         self.note_drop_here(&items.as_str().into(), lhs.span, &lhs.ty)?;
         let entry = origin::Fragment::plain(format!(
             "{}({items}, {index}); {index} += 1; ",
-            crate::engine::KEYWORD_CLEAR
+            rawr_runtime::engine::KEYWORD_CLEAR
         ));
         let source = origin::Fragment::plain(format!("for {name} in {items}"));
         let looped = self.parse_for_body(

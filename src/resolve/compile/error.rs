@@ -1,9 +1,9 @@
 use std::fmt;
 
 use super::message;
-use crate::diagnostic::{self, Report, Source};
 use crate::resolve;
-use crate::{ImmutableString, ParseError, Position, Span};
+use rawr_runtime::diagnostic::{self, Report, Source};
+use rawr_runtime::{ImmutableString, ParseError, Position, Span};
 
 /// A failure to compile a program: its parse error or its resolution
 /// error, at its position, with the report rustc prints for it when the

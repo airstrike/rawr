@@ -4,8 +4,8 @@
 use super::ty::Int;
 use super::{span, text_end, unsigned_negation, Parser};
 use crate::resolve::Error;
-use crate::std_value::wide::Wide;
-use crate::Span;
+use rawr_runtime::std_value::wide::Wide;
+use rawr_runtime::Span;
 
 /// The lint's error for the literal `written`, whose number is `value`, of
 /// the type `kind`, at `at`.

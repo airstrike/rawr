@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Engine, EvalAltResult, INT, ParseErrorType};
+use rawr_runtime::{Engine, EvalAltResult, INT, ParseErrorType};
 
 #[test]
 fn test_stack_overflow_fn_calls() {
@@ -61,8 +61,8 @@ fn the_default_call_depth_is_rusts_in_every_build_and_grows_the_stack() {
         }
     ";
     let ast = Compiler::new(&engine).compile(script).unwrap();
-    let mut scope = rawr::Scope::new();
-    let counted: INT = engine.call_fn(&mut scope, &ast, "count", (5000 as INT, vec![rawr::Dynamic::from(1 as INT)])).unwrap();
+    let mut scope = rawr_runtime::Scope::new();
+    let counted: INT = engine.call_fn(&mut scope, &ast, "count", (5000 as INT, vec![rawr_runtime::Dynamic::from(1 as INT)])).unwrap();
     assert_eq!(counted, 1);
     let depth: INT = Compiler::new(&engine).eval(&format!("{script} Node {{ depth: 5000 }}.down()")).unwrap();
     assert_eq!(depth, 5000);

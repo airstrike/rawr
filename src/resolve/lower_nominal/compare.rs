@@ -154,7 +154,7 @@ pub(super) struct Comparison<'a, 'c> {
     pub(super) total: bool,
 }
 
-type Compared<T> = Result<T, crate::RawrError>;
+type Compared<T> = Result<T, rawr_runtime::RawrError>;
 
 impl Comparison<'_, '_> {
     /// Rust's `PartialOrd` (or `Ord`, when `total`) of `lhs` and `rhs`:
@@ -170,18 +170,18 @@ impl Comparison<'_, '_> {
         if let Some((lhs, rhs)) = stored_referents(lhs, rhs) {
             return self.compare(&lhs, &rhs, shape);
         }
-        if let Some((place, other, reversed)) = crate::place::get(lhs)
+        if let Some((place, other, reversed)) = rawr_runtime::place::get(lhs)
             .map(|place| (place, rhs, false))
-            .or_else(|| crate::place::get(rhs).map(|place| (place, lhs, true)))
+            .or_else(|| rawr_runtime::place::get(rhs).map(|place| (place, lhs, true)))
         {
             let result = place.invoke(
-                crate::place::Operation::Compare {
+                rawr_runtime::place::Operation::Compare {
                     total: self.total,
                     reversed,
                 },
                 &mut [other.clone()],
             )?;
-            return crate::option::read(&result)
+            return rawr_runtime::option::read(&result)
                 .ok_or_else(|| super::invariant("a native comparison lost its Option"))?
                 .map(|order| {
                     order
@@ -193,8 +193,8 @@ impl Comparison<'_, '_> {
         }
         // An `Rc` or `Arc` compares its value, as std's impls do.
         if let (Some(lhs), Some(rhs)) = (
-            crate::std_value::counted::value(lhs),
-            crate::std_value::counted::value(rhs),
+            rawr_runtime::std_value::counted::value(lhs),
+            rawr_runtime::std_value::counted::value(rhs),
         ) {
             return self.compare(&lhs, &rhs, shape);
         }
@@ -205,8 +205,10 @@ impl Comparison<'_, '_> {
                 }
             }
             Shape::Option(inner) => {
-                if let (Some(lhs), Some(rhs)) = (crate::option::read(lhs), crate::option::read(rhs))
-                {
+                if let (Some(lhs), Some(rhs)) = (
+                    rawr_runtime::option::read(lhs),
+                    rawr_runtime::option::read(rhs),
+                ) {
                     return match (lhs, rhs) {
                         (Some(lhs), Some(rhs)) => self.compare(&lhs, &rhs, inner),
                         (lhs, rhs) => Ok(Some(lhs.is_some().cmp(&rhs.is_some()))),
@@ -214,8 +216,10 @@ impl Comparison<'_, '_> {
                 }
             }
             Shape::Result(ok, err) => {
-                if let (Some(lhs), Some(rhs)) = (crate::result::read(lhs), crate::result::read(rhs))
-                {
+                if let (Some(lhs), Some(rhs)) = (
+                    rawr_runtime::result::read(lhs),
+                    rawr_runtime::result::read(rhs),
+                ) {
                     return match (lhs, rhs) {
                         (Ok(lhs), Ok(rhs)) => self.compare(&lhs, &rhs, ok),
                         (Err(lhs), Err(rhs)) => self.compare(&lhs, &rhs, err),
@@ -301,7 +305,7 @@ impl Comparison<'_, '_> {
             let ordering = if function == "cmp" {
                 Some(ordering)
             } else {
-                crate::option::read(&ordering)
+                rawr_runtime::option::read(&ordering)
                     .ok_or_else(|| invariant("`partial_cmp` did not give an `Option`"))?
             };
             return Ok(ordering
@@ -353,7 +357,10 @@ impl Comparison<'_, '_> {
         lhs: &Dynamic,
         rhs: &Dynamic,
     ) -> Compared<Option<std::cmp::Ordering>> {
-        if let (Some(lhs), Some(rhs)) = (crate::option::read(lhs), crate::option::read(rhs)) {
+        if let (Some(lhs), Some(rhs)) = (
+            rawr_runtime::option::read(lhs),
+            rawr_runtime::option::read(rhs),
+        ) {
             return match (lhs, rhs) {
                 (Some(lhs), Some(rhs)) => self.compare_plain(&lhs, &rhs),
                 (lhs, rhs) => Ok(Some(lhs.is_some().cmp(&rhs.is_some()))),
@@ -367,8 +374,8 @@ impl Comparison<'_, '_> {
         }
         // A `Cow` orders as what it derefs to.
         if let (Some(lhs), Some(rhs)) = (
-            crate::std_value::cow::payload(lhs),
-            crate::std_value::cow::payload(rhs),
+            rawr_runtime::std_value::cow::payload(lhs),
+            rawr_runtime::std_value::cow::payload(rhs),
         ) {
             return self.compare_plain(&lhs, &rhs);
         }
@@ -384,32 +391,38 @@ impl Comparison<'_, '_> {
         if let Some((lhs, rhs)) = stored_referents(lhs, rhs) {
             return self.equal(&lhs, &rhs);
         }
-        if let Some((place, other, reversed)) = crate::place::get(lhs)
+        if let Some((place, other, reversed)) = rawr_runtime::place::get(lhs)
             .map(|place| (place, rhs, false))
-            .or_else(|| crate::place::get(rhs).map(|place| (place, lhs, true)))
+            .or_else(|| rawr_runtime::place::get(rhs).map(|place| (place, lhs, true)))
         {
             return place
                 .invoke(
-                    crate::place::Operation::Equal { reversed },
+                    rawr_runtime::place::Operation::Equal { reversed },
                     &mut [other.clone()],
                 )?
                 .as_bool()
                 .map_err(|_| super::invariant("a native equality lost its bool"));
         }
         if let (Some(lhs), Some(rhs)) = (
-            crate::std_value::counted::value(lhs),
-            crate::std_value::counted::value(rhs),
+            rawr_runtime::std_value::counted::value(lhs),
+            rawr_runtime::std_value::counted::value(rhs),
         ) {
             return self.equal(&lhs, &rhs);
         }
-        if let (Some(lhs), Some(rhs)) = (crate::option::read(lhs), crate::option::read(rhs)) {
+        if let (Some(lhs), Some(rhs)) = (
+            rawr_runtime::option::read(lhs),
+            rawr_runtime::option::read(rhs),
+        ) {
             return match (lhs, rhs) {
                 (Some(lhs), Some(rhs)) => self.equal(&lhs, &rhs),
                 (lhs, rhs) => Ok(lhs.is_none() && rhs.is_none()),
             };
         }
 
-        if let (Some(lhs), Some(rhs)) = (crate::result::read(lhs), crate::result::read(rhs)) {
+        if let (Some(lhs), Some(rhs)) = (
+            rawr_runtime::result::read(lhs),
+            rawr_runtime::result::read(rhs),
+        ) {
             return match (lhs, rhs) {
                 (Ok(lhs), Ok(rhs)) | (Err(lhs), Err(rhs)) => self.equal(&lhs, &rhs),
                 _ => Ok(false),
@@ -423,8 +436,8 @@ impl Comparison<'_, '_> {
         }
         // A `Cow` compares what it derefs to, `Borrowed` or `Owned`.
         if let (Some(lhs), Some(rhs)) = (
-            crate::std_value::cow::payload(lhs),
-            crate::std_value::cow::payload(rhs),
+            rawr_runtime::std_value::cow::payload(lhs),
+            rawr_runtime::std_value::cow::payload(rhs),
         ) {
             return self.equal(&lhs, &rhs);
         }
@@ -527,29 +540,29 @@ pub(super) fn tag_unsigned(mut value: Dynamic, shape: &Shape) -> Dynamic {
         Shape::Plain => {}
         Shape::Unsigned => {
             if value.is_int() {
-                value.set_tag(crate::types::dynamic::UNSIGNED_TAG);
+                value.set_tag(rawr_runtime::types::dynamic::UNSIGNED_TAG);
             }
         }
         Shape::Single => {
             if value.is_float() {
-                value.set_tag(crate::types::dynamic::SINGLE_TAG);
+                value.set_tag(rawr_runtime::types::dynamic::SINGLE_TAG);
             }
         }
         Shape::Option(inner) => {
-            if let Some(Some(element)) = crate::option::read(&value) {
-                return crate::option::some(tag_unsigned(element, inner));
+            if let Some(Some(element)) = rawr_runtime::option::read(&value) {
+                return rawr_runtime::option::some(tag_unsigned(element, inner));
             }
         }
-        Shape::Result(ok, err) => match crate::result::read(&value) {
-            Some(Ok(element)) => return crate::result::ok(tag_unsigned(element, ok)),
-            Some(Err(element)) => return crate::result::err(tag_unsigned(element, err)),
+        Shape::Result(ok, err) => match rawr_runtime::result::read(&value) {
+            Some(Ok(element)) => return rawr_runtime::result::ok(tag_unsigned(element, ok)),
+            Some(Err(element)) => return rawr_runtime::result::err(tag_unsigned(element, err)),
             None => {}
         },
         Shape::Each(_) | Shape::Tuple(_) => {
             if let Shape::Tuple(_) = shape
                 && value.is_array()
             {
-                value.set_tag(crate::types::dynamic::TUPLE_TAG);
+                value.set_tag(rawr_runtime::types::dynamic::TUPLE_TAG);
             }
             if let Ok(mut array) = value.as_array_mut() {
                 for (index, element) in array.iter_mut().enumerate() {
@@ -726,7 +739,7 @@ impl<'a> Parser<'a> {
         if !self.models.host_items(&path).is_some_and(|items| {
             items
                 .iter()
-                .any(|item| item.kind() == crate::host::item::Kind::Method)
+                .any(|item| item.kind() == rawr_runtime::host::item::Kind::Method)
         }) {
             // An imported type compared with another type, as a
             // `rotation < 180.0` of `Degrees` or log's `level <=
@@ -761,7 +774,7 @@ impl<'a> Parser<'a> {
             items.iter().any(|item| {
                 matches!(
                     item.signature().parameters().first().map(|ty| ty.shape()),
-                    Some(crate::host::type_ref::Shape::Reference { mutable: false, .. })
+                    Some(rawr_runtime::host::type_ref::Shape::Reference { mutable: false, .. })
                 )
             })
         });
@@ -1186,7 +1199,7 @@ impl<'a> Parser<'a> {
         match self.inference.resolve(ty) {
             Ty::Tuple(members) => members.iter().all(|member| self.plain_equality(member)),
             Ty::Array { .. } | Ty::String | Ty::Str | Ty::Reference { .. } => false,
-            // std's ranges compare their bounds (`crate::std_value::range::read`), which the
+            // std's ranges compare their bounds (`rawr_runtime::std_value::range::read`), which the
             // runtime's `==` reads only of an `i64` range.
             range if range::parts(&range).is_some() => false,
             Ty::Script(..)
@@ -1407,7 +1420,10 @@ impl<'a> Parser<'a> {
 
     /// `Ordering::Less` after its first segment `first`: the variant's
     /// discriminant, the number of tokens up to its end, and that end.
-    pub(super) fn ordering_variant(&self, first: &str) -> Option<(crate::INT, usize, Position)> {
+    pub(super) fn ordering_variant(
+        &self,
+        first: &str,
+    ) -> Option<(rawr_runtime::INT, usize, Position)> {
         let mut ahead = self.input.clone();
         let mut segments = vec![ImmutableString::from(first)];
         let mut end = Position::NONE;
@@ -1768,14 +1784,20 @@ pub(super) fn compare_value(
         }
         Some(lhs.len().cmp(&rhs.len()))
     };
-    if let (Some(lhs), Some(rhs)) = (crate::option::read(lhs), crate::option::read(rhs)) {
+    if let (Some(lhs), Some(rhs)) = (
+        rawr_runtime::option::read(lhs),
+        rawr_runtime::option::read(rhs),
+    ) {
         return match (lhs, rhs) {
             (Some(lhs), Some(rhs)) => compare_value(&lhs, &rhs, models),
             (lhs, rhs) => Some(lhs.is_some().cmp(&rhs.is_some())),
         };
     }
     // `Ok` before `Err`, then their values, as std's derive orders them.
-    if let (Some(lhs), Some(rhs)) = (crate::result::read(lhs), crate::result::read(rhs)) {
+    if let (Some(lhs), Some(rhs)) = (
+        rawr_runtime::result::read(lhs),
+        rawr_runtime::result::read(rhs),
+    ) {
         return match (lhs, rhs) {
             (Ok(lhs), Ok(rhs)) | (Err(lhs), Err(rhs)) => compare_value(&lhs, &rhs, models),
             (lhs, rhs) => Some(lhs.is_err().cmp(&rhs.is_err())),
@@ -1788,20 +1810,20 @@ pub(super) fn compare_value(
         return Some(lhs.cmp(&rhs));
     }
     if let (Some(lhs), Some(rhs)) = (
-        lhs.read_lock::<crate::Instant>(),
-        rhs.read_lock::<crate::Instant>(),
+        lhs.read_lock::<rawr_runtime::Instant>(),
+        rhs.read_lock::<rawr_runtime::Instant>(),
     ) {
         return Some(lhs.cmp(&rhs));
     }
     if let (Some(lhs), Some(rhs)) = (
-        crate::std_value::cell::value(lhs),
-        crate::std_value::cell::value(rhs),
+        rawr_runtime::std_value::cell::value(lhs),
+        rawr_runtime::std_value::cell::value(rhs),
     ) {
         return compare_value(&lhs, &rhs, models);
     }
     if let (Some(lhs), Some(rhs)) = (
-        crate::std_value::counted::value(lhs),
-        crate::std_value::counted::value(rhs),
+        rawr_runtime::std_value::counted::value(lhs),
+        rawr_runtime::std_value::counted::value(rhs),
     ) {
         return compare_value(&lhs, &rhs, models);
     }
@@ -1814,16 +1836,16 @@ pub(super) fn compare_value(
     }
     // A `Cow` orders as what it derefs to.
     if let (Some(lhs), Some(rhs)) = (
-        crate::std_value::cow::payload(lhs),
-        crate::std_value::cow::payload(rhs),
+        rawr_runtime::std_value::cow::payload(lhs),
+        rawr_runtime::std_value::cow::payload(rhs),
     ) {
         return compare_value(&lhs, &rhs, models);
     }
     // Two of std's ranges, which have no order of their own: by their
     // structs, then their bounds, the order a set of them keeps.
     if let (Some(lhs), Some(rhs)) = (
-        crate::std_value::range::read(lhs),
-        crate::std_value::range::read(rhs),
+        rawr_runtime::std_value::range::read(lhs),
+        rawr_runtime::std_value::range::read(rhs),
     ) {
         let bound = |lhs: Option<&Dynamic>, rhs: Option<&Dynamic>| match (lhs, rhs) {
             (Some(lhs), Some(rhs)) => compare_value(lhs, rhs, models),
@@ -1848,8 +1870,8 @@ pub(super) fn compare_value(
         (Union::Char(lhs, ..), Union::Char(rhs, ..)) => Some(lhs.cmp(rhs)),
         // A `u64` a generic parameter holds is tagged as one.
         (Union::Int(lhs, tag, ..), Union::Int(rhs, other, ..))
-            if *tag == crate::types::dynamic::UNSIGNED_TAG
-                || *other == crate::types::dynamic::UNSIGNED_TAG =>
+            if *tag == rawr_runtime::types::dynamic::UNSIGNED_TAG
+                || *other == rawr_runtime::types::dynamic::UNSIGNED_TAG =>
         {
             Some((*lhs as u64).cmp(&(*rhs as u64)))
         }
@@ -1858,7 +1880,9 @@ pub(super) fn compare_value(
         (Union::Float(lhs, ..), Union::Float(rhs, ..)) => (**lhs).partial_cmp(&**rhs),
         (Union::Array(lhs, ..), Union::Array(rhs, ..)) => lexicographic(lhs, rhs),
         // An imported value keying a hashed collection.
-        (Union::Variant(..), Union::Variant(..)) => crate::host::value::host_compare(lhs, rhs),
+        (Union::Variant(..), Union::Variant(..)) => {
+            rawr_runtime::host::value::host_compare(lhs, rhs)
+        }
         // A derived `PartialOrd`: fields in declaration order; an enum's
         // variants by declaration order, then their payloads.
         (Union::Struct(lhs, ..), Union::Struct(rhs, ..)) if lhs.identity() == rhs.identity() => {
@@ -1935,8 +1959,8 @@ pub(super) fn allowed_type(allowed: &[Ty], ty: &Ty) -> bool {
 /// What `lhs` and `rhs` refer to when either is a stored `&mut`
 /// (`__rawr_ref`), each read; `None` when neither is one.
 fn stored_referents(lhs: &Dynamic, rhs: &Dynamic) -> Option<(Dynamic, Dynamic)> {
-    let left = crate::Engine::stored_referent(lhs);
-    let right = crate::Engine::stored_referent(rhs);
+    let left = rawr_runtime::Engine::stored_referent(lhs);
+    let right = rawr_runtime::Engine::stored_referent(rhs);
     if left.is_none() && right.is_none() {
         return None;
     }

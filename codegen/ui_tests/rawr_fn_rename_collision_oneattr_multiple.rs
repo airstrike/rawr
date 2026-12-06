@@ -1,4 +1,4 @@
-use rawr::plugin::*;
+use rawr_runtime::plugin::*;
 
 #[derive(Clone)]
 pub struct Point {

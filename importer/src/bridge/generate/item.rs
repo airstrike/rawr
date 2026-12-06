@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn items_split_at_their_ends_and_name_what_they_declare() {
         let source = "#[allow(dead_code)]\npub struct RawrFamily1;\n\n\
-            impl __rawr_internal::scope::Family for RawrFamily1 {\n    type Of<'x> = Vec<&'x str>;\n}\n\n\
+            impl __rawr_runtime::scope::Family for RawrFamily1 {\n    type Of<'x> = Vec<&'x str>;\n}\n\n\
             impl<'a, T: Clone> crate::Trait<T> for Wrapper<'a, T> {\n    fn f() { let _ = \"}{\"; let _ = '}'; // }\n    }\n}\n\
             /* } */ pub static TABLE: Table = Table { rows: &[] };\n\
             #[allow(unused_imports)]\npub use ::app::theme as _;\n\

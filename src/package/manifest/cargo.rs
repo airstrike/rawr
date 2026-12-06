@@ -11,8 +11,8 @@ use toml_edit::{Document, Item};
 
 use super::features::Features;
 use super::{byte_span, item_span, rust, Error};
-use crate::features::{Enabled, Operator};
-use crate::{Position, Span};
+use rawr_runtime::features::{Enabled, Operator};
+use rawr_runtime::{Position, Span};
 
 /// A validated Cargo package manifest at a Rawr project root.
 #[derive(Clone, Debug, Eq, PartialEq)]

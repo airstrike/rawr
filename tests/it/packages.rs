@@ -1,6 +1,7 @@
 use rawr::package::Compiler;
-use rawr::packages::Package;
-use rawr::{Engine, INT, Module, Scope, def_package};
+use rawr_runtime::def_package;
+use rawr_runtime::packages::Package;
+use rawr_runtime::{Engine, INT, Module, Scope};
 
 #[test]
 fn test_packages() {

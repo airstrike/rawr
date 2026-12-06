@@ -12,7 +12,7 @@
 //!   `cargo check` (D572.5).
 //! - A program both accept must print what rustc's build prints.
 
-use crate::{Dynamic, Engine, Scope};
+use rawr_runtime::{Dynamic, Engine, Scope};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -60,14 +60,14 @@ pub(super) const BORROW_CODES: &[&str] = &[
     "E0597",
     "E0621",
     "E0716",
-    crate::diagnostic::code::LIFETIME,
+    rawr_runtime::diagnostic::code::LIFETIME,
 ];
 
 /// Whether rawr's `code` is rustc's `recorded` one. rustc's "lifetime may
 /// not live long enough" has no code: `record.py` writes `lifetime` for it,
 /// and wrote `error` before it did.
 fn same_code(code: &str, recorded: &str) -> bool {
-    code == recorded || code == crate::diagnostic::code::LIFETIME && recorded == "error"
+    code == recorded || code == rawr_runtime::diagnostic::code::LIFETIME && recorded == "error"
 }
 
 fn load(path: &Path) -> Result<crate::package::Graph, Verdict> {
@@ -84,8 +84,8 @@ fn load(path: &Path) -> Result<crate::package::Graph, Verdict> {
 
 fn verdict(error: &crate::package::Error) -> Verdict {
     let (code, line) = match error.report() {
-        Ok(report) if report.code() == crate::diagnostic::code::BORROW_OUTLIVES => (
-            crate::diagnostic::code::LIFETIME.to_string(),
+        Ok(report) if report.code() == rawr_runtime::diagnostic::code::BORROW_OUTLIVES => (
+            rawr_runtime::diagnostic::code::LIFETIME.to_string(),
             report
                 .labels()
                 .first()
@@ -132,7 +132,7 @@ fn run(path: &Path) -> Result<String, String> {
     let mut engine = Engine::new();
     let sink = Arc::clone(&printed);
     engine.on_output(move |output, text| {
-        if matches!(output, crate::Output::Stdout) {
+        if matches!(output, rawr_runtime::Output::Stdout) {
             sink.lock()
                 .expect("an unpoisoned print buffer")
                 .push_str(text);
@@ -150,7 +150,7 @@ fn run(path: &Path) -> Result<String, String> {
     if let Some(main) = main {
         let _: Dynamic = engine
             .call_fn_with_options::<Dynamic>(
-                crate::CallFnOptions::new()
+                rawr_runtime::CallFnOptions::new()
                     .eval_ast(false)
                     .rewind_scope(false),
                 &mut scope,

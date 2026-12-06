@@ -6,7 +6,7 @@
 //! reads `v[i]`, and `*x = ..` (or `x.push(..)`) writes it there.
 
 use super::*;
-use crate::engine::{
+use rawr_runtime::engine::{
     HELD_STEPS, KEYWORD_HELD, KEYWORD_LOCATE, KEYWORD_SHARE, KEYWORD_THIS, KEYWORD_THROUGH,
 };
 
@@ -633,7 +633,10 @@ impl Parser<'_> {
         let shadowed = !self.in_async_body() && self.root_shadowed_later(&root);
         let base = if shadowed {
             let holder = self.temporary("walked");
-            head += &format!("let {holder} = {}{root}; ", crate::engine::KEYWORD_SLOT_OF);
+            head += &format!(
+                "let {holder} = {}{root}; ",
+                rawr_runtime::engine::KEYWORD_SLOT_OF
+            );
             format!("{KEYWORD_THROUGH}{holder}")
         } else {
             root.clone()
@@ -740,8 +743,8 @@ impl Parser<'_> {
                     ty: target,
                     place,
                 }),
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             };
             let output = std::mem::take(&mut self.output);
             let last_type = self.last_type.clone();
@@ -978,7 +981,7 @@ impl Parser<'_> {
         end: Position,
     ) -> Result<ParsedExpr, Error> {
         let expression = span(value.span.start(), end);
-        let elements = self.view_call(value, crate::eval::view::ELEMENTS, "()".into())?;
+        let elements = self.view_call(value, rawr_runtime::eval::view::ELEMENTS, "()".into())?;
         let item = Ty::Reference {
             mutable: true,
             target: Box::new(element),
@@ -1440,7 +1443,7 @@ impl PlacePattern {
     /// What the switch is on: the place, through the scrutinee's path.
     pub(super) fn operand(&self, scrutinee: &str) -> String {
         let through = if self.optional {
-            crate::engine::KEYWORD_SOME_THROUGH
+            rawr_runtime::engine::KEYWORD_SOME_THROUGH
         } else {
             KEYWORD_THROUGH
         };
@@ -1548,7 +1551,7 @@ fn located_root(base: &str, by_name: bool) -> Option<String> {
     Some(if by_name && local != KEYWORD_THIS {
         format!("{local:?}")
     } else {
-        format!("{}{local}", crate::engine::KEYWORD_SLOT_OF)
+        format!("{}{local}", rawr_runtime::engine::KEYWORD_SLOT_OF)
     })
 }
 
@@ -1672,7 +1675,7 @@ impl Parser<'_> {
         // A range of elements is matched where the reference to it reaches
         // (`view.rs`), which a binding of it whole is.
         let located = if matches!(lvalue, Lvalue::Slice(_)) {
-            origin::Fragment::call(crate::engine::KEYWORD_REF, [located])
+            origin::Fragment::call(rawr_runtime::engine::KEYWORD_REF, [located])
         } else {
             located
         };
@@ -2053,22 +2056,29 @@ pub(super) fn path_invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
         let value = args[2].take();
         // A native place is stored into where it is (D651): its own
         // handle, given back after the place was used, stores nothing.
-        return at_path(args[0], &path, |leaf| match crate::place::get(leaf) {
-            Some(place)
-                if crate::place::get(&value).is_some_and(|other| place.same_storage(&other)) =>
-            {
-                Ok(Dynamic::UNIT)
-            }
-            Some(place) => place.invoke(crate::place::Operation::Store, &mut [value]),
-            None => {
-                *leaf = value;
-                Ok(Dynamic::UNIT)
+        return at_path(args[0], &path, |leaf| {
+            match rawr_runtime::place::get(leaf) {
+                Some(place)
+                    if rawr_runtime::place::get(&value)
+                        .is_some_and(|other| place.same_storage(&other)) =>
+                {
+                    Ok(Dynamic::UNIT)
+                }
+                Some(place) => place.invoke(rawr_runtime::place::Operation::Store, &mut [value]),
+                None => {
+                    *leaf = value;
+                    Ok(Dynamic::UNIT)
+                }
             }
         })?;
     }
-    at_path(args[0], &path, |leaf| match crate::place::get(leaf) {
-        Some(place) if place.copies() => place.invoke(crate::place::Operation::Copy, &mut []),
-        _ => Ok(leaf.clone()),
+    at_path(args[0], &path, |leaf| {
+        match rawr_runtime::place::get(leaf) {
+            Some(place) if place.copies() => {
+                place.invoke(rawr_runtime::place::Operation::Copy, &mut [])
+            }
+            _ => Ok(leaf.clone()),
+        }
     })?
 }
 
@@ -2086,7 +2096,7 @@ fn at_path<R>(
     // Below a native sequence, the path names a native element's own
     // place, which a read copies only when it is `Copy` (D651).
     #[cfg(feature = "rust-import")]
-    if let Some(place) = crate::place::get(value) {
+    if let Some(place) = rawr_runtime::place::get(value) {
         let mut element = place.project(
             usize::try_from(index).map_err(|_| invariant("a place's path step is negative"))?,
         )?;
@@ -2126,7 +2136,7 @@ fn at_path<R>(
         }
         _ => {
             let mut option = value
-                .write_lock::<crate::option::Value>()
+                .write_lock::<rawr_runtime::option::Value>()
                 .ok_or_else(|| invariant("a place's path steps into a value without parts"))?;
             let inner = option
                 .as_mut()

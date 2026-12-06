@@ -1,9 +1,9 @@
 //! Compiling and authorizing a program, and why that fails.
 
 use crate::package::Compiler;
-use crate::program;
 use crate::resolve::compile;
-use crate::{Engine, Shared};
+use rawr_runtime::program;
+use rawr_runtime::{Engine, Shared};
 use std::error::Error as StdError;
 use std::fmt;
 
@@ -58,7 +58,7 @@ impl From<program::Error> for Error {
 pub fn authority(
     engine: &Shared<Engine>,
     script: impl AsRef<str>,
-) -> Result<program::Authority, Error> {
+) -> Result<crate::program::Authority, Error> {
     let executable = Compiler::new(engine).compile_executable(script)?;
-    program::Authority::new(engine, executable).map_err(Into::into)
+    crate::program::Authority::new(engine, executable).map_err(Into::into)
 }

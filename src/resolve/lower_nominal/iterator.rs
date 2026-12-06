@@ -297,8 +297,8 @@ impl Parser<'_> {
                     binding: iterator.as_str().into(),
                     ty: ty.clone(),
                 }),
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             }
         };
         let called = match id {
@@ -398,10 +398,10 @@ impl Parser<'_> {
             return Ok(false);
         };
         self.closure_count += 1;
-        let key = crate::item::Key::closure(callable, self.closure_count);
+        let key = rawr_runtime::item::Key::closure(callable, self.closure_count);
         let sink = origin::Fragment::plain(format!(
             "{}({}); ",
-            crate::eval::machine::AWAIT,
+            rawr_runtime::eval::machine::AWAIT,
             pipeline.item
         ));
         let mut body = origin::Fragment::plain("{ ");
@@ -431,7 +431,7 @@ impl Parser<'_> {
             held: origin::Fragment::default(),
             // A crate may clone the iterator part way through, as a Rust
             // iterator's clone copies its state (#1056).
-            frames: crate::eval::machine::Frames::Copied,
+            frames: rawr_runtime::eval::machine::Frames::Copied,
         });
         let mut prelude = std::mem::take(&mut value.prelude);
         prelude.push(code);
@@ -447,8 +447,8 @@ impl Parser<'_> {
             },
             span: value.span,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         };
         self.host_callable(&mut step)?;
         let callable = std::mem::replace(&mut step.ty, Ty::iter(item));
@@ -567,7 +567,9 @@ impl Parser<'_> {
             (Some(high), false) => self.prelude_op(
                 super::PreludeOp::RangeNew,
                 [
-                    crate::std_value::range::CHAR_RANGE.to_string().into(),
+                    rawr_runtime::std_value::range::CHAR_RANGE
+                        .to_string()
+                        .into(),
                     low.rendered_source(),
                     high.rendered_source(),
                 ],
@@ -575,7 +577,9 @@ impl Parser<'_> {
             (Some(high), true) => self.prelude_op(
                 super::PreludeOp::RangeNew,
                 [
-                    crate::std_value::range::INCLUSIVE_OF.to_string().into(),
+                    rawr_runtime::std_value::range::INCLUSIVE_OF
+                        .to_string()
+                        .into(),
                     low.rendered_source(),
                     high.rendered_source(),
                 ],
@@ -583,7 +587,7 @@ impl Parser<'_> {
             (None, _) => self.prelude_op(
                 super::PreludeOp::RangeNew,
                 [
-                    crate::std_value::range::Open::From
+                    rawr_runtime::std_value::range::Open::From
                         .code()
                         .to_string()
                         .into(),
@@ -593,7 +597,7 @@ impl Parser<'_> {
             ),
         };
         let ty = match (high, inclusive) {
-            (None, _) => Ty::OpenRange(crate::std_value::range::Open::From, Box::new(item)),
+            (None, _) => Ty::OpenRange(rawr_runtime::std_value::range::Open::From, Box::new(item)),
             (Some(_), false) => Ty::Range(Box::new(item)),
             (Some(_), true) => match self.inference.resolve(&item) {
                 Ty::Int(kind) => Ty::InclusiveRange(kind),
@@ -818,7 +822,10 @@ impl Parser<'_> {
         let lazy = self.push_op(Op::Prelude(PreludeOp::Lazy));
         (
             lazy,
-            vec![crate::std_value::lazy::NEXT.to_string().into(), "()".into()],
+            vec![
+                rawr_runtime::std_value::lazy::NEXT.to_string().into(),
+                "()".into(),
+            ],
         )
     }
 
@@ -877,9 +884,9 @@ impl Parser<'_> {
         {
             setup.push_text(format!(
                 "let {SELF_CAPTURE} = {share}({slot}{this}); ",
-                share = crate::engine::KEYWORD_SHARE,
-                slot = crate::engine::KEYWORD_SLOT_OF,
-                this = crate::engine::KEYWORD_THIS,
+                share = rawr_runtime::engine::KEYWORD_SHARE,
+                slot = rawr_runtime::engine::KEYWORD_SLOT_OF,
+                this = rawr_runtime::engine::KEYWORD_THIS,
             ));
             let mut shared = place.clone();
             shared.lvalue = Some(Lvalue::Field(lvalue::Field {
@@ -1124,7 +1131,7 @@ impl Parser<'_> {
         let resume = self.temporary("resume");
         let sink = origin::Fragment::plain(format!(
             "{}({}); ",
-            crate::eval::machine::AWAIT,
+            rawr_runtime::eval::machine::AWAIT,
             pipeline.item
         ));
         let mut step = origin::Fragment::plain(format!("|{resume}| {{ "));
@@ -1134,7 +1141,7 @@ impl Parser<'_> {
             PreludeOp::Lazy,
             [
                 step,
-                crate::std_value::lazy::NEW.to_string().into(),
+                rawr_runtime::std_value::lazy::NEW.to_string().into(),
                 "()".into(),
             ],
         );
@@ -1291,7 +1298,10 @@ impl Parser<'_> {
         // `ExactSizeIterator` for it does.
         if matches!(
             range,
-            Some(crate::std_value::range::Kind::Range | crate::std_value::range::Kind::Inclusive)
+            Some(
+                rawr_runtime::std_value::range::Kind::Range
+                    | rawr_runtime::std_value::range::Kind::Inclusive
+            )
         ) {
             pipeline.exact = true;
         }
@@ -2586,7 +2596,7 @@ impl Parser<'_> {
                         // What `peek` sees is kept for the `next` after it.
                         let mut source = origin::Fragment::plain(format!(
                             "{{ let {peeked} = {binding}.{lazy}({}, ()); ",
-                            crate::std_value::lazy::PEEK
+                            rawr_runtime::std_value::lazy::PEEK
                         ));
                         match test {
                             None => source.push_text(&peeked),
@@ -2598,7 +2608,7 @@ impl Parser<'_> {
                                 source.push(test);
                                 source.push_text(format!(
                                     " {{ {binding}.{lazy}({}, ()) }} else {{ ",
-                                    crate::std_value::lazy::NEXT
+                                    rawr_runtime::std_value::lazy::NEXT
                                 ));
                                 let empty = none(self);
                                 source.push(empty);
@@ -2831,7 +2841,10 @@ impl Parser<'_> {
             Source::Items { values } => {
                 let lazy = self.push_op(Op::Prelude(PreludeOp::Lazy));
                 let mut length = values.clone();
-                length.push_text(format!(".{lazy}({}, ())", crate::std_value::lazy::LEN));
+                length.push_text(format!(
+                    ".{lazy}({}, ())",
+                    rawr_runtime::std_value::lazy::LEN
+                ));
                 length
             }
         }
@@ -2956,7 +2969,10 @@ impl Parser<'_> {
                     Some(Source::Items { values }) => {
                         let mut copy = values.surrounded("(", ")");
                         let lazy = self.push_op(Op::Prelude(PreludeOp::Lazy));
-                        copy.push_text(format!(".{lazy}({}, ())", crate::std_value::lazy::DRAIN));
+                        copy.push_text(format!(
+                            ".{lazy}({}, ())",
+                            rawr_runtime::std_value::lazy::DRAIN
+                        ));
                         copy
                     }
                     _ => self.materialized(pipeline),
@@ -3056,16 +3072,16 @@ pub(super) fn collect_try(kinds: [INT; 2], items: Dynamic) -> RawrResult {
     let items = items
         .into_array()
         .map_err(|_| invariant("collected items are not an array"))?;
-    let mut payloads = crate::Array::with_capacity(items.len());
+    let mut payloads = rawr_runtime::Array::with_capacity(items.len());
     for item in items {
         let payload = if kinds[0] == COLLECT_RESULT {
-            match crate::result::read(&item) {
+            match rawr_runtime::result::read(&item) {
                 Some(Ok(payload)) => payload,
                 Some(Err(_)) => return Ok(item),
                 None => return Err(invariant("a collected item is not a `Result`")),
             }
         } else {
-            match crate::option::read(&item) {
+            match rawr_runtime::option::read(&item) {
                 Some(Some(payload)) => payload,
                 Some(None) => return Ok(item),
                 None => return Err(invariant("a collected item is not an `Option`")),
@@ -3086,8 +3102,8 @@ pub(super) fn collect_try(kinds: [INT; 2], items: Dynamic) -> RawrResult {
         Dynamic::from_array(payloads)
     };
     Ok(if kinds[0] == COLLECT_RESULT {
-        crate::result::ok(collected)
+        rawr_runtime::result::ok(collected)
     } else {
-        crate::option::some(collected)
+        rawr_runtime::option::some(collected)
     })
 }

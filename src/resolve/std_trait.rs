@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use super::{host, item, program};
-use crate::std_table::{self, Namespace, Stability};
-use crate::Span;
+use rawr_runtime::std_table::{self, Namespace, Stability};
+use rawr_runtime::Span;
 
 /// The edition whose prelude a program sees.
 const EDITION: &str = "2024";
@@ -20,7 +20,7 @@ thread_local! {
     /// The std traits the program being resolved names by a path
     /// (`std::ops::Deref`, `fmt::Write` after `use std::fmt;`), by the
     /// name each is known by (`known`), which its bounds and impls carry.
-    static WRITTEN: RefCell<BTreeMap<crate::ImmutableString, &'static str>> =
+    static WRITTEN: RefCell<BTreeMap<rawr_runtime::ImmutableString, &'static str>> =
         const { RefCell::new(BTreeMap::new()) };
 
     /// What each resolution under way that is kept wrote of `WRITTEN`,
@@ -30,7 +30,7 @@ thread_local! {
 
 /// One path's naming of a std trait: the name it is known by and the
 /// trait's definition.
-pub(crate) type Written = (crate::ImmutableString, &'static str);
+pub(crate) type Written = (rawr_runtime::ImmutableString, &'static str);
 
 /// Start resolving a program: no std trait is named by a path yet.
 pub(crate) fn begin() {
@@ -40,7 +40,7 @@ pub(crate) fn begin() {
 /// The program names the std trait `definition`, known by `name`, by a
 /// path.
 pub(crate) fn written(name: &str, definition: &'static str) {
-    let name = crate::ImmutableString::from(name);
+    let name = rawr_runtime::ImmutableString::from(name);
     WRITING.with_borrow_mut(|writing| {
         for frame in writing.iter_mut() {
             frame.push((name.clone(), definition));
@@ -241,14 +241,14 @@ fn resolve(
     // pins, as a `Pin` is to rawr (D1142.6): the declaration a bound by the
     // trait is checked against.
     let source = source.replace("self: std::pin::Pin<&mut Self>", "&mut self");
-    let mut parsed = crate::parser::parse_trait(&source)?;
-    let attempt = |parsed: crate::item::Trait| {
+    let mut parsed = rawr_runtime::parser::parse_trait(&source)?;
+    let attempt = |parsed: rawr_runtime::item::Trait| {
         super::resolve_item(
-            crate::item::Id::from_index(0),
+            rawr_runtime::item::Id::from_index(0),
             program::source::Id::ROOT,
             None,
             None,
-            crate::item::Parsed::Trait(parsed),
+            rawr_runtime::item::Parsed::Trait(parsed),
             &BTreeMap::new(),
             host,
             #[cfg(feature = "rust-import")]
@@ -628,7 +628,7 @@ const HASHER: &str = "core::hash::Hasher";
 /// `items` brings into scope, whose methods a call on std's value names,
 /// joins `traits`. `next` numbers their items.
 pub(crate) fn impls(
-    traits: &mut BTreeMap<crate::ImmutableString, item::Trait>,
+    traits: &mut BTreeMap<rawr_runtime::ImmutableString, item::Trait>,
     items: &[item::Shell],
     next: usize,
     host: &host::Registry,
@@ -644,7 +644,7 @@ pub(crate) fn impls(
         let Some(definition) = std_table::stable_trait(&qualified) else {
             continue;
         };
-        let known = crate::ImmutableString::from(self::known(definition));
+        let known = rawr_runtime::ImmutableString::from(self::known(definition));
         if traits.contains_key(&known) || declared.contains(&name) {
             continue;
         }
@@ -656,7 +656,7 @@ pub(crate) fn impls(
     }
     // std's `Hash` impls bound their hasher by `Hasher`, which the program
     // then names too.
-    let hasher = crate::ImmutableString::from(known(HASHER));
+    let hasher = rawr_runtime::ImmutableString::from(known(HASHER));
     if traits
         .values()
         .any(|declared| declared.std == Some(super::std_hash::HASH))
@@ -687,16 +687,16 @@ pub(crate) fn impls(
             );
         for (source, own) in written {
             let source = source.replace("{trait}", name);
-            let Some(parsed) = crate::parser::parse_impl(&source) else {
+            let Some(parsed) = rawr_runtime::parser::parse_impl(&source) else {
                 continue;
             };
             let types = own.iter().cloned().collect::<BTreeMap<_, _>>();
             let Ok(mut shell) = super::resolve_item(
-                crate::item::Id::from_index(next + shells.len()),
+                rawr_runtime::item::Id::from_index(next + shells.len()),
                 program::source::Id::ROOT,
                 None,
                 None,
-                crate::item::Parsed::Impl(parsed),
+                rawr_runtime::item::Parsed::Impl(parsed),
                 &types,
                 host,
                 #[cfg(feature = "rust-import")]
@@ -717,7 +717,7 @@ pub(crate) fn impls(
             if let Some(item::TraitImpl::User { name: written, .. }) = &mut implemented.trait_ {
                 written.text = name.clone();
             }
-            let text = crate::ImmutableString::from(source);
+            let text = rawr_runtime::ImmutableString::from(source);
             for function in implemented.functions.iter_mut() {
                 function.body.text = Some(text.clone());
             }
@@ -752,11 +752,11 @@ fn sources(definition: &str) -> Vec<String> {
 /// `Self::Name` in `ty` as `<Self as trait_name>::Name` for each of the
 /// trait's own associated types `own`.
 fn qualify(
-    ty: &mut crate::resolved::Type,
-    trait_name: &crate::ImmutableString,
-    own: &[crate::ImmutableString],
+    ty: &mut rawr_runtime::resolved::Type,
+    trait_name: &rawr_runtime::ImmutableString,
+    own: &[rawr_runtime::ImmutableString],
 ) {
-    use crate::resolved::{Argument, Target, Type};
+    use rawr_runtime::resolved::{Argument, Target, Type};
     match ty {
         Type::Unit(_) => {}
         Type::Tuple { members, .. } => {
@@ -784,7 +784,9 @@ fn qualify(
 
 /// The program's `use` bindings, by name: what a trait's name resolves
 /// through.
-pub(crate) fn uses(items: &[item::Shell]) -> Vec<(crate::ImmutableString, crate::ImmutableString)> {
+pub(crate) fn uses(
+    items: &[item::Shell],
+) -> Vec<(rawr_runtime::ImmutableString, rawr_runtime::ImmutableString)> {
     items
         .iter()
         .filter_map(|shell| match &shell.kind {
@@ -802,7 +804,7 @@ pub(crate) fn uses(items: &[item::Shell]) -> Vec<(crate::ImmutableString, crate:
 pub(crate) fn declarations(
     items: &[item::Shell],
     host: &host::Registry,
-) -> BTreeMap<crate::ImmutableString, item::Trait> {
+) -> BTreeMap<rawr_runtime::ImmutableString, item::Trait> {
     let declared = items
         .iter()
         .filter_map(|shell| match &shell.kind {
@@ -810,9 +812,10 @@ pub(crate) fn declarations(
             _ => None,
         })
         .collect::<std::collections::BTreeSet<_>>();
-    let mut named = Vec::<crate::ImmutableString>::new();
-    let mut overridden = BTreeMap::<crate::ImmutableString, Vec<crate::ImmutableString>>::new();
-    let generics = |generics: &[item::Generic], named: &mut Vec<crate::ImmutableString>| {
+    let mut named = Vec::<rawr_runtime::ImmutableString>::new();
+    let mut overridden =
+        BTreeMap::<rawr_runtime::ImmutableString, Vec<rawr_runtime::ImmutableString>>::new();
+    let generics = |generics: &[item::Generic], named: &mut Vec<rawr_runtime::ImmutableString>| {
         for generic in generics {
             named.extend(generic.traits.iter().map(|name| name.text.clone()));
             // A crate trait's std supertraits, as `Future` of sipper's
@@ -827,7 +830,7 @@ pub(crate) fn declarations(
             );
         }
     };
-    let signature = |function: &item::Function, named: &mut Vec<crate::ImmutableString>| {
+    let signature = |function: &item::Function, named: &mut Vec<rawr_runtime::ImmutableString>| {
         for parameter in function.parameters.iter() {
             objects(&parameter.ty, named);
         }
@@ -918,10 +921,11 @@ pub(crate) fn declarations(
 /// The trait of each trait object `ty` holds (`Display` of `Vec<Box<dyn
 /// Display>>`), which a std trait is when the program names no own, and
 /// one known by its path (`dyn std::io::Write`).
-fn objects(ty: &crate::resolved::Type, named: &mut Vec<crate::ImmutableString>) {
-    use crate::resolved::{Argument, Type};
+fn objects(ty: &rawr_runtime::resolved::Type, named: &mut Vec<rawr_runtime::ImmutableString>) {
+    use rawr_runtime::resolved::{Argument, Type};
     if let Some(name) = ty.dyn_trait()
-        && (!crate::resolved::is_native_trait(name) || std_table::stable_trait(name).is_some())
+        && (!rawr_runtime::resolved::is_native_trait(name)
+            || std_table::stable_trait(name).is_some())
     {
         named.push(name.into());
     }
@@ -935,7 +939,7 @@ fn objects(ty: &crate::resolved::Type, named: &mut Vec<crate::ImmutableString>) 
         Type::Reference { target, .. } => objects(target, named),
         Type::Path(path) => {
             // `<S as std::future::Future>::Output`: the trait it writes.
-            if let crate::resolved::Target::Projection(base, written) = &path.target {
+            if let rawr_runtime::resolved::Target::Projection(base, written) = &path.target {
                 named.extend(written.iter().cloned());
                 objects(base, named);
             }
@@ -1018,8 +1022,8 @@ mod tests {
             .map(|(function, provided)| {
                 let receiver = match &function.receiver {
                     None => "",
-                    Some(crate::item::Receiver::Shared(_)) => "&self ",
-                    Some(crate::item::Receiver::Mutable(_)) => "&mut self ",
+                    Some(rawr_runtime::item::Receiver::Shared(_)) => "&self ",
+                    Some(rawr_runtime::item::Receiver::Mutable(_)) => "&mut self ",
                     Some(_) => "self ",
                 };
                 format!(

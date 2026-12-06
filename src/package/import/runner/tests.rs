@@ -1,4 +1,5 @@
-use crate::{host, package::import::runner, Engine};
+use crate::package::import::runner;
+use rawr_runtime::{host, Engine};
 
 /// `text` with each facade proof written as `Fingerprint`: a held facade's
 /// proof is the digest its image carries, a built one's its slices.

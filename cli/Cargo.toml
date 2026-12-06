@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 rawr = { path = "..", features = ["debugging", "syntax"] }
+rawr-runtime = { path = "../runtime" }
 rawr-location = { path = "../location" }
 # Cargo's coloured rendering of rustc's errors, stripped for a pipe.
 anstream = { version = "1.0.0", default-features = false }

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use rawr::play::deadline;
-use rawr::{CallFnOptions, Dynamic, Engine, Scope};
+use rawr_runtime::{CallFnOptions, Dynamic, Engine, Scope};
 
 use crate::{Limits, PlayError, SOURCE_NAME};
 use rawr::package::Compiler;
@@ -192,7 +192,7 @@ pub struct Parsed {
     engine: Engine,
     sink: Arc<Mutex<Output>>,
     program: String,
-    unit: rawr::parse::Unit,
+    unit: rawr_runtime::parse::Unit,
 }
 
 impl Parsed {
@@ -207,8 +207,8 @@ impl Parsed {
         let engine = engine(limits, deadline, &sink);
         let unit = engine.parse_unit(&program).map_err(|error| {
             let report = diagnostic(&program)
-                .ok_or(rawr::diagnostic::Error::EmptySourceIdentity)
-                .and_then(|source| rawr::diagnostic::Report::from_parse(source, &error));
+                .ok_or(rawr_runtime::diagnostic::Error::EmptySourceIdentity)
+                .and_then(|source| rawr_runtime::diagnostic::Report::from_parse(source, &error));
             match report {
                 Ok(report) => PlayError::Compile(crate::report(&report, &program, source)),
                 Err(_) => PlayError::Compile(error.to_string()),
@@ -280,7 +280,7 @@ impl Parsed {
                             .unwrap()
                             .push(Stream::Stdout, &format!("{value:?}\n"));
                     }
-                    return Ok(rawr::program::Termination::of(Dynamic::UNIT));
+                    return Ok(rawr_runtime::program::Termination::of(Dynamic::UNIT));
                 }
                 let returned = engine.call_fn_with_options::<Dynamic>(
                     CallFnOptions::new().eval_ast(false).rewind_scope(false),
@@ -289,7 +289,7 @@ impl Parsed {
                     "main",
                     (),
                 )?;
-                Ok(rawr::program::Termination::of(returned))
+                Ok(rawr_runtime::program::Termination::of(returned))
             });
         drop(engine);
         let mut output = Arc::try_unwrap(sink)
@@ -328,13 +328,13 @@ impl Parsed {
                                         rawr_snippet::in_source(&program, source, line, column)
                                     })
                             });
-                            rawr::diagnostic::Report::from_evaluation_located(
+                            rawr_runtime::diagnostic::Report::from_evaluation_located(
                                 evidence.clone(),
                                 original,
                                 &error,
                             )
                             .or_else(|_| {
-                                rawr::diagnostic::Report::from_evaluation_located(
+                                rawr_runtime::diagnostic::Report::from_evaluation_located(
                                     evidence, None, &error,
                                 )
                             })
@@ -362,8 +362,8 @@ impl Parsed {
     }
 }
 
-fn diagnostic(program: &str) -> Option<rawr::diagnostic::Source> {
-    rawr::diagnostic::Source::new(SOURCE_NAME, program).ok()
+fn diagnostic(program: &str) -> Option<rawr_runtime::diagnostic::Source> {
+    rawr_runtime::diagnostic::Source::new(SOURCE_NAME, program).ok()
 }
 
 /// The report on `program`'s parse, rendered as rustc renders it, naming
@@ -372,12 +372,14 @@ fn diagnostic(program: &str) -> Option<rawr::diagnostic::Source> {
 /// for it. A frontmatter block cargo refuses fails here, with cargo's
 /// message at the place cargo points.
 pub(crate) fn parse_report(program: &str) -> Option<String> {
-    let error = rawr::future::facade::engine().parse_unit(program).err()?;
+    let error = rawr_runtime::future::facade::engine()
+        .parse_unit(program)
+        .err()?;
     let report = diagnostic(program)
-        .ok_or(rawr::diagnostic::Error::EmptySourceIdentity)
-        .and_then(|source| rawr::diagnostic::Report::from_parse(source, &error));
+        .ok_or(rawr_runtime::diagnostic::Error::EmptySourceIdentity)
+        .and_then(|source| rawr_runtime::diagnostic::Report::from_parse(source, &error));
     Some(match report {
-        Ok(report) => rawr::diagnostic::render(&report),
+        Ok(report) => rawr_runtime::diagnostic::render(&report),
         Err(_) => error.to_string(),
     })
 }
@@ -385,7 +387,7 @@ pub(crate) fn parse_report(program: &str) -> Option<String> {
 /// A base Engine with the untrusted-snippet limits whose output goes to
 /// `sink`; it stops a program at the deadline or once `sink` is full.
 fn engine(limits: &Limits, deadline: deadline::Watch, sink: &Arc<Mutex<Output>>) -> Engine {
-    let mut engine = rawr::future::facade::engine();
+    let mut engine = rawr_runtime::future::facade::engine();
     sandbox(&mut engine, limits, deadline, sink);
     engine
 }
@@ -416,26 +418,27 @@ fn sandbox(
             }
         })
         .on_output(move |stream, text| {
-            let stream = if stream == rawr::Output::Stderr {
+            let stream = if stream == rawr_runtime::Output::Stderr {
                 Stream::Stderr
             } else {
                 Stream::Stdout
             };
             output.lock().unwrap().push(stream, text);
         });
-    let refuse = || Err::<(), Box<rawr::EvalAltResult>>("sleep is not available in ?play".into());
+    let refuse =
+        || Err::<(), Box<rawr_runtime::EvalAltResult>>("sleep is not available in ?play".into());
     engine
-        .register_fn("sleep", move |_: rawr::INT| refuse())
-        .register_fn("sleep", move |_: rawr::FLOAT| refuse());
+        .register_fn("sleep", move |_: rawr_runtime::INT| refuse())
+        .register_fn("sleep", move |_: rawr_runtime::FLOAT| refuse());
 }
 
 /// The type of a statements-only snippet's final value when [`program`]
 /// cannot print it: the report says it has no `Debug`, at a line after the
 /// snippet's own.
-fn unprintable(report: &rawr::diagnostic::Report, source: &str) -> Option<String> {
+fn unprintable(report: &rawr_runtime::diagnostic::Report, source: &str) -> Option<String> {
     let lines = rawr_snippet::without_tests(source).split('\n').count();
     let after = report.labels().iter().any(|label| {
-        label.kind() == rawr::diagnostic::LabelKind::Primary
+        label.kind() == rawr_runtime::diagnostic::LabelKind::Primary
             && label.span().start().line().is_some_and(|line| line > lines)
     });
     let owner = report
@@ -443,7 +446,8 @@ fn unprintable(report: &rawr::diagnostic::Report, source: &str) -> Option<String
         .strip_suffix(" doesn't implement `Debug`")?
         .strip_prefix('`')?
         .strip_suffix('`')?;
-    (report.code() == rawr::diagnostic::code::RESOLVE_CAPABILITY && after).then(|| owner.to_owned())
+    (report.code() == rawr_runtime::diagnostic::code::RESOLVE_CAPABILITY && after)
+        .then(|| owner.to_owned())
 }
 
 /// The note on a final value of type `owner` that is not printed, where

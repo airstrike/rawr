@@ -1,7 +1,7 @@
-use rawr::diagnostic::{Error, ExternalPosition, LabelKind, Report, Source, code};
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Engine, Position, Span};
+use rawr_runtime::diagnostic::{Error, ExternalPosition, LabelKind, Report, Source, code};
+use rawr_runtime::{Engine, Position, Span};
 
 #[test]
 fn report_validates_owned_cross_source_evidence() {
@@ -15,7 +15,7 @@ fn report_validates_owned_cross_source_evidence() {
         .help("rename one declaration")
         .finish();
 
-    assert_eq!(report.category(), rawr::diagnostic::Category::Resolve);
+    assert_eq!(report.category(), rawr_runtime::diagnostic::Category::Resolve);
     assert_eq!(report.labels().len(), 2);
     assert_eq!(report.labels()[0].kind(), LabelKind::Primary);
     assert_eq!(report.labels()[1].source().identity(), "src/first.rs");

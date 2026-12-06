@@ -1,4 +1,4 @@
-use rawr::{Engine, EvalAltResult, Position};
+use rawr_runtime::{Engine, EvalAltResult, Position};
 
 use rawr::package::Compiler;
 use std::{env, fs::File, io::Read, path::Path, process::exit};
@@ -62,7 +62,7 @@ fn main() {
         #[allow(unused_mut)]
         let mut engine = Engine::new();
 
-        engine.set_optimization_level(rawr::OptimizationLevel::Simple);
+        engine.set_optimization_level(rawr_runtime::OptimizationLevel::Simple);
 
         let mut f = match File::open(&filename) {
             Err(err) => {

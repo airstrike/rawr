@@ -1,7 +1,8 @@
 //! Bounded provenance for a terminal miss against retained native metadata.
 
 use super::Error;
-use crate::{host, package, program, ImmutableString, Span};
+use crate::package;
+use rawr_runtime::{host, program, ImmutableString, Span};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::mem::{discriminant, size_of, Discriminant};

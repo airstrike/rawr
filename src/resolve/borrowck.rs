@@ -28,7 +28,7 @@ pub(crate) use region::{Path, Step};
 #[cfg(test)]
 mod differential;
 
-use crate::{ImmutableString, Span};
+use rawr_runtime::{ImmutableString, Span};
 
 /// A local of the body: a `let`, a pattern's binding, a parameter, or a
 /// hidden one a borrow's value is held in until something takes it.

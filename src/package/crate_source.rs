@@ -29,8 +29,8 @@
 //! for the next round (`keep_in`), and the runner is prepared with the
 //! concrete items the linked crates' generic bodies name (`prepared`).
 
-use crate::naming::INHERENT;
-use crate::ImmutableString;
+use rawr_runtime::naming::INHERENT;
+use rawr_runtime::ImmutableString;
 
 pub(crate) mod bound;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -281,7 +281,7 @@ impl Prepared {
             let frames = inclusion
                 .names
                 .iter()
-                .map(|(module, _)| crate::naming::name(module))
+                .map(|(module, _)| rawr_runtime::naming::name(module))
                 .collect::<std::collections::BTreeSet<_>>();
             for callee in inclusion
                 .follows
@@ -1066,7 +1066,7 @@ fn keep_by(
 
 #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
 mod imported_tests {
-    use crate::ImmutableString;
+    use rawr_runtime::ImmutableString;
 
     /// A type's derives and concrete trait impls bind once: in the
     /// module that defines them when it is opened, else in the first
@@ -1114,9 +1114,9 @@ mod name_tests {
     /// `crate::` path in it starts at.
     #[test]
     fn a_program_modules_crate_is_its_first_segment() {
-        let module = crate::naming::name(&["events", "widgets"]);
-        assert_eq!(crate::naming::crate_of(&module), Some("events"));
-        assert_eq!(crate::naming::crate_of("widgets"), None);
+        let module = rawr_runtime::naming::name(&["events", "widgets"]);
+        assert_eq!(rawr_runtime::naming::crate_of(&module), Some("events"));
+        assert_eq!(rawr_runtime::naming::crate_of("widgets"), None);
     }
 }
 
@@ -1126,7 +1126,7 @@ mod records_tests {
         keep_by, keep_in, modules_in, program_item, program_items, records_read, records_read_by,
         seeds_carrying, seeds_in, seeds_of, Carried, Cause,
     };
-    use crate::ImmutableString;
+    use rawr_runtime::ImmutableString;
     use std::path::Path;
 
     fn path(text: &str) -> Box<[ImmutableString]> {
@@ -1368,7 +1368,7 @@ mod records_tests {
 #[cfg(test)]
 mod included_tests {
     use super::{Inclusion, Prepared};
-    use crate::ImmutableString;
+    use rawr_runtime::ImmutableString;
 
     /// A seed includes its names, its type's impls and each callee no other
     /// crate names, in turn. A callee other crates name stays native, a use
@@ -1450,7 +1450,7 @@ mod included_tests {
         assert_eq!(
             natives,
             [(
-                crate::naming::name(&container).to_string(),
+                rawr_runtime::naming::name(&container).to_string(),
                 "positioned",
                 module("w::layout")
             )]
@@ -1492,7 +1492,7 @@ mod included_tests {
                 "w|window|Manager".to_owned()
             )]
         );
-        let program_module = crate::naming::name(&window);
+        let program_module = rawr_runtime::naming::name(&window);
         let unincluded = super::Unincluded {
             seeds: [(
                 (program_module.clone(), "Manager".to_owned()),

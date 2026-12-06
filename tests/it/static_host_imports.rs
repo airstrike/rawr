@@ -1,7 +1,8 @@
-use rawr::host::{facade, item, signature, type_ref};
 use rawr::package::Compiler;
+use rawr::resolve;
 use rawr::resolve::compile;
-use rawr::{Engine, capability, resolve};
+use rawr_runtime::host::{facade, item, signature, type_ref};
+use rawr_runtime::{Engine, capability};
 
 #[test]
 fn static_facade_imports_resolve_modules_items_and_unqualified_types() {
@@ -18,7 +19,7 @@ struct Screen { column: Column<'_, Message> }
     let executable = Compiler::new(&engine).compile_executable(source).unwrap();
 
     assert_eq!(executable.type_count(), 2);
-    assert!(Compiler::new(&engine).eval::<rawr::Dynamic>("iced::run()").is_err());
+    assert!(Compiler::new(&engine).eval::<rawr_runtime::Dynamic>("iced::run()").is_err());
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Engine, INT, Scope};
+use rawr_runtime::{Engine, INT, Scope};
 
 #[test]
 fn test_constant() {

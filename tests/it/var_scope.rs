@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Engine, EvalAltResult, INT, ParseErrorType, Position, Scope};
+use rawr_runtime::{Engine, EvalAltResult, INT, ParseErrorType, Position, Scope};
 
 #[test]
 fn test_var_scope() {

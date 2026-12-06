@@ -1,6 +1,6 @@
-use crate::host::runtime::{type_ref::Type, Registry};
-use crate::place::{sequence::Vector, text::Text};
-use crate::{Dynamic, Engine, ImmutableString, Shared};
+use rawr_runtime::host::runtime::{type_ref::Type, Registry};
+use rawr_runtime::place::{sequence::Vector, text::Text};
+use rawr_runtime::{Dynamic, Engine, ImmutableString, Shared};
 use std::any::TypeId;
 
 fn run(source: &str, values: &mut Vec<String>) -> Result<Dynamic, String> {
@@ -16,7 +16,7 @@ fn run(source: &str, values: &mut Vec<String>) -> Result<Dynamic, String> {
         .find(|item| item.key().name() == "run")
         .unwrap()
         .clone();
-    crate::place::borrow::<Vector<Text>, _>(values, &witness, |value| {
+    rawr_runtime::place::borrow::<Vector<Text>, _>(values, &witness, |value| {
         authority.invoke_bound(&run, &mut [value], runtime.clone())
     })
     .unwrap()
@@ -31,11 +31,11 @@ fn register_strings() {
         length: None,
     })
     .unwrap();
-    crate::place::sequence::register::<Text>(&key).unwrap();
-    crate::place::sequence::register_capabilities::<Vec<String>>(
-        Some(crate::place::sequence::cloning()),
+    rawr_runtime::place::sequence::register::<Text>(&key).unwrap();
+    rawr_runtime::place::sequence::register_capabilities::<Vec<String>>(
+        Some(rawr_runtime::place::sequence::cloning()),
         None,
-        Some(crate::place::sequence::comparing()),
+        Some(rawr_runtime::place::sequence::comparing()),
     );
 }
 
@@ -171,44 +171,50 @@ fn native_clone_is_owned_and_nested_string_reads_are_live() {
 
 struct Integer;
 
-impl crate::place::Policy for Integer {
+impl rawr_runtime::place::Policy for Integer {
     type Value = i64;
-    type Owner = crate::place::ownership::Native;
+    type Owner = rawr_runtime::place::ownership::Native;
 
-    fn accepts(witness: &crate::host::runtime::Witness) -> bool {
+    fn accepts(witness: &rawr_runtime::host::runtime::Witness) -> bool {
         witness.is_builtin("i64")
     }
 
-    fn from_dynamic(value: Dynamic, _: &crate::host::runtime::Witness) -> crate::RawrResultOf<i64> {
+    fn from_dynamic(
+        value: Dynamic,
+        _: &rawr_runtime::host::runtime::Witness,
+    ) -> rawr_runtime::RawrResultOf<i64> {
         value
             .as_int()
-            .map_err(|_| crate::place::failure("expected integer"))
+            .map_err(|_| rawr_runtime::place::failure("expected integer"))
     }
 
-    fn into_dynamic(value: i64, _: &crate::host::runtime::Witness) -> crate::RawrResult {
+    fn into_dynamic(
+        value: i64,
+        _: &rawr_runtime::host::runtime::Witness,
+    ) -> rawr_runtime::RawrResult {
         Ok(value.into())
     }
 
-    fn copying() -> Option<&'static crate::place::sequence::Copying<i64>> {
-        static COPY: crate::place::sequence::Copying<i64> =
-            crate::place::sequence::copying::<i64>();
+    fn copying() -> Option<&'static rawr_runtime::place::sequence::Copying<i64>> {
+        static COPY: rawr_runtime::place::sequence::Copying<i64> =
+            rawr_runtime::place::sequence::copying::<i64>();
         Some(&COPY)
     }
 
     fn invoke(
-        mut value: crate::place::Access<'_, i64>,
-        _: &crate::host::runtime::Witness,
-        operation: crate::place::Operation,
+        mut value: rawr_runtime::place::Access<'_, i64>,
+        _: &rawr_runtime::host::runtime::Witness,
+        operation: rawr_runtime::place::Operation,
         arguments: &mut [Dynamic],
-        _: Option<&mut crate::scope::Rest<'_>>,
-    ) -> crate::RawrResult {
+        _: Option<&mut rawr_runtime::scope::Rest<'_>>,
+    ) -> rawr_runtime::RawrResult {
         match operation {
-            crate::place::Operation::Copy => Ok((*value.read()).into()),
-            crate::place::Operation::Store => {
+            rawr_runtime::place::Operation::Copy => Ok((*value.read()).into()),
+            rawr_runtime::place::Operation::Store => {
                 *value.write()? = arguments[0].as_int().unwrap();
                 Ok(Dynamic::UNIT)
             }
-            _ => Err(crate::place::failure("unexpected integer operation")),
+            _ => Err(rawr_runtime::place::failure("unexpected integer operation")),
         }
     }
 }
@@ -238,11 +244,12 @@ fn native_index_copy_and_compound_assignment_update_actual_element() {
         .unwrap()
         .clone();
     let mut values = vec![5];
-    let result = crate::place::borrow::<Vector<Integer>, _>(&mut values, &witness, |value| {
-        authority.invoke_bound(&run, &mut [value], runtime.clone())
-    })
-    .unwrap()
-    .unwrap();
+    let result =
+        rawr_runtime::place::borrow::<Vector<Integer>, _>(&mut values, &witness, |value| {
+            authority.invoke_bound(&run, &mut [value], runtime.clone())
+        })
+        .unwrap()
+        .unwrap();
     assert_eq!(result.as_int().unwrap(), 17);
     assert_eq!(values, [12]);
 }
@@ -275,8 +282,8 @@ fn native_append_moves_both_inputs_without_replacing_donor_allocation() {
     let mut right = Vec::with_capacity(17);
     right.push("right".to_owned());
     let allocation = right.as_ptr();
-    let _ = crate::place::borrow::<Vector<Text>, _>(&mut left, &witness, |left| {
-        crate::place::borrow::<Vector<Text>, _>(&mut right, &witness, |right| {
+    let _ = rawr_runtime::place::borrow::<Vector<Text>, _>(&mut left, &witness, |left| {
+        rawr_runtime::place::borrow::<Vector<Text>, _>(&mut right, &witness, |right| {
             authority.invoke_bound(&run, &mut [left, right], runtime.clone())
         })
     })
@@ -332,8 +339,8 @@ fn run_two(
         .find(|item| item.key().name() == "run")
         .unwrap()
         .clone();
-    crate::place::borrow::<Vector<Text>, _>(left, &witness, |left| {
-        crate::place::borrow::<Vector<Text>, _>(right, &witness, |right| {
+    rawr_runtime::place::borrow::<Vector<Text>, _>(left, &witness, |left| {
+        rawr_runtime::place::borrow::<Vector<Text>, _>(right, &witness, |right| {
             authority.invoke_bound(&run, &mut [left, right], runtime.clone())
         })
     })
@@ -484,11 +491,12 @@ fn copy_elements_are_read_by_copy_and_written_in_place() {
         .unwrap()
         .clone();
     let mut values = vec![1, 2];
-    let result = crate::place::borrow::<Vector<Integer>, _>(&mut values, &witness, |value| {
-        authority.invoke_bound(&run, &mut [value], runtime.clone())
-    })
-    .unwrap()
-    .unwrap();
+    let result =
+        rawr_runtime::place::borrow::<Vector<Integer>, _>(&mut values, &witness, |value| {
+            authority.invoke_bound(&run, &mut [value], runtime.clone())
+        })
+        .unwrap()
+        .unwrap();
     assert_eq!(result.as_int(), Ok(6), "{result:?}");
     assert_eq!(values, [12, 2]);
 }
@@ -501,12 +509,12 @@ fn an_element_kept_past_its_callback_is_refused() {
     ));
     let mut values = vec!["kept".to_owned()];
     let mut kept = None;
-    crate::place::borrow::<Vector<Text>, _>(&mut values, &witness, |value| {
-        let place = crate::place::get(&value).unwrap();
+    rawr_runtime::place::borrow::<Vector<Text>, _>(&mut values, &witness, |value| {
+        let place = rawr_runtime::place::get(&value).unwrap();
         let element = place.project(0).unwrap();
         assert_eq!(
             element
-                .invoke(crate::place::Operation::Len, &mut [])
+                .invoke(rawr_runtime::place::Operation::Len, &mut [])
                 .unwrap()
                 .as_int(),
             Ok(4)
@@ -516,10 +524,12 @@ fn an_element_kept_past_its_callback_is_refused() {
     })
     .unwrap();
     let kept = kept.unwrap();
-    assert!(kept.invoke(crate::place::Operation::Len, &mut []).is_err());
+    assert!(kept
+        .invoke(rawr_runtime::place::Operation::Len, &mut [])
+        .is_err());
     assert!(kept
         .invoke(
-            crate::place::Operation::PushStr,
+            rawr_runtime::place::Operation::PushStr,
             &mut [Dynamic::from("late")]
         )
         .is_err());

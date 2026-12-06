@@ -4,9 +4,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::diagnostic::Source;
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::diagnostic::Source;
+use rawr_runtime::Engine;
 
 /// What `source`'s `main` prints.
 fn printed(source: &str) -> String {

@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
-use rawr::plugin::*;
-use rawr::{Engine, EvalAltResult, Module, Scope, INT};
+use rawr_runtime::plugin::*;
+use rawr_runtime::{Engine, EvalAltResult, Module, Scope, INT};
 use rustyline::config::Builder;
 use rustyline::error::ReadlineError;
 use rustyline::history::{History, SearchDirection};
@@ -296,7 +296,7 @@ fn main() {
     load_script_files(&mut engine);
 
     // Setup Engine
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
 
     // Register sample functions
     engine.register_static_module("test", exported_module!(sample_functions).into());

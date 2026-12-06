@@ -1,11 +1,12 @@
 //! program::model::migration's tests, whose models resolve::model builds
 //! from resolved programs.
 
-use crate::program::model::migration::rename;
-use crate::program::GenerationId;
-use crate::types::dynamic::Union;
-use crate::types::nominal;
-use crate::{host, resolve, type_def, Dynamic, Engine, ImmutableString};
+use crate::resolve;
+use rawr_runtime::program::model::migration::rename;
+use rawr_runtime::program::GenerationId;
+use rawr_runtime::types::dynamic::Union;
+use rawr_runtime::types::nominal;
+use rawr_runtime::{host, type_def, Dynamic, Engine, ImmutableString};
 
 fn resolved(source: &str) -> resolve::Program {
     let engine = Engine::new();
@@ -108,11 +109,11 @@ fn a_missed_value_waits_while_a_call_has_one_and_refuses_otherwise() {
     let migration = next.migration(&running, [(&identity, definition.schema())]);
     assert!(matches!(
         migration.survey(&mut [], false, 1),
-        Err(crate::program::model::migration::Refusal::Busy { .. })
+        Err(rawr_runtime::program::model::migration::Refusal::Busy { .. })
     ));
     assert!(matches!(
         migration.survey(&mut [], false, 0),
-        Err(crate::program::model::migration::Refusal::Unreached { .. })
+        Err(rawr_runtime::program::model::migration::Refusal::Unreached { .. })
     ));
 }
 

@@ -12,8 +12,8 @@ use tables::Tables;
 
 use super::{item, type_ref, Error, LocatedError, Namespace, Private, Program, Script, Unresolved};
 use crate::package::{graph, source, Graph};
-use crate::resolved;
-use crate::{host, parse, program, type_def, ImmutableString, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::{host, parse, program, type_def, ImmutableString, Span};
 
 type UnitBindings = (
     Vec<Option<item::Use>>,
@@ -22,7 +22,7 @@ type UnitBindings = (
 );
 
 /// A name a `use` binds, and the path it names.
-type UsePath = (crate::item::Name, Box<[ImmutableString]>);
+type UsePath = (rawr_runtime::item::Name, Box<[ImmutableString]>);
 
 /// The type each pattern names through a module, by where its path is.
 type PatternOwners = BTreeMap<(program::source::Id, Span), type_def::Identity>;
@@ -87,7 +87,7 @@ enum Target {
         owner: Option<host::facade::Dependency>,
     },
     Type(resolved::Target),
-    Item(crate::item::Key),
+    Item(rawr_runtime::item::Key),
     HostItem {
         definitions: Box<[host::item::Definition]>,
         owner: Option<host::facade::Dependency>,
@@ -117,7 +117,7 @@ impl Target {
 
 #[derive(Clone, Default)]
 struct ResolvedQualifiedCalls {
-    functions: BTreeMap<(program::source::Id, Span), crate::item::Key>,
+    functions: BTreeMap<(program::source::Id, Span), rawr_runtime::item::Key>,
     owners: BTreeMap<(program::source::Id, Span), type_def::Identity>,
     aliases: BTreeMap<(program::source::Id, Span), resolved::Alias>,
     rust: BTreeMap<(program::source::Id, Span), Box<[ImmutableString]>>,
@@ -164,8 +164,8 @@ struct Unit {
 
 #[derive(Clone)]
 struct Slot {
-    id: crate::item::Id,
-    key: Option<crate::item::Key>,
+    id: rawr_runtime::item::Id,
+    key: Option<rawr_runtime::item::Key>,
 }
 
 /// The function `parsed` at `slot`, when it binds a crate-source module's
@@ -173,12 +173,12 @@ struct Slot {
 #[cfg(feature = "rust-import")]
 fn binding_of<'a>(
     slot: &Slot,
-    parsed: &'a crate::item::Parsed,
-) -> Option<&'a crate::item::Function> {
+    parsed: &'a rawr_runtime::item::Parsed,
+) -> Option<&'a rawr_runtime::item::Function> {
     let key = slot.key.as_ref()?;
     match parsed {
-        crate::item::Parsed::Function(function)
-            if crate::naming::is_binding(key.modules(), key.name()) =>
+        rawr_runtime::item::Parsed::Function(function)
+            if rawr_runtime::naming::is_binding(key.modules(), key.name()) =>
         {
             Some(function)
         }
@@ -189,8 +189,8 @@ fn binding_of<'a>(
 /// `binding` with no receiver, parameters or output: a binding that takes
 /// and gives nothing, whose body no longer lowers, so it binds nothing.
 #[cfg(feature = "rust-import")]
-fn unbound(binding: &crate::item::Function) -> crate::item::Parsed {
-    crate::item::Parsed::Function(crate::item::Function {
+fn unbound(binding: &rawr_runtime::item::Function) -> rawr_runtime::item::Parsed {
+    rawr_runtime::item::Parsed::Function(rawr_runtime::item::Function {
         receiver: None,
         receiver_lifetime: None,
         parameters: Box::default(),
@@ -204,10 +204,10 @@ struct Resolver<'a> {
     native: Option<std::rc::Rc<super::native::Capture>>,
     host: &'a host::Registry,
     package: ImmutableString,
-    evidence: Box<[crate::diagnostic::Source]>,
+    evidence: Box<[rawr_runtime::diagnostic::Source]>,
     /// The edition each source's package is written in, by the source's
     /// index.
-    editions: Box<[crate::edition::Edition]>,
+    editions: Box<[rawr_runtime::edition::Edition]>,
     units: Vec<Unit>,
     entry_source: source::Id,
     /// A host's one in-memory file, which has no extern prelude to bound
@@ -224,7 +224,7 @@ struct Resolver<'a> {
     block_modules: BTreeMap<source::Id, BlockModules>,
     /// The expansions each source lays out past its file's lines, whose
     /// paths are read in the blocks around their calls (`macros::sites`).
-    expansions: BTreeMap<source::Id, Box<[crate::diagnostic::source::Expansion]>>,
+    expansions: BTreeMap<source::Id, Box<[rawr_runtime::diagnostic::source::Expansion]>>,
     /// The ids `type_declarations` hold (`type_def::Id::keyed`).
     type_ids: BTreeSet<type_def::Id>,
     /// Each crate trait whose name another module's trait or a std trait
@@ -525,11 +525,12 @@ impl<'a> Resolver<'a> {
                     continue;
                 };
                 for item in unit.parsed.items_mut() {
-                    if let crate::item::Parsed::Function(function) = item
+                    if let rawr_runtime::item::Parsed::Function(function) = item
                         && function.constant
                         && function.name.text == *name
                     {
-                        *item = crate::item::Parsed::Use(native_static(function, app, modules));
+                        *item =
+                            rawr_runtime::item::Parsed::Use(native_static(function, app, modules));
                     }
                 }
             }
@@ -606,7 +607,7 @@ impl<'a> Resolver<'a> {
             // module of its root that no `mod` item declares
             // (`crate_source`): every module of the crate reaches it.
             if let [module] = context.namespace.modules.as_ref()
-                && crate::naming::is_name(module)
+                && rawr_runtime::naming::is_name(module)
             {
                 let root = Namespace {
                     package: context.namespace.package.clone(),
@@ -621,7 +622,10 @@ impl<'a> Resolver<'a> {
                     address,
                     Declaration {
                         source: context.source,
-                        span: Span::new(crate::Position::START, crate::Position::START),
+                        span: Span::new(
+                            rawr_runtime::Position::START,
+                            rawr_runtime::Position::START,
+                        ),
                         reach: root.reach(None),
                         target: Target::Module,
                     },
@@ -634,7 +638,7 @@ impl<'a> Resolver<'a> {
             let ordinals = super::block::ordinals(items);
 
             for (index, parsed) in items.iter().enumerate() {
-                if let crate::item::Parsed::Module(module) = parsed {
+                if let rawr_runtime::item::Parsed::Module(module) = parsed {
                     let segment = super::block::module_segment(&module.name.text, ordinals[index]);
                     // Each block's modules are named apart, so a second
                     // module of one name in one block is rustc's E0428.
@@ -668,7 +672,7 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
 
-                if let crate::item::Parsed::TypeAlias(alias) = parsed {
+                if let rawr_runtime::item::Parsed::TypeAlias(alias) = parsed {
                     let target = Target::Type(super::unresolved_alias(alias));
                     match parsed.scope() {
                         Some(block) => {
@@ -687,7 +691,7 @@ impl<'a> Resolver<'a> {
                     slots.push(None);
                     continue;
                 }
-                if let crate::item::Parsed::Trait(declared) = parsed {
+                if let rawr_runtime::item::Parsed::Trait(declared) = parsed {
                     match parsed.scope() {
                         // A block's trait is its block's alone, at an
                         // address no path writes, as a block's module is:
@@ -714,7 +718,7 @@ impl<'a> Resolver<'a> {
                         }
                     }
                 }
-                let id = crate::item::Id::from_index(next_item);
+                let id = rawr_runtime::item::Id::from_index(next_item);
                 next_item += 1;
                 let mut slot = Slot { id, key: None };
 
@@ -729,7 +733,7 @@ impl<'a> Resolver<'a> {
                         Some(kind) => {
                             let type_key = context.namespace.type_key(&name.text).in_block(ordinal);
                             let definition = type_def::Id::keyed(&type_key, &mut self.type_ids);
-                            if let crate::item::Parsed::Enum(declared) = parsed {
+                            if let rawr_runtime::item::Parsed::Enum(declared) = parsed {
                                 self.tables.declare_variants(
                                     definition,
                                     declared
@@ -773,7 +777,7 @@ impl<'a> Resolver<'a> {
             }
 
             for parsed in items {
-                let crate::item::Parsed::Use(use_item) = parsed else {
+                let rawr_runtime::item::Parsed::Use(use_item) = parsed else {
                     continue;
                 };
                 // A block's `use` binds its names in its block only.
@@ -973,7 +977,7 @@ impl<'a> Resolver<'a> {
             .iter()
             .flat_map(|unit| unit.parsed.items())
             .filter_map(|parsed| match parsed {
-                crate::item::Parsed::Use(used) => Some(used.bindings()),
+                rawr_runtime::item::Parsed::Use(used) => Some(used.bindings()),
                 _ => None,
             })
             .flatten()
@@ -1003,10 +1007,10 @@ impl<'a> Resolver<'a> {
             for unit in &self.units {
                 let context = &unit.context;
                 for parsed in unit.parsed.items() {
-                    let crate::item::Parsed::Use(used) = parsed else {
+                    let rawr_runtime::item::Parsed::Use(used) = parsed else {
                         continue;
                     };
-                    let crate::item::UseTree::Glob { prefix, span } = &used.tree else {
+                    let rawr_runtime::item::UseTree::Glob { prefix, span } = &used.tree else {
                         continue;
                     };
                     let segments = path_segments(prefix);
@@ -1337,7 +1341,7 @@ impl<'a> Resolver<'a> {
         let mut shells = Vec::new();
         let mut scripts = Vec::new();
         let entry = self.entry_source;
-        let macros = crate::macros::Table::new(
+        let macros = rawr_runtime::macros::Table::new(
             self.units
                 .iter()
                 .filter(|unit| unit.context.source == entry)
@@ -1347,7 +1351,7 @@ impl<'a> Resolver<'a> {
                         .filter(|unit| unit.context.source != entry),
                 )
                 .map(|unit| {
-                    crate::macros::Module::new(
+                    rawr_runtime::macros::Module::new(
                         program::source::Id::from_index(unit.context.source.index()),
                         &unit.context.namespace.package,
                         &unit.context.namespace.modules,
@@ -1660,7 +1664,7 @@ impl<'a> Resolver<'a> {
     fn resolve_unit(
         &self,
         context: &Context,
-        parsed_items: Box<[crate::item::Parsed]>,
+        parsed_items: Box<[rawr_runtime::item::Parsed]>,
         (slots, blocks): (&[Option<Slot>], &BlockItems),
         entering: BTreeMap<ImmutableString, resolved::Target>,
         sites: &[(source::Id, Span)],
@@ -1915,7 +1919,7 @@ impl<'a> Resolver<'a> {
             unit.parsed
                 .items()
                 .iter()
-                .any(|parsed| matches!(parsed, crate::item::Parsed::TypeAlias(_)))
+                .any(|parsed| matches!(parsed, rawr_runtime::item::Parsed::TypeAlias(_)))
         };
         if !units.iter().any(declares) {
             return Ok(());
@@ -1930,14 +1934,14 @@ impl<'a> Resolver<'a> {
                 let before = items
                     .iter()
                     .filter(|parsed| {
-                        matches!(parsed, crate::item::Parsed::TypeAlias(alias)
+                        matches!(parsed, rawr_runtime::item::Parsed::TypeAlias(alias)
                             if matches!(types.get(&alias.name.text),
                                 Some(resolved::Target::Alias(resolved::Alias { target: None, .. }))))
                     })
                     .count();
                 let error = super::resolve_aliases(items, &mut types, self.host);
                 for parsed in items {
-                    let crate::item::Parsed::TypeAlias(alias) = parsed else {
+                    let rawr_runtime::item::Parsed::TypeAlias(alias) = parsed else {
                         continue;
                     };
                     let Some(resolved::Target::Alias(done)) = types.get(&alias.name.text) else {
@@ -2004,14 +2008,14 @@ impl<'a> Resolver<'a> {
     fn validate_restriction(
         &self,
         context: &Context,
-        visibility: &crate::item::Visibility,
+        visibility: &rawr_runtime::item::Visibility,
     ) -> Result<(), Error> {
         let module = &context.namespace.modules;
         // A crate module's restriction names its own crate's modules, which
         // rustc checked there: its program module stands for one of them.
         if module
             .first()
-            .is_some_and(|first| crate::naming::is_name(first))
+            .is_some_and(|first| rawr_runtime::naming::is_name(first))
         {
             return Ok(());
         }
@@ -2022,7 +2026,7 @@ impl<'a> Resolver<'a> {
             return Ok(());
         };
         let scope = match restricted {
-            crate::item::Restricted::AboveRoot(segment) => {
+            rawr_runtime::item::Restricted::AboveRoot(segment) => {
                 let within = std::iter::once("crate")
                     .chain(module.iter().map(ImmutableString::as_str))
                     .collect::<Vec<_>>()
@@ -2035,7 +2039,7 @@ impl<'a> Resolver<'a> {
                     reference: segment.span,
                 });
             }
-            crate::item::Restricted::Module(scope) => scope,
+            rawr_runtime::item::Restricted::Module(scope) => scope,
         };
         if module.starts_with(&scope) {
             return Ok(());
@@ -2191,10 +2195,10 @@ impl<'a> Resolver<'a> {
     fn glob_paths(
         &self,
         context: &Context,
-        parsed: &crate::item::Use,
+        parsed: &rawr_runtime::item::Use,
         bound: &Bound,
     ) -> Result<Vec<UsePath>, Failure> {
-        let crate::item::UseTree::Glob { prefix, span } = &parsed.tree else {
+        let rawr_runtime::item::UseTree::Glob { prefix, span } = &parsed.tree else {
             return Ok(Vec::new());
         };
         let segments = path_segments(prefix);
@@ -2257,7 +2261,7 @@ impl<'a> Resolver<'a> {
             .map(|name| {
                 let path = self.crate_source_globbed(context, &segments, name.clone());
                 (
-                    crate::item::Name {
+                    rawr_runtime::item::Name {
                         span: *span,
                         text: name,
                     },
@@ -2516,8 +2520,8 @@ impl<'a> Resolver<'a> {
         let program_path = first == "crate"
             && segments
                 .get(1)
-                .is_some_and(|next| crate::naming::is_name(next));
-        if !crate::naming::is_name(module) || program_path {
+                .is_some_and(|next| rawr_runtime::naming::is_name(next));
+        if !rawr_runtime::naming::is_name(module) || program_path {
             return None;
         }
         match first.as_str() {
@@ -2564,7 +2568,7 @@ impl<'a> Resolver<'a> {
     fn resolve_unit_bindings(
         &self,
         context: &Context,
-        parsed_items: &[crate::item::Parsed],
+        parsed_items: &[rawr_runtime::item::Parsed],
     ) -> Result<UnitBindings, Failure> {
         let mut occupied = BTreeMap::<ImmutableString, (source::Id, Span)>::new();
         let mut types = BTreeMap::new();
@@ -2657,7 +2661,7 @@ impl<'a> Resolver<'a> {
     fn bind_uses(
         &self,
         context: &Context,
-        parsed_items: &[crate::item::Parsed],
+        parsed_items: &[rawr_runtime::item::Parsed],
         members: &[usize],
         scope: Option<Span>,
         types: &mut BTreeMap<ImmutableString, resolved::Target>,
@@ -2667,9 +2671,9 @@ impl<'a> Resolver<'a> {
     ) -> Result<(), Failure> {
         // Explicit imports first: a name they or a declaration bind shadows
         // the same name from a glob import, as in Rust.
-        let glob = |parsed: &crate::item::Parsed| {
-            matches!(parsed, crate::item::Parsed::Use(used)
-                if matches!(used.tree, crate::item::UseTree::Glob { .. }))
+        let glob = |parsed: &rawr_runtime::item::Parsed| {
+            matches!(parsed, rawr_runtime::item::Parsed::Use(used)
+                if matches!(used.tree, rawr_runtime::item::UseTree::Glob { .. }))
         };
         let mut order = members.to_vec();
         order.sort_by_key(|index| glob(&parsed_items[*index]));
@@ -2677,7 +2681,7 @@ impl<'a> Resolver<'a> {
         // group's hoisted paths share it. rustc reports them in one error.
         let mut unresolved: Option<(Span, Failure)> = None;
         for index in order {
-            let crate::item::Parsed::Use(parsed) = &parsed_items[index] else {
+            let rawr_runtime::item::Parsed::Use(parsed) = &parsed_items[index] else {
                 continue;
             };
             if unresolved
@@ -3083,7 +3087,7 @@ impl<'a> Resolver<'a> {
     fn resolve_block_bindings(
         &self,
         context: &Context,
-        parsed_items: &[crate::item::Parsed],
+        parsed_items: &[rawr_runtime::item::Parsed],
         blocks: &BlockItems,
         types: &BTreeMap<ImmutableString, resolved::Target>,
         uses: &mut [Option<item::Use>],
@@ -3108,9 +3112,9 @@ impl<'a> Resolver<'a> {
                         .values()
                         .any(|(_, target)| matches!(target, Target::Type(_)))
                 })
-                || members
-                    .iter()
-                    .any(|index| matches!(parsed_items[*index], crate::item::Parsed::Use(_)));
+                || members.iter().any(|index| {
+                    matches!(parsed_items[*index], rawr_runtime::item::Parsed::Use(_))
+                });
             if !binds_type {
                 continue;
             }
@@ -3179,7 +3183,7 @@ impl<'a> Resolver<'a> {
     fn block_use_header_types(
         &self,
         context: &Context,
-        members: &[&crate::item::Parsed],
+        members: &[&rawr_runtime::item::Parsed],
         uses: &[Option<item::Use>],
         types: &mut BTreeMap<ImmutableString, resolved::Target>,
     ) {
@@ -3229,7 +3233,7 @@ impl<'a> Resolver<'a> {
     fn resolve_qualified_header_types<'p>(
         &self,
         context: &Context,
-        parsed_items: impl IntoIterator<Item = &'p crate::item::Parsed>,
+        parsed_items: impl IntoIterator<Item = &'p rawr_runtime::item::Parsed>,
         paths: HeaderPaths,
         types: &mut BTreeMap<ImmutableString, resolved::Target>,
     ) -> Result<(), Failure> {
@@ -3237,7 +3241,7 @@ impl<'a> Resolver<'a> {
         // Where each impl's trait is written, which names a trait.
         let mut traits = BTreeSet::new();
         for item in parsed_items {
-            if let crate::item::Parsed::Impl(item) = item
+            if let rawr_runtime::item::Parsed::Impl(item) = item
                 && let Some(path) = &item.trait_
             {
                 traits.insert(path.span);
@@ -3368,7 +3372,7 @@ impl<'a> Resolver<'a> {
         // facade holds its exported macros at its root.
         let crate_path = match (path.split_first(), context.namespace.modules.first()) {
             (Some((first, rest)), Some(module)) if first == "crate" => {
-                crate::naming::crate_of(module).map(|krate| {
+                rawr_runtime::naming::crate_of(module).map(|krate| {
                     std::iter::once(ImmutableString::from(krate))
                         .chain(rest.iter().cloned())
                         .collect::<Vec<_>>()
@@ -3394,7 +3398,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
+        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         if let Some(spelled) = self.crate_source_extern(context, path) {
@@ -3418,7 +3422,11 @@ impl<'a> Resolver<'a> {
             .count();
         let (supers, rest) = match path.first()?.as_str() {
             // A program module's own path (`crate_source_sibling`).
-            "crate" if path.get(1).is_some_and(|next| crate::naming::is_name(next)) => {
+            "crate"
+                if path
+                    .get(1)
+                    .is_some_and(|next| rawr_runtime::naming::is_name(next)) =>
+            {
                 return None;
             }
             "crate" => (0, &path[1..]),
@@ -3522,7 +3530,7 @@ impl<'a> Resolver<'a> {
         // A trait the crate module declares itself, which the program
         // module's glob of the native module binds.
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
+        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         let spelled = self.tables.crate_source_path(
@@ -3554,7 +3562,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
+        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         let path = match path.split_first()? {
@@ -3631,7 +3639,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
+        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         let (first, rest) = path.split_first()?;
@@ -3657,7 +3665,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
+        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         if path.len() > 1
@@ -3670,7 +3678,11 @@ impl<'a> Resolver<'a> {
             .take_while(|segment| *segment == "super")
             .count();
         let (supers, rest) = match path.first()?.as_str() {
-            "crate" if !path.get(1).is_some_and(|next| crate::naming::is_name(next)) => {
+            "crate"
+                if !path
+                    .get(1)
+                    .is_some_and(|next| rawr_runtime::naming::is_name(next)) =>
+            {
                 (0, &path[1..])
             }
             "super" => (supers, &path[supers..]),
@@ -3716,12 +3728,12 @@ impl<'a> Resolver<'a> {
         &self,
         context: &Context,
         path: &[ImmutableString],
-    ) -> Option<(crate::item::Key, ImmutableString)> {
+    ) -> Option<(rawr_runtime::item::Key, ImmutableString)> {
         let (_, parent) = path.split_last()?;
         if self.crate_source_path(context, path)?.len() != 2 {
             return None;
         }
-        let module = crate::naming::name(parent);
+        let module = rawr_runtime::naming::name(parent);
         if !self.tables.crate_source_mounted(context.package, &module) {
             return None;
         }
@@ -3743,7 +3755,7 @@ impl<'a> Resolver<'a> {
         &self,
         context: &Context,
         path: &[ImmutableString],
-    ) -> Option<(crate::item::Key, ImmutableString)> {
+    ) -> Option<(rawr_runtime::item::Key, ImmutableString)> {
         let target = self.resolve_path_in(
             context,
             path,
@@ -3788,7 +3800,7 @@ impl<'a> Resolver<'a> {
     /// prepared bindings alone (`Package::crate_source_prepared`).
     fn prepared_module(&self, context: &Context) -> bool {
         matches!(context.namespace.modules.as_ref(), [module]
-            if crate::naming::is_name(module)
+            if rawr_runtime::naming::is_name(module)
                 && self.tables.crate_source_prepared(context.package, module))
     }
 
@@ -3810,7 +3822,7 @@ impl<'a> Resolver<'a> {
             .namespace
             .modules
             .first()
-            .is_some_and(|module| crate::naming::is_name(module));
+            .is_some_and(|module| rawr_runtime::naming::is_name(module));
         if in_crate_source {
             return self.crate_source_sibling(context, path);
         }
@@ -3824,7 +3836,7 @@ impl<'a> Resolver<'a> {
         // A crate module globbed into its crate's root stands for that root
         // (`crate_source::located::Located::mount`).
         (1..=path.len()).rev().find_map(|split| {
-            let module = crate::naming::name(&path[..split]);
+            let module = rawr_runtime::naming::name(&path[..split]);
             let address = Address {
                 package: package.clone(),
                 modules: Box::default(),
@@ -4050,7 +4062,7 @@ impl<'a> Resolver<'a> {
             .expansions
             .get(&context.source)
             .map_or(&[][..], AsRef::as_ref);
-        let segment = crate::macros::sites(expansions, at)
+        let segment = rawr_runtime::macros::sites(expansions, at)
             .find_map(|at| {
                 blocks
                     .range(..=at)
@@ -4160,15 +4172,15 @@ impl<'a> Resolver<'a> {
     fn write_native_trait_objects(
         &self,
         context: &Context,
-        item: &mut crate::item::Parsed,
+        item: &mut rawr_runtime::item::Parsed,
         modules: &BTreeMap<ImmutableString, ImmutableString>,
     ) {
-        use crate::item::type_ref::{Path, Segment};
+        use rawr_runtime::item::type_ref::{Path, Segment};
         let path = |path: &mut Path, _: Place| {
             let [dyn_, first, ..] = &path.segments[..] else {
                 return;
             };
-            if dyn_.name.text.as_str() != crate::item::type_ref::DYN_SEGMENT {
+            if dyn_.name.text.as_str() != rawr_runtime::item::type_ref::DYN_SEGMENT {
                 return;
             }
             let written = path.segments[1..]
@@ -4204,7 +4216,7 @@ impl<'a> Resolver<'a> {
                 .chain(spelled.into_iter().enumerate().map(|(index, text)| {
                     if index + 1 == count {
                         Segment {
-                            name: crate::item::Name {
+                            name: rawr_runtime::item::Name {
                                 text,
                                 span: last.name.span,
                             },
@@ -4212,7 +4224,7 @@ impl<'a> Resolver<'a> {
                         }
                     } else {
                         Segment {
-                            name: crate::item::Name { text, span: at },
+                            name: rawr_runtime::item::Name { text, span: at },
                             arguments: Box::default(),
                             span,
                         }
@@ -4229,8 +4241,8 @@ impl<'a> Resolver<'a> {
     /// rustc resolves it: `super::fmt::Formatter` after the parent's `use
     /// std::fmt;` is `std::fmt::Formatter`. The written path's last
     /// segment keeps its arguments and its span.
-    fn write_outside_paths(&self, context: &Context, item: &mut crate::item::Parsed) {
-        use crate::item::type_ref::{Path, Segment, DYN_SEGMENT};
+    fn write_outside_paths(&self, context: &Context, item: &mut rawr_runtime::item::Parsed) {
+        use rawr_runtime::item::type_ref::{Path, Segment, DYN_SEGMENT};
         let app = self.tables.rust_crate(context.package);
         let path = |path: &mut Path, place: Place| {
             if let [only] = &path.segments[..]
@@ -4248,7 +4260,7 @@ impl<'a> Resolver<'a> {
                     .into_iter()
                     .enumerate()
                     .map(|(index, text)| {
-                        let name = crate::item::Name { text, span: at };
+                        let name = rawr_runtime::item::Name { text, span: at };
                         if index + 1 == count {
                             Segment {
                                 name,
@@ -4306,7 +4318,7 @@ impl<'a> Resolver<'a> {
                 .map(|(index, text)| {
                     if index + 1 == count {
                         Segment {
-                            name: crate::item::Name {
+                            name: rawr_runtime::item::Name {
                                 text,
                                 span: last.name.span,
                             },
@@ -4314,7 +4326,7 @@ impl<'a> Resolver<'a> {
                         }
                     } else {
                         Segment {
-                            name: crate::item::Name { text, span: at },
+                            name: rawr_runtime::item::Name { text, span: at },
                             arguments: Box::default(),
                             span,
                         }
@@ -4401,10 +4413,10 @@ impl<'a> Resolver<'a> {
     fn write_trait_names(
         &self,
         context: &Context,
-        item: &mut crate::item::Parsed,
+        item: &mut rawr_runtime::item::Parsed,
         around: &scope::Around<'_>,
     ) -> Result<(), Error> {
-        use crate::item::type_ref::{Path, Segment, DYN_SEGMENT};
+        use rawr_runtime::item::type_ref::{Path, Segment, DYN_SEGMENT};
         let refused = RefCell::new(None);
         let path = |path: &mut Path, place: Place| {
             let skip = usize::from(
@@ -4417,7 +4429,7 @@ impl<'a> Resolver<'a> {
             let Some(last) = written.last() else {
                 return;
             };
-            let std_name = !crate::std_table::traits_named(&last.name.text).is_empty();
+            let std_name = !rawr_runtime::std_table::traits_named(&last.name.text).is_empty();
             if !self.trait_spellings.contains(&last.name.text) && !std_name {
                 return;
             }
@@ -4464,7 +4476,7 @@ impl<'a> Resolver<'a> {
                 return;
             }
             let segment = Segment {
-                name: crate::item::Name {
+                name: rawr_runtime::item::Name {
                     text: known,
                     span: last.name.span,
                 },
@@ -4478,7 +4490,7 @@ impl<'a> Resolver<'a> {
             path.global = false;
         };
         each_signature_path(item, &path);
-        if let crate::item::Parsed::Trait(declared) = item {
+        if let rawr_runtime::item::Parsed::Trait(declared) = item {
             let address = around
                 .block_trait(&declared.name.text)
                 .cloned()
@@ -5157,7 +5169,7 @@ impl<'a> Resolver<'a> {
             .filter(|unit| unit.context.source == declaration.source)
             .find_map(|unit| {
                 unit.parsed.items().iter().find_map(|parsed| match parsed {
-                    crate::item::Parsed::Struct(declared)
+                    rawr_runtime::item::Parsed::Struct(declared)
                         if declared.name.span == declaration.span =>
                     {
                         Some((&unit.context, declared))
@@ -5169,9 +5181,9 @@ impl<'a> Resolver<'a> {
             return (item, None);
         };
         match declared.form {
-            crate::item::StructForm::Unit => (Private::UnitStruct, None),
-            crate::item::StructForm::Tuple => {
-                let opens = |field: &crate::item::Field| {
+            rawr_runtime::item::StructForm::Unit => (Private::UnitStruct, None),
+            rawr_runtime::item::StructForm::Tuple => {
+                let opens = |field: &rawr_runtime::item::Field| {
                     declaring
                         .namespace
                         .opens_to(field.visibility.as_ref(), &context.namespace)
@@ -5445,7 +5457,9 @@ impl<'a> Resolver<'a> {
     /// `constant`.
     fn value_noun(&self, context: &Context, path: &[ImmutableString]) -> Option<&'static str> {
         match self.probe(context, path)? {
-            Target::Item(key) if key.kind() == crate::item::Kind::Function => Some("function"),
+            Target::Item(key) if key.kind() == rawr_runtime::item::Kind::Function => {
+                Some("function")
+            }
             Target::HostItem { definitions, .. } => match definitions.first()?.kind() {
                 host::item::Kind::Value => Some("constant"),
                 host::item::Kind::Function | host::item::Kind::IntrinsicFunction => {
@@ -5497,7 +5511,7 @@ impl<'a> Resolver<'a> {
     fn unresolved_use(
         &self,
         context: &Context,
-        tree: &crate::item::UseTree,
+        tree: &rawr_runtime::item::UseTree,
         path: &[ImmutableString],
         reference: Span,
         failure: Failure,
@@ -5530,7 +5544,7 @@ impl<'a> Resolver<'a> {
             .namespace
             .modules
             .first()
-            .is_some_and(|module| crate::naming::is_name(module))
+            .is_some_and(|module| rawr_runtime::naming::is_name(module))
             && let Some(spelled) = self.rust_spelling(context, path)
         {
             return Failure {
@@ -5543,9 +5557,9 @@ impl<'a> Resolver<'a> {
             };
         }
         let written = match tree {
-            crate::item::UseTree::Path(prefix, _)
-            | crate::item::UseTree::Group { prefix, .. }
-            | crate::item::UseTree::Glob { prefix, .. } => &prefix.segments,
+            rawr_runtime::item::UseTree::Path(prefix, _)
+            | rawr_runtime::item::UseTree::Group { prefix, .. }
+            | rawr_runtime::item::UseTree::Glob { prefix, .. } => &prefix.segments,
         };
         // The span of the segment at `index`, as the `use` writes it.
         let segment = |index: usize| {
@@ -5604,7 +5618,7 @@ impl<'a> Resolver<'a> {
     fn unresolved_type_path(
         &self,
         context: &Context,
-        path: &crate::item::type_ref::Path,
+        path: &rawr_runtime::item::type_ref::Path,
         noun: &str,
         failure: Failure,
     ) -> Failure {
@@ -5748,7 +5762,7 @@ fn written_segment(path: &[ImmutableString], written: Span, index: usize) -> Opt
 }
 
 /// The position `text` ends at when it starts at `position` on one line.
-fn text_end(mut position: crate::Position, text: &str) -> crate::Position {
+fn text_end(mut position: rawr_runtime::Position, text: &str) -> rawr_runtime::Position {
     for _ in text.chars() {
         position.advance();
     }
@@ -5766,8 +5780,8 @@ fn through_self(path: &[ImmutableString]) -> &[ImmutableString] {
 
 /// The first segment of a path in a body: a name, or `self` before `::`,
 /// which names the current module as rustc reads it.
-fn path_head(tokens: &[crate::item::BodyToken], index: usize) -> Option<ImmutableString> {
-    use crate::item::BodyTokenKind as Kind;
+fn path_head(tokens: &[rawr_runtime::item::BodyToken], index: usize) -> Option<ImmutableString> {
+    use rawr_runtime::item::BodyTokenKind as Kind;
 
     match tokens[index].kind() {
         Kind::Identifier(name) => Some(name.clone()),
@@ -5783,8 +5797,8 @@ fn path_head(tokens: &[crate::item::BodyToken], index: usize) -> Option<Immutabl
 }
 
 /// The paths of more than one segment `body` calls or names.
-fn qualified_calls(body: &crate::item::BodySyntax) -> Vec<QualifiedCall> {
-    fn collect(syntax: &crate::item::BodySyntax, output: &mut Vec<QualifiedCall>) {
+fn qualified_calls(body: &rawr_runtime::item::BodySyntax) -> Vec<QualifiedCall> {
+    fn collect(syntax: &rawr_runtime::item::BodySyntax, output: &mut Vec<QualifiedCall>) {
         let tokens = syntax.tokens();
         let mut index = 0;
 
@@ -5796,7 +5810,7 @@ fn qualified_calls(body: &crate::item::BodySyntax) -> Vec<QualifiedCall> {
             if index > 0
                 && matches!(
                     tokens[index - 1].kind(),
-                    crate::item::BodyTokenKind::DoubleColon
+                    rawr_runtime::item::BodyTokenKind::DoubleColon
                 )
             {
                 index += 1;
@@ -5808,10 +5822,11 @@ fn qualified_calls(body: &crate::item::BodySyntax) -> Vec<QualifiedCall> {
             while end + 2 < tokens.len()
                 && matches!(
                     tokens[end + 1].kind(),
-                    crate::item::BodyTokenKind::DoubleColon
+                    rawr_runtime::item::BodyTokenKind::DoubleColon
                 )
             {
-                let crate::item::BodyTokenKind::Identifier(name) = tokens[end + 2].kind() else {
+                let rawr_runtime::item::BodyTokenKind::Identifier(name) = tokens[end + 2].kind()
+                else {
                     break;
                 };
                 segments.push((name.clone(), tokens[end + 2].span()));
@@ -5822,9 +5837,9 @@ fn qualified_calls(body: &crate::item::BodySyntax) -> Vec<QualifiedCall> {
             // which the lowering expands where it is called.
             let exported_call = segments.len() == 2
                 && segments[0].0.as_str() == "crate"
-                && tokens
-                    .get(end + 1)
-                    .is_some_and(|token| matches!(token.kind(), crate::item::BodyTokenKind::Bang));
+                && tokens.get(end + 1).is_some_and(|token| {
+                    matches!(token.kind(), rawr_runtime::item::BodyTokenKind::Bang)
+                });
             if segments.len() >= 2 && !exported_call {
                 let owner_end = segments[segments.len() - 2].1.end();
                 let path_end = segments[segments.len() - 1].1.end();
@@ -5850,9 +5865,11 @@ fn qualified_calls(body: &crate::item::BodySyntax) -> Vec<QualifiedCall> {
 
 /// The paths `body`'s patterns name a type through a module by, each with
 /// its owner's span.
-fn qualified_pattern_owners(body: &crate::item::BodySyntax) -> Vec<(Box<[ImmutableString]>, Span)> {
+fn qualified_pattern_owners(
+    body: &rawr_runtime::item::BodySyntax,
+) -> Vec<(Box<[ImmutableString]>, Span)> {
     fn collect_paths(
-        tokens: &[crate::item::BodyToken],
+        tokens: &[rawr_runtime::item::BodyToken],
         output: &mut Vec<(Box<[ImmutableString]>, Span)>,
     ) {
         let mut index = 0;
@@ -5864,7 +5881,7 @@ fn qualified_pattern_owners(body: &crate::item::BodySyntax) -> Vec<(Box<[Immutab
             if index > 0
                 && matches!(
                     tokens[index - 1].kind(),
-                    crate::item::BodyTokenKind::DoubleColon
+                    rawr_runtime::item::BodyTokenKind::DoubleColon
                 )
             {
                 index += 1;
@@ -5876,10 +5893,11 @@ fn qualified_pattern_owners(body: &crate::item::BodySyntax) -> Vec<(Box<[Immutab
             while end + 2 < tokens.len()
                 && matches!(
                     tokens[end + 1].kind(),
-                    crate::item::BodyTokenKind::DoubleColon
+                    rawr_runtime::item::BodyTokenKind::DoubleColon
                 )
             {
-                let crate::item::BodyTokenKind::Identifier(name) = tokens[end + 2].kind() else {
+                let rawr_runtime::item::BodyTokenKind::Identifier(name) = tokens[end + 2].kind()
+                else {
                     break;
                 };
                 segments.push((name.clone(), tokens[end + 2].span()));
@@ -5901,8 +5919,11 @@ fn qualified_pattern_owners(body: &crate::item::BodySyntax) -> Vec<(Box<[Immutab
         }
     }
 
-    fn collect(syntax: &crate::item::BodySyntax, output: &mut Vec<(Box<[ImmutableString]>, Span)>) {
-        use crate::item::BodyTokenKind as Kind;
+    fn collect(
+        syntax: &rawr_runtime::item::BodySyntax,
+        output: &mut Vec<(Box<[ImmutableString]>, Span)>,
+    ) {
+        use rawr_runtime::item::BodyTokenKind as Kind;
 
         let tokens = syntax.tokens();
         for match_start in
@@ -5952,22 +5973,24 @@ fn qualified_pattern_owners(body: &crate::item::BodySyntax) -> Vec<(Box<[Immutab
 /// The bodies of `unit`, whose paths it resolves: its items' functions',
 /// and its statements' (#1141), lexed into `statements`.
 fn unit_bodies<'a>(
-    unit: &'a crate::parse::Unit,
-    statements: &'a mut Option<crate::item::BodySyntax>,
-) -> Vec<&'a crate::item::BodySyntax> {
+    unit: &'a rawr_runtime::parse::Unit,
+    statements: &'a mut Option<rawr_runtime::item::BodySyntax>,
+) -> Vec<&'a rawr_runtime::item::BodySyntax> {
     let (items, first, script) = unit.parts();
-    *statements = first.map(|_| crate::parser::statement_syntax(script));
+    *statements = first.map(|_| rawr_runtime::parser::statement_syntax(script));
     let mut bodies = items
         .iter()
         .flat_map(|parsed| match parsed {
-            crate::item::Parsed::Function(function) => std::slice::from_ref(function),
-            crate::item::Parsed::Impl(crate::item::Impl { functions, .. })
-            | crate::item::Parsed::Trait(crate::item::Trait { functions, .. }) => functions,
-            crate::item::Parsed::Module(_)
-            | crate::item::Parsed::Use(_)
-            | crate::item::Parsed::Struct(_)
-            | crate::item::Parsed::Enum(_)
-            | crate::item::Parsed::TypeAlias(_) => &[],
+            rawr_runtime::item::Parsed::Function(function) => std::slice::from_ref(function),
+            rawr_runtime::item::Parsed::Impl(rawr_runtime::item::Impl { functions, .. })
+            | rawr_runtime::item::Parsed::Trait(rawr_runtime::item::Trait { functions, .. }) => {
+                functions
+            }
+            rawr_runtime::item::Parsed::Module(_)
+            | rawr_runtime::item::Parsed::Use(_)
+            | rawr_runtime::item::Parsed::Struct(_)
+            | rawr_runtime::item::Parsed::Enum(_)
+            | rawr_runtime::item::Parsed::TypeAlias(_) => &[],
         })
         .map(|function| &function.body_syntax)
         .collect::<Vec<_>>();
@@ -5993,7 +6016,7 @@ fn rustc_path(context: &Context, address: &Address) -> ImmutableString {
 /// operand or an argument does, and not a type, which follows a `:`, a
 /// `->`, a `<` or an `as`, or comes before a struct literal's `{`.
 fn value_use(text: &str, path: Span) -> bool {
-    let line = |position: crate::Position| {
+    let line = |position: rawr_runtime::Position| {
         let line = text.split('\n').nth(position.line()?.checked_sub(1)?)?;
         Some(line.chars().collect::<Vec<_>>())
     };
@@ -6036,7 +6059,7 @@ fn last_segment(reference: Span, name: &str) -> Span {
         {
             let line = u16::try_from(last).unwrap_or(u16::MAX);
             let column = u16::try_from(column).unwrap_or(u16::MAX);
-            Span::new(crate::Position::new(line, column - length), end)
+            Span::new(rawr_runtime::Position::new(line, column - length), end)
         }
         _ => reference,
     }
@@ -6078,7 +6101,7 @@ fn declare_in_block(
     blocks: &mut BlockItems,
     block: Span,
     context: &Context,
-    name: &crate::item::Name,
+    name: &rawr_runtime::item::Name,
     target: Target,
 ) -> Result<(), Failure> {
     let declared = blocks.entry(block).or_default();
@@ -6099,15 +6122,15 @@ fn declare_in_block(
 
 /// The `pub` markers of `parsed`: its own, its impl's functions' and its
 /// struct's fields'.
-fn visibilities(parsed: &crate::item::Parsed) -> Vec<&crate::item::Visibility> {
+fn visibilities(parsed: &rawr_runtime::item::Parsed) -> Vec<&rawr_runtime::item::Visibility> {
     let own = header(parsed).and_then(|header| header.visibility.as_ref());
     let members: Vec<_> = match parsed {
-        crate::item::Parsed::Impl(item) => item
+        rawr_runtime::item::Parsed::Impl(item) => item
             .functions
             .iter()
             .filter_map(|function| function.header.visibility.as_ref())
             .collect(),
-        crate::item::Parsed::Struct(item) => item
+        rawr_runtime::item::Parsed::Struct(item) => item
             .fields
             .iter()
             .filter_map(|field| field.visibility.as_ref())
@@ -6117,16 +6140,16 @@ fn visibilities(parsed: &crate::item::Parsed) -> Vec<&crate::item::Visibility> {
     own.into_iter().chain(members).collect()
 }
 
-fn header(parsed: &crate::item::Parsed) -> Option<&crate::item::Header> {
+fn header(parsed: &rawr_runtime::item::Parsed) -> Option<&rawr_runtime::item::Header> {
     match parsed {
-        crate::item::Parsed::Module(item) => Some(&item.header),
-        crate::item::Parsed::Use(item) => Some(&item.header),
-        crate::item::Parsed::Struct(item) => Some(&item.header),
-        crate::item::Parsed::Enum(item) => Some(&item.header),
-        crate::item::Parsed::Impl(item) => Some(&item.header),
-        crate::item::Parsed::Trait(item) => Some(&item.header),
-        crate::item::Parsed::Function(item) => Some(&item.header),
-        crate::item::Parsed::TypeAlias(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::Module(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::Use(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::Struct(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::Enum(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::Impl(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::Trait(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::Function(item) => Some(&item.header),
+        rawr_runtime::item::Parsed::TypeAlias(item) => Some(&item.header),
     }
 }
 
@@ -6148,7 +6171,7 @@ fn block_use_path(
         .items()
         .iter()
         .filter_map(|item| match item {
-            crate::item::Parsed::Use(used) => {
+            rawr_runtime::item::Parsed::Use(used) => {
                 let block = item.scope()?;
                 super::block::encloses(block, at).then_some((block, used))
             }
@@ -6166,11 +6189,11 @@ fn block_use_path(
         .map(|(_, bound)| bound.iter().chain(rest).cloned().collect())
 }
 
-fn use_paths(item: &crate::item::Use) -> Vec<UsePath> {
+fn use_paths(item: &rawr_runtime::item::Use) -> Vec<UsePath> {
     item.bindings()
 }
 
-fn path_segments(path: &crate::item::type_ref::Path) -> Box<[ImmutableString]> {
+fn path_segments(path: &rawr_runtime::item::type_ref::Path) -> Box<[ImmutableString]> {
     path.segments
         .iter()
         .map(|segment| segment.name.text.clone())
@@ -6182,14 +6205,14 @@ fn path_segments(path: &crate::item::type_ref::Path) -> Box<[ImmutableString]> {
 /// any path, is a read of native code's item in place.
 #[cfg(feature = "rust-import")]
 fn native_static(
-    function: &crate::item::Function,
+    function: &rawr_runtime::item::Function,
     app: &str,
     modules: &[ImmutableString],
-) -> crate::item::Use {
-    use crate::item::type_ref::{Path, Segment};
+) -> rawr_runtime::item::Use {
+    use rawr_runtime::item::type_ref::{Path, Segment};
     let name = &function.name;
     let segment = |text: ImmutableString| Segment {
-        name: crate::item::Name {
+        name: rawr_runtime::item::Name {
             text,
             span: name.span,
         },
@@ -6201,10 +6224,10 @@ fn native_static(
         .chain(std::iter::once(name.text.clone()))
         .map(segment)
         .collect();
-    crate::item::Use {
+    rawr_runtime::item::Use {
         scope: None,
         header: function.header.clone(),
-        tree: crate::item::UseTree::Path(
+        tree: rawr_runtime::item::UseTree::Path(
             Path {
                 segments,
                 span: name.span,
@@ -6281,10 +6304,10 @@ fn host_target(
 /// so the resolver finds the imported trait by its path
 /// (`resolved::OPAQUE_PREFIX`).
 fn qualify_opaque_bounds(
-    item: &mut crate::item::Parsed,
+    item: &mut rawr_runtime::item::Parsed,
     modules: &BTreeMap<ImmutableString, ImmutableString>,
 ) {
-    use crate::item::type_ref::{Argument, Segment, Type, IMPL_TYPE, QUALIFIED_SEGMENT};
+    use rawr_runtime::item::type_ref::{Argument, Segment, Type, IMPL_TYPE, QUALIFIED_SEGMENT};
     fn qualify(ty: &mut Type, modules: &BTreeMap<ImmutableString, ImmutableString>) {
         match ty {
             Type::Path(path) => {
@@ -6315,7 +6338,7 @@ fn qualify_opaque_bounds(
                                 .split("::")
                                 .enumerate()
                                 .map(|(index, text)| Segment {
-                                    name: crate::item::Name {
+                                    name: rawr_runtime::item::Name {
                                         text: text.into(),
                                         span: at,
                                     },
@@ -6346,7 +6369,7 @@ fn qualify_opaque_bounds(
     // `impl canvas::Program<Message> for Arc`: a dependency's trait by a
     // module the unit's `use`s bind, written from the crate's root, so the
     // impl's header names the trait as the registry does.
-    if let crate::item::Parsed::Impl(item) = item
+    if let rawr_runtime::item::Parsed::Impl(item) = item
         && let Some(path) = &mut item.trait_
         && !path.global
         && let Some(module) = path
@@ -6362,7 +6385,7 @@ fn qualify_opaque_bounds(
             .split("::")
             .enumerate()
             .map(|(index, text)| Segment {
-                name: crate::item::Name {
+                name: rawr_runtime::item::Name {
                     text: text.into(),
                     span: at,
                 },
@@ -6381,13 +6404,13 @@ fn qualify_opaque_bounds(
     // so do a type's, as iced's `Container<'a, W, Theme> where Theme:
     // Catalog`.
     match item {
-        crate::item::Parsed::Impl(item) => qualify_bounds(&mut item.generics, modules),
-        crate::item::Parsed::Struct(item) => qualify_bounds(&mut item.generics, modules),
-        crate::item::Parsed::Enum(item) => qualify_bounds(&mut item.generics, modules),
+        rawr_runtime::item::Parsed::Impl(item) => qualify_bounds(&mut item.generics, modules),
+        rawr_runtime::item::Parsed::Struct(item) => qualify_bounds(&mut item.generics, modules),
+        rawr_runtime::item::Parsed::Enum(item) => qualify_bounds(&mut item.generics, modules),
         _ => {}
     }
     // `type FromStrRadixErr = <f32 as Num>::FromStrRadixErr;`.
-    if let crate::item::Parsed::Impl(item) = item {
+    if let rawr_runtime::item::Parsed::Impl(item) = item {
         for (_, ty) in item.associated.iter_mut() {
             qualify(ty, modules);
         }
@@ -6396,10 +6419,10 @@ fn qualify_opaque_bounds(
     // inherent methods do once they are its inherent trait's
     // (`crate_source::inherent`): iced's `Tree::diff_children(&mut self,
     // new_children: &mut [impl Widget<..>])` after `use crate::Widget;`.
-    let functions: Vec<&mut crate::item::Function> = match item {
-        crate::item::Parsed::Function(function) => vec![function],
-        crate::item::Parsed::Impl(item) => item.functions.iter_mut().collect(),
-        crate::item::Parsed::Trait(item) => item.functions.iter_mut().collect(),
+    let functions: Vec<&mut rawr_runtime::item::Function> = match item {
+        rawr_runtime::item::Parsed::Function(function) => vec![function],
+        rawr_runtime::item::Parsed::Impl(item) => item.functions.iter_mut().collect(),
+        rawr_runtime::item::Parsed::Trait(item) => item.functions.iter_mut().collect(),
         _ => Vec::new(),
     };
     for function in functions {
@@ -6422,10 +6445,10 @@ fn qualify_opaque_bounds(
 /// _serde;` or `s::fmt::Formatter` after `use std as s;`, written from the
 /// module's own path, as rustc reads it through the binding.
 pub(super) fn write_renamed_modules(
-    item: &mut crate::item::Parsed,
+    item: &mut rawr_runtime::item::Parsed,
     modules: &BTreeMap<ImmutableString, ImmutableString>,
 ) {
-    use crate::item::type_ref::{Path, Segment};
+    use rawr_runtime::item::type_ref::{Path, Segment};
     let renamed = modules
         .iter()
         .filter(|(name, qualified)| qualified.rsplit("::").next() != Some(name.as_str()))
@@ -6449,7 +6472,7 @@ pub(super) fn write_renamed_modules(
         path.segments = module
             .split("::")
             .map(|text| Segment {
-                name: crate::item::Name {
+                name: rawr_runtime::item::Name {
                     text: text.into(),
                     span: at,
                 },
@@ -6468,10 +6491,10 @@ pub(super) fn write_renamed_modules(
 /// path written from std's root reaches them.
 fn std_module(qualified: &ImmutableString) -> ImmutableString {
     qualified
-        .strip_prefix(crate::std_facade::ROOT)
+        .strip_prefix(rawr_runtime::std_facade::ROOT)
         .and_then(|rest| rest.strip_prefix("::"))
         .map(|rest| format!("std::{rest}"))
-        .filter(|std| crate::std_table::is_module(std))
+        .filter(|std| rawr_runtime::std_table::is_module(std))
         .map_or_else(|| qualified.clone(), ImmutableString::from)
 }
 
@@ -6479,7 +6502,7 @@ fn std_module(qualified: &ImmutableString) -> ImmutableString {
 /// it: `std::fmt::Display` is a trait. `None` for a module or a path std
 /// has no item at.
 fn std_private(path: &str) -> Option<Private> {
-    let private = match crate::std_table::any(path)?.kind {
+    let private = match rawr_runtime::std_table::any(path)?.kind {
         "fn" => Private::Function,
         "struct" | "union" => Private::Struct,
         "enum" => Private::Enum,
@@ -6492,7 +6515,7 @@ fn std_private(path: &str) -> Option<Private> {
 
 /// Whether the prelude has a trait of `name`, which every module sees.
 fn prelude_trait(name: &str) -> bool {
-    crate::std_table::prelude(super::std_path::EDITION)
+    rawr_runtime::std_table::prelude(super::std_path::EDITION)
         .any(|path| path.kind == "trait" && path.path.rsplit("::").next() == Some(name))
 }
 
@@ -6514,10 +6537,10 @@ enum Place {
 /// associated types, its generic bounds, an `impl Trait`'s and an impl's
 /// trait.
 fn each_signature_path(
-    item: &mut crate::item::Parsed,
-    path: &impl Fn(&mut crate::item::type_ref::Path, Place),
+    item: &mut rawr_runtime::item::Parsed,
+    path: &impl Fn(&mut rawr_runtime::item::type_ref::Path, Place),
 ) {
-    use crate::item::type_ref::{Argument, Path, Type, IMPL_TYPE};
+    use rawr_runtime::item::type_ref::{Argument, Path, Type, IMPL_TYPE};
     fn ty(written: &mut Type, path: &impl Fn(&mut Path, Place)) {
         match written {
             Type::Unit(_) => {}
@@ -6566,7 +6589,7 @@ fn each_signature_path(
             }
         }
     };
-    let generics = |generics: &mut [crate::item::GenericParam]| {
+    let generics = |generics: &mut [rawr_runtime::item::GenericParam]| {
         for generic in generics.iter_mut() {
             let mut bounds = generic.bounds.to_vec();
             for written in &mut bounds {
@@ -6590,7 +6613,7 @@ fn each_signature_path(
             generic.projections = projections.into_boxed_slice();
         }
     };
-    let function = |function: &mut crate::item::Function| {
+    let function = |function: &mut rawr_runtime::item::Function| {
         generics(&mut function.generics);
         for parameter in function.parameters.iter_mut() {
             ty(&mut parameter.ty, path);
@@ -6600,13 +6623,13 @@ fn each_signature_path(
         }
     };
     match item {
-        crate::item::Parsed::Struct(item) => {
+        rawr_runtime::item::Parsed::Struct(item) => {
             generics(&mut item.generics);
             for field in item.fields.iter_mut() {
                 ty(&mut field.ty, path);
             }
         }
-        crate::item::Parsed::Enum(item) => {
+        rawr_runtime::item::Parsed::Enum(item) => {
             generics(&mut item.generics);
             for variant in item.variants.iter_mut() {
                 for payload in variant.payload.iter_mut() {
@@ -6614,7 +6637,7 @@ fn each_signature_path(
                 }
             }
         }
-        crate::item::Parsed::Impl(item) => {
+        rawr_runtime::item::Parsed::Impl(item) => {
             generics(&mut item.generics);
             ty(&mut item.owner, path);
             if let Some(trait_) = &mut item.trait_ {
@@ -6629,14 +6652,14 @@ fn each_signature_path(
                 ty(associated, path);
             }
         }
-        crate::item::Parsed::Trait(item) => {
+        rawr_runtime::item::Parsed::Trait(item) => {
             for member in item.functions.iter_mut() {
                 function(member);
             }
         }
-        crate::item::Parsed::Function(item) => function(item),
-        crate::item::Parsed::TypeAlias(item) => ty(&mut item.target, path),
-        crate::item::Parsed::Module(_) | crate::item::Parsed::Use(_) => {}
+        rawr_runtime::item::Parsed::Function(item) => function(item),
+        rawr_runtime::item::Parsed::TypeAlias(item) => ty(&mut item.target, path),
+        rawr_runtime::item::Parsed::Module(_) | rawr_runtime::item::Parsed::Use(_) => {}
     }
 }
 
@@ -6644,10 +6667,10 @@ fn each_signature_path(
 /// unit's `use`s bind (`Renderer: renderer::Renderer`), written from the
 /// crate's root.
 fn qualify_bounds(
-    generics: &mut [crate::item::GenericParam],
+    generics: &mut [rawr_runtime::item::GenericParam],
     modules: &BTreeMap<ImmutableString, ImmutableString>,
 ) {
-    use crate::item::type_ref::Segment;
+    use rawr_runtime::item::type_ref::Segment;
     for generic in generics.iter_mut() {
         let mut bounds = generic.bounds.to_vec();
         for bound in &mut bounds {
@@ -6669,7 +6692,7 @@ fn qualify_bounds(
                 .split("::")
                 .enumerate()
                 .map(|(index, text)| Segment {
-                    name: crate::item::Name {
+                    name: rawr_runtime::item::Name {
                         text: text.into(),
                         span: at,
                     },
@@ -6688,11 +6711,11 @@ fn qualify_bounds(
 }
 
 pub(super) fn collect_item_type_paths<'a>(
-    item: &'a crate::item::Parsed,
-    output: &mut Vec<&'a crate::item::type_ref::Path>,
+    item: &'a rawr_runtime::item::Parsed,
+    output: &mut Vec<&'a rawr_runtime::item::type_ref::Path>,
 ) {
     match item {
-        crate::item::Parsed::Struct(item) => {
+        rawr_runtime::item::Parsed::Struct(item) => {
             output.extend(
                 item.generics
                     .iter()
@@ -6703,7 +6726,7 @@ pub(super) fn collect_item_type_paths<'a>(
                 collect_type_paths(&field.ty, output);
             }
         }
-        crate::item::Parsed::Enum(item) => {
+        rawr_runtime::item::Parsed::Enum(item) => {
             output.extend(
                 item.generics
                     .iter()
@@ -6716,7 +6739,7 @@ pub(super) fn collect_item_type_paths<'a>(
                 }
             }
         }
-        crate::item::Parsed::Impl(item) => {
+        rawr_runtime::item::Parsed::Impl(item) => {
             collect_type_paths(&item.owner, output);
             // `impl component::Component<..> for C`, or a bound's
             // `renderer::Renderer`: a facade trait by its module.
@@ -6730,18 +6753,18 @@ pub(super) fn collect_item_type_paths<'a>(
                 collect_function_type_paths(function, output);
             }
         }
-        crate::item::Parsed::Trait(item) => {
+        rawr_runtime::item::Parsed::Trait(item) => {
             collect_default_type_paths(&item.generics, output);
             for function in &item.functions {
                 collect_function_type_paths(function, output);
             }
         }
-        crate::item::Parsed::Function(item) => collect_function_type_paths(item, output),
-        crate::item::Parsed::TypeAlias(item) => {
+        rawr_runtime::item::Parsed::Function(item) => collect_function_type_paths(item, output),
+        rawr_runtime::item::Parsed::TypeAlias(item) => {
             collect_default_type_paths(&item.generics, output);
             collect_type_paths(&item.target, output);
         }
-        crate::item::Parsed::Module(_) | crate::item::Parsed::Use(_) => {}
+        rawr_runtime::item::Parsed::Module(_) | rawr_runtime::item::Parsed::Use(_) => {}
     }
 }
 
@@ -6749,8 +6772,8 @@ pub(super) fn collect_item_type_paths<'a>(
 /// `type Element<'a, Message, Theme = crate::Theme> = ..`: a header's
 /// types, resolved where the item is declared, as rustc resolves them.
 fn collect_default_type_paths<'a>(
-    generics: &'a [crate::item::GenericParam],
-    output: &mut Vec<&'a crate::item::type_ref::Path>,
+    generics: &'a [rawr_runtime::item::GenericParam],
+    output: &mut Vec<&'a rawr_runtime::item::type_ref::Path>,
 ) {
     for ty in generics
         .iter()
@@ -6761,8 +6784,8 @@ fn collect_default_type_paths<'a>(
 }
 
 fn collect_function_type_paths<'a>(
-    function: &'a crate::item::Function,
-    output: &mut Vec<&'a crate::item::type_ref::Path>,
+    function: &'a rawr_runtime::item::Function,
+    output: &mut Vec<&'a rawr_runtime::item::type_ref::Path>,
 ) {
     for parameter in &function.parameters {
         collect_type_paths(&parameter.ty, output);
@@ -6777,7 +6800,7 @@ fn collect_function_type_paths<'a>(
         for bound in &generic.bounds {
             for segment in &bound.segments {
                 for argument in &segment.arguments {
-                    if let crate::item::type_ref::Argument::Type(ty) = argument {
+                    if let rawr_runtime::item::type_ref::Argument::Type(ty) = argument {
                         collect_type_paths(ty, output);
                     }
                 }
@@ -6795,27 +6818,27 @@ fn collect_function_type_paths<'a>(
 }
 
 fn collect_type_paths<'a>(
-    ty: &'a crate::item::type_ref::Type,
-    output: &mut Vec<&'a crate::item::type_ref::Path>,
+    ty: &'a rawr_runtime::item::type_ref::Type,
+    output: &mut Vec<&'a rawr_runtime::item::type_ref::Path>,
 ) {
     match ty {
-        crate::item::type_ref::Type::Unit(_) => {}
-        crate::item::type_ref::Type::Tuple { members, .. } => {
+        rawr_runtime::item::type_ref::Type::Unit(_) => {}
+        rawr_runtime::item::type_ref::Type::Tuple { members, .. } => {
             for member in members {
                 collect_type_paths(member, output);
             }
         }
-        crate::item::type_ref::Type::Path(path) => {
+        rawr_runtime::item::type_ref::Type::Path(path) => {
             output.push(path);
             for segment in &path.segments {
                 for argument in &segment.arguments {
-                    if let crate::item::type_ref::Argument::Type(ty) = argument {
+                    if let rawr_runtime::item::type_ref::Argument::Type(ty) = argument {
                         collect_type_paths(ty, output);
                     }
                 }
             }
         }
-        crate::item::type_ref::Type::Reference { target, .. } => {
+        rawr_runtime::item::type_ref::Type::Reference { target, .. } => {
             collect_type_paths(target, output);
         }
     }
@@ -6828,7 +6851,7 @@ fn collect_type_paths<'a>(
 fn finish_definitions(
     declarations: Vec<type_def::Declaration>,
     items: &[item::Shell],
-    host: &crate::host::Registry,
+    host: &rawr_runtime::host::Registry,
     expanded: &crate::resolve::derive::Expanded,
     went_past: bool,
 ) -> Result<Vec<type_def::Definition>, LocatedError> {
@@ -6884,7 +6907,7 @@ mod tests {
     /// so (D1120.4).
     #[test]
     fn a_tolerating_pass_keeps_each_units_failure() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
         let files = vec![
             ("/pair/Cargo.toml".into(), manifest.into()),
@@ -6937,7 +6960,7 @@ mod tests {
     /// types (D1120.4).
     #[test]
     fn a_tolerated_units_types_leave_the_pass_its_failure() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
         let files = vec![
             ("/pair/Cargo.toml".into(), manifest.into()),
@@ -6975,7 +6998,7 @@ mod tests {
     }
 
     /// The graph of `/pair` with `files` beside its manifest.
-    fn pair_graph(engine: &crate::Engine, files: &[(&str, &str)]) -> crate::package::Graph {
+    fn pair_graph(engine: &rawr_runtime::Engine, files: &[(&str, &str)]) -> crate::package::Graph {
         let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
         let files = std::iter::once(("/pair/Cargo.toml".into(), manifest.into()))
             .chain(
@@ -6999,7 +7022,7 @@ mod tests {
     /// `pub use Length::{..}` and `pub use Alignment::Center` beside it.
     #[test]
     fn a_tolerating_pass_keeps_each_re_exports_miss() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let graph = pair_graph(
             &engine,
             &[
@@ -7043,7 +7066,7 @@ mod tests {
     /// `gradient` each name a path rawr's check refuses.
     #[test]
     fn a_tolerating_pass_keeps_each_units_call_miss() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let graph = pair_graph(
             &engine,
             &[
@@ -7087,7 +7110,7 @@ mod tests {
     /// one module whose projection misses, not one a round (D1127.3).
     #[test]
     fn a_tolerating_pass_keeps_each_items_projection_miss() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
         let files = vec![
             ("/pair/Cargo.toml".into(), manifest.into()),
@@ -7138,7 +7161,7 @@ mod tests {
     /// as rustc reports it.
     #[test]
     fn a_use_through_another_modules_import_fails_at_its_own_source() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
         let files = vec![
             ("/pair/Cargo.toml".into(), manifest.into()),
@@ -7178,9 +7201,9 @@ mod tests {
     #[cfg(feature = "rust-import")]
     #[test]
     fn a_variant_through_a_used_module_is_the_crates_variant() {
-        let mut engine = crate::Engine::new();
-        let abi = crate::host::facade::Abi::new(1).unwrap();
-        let mut kit = crate::host::facade::Builder::new("kit", abi).unwrap();
+        let mut engine = rawr_runtime::Engine::new();
+        let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
+        let mut kit = rawr_runtime::host::facade::Builder::new("kit", abi).unwrap();
         kit.module("core").unwrap();
         kit.type_::<()>("core::Length", &[], &[]).unwrap();
         kit.linked_variants(
@@ -7190,9 +7213,9 @@ mod tests {
         )
         .unwrap();
         kit.item(
-            crate::host::item::Definition::function(
+            rawr_runtime::host::item::Definition::function(
                 "core::never",
-                crate::host::signature::Builder::new().finish(),
+                rawr_runtime::host::signature::Builder::new().finish(),
             )
             .unwrap(),
         )

@@ -9,17 +9,18 @@ use super::{
     item_generics, lex_rust, mentions_parameter, opaque_outputs, sequence, source_span,
     trait_objects, use_blocks, ImplArguments,
 };
+use crate::method;
 use crate::resolve::{item, Program};
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::{capability, method, type_def, Engine, ImmutableString, Position, Shared, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{capability, type_def, Engine, ImmutableString, Position, Shared, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One source context over the program-wide lowering tables, which every
 /// function, method and closure parser shares rather than copies.
 #[derive(Clone)]
 pub(super) struct Models {
-    pub(super) context: crate::program::source::Id,
+    pub(super) context: rawr_runtime::program::source::Id,
     pub(super) tables: Shared<Tables>,
     /// The first segment of a path being read that starts with `::`
     /// (`::image::ImageReader`): an outside crate, which no `use` shadows.
@@ -34,7 +35,7 @@ pub(super) struct Models {
     pub(super) at: Position,
     /// Native closure copies retain the original whole-candidate contribution.
     #[cfg(feature = "rust-import")]
-    pub(super) _imported_owner: Option<crate::keep::Keep>,
+    pub(super) _imported_owner: Option<rawr_runtime::keep::Keep>,
     #[cfg(test)]
     pub(super) _meter: Meter,
 }
@@ -42,7 +43,8 @@ pub(super) struct Models {
 /// What blocks bind, by source and name, each with its block: a name read
 /// in a block is the innermost enclosing block's that binds it, else the
 /// module's (`Models::in_block`).
-pub(super) type Blocks<T> = BTreeMap<(crate::program::source::Id, ImmutableString), Vec<(Span, T)>>;
+pub(super) type Blocks<T> =
+    BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Vec<(Span, T)>>;
 
 /// The program-wide lowering tables, built once per lowering.
 pub(super) struct Tables {
@@ -50,40 +52,45 @@ pub(super) struct Tables {
     /// parameter's name and its body's text, inlined where the type is
     /// indexed (`indexed_place`).
     pub(super) index_mut: BTreeMap<type_def::Id, (ImmutableString, String)>,
-    pub(super) runtime: crate::program::model::Model,
-    pub(super) host: Shared<crate::host::Registry>,
+    pub(super) runtime: rawr_runtime::program::model::Model,
+    pub(super) host: Shared<rawr_runtime::host::Registry>,
     /// What the program may reach while it compiles: the files
     /// `include_str!` reads and the variables `env!` reads (D683.4).
-    pub(super) access: crate::Access,
+    pub(super) access: rawr_runtime::Access,
     /// The features Cargo enables for the package: `cfg(feature = "..")`
     /// holds for each.
-    pub(super) features: crate::features::Enabled,
+    pub(super) features: rawr_runtime::features::Enabled,
     /// The edition each source's package is written in, by the source's
     /// index: empty for a source compiled alone.
-    editions: Box<[crate::edition::Edition]>,
+    editions: Box<[rawr_runtime::edition::Edition]>,
     /// The entry package's workspace, as Cargo described it when the
     /// program loaded: what `env!("CARGO_CRATE_NAME")` and
     /// `module_path!()` name the entry target by.
     pub(super) workspace: Option<std::sync::Arc<crate::project::cargo::Workspace>>,
-    pub(super) imports:
-        BTreeMap<(crate::program::source::Id, ImmutableString), crate::resolve::item::Binding>,
+    pub(super) imports: BTreeMap<
+        (rawr_runtime::program::source::Id, ImmutableString),
+        crate::resolve::item::Binding,
+    >,
     /// Each source's module imports in the macro namespace of a name an
     /// item of the source declares in another, as rustc binds `pub use
     /// crate::text_macro as text;` beside `fn text`: only a `name!` call
     /// reads them.
-    pub(super) macro_imports:
-        BTreeMap<(crate::program::source::Id, ImmutableString), crate::resolve::item::Binding>,
+    pub(super) macro_imports: BTreeMap<
+        (rawr_runtime::program::source::Id, ImmutableString),
+        crate::resolve::item::Binding,
+    >,
     /// Each source's original imports and their lexical scopes (D652).
-    pub(super) lexical: BTreeMap<crate::program::source::Id, Box<[crate::item::Use]>>,
+    pub(super) lexical: BTreeMap<rawr_runtime::program::source::Id, Box<[rawr_runtime::item::Use]>>,
     /// The crate traits each source's `use`s put in scope, each with the
     /// block its `use` is in (`None` for the module's).
     pub(super) trait_imports: TraitImports,
     /// Where rustc puts a `use` it suggests in each source's module.
-    pub(super) placements: BTreeMap<crate::program::source::Id, Position>,
+    pub(super) placements: BTreeMap<rawr_runtime::program::source::Id, Position>,
     /// The blocks a name is in scope in when only blocks' `use`s bind it
     /// in its source: rustc scopes a block's `use` to the block (#7).
-    pub(super) block_scopes: BTreeMap<(crate::program::source::Id, ImmutableString), Box<[Span]>>,
-    pub(super) by_name: BTreeMap<(crate::program::source::Id, ImmutableString), Nominal>,
+    pub(super) block_scopes:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[Span]>>,
+    pub(super) by_name: BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Nominal>,
     /// The types blocks declare or import, each with its block (#1631).
     pub(super) block_nominals: Blocks<Nominal>,
     /// The functions, constants and statics blocks declare or import.
@@ -91,37 +98,42 @@ pub(super) struct Tables {
     /// Each written block static's site, by where its name is: what its key
     /// is after its file's identity (D862). The body that declares it and
     /// every item nested there read it by this key.
-    block_static_sites: BTreeMap<(crate::program::source::Id, Position), ImmutableString>,
+    block_static_sites: BTreeMap<(rawr_runtime::program::source::Id, Position), ImmutableString>,
     /// The imports of blocks' `use`s.
     pub(super) block_imports: Blocks<crate::resolve::item::Binding>,
     /// The source that declares each script type.
-    pub(super) declared_in: BTreeMap<type_def::Id, crate::program::source::Id>,
+    pub(super) declared_in: BTreeMap<type_def::Id, rawr_runtime::program::source::Id>,
     /// The enum variants each source imports by name (`use Shape::*;`), with
     /// the name of their enum in that source.
     pub(super) variants:
-        BTreeMap<(crate::program::source::Id, ImmutableString), Box<[ImmutableString]>>,
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[ImmutableString]>>,
     /// The crate enums' variants each source imports by name (`use
     /// iced::Center;`), each as the hidden name its enum is imported under
     /// and the variant's own name, which a renamed import keeps.
     pub(super) host_variants:
-        BTreeMap<(crate::program::source::Id, ImmutableString), Box<[ImmutableString]>>,
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[ImmutableString]>>,
     pub(super) by_definition: BTreeMap<type_def::Id, Nominal>,
     pub(super) by_identity: BTreeMap<type_def::Identity, Nominal>,
-    pub(super) qualified_functions: BTreeMap<(crate::program::source::Id, Span), crate::item::Key>,
-    pub(super) qualified_owners: BTreeMap<(crate::program::source::Id, Span), type_def::Identity>,
+    pub(super) qualified_functions:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), rawr_runtime::item::Key>,
+    pub(super) qualified_owners:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), type_def::Identity>,
     /// The type alias a body's path names through a module, by the path's
     /// span.
-    pub(super) qualified_aliases: BTreeMap<(crate::program::source::Id, Span), resolved::Alias>,
+    pub(super) qualified_aliases:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), resolved::Alias>,
     pub(super) qualified_pattern_owners:
-        BTreeMap<(crate::program::source::Id, Span), type_def::Identity>,
-    pub(super) qualified_rust: BTreeMap<(crate::program::source::Id, Span), Box<[ImmutableString]>>,
+        BTreeMap<(rawr_runtime::program::source::Id, Span), type_def::Identity>,
+    pub(super) qualified_rust:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), Box<[ImmutableString]>>,
     /// The crate trait a body's path names through a module, by the span
     /// of the trait's path, as the name the trait is known by.
-    qualified_traits: BTreeMap<(crate::program::source::Id, Span), ImmutableString>,
+    qualified_traits: BTreeMap<(rawr_runtime::program::source::Id, Span), ImmutableString>,
     /// The name each source writes a crate trait by, when another module's
     /// trait has that name too, with the path the trait is known by, and
     /// each name a block's trait has there, with its block.
-    trait_names: BTreeMap<(crate::program::source::Id, ImmutableString), crate::resolve::Known>,
+    trait_names:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), crate::resolve::Known>,
     /// The app crate whose shadow holds an async `main`'s entry (D513.4).
     pub(super) entry_crate: Option<ImmutableString>,
     /// The marked types the runner holds as their mirrors in rawr's copy
@@ -140,13 +152,14 @@ pub(super) struct Tables {
     /// The crates the program's paths may start with (`Program::crates`).
     pub(super) crates: Option<crate::resolve::extern_prelude::Prelude>,
     /// The type aliases each source names, resolved once with the headers.
-    pub(super) aliases: BTreeMap<(crate::program::source::Id, ImmutableString), resolved::Alias>,
+    pub(super) aliases:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), resolved::Alias>,
     /// The module each source is, which decides what it sees of another
     /// module's private items.
-    pub(super) namespaces: BTreeMap<crate::program::source::Id, crate::resolve::Namespace>,
+    pub(super) namespaces: BTreeMap<rawr_runtime::program::source::Id, crate::resolve::Namespace>,
     /// The file each source is written in, as its diagnostics name it: an
     /// inline module's is its file's.
-    pub(super) files: BTreeMap<crate::program::source::Id, ImmutableString>,
+    pub(super) files: BTreeMap<rawr_runtime::program::source::Id, ImmutableString>,
     /// Each type's inherent functions by name: of two impls for its
     /// instances (`impl Foo<i32>` and `impl Foo<i64>`), the first's.
     pub(super) methods: BTreeMap<(type_def::Id, ImmutableString), method::Definition>,
@@ -161,7 +174,7 @@ pub(super) struct Tables {
     /// each such impl receives), by owner and function name.
     pub(super) trait_methods: BTreeMap<(type_def::Id, ImmutableString), Vec<method::Definition>>,
     /// The crate's trait declarations by name, with their sources.
-    pub(super) traits: BTreeMap<ImmutableString, (crate::program::source::Id, item::Trait)>,
+    pub(super) traits: BTreeMap<ImmutableString, (rawr_runtime::program::source::Id, item::Trait)>,
     /// The std type names the program reads through glob imports, which
     /// rustc writes by their paths (`trimmed::glob_names`).
     pub(super) glob_names: BTreeSet<ImmutableString>,
@@ -199,29 +212,30 @@ pub(super) struct Tables {
     /// Every function's opaque outputs by name (D1109): type parameters
     /// no caller chooses, which every body knows by their bounds.
     pub(super) opaque_outputs: Shared<BTreeMap<resolved::Opaque, item::OpaqueOutput>>,
-    pub(super) functions: BTreeMap<(crate::program::source::Id, ImmutableString), ScriptFunction>,
-    pub(super) functions_by_key: BTreeMap<crate::item::Key, ScriptFunction>,
+    pub(super) functions:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), ScriptFunction>,
+    pub(super) functions_by_key: BTreeMap<rawr_runtime::item::Key, ScriptFunction>,
     /// The key of each function that holds a crate trait's provided method
-    /// (`crate::naming::provided`), found once per lowering: a method call
+    /// (`rawr_runtime::naming::provided`), found once per lowering: a method call
     /// asks for them, and every opened module's bindings are functions
     /// too (#2698).
     #[cfg(feature = "rust-import")]
-    pub(super) provided: Box<[crate::item::Key]>,
-    pub(super) sources: crate::program::source::Table,
+    pub(super) provided: Box<[rawr_runtime::item::Key]>,
+    pub(super) sources: rawr_runtime::program::source::Table,
     /// The program's root file: the crate root Cargo built the target from.
-    pub(super) entry: crate::program::source::Id,
+    pub(super) entry: rawr_runtime::program::source::Id,
     /// The generic functions compiled per instantiation (D629).
     pub(super) instances: crate::resolve::Instances,
     /// The program's generic functions and inherent methods whose bodies
     /// use their parameters' types, each with those parameters: each is
     /// lowered per instance its calls bind (D1115).
-    pub(super) templates: BTreeMap<crate::item::Key, Box<[ImmutableString]>>,
+    pub(super) templates: BTreeMap<rawr_runtime::item::Key, Box<[ImmutableString]>>,
     /// The script's impls of crate traits for its own types, which a
     /// crate's bound selects as rustc selects an impl (D627, D629).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub(super) script_impls: Vec<ScriptTraitImpl>,
     /// The program's own `macro_rules!` macros and their scopes.
-    pub(super) macros: crate::macros::Table,
+    pub(super) macros: rawr_runtime::macros::Table,
     /// Each of `macros`' rules, by its source and span, read once.
     pub(super) macro_rules: MacroRules,
     /// The tokens of the expansion of each call in a body that is laid
@@ -234,19 +248,19 @@ pub(super) struct Tables {
 /// The crate traits each source's `use`s put in scope, each with the block
 /// its `use` is in (`None` for the module's).
 pub(super) type TraitImports =
-    BTreeMap<crate::program::source::Id, Box<[(Option<Span>, ImmutableString)]>>;
+    BTreeMap<rawr_runtime::program::source::Id, Box<[(Option<Span>, ImmutableString)]>>;
 
 /// The tokens of each call's expansion laid out past its file's lines, by
 /// its source and where the call is written (`Tables::laid_out`).
 /// Each `macro_rules!` definition's rules, by its source and span
 /// (`Models::macro_rules`).
 pub(super) type MacroRules = BTreeMap<
-    (crate::program::source::Id, Span),
-    Result<Shared<crate::macro_rules::Rules>, crate::macro_rules::Malformed>,
+    (rawr_runtime::program::source::Id, Span),
+    Result<Shared<rawr_runtime::macro_rules::Rules>, rawr_runtime::macro_rules::Malformed>,
 >;
 
 pub(super) type LaidOut =
-    BTreeMap<(crate::program::source::Id, Position), Shared<[(Token, Position)]>>;
+    BTreeMap<(rawr_runtime::program::source::Id, Position), Shared<[(Token, Position)]>>;
 
 /// A script's impl of a crate's trait for a script type (`Tables::
 /// script_impls`): `impl<R: renderer::Renderer> Widget<M, T, R> for Quad`.
@@ -306,9 +320,9 @@ pub(super) fn model_clones() -> usize {
 
 #[derive(Clone)]
 pub(super) struct ScriptFunction {
-    pub(super) key: crate::item::Key,
+    pub(super) key: rawr_runtime::item::Key,
     /// The file that defines it.
-    pub(super) source: crate::program::source::Id,
+    pub(super) source: rawr_runtime::program::source::Id,
     pub(super) definition: item::Function,
     pub(super) generated: ImmutableString,
 }
@@ -328,8 +342,8 @@ pub(super) enum Nominal {
 impl Models {
     pub(super) fn new(
         program: &Program,
-        runtime: crate::program::model::Model,
-        host: Shared<crate::host::Registry>,
+        runtime: rawr_runtime::program::model::Model,
+        host: Shared<rawr_runtime::host::Registry>,
         engine: &Engine,
     ) -> Self {
         let definitions: BTreeMap<_, _> = program
@@ -480,7 +494,7 @@ impl Models {
             {
                 traits.insert(
                     trait_name.clone(),
-                    (crate::program::source::Id::ROOT, declared.clone()),
+                    (rawr_runtime::program::source::Id::ROOT, declared.clone()),
                 );
                 // A std trait whose methods rawr's runtime runs for its own
                 // values falls back to them; another dispatches as a crate
@@ -732,10 +746,11 @@ impl Models {
         // `Alignment::Center`, with the enum imported under a name no source
         // can write. A renamed import keeps the variant's own name.
         let mut variant_owners =
-            BTreeMap::<(crate::program::source::Id, ImmutableString), ImmutableString>::new();
+            BTreeMap::<(rawr_runtime::program::source::Id, ImmutableString), ImmutableString>::new(
+            );
         let mut host_variants_by_name = BTreeMap::new();
         for (source, name, owner, qualified) in host_variants {
-            let Some(crate::host::Entry::Type(definition)) = host.entry(&owner) else {
+            let Some(rawr_runtime::host::Entry::Type(definition)) = host.entry(&owner) else {
                 continue;
             };
             let canonical = host.canonical_str(&qualified);
@@ -750,7 +765,7 @@ impl Models {
             imports
                 .entry((source, hidden.clone()))
                 .or_insert_with(|| item::Binding {
-                    name: crate::item::Name {
+                    name: rawr_runtime::item::Name {
                         text: hidden.clone(),
                         span: Span::NONE,
                     },
@@ -849,7 +864,7 @@ impl Models {
             }
             // `impl PartialEq<Feet> for Meters` is no comparison of a
             // `Meters` with itself, which the capability is.
-            let at_self = crate::capability::Kind::from_derive(&name.text).is_none()
+            let at_self = rawr_runtime::capability::Kind::from_derive(&name.text).is_none()
                 || crate::resolve::derive::compares_with_self(
                     trait_arguments,
                     &implementation.owner,
@@ -1103,7 +1118,7 @@ impl Models {
         // types are `T`'s: `<&Ticker as Program>::State` is Ticker's.
         #[cfg(feature = "rust-import")]
         for trait_name in &native_projected {
-            let Some(header) = crate::host::path::Path::parse(trait_name.as_str())
+            let Some(header) = rawr_runtime::host::path::Path::parse(trait_name.as_str())
                 .ok()
                 .and_then(|path| host.trait_header(&path))
             else {
@@ -1228,7 +1243,9 @@ impl Models {
             #[cfg(feature = "rust-import")]
             provided: functions_by_key
                 .iter()
-                .filter(|(_, function)| crate::naming::is_provided(&function.definition.name.text))
+                .filter(|(_, function)| {
+                    rawr_runtime::naming::is_provided(&function.definition.name.text)
+                })
                 .map(|(key, _)| key.clone())
                 .collect(),
             functions_by_key,
@@ -1482,7 +1499,7 @@ impl Models {
     #[cfg(feature = "rust-import")]
     pub(super) fn mirrored(
         &self,
-        definition: &crate::host::type_def::Definition,
+        definition: &rawr_runtime::host::type_def::Definition,
     ) -> Option<type_def::Id> {
         self.mirrored
             .get(definition.identity().imported()?)
@@ -1599,7 +1616,7 @@ impl Models {
 
     /// Whether `source` is written in the file of the source being lowered,
     /// so its spans are places the lowering's diagnostics may show.
-    pub(super) fn in_this_file(&self, source: crate::program::source::Id) -> bool {
+    pub(super) fn in_this_file(&self, source: rawr_runtime::program::source::Id) -> bool {
         source == self.context
             || self
                 .files
@@ -1647,7 +1664,7 @@ impl Models {
         trait_name: &'t str,
         name: &str,
     ) -> impl Iterator<Item = &'m method::Definition> + use<'m, 't> {
-        let comparison = crate::capability::Kind::from_derive(trait_name).is_some();
+        let comparison = rawr_runtime::capability::Kind::from_derive(trait_name).is_some();
         self.std_traits
             .contains(trait_name)
             .then(|| self.trait_methods.get(&(owner, name.into())))
@@ -1834,7 +1851,7 @@ impl Models {
         let known = self.trait_names.get(&(self.context, name.into()))?;
         known
             .iter()
-            .filter(|(block, _)| block.is_none_or(|block| crate::parse::contains(block, at)))
+            .filter(|(block, _)| block.is_none_or(|block| rawr_runtime::parse::contains(block, at)))
             .max_by_key(|(block, _)| block.map(|block| block.start()))
             .map(|(_, path)| path)
     }
@@ -1973,11 +1990,11 @@ impl Models {
             && self
                 .macros
                 .sites(self.context, at)
-                .any(|at| crate::parse::contains(block, at))
+                .any(|at| rawr_runtime::parse::contains(block, at))
     }
 
     /// The edition the source being lowered is written in.
-    pub(super) fn edition(&self) -> crate::edition::Edition {
+    pub(super) fn edition(&self) -> rawr_runtime::edition::Edition {
         self.tables
             .editions
             .get(self.context.index())
@@ -1985,17 +2002,17 @@ impl Models {
             .unwrap_or_default()
     }
 
-    pub(super) fn for_source(&self, source: crate::program::source::Id) -> Self {
+    pub(super) fn for_source(&self, source: rawr_runtime::program::source::Id) -> Self {
         let mut models = self.clone();
         models.context = source;
         models
     }
 
-    pub(super) fn host_items(&self, path: &str) -> Option<&[crate::host::item::Definition]> {
+    pub(super) fn host_items(&self, path: &str) -> Option<&[rawr_runtime::host::item::Definition]> {
         self.host.overloads(path)
     }
 
-    pub(super) fn item_owner(&self, path: &str) -> Option<&crate::host::facade::Dependency> {
+    pub(super) fn item_owner(&self, path: &str) -> Option<&rawr_runtime::host::facade::Dependency> {
         self.host.item_owner(path)
     }
 
@@ -2021,7 +2038,7 @@ impl Models {
             }
         }
         let proof = reached.into_iter().collect::<Vec<_>>();
-        crate::program::schema::symbol_id(&proof)
+        rawr_runtime::program::schema::symbol_id(&proof)
     }
 }
 
@@ -2061,7 +2078,7 @@ impl Nominal {
     }
 
     /// The type's header: its attributes, its derives among them.
-    pub(super) fn header(&self) -> &crate::item::Header {
+    pub(super) fn header(&self) -> &rawr_runtime::item::Header {
         match self {
             Self::Struct { item, .. } => &item.header,
             Self::Enum { item, .. } => &item.header,
@@ -2114,7 +2131,8 @@ fn trait_imports(items: &[item::Shell]) -> TraitImports {
 /// by its source and span. A definition whose text the last call read is
 /// read from what that call made (`by_text`).
 fn macro_rules(program: &Program, engine: &Engine) -> MacroRules {
-    type Read = Result<Shared<crate::macro_rules::Rules>, crate::macro_rules::Malformed>;
+    type Read =
+        Result<Shared<rawr_runtime::macro_rules::Rules>, rawr_runtime::macro_rules::Malformed>;
     thread_local! {
         static FOUND: std::cell::RefCell<super::by_text::Found<Read>> =
             std::cell::RefCell::default();
@@ -2130,7 +2148,8 @@ fn macro_rules(program: &Program, engine: &Engine) -> MacroRules {
                     definition.span(),
                 );
                 let rules = pass.read(&text, |text| {
-                    crate::macro_rules::Rules::from_tokens(&lex_rust(engine, text)).map(Shared::new)
+                    rawr_runtime::macro_rules::Rules::from_tokens(&lex_rust(engine, text))
+                        .map(Shared::new)
                 });
                 ((definition.source(), definition.span()), rules)
             })
@@ -2163,7 +2182,7 @@ fn laid_out_reading(
 ) -> LaidOut {
     let mut laid_out = BTreeMap::new();
     for index in 0..program.source.texts().count() {
-        let source = crate::program::source::Id::from_index(index);
+        let source = rawr_runtime::program::source::Id::from_index(index);
         for expansion in program.macros.expansions(source) {
             let lines = |line: usize| u16::try_from(line).unwrap_or(u16::MAX);
             let span = Span::new(
@@ -2219,7 +2238,10 @@ fn owner_arguments(
 /// signatures write (`<f32 as Num>::FromStrRadixErr`, D1128.2) whose
 /// headers declare associated types (`Models::native_projected`).
 #[cfg(feature = "rust-import")]
-fn native_projected(items: &[item::Shell], host: &crate::host::Registry) -> Box<[ImmutableString]> {
+fn native_projected(
+    items: &[item::Shell],
+    host: &rawr_runtime::host::Registry,
+) -> Box<[ImmutableString]> {
     fn projected<'a>(ty: &'a resolved::Type, found: &mut Vec<&'a ImmutableString>) {
         match ty {
             resolved::Type::Unit(_) => {}

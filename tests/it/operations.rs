@@ -1,10 +1,10 @@
 use rawr::package::Compiler;
-use rawr::{Engine, EvalAltResult, INT};
+use rawr_runtime::{Engine, EvalAltResult, INT};
 
 #[test]
 fn test_max_operations() {
     let mut engine = Engine::new();
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     engine.set_max_operations(500);
 
     engine.on_progress(|count| {
@@ -26,7 +26,7 @@ fn test_max_operations() {
 #[test]
 fn test_max_operations_literal() {
     let mut engine = Engine::new();
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     engine.set_max_operations(10);
 
     Compiler::new(&engine).run("[1, 2, 3, 4, 5, 6, 7]").unwrap();
@@ -94,7 +94,7 @@ fn test_max_operations_functions() {
 #[test]
 fn test_max_operations_progress() {
     let mut engine = Engine::new();
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     engine.set_max_operations(500);
 
     engine.on_progress(|count| if count < 100 { None } else { Some((42 as INT).into()) });

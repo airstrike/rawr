@@ -10,8 +10,8 @@ use super::sequence;
 use super::ty::{Int, Ty};
 use super::Parser;
 use crate::resolve::{Error, Lint};
-use crate::tokenizer::Token;
-use crate::{Span, INT};
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{Span, INT};
 
 /// An integer expression whose value the body knows when compiled.
 #[derive(Clone, Debug)]

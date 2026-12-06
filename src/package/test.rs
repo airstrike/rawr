@@ -2,7 +2,7 @@
 //! harness: each with its path from the crate root, what it must do to pass
 //! (`#[should_panic]`) and whether it is left out (`#[ignore]`), and the
 //! harness that runs them ([`harness`]), which catches and prints their
-//! panics as libtest does (`crate::harness`), in the generation a runner
+//! panics as libtest does (`rawr_runtime::harness`), in the generation a runner
 //! published (`published`).
 
 pub mod harness;
@@ -11,8 +11,8 @@ pub mod published;
 
 use std::path::Path;
 
-use crate::item;
-use crate::ImmutableString;
+use rawr_runtime::item;
+use rawr_runtime::ImmutableString;
 
 /// One `#[test]` function of a compiled crate.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -175,7 +175,7 @@ impl Declared {
                 let item = executable.items().find(|item| {
                     item.key().package() == executable.package() && test.is(item.key())
                 })?;
-                let function = crate::naming::private_function_name(item.key());
+                let function = rawr_runtime::naming::private_function_name(item.key());
                 Some(test.compiled(function))
             })
             .collect::<Vec<_>>();
@@ -248,7 +248,7 @@ fn literal(text: &str) -> Option<Box<str>> {
 mod tests {
     use super::{argument, Expected, Test};
     use crate::package::{snapshot::Snapshot, Graph};
-    use crate::{CallFnOptions, Dynamic, Engine, Scope, AST};
+    use rawr_runtime::{CallFnOptions, Dynamic, Engine, Scope, AST};
 
     const CRATE: &str = r#"
 fn main() {

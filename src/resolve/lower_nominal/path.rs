@@ -548,8 +548,8 @@ impl<'a> Parser<'a> {
                 && definition.identity().imported().is_some()
                 && matches!(
                     definition.shape(),
-                    crate::host::type_def::Shape::Struct {
-                        form: crate::host::type_def::Form::Record,
+                    rawr_runtime::host::type_def::Shape::Struct {
+                        form: rawr_runtime::host::type_def::Form::Record,
                         ..
                     }
                 )
@@ -731,7 +731,7 @@ impl<'a> Parser<'a> {
             if let Some(definition) = self.models.host.type_(&full).cloned()
                 && self.models.host_items(&format!("{full}::from")).is_none()
             {
-                let target = type_def::Id::foreign(&crate::host::defined::Defined::of_type(
+                let target = type_def::Id::foreign(&rawr_runtime::host::defined::Defined::of_type(
                     &definition,
                     self.models.item_owner(&full),
                 ));
@@ -859,7 +859,7 @@ impl<'a> Parser<'a> {
             #[cfg(feature = "rust-import")]
             if let item::Import::Type { definition, owner } = &binding.target
                 && let Some(function) = self.source_inherent_member(
-                    type_def::Id::foreign(&crate::host::defined::Defined::of_type(
+                    type_def::Id::foreign(&rawr_runtime::host::defined::Defined::of_type(
                         definition,
                         owner.as_ref(),
                     )),
@@ -879,10 +879,12 @@ impl<'a> Parser<'a> {
             // `std::fs::File`, is a module binding too: its methods are
             // called on their receivers as a trait's are, and its other
             // functions are no trait's (`File::create`).
-            let std_function =
-                crate::std_table::path(&binding.qualified, crate::std_table::Namespace::Type)
-                    .is_some_and(|resolved| resolved.is_type())
-                    && !self.std_type_method(&path, member_span);
+            let std_function = rawr_runtime::std_table::path(
+                &binding.qualified,
+                rawr_runtime::std_table::Namespace::Type,
+            )
+            .is_some_and(|resolved| resolved.is_type())
+                && !self.std_type_method(&path, member_span);
             let crate_trait = self.models.host_items(&path).is_none()
                 && !std_function
                 && matches!(binding.target, item::Import::Module)
@@ -989,7 +991,7 @@ impl<'a> Parser<'a> {
                 let error = if let Some(error) = crate::resolve::std_path::not_yet(
                     &path,
                     &path,
-                    crate::std_table::Namespace::Value,
+                    rawr_runtime::std_table::Namespace::Value,
                     span(owner_span.start(), member_span.end()),
                 ) {
                     error
@@ -1029,7 +1031,8 @@ impl<'a> Parser<'a> {
             } else if items.len() == 1
                 && matches!(
                     items[0].kind(),
-                    crate::host::item::Kind::AssociatedValue | crate::host::item::Kind::Value
+                    rawr_runtime::host::item::Kind::AssociatedValue
+                        | rawr_runtime::host::item::Kind::Value
                 )
                 && !matches!(self.peek(), Token::LeftParen | Token::Unit)
             {
@@ -1088,7 +1091,8 @@ impl<'a> Parser<'a> {
                 } else if items.len() == 1
                     && matches!(
                         items[0].kind(),
-                        crate::host::item::Kind::AssociatedValue | crate::host::item::Kind::Value
+                        rawr_runtime::host::item::Kind::AssociatedValue
+                            | rawr_runtime::host::item::Kind::Value
                     )
                     && !matches!(self.peek(), Token::LeftParen | Token::Unit)
                 {
@@ -1130,7 +1134,10 @@ impl<'a> Parser<'a> {
                     item::Import::Module | item::Import::ModuleItem { .. }
                 ) && matches!(
                     self.models.host.entry(&binding.qualified),
-                    Some(crate::host::Entry::Module | crate::host::Entry::ModuleItem(_))
+                    Some(
+                        rawr_runtime::host::Entry::Module
+                            | rawr_runtime::host::Entry::ModuleItem(_)
+                    )
                 )
             });
         // An imported type named through an imported module, as
@@ -1149,7 +1156,7 @@ impl<'a> Parser<'a> {
                 let through = format!("{}{}", binding.qualified, &owner[segments[0].0.len()..]);
                 if self.models.host.type_(&through).is_some() {
                     through.into()
-                } else if let Some(crate::host::Entry::TypeAlias(alias)) =
+                } else if let Some(rawr_runtime::host::Entry::TypeAlias(alias)) =
                     self.models.host.entry(&through)
                     && let Some(resolved::Alias {
                         target: Some(target),
@@ -1228,7 +1235,8 @@ impl<'a> Parser<'a> {
                 if items.len() == 1
                     && matches!(
                         items[0].kind(),
-                        crate::host::item::Kind::AssociatedValue | crate::host::item::Kind::Value
+                        rawr_runtime::host::item::Kind::AssociatedValue
+                            | rawr_runtime::host::item::Kind::Value
                     )
                     && !matches!(self.peek(), Token::LeftParen | Token::Unit)
                 {
@@ -1290,7 +1298,8 @@ impl<'a> Parser<'a> {
             } else if items.len() == 1
                 && matches!(
                     items[0].kind(),
-                    crate::host::item::Kind::AssociatedValue | crate::host::item::Kind::Value
+                    rawr_runtime::host::item::Kind::AssociatedValue
+                        | rawr_runtime::host::item::Kind::Value
                 )
                 && !matches!(self.peek(), Token::LeftParen | Token::Unit)
             {
@@ -1334,7 +1343,7 @@ impl<'a> Parser<'a> {
             // as a macro writes it): the method called on its receiver.
             if matches!(
                 self.models.host.entry(&owner),
-                Some(crate::host::Entry::Module | crate::host::Entry::ModuleItem(_))
+                Some(rawr_runtime::host::Entry::Module | rawr_runtime::host::Entry::ModuleItem(_))
             ) && owner
                 .rsplit("::")
                 .next()
@@ -1360,7 +1369,7 @@ impl<'a> Parser<'a> {
             // crate's trait, which Rawr also names as a module, is a type.
             let error = if matches!(
                 self.models.host.entry(&owner),
-                Some(crate::host::Entry::Module | crate::host::Entry::ModuleItem(_))
+                Some(rawr_runtime::host::Entry::Module | rawr_runtime::host::Entry::ModuleItem(_))
             ) && owner
                 .rsplit("::")
                 .next()
@@ -1410,7 +1419,10 @@ impl<'a> Parser<'a> {
                 || segments.first().is_some_and(|(root, _)| {
                     matches!(
                         self.models.host.entry(root),
-                        Some(crate::host::Entry::Module | crate::host::Entry::ModuleItem(_))
+                        Some(
+                            rawr_runtime::host::Entry::Module
+                                | rawr_runtime::host::Entry::ModuleItem(_)
+                        )
                     ) && self.models.import(root).is_none()
                         && self.models.get(root).is_none()
                         && self.models.function(root).is_none()
@@ -1629,8 +1641,8 @@ impl<'a> Parser<'a> {
                 ty,
                 span: span(owner_span.start(), end),
                 lvalue: None,
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             }
             .retain_origin());
         }
@@ -1748,16 +1760,16 @@ impl<'a> Parser<'a> {
             let owner_identity = type_def::Identity::Script(definition.key().clone());
             let input = exact_symbolic_type(&declaration.payload[0])
                 .expect("variants without a symbolic payload are functions above");
-            let value = crate::item::Value::new(
-                crate::item::Key::associated(
+            let value = rawr_runtime::item::Value::new(
+                rawr_runtime::item::Key::associated(
                     definition.key(),
                     declaration.name.text.clone(),
-                    crate::item::Kind::VariantConstructor,
+                    rawr_runtime::item::Kind::VariantConstructor,
                 ),
-                crate::item::Kind::VariantConstructor,
+                rawr_runtime::item::Kind::VariantConstructor,
                 Some(owner_identity.clone()),
                 None,
-                crate::signature::Fingerprint::variant(&declaration.payload, owner_identity),
+                rawr_runtime::signature::Fingerprint::variant(&declaration.payload, owner_identity),
                 definition.capabilities().fingerprint(),
             );
             return Ok(self.symbolic_expr(
@@ -1857,8 +1869,8 @@ impl<'a> Parser<'a> {
             ty: enum_ty,
             span: span(owner_span.start(), end),
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -2088,8 +2100,8 @@ impl<'a> Parser<'a> {
             ty: kept,
             span: call,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -2112,7 +2124,7 @@ impl<'a> Parser<'a> {
         let Some(owner) = host.enum_variant(path) else {
             return Ok(None);
         };
-        let Some(crate::host::Entry::Type(definition)) = host.entry(&owner) else {
+        let Some(rawr_runtime::host::Entry::Type(definition)) = host.entry(&owner) else {
             return Ok(None);
         };
         if definition.identity().imported().is_none() {
@@ -2136,13 +2148,13 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_imported_variant(
         &mut self,
         path: ImmutableString,
-        definition: crate::host::type_def::Definition,
-        owner: Option<crate::host::facade::Dependency>,
+        definition: rawr_runtime::host::type_def::Definition,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
         member: ImmutableString,
         owner_span: Span,
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
-        let crate::host::type_def::Shape::Enum { variants, .. } = definition.shape() else {
+        let rawr_runtime::host::type_def::Shape::Enum { variants, .. } = definition.shape() else {
             unreachable!("imported variant parsing is selected only for enum shape")
         };
         let Some(variant) = variants.iter().find(|variant| variant.name() == member) else {
@@ -2303,7 +2315,7 @@ impl<'a> Parser<'a> {
             arguments: instance,
         };
         let imported = ImportedOperation {
-            kind: crate::host::structural::Kind::Variant,
+            kind: rawr_runtime::host::structural::Kind::Variant,
             operands: arguments
                 .iter()
                 .map(|argument| (argument.ty.clone(), argument.span, false))
@@ -2322,8 +2334,8 @@ impl<'a> Parser<'a> {
             ty: output,
             span: construction,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }

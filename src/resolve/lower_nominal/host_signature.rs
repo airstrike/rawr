@@ -7,12 +7,18 @@ use super::*;
 impl<'a> Parser<'a> {
     pub(super) fn select_host_signature(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         receiver: Option<&Ty>,
         arguments: &mut [ParsedExpr],
         repeated: bool,
         call: Span,
-    ) -> Result<(crate::host::item::Definition, InstantiatedHostSignature), Error> {
+    ) -> Result<
+        (
+            rawr_runtime::host::item::Definition,
+            InstantiatedHostSignature,
+        ),
+        Error,
+    > {
         let (item, signature) =
             self.select_host_signature_form(items, receiver, arguments, repeated, call)?;
         // A number where the library takes `impl Into<T>` of its own type
@@ -47,7 +53,7 @@ impl<'a> Parser<'a> {
     /// whose `from` takes the number `argument`: iced's `impl Into<T>`.
     pub(super) fn number_into_parameter(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         index: usize,
         expected: &Ty,
         argument: &Ty,
@@ -55,7 +61,7 @@ impl<'a> Parser<'a> {
         let parameter = item.signature().parameters().get(index)?;
         if !matches!(
             parameter.shape(),
-            crate::host::type_ref::Shape::Parameter(_)
+            rawr_runtime::host::type_ref::Shape::Parameter(_)
         ) {
             return None;
         }
@@ -71,7 +77,7 @@ impl<'a> Parser<'a> {
             .host_items(&path)?
             .iter()
             .any(|from| {
-                from.kind() == crate::host::item::Kind::AssociatedFunction
+                from.kind() == rawr_runtime::host::item::Kind::AssociatedFunction
                     && matches!(from.signature().parameters(), [parameter]
                         if host_number_accepts(parameter, &argument))
             })
@@ -82,7 +88,7 @@ impl<'a> Parser<'a> {
     /// `index` of the one item, with the receiver's types. Nothing is bound.
     pub(super) fn callable_fits(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         receiver: Option<&Ty>,
         index: usize,
         argument: &ParsedExpr,
@@ -113,7 +119,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn iterator_argument(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         index: usize,
         argument: &mut ParsedExpr,
     ) -> Result<(), Error> {
@@ -125,10 +131,10 @@ impl<'a> Parser<'a> {
             .filter(|item| item.imported_identity().is_some())
         {
             let signature = item.signature();
-            let Some(crate::host::type_ref::Shape::Parameter(name)) = signature
+            let Some(rawr_runtime::host::type_ref::Shape::Parameter(name)) = signature
                 .parameters()
                 .get(index)
-                .map(crate::host::type_ref::Type::shape)
+                .map(rawr_runtime::host::type_ref::Type::shape)
             else {
                 continue;
             };
@@ -153,7 +159,7 @@ impl<'a> Parser<'a> {
             // A `Range` or a `RangeFrom` steps where a crate takes an
             // iterator, as the iterator `0..n` once was; a plain `T` takes
             // the range itself, as rustc fills it.
-            Ty::Range(_) | Ty::OpenRange(crate::std_value::range::Open::From, _)
+            Ty::Range(_) | Ty::OpenRange(rawr_runtime::std_value::range::Open::From, _)
                 if self.stepped_item(&ty).is_some() =>
             {
                 iterator || into_iter
@@ -187,7 +193,7 @@ impl<'a> Parser<'a> {
     /// `R: SampleRange<T>` implemented for `Range<T>`.
     pub(super) fn takes_range(
         &self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         index: usize,
     ) -> bool {
         items.iter().any(|item| {
@@ -195,17 +201,20 @@ impl<'a> Parser<'a> {
             let name = match signature
                 .parameters()
                 .get(index)
-                .map(crate::host::type_ref::Type::shape)
+                .map(rawr_runtime::host::type_ref::Type::shape)
             {
                 // A `Range<usize>` the item takes itself (#707).
-                Some(crate::host::type_ref::Shape::Range(_)) => return true,
-                Some(crate::host::type_ref::Shape::Parameter(name)) => name,
+                Some(rawr_runtime::host::type_ref::Shape::Range(_)) => return true,
+                Some(rawr_runtime::host::type_ref::Shape::Parameter(name)) => name,
                 _ => return false,
             };
             signature.relations().iter().any(|relation| {
                 relation.parameter() == name.to_string()
                     && relation.cases().iter().any(|case| {
-                        matches!(case.this(), crate::host::signature::Pattern::Range(_))
+                        matches!(
+                            case.this(),
+                            rawr_runtime::host::signature::Pattern::Range(_)
+                        )
                     })
             })
         })
@@ -262,12 +271,18 @@ impl<'a> Parser<'a> {
 
     pub(super) fn select_host_signature_form(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         receiver: Option<&Ty>,
         arguments: &mut [ParsedExpr],
         repeated: bool,
         call: Span,
-    ) -> Result<(crate::host::item::Definition, InstantiatedHostSignature), Error> {
+    ) -> Result<
+        (
+            rawr_runtime::host::item::Definition,
+            InstantiatedHostSignature,
+        ),
+        Error,
+    > {
         // A call takes the functions of a path that also holds a macro
         // (`text` and `text!`).
         let functions;
@@ -295,8 +310,8 @@ impl<'a> Parser<'a> {
                 item.signature().parameters().get(index).is_some_and(|parameter| {
                     matches!(
                         parameter.shape(),
-                        crate::host::type_ref::Shape::Callable { input, .. }
-                            if matches!(input.shape(), crate::host::type_ref::Shape::Parameter(_))
+                        rawr_runtime::host::type_ref::Shape::Callable { input, .. }
+                            if matches!(input.shape(), rawr_runtime::host::type_ref::Shape::Parameter(_))
                     )
                 })
             })
@@ -382,7 +397,7 @@ impl<'a> Parser<'a> {
         // bound in both forms and reads `update` as `Fn` in one.
         let callable_forms;
         let items = if items.len() > 1 && !facade {
-            let unread = |item: &crate::host::item::Definition| {
+            let unread = |item: &rawr_runtime::host::item::Definition| {
                 arguments
                     .iter()
                     .enumerate()
@@ -397,8 +412,8 @@ impl<'a> Parser<'a> {
                             item.signature()
                                 .parameters()
                                 .get(*index)
-                                .map(crate::host::type_ref::Type::shape),
-                            Some(crate::host::type_ref::Shape::Parameter(_))
+                                .map(rawr_runtime::host::type_ref::Type::shape),
+                            Some(rawr_runtime::host::type_ref::Shape::Parameter(_))
                         )
                     })
                     .count()
@@ -549,12 +564,12 @@ impl<'a> Parser<'a> {
     /// compiler passes `T::to_string`, `T` the element of the first argument.
     pub(super) fn supply_display_labeller(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         arguments: &mut Vec<ParsedExpr>,
         call: Span,
     ) -> Result<(), Error> {
-        use crate::host::type_ref::{Builtin, Shape};
-        let labelled = |item: &crate::host::item::Definition| {
+        use rawr_runtime::host::type_ref::{Builtin, Shape};
+        let labelled = |item: &rawr_runtime::host::item::Definition| {
             let parameters = item.signature().parameters();
             parameters.len() == arguments.len() + 1
                 && matches!(
@@ -593,7 +608,7 @@ impl<'a> Parser<'a> {
     /// Imported Rust items keep exact types.
     pub(super) fn deref_facade_strings(
         &mut self,
-        items: &[crate::host::item::Definition],
+        items: &[rawr_runtime::host::item::Definition],
         arguments: &mut [ParsedExpr],
     ) -> Result<(), Error> {
         if items.iter().any(|item| item.imported_identity().is_some()) {
@@ -604,12 +619,12 @@ impl<'a> Parser<'a> {
         let sequence = |index: usize| {
             items.iter().find_map(
                 |item| match item.signature().parameters().get(index)?.shape() {
-                    crate::host::type_ref::Shape::Array {
-                        sequence: crate::host::type_ref::Sequence::Vec,
+                    rawr_runtime::host::type_ref::Shape::Array {
+                        sequence: rawr_runtime::host::type_ref::Sequence::Vec,
                         ..
                     } => Some(sequence::Kind::Vec),
-                    crate::host::type_ref::Shape::Array {
-                        sequence: crate::host::type_ref::Sequence::Slice,
+                    rawr_runtime::host::type_ref::Shape::Array {
+                        sequence: rawr_runtime::host::type_ref::Sequence::Slice,
                         ..
                     } => Some(sequence::Kind::Slice),
                     _ => None,
@@ -626,7 +641,7 @@ impl<'a> Parser<'a> {
                     .is_some_and(|parameter| {
                         matches!(
                             parameter.shape(),
-                            crate::host::type_ref::Shape::Parameter(_)
+                            rawr_runtime::host::type_ref::Shape::Parameter(_)
                         )
                     })
             })
@@ -641,7 +656,7 @@ impl<'a> Parser<'a> {
                     .is_some_and(|parameter| {
                         matches!(
                             parameter.shape(),
-                            crate::host::type_ref::Shape::Builtin(builtin)
+                            rawr_runtime::host::type_ref::Shape::Builtin(builtin)
                                 if builtin.name().is_some_and(|name| {
                                     numeric_type(name).is_some() && !matches!(name, "i64" | "f64")
                                 })
@@ -654,7 +669,7 @@ impl<'a> Parser<'a> {
         // itself.
         let std = items
             .first()
-            .is_some_and(|item| item.path().starts_with(crate::std_facade::ROOT));
+            .is_some_and(|item| item.path().starts_with(rawr_runtime::std_facade::ROOT));
         let borrowed = |index: usize| {
             std && items.iter().any(|item| {
                 item.signature()
@@ -663,7 +678,7 @@ impl<'a> Parser<'a> {
                     .is_some_and(|parameter| {
                         matches!(
                             parameter.shape(),
-                            crate::host::type_ref::Shape::Reference { .. }
+                            rawr_runtime::host::type_ref::Shape::Reference { .. }
                         )
                     })
             })
@@ -757,7 +772,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn instantiate_host_signature(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         receiver: Option<&Ty>,
         arguments: Option<&[ParsedExpr]>,
         operation: Span,
@@ -887,154 +902,153 @@ impl<'a> Parser<'a> {
         // A `RangeInclusive<T>` whose argument is not known yet, as a
         // closure's parameter, and whose `T` the other arguments fix.
         let mut open_ranges = Vec::<(usize, Ty)>::new();
-        let mut inputs =
-            item.signature()
-                .parameters()
-                .iter()
-                .enumerate()
-                .map(|(index, ty)| {
-                    let originating = argument_origins
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .or(associated_origin.as_ref());
-                    if let Some(element) = range_inclusive_element(ty)
-                        && arguments
-                            .and_then(|arguments| arguments.get(index))
-                            .is_some_and(|argument| {
-                                matches!(self.inference.resolve(&argument.ty), Ty::Infer(_))
-                            })
-                    {
-                        let element = self.instantiate_host_type(
-                            element,
-                            &mut parameters,
-                            &item_path,
-                            operation,
-                            item_owner.as_ref(),
-                            originating,
-                        )?;
-                        if matches!(self.inference.resolve(&element), Ty::Infer(_)) {
-                            open_ranges.push((index, element));
-                            return Ok(Ty::Unknown);
-                        }
-                        return Ok(self.inclusive_range_of(&element, None));
-                    }
-                    // A crate's `RangeInclusive<T>` takes the argument's range,
-                    // of floats or of integers, and `T` that kind of number, as
-                    // rustc infers `T` from `1.0..=30.0`. A range of a crate's
-                    // type, as iced's `Radians::RANGE`, makes `T` that type.
-                    if let Some(element) = range_inclusive_element(ty)
-                        && let Some(argument) = arguments
-                            .and_then(|arguments| arguments.get(index))
-                            .map(|argument| self.inference.resolve(&argument.ty))
-                        && matches!(
-                            argument,
-                            Ty::FloatRange | Ty::InclusiveRange(_) | Ty::InclusiveOf(_)
-                        )
-                    {
-                        let element = self.instantiate_host_type(
-                            element,
-                            &mut parameters,
-                            &item_path,
-                            operation,
-                            item_owner.as_ref(),
-                            originating,
-                        )?;
-                        return Ok(match argument {
-                            Ty::InclusiveOf(bound) => {
-                                let _ = self.unify_type(&element, &bound);
-                                Ty::InclusiveOf(Box::new(element))
-                            }
-                            argument => self.inclusive_range_of(
-                                &element,
-                                Some(matches!(argument, Ty::FloatRange)),
-                            ),
-                        });
-                    }
-                    // A crate's `impl IntoIterator<Item = T>`, which Rawr takes
-                    // as an array of `T`, takes a shared borrow of an array too,
-                    // as `table(columns, &self.events)` passes `&Vec<Event>`,
-                    // whose items the columns' `|event: &Event|` read.
-                    #[cfg(feature = "rust-import")]
-                    if let crate::host::type_ref::Shape::Array {
+        let mut inputs = item
+            .signature()
+            .parameters()
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| {
+                let originating = argument_origins
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .or(associated_origin.as_ref());
+                if let Some(element) = range_inclusive_element(ty)
+                    && arguments
+                        .and_then(|arguments| arguments.get(index))
+                        .is_some_and(|argument| {
+                            matches!(self.inference.resolve(&argument.ty), Ty::Infer(_))
+                        })
+                {
+                    let element = self.instantiate_host_type(
                         element,
-                        sequence:
-                            crate::host::type_ref::Sequence::Vec
-                            | crate::host::type_ref::Sequence::Slice,
-                    } = ty.shape()
-                        && matches!(element.shape(), crate::host::type_ref::Shape::Parameter(_))
-                        && item.imported_identity().is_some()
-                        && arguments
-                            .and_then(|arguments| arguments.get(index))
-                            .is_some_and(|argument| {
-                                matches!(
-                                    self.inference.resolve(&argument.ty),
-                                    Ty::Reference { mutable: false, target }
-                                        if matches!(
-                                            *target,
-                                            Ty::Array {
-                                                kind: sequence::Kind::Vec | sequence::Kind::Slice,
-                                                ..
-                                            }
-                                        )
-                                )
-                            })
-                    {
-                        let item = self.instantiate_host_type(
-                            element,
-                            &mut parameters,
-                            &item_path,
-                            operation,
-                            item_owner.as_ref(),
-                            originating,
-                        )?;
-                        let borrowed = arguments
-                            .and_then(|arguments| arguments.get(index))
-                            .map(|argument| self.inference.resolve(&argument.ty))
-                            .unwrap_or(Ty::Unknown);
-                        // Its items are borrows of the array's elements; one
-                        // that can't be `T` is the mismatch rustc reports.
-                        if let Ty::Reference { target, .. } = &borrowed
-                            && let Ty::Array { element, .. } = target.as_ref()
-                            && self.unify_type(
-                                &item,
-                                &Ty::Reference {
-                                    mutable: false,
-                                    target: element.clone(),
-                                },
-                            )
-                        {
-                            return Ok(borrowed);
-                        }
-                        return Ok(Ty::sequence(sequence::Kind::Vec, item));
-                    }
-                    // `[T; N]` or `&[T; N]` of a const parameter `N`, as
-                    // `with_children<const N: usize>([Slot; N])` takes: the
-                    // argument's array gives `N` its length, as rustc infers
-                    // it (#1330). `N` holds an array of that length.
-                    #[cfg(feature = "rust-import")]
-                    if let Some(name) = length_parameter(ty)
-                        && !parameters.contains_key(name)
-                        && let Some(length) = arguments
-                            .and_then(|arguments| arguments.get(index))
-                            .and_then(|argument| {
-                                array_length(&self.inference.resolve(&argument.ty))
-                            })
-                    {
-                        parameters.insert(
-                            name.clone(),
-                            Ty::sequence(sequence::Kind::array(length), Ty::Unit),
-                        );
-                    }
-                    self.instantiate_host_type(
-                        ty,
                         &mut parameters,
                         &item_path,
                         operation,
                         item_owner.as_ref(),
                         originating,
+                    )?;
+                    if matches!(self.inference.resolve(&element), Ty::Infer(_)) {
+                        open_ranges.push((index, element));
+                        return Ok(Ty::Unknown);
+                    }
+                    return Ok(self.inclusive_range_of(&element, None));
+                }
+                // A crate's `RangeInclusive<T>` takes the argument's range,
+                // of floats or of integers, and `T` that kind of number, as
+                // rustc infers `T` from `1.0..=30.0`. A range of a crate's
+                // type, as iced's `Radians::RANGE`, makes `T` that type.
+                if let Some(element) = range_inclusive_element(ty)
+                    && let Some(argument) = arguments
+                        .and_then(|arguments| arguments.get(index))
+                        .map(|argument| self.inference.resolve(&argument.ty))
+                    && matches!(
+                        argument,
+                        Ty::FloatRange | Ty::InclusiveRange(_) | Ty::InclusiveOf(_)
                     )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+                {
+                    let element = self.instantiate_host_type(
+                        element,
+                        &mut parameters,
+                        &item_path,
+                        operation,
+                        item_owner.as_ref(),
+                        originating,
+                    )?;
+                    return Ok(match argument {
+                        Ty::InclusiveOf(bound) => {
+                            let _ = self.unify_type(&element, &bound);
+                            Ty::InclusiveOf(Box::new(element))
+                        }
+                        argument => self
+                            .inclusive_range_of(&element, Some(matches!(argument, Ty::FloatRange))),
+                    });
+                }
+                // A crate's `impl IntoIterator<Item = T>`, which Rawr takes
+                // as an array of `T`, takes a shared borrow of an array too,
+                // as `table(columns, &self.events)` passes `&Vec<Event>`,
+                // whose items the columns' `|event: &Event|` read.
+                #[cfg(feature = "rust-import")]
+                if let rawr_runtime::host::type_ref::Shape::Array {
+                    element,
+                    sequence:
+                        rawr_runtime::host::type_ref::Sequence::Vec
+                        | rawr_runtime::host::type_ref::Sequence::Slice,
+                } = ty.shape()
+                    && matches!(
+                        element.shape(),
+                        rawr_runtime::host::type_ref::Shape::Parameter(_)
+                    )
+                    && item.imported_identity().is_some()
+                    && arguments
+                        .and_then(|arguments| arguments.get(index))
+                        .is_some_and(|argument| {
+                            matches!(
+                                self.inference.resolve(&argument.ty),
+                                Ty::Reference { mutable: false, target }
+                                    if matches!(
+                                        *target,
+                                        Ty::Array {
+                                            kind: sequence::Kind::Vec | sequence::Kind::Slice,
+                                            ..
+                                        }
+                                    )
+                            )
+                        })
+                {
+                    let item = self.instantiate_host_type(
+                        element,
+                        &mut parameters,
+                        &item_path,
+                        operation,
+                        item_owner.as_ref(),
+                        originating,
+                    )?;
+                    let borrowed = arguments
+                        .and_then(|arguments| arguments.get(index))
+                        .map(|argument| self.inference.resolve(&argument.ty))
+                        .unwrap_or(Ty::Unknown);
+                    // Its items are borrows of the array's elements; one
+                    // that can't be `T` is the mismatch rustc reports.
+                    if let Ty::Reference { target, .. } = &borrowed
+                        && let Ty::Array { element, .. } = target.as_ref()
+                        && self.unify_type(
+                            &item,
+                            &Ty::Reference {
+                                mutable: false,
+                                target: element.clone(),
+                            },
+                        )
+                    {
+                        return Ok(borrowed);
+                    }
+                    return Ok(Ty::sequence(sequence::Kind::Vec, item));
+                }
+                // `[T; N]` or `&[T; N]` of a const parameter `N`, as
+                // `with_children<const N: usize>([Slot; N])` takes: the
+                // argument's array gives `N` its length, as rustc infers
+                // it (#1330). `N` holds an array of that length.
+                #[cfg(feature = "rust-import")]
+                if let Some(name) = length_parameter(ty)
+                    && !parameters.contains_key(name)
+                    && let Some(length) = arguments
+                        .and_then(|arguments| arguments.get(index))
+                        .and_then(|argument| array_length(&self.inference.resolve(&argument.ty)))
+                {
+                    parameters.insert(
+                        name.clone(),
+                        Ty::sequence(sequence::Kind::array(length), Ty::Unit),
+                    );
+                }
+                self.instantiate_host_type(
+                    ty,
+                    &mut parameters,
+                    &item_path,
+                    operation,
+                    item_owner.as_ref(),
+                    originating,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         if let Some(arguments) = arguments {
             for (index, element) in open_ranges {
                 inputs[index] = self.range_fixed_by_arguments(&inputs, arguments, index, &element);
@@ -1042,7 +1056,7 @@ impl<'a> Parser<'a> {
         }
         #[cfg(feature = "rust-import")]
         let output_origin = match item.signature().output().shape() {
-            crate::host::type_ref::Shape::Imported { identity, .. } => receiver_origin
+            rawr_runtime::host::type_ref::Shape::Imported { identity, .. } => receiver_origin
                 .as_ref()
                 .filter(|definition| definition.identity().imported() == Some(identity))
                 .or_else(|| {
@@ -1105,7 +1119,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn related_array_length(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         name: &str,
         ty: &Ty,
     ) -> Option<u32> {
@@ -1124,11 +1138,11 @@ impl<'a> Parser<'a> {
             .any(|case| {
                 matches!(
                     case.this(),
-                    crate::host::signature::Pattern::Type(this)
+                    rawr_runtime::host::signature::Pattern::Type(this)
                         if matches!(
                             this.shape(),
-                            crate::host::type_ref::Shape::Array {
-                                sequence: crate::host::type_ref::Sequence::Array(case_length),
+                            rawr_runtime::host::type_ref::Shape::Array {
+                                sequence: rawr_runtime::host::type_ref::Sequence::Array(case_length),
                                 ..
                             } if case_length == length
                         )
@@ -1215,7 +1229,7 @@ impl<'a> Parser<'a> {
         name: &str,
         span: Span,
     ) -> Option<Ty> {
-        use crate::host::signature::Pattern;
+        use rawr_runtime::host::signature::Pattern;
         let module = format!("{trait_path}::__rawr_self");
         for member in self.models.host.children(&module) {
             let path = rawr_import::surface::member::path(trait_path, &member);
@@ -1280,7 +1294,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn apply_relations(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         arguments: &[ParsedExpr],
         parameters: &mut BTreeMap<ImmutableString, Ty>,
         span: Span,
@@ -1301,7 +1315,7 @@ impl<'a> Parser<'a> {
                     .iter()
                     .zip(arguments)
                     .find_map(|(declared, argument)| match declared.shape() {
-                        crate::host::type_ref::Shape::Parameter(name)
+                        rawr_runtime::host::type_ref::Shape::Parameter(name)
                             if name.to_string() == relation.parameter() =>
                         {
                             Some(argument.ty.clone())
@@ -1346,10 +1360,12 @@ impl<'a> Parser<'a> {
             if argument.is_none()
                 && !projection
                 && relation.std_trait().is_none()
-                && !relation
-                    .cases()
-                    .iter()
-                    .any(|case| matches!(case.this(), crate::host::signature::Pattern::Variable(_)))
+                && !relation.cases().iter().any(|case| {
+                    matches!(
+                        case.this(),
+                        rawr_runtime::host::signature::Pattern::Variable(_)
+                    )
+                })
                 && let Some(open) = parameters
                     .get(relation.parameter())
                     .filter(|ty| matches!(self.inference.resolve(ty), Ty::Infer(_)))
@@ -1383,8 +1399,12 @@ impl<'a> Parser<'a> {
             // body's end is `P`.
             #[cfg(feature = "rust-import")]
             if let [case] = relation.cases()
-                && matches!(case.this(), crate::host::signature::Pattern::Variable(_))
-                && let [crate::host::signature::Pattern::Parameter(target)] = relation.arguments()
+                && matches!(
+                    case.this(),
+                    rawr_runtime::host::signature::Pattern::Variable(_)
+                )
+                && let [rawr_runtime::host::signature::Pattern::Parameter(target)] =
+                    relation.arguments()
                 && let Some(target) = parameters.get(target)
                 && matches!(self.inference.resolve(target), Ty::Infer(_))
                 && !matches!(actual, Ty::Int(_) | Ty::Float(_))
@@ -1611,11 +1631,11 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     fn defer_projection(
         &mut self,
-        relation: &crate::host::signature::Relation,
+        relation: &rawr_runtime::host::signature::Relation,
         open: Ty,
         parameters: &mut BTreeMap<ImmutableString, Ty>,
         (operation, span): (&str, Span),
-        owner: Option<&crate::host::facade::Dependency>,
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
     ) -> Result<(), Error> {
         let [declared] = relation.arguments() else {
             return Ok(());
@@ -1719,15 +1739,18 @@ impl<'a> Parser<'a> {
     /// the bound's (#1422).
     pub(super) fn case_arguments_fit(
         &mut self,
-        case: &crate::host::signature::Case,
-        relation: &crate::host::signature::Relation,
+        case: &rawr_runtime::host::signature::Case,
+        relation: &rawr_runtime::host::signature::Relation,
         bindings: &BTreeMap<u32, Ty>,
         parameters: &BTreeMap<ImmutableString, Ty>,
-        (item_path, owner): (&str, Option<&crate::host::facade::Dependency>),
+        (item_path, owner): (&str, Option<&rawr_runtime::host::facade::Dependency>),
     ) -> bool {
         // A case whose self type fits every argument needs its arguments
         // read to fit; any other only needs them not to contradict.
-        let variable = matches!(case.this(), crate::host::signature::Pattern::Variable(_));
+        let variable = matches!(
+            case.this(),
+            rawr_runtime::host::signature::Pattern::Variable(_)
+        );
         if case.arguments().len() != relation.arguments().len() {
             return !variable;
         }
@@ -1764,7 +1787,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn fix_bounds_by_impls(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         requirements: &[(ImmutableString, Ty, capability::Set)],
         operands: &[(Ty, Span, bool)],
         span: Span,
@@ -1862,7 +1885,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     fn prove_member_impl(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         operands: &[(Ty, Span, bool)],
     ) {
         let (Some(identity), Some((receiver, _, true))) = (item.trait_of(), operands.first())
@@ -1879,7 +1902,7 @@ impl<'a> Parser<'a> {
         let Some(trait_name) = self.models.host.trait_name(identity) else {
             return;
         };
-        let Some(header) = crate::host::path::Path::parse(&trait_name)
+        let Some(header) = rawr_runtime::host::path::Path::parse(&trait_name)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path))
             .cloned()
@@ -1915,7 +1938,7 @@ impl<'a> Parser<'a> {
         value: Ty,
         written: Option<&resolved::Type>,
         substitution: &BTreeMap<ImmutableString, Ty>,
-        function: &crate::item::Key,
+        function: &rawr_runtime::item::Key,
     ) -> Ty {
         let Some((written, bound)) = written.and_then(|written| {
             written
@@ -2011,7 +2034,7 @@ impl<'a> Parser<'a> {
         else {
             return;
         };
-        let Ok(path) = crate::host::path::Path::parse(&trait_name) else {
+        let Ok(path) = rawr_runtime::host::path::Path::parse(&trait_name) else {
             return;
         };
         let Some(header) = self.models.host.trait_header(&path).cloned() else {
@@ -2021,11 +2044,11 @@ impl<'a> Parser<'a> {
         // holds at the same arguments: a trait every type of the bound's
         // implements through a blanket impl that passes its arguments on,
         // as iced's `Widget` is for each `core::Widget`.
-        let passes_on = |headers: &[crate::host::facade::ImplHeader]| {
+        let passes_on = |headers: &[rawr_runtime::host::facade::ImplHeader]| {
             headers.iter().any(|implementation| {
                 matches!(
                     implementation.self_type().shape(),
-                    crate::host::type_ref::Shape::Parameter(_)
+                    rawr_runtime::host::type_ref::Shape::Parameter(_)
                 ) && implementation.bounds().iter().any(|bound| {
                     bound.trait_identity() == identity
                         && bound.ty() == implementation.self_type()
@@ -2081,13 +2104,13 @@ impl<'a> Parser<'a> {
     /// builtin of its kind, as rustc's `{integer}` is.
     pub(super) fn pattern_matches(
         &mut self,
-        pattern: &crate::host::signature::Pattern,
+        pattern: &rawr_runtime::host::signature::Pattern,
         ty: &Ty,
         bindings: &mut BTreeMap<u32, Ty>,
-        owner: Option<&crate::host::facade::Dependency>,
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
     ) -> bool {
-        use crate::host::signature::Pattern;
-        use crate::host::type_ref::Builtin;
+        use rawr_runtime::host::signature::Pattern;
+        use rawr_runtime::host::type_ref::Builtin;
         let ty = self.inference.resolve(ty);
         match (pattern, &ty) {
             (
@@ -2167,13 +2190,13 @@ impl<'a> Parser<'a> {
     /// for an unbound variable) and the item's parameters from `parameters`.
     pub(super) fn pattern_type(
         &mut self,
-        pattern: &crate::host::signature::Pattern,
+        pattern: &rawr_runtime::host::signature::Pattern,
         bindings: &mut BTreeMap<u32, Ty>,
         parameters: &mut BTreeMap<ImmutableString, Ty>,
         (operation, span): (&str, Span),
-        owner: Option<&crate::host::facade::Dependency>,
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
     ) -> Result<Ty, Error> {
-        use crate::host::signature::Pattern;
+        use rawr_runtime::host::signature::Pattern;
         Ok(match pattern {
             Pattern::Parameter(name) => parameters
                 .entry(name.clone())
@@ -2189,7 +2212,7 @@ impl<'a> Parser<'a> {
             },
             Pattern::Unit => Ty::Unit,
             Pattern::Builtin(builtin) => self.instantiate_host_type(
-                &crate::host::type_ref::Type::builtin(*builtin),
+                &rawr_runtime::host::type_ref::Type::builtin(*builtin),
                 parameters,
                 operation,
                 span,
@@ -2229,19 +2252,19 @@ impl<'a> Parser<'a> {
             Pattern::Generic(ty) => {
                 for (index, bound) in bindings.iter() {
                     parameters.insert(
-                        crate::host::signature::case_variable(*index).into(),
+                        rawr_runtime::host::signature::case_variable(*index).into(),
                         bound.clone(),
                     );
                 }
                 let ty = self.instantiate_host_type(ty, parameters, operation, span, owner, None);
                 let variables = parameters
                     .keys()
-                    .filter(|name| crate::host::signature::case_index(name).is_some())
+                    .filter(|name| rawr_runtime::host::signature::case_index(name).is_some())
                     .cloned()
                     .collect::<Vec<_>>();
                 for name in variables {
                     if let (Some(index), Some(bound)) = (
-                        crate::host::signature::case_index(&name),
+                        rawr_runtime::host::signature::case_index(&name),
                         parameters.remove(&name),
                     ) {
                         bindings.insert(index, bound);
@@ -2257,8 +2280,8 @@ impl<'a> Parser<'a> {
     /// Nothing is filled unless every missing argument has a default.
     pub(super) fn default_host_arguments(
         &mut self,
-        definition: &crate::host::type_def::Definition,
-        owner: Option<&crate::host::facade::Dependency>,
+        definition: &rawr_runtime::host::type_def::Definition,
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
         arguments: &mut Vec<Ty>,
     ) {
         let mut parameters = definition
@@ -2290,14 +2313,14 @@ impl<'a> Parser<'a> {
 
     pub(super) fn instantiate_host_type(
         &mut self,
-        ty: &crate::host::type_ref::Type,
+        ty: &rawr_runtime::host::type_ref::Type,
         parameters: &mut BTreeMap<ImmutableString, Ty>,
         operation: &str,
         span: Span,
-        owner: Option<&crate::host::facade::Dependency>,
-        originating: Option<&crate::host::type_def::Definition>,
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
+        originating: Option<&rawr_runtime::host::type_def::Definition>,
     ) -> Result<Ty, Error> {
-        use crate::host::type_ref::{Builtin, Shape};
+        use rawr_runtime::host::type_ref::{Builtin, Shape};
         #[cfg(not(feature = "rust-import"))]
         let _ = (owner, originating);
         Ok(match ty.shape() {
@@ -2563,7 +2586,7 @@ impl<'a> Parser<'a> {
             // positional binding, as a program's `dyn Convert<i64>` has.
             #[cfg(feature = "rust-import")]
             Shape::Object(object) => {
-                let object: &crate::host::type_ref::Object = object;
+                let object: &rawr_runtime::host::type_ref::Object = object;
                 let pointer = &object.pointer();
                 let identity = object.identity();
                 let arguments = object.arguments();
@@ -2721,15 +2744,15 @@ impl<'a> Parser<'a> {
                     originating,
                 )?),
                 kind: match sequence {
-                    crate::host::type_ref::Sequence::Array(length) => {
+                    rawr_runtime::host::type_ref::Sequence::Array(length) => {
                         sequence::Kind::array(*length)
                     }
-                    crate::host::type_ref::Sequence::Vec => sequence::Kind::Vec,
-                    crate::host::type_ref::Sequence::Slice => sequence::Kind::Slice,
+                    rawr_runtime::host::type_ref::Sequence::Vec => sequence::Kind::Vec,
+                    rawr_runtime::host::type_ref::Sequence::Slice => sequence::Kind::Slice,
                     // `[T; N]` of the length the call's argument gave `N`
                     // (`instantiate_host_signature`).
                     #[cfg(feature = "rust-import")]
-                    crate::host::type_ref::Sequence::Length(name) => match parameters
+                    rawr_runtime::host::type_ref::Sequence::Length(name) => match parameters
                         .get(name)
                         .map(|length| self.inference.resolve(length))
                     {
@@ -2773,7 +2796,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn imported_instance_key(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         (requirements, stand_ins): (
             &[(ImmutableString, Ty, capability::Set)],
             &[ImmutableString],
@@ -2825,7 +2848,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn imported_constants(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         requirements: &[(ImmutableString, Ty, capability::Set)],
     ) -> Option<Box<[rawr_import::classify::representability::convert::Constant]>> {
         item.signature()

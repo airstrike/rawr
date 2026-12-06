@@ -1,7 +1,7 @@
-use rawr::{Engine, EvalAltResult, INT};
+use rawr_runtime::{Engine, EvalAltResult, INT};
 
-use rawr::FLOAT;
 use rawr::package::Compiler;
+use rawr_runtime::FLOAT;
 
 #[test]
 fn test_math() {

@@ -1,6 +1,6 @@
 //! api::limits's test, which compiles a deep builder chain.
 
-use crate::Engine;
+use rawr_runtime::Engine;
 
 #[test]
 fn deeply_nested_builder_chains_compile() {

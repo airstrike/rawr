@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Engine, FLOAT};
+use rawr_runtime::{Engine, FLOAT};
 
 const EPSILON: FLOAT = 0.000_000_000_1;
 

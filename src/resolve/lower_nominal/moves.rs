@@ -54,8 +54,10 @@ impl<'a> Parser<'a> {
                 self.flow().moved(value.span.start());
             }
             if self.drops() && self.needs_drop(&value.ty, value.span)? {
-                value.source =
-                    origin::Fragment::call(crate::engine::KEYWORD_MOVE, [value.source.clone()]);
+                value.source = origin::Fragment::call(
+                    rawr_runtime::engine::KEYWORD_MOVE,
+                    [value.source.clone()],
+                );
             }
             return Ok(());
         }
@@ -97,7 +99,7 @@ impl<'a> Parser<'a> {
                         .map(|name| origin::Fragment::plain(format!("\"{name}\""))),
                 );
                 value.source =
-                    origin::Fragment::call(crate::engine::KEYWORD_COPY_CLOSURE, operands);
+                    origin::Fragment::call(rawr_runtime::engine::KEYWORD_COPY_CLOSURE, operands);
             }
             return Ok(());
         }
@@ -127,7 +129,7 @@ impl<'a> Parser<'a> {
         self.note_move(value);
         if plain {
             value.source =
-                origin::Fragment::call(crate::engine::KEYWORD_MOVE, [value.source.clone()]);
+                origin::Fragment::call(rawr_runtime::engine::KEYWORD_MOVE, [value.source.clone()]);
         }
         Ok(())
     }
@@ -251,7 +253,7 @@ impl<'a> Parser<'a> {
             let moved = self.temporary("moved");
             let mut source = origin::Fragment::plain(format!("{{ let {moved} = "));
             source.push(std::mem::take(&mut value.source));
-            source.push_text(format!("; {}({root}", crate::engine::KEYWORD_CLEAR));
+            source.push_text(format!("; {}({root}", rawr_runtime::engine::KEYWORD_CLEAR));
             for slot in slots {
                 source.push_text(format!(", {slot}"));
             }
@@ -622,7 +624,7 @@ impl<'a> Parser<'a> {
             source.push(std::mem::take(&mut value.source));
             source.push_text(format!(
                 "; {}({}, {}); {moved} }}",
-                crate::engine::KEYWORD_CLEAR,
+                rawr_runtime::engine::KEYWORD_CLEAR,
                 field.binding,
                 field.slot
             ));
@@ -841,7 +843,7 @@ impl<'a> Parser<'a> {
                 proof
                     .definition
                     .path()
-                    .strip_prefix(crate::std_facade::ROOT)
+                    .strip_prefix(rawr_runtime::std_facade::ROOT)
                     .is_some_and(|rest| rest.starts_with("::"))
                     && proof
                         .definition

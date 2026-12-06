@@ -19,8 +19,8 @@
 // report per-case results.
 use super::corpus;
 
-use rawr::grain::{Compiler, Program, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::grain::{Compiler, Program, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 use super::corpus::generate::{Generator, Rng};
 
@@ -181,7 +181,7 @@ impl std::fmt::Debug for Outcome {
     }
 }
 
-fn snapshot(scope: &Scope, result: Result<Dynamic, Box<rawr::EvalAltResult>>) -> Outcome {
+fn snapshot(scope: &Scope, result: Result<Dynamic, Box<rawr_runtime::EvalAltResult>>) -> Outcome {
     Outcome {
         result: result.map(|value| format!("{value:?}")).map_err(|err| format!("{err:?}")),
         scope: scope.iter_raw().map(|(name, _, value)| (name.to_string(), format!("{value:?}"))).collect(),
@@ -258,7 +258,7 @@ fn generated_scripts_agree_with_the_walker() {
         let ast = match engine.compile(&source) {
             Ok(ast) => ast,
             Err(err) => {
-                if matches!(err.err_type(), rawr::ParseErrorType::ExprTooDeep) {
+                if matches!(err.err_type(), rawr_runtime::ParseErrorType::ExprTooDeep) {
                     too_deep += 1;
                 } else {
                     unparsed.push(format!("\n  {err}\n  {source}"));

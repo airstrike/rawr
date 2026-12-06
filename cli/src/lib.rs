@@ -130,7 +130,7 @@ pub fn target_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Strin
         .first()
         .is_some_and(|command| command == "run" || command == "check" || command == "test")
     {
-        let (selection, arguments) = rawr::features::Selection::take(arguments);
+        let (selection, arguments) = rawr_runtime::features::Selection::take(arguments);
         selection.select();
         arguments
     } else {
@@ -715,7 +715,7 @@ fn served(
     loaded: base::Loaded,
     arguments: &[OsString],
     handed: Option<&events::Handed>,
-) -> Result<Served, rawr::diagnostic::Report> {
+) -> Result<Served, rawr_runtime::diagnostic::Report> {
     let installed = layer::installed();
     let facts = loaded.sheet.facts();
     match layer::claimed(&installed, facts) {
@@ -734,8 +734,8 @@ fn served(
     }
     cells::tell("rawr", &loaded.cells);
     if let Some(known) = layer::known_claimant(facts) {
-        let report = rawr::diagnostic::Report::error(
-            rawr::diagnostic::code::FRAMEWORK_EXTENSION,
+        let report = rawr_runtime::diagnostic::Report::error(
+            rawr_runtime::diagnostic::code::FRAMEWORK_EXTENSION,
             format!(
                 "this program uses {}, which {} serves, and it is not installed",
                 known.manifest.claims.reason(facts).unwrap_or_default(),
@@ -795,12 +795,12 @@ pub fn run_once(loaded: base::Loaded) -> ExitCode {
         Err(base::Failed::Panic(report)) => {
             // What a Cargo-built program prints when it panics, with the
             // note on backtraces unless a thread's panic printed it first.
-            program_stderr(&rawr::diagnostic::hooked(&report, "main"));
+            program_stderr(&rawr_runtime::diagnostic::hooked(&report, "main"));
             // A profile's `panic = "abort"` aborts the process, as the
             // binary Cargo builds with it does.
             if panic == rawr::project::cargo::Panic::Abort {
                 #[cfg(unix)]
-                rawr::teller::finish();
+                rawr_runtime::teller::finish();
                 std::process::abort();
             }
             // Rust's exit status for a panic.
@@ -814,7 +814,7 @@ pub fn run_once(loaded: base::Loaded) -> ExitCode {
 fn program_stderr(text: &str) {
     eprint!("{text}");
     #[cfg(unix)]
-    rawr::teller::tell(rawr::Output::Stderr, text);
+    rawr_runtime::teller::tell(rawr_runtime::Output::Stderr, text);
 }
 
 /// `rawr new --help`: the usage and the templates installed binaries offer.
@@ -994,7 +994,7 @@ fn forward(arguments: &[OsString]) -> ExitCode {
 fn hand_off(binary: &Path, arguments: &[OsString], handed: Option<&events::Handed>) -> ExitCode {
     let mut command = Command::new(binary);
     command.args(arguments);
-    rawr::features::Selection::selected().hand(&mut command);
+    rawr_runtime::features::Selection::selected().hand(&mut command);
     color::hand(&mut command);
     #[cfg(not(unix))]
     let _ = handed;
@@ -1025,7 +1025,7 @@ fn hand_off(binary: &Path, arguments: &[OsString], handed: Option<&events::Hande
     }
 }
 
-fn failure(report: &rawr::diagnostic::Report) -> ExitCode {
+fn failure(report: &rawr_runtime::diagnostic::Report) -> ExitCode {
     diagnostic::emit(report);
     ExitCode::FAILURE
 }

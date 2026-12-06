@@ -381,6 +381,7 @@ impl Changed {
              // A grown piece (D1149): the modules of adapters the runner's\n\
              // floor lacks, and the tables of the build it grows to.\n\
              extern crate rawr as __rawr_internal;\n\
+             extern crate rawr_runtime as __rawr_runtime;\n\
              extern crate rawr_generated_runner_floor as __rawr_floor;\n\
              use ::rawr_generated_runner_base::*;\n",
         );

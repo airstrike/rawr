@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rawr::diagnostic;
 use rawr_cli::color;
 use rawr_import::runner::{Generated, Manifest};
+use rawr_runtime::diagnostic;
 
 use crate::report::Task;
 
@@ -137,7 +137,7 @@ fn checked_now(
     answers: &mut rawr::project::cargo::Answers,
 ) -> Option<rawr_cli::cargo::Status> {
     let target = rawr::project::Target::discover(location, answers).ok()?;
-    let graph = rawr::package::Graph::load(&rawr::Engine::new(), &target, answers).ok()?;
+    let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, answers).ok()?;
     rawr_cli::cargo::begin(&graph).map(rawr_cli::cargo::Pending::finish)
 }
 
@@ -532,8 +532,8 @@ fn prepare(command: &mut std::process::Command) {
 /// place of this process's stream (#2367).
 fn output(stream: rawr_import::process::Stream, bytes: &[u8]) -> bool {
     let stream = match stream {
-        rawr_import::process::Stream::Stdout => rawr::Output::Stdout,
-        rawr_import::process::Stream::Stderr => rawr::Output::Stderr,
+        rawr_import::process::Stream::Stdout => rawr_runtime::Output::Stdout,
+        rawr_import::process::Stream::Stderr => rawr_runtime::Output::Stderr,
     };
     rawr_cli::events::session::output(stream, bytes)
 }
@@ -557,7 +557,7 @@ fn load(
     cells: &rawr::package::Cells,
     answers: &mut rawr::project::cargo::Answers,
 ) -> Result<rawr::package::Graph, rawr::package::Error> {
-    rawr::package::Graph::load_with_cells(&rawr::Engine::new(), target, cells, answers)
+    rawr::package::Graph::load_with_cells(&rawr_runtime::Engine::new(), target, cells, answers)
 }
 
 /// The parse cells of the program `target` selects, built as `profile`
@@ -1401,7 +1401,7 @@ fn reaped(
         // runner says so by its status; a later panic is the program's
         // own, and ends it with 101.
         Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
-            rawr::future::PANICKED_AFTER_SAVE,
+            rawr_runtime::future::PANICKED_AFTER_SAVE,
         )))) if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "the program panicked after a save";
             rawr_import::process::say(format_args!("rawr: {reason}; restarting the program"));
@@ -1412,7 +1412,7 @@ fn reaped(
         // callable made since its compile depends on the old types of, and
         // said why: the program starts again with the new code (#1746).
         Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
-            rawr::island::REFUSED,
+            rawr_runtime::island::REFUSED,
         )))) if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "a value made before a save took effect holds its old types";
             rawr_cli::events::restarting(reason);
@@ -1421,7 +1421,7 @@ fn reaped(
         // rawr's Restart item in the program's menu bar asked for a new
         // start (#1990), and the runner said so.
         Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
-            rawr::process::RESTART,
+            rawr_runtime::process::RESTART,
         )))) if lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "its menu asked for a restart";
             rawr_cli::events::restarting(reason);
@@ -2008,7 +2008,7 @@ fn project(target: &rawr::project::Target) -> Option<PathBuf> {
     if let Some(project) = target.project() {
         return Some(project.root().as_path().to_path_buf());
     }
-    if !rawr::frontmatter::is_script(target.source().text()) {
+    if !rawr_runtime::frontmatter::is_script(target.source().text()) {
         return None;
     }
     let root = rawr::package::Graph::root_of(target);
@@ -2053,9 +2053,9 @@ fn copied(
         let line = u16::try_from(line).ok()?;
         let start = u16::try_from(column).ok()?;
         let end = u16::try_from(column + generated.width()).ok()?;
-        let span = rawr::Span::new(
-            rawr::Position::new(line, start),
-            rawr::Position::new(line, end),
+        let span = rawr_runtime::Span::new(
+            rawr_runtime::Position::new(line, start),
+            rawr_runtime::Position::new(line, end),
         );
         let headline = crate::report::Task::Build.headline(Some(marked.identity()));
         diagnostic::Report::error(diagnostic::code::FRAMEWORK_NATIVE, headline)

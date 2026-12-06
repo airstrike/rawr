@@ -9,9 +9,9 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::naming::BINDING;
 use crate::package::polyglot::{self, ModuleItem, Token};
-use crate::ImmutableString;
+use rawr_runtime::naming::BINDING;
+use rawr_runtime::ImmutableString;
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 mod forwarded;
@@ -730,11 +730,11 @@ fn raw_pointer(written: &str) -> bool {
 /// no `&mut` parameter's borrow, as iced_graphics' `(&mut Layer,
 /// Transformation)` (`resolve::unsupported_mutable_output`).
 fn refuses_output(binding: &Binding) -> bool {
-    use crate::item::type_ref::Type;
+    use rawr_runtime::item::type_ref::Type;
     if binding.output.is_empty() {
         return false;
     }
-    let Some(output) = crate::parser::item::type_of_text(&binding.output) else {
+    let Some(output) = rawr_runtime::parser::item::type_of_text(&binding.output) else {
         return false;
     };
     let output = crate::resolve::type_ref::shape(&output);
@@ -743,7 +743,7 @@ fn refuses_output(binding: &Binding) -> bool {
             .split_once(": ")
             .map_or(parameter.as_str(), |(_, ty)| ty);
         matches!(
-            crate::parser::item::type_of_text(ty),
+            rawr_runtime::parser::item::type_of_text(ty),
             Some(Type::Reference { mutable: true, .. })
         )
     });
@@ -1245,7 +1245,7 @@ pub(crate) fn items_writing<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
 /// nothing, and the module's other bindings stay (D1120.4).
 fn readable(written: &str) -> (String, LeftOut) {
     const START: &str = "\n#[allow(dead_code)]\n";
-    let engine = crate::Engine::new_raw();
+    let engine = rawr_runtime::Engine::new_raw();
     let mut kept = String::with_capacity(written.len());
     let mut left_out = LeftOut::new();
     let mut rest = written;

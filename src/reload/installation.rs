@@ -3,7 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::{host, program, reload, Dynamic, Engine, Shared};
+use crate::reload;
+use rawr_runtime::{host, program, Dynamic, Engine, Shared};
 
 /// One native-bound generation prepared for initial host bootstrap.
 pub struct Bootstrap {
@@ -84,7 +85,7 @@ impl Bootstrap {
     ///
     /// Returns the error the evaluation stopped at.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn evaluate_top_level(&self) -> Result<(), Box<crate::EvalAltResult>> {
+    pub(crate) fn evaluate_top_level(&self) -> Result<(), Box<rawr_runtime::EvalAltResult>> {
         self.binding
             .authority()
             .evaluate_top_level(self.binding.runtime().clone())
@@ -92,22 +93,22 @@ impl Bootstrap {
 
     /// Make this generation the one native calls run in, on this thread,
     /// which owns the program from now on, and on every other thread
-    /// ([`crate::island::publish`]). A panic on any of its threads names
+    /// ([`rawr_runtime::island::publish`]). A panic on any of its threads names
     /// its place in the program's files.
     #[cfg(feature = "rust-import")]
     pub fn publish(&self) {
         self.locate_panics();
-        crate::island::publish(self.program());
+        rawr_runtime::island::publish(self.program());
     }
 
     /// Admit this generation, committed beside the running one, as
-    /// [`crate::island::admit`] does. Once it runs, a panic on any of its
+    /// [`rawr_runtime::island::admit`] does. Once it runs, a panic on any of its
     /// threads names its place in the program's files. One that waits is
     /// admitted again at the next point that admits one.
     #[cfg(feature = "rust-import")]
-    pub fn admit(&self) -> crate::island::Admission {
-        let admission = crate::island::admit(self.program());
-        if let crate::island::Admission::Admitted(_) = admission {
+    pub fn admit(&self) -> rawr_runtime::island::Admission {
+        let admission = rawr_runtime::island::admit(self.program());
+        if let rawr_runtime::island::Admission::Admitted(_) = admission {
             self.locate_panics();
         }
         admission
@@ -132,7 +133,7 @@ impl Bootstrap {
                 .entry_package()
                 .root()
                 .to_path_buf();
-            crate::diagnostic::locate_panics_with(move |error| {
+            rawr_runtime::diagnostic::locate_panics_with(move |error| {
                 located.report(error, |file| cargo_named(file, &root))
             });
         }
@@ -143,15 +144,18 @@ impl Bootstrap {
 /// it in a panic; by its own path outside `root`.
 #[cfg(all(feature = "debugging", feature = "rust-import"))]
 fn cargo_named(
-    file: &crate::diagnostic::Source,
+    file: &rawr_runtime::diagnostic::Source,
     root: &std::path::Path,
-) -> crate::diagnostic::Source {
+) -> rawr_runtime::diagnostic::Source {
     std::path::Path::new(file.identity())
         .strip_prefix(root)
         .ok()
         .and_then(|relative| {
-            crate::diagnostic::Source::new(relative.to_string_lossy().into_owned(), file.text())
-                .ok()
+            rawr_runtime::diagnostic::Source::new(
+                relative.to_string_lossy().into_owned(),
+                file.text(),
+            )
+            .ok()
         })
         .unwrap_or_else(|| file.clone())
 }

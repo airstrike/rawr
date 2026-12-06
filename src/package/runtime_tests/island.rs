@@ -2,10 +2,10 @@
 //! holds, a failing `main`'s panic, and a compiled generation's move to
 //! the thread that owns the program.
 
-use crate::{host, program, Dynamic, Engine, Shared};
+use rawr_runtime::{host, Dynamic, Engine, Shared};
 
 /// Native code that clones or prints a script value it holds as
-/// `rawr::Value` gets the script type's own `Clone` and its derived
+/// `rawr_runtime::Value` gets the script type's own `Clone` and its derived
 /// `Debug` text (review 8).
 #[test]
 fn a_value_clones_and_prints_as_its_script_type_does() {
@@ -41,14 +41,14 @@ fn a_value_clones_and_prints_as_its_script_type_does() {
     };
     let counter = call("counter", &mut []);
     let job = call("job", &mut []);
-    crate::island::publish(Shared::new(crate::reload::BoundCatalog::new(
+    rawr_runtime::island::publish(Shared::new(crate::reload::BoundCatalog::new(
         authority.clone(),
         runtime.clone(),
     )));
-    let copy = crate::Value::from(counter).clone();
+    let copy = rawr_runtime::Value::from(counter).clone();
     assert_eq!(call("count", &mut [copy.into_inner()]).as_int().unwrap(), 2);
     assert_eq!(
-        format!("{:?}", crate::Value::from(job)),
+        format!("{:?}", rawr_runtime::Value::from(job)),
         r#"Job { id: 7, name: "seven", tags: ["a"], next: Some(Done { at: 3 }) }"#
     );
 }
@@ -58,7 +58,7 @@ fn a_value_clones_and_prints_as_its_script_type_does() {
 #[test]
 fn a_failing_main_prints_rusts_panic() {
     let engine = Shared::new(Engine::new());
-    let authority = program::compile::authority(
+    let authority = crate::program::compile::authority(
         &engine,
         "fn main() {\n    let o: Option<i32> = None;\n    o.unwrap();\n}\n",
     )
@@ -70,11 +70,11 @@ fn a_failing_main_prints_rusts_panic() {
         .clone();
     let error = authority.invoke(&main, &mut []).expect_err("`main` panics");
     assert_eq!(
-        crate::island::main_failure(&error),
+        rawr_runtime::island::main_failure(&error),
         format!(
             "\nthread 'main' ({}) panicked:\ncalled `Option::unwrap()` on a `None` value\n{}\n",
-            crate::diagnostic::thread_id::current(),
-            crate::diagnostic::BACKTRACE_NOTE
+            rawr_runtime::diagnostic::thread_id::current(),
+            rawr_runtime::diagnostic::BACKTRACE_NOTE
         )
     );
 }
@@ -86,7 +86,7 @@ fn a_failing_main_prints_rusts_panic() {
 fn a_compiled_program_moves_to_the_owner_thread() {
     fn moves<T: Send>() {}
     moves::<Shared<Engine>>();
-    moves::<crate::AST>();
+    moves::<rawr_runtime::AST>();
     moves::<crate::reload::Candidate>();
     moves::<std::sync::Arc<crate::reload::Generation>>();
     moves::<host::facade::Definition>();

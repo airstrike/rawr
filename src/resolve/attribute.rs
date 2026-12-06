@@ -4,7 +4,7 @@
 //! rustc's "cannot find attribute".
 
 use crate::resolve::{item, Error};
-use crate::ImmutableString;
+use rawr_runtime::ImmutableString;
 
 /// rustc's built-in attributes, and the helpers of its built-in derives.
 const BUILT_IN: &[&str] = &[
@@ -74,7 +74,7 @@ const RAWR: &[&str] = &["preview"];
 /// more than one segment is a tool's or a crate's, which rustc resolves
 /// through that crate, and is not checked here.
 pub(crate) fn unknown<'a>(
-    attributes: impl IntoIterator<Item = &'a crate::item::Attribute>,
+    attributes: impl IntoIterator<Item = &'a rawr_runtime::item::Attribute>,
     uses: &[&item::Use],
     helpers: &[ImmutableString],
 ) -> Option<Error> {

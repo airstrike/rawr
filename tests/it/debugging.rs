@@ -1,8 +1,8 @@
 #![cfg(feature = "debugging")]
-use rawr::{Engine, INT};
+use rawr_runtime::{Engine, INT};
 
-use rawr::Map;
 use rawr::package::Compiler;
+use rawr_runtime::Map;
 
 #[test]
 fn test_debugger_state() {
@@ -32,7 +32,7 @@ fn test_debugger_state() {
             state.insert("something_new".into(), "hello, world!".into());
 
             // Continue with debugging
-            Ok(rawr::debugger::DebuggerCommand::StepInto)
+            Ok(rawr_runtime::debugger::DebuggerCommand::StepInto)
         },
     );
 

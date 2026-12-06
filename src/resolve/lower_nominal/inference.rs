@@ -8,8 +8,8 @@ use super::{
     Parameter, ParseError, Ty,
 };
 use crate::resolve::item;
-use crate::resolved;
-use crate::{type_def, ImmutableString, Shared};
+use rawr_runtime::resolved;
+use rawr_runtime::{type_def, ImmutableString, Shared};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]
@@ -283,7 +283,7 @@ impl Inference {
                 .get(id)
                 .map_or_else(|| ty.clone(), |bound| self.resolve(bound)),
             Ty::Host { proof, arguments } => Ty::Host {
-                proof: crate::Shared::clone(proof),
+                proof: rawr_runtime::Shared::clone(proof),
                 arguments: arguments
                     .iter()
                     .map(|argument| self.resolve(argument))
@@ -457,7 +457,7 @@ impl Inference {
         let named = |written: &[resolved::Type]| {
             written
                 .iter()
-                .map(crate::resolved::full_type_name)
+                .map(rawr_runtime::resolved::full_type_name)
                 .collect::<Vec<_>>()
         };
         fitting
@@ -596,9 +596,9 @@ impl Inference {
                 if name.as_str() == "Item"
                     && is_iterator_trait(trait_name)
                     && let Some((
-                        crate::std_value::range::Kind::Range
-                        | crate::std_value::range::Kind::Inclusive
-                        | crate::std_value::range::Kind::From,
+                        rawr_runtime::std_value::range::Kind::Range
+                        | rawr_runtime::std_value::range::Kind::Inclusive
+                        | rawr_runtime::std_value::range::Kind::From,
                         element,
                     )) = super::range::parts(range)
                     && let element @ (Ty::Int(_) | Ty::Char) = self.resolve(&element) =>
@@ -610,7 +610,7 @@ impl Inference {
             Ty::Host { proof, arguments }
                 if name.as_str() == "Output"
                     && trait_name.as_str() == "Future"
-                    && proof.definition.path().as_str() == crate::future::facade::FUTURE
+                    && proof.definition.path().as_str() == rawr_runtime::future::facade::FUTURE
                     && let [output] = &arguments[..] =>
             {
                 return self.resolve(output);

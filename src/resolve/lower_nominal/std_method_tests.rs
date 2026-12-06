@@ -5,7 +5,7 @@
 //! with the same error, except the not-yet error, which rustc never gives.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// What `source` prints.
 fn printed(source: &str) -> String {

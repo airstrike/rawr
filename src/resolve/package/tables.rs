@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use super::{Address, Declaration, Export, Target};
 use crate::package::graph;
 use crate::resolve::extern_prelude::Prelude;
-use crate::{type_def, ImmutableString, Span};
+use rawr_runtime::{type_def, ImmutableString, Span};
 
 pub(super) struct Tables {
     declarations: BTreeMap<Address, Declaration>,

@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::package::graph::Package;
-use crate::{ImmutableString, Span};
+use rawr_runtime::{ImmutableString, Span};
 
 use super::Error;
 
@@ -69,13 +69,16 @@ impl Prelude {
     /// it in its error when it holds no macro there. A macro is a module's
     /// item, so a path below a function or a type the facades hold names
     /// none: `dep::function::name` is an unresolved import.
-    pub(crate) fn crate_macro(&self, host: &crate::host::Registry, path: &str) -> bool {
+    pub(crate) fn crate_macro(&self, host: &rawr_runtime::host::Registry, path: &str) -> bool {
         path.split_once("::")
             .is_some_and(|(root, _)| self.dependency(root))
             && path.match_indices("::").skip(1).all(|(end, _)| {
                 matches!(
                     host.entry(&path[..end]),
-                    None | Some(crate::host::Entry::Module | crate::host::Entry::ModuleItem(_))
+                    None | Some(
+                        rawr_runtime::host::Entry::Module
+                            | rawr_runtime::host::Entry::ModuleItem(_)
+                    )
                 )
             })
             && !host

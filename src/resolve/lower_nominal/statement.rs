@@ -288,15 +288,15 @@ impl<'a> Parser<'a> {
                 self.returned_place(value, block_like)?
             };
             if terminated {
-                if value.ty.usage() == crate::host::usage::Policy::Required
-                    && value.outcome != crate::host::usage::Outcome::Discardable
+                if value.ty.usage() == rawr_runtime::host::usage::Policy::Required
+                    && value.outcome != rawr_runtime::host::usage::Outcome::Discardable
                 {
                     return Err(Error::UnusedValue {
                         value: value.ty.name(&self.models),
                         expression: value.span,
                     });
                 }
-                if value.evaluation == crate::host::usage::Evaluation::Elidable {
+                if value.evaluation == rawr_runtime::host::usage::Evaluation::Elidable {
                     let mut ops = std::mem::take(&mut self.ops);
                     #[cfg(feature = "rust-import")]
                     self.collect_imported_ops(&ops[operation_count..])?;

@@ -288,8 +288,8 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn validate_profile_mapper_output(
         &self,
-        invocation: &crate::host::item::Definition,
-        owner: &crate::host::facade::Dependency,
+        invocation: &rawr_runtime::host::item::Definition,
+        owner: &rawr_runtime::host::facade::Dependency,
         mapper_output: &Ty,
         output: &Ty,
         span: Span,
@@ -422,8 +422,8 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     fn fix_member_by_param_env(
         &mut self,
-        item: &crate::host::item::Definition,
-        ordered: &[&(ImmutableString, Ty, crate::capability::Set)],
+        item: &rawr_runtime::host::item::Definition,
+        ordered: &[&(ImmutableString, Ty, rawr_runtime::capability::Set)],
         receiver: Option<&Ty>,
     ) {
         let path = item.path();
@@ -432,7 +432,7 @@ impl<'a> Parser<'a> {
         else {
             return;
         };
-        let Some(header) = crate::host::path::Path::parse(trait_path)
+        let Some(header) = rawr_runtime::host::path::Path::parse(trait_path)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path).cloned())
         else {
@@ -468,8 +468,8 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     fn fix_impl_member_by_param_env(
         &mut self,
-        item: &crate::host::item::Definition,
-        ordered: &[&(ImmutableString, Ty, crate::capability::Set)],
+        item: &rawr_runtime::host::item::Definition,
+        ordered: &[&(ImmutableString, Ty, rawr_runtime::capability::Set)],
         receiver: Option<&Ty>,
     ) {
         let (Some(identity), Some(receiver)) = (item.trait_of().copied(), receiver) else {
@@ -509,7 +509,7 @@ impl<'a> Parser<'a> {
     fn fix_impl_member_at(
         &mut self,
         identity: [u8; 32],
-        ordered: &[&(ImmutableString, Ty, crate::capability::Set)],
+        ordered: &[&(ImmutableString, Ty, rawr_runtime::capability::Set)],
         receiver: &Ty,
     ) -> bool {
         let receiver = receiver.clone();
@@ -932,7 +932,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     fn beyond_class(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         name: &ImmutableString,
         ty: &Ty,
         requirements: capability::Set,
@@ -997,9 +997,9 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     fn associated_beyond_class(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         name: &ImmutableString,
-        definition: crate::type_def::Id,
+        definition: rawr_runtime::type_def::Id,
     ) -> bool {
         let host = &self.models.host;
         item.signature()
@@ -1030,19 +1030,19 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn crossing_slots(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         arguments: impl Iterator<Item = Ty>,
     ) -> Box<[rawr_import::surface::instance::Slot]> {
         let crossing = item.signature().crossing();
         // A parameter's callable, or a borrow of one, as the `&self` of a
         // trait's method over a callable `Self` takes the function that
         // fills it (`UpdateFn::update` of a blanket impl over `Fn`).
-        let callable = |shape: &crate::host::type_ref::Shape| match shape {
-            crate::host::type_ref::Shape::Reference { target, .. } => matches!(
+        let callable = |shape: &rawr_runtime::host::type_ref::Shape| match shape {
+            rawr_runtime::host::type_ref::Shape::Reference { target, .. } => matches!(
                 target.shape(),
-                crate::host::type_ref::Shape::Callable { .. }
+                rawr_runtime::host::type_ref::Shape::Callable { .. }
             ),
-            shape => matches!(shape, crate::host::type_ref::Shape::Callable { .. }),
+            shape => matches!(shape, rawr_runtime::host::type_ref::Shape::Callable { .. }),
         };
         // An item of one callable parameter takes a closure that captures
         // in its one closure class; one of several, as iced's `Task::sip`,
@@ -1100,7 +1100,7 @@ impl<'a> Parser<'a> {
                         .is_some_and(|parameter| {
                             matches!(
                                 parameter.shape(),
-                                crate::host::type_ref::Shape::Reference { .. }
+                                rawr_runtime::host::type_ref::Shape::Reference { .. }
                             )
                         });
                 if captures && !several && !borrowed {
@@ -1221,7 +1221,7 @@ pub(crate) fn asks_beyond_class(name: &str) -> bool {
 #[cfg(feature = "rust-import")]
 fn impl_parameters(
     declared: &[ImmutableString],
-    ordered: &[&(ImmutableString, Ty, crate::capability::Set)],
+    ordered: &[&(ImmutableString, Ty, rawr_runtime::capability::Set)],
 ) -> Option<BTreeMap<ImmutableString, Ty>> {
     let mut unnamed = ordered
         .iter()

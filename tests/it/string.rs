@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Engine, EvalAltResult, INT, ImmutableString, LexError, ParseErrorType, Position, Scope};
+use rawr_runtime::{Engine, EvalAltResult, INT, ImmutableString, LexError, ParseErrorType, Position, Scope};
 
 #[test]
 fn test_string() {

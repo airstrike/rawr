@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use rawr::{CallFnOptions, Dynamic, Engine, Scope};
+use rawr_runtime::{CallFnOptions, Dynamic, Engine, Scope};
 use rawr_snippet::{plain, SOURCE_NAME};
 
 /// Most output kept, in bytes, as on the server.
@@ -149,7 +149,7 @@ pub fn run(source: &str) -> String {
         Ok(compiled) => compiled,
         Err((Some(report), _)) => {
             return error(&rawr_snippet::report(
-                &rawr::diagnostic::render(&report),
+                &rawr_runtime::diagnostic::render(&report),
                 &program,
                 source,
             ));
@@ -211,13 +211,15 @@ pub fn run(source: &str) -> String {
                             rawr_snippet::in_source(&program, source, line, column)
                         })
                 });
-                let message = rawr::diagnostic::Report::from_evaluation_located(
+                let message = rawr_runtime::diagnostic::Report::from_evaluation_located(
                     evidence.clone(),
                     original,
                     &error,
                 )
                 .or_else(|_| {
-                    rawr::diagnostic::Report::from_evaluation_located(evidence, None, &error)
+                    rawr_runtime::diagnostic::Report::from_evaluation_located(
+                        evidence, None, &error,
+                    )
                 })
                 .map_or_else(
                     |_| rawr_snippet::without_positions(&text),
@@ -232,19 +234,19 @@ pub fn run(source: &str) -> String {
 
 /// `report`, a run-time failure, as a Cargo-built program prints its panic,
 /// at the snippet's own line and column.
-fn panic(report: &rawr::diagnostic::Report, program: &str, source: &str) -> String {
-    rawr_snippet::panic(&rawr::diagnostic::panic(report), program, source)
+fn panic(report: &rawr_runtime::diagnostic::Report, program: &str, source: &str) -> String {
+    rawr_snippet::panic(&rawr_runtime::diagnostic::panic(report), program, source)
 }
 
 type Compiled = (
-    rawr::AST,
+    rawr_runtime::AST,
     rawr::program::Positions,
-    rawr::diagnostic::Source,
+    rawr_runtime::diagnostic::Source,
 );
 
 /// Why a program did not compile: its report, or the error's text when no
 /// report could be made.
-type Failure = (Option<rawr::diagnostic::Report>, String);
+type Failure = (Option<rawr_runtime::diagnostic::Report>, String);
 
 fn compile(engine: &Engine, program: &str) -> Result<Compiled, Failure> {
     let (unit, evidence) = parse(engine, program)?;
@@ -255,8 +257,8 @@ fn compile(engine: &Engine, program: &str) -> Result<Compiled, Failure> {
 fn parse(
     engine: &Engine,
     program: &str,
-) -> Result<(rawr::parse::Unit, rawr::diagnostic::Source), Failure> {
-    let evidence = rawr::diagnostic::Source::new(SOURCE_NAME, program)
+) -> Result<(rawr_runtime::parse::Unit, rawr_runtime::diagnostic::Source), Failure> {
+    let evidence = rawr_runtime::diagnostic::Source::new(SOURCE_NAME, program)
         .map_err(|_| (None, "the snippet cannot be read".to_owned()))?;
     match engine.parse_unit(program) {
         Ok(unit) => Ok((unit, evidence)),
@@ -269,8 +271,8 @@ fn parse(
 
 fn compile_unit(
     engine: &Engine,
-    unit: rawr::parse::Unit,
-    evidence: rawr::diagnostic::Source,
+    unit: rawr_runtime::parse::Unit,
+    evidence: rawr_runtime::diagnostic::Source,
 ) -> Result<Compiled, Failure> {
     rawr::package::Compiler::new(engine)
         .compile_unit_with_positions(unit, evidence.clone())
@@ -278,16 +280,19 @@ fn compile_unit(
         .map_err(|error| failure(evidence, &error))
 }
 
-fn failure(evidence: rawr::diagnostic::Source, error: &rawr::resolve::compile::Error) -> Failure {
+fn failure(
+    evidence: rawr_runtime::diagnostic::Source,
+    error: &rawr::resolve::compile::Error,
+) -> Failure {
     (error.report(evidence).ok(), error.to_string())
 }
 
 /// The type of a statements-only snippet's final value when
 /// [`plain::program`] cannot print it, as the server finds it.
-fn unprintable(report: &rawr::diagnostic::Report, source: &str) -> Option<String> {
+fn unprintable(report: &rawr_runtime::diagnostic::Report, source: &str) -> Option<String> {
     let lines = rawr_snippet::without_tests(source).split('\n').count();
     let after = report.labels().iter().any(|label| {
-        label.kind() == rawr::diagnostic::LabelKind::Primary
+        label.kind() == rawr_runtime::diagnostic::LabelKind::Primary
             && label.span().start().line().is_some_and(|line| line > lines)
     });
     let owner = report
@@ -295,7 +300,8 @@ fn unprintable(report: &rawr::diagnostic::Report, source: &str) -> Option<String
         .strip_suffix(" doesn't implement `Debug`")?
         .strip_prefix('`')?
         .strip_suffix('`')?;
-    (report.code() == rawr::diagnostic::code::RESOLVE_CAPABILITY && after).then(|| owner.to_owned())
+    (report.code() == rawr_runtime::diagnostic::code::RESOLVE_CAPABILITY && after)
+        .then(|| owner.to_owned())
 }
 
 /// The server's wording for an error that is a limit.
@@ -322,7 +328,7 @@ fn limit(text: &str) -> Option<String> {
 /// A base Engine with the server's limits but its operation count, and a
 /// wall-clock deadline instead, whose output goes to `sink`.
 fn engine(sink: &Arc<Mutex<Output>>) -> Engine {
-    let mut engine = rawr::future::facade::engine();
+    let mut engine = rawr_runtime::future::facade::engine();
     sandbox(&mut engine, sink);
     engine
 }
@@ -353,18 +359,19 @@ fn sandbox(engine: &mut Engine, sink: &Arc<Mutex<Output>>) {
             output
                 .lock()
                 .unwrap()
-                .push(stream == rawr::Output::Stderr, text);
+                .push(stream == rawr_runtime::Output::Stderr, text);
         });
     // A page's one thread can't be suspended mid-run, so a sleep waits on
     // the clock, and ends at the deadline, after which the program stops.
-    rawr::future::on_sleep(move |duration| {
+    rawr_runtime::future::on_sleep(move |duration| {
         let until = (crate::now() + duration.as_secs_f64() * 1000.0).min(deadline);
         while crate::now() < until {
             std::hint::spin_loop();
         }
     });
-    let refuse = || Err::<(), Box<rawr::EvalAltResult>>("sleep is not available in ?play".into());
+    let refuse =
+        || Err::<(), Box<rawr_runtime::EvalAltResult>>("sleep is not available in ?play".into());
     engine
-        .register_fn("sleep", move |_: rawr::INT| refuse())
-        .register_fn("sleep", move |_: rawr::FLOAT| refuse());
+        .register_fn("sleep", move |_: rawr_runtime::INT| refuse())
+        .register_fn("sleep", move |_: rawr_runtime::FLOAT| refuse());
 }

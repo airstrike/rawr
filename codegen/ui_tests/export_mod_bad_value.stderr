@@ -1,5 +1,5 @@
 error: expecting string literal
-  --> ui_tests/export_mod_bad_value.rs:11:18
+  --> ui_tests/export_mod_bad_value.rs:11:22
    |
-11 | #[rawr_fn(name = true)]
-   |                  ^^^^
+11 |     #[rawr_fn(name = true)]
+   |                      ^^^^

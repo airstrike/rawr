@@ -11,15 +11,15 @@
 //! yet resolves, and fails at its use with the not-yet error (D712.1).
 
 use super::{sequence, std_impl, Float, Int, Ty};
-use crate::receiver;
 use crate::resolve::borrowck::{
     region::{Path as RegionPath, Step as RegionStep},
     signature::{self, Source, Summary, Tap},
 };
 use crate::resolve::item::Lifetimes;
-use crate::resolved::{Argument, Path as TypePath, Target, Type};
-use crate::std_table::{self, Item, Stability, Written};
-use crate::{Position, Span};
+use rawr_runtime::receiver;
+use rawr_runtime::resolved::{Argument, Path as TypePath, Target, Type};
+use rawr_runtime::std_table::{self, Item, Stability, Written};
+use rawr_runtime::{Position, Span};
 
 /// What rawr's iterator value stands for: any iterator std's adapters
 /// make, so it has the methods of `Iterator`, `DoubleEndedIterator`,
@@ -1088,9 +1088,9 @@ fn iterator_shaped(path: &TypePath) -> bool {
     match path.target {
         Target::Builtin => matches!(
             path.name.as_str(),
-            crate::item::type_ref::ITER_TYPE
-                | crate::item::type_ref::INTO_ITER_TYPE
-                | crate::item::type_ref::PEEKABLE_TYPE
+            rawr_runtime::item::type_ref::ITER_TYPE
+                | rawr_runtime::item::type_ref::INTO_ITER_TYPE
+                | rawr_runtime::item::type_ref::PEEKABLE_TYPE
         ),
         Target::Parameter => path.name.as_str() == ITERATOR_SELF,
         _ => false,
@@ -1451,9 +1451,10 @@ impl Reader {
                 && let Some(item) = self.output_item.take()
             {
                 let item = self.native(&item)?;
-                return Some(
-                    self.builtin(crate::item::type_ref::ITER_TYPE, vec![Argument::Type(item)]),
-                );
+                return Some(self.builtin(
+                    rawr_runtime::item::type_ref::ITER_TYPE,
+                    vec![Argument::Type(item)],
+                ));
             }
             return Some(self.unknown(text));
         };
@@ -1482,7 +1483,10 @@ impl Reader {
         let item = self.ty(item);
         self.substitution = saved;
         let item = item?;
-        Some(self.builtin(crate::item::type_ref::ITER_TYPE, vec![Argument::Type(item)]))
+        Some(self.builtin(
+            rawr_runtime::item::type_ref::ITER_TYPE,
+            vec![Argument::Type(item)],
+        ))
     }
 
     /// Whether the parameter `name` is given.
@@ -1672,7 +1676,10 @@ impl Reader {
             return ty;
         }
         let item = self.item_of(ty);
-        self.builtin(crate::item::type_ref::ITER_TYPE, vec![Argument::Type(item)])
+        self.builtin(
+            rawr_runtime::item::type_ref::ITER_TYPE,
+            vec![Argument::Type(item)],
+        )
     }
 
     /// `W` of the function's type parameter `name` bound by

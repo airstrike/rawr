@@ -179,7 +179,7 @@ impl Graph {
                 && !source
                     .modules()
                     .first()
-                    .is_some_and(|module| crate::naming::is_name(module));
+                    .is_some_and(|module| rawr_runtime::naming::is_name(module));
             if !own {
                 continue;
             }
@@ -238,7 +238,7 @@ impl Graph {
             let opened = source
                 .modules()
                 .first()
-                .filter(|module| crate::naming::is_name(module));
+                .filter(|module| rawr_runtime::naming::is_name(module));
             // The types a crate module's program module declares, read
             // once rather than per path.
             let own = match opened {
@@ -267,7 +267,9 @@ impl Graph {
                             module,
                             &path
                                 .iter()
-                                .map(|segment| crate::ImmutableString::from(segment.as_str()))
+                                .map(|segment| {
+                                    rawr_runtime::ImmutableString::from(segment.as_str())
+                                })
                                 .collect::<Vec<_>>(),
                         ),
                         None => crate_source_seed(entry, module, &path),
@@ -294,7 +296,7 @@ impl Graph {
                 // module's to name (D1120.3): a program's path to it is
                 // never demanded, and misses as rustc's does.
                 let registry =
-                    opened.is_none() && segments.get(1) == Some(&crate::naming::REGISTRY);
+                    opened.is_none() && segments.get(1) == Some(&rawr_runtime::naming::REGISTRY);
                 if declared(&segments) && !registry {
                     paths.push(Demanded::new(segments.join("::"), level));
                 }
@@ -424,7 +426,7 @@ impl Graph {
             for path in self.native_statics() {
                 paths.push(Demanded::selected(
                     std::iter::once(app)
-                        .chain(path.iter().map(crate::ImmutableString::as_str))
+                        .chain(path.iter().map(rawr_runtime::ImmutableString::as_str))
                         .collect::<Vec<_>>()
                         .join("::"),
                 ));
@@ -600,7 +602,7 @@ fn crate_source_seed(
     entry: &super::graph::Package,
     module: &str,
     path: &[String],
-) -> Option<Vec<crate::ImmutableString>> {
+) -> Option<Vec<rawr_runtime::ImmutableString>> {
     let supers = path
         .iter()
         .take_while(|segment| *segment == "super")
@@ -613,7 +615,7 @@ fn crate_source_seed(
         first => {
             let tail = path[1..]
                 .iter()
-                .map(|segment| crate::ImmutableString::from(segment.as_str()))
+                .map(|segment| rawr_runtime::ImmutableString::from(segment.as_str()))
                 .collect::<Vec<_>>();
             if let Some(alias) = entry.crate_source_extern(module, first) {
                 return Some(std::iter::once(alias.clone()).chain(tail).collect());
@@ -625,7 +627,7 @@ fn crate_source_seed(
     };
     let rest = rest
         .iter()
-        .map(|segment| crate::ImmutableString::from(segment.as_str()))
+        .map(|segment| rawr_runtime::ImmutableString::from(segment.as_str()))
         .collect::<Vec<_>>();
     entry
         .crate_source_path(module, supers, &rest)
@@ -638,7 +640,7 @@ fn crate_source_seed(
 fn app_crate_path<'a>(
     entry: &super::graph::Package,
     app: &'a str,
-    modules: &'a [crate::ImmutableString],
+    modules: &'a [rawr_runtime::ImmutableString],
     path: &'a [String],
 ) -> Option<Vec<&'a str>> {
     let first = path.first()?;
@@ -1248,7 +1250,7 @@ fn app_crate(
         // ([`super::graph::Graph::island_refusal`]); its text is the reason.
         if let Some(refusal) = super::island::refusal(std::mem::take(&mut shadow.refused)) {
             return Err(rawr_import::Error::Request {
-                reason: crate::diagnostic::render(&refusal).trim_end().into(),
+                reason: rawr_runtime::diagnostic::render(&refusal).trim_end().into(),
             });
         }
         let root_path = entry
@@ -1419,7 +1421,7 @@ fn bin_crate(
     cargo: &super::manifest::cargo::Cargo,
     library: &Path,
     module_root: &Path,
-    features: &crate::features::Enabled,
+    features: &rawr_runtime::features::Enabled,
     written: &mut std::collections::HashMap<std::path::PathBuf, Written>,
 ) -> rawr_import::Result<Dependency> {
     let directory = library.with_file_name("bin");
@@ -1510,7 +1512,7 @@ const BUILD_DIRECTORY: &str = "build-script";
 fn build_script(
     cargo: &super::manifest::cargo::Cargo,
     directory: &Path,
-    features: &crate::features::Enabled,
+    features: &rawr_runtime::features::Enabled,
 ) -> rawr_import::Result<Vec<(std::path::PathBuf, String)>> {
     let (Some(script), Some(copy)) = (
         cargo.build.as_deref(),
@@ -1939,7 +1941,7 @@ fn dependency_lines(dependencies: &[super::manifest::rust::Dependency]) -> Strin
 /// path is itself a `.rs` module, and not one on the way to a marked module
 /// (#1467), whose children's `pub(super)` items marked code sees as rustc
 /// lets the marked module's ancestors' descendants see them.
-fn declared_by_rust(entry: &super::graph::Package, path: &[crate::ImmutableString]) -> bool {
+fn declared_by_rust(entry: &super::graph::Package, path: &[rawr_runtime::ImmutableString]) -> bool {
     (1..path.len()).any(|length| {
         let parent = &path[..length];
         !entry.is_bridge(parent)
@@ -1959,7 +1961,7 @@ fn app_library(entry: &super::graph::Package, module_root: &std::path::Path) -> 
         file: bool,
         /// The program's macros in a file's textual scope, which its
         /// declaration comes after, as rustc has them in scope there.
-        macros: &'a [crate::ImmutableString],
+        macros: &'a [rawr_runtime::ImmutableString],
         uses: Vec<String>,
         children: BTreeMap<String, Node<'a>>,
     }
@@ -3058,8 +3060,12 @@ preview = ["dep:rawr-macros"]
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nbuild = \"tools/build.rs\"\n",
         );
         let directory = root.join("generated");
-        let mut files =
-            super::build_script(&cargo, &directory, &crate::features::Enabled::default()).unwrap();
+        let mut files = super::build_script(
+            &cargo,
+            &directory,
+            &rawr_runtime::features::Enabled::default(),
+        )
+        .unwrap();
         files.sort();
         let copies = files
             .iter()
@@ -3185,7 +3191,8 @@ preview = ["dep:rawr-macros"]
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
-            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
         let library = super::app_library(graph.entry_package(), Path::new("/src"));
         let one = library
             .find("macro_rules! one")

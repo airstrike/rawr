@@ -31,10 +31,7 @@ pub(crate) mod std_trait;
 pub mod tail;
 pub(crate) mod type_ref;
 
-use crate::eval::{BUNDLED, BUNDLE_TAG};
-use crate::macros;
-use crate::resolved;
-use crate::{host, method, parse, program, type_def, ImmutableString, Span};
+use crate::method;
 pub(crate) use error::{
     available_fields, derivable, no_field, unscoped_method, ArgumentCount, ArgumentSignature,
     ArrayLength, AssignTwice, CannotCompare, Described, NonExhaustive, NotFound, PatternFields,
@@ -51,6 +48,10 @@ pub use error::{
     Shown, Similar, Site, Uncovered, Unexpected, UnmetBound, UnmetBounds, Unresolved, Unsupported,
 };
 pub use imports::{Candidate, Direct, Imports};
+use rawr_runtime::eval::{BUNDLED, BUNDLE_TAG};
+use rawr_runtime::macros;
+use rawr_runtime::resolved;
+use rawr_runtime::{host, parse, program, type_def, ImmutableString, Span};
 use std::collections::BTreeMap;
 
 pub(crate) struct LocatedError {
@@ -147,7 +148,7 @@ pub struct Program {
     /// The std traits the crate names, by name, from std's declarations
     /// (D711 step 2).
     std_traits: BTreeMap<ImmutableString, item::Trait>,
-    qualified_functions: BTreeMap<(program::source::Id, Span), crate::item::Key>,
+    qualified_functions: BTreeMap<(program::source::Id, Span), rawr_runtime::item::Key>,
     qualified_owners: BTreeMap<(program::source::Id, Span), type_def::Identity>,
     /// The type alias a body's path names through a module, by the path's
     /// span.
@@ -190,10 +191,10 @@ pub struct Program {
     crates: Option<extern_prelude::Prelude>,
     /// The features Cargo enables for the package: its bodies'
     /// `cfg(feature = "..")`s hold. None for a source compiled alone.
-    features: crate::features::Enabled,
+    features: rawr_runtime::features::Enabled,
     /// The edition each source's package is written in, by the source's
     /// index. Empty for a source compiled alone, which is rawr's own.
-    editions: Box<[crate::edition::Edition]>,
+    editions: Box<[rawr_runtime::edition::Edition]>,
     /// The entry package's workspace, as Cargo described it when the
     /// graph loaded. None for a source compiled alone.
     workspace: Option<std::sync::Arc<crate::project::cargo::Workspace>>,
@@ -208,16 +209,16 @@ pub struct Program {
     /// Each source's original imports with their lexical scopes (D652),
     /// before hoisting: the scope a proof-backed imported call reads, and
     /// where a block's `use` is in scope.
-    lexical: BTreeMap<program::source::Id, Box<[crate::item::Use]>>,
+    lexical: BTreeMap<program::source::Id, Box<[rawr_runtime::item::Use]>>,
     /// Where rustc puts a `use` it suggests in each source's module.
-    placements: BTreeMap<program::source::Id, crate::Position>,
+    placements: BTreeMap<program::source::Id, rawr_runtime::Position>,
     /// The program's own `macro_rules!` macros and their scopes.
     macros: macros::Table,
 }
 
 /// An instance of a template: the name of the type each generic parameter
 /// takes, in order, and the instance's item key.
-pub(crate) type Instance = (Box<[ImmutableString]>, crate::item::Key);
+pub(crate) type Instance = (Box<[ImmutableString]>, rawr_runtime::item::Key);
 
 /// An instance a compile's rounds added, which a later generation's rounds
 /// add again (D1165.1).
@@ -226,7 +227,7 @@ pub(crate) type InstanceDemand = lower_nominal::CarriedInstance;
 
 /// A template's generic read: the crate trait each call on one of its
 /// parameters selects, by the method's position (`Instances::selections`).
-pub(crate) type Selections = Box<[(crate::Position, ImmutableString)]>;
+pub(crate) type Selections = Box<[(rawr_runtime::Position, ImmutableString)]>;
 
 /// The generic functions that touch a crate's types, each compiled once per
 /// instantiation its checked callers use, as Rust monomorphises it (D629).
@@ -239,10 +240,10 @@ pub(crate) type InstanceTraitBound = (resolved::Type, ImmutableString, Box<[reso
 pub(crate) struct Instances {
     /// Each template's instances: the name of the type each generic
     /// parameter takes, in order, and the instance's item key.
-    pub(crate) templates: BTreeMap<crate::item::Key, Vec<Instance>>,
+    pub(crate) templates: BTreeMap<rawr_runtime::item::Key, Vec<Instance>>,
     /// Each instance's generic parameters by name, as the types its body
     /// reads them as.
-    pub(crate) types: BTreeMap<crate::item::Key, Box<[(ImmutableString, resolved::Type)]>>,
+    pub(crate) types: BTreeMap<rawr_runtime::item::Key, Box<[(ImmutableString, resolved::Type)]>>,
     /// Each instance's param-env: the crate-trait bounds its template's
     /// parameters are declared with, at the instance's types, each the
     /// bounded type and its `impl Trait<..>` bound. A call in the body
@@ -250,14 +251,14 @@ pub(crate) struct Instances {
     /// selects a where-clause before an impl (`Text: Widget<Message, ..>`
     /// fixes `Message` of the impl generic in it).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) bounds: BTreeMap<crate::item::Key, Box<[(resolved::Type, resolved::Type)]>>,
+    pub(crate) bounds: BTreeMap<rawr_runtime::item::Key, Box<[(resolved::Type, resolved::Type)]>>,
     /// Each instance's trait bounds its template's parameters are declared
     /// with by a trait and its arguments, at the instance's types: `V:
     /// ViewFn<'a, State, Message>` at `V = fn(&Sketch) -> Canvas`. A method
     /// call on the bounded type takes an impl parameter only the trait's
     /// arguments name from these (`Parser::instance_bound`, D1137.5).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) trait_bounds: BTreeMap<crate::item::Key, Box<[InstanceTraitBound]>>,
+    pub(crate) trait_bounds: BTreeMap<rawr_runtime::item::Key, Box<[InstanceTraitBound]>>,
     /// Each template's generic read: the crate trait each call on one of
     /// its parameters selects through the parameter's bound, by the
     /// method's position in the template's body. Each instance calls that
@@ -266,12 +267,13 @@ pub(crate) struct Instances {
     /// of `W: Widget<..>` at `W = Text`, whose builder `size(self, ..)`
     /// the generic body never sees).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) selections: BTreeMap<crate::item::Key, Selections>,
+    pub(crate) selections: BTreeMap<rawr_runtime::item::Key, Selections>,
     /// Each instance's parameters whose template writes them as a generic
     /// parameter bounded by `Into<U>`, each with its `U` at the instance:
     /// rustc reads the generic body's `path.into()` as a `U`.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) conversions: BTreeMap<crate::item::Key, Box<[(ImmutableString, resolved::Type)]>>,
+    pub(crate) conversions:
+        BTreeMap<rawr_runtime::item::Key, Box<[(ImmutableString, resolved::Type)]>>,
     /// Each script impl of a crate's trait whose own parameters touch a
     /// crate's types (`impl<R: renderer::Renderer> Widget<M, T, R> for
     /// Quad`), by its item's index: the instances the crate's uses of the
@@ -286,7 +288,7 @@ pub(crate) struct Instances {
     /// message of `padded_button("Back").on_press(Message::Back)`, is open
     /// where the call is read, and its instance is the one rustc infers.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) calls: BTreeMap<(crate::item::Key, Span), Box<[ImmutableString]>>,
+    pub(crate) calls: BTreeMap<(rawr_runtime::item::Key, Span), Box<[ImmutableString]>>,
     /// The instances native code calls templates at, as the generated
     /// crate's last check recorded them (D869): each is compiled with the
     /// key its trampoline calls it by.
@@ -317,8 +319,10 @@ pub(crate) struct Instances {
 /// The opened templates read for demand (`Instances::demanded`): each by
 /// its key and, for each fixed parameter, its name and its type's.
 #[cfg(feature = "rust-import")]
-pub(crate) type Demanded =
-    std::collections::BTreeSet<(crate::item::Key, Box<[(ImmutableString, ImmutableString)]>)>;
+pub(crate) type Demanded = std::collections::BTreeSet<(
+    rawr_runtime::item::Key,
+    Box<[(ImmutableString, ImmutableString)]>,
+)>;
 
 /// An instance of a script impl of a crate's trait (`Instances::impls`).
 #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
@@ -384,7 +388,7 @@ impl LoweringFailure {
         }
     }
 
-    fn generated(source: program::source::Id, span: Span, error: crate::ParseError) -> Self {
+    fn generated(source: program::source::Id, span: Span, error: rawr_runtime::ParseError) -> Self {
         Self {
             evidence: LoweringEvidence::Generated { source, span },
             error: error.into(),
@@ -393,7 +397,7 @@ impl LoweringFailure {
         }
     }
 
-    fn unmapped(reason: impl Into<ImmutableString>, error: crate::ParseError) -> Self {
+    fn unmapped(reason: impl Into<ImmutableString>, error: rawr_runtime::ParseError) -> Self {
         Self {
             evidence: LoweringEvidence::Unmapped(reason.into()),
             error: error.into(),
@@ -497,7 +501,7 @@ impl LoweringFailure {
         match self.evidence {
             LoweringEvidence::Original(_) => self.error,
             LoweringEvidence::Generated { span, .. } => self.error.at(span.start()),
-            LoweringEvidence::Unmapped(_) => self.error.at(crate::Position::NONE),
+            LoweringEvidence::Unmapped(_) => self.error.at(rawr_runtime::Position::NONE),
         }
     }
 }
@@ -578,13 +582,13 @@ impl Program {
     }
 
     /// The features Cargo enables for the package.
-    pub(crate) const fn features(&self) -> &crate::features::Enabled {
+    pub(crate) const fn features(&self) -> &rawr_runtime::features::Enabled {
         &self.features
     }
 
     /// The edition each source's package is written in, by the source's
     /// index.
-    pub(crate) fn editions(&self) -> &[crate::edition::Edition] {
+    pub(crate) fn editions(&self) -> &[rawr_runtime::edition::Edition] {
         &self.editions
     }
 
@@ -642,10 +646,10 @@ impl Program {
     #[cfg(feature = "rust-import")]
     pub(crate) fn mirrored<'p>(
         &'p self,
-        host: &'p crate::host::Registry,
+        host: &'p rawr_runtime::host::Registry,
     ) -> impl Iterator<
         Item = (
-            crate::host::type_def::import::Identity,
+            rawr_runtime::host::type_def::import::Identity,
             &'p type_def::Definition,
         ),
     > + 'p {
@@ -713,9 +717,9 @@ pub(crate) fn imported_refusal(error: host::Error) -> rawr_import::surface::Erro
 
 #[cfg(feature = "rust-import")]
 pub(crate) fn lower_imported<A: host::ImportAllocation>(
-    engine: &crate::Engine,
+    engine: &rawr_runtime::Engine,
     program: &mut Program,
-    host: &crate::Shared<host::Registry>,
+    host: &rawr_runtime::Shared<host::Registry>,
     allocation: &mut A,
     kept: Option<&mut lower_nominal::Lowerings>,
     carrier: Option<[u8; 32]>,
@@ -759,8 +763,8 @@ pub(crate) fn bundled_constant(index: usize) -> String {
 /// ([`bundled_len`]): a shipped file loads where the Engine's array limit is
 /// smaller than it.
 #[must_use]
-pub fn bundle_module() -> crate::Module {
-    let mut module = crate::Module::new();
+pub fn bundle_module() -> rawr_runtime::Module {
+    let mut module = rawr_runtime::Module::new();
     for (index, (_, bytes)) in BUNDLED
         .get()
         .copied()
@@ -770,10 +774,10 @@ pub fn bundle_module() -> crate::Module {
     {
         let array = bytes
             .iter()
-            .map(|byte| crate::Dynamic::from_int(crate::INT::from(*byte)))
-            .collect::<crate::Array>();
-        let mut value = crate::Dynamic::from_array(array);
-        let tag = crate::types::dynamic::Tag::try_from(index)
+            .map(|byte| rawr_runtime::Dynamic::from_int(rawr_runtime::INT::from(*byte)))
+            .collect::<rawr_runtime::Array>();
+        let mut value = rawr_runtime::Dynamic::from_array(array);
+        let tag = rawr_runtime::types::dynamic::Tag::try_from(index)
             .ok()
             .and_then(|index| BUNDLE_TAG.checked_add(index))
             .expect("a host ships a few files");
@@ -787,7 +791,7 @@ pub fn bundle_module() -> crate::Module {
 ///
 /// This is the only transformation that can construct a [`Program`].
 pub fn resolve(unit: parse::Unit, host: &host::Registry) -> Result<Program, Error> {
-    let evidence = crate::diagnostic::Source::new("<memory>", unit.source().text())
+    let evidence = rawr_runtime::diagnostic::Source::new("<memory>", unit.source().text())
         .expect("the compiler-owned in-memory source identity is valid");
     resolve_with_evidence(unit, host, evidence)
 }
@@ -795,7 +799,7 @@ pub fn resolve(unit: parse::Unit, host: &host::Registry) -> Result<Program, Erro
 pub(crate) fn resolve_with_evidence(
     unit: parse::Unit,
     host: &host::Registry,
-    evidence: crate::diagnostic::Source,
+    evidence: rawr_runtime::diagnostic::Source,
 ) -> Result<Program, Error> {
     resolve_with_evidence_and_namespace(
         unit,
@@ -810,11 +814,11 @@ pub(crate) fn resolve_with_evidence(
 /// such as `#[tokio::main]`, to run its future. A runtime's entry names a
 /// crate `crates` holds, else it is E0433 as rustc resolves it first.
 fn async_main(
-    items: &[crate::item::Parsed],
+    items: &[rawr_runtime::item::Parsed],
     crates: Option<&extern_prelude::Prelude>,
 ) -> Result<(), Error> {
     for item in items {
-        if let (crate::item::Parsed::Function(function), Some(crates)) = (item, crates)
+        if let (rawr_runtime::item::Parsed::Function(function), Some(crates)) = (item, crates)
             && function.name.text == "main"
         {
             for attribute in &function.header.attributes {
@@ -826,7 +830,7 @@ fn async_main(
         }
     }
     let refused = items.iter().find_map(|item| match item {
-        crate::item::Parsed::Function(function)
+        rawr_runtime::item::Parsed::Function(function)
             if function.name.text == "main"
                 && function.asynchronous
                 && !function
@@ -852,7 +856,7 @@ fn resolve_with_evidence_and_namespace(
     host: &host::Registry,
     namespace: &Namespace,
     allocation_order: AllocationOrder,
-    evidence: crate::diagnostic::Source,
+    evidence: rawr_runtime::diagnostic::Source,
 ) -> Result<Program, Error> {
     std_trait::begin();
     let lexical = BTreeMap::from([(
@@ -875,14 +879,14 @@ fn resolve_with_evidence_and_namespace(
     )]);
     let (source, parsed_items, _, statement_source) = unit.into_parts();
     if let Some(module) = parsed_items.iter().find_map(|item| match item {
-        crate::item::Parsed::Module(module) => Some(module),
-        crate::item::Parsed::Use(_)
-        | crate::item::Parsed::Struct(_)
-        | crate::item::Parsed::Enum(_)
-        | crate::item::Parsed::Impl(_)
-        | crate::item::Parsed::Trait(_)
-        | crate::item::Parsed::Function(_)
-        | crate::item::Parsed::TypeAlias(_) => None,
+        rawr_runtime::item::Parsed::Module(module) => Some(module),
+        rawr_runtime::item::Parsed::Use(_)
+        | rawr_runtime::item::Parsed::Struct(_)
+        | rawr_runtime::item::Parsed::Enum(_)
+        | rawr_runtime::item::Parsed::Impl(_)
+        | rawr_runtime::item::Parsed::Trait(_)
+        | rawr_runtime::item::Parsed::Function(_)
+        | rawr_runtime::item::Parsed::TypeAlias(_) => None,
     }) {
         return Err(Error::UnsupportedNominalSyntax {
             construct: "file modules require project/package compilation".into(),
@@ -908,7 +912,7 @@ fn resolve_with_evidence_and_namespace(
         .map(|binding| (binding.name.text.clone(), binding.qualified.clone()))
         .collect::<BTreeMap<_, _>>();
     for (source_index, mut parsed) in parsed_items.into_vec().into_iter().enumerate() {
-        if matches!(parsed, crate::item::Parsed::TypeAlias(_)) {
+        if matches!(parsed, rawr_runtime::item::Parsed::TypeAlias(_)) {
             continue;
         }
         package::write_renamed_modules(&mut parsed, &modules);
@@ -964,7 +968,7 @@ fn resolve_with_evidence_and_namespace(
         crates: None,
         // The configuration `Engine::parse_unit` parses with: no feature
         // and no target option holds.
-        features: crate::features::Enabled::default(),
+        features: rawr_runtime::features::Enabled::default(),
         editions: Box::default(),
         workspace: None,
         aliases,
@@ -1110,18 +1114,18 @@ fn resolve_with(
     namespace: &Namespace,
     allocation_order: AllocationOrder,
 ) -> Result<Program, Error> {
-    let evidence = crate::diagnostic::Source::new("<memory>", unit.source().text())
+    let evidence = rawr_runtime::diagnostic::Source::new("<memory>", unit.source().text())
         .expect("the compiler-owned in-memory source identity is valid");
     resolve_with_evidence_and_namespace(unit, host, namespace, allocation_order, evidence)
 }
 
 pub(crate) fn lower_package_with_engine(
-    engine: &crate::Engine,
+    engine: &rawr_runtime::Engine,
     program: Program,
-    scope: Option<&crate::Scope>,
-    optimization_level: crate::OptimizationLevel,
-) -> Result<program::Executable, LoweringFailure> {
-    program::Executable::from_package_resolved(engine, program, scope, optimization_level)
+    scope: Option<&rawr_runtime::Scope>,
+    optimization_level: rawr_runtime::OptimizationLevel,
+) -> Result<crate::program::Executable, LoweringFailure> {
+    crate::program::Executable::from_package_resolved(engine, program, scope, optimization_level)
 }
 
 /// Consume a resolved package into its executable and same-pass
@@ -1130,15 +1134,15 @@ pub(crate) fn lower_package_with_engine(
 /// carrier the compile is against, if any.
 #[cfg(feature = "rust-import")]
 pub(crate) fn lower_package_with_uses<A: host::ImportAllocation>(
-    engine: &crate::Engine,
+    engine: &rawr_runtime::Engine,
     kept: Option<&mut lower_nominal::Lowerings>,
     carrier: Option<[u8; 32]>,
     program: Program,
     allocation: &mut A,
-    scope: Option<&crate::Scope>,
-    optimization_level: crate::OptimizationLevel,
-) -> Result<(program::Executable, lower_nominal::ImportedOutput), ImportedFailure> {
-    program::Executable::from_package_with_uses(
+    scope: Option<&rawr_runtime::Scope>,
+    optimization_level: rawr_runtime::OptimizationLevel,
+) -> Result<(crate::program::Executable, lower_nominal::ImportedOutput), ImportedFailure> {
+    crate::program::Executable::from_package_with_uses(
         engine,
         kept,
         carrier,
@@ -1150,11 +1154,11 @@ pub(crate) fn lower_package_with_uses<A: host::ImportAllocation>(
 }
 
 pub(crate) fn lower_resolved(
-    engine: &crate::Engine,
+    engine: &rawr_runtime::Engine,
     program: &Program,
     model: &program::model::Model,
-    scope: Option<&crate::Scope>,
-    optimization_level: crate::OptimizationLevel,
+    scope: Option<&rawr_runtime::Scope>,
+    optimization_level: rawr_runtime::OptimizationLevel,
 ) -> Result<lower_nominal::Output, LoweringFailure> {
     lower_nominal::lower(engine, program, model, scope, optimization_level)
 }
@@ -1162,8 +1166,8 @@ pub(crate) fn lower_resolved(
 /// A reference written without its lifetime in a struct's field or a
 /// variant's payload, where no elision gives it one: rustc's E0106. A
 /// function type's or a trait object's own references may leave it out.
-fn missing_lifetime(ty: &crate::item::type_ref::Type) -> Result<(), Error> {
-    use crate::item::type_ref::{is_fn_type, Argument, Type, DYN_SEGMENT};
+fn missing_lifetime(ty: &rawr_runtime::item::type_ref::Type) -> Result<(), Error> {
+    use rawr_runtime::item::type_ref::{is_fn_type, Argument, Type, DYN_SEGMENT};
     match ty {
         Type::Unit(_) => Ok(()),
         Type::Tuple { members, .. } => members.iter().try_for_each(missing_lifetime),
@@ -1197,8 +1201,8 @@ fn missing_lifetime(ty: &crate::item::type_ref::Type) -> Result<(), Error> {
 }
 
 struct Symbols {
-    item_ids: Vec<crate::item::Id>,
-    item_keys: Vec<Option<crate::item::Key>>,
+    item_ids: Vec<rawr_runtime::item::Id>,
+    item_keys: Vec<Option<rawr_runtime::item::Key>>,
     types: BTreeMap<ImmutableString, resolved::Target>,
     /// The names each block that binds a type sees: its own over those of
     /// the blocks it is nested in, over the module's `types`.
@@ -1209,7 +1213,7 @@ struct Symbols {
 
 impl Symbols {
     fn predeclare(
-        items: &[crate::item::Parsed],
+        items: &[rawr_runtime::item::Parsed],
         namespace: &Namespace,
         allocation_order: AllocationOrder,
         host: &host::Registry,
@@ -1239,7 +1243,7 @@ impl Symbols {
             scope.insert(name.text.clone(), name.span);
         }
         for parsed in items {
-            let crate::item::Parsed::TypeAlias(alias) = parsed else {
+            let rawr_runtime::item::Parsed::TypeAlias(alias) = parsed else {
                 continue;
             };
             let name = &alias.name;
@@ -1266,7 +1270,7 @@ impl Symbols {
 
         let ordinals = block::ordinals(items);
         for (dense_index, source_index) in source_indices.into_iter().enumerate() {
-            let item_id = crate::item::Id::from_index(dense_index);
+            let item_id = rawr_runtime::item::Id::from_index(dense_index);
             item_ids[source_index] = Some(item_id);
 
             let Some((name, type_kind, item_kind)) = named_declaration(&items[source_index]) else {
@@ -1328,7 +1332,7 @@ impl Symbols {
             let binds_type = declared.contains_key(&Some(scope))
                 || members
                     .iter()
-                    .any(|(_, parsed)| matches!(parsed, crate::item::Parsed::Use(_)));
+                    .any(|(_, parsed)| matches!(parsed, rawr_runtime::item::Parsed::Use(_)));
             if !binds_type {
                 continue;
             }
@@ -1377,11 +1381,11 @@ impl Symbols {
             .unwrap_or(&self.types)
     }
 
-    fn item_id(&self, source_index: usize) -> crate::item::Id {
+    fn item_id(&self, source_index: usize) -> rawr_runtime::item::Id {
         self.item_ids[source_index]
     }
 
-    fn item_key(&self, source_index: usize) -> Option<&crate::item::Key> {
+    fn item_key(&self, source_index: usize) -> Option<&rawr_runtime::item::Key> {
         self.item_keys[source_index].as_ref()
     }
 
@@ -1432,7 +1436,7 @@ impl Symbols {
 /// already; `outer` are the imports of the scopes it is nested in, which
 /// its own `use`s may start from.
 fn bind_scope(
-    members: &[(usize, &crate::item::Parsed)],
+    members: &[(usize, &rawr_runtime::item::Parsed)],
     host: &host::Registry,
     declarations: &BTreeMap<ImmutableString, Span>,
     outer: &[item::Use],
@@ -1487,8 +1491,8 @@ impl Namespace {
         }
     }
 
-    fn item_key(&self, name: &str, kind: crate::item::Kind) -> crate::item::Key {
-        crate::item::Key::new(
+    fn item_key(&self, name: &str, kind: rawr_runtime::item::Kind) -> rawr_runtime::item::Key {
+        rawr_runtime::item::Key::new(
             self.package.clone(),
             self.modules.clone(),
             name.into(),
@@ -1518,7 +1522,7 @@ impl Namespace {
     /// `key`'s module, a field, declared with `visibility`.
     fn type_opens_to(
         key: &type_def::Key,
-        visibility: Option<&crate::item::Visibility>,
+        visibility: Option<&rawr_runtime::item::Visibility>,
         here: &Self,
     ) -> bool {
         opens(key.package(), key.modules(), visibility, here)
@@ -1526,12 +1530,12 @@ impl Namespace {
 
     /// Whether code in the module `here` sees an item this module declares
     /// with `visibility`: [`Self::reach`] without keeping it.
-    fn opens_to(&self, visibility: Option<&crate::item::Visibility>, here: &Self) -> bool {
+    fn opens_to(&self, visibility: Option<&rawr_runtime::item::Visibility>, here: &Self) -> bool {
         opens(&self.package, &self.modules, visibility, here)
     }
 
     /// Where an item this module declares with `visibility` is visible.
-    fn reach(&self, visibility: Option<&crate::item::Visibility>) -> Reach {
+    fn reach(&self, visibility: Option<&rawr_runtime::item::Visibility>) -> Reach {
         let Some(visibility) = visibility else {
             return Reach::Within(self.clone());
         };
@@ -1550,7 +1554,7 @@ impl Namespace {
 fn opens(
     package: &str,
     modules: &[ImmutableString],
-    visibility: Option<&crate::item::Visibility>,
+    visibility: Option<&rawr_runtime::item::Visibility>,
     here: &Namespace,
 ) -> bool {
     let scope = match visibility {
@@ -1596,30 +1600,30 @@ impl Reach {
 }
 
 fn named_declaration(
-    parsed: &crate::item::Parsed,
+    parsed: &rawr_runtime::item::Parsed,
 ) -> Option<(
-    &crate::item::Name,
+    &rawr_runtime::item::Name,
     Option<type_def::Kind>,
-    crate::item::Kind,
+    rawr_runtime::item::Kind,
 )> {
     match parsed {
-        crate::item::Parsed::Module(_)
-        | crate::item::Parsed::Use(_)
-        | crate::item::Parsed::Impl(_)
-        | crate::item::Parsed::Trait(_)
-        | crate::item::Parsed::TypeAlias(_) => None,
-        crate::item::Parsed::Struct(item) => Some((
+        rawr_runtime::item::Parsed::Module(_)
+        | rawr_runtime::item::Parsed::Use(_)
+        | rawr_runtime::item::Parsed::Impl(_)
+        | rawr_runtime::item::Parsed::Trait(_)
+        | rawr_runtime::item::Parsed::TypeAlias(_) => None,
+        rawr_runtime::item::Parsed::Struct(item) => Some((
             &item.name,
             Some(type_def::Kind::Struct),
-            crate::item::Kind::Struct,
+            rawr_runtime::item::Kind::Struct,
         )),
-        crate::item::Parsed::Enum(item) => Some((
+        rawr_runtime::item::Parsed::Enum(item) => Some((
             &item.name,
             Some(type_def::Kind::Enum),
-            crate::item::Kind::Enum,
+            rawr_runtime::item::Kind::Enum,
         )),
-        crate::item::Parsed::Function(item) => {
-            Some((&item.name, None, crate::item::Kind::Function))
+        rawr_runtime::item::Parsed::Function(item) => {
+            Some((&item.name, None, rawr_runtime::item::Kind::Function))
         }
     }
 }
@@ -1639,7 +1643,7 @@ fn source_aliases(
 }
 
 /// A type alias before its target resolves.
-fn unresolved_alias(alias: &crate::item::TypeAlias) -> resolved::Target {
+fn unresolved_alias(alias: &rawr_runtime::item::TypeAlias) -> resolved::Target {
     resolved::Target::Alias(resolved::Alias {
         params: alias
             .generics
@@ -1655,7 +1659,7 @@ fn unresolved_alias(alias: &crate::item::TypeAlias) -> resolved::Target {
 /// names them. An alias may name another alias declared after it, so the
 /// targets resolve until none is left or none more resolves. Returns the
 /// first error of an alias that does not resolve.
-fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
+fn resolve_aliases<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
     items: &[P],
     types: &mut BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
@@ -1663,7 +1667,7 @@ fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
     let mut pending = items
         .iter()
         .filter_map(|parsed| match parsed.borrow() {
-            crate::item::Parsed::TypeAlias(alias) => Some(alias),
+            rawr_runtime::item::Parsed::TypeAlias(alias) => Some(alias),
             _ => None,
         })
         .filter(|alias| {
@@ -1739,7 +1743,7 @@ fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
 }
 
 fn resolve_imports(
-    parsed_items: &[&crate::item::Parsed],
+    parsed_items: &[&rawr_runtime::item::Parsed],
     host: &host::Registry,
     local_declarations: &BTreeMap<ImmutableString, Span>,
     outer: &[item::Use],
@@ -1764,8 +1768,8 @@ fn resolve_imports(
     let explicit = parsed_items
         .iter()
         .filter_map(|parsed| match parsed {
-            crate::item::Parsed::Use(parsed)
-                if !matches!(parsed.tree, crate::item::UseTree::Glob { .. }) =>
+            rawr_runtime::item::Parsed::Use(parsed)
+                if !matches!(parsed.tree, rawr_runtime::item::UseTree::Glob { .. }) =>
             {
                 Some(parsed.bindings())
             }
@@ -1790,7 +1794,7 @@ fn resolve_imports(
     // at: `use Ordering::*;` after `use std::cmp::Ordering;`.
     let mut used = BTreeMap::<ImmutableString, String>::new();
     for parsed in parsed_items {
-        let crate::item::Parsed::Use(parsed) = parsed else {
+        let rawr_runtime::item::Parsed::Use(parsed) = parsed else {
             continue;
         };
         for (name, path) in parsed.bindings() {
@@ -1806,7 +1810,7 @@ fn resolve_imports(
     let enums = parsed_items
         .iter()
         .filter_map(|parsed| match parsed {
-            crate::item::Parsed::Enum(declared) => match types.get(&declared.name.text) {
+            rawr_runtime::item::Parsed::Enum(declared) => match types.get(&declared.name.text) {
                 Some(resolved::Target::Script {
                     definition,
                     identity,
@@ -1888,13 +1892,13 @@ fn resolve_imports(
     };
 
     for (index, parsed) in parsed_items.iter().enumerate() {
-        let crate::item::Parsed::Use(parsed) = parsed else {
+        let rawr_runtime::item::Parsed::Use(parsed) = parsed else {
             continue;
         };
         let mut bindings = Vec::new();
 
         let mut globbed = Vec::new();
-        if let crate::item::UseTree::Glob { prefix, span } = &parsed.tree {
+        if let rawr_runtime::item::UseTree::Glob { prefix, span } = &parsed.tree {
             let module = parsed_path(prefix);
             let segments = prefix
                 .segments
@@ -1907,7 +1911,7 @@ fn resolve_imports(
             for name in names {
                 if !occupied.contains_key(&name) && !explicit.contains(&name) {
                     globbed.push((
-                        crate::item::Name {
+                        rawr_runtime::item::Name {
                             span: *span,
                             text: name.clone(),
                         },
@@ -1916,7 +1920,7 @@ fn resolve_imports(
                 }
             }
         }
-        if let crate::item::UseTree::Glob { prefix, span } = &parsed.tree
+        if let rawr_runtime::item::UseTree::Glob { prefix, span } = &parsed.tree
             && globbed.is_empty()
         {
             return Err(Error::InvalidImport {
@@ -1946,7 +1950,7 @@ fn resolve_imports(
                 through_module(path)
             }
         };
-        if let crate::item::UseTree::Group { prefix, .. } = &parsed.tree {
+        if let rawr_runtime::item::UseTree::Group { prefix, .. } = &parsed.tree {
             let prefix = through_module(parsed_path(prefix));
             match host.entry(&std_reexport(&prefix, host)) {
                 None if std_path::import_prefix(&prefix, prefix_span(&parsed.tree))?.is_some() => {}
@@ -2065,7 +2069,7 @@ fn resolve_imports(
             // `use std::rc::Weak` names rawr's `Weak<T>`, and
             // `std::sync::Weak` its `SyncWeak<T>`.
             if matches!(binding.target, item::Import::Module)
-                && let Some(weak) = crate::std_value::counted::std_weak(&binding.qualified)
+                && let Some(weak) = rawr_runtime::std_value::counted::std_weak(&binding.qualified)
             {
                 types.insert(
                     binding.name.text.clone(),
@@ -2118,7 +2122,7 @@ fn resolve_imports(
 
 /// Header types named through an imported host module, as Rust allows:
 /// after `use iced::widget::button;`, `button::Status` is a type path.
-fn module_header_types<P: std::borrow::Borrow<crate::item::Parsed>>(
+fn module_header_types<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
     parsed_items: &[P],
     uses: &[Option<item::Use>],
     host: &host::Registry,
@@ -2178,7 +2182,7 @@ fn module_header_types<P: std::borrow::Borrow<crate::item::Parsed>>(
 }
 
 fn resolve_import_binding(
-    name: crate::item::Name,
+    name: rawr_runtime::item::Name,
     qualified: ImmutableString,
     host: &host::Registry,
 ) -> Result<item::Binding, Error> {
@@ -2247,7 +2251,7 @@ pub(crate) fn std_reexport(qualified: &str, host: &host::Registry) -> ImmutableS
         return core_future_item(&std, host).unwrap_or(std);
     }
     if let Some(rest) = qualified.strip_prefix("std::") {
-        let reexported = format!("{}::{rest}", crate::std_facade::ROOT);
+        let reexported = format!("{}::{rest}", rawr_runtime::std_facade::ROOT);
         if host.entry(&reexported).is_some() {
             return reexported.into();
         }
@@ -2272,12 +2276,12 @@ pub(crate) fn std_reexport(qualified: &str, host: &host::Registry) -> ImmutableS
 /// (`future::facade::STD`), or a member of one of its types, as
 /// `std::task::Context::from_waker`.
 fn core_future_item(qualified: &str, host: &host::Registry) -> Option<ImmutableString> {
-    if !crate::std_table::is_root(qualified.split("::").next().unwrap_or_default()) {
+    if !rawr_runtime::std_table::is_root(qualified.split("::").next().unwrap_or_default()) {
         return None;
     }
     let item = |path: &str| {
-        let std = crate::std_table::any(path)?;
-        crate::future::facade::STD
+        let std = rawr_runtime::std_table::any(path)?;
+        rawr_runtime::future::facade::STD
             .iter()
             .find(|(definition, _)| *definition == std.definition)
             .map(|(_, item)| *item)
@@ -2293,28 +2297,28 @@ fn core_future_item(qualified: &str, host: &host::Registry) -> Option<ImmutableS
 
 /// A `RefCell` at runtime, as a host type whose values are cells names it.
 #[doc(hidden)]
-pub use crate::std_value::cell::Cell;
+pub use rawr_runtime::std_value::cell::Cell;
 
 /// A `RefCell` of `value`, for a host type whose values are cells, as
 /// rawr-iced's tokio `Mutex` is.
 #[doc(hidden)]
-pub fn cell_new(value: crate::Dynamic) -> crate::Dynamic {
-    crate::std_value::cell::cell_new(value)
+pub fn cell_new(value: rawr_runtime::Dynamic) -> rawr_runtime::Dynamic {
+    rawr_runtime::std_value::cell::cell_new(value)
 }
 
 /// Whether the `RefCell` `value` is borrowed; `None` when it is no cell.
 #[doc(hidden)]
 #[must_use]
-pub fn cell_held(value: &crate::Dynamic) -> Option<bool> {
-    crate::std_value::cell::cell_held(value)
+pub fn cell_held(value: &rawr_runtime::Dynamic) -> Option<bool> {
+    rawr_runtime::std_value::cell::cell_held(value)
 }
 
 /// A mutable borrow of the `RefCell` `value`, as `borrow_mut` makes one,
 /// when nothing borrows it; `None` while something does.
 #[doc(hidden)]
 #[must_use]
-pub fn cell_lock(value: &crate::Dynamic) -> Option<crate::Dynamic> {
-    crate::std_value::cell::cell_lock(value)
+pub fn cell_lock(value: &rawr_runtime::Dynamic) -> Option<rawr_runtime::Dynamic> {
+    rawr_runtime::std_value::cell::cell_lock(value)
 }
 
 /// The macro `path` names when it is tokio's or the futures crate's
@@ -2322,7 +2326,7 @@ pub fn cell_lock(value: &crate::Dynamic) -> Option<crate::Dynamic> {
 pub(crate) fn tokio_macro(path: &str, host: &host::Registry) -> Option<&'static str> {
     // A program whose futures are the core's (D513.5): the runtime's own
     // `join!` expands with private items, so Rawr writes it over
-    // `rawr::future`'s combinators, for tokio's and the futures crate's.
+    // `rawr_runtime::future`'s combinators, for tokio's and the futures crate's.
     let name = path
         .strip_prefix("tokio::")
         .or_else(|| path.strip_prefix("futures::"))
@@ -2355,9 +2359,9 @@ pub(crate) fn std_pin(path: &str) -> bool {
 }
 
 /// Whether async code in this program gives the core's
-/// `rawr::future::Future`: its facade is installed.
+/// `rawr_runtime::future::Future`: its facade is installed.
 pub(crate) fn core_futures(host: &host::Registry) -> bool {
-    host.type_(crate::future::facade::FUTURE).is_some()
+    host.type_(rawr_runtime::future::facade::FUTURE).is_some()
 }
 
 /// The std spelling helpers below each read a whole std path, as the scope
@@ -2620,7 +2624,7 @@ pub(crate) fn not_a_crate(first: &str, reference: Span) -> Error {
     }
 }
 
-fn parsed_path(path: &crate::item::type_ref::Path) -> ImmutableString {
+fn parsed_path(path: &rawr_runtime::item::type_ref::Path) -> ImmutableString {
     path.segments
         .iter()
         .map(|segment| segment.name.text.as_str())
@@ -2629,12 +2633,11 @@ fn parsed_path(path: &crate::item::type_ref::Path) -> ImmutableString {
         .into()
 }
 
-fn prefix_span(tree: &crate::item::UseTree) -> Span {
+fn prefix_span(tree: &rawr_runtime::item::UseTree) -> Span {
     match tree {
-        crate::item::UseTree::Group { prefix, .. } | crate::item::UseTree::Glob { prefix, .. } => {
-            prefix.span
-        }
-        crate::item::UseTree::Path(path, _) => path.span,
+        rawr_runtime::item::UseTree::Group { prefix, .. }
+        | rawr_runtime::item::UseTree::Glob { prefix, .. } => prefix.span,
+        rawr_runtime::item::UseTree::Path(path, _) => path.span,
     }
 }
 
@@ -2643,8 +2646,8 @@ fn prefix_span(tree: &crate::item::UseTree) -> Span {
 /// import, from its first segment through its `as` name (a group's member
 /// alone), labeled at its last segment; a module that is missing on the
 /// way is marked at its own segment.
-pub(super) fn whole_import(error: Error, tree: &crate::item::UseTree) -> Error {
-    use crate::item::UseTree;
+pub(super) fn whole_import(error: Error, tree: &rawr_runtime::item::UseTree) -> Error {
+    use rawr_runtime::item::UseTree;
     let Error::UnknownImport {
         path,
         reference,
@@ -2653,7 +2656,7 @@ pub(super) fn whole_import(error: Error, tree: &crate::item::UseTree) -> Error {
     else {
         return error;
     };
-    let bound = |last: &crate::item::Name, alias: &Option<crate::item::Name>| {
+    let bound = |last: &rawr_runtime::item::Name, alias: &Option<rawr_runtime::item::Name>| {
         alias.as_ref().map_or(last.span, |alias| alias.span)
     };
     // The import's written segments, and where its leaf starts: a path's
@@ -2737,11 +2740,11 @@ pub(super) fn whole_import(error: Error, tree: &crate::item::UseTree) -> Error {
 }
 
 fn resolve_item(
-    id: crate::item::Id,
+    id: rawr_runtime::item::Id,
     source: program::source::Id,
-    key: Option<crate::item::Key>,
+    key: Option<rawr_runtime::item::Key>,
     resolved_use: Option<item::Use>,
-    parsed: crate::item::Parsed,
+    parsed: rawr_runtime::item::Parsed,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
@@ -2749,7 +2752,7 @@ fn resolve_item(
     let span = parsed.span();
     let facades = facade_traits(&parsed, types, host);
     let kind = match parsed {
-        crate::item::Parsed::TypeAlias(alias) => {
+        rawr_runtime::item::Parsed::TypeAlias(alias) => {
             return Err(Error::UnsupportedNominalSyntax {
                 construct: crate::resolve::Unsupported::said(
                     "a type alias read as an item is not supported: its target is resolved \
@@ -2758,16 +2761,16 @@ fn resolve_item(
                 source: alias.span,
             });
         }
-        crate::item::Parsed::Module(module) => {
+        rawr_runtime::item::Parsed::Module(module) => {
             return Err(Error::UnsupportedNominalSyntax {
                 construct: "file modules require project/package compilation".into(),
                 source: module.span,
             });
         }
-        crate::item::Parsed::Use(_) => item::Kind::Use(
+        rawr_runtime::item::Parsed::Use(_) => item::Kind::Use(
             resolved_use.expect("predeclared use items retain their resolved bindings"),
         ),
-        crate::item::Parsed::Struct(mut parsed) => {
+        rawr_runtime::item::Parsed::Struct(mut parsed) => {
             let own = own_type(&parsed.name, &parsed.generics, &parsed.lifetimes);
             for field in parsed.fields.iter_mut() {
                 own_self(&mut field.ty, &own);
@@ -2805,8 +2808,8 @@ fn resolve_item(
                 unnamed_lifetimes(&field.ty, types, &mut unnamed);
                 let shared_str = matches!(
                     &field.ty,
-                    crate::item::type_ref::Type::Reference { mutable: false, target, .. }
-                        if matches!(&**target, crate::item::type_ref::Type::Path(path)
+                    rawr_runtime::item::type_ref::Type::Reference { mutable: false, target, .. }
+                        if matches!(&**target, rawr_runtime::item::type_ref::Type::Path(path)
                             if path.segments.len() == 1 && path.segments[0].name.text == "str")
                 );
                 fields.push(item::Field {
@@ -2839,7 +2842,7 @@ fn resolve_item(
                 form: parsed.form,
             })
         }
-        crate::item::Parsed::Enum(mut parsed) => {
+        rawr_runtime::item::Parsed::Enum(mut parsed) => {
             let own = own_type(&parsed.name, &parsed.generics, &parsed.lifetimes);
             for variant in parsed.variants.iter_mut() {
                 for ty in variant.payload.iter_mut() {
@@ -2917,7 +2920,7 @@ fn resolve_item(
                 variants: variants.into_boxed_slice(),
             })
         }
-        crate::item::Parsed::Impl(mut parsed) => {
+        rawr_runtime::item::Parsed::Impl(mut parsed) => {
             // `impl<R> Widget<M, T, R> for Quad where R: renderer::Renderer`:
             // an impl whose parameter a dependency's trait bounds is compiled
             // per instantiation (D629), and rustc proves the bound.
@@ -3021,9 +3024,12 @@ fn resolve_item(
             }
             let mut associated = Vec::with_capacity(parsed.associated.len());
             for (name, ty) in parsed.associated.into_vec() {
-                if let Some((previous, _)) = associated
-                    .iter()
-                    .find(|(declared, _): &&(crate::item::Name, _)| declared.text == name.text)
+                if let Some((previous, _)) =
+                    associated
+                        .iter()
+                        .find(|(declared, _): &&(rawr_runtime::item::Name, _)| {
+                            declared.text == name.text
+                        })
                 {
                     return Err(Error::DuplicateMember {
                         owner: type_name(&owner),
@@ -3065,7 +3071,7 @@ fn resolve_item(
                 std: None,
             })
         }
-        crate::item::Parsed::Trait(parsed) => {
+        rawr_runtime::item::Parsed::Trait(parsed) => {
             // `Self` in a trait's signatures is the implementing type: a
             // generic parameter of the trait, beside its own (`T` of
             // `trait Convert<T>`).
@@ -3189,7 +3195,7 @@ fn resolve_item(
                 sized: parsed
                     .supertraits
                     .iter()
-                    .any(crate::parser::item::is_sized_trait),
+                    .any(rawr_runtime::parser::item::is_sized_trait),
                 reference_forwards: Box::default(),
                 generics: trait_generics,
                 lifetimes: parsed.lifetimes.params.len(),
@@ -3197,7 +3203,7 @@ fn resolve_item(
                 std: None,
             })
         }
-        crate::item::Parsed::Function(parsed) => item::Kind::Function(resolve_function(
+        rawr_runtime::item::Parsed::Function(parsed) => item::Kind::Function(resolve_function(
             parsed,
             source,
             types,
@@ -3223,14 +3229,14 @@ fn resolve_item(
 /// `component::Component`, never a bare name the scope lacks (rustc's
 /// E0405).
 fn facade_traits(
-    parsed: &crate::item::Parsed,
+    parsed: &rawr_runtime::item::Parsed,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
 ) -> Box<[ImmutableString]> {
     let (generics, trait_) = match parsed {
-        crate::item::Parsed::Struct(own) => (&own.generics, None),
-        crate::item::Parsed::Enum(own) => (&own.generics, None),
-        crate::item::Parsed::Impl(own) => (&own.generics, own.trait_.as_ref()),
+        rawr_runtime::item::Parsed::Struct(own) => (&own.generics, None),
+        rawr_runtime::item::Parsed::Enum(own) => (&own.generics, None),
+        rawr_runtime::item::Parsed::Impl(own) => (&own.generics, own.trait_.as_ref()),
         _ => return Box::default(),
     };
     generics
@@ -3251,8 +3257,8 @@ fn facade_traits(
 /// there (`type_ref::alias_position_defaults`), each by its parameter.
 fn position_defaults(
     (parameters, output): (
-        &[crate::item::Parameter],
-        Option<&crate::item::type_ref::Type>,
+        &[rawr_runtime::item::Parameter],
+        Option<&rawr_runtime::item::type_ref::Type>,
     ),
     generics: &[item::Generic],
     scope: (
@@ -3284,7 +3290,7 @@ fn position_defaults(
 }
 
 fn resolve_function(
-    mut parsed: crate::item::Function,
+    mut parsed: rawr_runtime::item::Function,
     source: program::source::Id,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
@@ -3463,8 +3469,11 @@ fn resolve_function(
 /// Each `impl Bounds` written in `ty`, also inside a bound's arguments
 /// (`impl Display` of `impl Iterator<Item = impl Display>`), as the
 /// anonymous type parameter it stands for, named by nothing yet.
-fn impl_outputs(ty: &crate::item::type_ref::Type, found: &mut Vec<crate::item::GenericParam>) {
-    use crate::item::type_ref::{Argument, Type};
+fn impl_outputs(
+    ty: &rawr_runtime::item::type_ref::Type,
+    found: &mut Vec<rawr_runtime::item::GenericParam>,
+) {
+    use rawr_runtime::item::type_ref::{Argument, Type};
     match ty {
         Type::Unit(_) => {}
         Type::Tuple { members, .. } => {
@@ -3475,11 +3484,11 @@ fn impl_outputs(ty: &crate::item::type_ref::Type, found: &mut Vec<crate::item::G
         Type::Reference { target, .. } => impl_outputs(target, found),
         Type::Path(path) => {
             if matches!(&path.segments[..], [segment]
-                if segment.name.text == crate::item::type_ref::IMPL_TYPE)
+                if segment.name.text == rawr_runtime::item::type_ref::IMPL_TYPE)
             {
-                found.push(crate::parser::item::impl_generic(
+                found.push(rawr_runtime::parser::item::impl_generic(
                     path,
-                    crate::item::Name {
+                    rawr_runtime::item::Name {
                         text: ImmutableString::new(),
                         span: path.span,
                     },
@@ -3505,7 +3514,7 @@ fn impl_outputs(ty: &crate::item::type_ref::Type, found: &mut Vec<crate::item::G
 /// has in scope, its function's and its impl's, as rustc's opaque types
 /// do: its type's arguments are theirs, which a call substitutes.
 fn opaque_outputs(
-    mut written: Vec<crate::item::GenericParam>,
+    mut written: Vec<rawr_runtime::item::GenericParam>,
     output: &mut resolved::Type,
     source: program::source::Id,
     function: Span,
@@ -3521,9 +3530,9 @@ fn opaque_outputs(
     }
     fn name_opaque(
         ty: &mut resolved::Type,
-        written: &mut Vec<crate::item::GenericParam>,
+        written: &mut Vec<rawr_runtime::item::GenericParam>,
         naming: &Naming<'_>,
-        named: &mut Vec<(resolved::Opaque, crate::item::GenericParam)>,
+        named: &mut Vec<(resolved::Opaque, rawr_runtime::item::GenericParam)>,
     ) {
         match ty {
             resolved::Type::Unit(_) => {}
@@ -3601,9 +3610,9 @@ fn opaque_outputs(
 }
 
 /// Whether `ty` is written `&mut Formatter`, by any path to it.
-fn writes_formatter(ty: &crate::item::type_ref::Type) -> bool {
-    matches!(ty, crate::item::type_ref::Type::Reference { mutable: true, target, .. }
-        if matches!(&**target, crate::item::type_ref::Type::Path(path)
+fn writes_formatter(ty: &rawr_runtime::item::type_ref::Type) -> bool {
+    matches!(ty, rawr_runtime::item::type_ref::Type::Reference { mutable: true, target, .. }
+        if matches!(&**target, rawr_runtime::item::type_ref::Type::Path(path)
             if path.segments.last().is_some_and(|last| last.name.text == "Formatter")))
 }
 
@@ -3611,7 +3620,7 @@ fn writes_formatter(ty: &crate::item::type_ref::Type) -> bool {
 /// names them, and each one's name and bounds (`opaque_generics`).
 #[cfg(feature = "rust-import")]
 type OpaqueSplit = (
-    crate::item::Function,
+    rawr_runtime::item::Function,
     Option<BTreeMap<ImmutableString, resolved::Target>>,
     Box<[item::OpaqueGeneric]>,
 );
@@ -3626,7 +3635,7 @@ type OpaqueSplit = (
 /// its trait, as it reads an opaque output.
 #[cfg(feature = "rust-import")]
 fn opaque_generics(
-    mut function: crate::item::Function,
+    mut function: rawr_runtime::item::Function,
     trait_path: &str,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
@@ -3673,10 +3682,10 @@ fn opaque_generics(
                 .into_iter()
                 .flat_map(|segment| segment.arguments.iter())
                 .filter_map(|argument| match argument {
-                    crate::item::type_ref::Argument::Lifetime(lifetime) => {
+                    rawr_runtime::item::type_ref::Argument::Lifetime(lifetime) => {
                         Some(lifetime.name.text.clone())
                     }
-                    crate::item::type_ref::Argument::Type(_) => None,
+                    rawr_runtime::item::type_ref::Argument::Type(_) => None,
                 })
                 .collect();
             bounds.push(item::OpaqueBound {
@@ -3753,10 +3762,10 @@ fn names_in_host_type(
 /// proves the bound where the instance calls the crate.
 #[cfg_attr(not(feature = "rust-import"), allow(unused_variables))]
 fn crate_trait_generics(
-    generics: &mut [crate::item::GenericParam],
+    generics: &mut [rawr_runtime::item::GenericParam],
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
-) -> Result<BTreeMap<ImmutableString, Vec<crate::item::type_ref::Path>>, Error> {
+) -> Result<BTreeMap<ImmutableString, Vec<rawr_runtime::item::type_ref::Path>>, Error> {
     #[allow(unused_mut)]
     let mut bounded = BTreeMap::new();
     #[cfg(feature = "rust-import")]
@@ -3801,12 +3810,12 @@ fn crate_trait_generics(
 }
 
 /// `impl Bound`, the opaque type a dependency's trait bound reads as.
-fn opaque_bound(bound: &crate::item::type_ref::Path) -> crate::item::type_ref::Type {
-    use crate::item::type_ref::{Argument, Path, Segment, Type, IMPL_TYPE};
+fn opaque_bound(bound: &rawr_runtime::item::type_ref::Path) -> rawr_runtime::item::type_ref::Type {
+    use rawr_runtime::item::type_ref::{Argument, Path, Segment, Type, IMPL_TYPE};
     let span = bound.span;
     Type::Path(Path {
         segments: Box::new([Segment {
-            name: crate::item::Name {
+            name: rawr_runtime::item::Name {
                 text: IMPL_TYPE.into(),
                 span,
             },
@@ -3822,11 +3831,11 @@ fn opaque_bound(bound: &crate::item::type_ref::Path) -> crate::item::type_ref::T
 /// a parameter's `impl Widget<Message>` lifted to one) is the trait's `impl`
 /// type, which is the type every implementor converts into.
 fn erase_trait_generics(
-    function: &mut crate::item::Function,
+    function: &mut rawr_runtime::item::Function,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
 ) {
-    use crate::item::type_ref::{Argument, Path, Segment, Type, IMPL_TYPE};
+    use rawr_runtime::item::type_ref::{Argument, Path, Segment, Type, IMPL_TYPE};
     fn substitute(ty: &mut Type, name: &str, erased: &Type) {
         match ty {
             Type::Path(path)
@@ -3867,7 +3876,7 @@ fn erase_trait_generics(
         let span = generic.name.span;
         let erased = Type::Path(Path {
             segments: Box::new([Segment {
-                name: crate::item::Name {
+                name: rawr_runtime::item::Name {
                     text: IMPL_TYPE.into(),
                     span,
                 },
@@ -4107,7 +4116,7 @@ fn resolve_methods(
                             .any(|(name, _)| name.text == inherited_name.text)
                         {
                             associated.push((
-                                crate::item::Name {
+                                rawr_runtime::item::Name {
                                     text: inherited_name.text.clone(),
                                     span: Span::NONE,
                                 },
@@ -4203,11 +4212,11 @@ fn resolve_methods(
                     method::Id::from_index(methods.len())
                 };
                 let kind = if function.receiver.is_some() {
-                    crate::item::Kind::Method
+                    rawr_runtime::item::Kind::Method
                 } else {
-                    crate::item::Kind::AssociatedFunction
+                    rawr_runtime::item::Kind::AssociatedFunction
                 };
-                let key = crate::item::Key::associated(owner.key(), member, kind);
+                let key = rawr_runtime::item::Key::associated(owner.key(), member, kind);
                 let generics = method_generics(&item.generics, &function, host);
                 let mut definition = method::Definition::new(id, key, owner, &function, source)
                     .in_generic_impl(&generics, owner_arguments(referent), item.owner.span())
@@ -4315,11 +4324,11 @@ fn resolve_methods(
                 }
                 let id = method::Id::from_index(BUILTIN_METHOD_IDS + builtin_methods.len());
                 let kind = if function.receiver.is_some() {
-                    crate::item::Kind::Method
+                    rawr_runtime::item::Kind::Method
                 } else {
-                    crate::item::Kind::AssociatedFunction
+                    rawr_runtime::item::Kind::AssociatedFunction
                 };
-                let key = crate::item::Key::associated(owner.key(), member, kind);
+                let key = rawr_runtime::item::Key::associated(owner.key(), member, kind);
                 let definition = method::Definition::new(id, key, &owner, function, shell.source)
                     .in_generic_impl(
                         &item.generics,
@@ -4376,11 +4385,11 @@ fn resolve_methods(
                 }
                 let id = method::Id::from_index(methods.len());
                 let kind = if function.receiver.is_some() {
-                    crate::item::Kind::Method
+                    rawr_runtime::item::Kind::Method
                 } else {
-                    crate::item::Kind::AssociatedFunction
+                    rawr_runtime::item::Kind::AssociatedFunction
                 };
-                let key = crate::item::Key::associated(owner.key(), member, kind);
+                let key = rawr_runtime::item::Key::associated(owner.key(), member, kind);
                 let definition = method::Definition::new(id, key, owner, function, shell.source)
                     .in_generic_impl(
                         &item.generics,
@@ -4421,11 +4430,11 @@ fn resolve_methods(
 
             let id = method::Id::from_index(methods.len());
             let kind = if function.receiver.is_some() {
-                crate::item::Kind::Method
+                rawr_runtime::item::Kind::Method
             } else {
-                crate::item::Kind::AssociatedFunction
+                rawr_runtime::item::Kind::AssociatedFunction
             };
-            let key = crate::item::Key::associated(owner.key(), name, kind);
+            let key = rawr_runtime::item::Key::associated(owner.key(), name, kind);
             let generics = method_generics(&item.generics, function, host);
             let definition = method::Definition::new(id, key, owner, function, shell.source)
                 .in_generic_impl(&generics, owner_arguments(&item.owner), item.owner.span());
@@ -4562,9 +4571,9 @@ fn erase_iterator_owner(item: &mut item::Impl) {
             .find_map(|(trait_name, name, ty)| {
                 let iterator = match trait_name.text.as_str() {
                     "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator" => {
-                        crate::item::type_ref::ITER_TYPE
+                        rawr_runtime::item::type_ref::ITER_TYPE
                     }
-                    "IntoIterator" => crate::item::type_ref::INTO_ITER_TYPE,
+                    "IntoIterator" => rawr_runtime::item::type_ref::INTO_ITER_TYPE,
                     _ => return None,
                 };
                 (name.text == "Item").then(|| {
@@ -4609,7 +4618,8 @@ pub(crate) fn builtin_owner(ty: &resolved::Type) -> Option<(i64, ImmutableString
                 || path.target == resolved::Target::Builtin
                     && matches!(
                         path.name.as_str(),
-                        crate::item::type_ref::ITER_TYPE | crate::item::type_ref::INTO_ITER_TYPE
+                        rawr_runtime::item::type_ref::ITER_TYPE
+                            | rawr_runtime::item::type_ref::INTO_ITER_TYPE
                     ) =>
         {
             return Some((BLANKET_OWNER, resolved::full_type_name(ty).into()));
@@ -4628,12 +4638,12 @@ pub(crate) fn builtin_owner(ty: &resolved::Type) -> Option<(i64, ImmutableString
                 // `Vec<T>` and `[T]` are each their own owner, though
                 // both are an array at runtime.
                 "Vec" => -8,
-                crate::item::type_ref::SLICE_TYPE => -11,
+                rawr_runtime::item::type_ref::SLICE_TYPE => -11,
                 "Result" => -10,
                 // `[T; N]` owns its impls apart from `[T]` and `Vec<T>`,
                 // each length its own Self type.
-                name if crate::item::type_ref::array_length(name).is_some() => ARRAY_OWNER,
-                name if crate::item::type_ref::is_fn_type(name) => {
+                name if rawr_runtime::item::type_ref::array_length(name).is_some() => ARRAY_OWNER,
+                name if rawr_runtime::item::type_ref::is_fn_type(name) => {
                     return Some((FN_OWNER, resolved::full_type_name(ty).into()));
                 }
                 _ => return None,
@@ -4787,8 +4797,8 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
     }) {
         return Ok(());
     }
-    let union = |a: crate::capability::Set, b: crate::capability::Set| {
-        crate::capability::Set::from_explicit(a.iter().chain(b.iter()))
+    let union = |a: rawr_runtime::capability::Set, b: rawr_runtime::capability::Set| {
+        rawr_runtime::capability::Set::from_explicit(a.iter().chain(b.iter()))
     };
     // Each trait's closure, by depth-first search; a trait met again on
     // its own path is a cycle. A supertrait's arguments are in the trait's
@@ -4811,7 +4821,7 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
         };
         path.push(name.clone());
         let mut all_bounds = own.supertraits.0;
-        let mut all: Vec<crate::item::Name> = Vec::new();
+        let mut all: Vec<rawr_runtime::item::Name> = Vec::new();
         let mut arguments: Vec<item::TraitArgument> = Vec::new();
         for parent in own.supertraits.1.iter() {
             if path.contains(&parent.text) {
@@ -4839,7 +4849,7 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
                 return Err(LocatedError::primary(*source, unknown_trait(parent)));
             }
             let parent_closed = close(&parent.text, declared, uses, path, closed)?;
-            all_bounds = crate::capability::Set::from_explicit(
+            all_bounds = rawr_runtime::capability::Set::from_explicit(
                 all_bounds.iter().chain(parent_closed.0.iter()),
             );
             if !all.iter().any(|known| known.text == parent.text) {
@@ -4914,8 +4924,8 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
         Ok(supers)
     }
     type Supers = (
-        crate::capability::Set,
-        Box<[crate::item::Name]>,
+        rawr_runtime::capability::Set,
+        Box<[rawr_runtime::item::Name]>,
         Vec<item::TraitArgument>,
     );
     fn push_arguments(
@@ -4944,9 +4954,9 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
     // A bound `T: Both<i64>` implies `T: Convert<i64>`: the closure's
     // arguments with the trait's parameters replaced by the bound's and
     // `Self` by the bounded type.
-    let elaborate = |bounded: Option<&crate::item::Name>,
-                     bounds: &mut crate::capability::Set,
-                     traits: &mut Box<[crate::item::Name]>,
+    let elaborate = |bounded: Option<&rawr_runtime::item::Name>,
+                     bounds: &mut rawr_runtime::capability::Set,
+                     traits: &mut Box<[rawr_runtime::item::Name]>,
                      trait_arguments: Option<&mut Box<[item::TraitArgument]>>| {
         let mut all = traits.to_vec();
         let mut implied = Vec::new();
@@ -5086,18 +5096,18 @@ fn declare_facade_traits(
             .flat_map(|shell| shell.facades.iter().cloned())
             .collect::<std::collections::BTreeSet<_>>();
         for declaration in declarations {
-            let Some(parsed) = crate::parser::parse_trait(&declaration) else {
+            let Some(parsed) = rawr_runtime::parser::parse_trait(&declaration) else {
                 continue;
             };
             if declared.contains(&parsed.name.text) {
                 continue;
             }
             let shell = resolve_item(
-                crate::item::Id::from_index(items.len()),
+                rawr_runtime::item::Id::from_index(items.len()),
                 program::source::Id::ROOT,
                 None,
                 None,
-                crate::item::Parsed::Trait(parsed),
+                rawr_runtime::item::Parsed::Trait(parsed),
                 &BTreeMap::new(),
                 host,
                 #[cfg(feature = "rust-import")]
@@ -5707,8 +5717,8 @@ fn resolve_projections(
 struct ItemBounds(BTreeMap<(ImmutableString, ImmutableString), ItemBound>);
 
 struct ItemBound {
-    bounds: crate::capability::Set,
-    traits: Box<[crate::item::Name]>,
+    bounds: rawr_runtime::capability::Set,
+    traits: Box<[rawr_runtime::item::Name]>,
     arguments: Box<[item::TraitArgument]>,
 }
 
@@ -5745,11 +5755,12 @@ impl ItemBounds {
                             | "FnMut"
                             | "FnOnce"
                     )
-                }) || capabilities.contains(crate::capability::Kind::Iterator);
+                }) || capabilities.contains(rawr_runtime::capability::Kind::Iterator);
                 let directing = capabilities.iter().any(|kind| {
                     !matches!(
                         kind,
-                        crate::capability::Kind::Send | crate::capability::Kind::Static
+                        rawr_runtime::capability::Kind::Send
+                            | rawr_runtime::capability::Kind::Static
                     )
                 }) || !traits.is_empty();
                 if equalities || erased || !directing {
@@ -5827,8 +5838,8 @@ impl ItemBounds {
                         }
                         Some(_) => None,
                         None => {
-                            let name = crate::item::Name {
-                                text: crate::item::type_ref::projection_parameter(
+                            let name = rawr_runtime::item::Name {
+                                text: rawr_runtime::item::type_ref::projection_parameter(
                                     &base.text, declaring, associated,
                                 )
                                 .as_str()
@@ -5837,11 +5848,11 @@ impl ItemBounds {
                             };
                             let mut equalities = all[owner].projections.to_vec();
                             equalities.push((
-                                crate::item::Name {
+                                rawr_runtime::item::Name {
                                     text: declaring.clone(),
                                     span: trait_name.span,
                                 },
-                                crate::item::Name {
+                                rawr_runtime::item::Name {
                                     text: associated.clone(),
                                     span: base.span,
                                 },
@@ -5855,7 +5866,7 @@ impl ItemBounds {
                             all[owner].projections = equalities.into_boxed_slice();
                             all.push(item::Generic {
                                 name,
-                                bounds: crate::capability::Set::new(),
+                                bounds: rawr_runtime::capability::Set::new(),
                                 written: Box::default(),
                                 traits: Box::default(),
                                 written_traits: Box::default(),
@@ -5877,7 +5888,7 @@ impl ItemBounds {
                         continue;
                     };
                     let generic = &mut all[lifted];
-                    generic.bounds = crate::capability::Set::from_explicit(
+                    generic.bounds = rawr_runtime::capability::Set::from_explicit(
                         generic.bounds.iter().chain(implied.bounds.iter()),
                     );
                     let mut traits = generic.traits.to_vec();
@@ -5927,11 +5938,11 @@ fn imply_item_bounds(items: &mut [item::Shell]) {
 /// lifetimes and parameters: what `Self` is in its fields, as rustc reads
 /// `Sequence(Vec<Self>)` of `enum Edit<'a, T>` as `Vec<Edit<'a, T>>`.
 fn own_type(
-    name: &crate::item::Name,
-    generics: &[crate::item::GenericParam],
-    lifetimes: &crate::item::Lifetimes,
-) -> crate::item::type_ref::Segment {
-    use crate::item::type_ref::{Argument, Lifetime, Path, Segment, Type};
+    name: &rawr_runtime::item::Name,
+    generics: &[rawr_runtime::item::GenericParam],
+    lifetimes: &rawr_runtime::item::Lifetimes,
+) -> rawr_runtime::item::type_ref::Segment {
+    use rawr_runtime::item::type_ref::{Argument, Lifetime, Path, Segment, Type};
     let span = name.span;
     let lifetimes = lifetimes.params.iter().map(|lifetime| {
         Argument::Lifetime(Lifetime {
@@ -5959,8 +5970,11 @@ fn own_type(
 
 /// `ty`, a field's type, with each `Self` the declaration's own type `own`
 /// at the place `Self` is written (`own_type`).
-fn own_self(ty: &mut crate::item::type_ref::Type, own: &crate::item::type_ref::Segment) {
-    use crate::item::type_ref::{Argument, Type};
+fn own_self(
+    ty: &mut rawr_runtime::item::type_ref::Type,
+    own: &rawr_runtime::item::type_ref::Segment,
+) {
+    use rawr_runtime::item::type_ref::{Argument, Type};
     match ty {
         Type::Path(path) => {
             if let [segment] = &mut *path.segments
@@ -6012,7 +6026,7 @@ impl Unwritten {
         let mut unwritten = Vec::new();
         for (owner, generic) in generics.iter().enumerate() {
             for (equality, (trait_name, name, _)) in generic.projections.iter().enumerate() {
-                if trait_name.text != crate::item::type_ref::UNWRITTEN_TRAIT {
+                if trait_name.text != rawr_runtime::item::type_ref::UNWRITTEN_TRAIT {
                     continue;
                 }
                 let base = resolved::Type::Path(resolved::Path {
@@ -6069,11 +6083,12 @@ impl Unwritten {
             let mut equalities = generic.projections.to_vec();
             let (trait_name, name, lifted) = &mut equalities[equality];
             if let resolved::Type::Path(lifted) = lifted {
-                let settled = ImmutableString::from(crate::item::type_ref::projection_parameter(
-                    &generic.name.text,
-                    &found,
-                    &name.text,
-                ));
+                let settled =
+                    ImmutableString::from(rawr_runtime::item::type_ref::projection_parameter(
+                        &generic.name.text,
+                        &found,
+                        &name.text,
+                    ));
                 renamed.push((
                     std::mem::replace(&mut lifted.name, settled.clone()),
                     settled,
@@ -6117,7 +6132,7 @@ fn rename(
 fn substitute_self(
     ty: &resolved::Type,
     owner: &resolved::Type,
-    associated: &[(crate::item::Name, resolved::Type)],
+    associated: &[(rawr_runtime::item::Name, resolved::Type)],
     trait_name: &ImmutableString,
 ) -> resolved::Type {
     match ty {
@@ -6182,7 +6197,7 @@ fn substitute_self(
 fn given_projections(
     ty: &resolved::Type,
     owner: &resolved::Type,
-    associated: &[(crate::item::Name, resolved::Type)],
+    associated: &[(rawr_runtime::item::Name, resolved::Type)],
     implemented: impl Fn(&ImmutableString) -> bool + Copy,
 ) -> resolved::Type {
     let given = |ty| given_projections(ty, owner, associated, implemented);
@@ -6306,7 +6321,7 @@ fn trait_impl_functions(
     owner_name: &str,
     owner: &resolved::Type,
     functions: &[item::Function],
-    associated: &[(crate::item::Name, resolved::Type)],
+    associated: &[(rawr_runtime::item::Name, resolved::Type)],
     supertraits: &std::collections::BTreeSet<ImmutableString>,
     parameters: &[(ImmutableString, resolved::Type)],
     span: Span,
@@ -6342,11 +6357,12 @@ fn trait_impl_functions(
     }
     let receiver_kind = |function: &item::Function| {
         function.receiver.as_ref().map(|receiver| match receiver {
-            crate::item::Receiver::Shared(_) => 0,
-            crate::item::Receiver::Mutable(_) => 1,
-            crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_) => 2,
+            rawr_runtime::item::Receiver::Shared(_) => 0,
+            rawr_runtime::item::Receiver::Mutable(_) => 1,
+            rawr_runtime::item::Receiver::Owned(_)
+            | rawr_runtime::item::Receiver::OwnedMutable(_) => 2,
             // An impl's `self: Box<Self>` matches only its trait's.
-            crate::item::Receiver::Boxed { .. } => 3,
+            rawr_runtime::item::Receiver::Boxed { .. } => 3,
         })
     };
     let signature = |function: &item::Function, from_trait: bool| {
@@ -6525,11 +6541,11 @@ fn elided_lifetimes(items: &[item::Shell]) -> Result<(), LocatedError> {
 /// declaring a lifetime leaves it out ([`elided_lifetimes`]). A function
 /// type's or a trait object's own arguments may leave it out.
 fn unnamed_lifetimes(
-    ty: &crate::item::type_ref::Type,
+    ty: &rawr_runtime::item::type_ref::Type,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     unnamed: &mut Vec<(type_def::Id, Span)>,
 ) {
-    use crate::item::type_ref::{is_fn_type, Argument, Type, DYN_SEGMENT};
+    use rawr_runtime::item::type_ref::{is_fn_type, Argument, Type, DYN_SEGMENT};
     match ty {
         Type::Unit(_) => {}
         Type::Tuple { members, .. } => {
@@ -6601,8 +6617,8 @@ type BoundedScope = (
 /// its `where` bounds on other types, which name them: each resolved, the
 /// lifted ones apart.
 fn bounded_scope(
-    generics: Box<[crate::item::GenericParam]>,
-    where_bounds: Box<[crate::item::GenericParam]>,
+    generics: Box<[rawr_runtime::item::GenericParam]>,
+    where_bounds: Box<[rawr_runtime::item::GenericParam]>,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
@@ -6632,7 +6648,7 @@ fn bounded_scope(
 /// The path of each crate trait of `bounds`, written from the crate's
 /// root (`item::Generic::native_traits`).
 fn native_traits(
-    bounds: &[crate::item::type_ref::Path],
+    bounds: &[rawr_runtime::item::type_ref::Path],
     host: &host::Registry,
 ) -> Box<[ImmutableString]> {
     bounds
@@ -6710,7 +6726,7 @@ pub(crate) fn crate_trait_associated(
 }
 
 fn generic_scope(
-    generics: Box<[crate::item::GenericParam]>,
+    generics: Box<[rawr_runtime::item::GenericParam]>,
     types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
@@ -6775,8 +6791,8 @@ fn generic_scope(
             .filter_map(|bound| {
                 let name = &bound.segments.last()?.name.text;
                 let kind = match name.as_str() {
-                    "Send" => crate::capability::Kind::Send,
-                    name => crate::capability::Kind::from_name(name)?,
+                    "Send" => rawr_runtime::capability::Kind::Send,
+                    name => rawr_runtime::capability::Kind::from_name(name)?,
                 };
                 Some((kind, bound.span))
             })
@@ -6900,16 +6916,19 @@ fn generic_scope(
 
 /// The arguments the user traits of a bound list take, unresolved:
 /// `(Convert, [i64])` of `Convert<i64>`.
-type BoundArguments = Vec<(crate::item::Name, Vec<crate::item::type_ref::Type>)>;
+type BoundArguments = Vec<(
+    rawr_runtime::item::Name,
+    Vec<rawr_runtime::item::type_ref::Type>,
+)>;
 
 /// The capabilities and user traits of a bound list (`Clone + Shape`),
 /// with each generic trait's type arguments.
 fn resolve_bounds_with_arguments(
-    bounds_written: &[crate::item::type_ref::Path],
+    bounds_written: &[rawr_runtime::item::type_ref::Path],
 ) -> Result<
     (
-        crate::capability::Set,
-        Box<[crate::item::Name]>,
+        rawr_runtime::capability::Set,
+        Box<[rawr_runtime::item::Name]>,
         BoundArguments,
     ),
     Error,
@@ -6922,13 +6941,15 @@ fn resolve_bounds_with_arguments(
         // path. A `Send` bound refuses what rawr knows isn't `Send`, as an
         // `Rc` (`Parser::not_send`); the others ask nothing, as rustc
         // reads them for every type that has them.
-        if crate::parser::item::is_auto_trait(bound) || crate::parser::item::is_sized_trait(bound) {
+        if rawr_runtime::parser::item::is_auto_trait(bound)
+            || rawr_runtime::parser::item::is_sized_trait(bound)
+        {
             if bound
                 .segments
                 .last()
                 .is_some_and(|segment| segment.name.text.as_str() == "Send")
             {
-                bounds.push(crate::capability::Kind::Send);
+                bounds.push(rawr_runtime::capability::Kind::Send);
             }
             continue;
         }
@@ -6952,7 +6973,7 @@ fn resolve_bounds_with_arguments(
                             )
                     }) =>
             {
-                crate::capability::Kind::from_name(&segment.name.text)
+                rawr_runtime::capability::Kind::from_name(&segment.name.text)
             }
             _ => None,
         };
@@ -6962,10 +6983,12 @@ fn resolve_bounds_with_arguments(
             .last()
             .map(|segment| segment.name.text.as_str())
         {
-            Some("PartialOrd") if kind.is_none() => bounds.push(crate::capability::Kind::PartialEq),
+            Some("PartialOrd") if kind.is_none() => {
+                bounds.push(rawr_runtime::capability::Kind::PartialEq)
+            }
             Some("Ord") if kind.is_none() => bounds.extend([
-                crate::capability::Kind::PartialEq,
-                crate::capability::Kind::Eq,
+                rawr_runtime::capability::Kind::PartialEq,
+                rawr_runtime::capability::Kind::Eq,
             ]),
             _ => {}
         }
@@ -6984,7 +7007,7 @@ fn resolve_bounds_with_arguments(
             // has already judged them.
             if let [segment] = &bound.segments[..]
                 && !matches!(segment.name.text.as_str(), "Fn" | "FnMut" | "FnOnce")
-                && !crate::item::type_ref::is_fn_type(&segment.name.text)
+                && !rawr_runtime::item::type_ref::is_fn_type(&segment.name.text)
             {
                 traits.push(segment.name.clone());
                 let arguments = type_arguments(segment);
@@ -7023,13 +7046,17 @@ fn resolve_bounds_with_arguments(
         bounds.push(kind);
         // `Copy` implies `Clone`, and `Eq` implies `PartialEq`, as in Rust.
         match kind {
-            crate::capability::Kind::Copy => bounds.push(crate::capability::Kind::Clone),
-            crate::capability::Kind::Eq => bounds.push(crate::capability::Kind::PartialEq),
+            rawr_runtime::capability::Kind::Copy => {
+                bounds.push(rawr_runtime::capability::Kind::Clone)
+            }
+            rawr_runtime::capability::Kind::Eq => {
+                bounds.push(rawr_runtime::capability::Kind::PartialEq)
+            }
             _ => {}
         }
     }
     Ok((
-        crate::capability::Set::from_explicit(bounds),
+        rawr_runtime::capability::Set::from_explicit(bounds),
         traits.into_boxed_slice(),
         trait_arguments,
     ))
@@ -7037,19 +7064,21 @@ fn resolve_bounds_with_arguments(
 
 /// A bound segment's type arguments, without its lifetimes: `[Message]` of
 /// `IntoView<'a, Message>`.
-fn type_arguments(segment: &crate::item::type_ref::Segment) -> Vec<crate::item::type_ref::Type> {
+fn type_arguments(
+    segment: &rawr_runtime::item::type_ref::Segment,
+) -> Vec<rawr_runtime::item::type_ref::Type> {
     segment
         .arguments
         .iter()
         .filter_map(|argument| match argument {
-            crate::item::type_ref::Argument::Type(ty) => Some(ty.clone()),
-            crate::item::type_ref::Argument::Lifetime(_) => None,
+            rawr_runtime::item::type_ref::Argument::Type(ty) => Some(ty.clone()),
+            rawr_runtime::item::type_ref::Argument::Lifetime(_) => None,
         })
         .collect()
 }
 
 /// rustc's E0405 for a trait name nothing in scope declares.
-fn unknown_trait(name: &crate::item::Name) -> Error {
+fn unknown_trait(name: &rawr_runtime::item::Name) -> Error {
     Error::UnknownTrait {
         name: name.text.clone(),
         reference: name.span,
@@ -7058,7 +7087,7 @@ fn unknown_trait(name: &crate::item::Name) -> Error {
 }
 
 /// Whether a path's last segment writes no arguments.
-fn name_arguments_empty(segments: &[crate::item::type_ref::Segment]) -> bool {
+fn name_arguments_empty(segments: &[rawr_runtime::item::type_ref::Segment]) -> bool {
     segments
         .last()
         .is_some_and(|last| last.arguments.is_empty())
@@ -7067,9 +7096,9 @@ fn name_arguments_empty(segments: &[crate::item::type_ref::Segment]) -> bool {
 /// The trait of `impl Trait for Type`: Rawr recognises `From<T>`, the
 /// conversion `.into()` and `?` use.
 fn resolve_trait(
-    path: crate::item::type_ref::Path,
+    path: rawr_runtime::item::type_ref::Path,
     types: &BTreeMap<ImmutableString, resolved::Target>,
-    host: &crate::host::Registry,
+    host: &rawr_runtime::host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
 ) -> Result<item::TraitImpl, Error> {
     let span = path.span;
@@ -7091,14 +7120,14 @@ fn resolve_trait(
             .arguments
             .iter()
             .filter_map(|argument| match argument {
-                crate::item::type_ref::Argument::Type(ty) => Some(type_ref::resolve(
+                rawr_runtime::item::type_ref::Argument::Type(ty) => Some(type_ref::resolve(
                     ty.clone(),
                     types,
                     host,
                     #[cfg(feature = "rust-import")]
                     native,
                 )),
-                crate::item::type_ref::Argument::Lifetime(_) => None,
+                rawr_runtime::item::type_ref::Argument::Lifetime(_) => None,
             })
             .collect::<Result<_, _>>()?;
         return Ok(item::TraitImpl::User {
@@ -7115,14 +7144,14 @@ fn resolve_trait(
             .arguments
             .iter()
             .filter_map(|argument| match argument {
-                crate::item::type_ref::Argument::Type(ty) => Some(type_ref::resolve(
+                rawr_runtime::item::type_ref::Argument::Type(ty) => Some(type_ref::resolve(
                     ty.clone(),
                     types,
                     host,
                     #[cfg(feature = "rust-import")]
                     native,
                 )),
-                crate::item::type_ref::Argument::Lifetime(_) => None,
+                rawr_runtime::item::type_ref::Argument::Lifetime(_) => None,
             })
             .collect::<Result<_, _>>()?;
         return Ok(item::TraitImpl::User { name, arguments });
@@ -7156,20 +7185,20 @@ fn resolve_trait(
                 .arguments
                 .iter()
                 .filter_map(|argument| match argument {
-                    crate::item::type_ref::Argument::Type(ty) => {
+                    rawr_runtime::item::type_ref::Argument::Type(ty) => {
                         Some(type_ref::resolve(ty.clone(), types, host, native))
                     }
-                    crate::item::type_ref::Argument::Lifetime(_) => None,
+                    rawr_runtime::item::type_ref::Argument::Lifetime(_) => None,
                 })
                 .collect::<Result<_, _>>()?;
             let lifetime_names = last
                 .arguments
                 .iter()
                 .filter_map(|argument| match argument {
-                    crate::item::type_ref::Argument::Lifetime(lifetime) => {
+                    rawr_runtime::item::type_ref::Argument::Lifetime(lifetime) => {
                         Some(lifetime.name.text.clone())
                     }
-                    crate::item::type_ref::Argument::Type(_) => None,
+                    rawr_runtime::item::type_ref::Argument::Type(_) => None,
                 })
                 .collect::<Box<[_]>>();
             return Ok(item::TraitImpl::Native {
@@ -7217,7 +7246,7 @@ fn resolve_trait(
             .into();
         std_path::check(
             &name,
-            crate::std_table::Namespace::Type,
+            rawr_runtime::std_table::Namespace::Type,
             "trait",
             last.name.span,
         )?;
@@ -7237,10 +7266,10 @@ fn resolve_trait(
 /// `ty` with each `Self::Name` that names one of `associated`, an impl's
 /// associated types, written as that type.
 fn self_associated(
-    ty: &mut crate::item::type_ref::Type,
-    associated: &[(crate::item::Name, crate::item::type_ref::Type)],
+    ty: &mut rawr_runtime::item::type_ref::Type,
+    associated: &[(rawr_runtime::item::Name, rawr_runtime::item::type_ref::Type)],
 ) {
-    use crate::item::type_ref::{Argument, Type};
+    use rawr_runtime::item::type_ref::{Argument, Type};
     match ty {
         Type::Unit(_) => {}
         Type::Tuple { members, .. } => {
@@ -7299,11 +7328,11 @@ pub(crate) fn dyn_incompatibility(
     if let Some(kind) = bounds.iter().find(|kind| {
         matches!(
             kind,
-            crate::capability::Kind::Clone
-                | crate::capability::Kind::Copy
-                | crate::capability::Kind::Default
-                | crate::capability::Kind::PartialEq
-                | crate::capability::Kind::Eq
+            rawr_runtime::capability::Kind::Clone
+                | rawr_runtime::capability::Kind::Copy
+                | rawr_runtime::capability::Kind::Default
+                | rawr_runtime::capability::Kind::PartialEq
+                | rawr_runtime::capability::Kind::Eq
         )
     }) {
         return Some(Error::InvalidMethodSignature {
@@ -7333,7 +7362,7 @@ pub(crate) fn dyn_incompatibility(
             });
         }
         let mut own = parent.clone();
-        own.supertraits = (crate::capability::Set::new(), Box::default());
+        own.supertraits = (rawr_runtime::capability::Set::new(), Box::default());
         if let Some(error) = dyn_incompatibility(&own, &[], span, traits) {
             return Some(error);
         }
@@ -7616,7 +7645,7 @@ fn fill_dyn_defaults(
                         .iter()
                         .position(|argument| {
                             matches!(argument, resolved::Argument::Type(resolved::Type::Path(binding))
-                                if binding.name.starts_with(crate::item::type_ref::BINDING_PREFIX))
+                                if binding.name.starts_with(rawr_runtime::item::type_ref::BINDING_PREFIX))
                         })
                         .unwrap_or(path.arguments.len());
                     let mut arguments = path.arguments.to_vec();
@@ -7849,7 +7878,7 @@ impl Declarations {
 /// don't. A type this can't tell apart (a projection, an alias) overlaps
 /// everything.
 fn overlaps(left: &resolved::Type, right: &resolved::Type) -> bool {
-    use crate::resolved::{Argument, Target, Type};
+    use rawr_runtime::resolved::{Argument, Target, Type};
     let open = |ty: &Type| {
         matches!(ty, Type::Path(path) if !matches!(
             path.target,
@@ -7922,7 +7951,7 @@ fn overlaps(left: &resolved::Type, right: &resolved::Type) -> bool {
 /// `<Foo<i64> as Describe>::describe`. A key no other definition has stays
 /// as it is.
 fn key_by_self_type(definitions: &mut [method::Definition], self_types: &[resolved::Type]) {
-    let mut keys = BTreeMap::<crate::item::Key, usize>::new();
+    let mut keys = BTreeMap::<rawr_runtime::item::Key, usize>::new();
     for definition in definitions.iter() {
         *keys.entry(definition.key().clone()).or_default() += 1;
     }
@@ -8019,7 +8048,10 @@ fn validate_method_signature(
             ) && !direct_mutable_invocation(&parameter.ty)
         })
     } else {
-        matches!(function.receiver, Some(crate::item::Receiver::Mutable(_)))
+        matches!(
+            function.receiver,
+            Some(rawr_runtime::item::Receiver::Mutable(_))
+        )
     };
     match unsupported_mutable_output(output, receiver) {
         Some(reason) => Err(Error::InvalidMethodSignature {
@@ -8079,7 +8111,7 @@ fn borrows_mutably(ty: &resolved::Type) -> bool {
         resolved::Type::Tuple { members, .. } => members.iter().any(borrows_mutably),
         resolved::Type::Path(path)
             if matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce")
-                || crate::item::type_ref::is_fn_type(&path.name) =>
+                || rawr_runtime::item::type_ref::is_fn_type(&path.name) =>
         {
             false
         }
@@ -8119,7 +8151,7 @@ fn type_name(ty: &resolved::Type) -> ImmutableString {
 }
 
 fn declared_type(
-    name: &crate::item::Name,
+    name: &rawr_runtime::item::Name,
     types: &BTreeMap<ImmutableString, resolved::Target>,
 ) -> (type_def::Id, type_def::Key) {
     let target = types
@@ -8149,8 +8181,8 @@ fn declared_type(
 mod tests {
     use super::item::Kind;
     use super::{resolve, resolve_with, AllocationOrder, Category, Error, Namespace, Program};
-    use crate::resolved::{Target, Type};
-    use crate::{host, program, type_def, Engine};
+    use rawr_runtime::resolved::{Target, Type};
+    use rawr_runtime::{host, program, type_def, Engine};
     use std::any::TypeId;
 
     #[test]
@@ -8274,7 +8306,7 @@ mod tests {
         let Type::Path(boxed) = &event.variants[0].payload[0] else {
             panic!("expected `Box<State>`");
         };
-        let [crate::resolved::Argument::Type(boxed)] = &*boxed.arguments else {
+        let [rawr_runtime::resolved::Argument::Type(boxed)] = &*boxed.arguments else {
             panic!("expected `Box<State>`'s argument");
         };
         assert_eq!(path_identity(boxed), &state_identity);
@@ -8371,15 +8403,15 @@ mod tests {
 
             match (&source_value.union(), &reverse_value.union()) {
                 (
-                    crate::types::dynamic::Union::Struct(source, ..),
-                    crate::types::dynamic::Union::Struct(reverse, ..),
+                    rawr_runtime::types::dynamic::Union::Struct(source, ..),
+                    rawr_runtime::types::dynamic::Union::Struct(reverse, ..),
                 ) => {
                     assert_eq!(source.identity(), reverse.identity());
                     assert_eq!(source.schema(), reverse.schema());
                 }
                 (
-                    crate::types::dynamic::Union::Enum(source, ..),
-                    crate::types::dynamic::Union::Enum(reverse, ..),
+                    rawr_runtime::types::dynamic::Union::Enum(source, ..),
+                    rawr_runtime::types::dynamic::Union::Enum(reverse, ..),
                 ) => {
                     assert_eq!(source.identity(), reverse.identity());
                     assert_eq!(source.schema(), reverse.schema());
@@ -8571,7 +8603,7 @@ mod tests {
             AllocationOrder::Reverse,
         )
         .unwrap();
-        let Ok(source_order) = program::Executable::from_package_resolved(
+        let Ok(source_order) = crate::program::Executable::from_package_resolved(
             &engine,
             source_order,
             None,
@@ -8579,7 +8611,7 @@ mod tests {
         ) else {
             panic!("the program lowers");
         };
-        let Ok(reverse_order) = program::Executable::from_package_resolved(
+        let Ok(reverse_order) = crate::program::Executable::from_package_resolved(
             &engine,
             reverse_order,
             None,
@@ -8593,16 +8625,18 @@ mod tests {
 
         assert_eq!(source_values, reverse_values);
         assert!(source_values.iter().any(|value| {
-            value.kind() == crate::item::Kind::Function && value.key().name() == "free"
+            value.kind() == rawr_runtime::item::Kind::Function && value.key().name() == "free"
         }));
         assert!(source_values.iter().any(|value| {
-            value.kind() == crate::item::Kind::AssociatedFunction && value.key().name() == "reset"
+            value.kind() == rawr_runtime::item::Kind::AssociatedFunction
+                && value.key().name() == "reset"
         }));
         assert!(source_values.iter().any(|value| {
-            value.kind() == crate::item::Kind::Method && value.key().name() == "value"
+            value.kind() == rawr_runtime::item::Kind::Method && value.key().name() == "value"
         }));
         assert!(source_values.iter().any(|value| {
-            value.kind() == crate::item::Kind::VariantConstructor && value.key().name() == "Add"
+            value.kind() == rawr_runtime::item::Kind::VariantConstructor
+                && value.key().name() == "Add"
         }));
     }
 
@@ -8642,7 +8676,7 @@ mod tests {
             .unwrap()
     }
 
-    fn nominal_value(program: &Program, name: &str) -> crate::Dynamic {
+    fn nominal_value(program: &Program, name: &str) -> rawr_runtime::Dynamic {
         let definition = definition(program, name);
         let shell = named_item(program, name);
 
@@ -8658,7 +8692,7 @@ mod tests {
                 let proof = model
                     .prove_struct(&identity, definition.schema(), fields)
                     .unwrap();
-                crate::types::nominal::Struct::construct(
+                rawr_runtime::types::nominal::Struct::construct(
                     &model,
                     &identity,
                     definition.schema(),
@@ -8674,13 +8708,14 @@ mod tests {
                     .position(|variant| variant.payload.is_empty())
                     .expect("test enum has a zero-payload variant");
                 let identity = type_def::Identity::Script(definition.key().clone());
-                let variant =
-                    crate::types::nominal::variant::Id::from_name(&item.variants[variant].name);
+                let variant = rawr_runtime::types::nominal::variant::Id::from_name(
+                    &item.variants[variant].name,
+                );
                 let model = crate::resolve::model::new(program::GenerationId::issue(), program);
                 let proof = model
                     .prove_enum(&identity, definition.schema(), &variant, Default::default())
                     .unwrap();
-                crate::types::nominal::Enum::construct(
+                rawr_runtime::types::nominal::Enum::construct(
                     &model,
                     &identity,
                     definition.schema(),
@@ -8696,9 +8731,9 @@ mod tests {
         }
     }
 
-    fn value_for_type(program: &Program, ty: &Type) -> crate::Dynamic {
+    fn value_for_type(program: &Program, ty: &Type) -> rawr_runtime::Dynamic {
         match ty {
-            Type::Unit(_) => crate::Dynamic::UNIT,
+            Type::Unit(_) => rawr_runtime::Dynamic::UNIT,
             Type::Tuple { .. } => panic!("test schemas contain no tuples"),
             Type::Reference { .. } => panic!("test schemas contain no references"),
             Type::Path(path) => match &path.target {
@@ -8706,7 +8741,7 @@ mod tests {
                     "bool" => false.into(),
                     "char" => '\0'.into(),
                     "i64" => 0_i64.into(),
-                    "String" => crate::ImmutableString::new().into(),
+                    "String" => rawr_runtime::ImmutableString::new().into(),
                     "f64" => 0.0_f64.into(),
                     _ => panic!("unexpected builtin in test schema"),
                 },

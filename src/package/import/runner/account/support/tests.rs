@@ -1,6 +1,6 @@
 use super::Pending;
-use crate::host::ImportAllocation as _;
 use crate::package::import::runner::account::{self, Axis, Refusal};
+use rawr_runtime::host::ImportAllocation as _;
 
 fn native() -> account::Native {
     account::Native::transform(account::tests::carrier())

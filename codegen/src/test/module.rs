@@ -295,15 +295,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                 }
             }
         };
@@ -333,16 +333,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &get_mystic_number_token::param_types(), get_mystic_number_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -353,10 +353,10 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 0usize] { [] }
                 }
-                impl ::rawr::plugin::PluginFunc for get_mystic_number_token {
+                impl ::rawr_runtime::plugin::PluginFunc for get_mystic_number_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
-                        Ok(::rawr::Dynamic::from(get_mystic_number()))
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
+                        Ok(::rawr_runtime::Dynamic::from(get_mystic_number()))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -426,8 +426,8 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     m.set_doc("/// This is the one_fn module!\n/** block doc-comment\n             *  multi-line\n             */\n/// Another line!\n/// Final line!");
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
@@ -435,8 +435,8 @@ mod generate_tests {
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
                         .with_comments(&[
                             "/// This is a doc-comment.\n/// Another line.\n/// block doc-comment \n/// Final line.",
                             "/** doc-comment\n                    in multiple lines\n                 */"
@@ -452,10 +452,10 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 0usize] { [] }
                 }
-                impl ::rawr::plugin::PluginFunc for get_mystic_number_token {
+                impl ::rawr_runtime::plugin::PluginFunc for get_mystic_number_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
-                        Ok(::rawr::Dynamic::from(get_mystic_number()))
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
+                        Ok(::rawr_runtime::Dynamic::from(get_mystic_number()))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -492,16 +492,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("add_one_to").with_namespace(::rawr::FnNamespace::Global).with_params_info(add_one_to_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("add_one_to").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(add_one_to_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_one_to_token::param_types(), add_one_to_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -512,11 +512,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: INT", "INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<INT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for add_one_to_token {
+                impl ::rawr_runtime::plugin::PluginFunc for add_one_to_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<INT>();
-                        Ok(::rawr::Dynamic::from(add_one_to(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(add_one_to(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -552,16 +552,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("add_one_to").with_params_info(add_one_to_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("add_one_to").with_params_info(add_one_to_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_one_to_token::param_types(), add_one_to_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -572,11 +572,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: INT", "INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<INT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for add_one_to_token {
+                impl ::rawr_runtime::plugin::PluginFunc for add_one_to_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<INT>();
-                        Ok(::rawr::Dynamic::from(add_one_to(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(add_one_to(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -623,18 +623,18 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("add_n").with_params_info(add_one_to_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("add_n").with_params_info(add_one_to_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_one_to_token::param_types(), add_one_to_token().into());
-                    ::rawr::FuncRegistration::new("add_n").with_params_info(add_n_to_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("add_n").with_params_info(add_n_to_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_n_to_token::param_types(), add_n_to_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -645,11 +645,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: INT", "INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<INT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for add_one_to_token {
+                impl ::rawr_runtime::plugin::PluginFunc for add_one_to_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<INT>();
-                        Ok(::rawr::Dynamic::from(add_one_to(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(add_one_to(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -666,12 +666,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: INT", "y: INT", "INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<INT>(), ::core::any::TypeId::of::<INT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for add_n_to_token {
+                impl ::rawr_runtime::plugin::PluginFunc for add_n_to_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<INT>();
                         let arg1 = ::core::mem::take(args[1usize]).cast::<INT>();
-                        Ok(::rawr::Dynamic::from(add_n_to(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(add_n_to(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -707,16 +707,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("add_together").with_params_info(add_together_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("add_together").with_params_info(add_together_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_together_token::param_types(), add_together_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -727,12 +727,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: INT", "y: INT", "INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<INT>(), ::core::any::TypeId::of::<INT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for add_together_token {
+                impl ::rawr_runtime::plugin::PluginFunc for add_together_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<INT>();
                         let arg1 = ::core::mem::take(args[1usize]).cast::<INT>();
-                        Ok(::rawr::Dynamic::from(add_together(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(add_together(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -769,20 +769,20 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("add").with_params_info(add_together_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("add").with_params_info(add_together_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_together_token::param_types(), add_together_token().into());
-                    ::rawr::FuncRegistration::new("+").with_params_info(add_together_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("+").with_params_info(add_together_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_together_token::param_types(), add_together_token().into());
-                    ::rawr::FuncRegistration::new("add_together").with_params_info(add_together_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("add_together").with_params_info(add_together_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &add_together_token::param_types(), add_together_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -793,12 +793,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: INT", "y: INT", "INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<INT>(), ::core::any::TypeId::of::<INT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for add_together_token {
+                impl ::rawr_runtime::plugin::PluginFunc for add_together_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<INT>();
                         let arg1 = ::core::mem::take(args[1usize]).cast::<INT>();
-                        Ok(::rawr::Dynamic::from(add_together(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(add_together(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -848,16 +848,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &get_mystic_number_token::param_types(), get_mystic_number_token().into());
                     _m.set_var("MYSTIC_NUMBER", MYSTIC_NUMBER);
                     _m.set_custom_type::<Foo>("Hello");
@@ -871,11 +871,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut Hello", "INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<Hello>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for get_mystic_number_token {
+                impl ::rawr_runtime::plugin::PluginFunc for get_mystic_number_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = &mut args[0usize].write_lock::<Hello>().unwrap();
-                        Ok(::rawr::Dynamic::from(get_mystic_number(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(get_mystic_number(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -907,15 +907,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     _m.set_var("MYSTIC_NUMBER", MYSTIC_NUMBER);
                 }
             }
@@ -929,7 +929,7 @@ mod generate_tests {
     fn one_constant_module_imports_preserved() {
         let input_tokens: TokenStream = quote! {
             pub mod one_constant {
-                pub use rawr::INT;
+                pub use rawr_runtime::INT;
                 pub const MYSTIC_NUMBER: INT = 42;
             }
         };
@@ -937,22 +937,22 @@ mod generate_tests {
         let expected_tokens = quote! {
             #[allow(clippy::needless_pass_by_value, clippy::needless_pass_by_ref_mut)]
             pub mod one_constant {
-                pub use rawr::INT;
+                pub use rawr_runtime::INT;
                 pub const MYSTIC_NUMBER: INT = 42;
                 #[allow(unused_imports)]
                 use super::*;
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     _m.set_var("MYSTIC_NUMBER", MYSTIC_NUMBER);
                 }
             }
@@ -983,15 +983,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                 }
             }
         };
@@ -1022,15 +1022,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                 }
             }
         };
@@ -1067,16 +1067,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("get_mystic_number").with_params_info(get_mystic_number_token::PARAM_NAMES)
                         .set_into_module_raw(_m, &get_mystic_number_token::param_types(), get_mystic_number_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1087,10 +1087,10 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["INT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 0usize] { [] }
                 }
-                impl ::rawr::plugin::PluginFunc for get_mystic_number_token {
+                impl ::rawr_runtime::plugin::PluginFunc for get_mystic_number_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
-                        Ok(::rawr::Dynamic::from(get_mystic_number()))
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
+                        Ok(::rawr_runtime::Dynamic::from(get_mystic_number()))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -1122,15 +1122,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                 }
             }
         };
@@ -1160,16 +1160,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("print_out_to").with_params_info(print_out_to_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("print_out_to").with_params_info(print_out_to_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &print_out_to_token::param_types(), print_out_to_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1178,13 +1178,13 @@ mod generate_tests {
                 #[doc(hidden)]
                 impl print_out_to_token {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &str", "()"];
-                    #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<::rawr::ImmutableString>()] }
+                    #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<::rawr_runtime::ImmutableString>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for print_out_to_token {
+                impl ::rawr_runtime::plugin::PluginFunc for print_out_to_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).into_immutable_string().unwrap();
-                        Ok(::rawr::Dynamic::from(print_out_to(&arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(print_out_to(&arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -1220,16 +1220,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("print_out_to").with_params_info(print_out_to_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("print_out_to").with_params_info(print_out_to_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &print_out_to_token::param_types(), print_out_to_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1238,13 +1238,13 @@ mod generate_tests {
                 #[doc(hidden)]
                 impl print_out_to_token {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: String", "()"];
-                    #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<::rawr::ImmutableString>()] }
+                    #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<::rawr_runtime::ImmutableString>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for print_out_to_token {
+                impl ::rawr_runtime::plugin::PluginFunc for print_out_to_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).into_string().unwrap();
-                        Ok(::rawr::Dynamic::from(print_out_to(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(print_out_to(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -1281,16 +1281,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("foo").with_params_info(foo_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("foo").with_params_info(foo_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &foo_token::param_types(), foo_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1301,12 +1301,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut FLOAT", "y: INT", "FLOAT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<FLOAT>(), ::core::any::TypeId::of::<INT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for foo_token {
+                impl ::rawr_runtime::plugin::PluginFunc for foo_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<INT>();
                         let arg0 = &mut args[0usize].write_lock::<FLOAT>().unwrap();
-                        Ok(::rawr::Dynamic::from(foo(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(foo(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1342,16 +1342,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("increment").with_params_info(increment_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("increment").with_params_info(increment_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &increment_token::param_types(), increment_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1362,11 +1362,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut FLOAT", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<FLOAT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for increment_token {
+                impl ::rawr_runtime::plugin::PluginFunc for increment_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = &mut args[0usize].write_lock::<FLOAT>().unwrap();
-                        Ok(::rawr::Dynamic::from(increment(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(increment(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1406,16 +1406,16 @@ mod generate_tests {
 
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_module_generate() -> ::rawr::Module {
-                        let mut m = ::rawr::Module::new();
+                    pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                        let mut m = ::rawr_runtime::Module::new();
                         rawr_generate_into_module(&mut m, false);
                         m.build_index();
                         m
                     }
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("increment").with_params_info(increment_token::PARAM_NAMES)
+                    pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("increment").with_params_info(increment_token::PARAM_NAMES)
                              .set_into_module_raw(_m, &increment_token::param_types(), increment_token().into());
                     }
                     #[allow(non_camel_case_types)]
@@ -1426,11 +1426,11 @@ mod generate_tests {
                         pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut FLOAT", "()"];
                         #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<FLOAT>()] }
                     }
-                    impl ::rawr::plugin::PluginFunc for increment_token {
+                    impl ::rawr_runtime::plugin::PluginFunc for increment_token {
                         #[inline(always)]
-                        fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                        fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                             let arg0 = &mut args[0usize].write_lock::<FLOAT>().unwrap();
-                            Ok(::rawr::Dynamic::from(increment(arg0)))
+                            Ok(::rawr_runtime::Dynamic::from(increment(arg0)))
                         }
 
                         #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1444,15 +1444,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     if _flatten {
                         self::it_is::rawr_generate_into_module(_m, _flatten);
                     } else {
@@ -1491,16 +1491,16 @@ mod generate_tests {
 
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_module_generate() -> ::rawr::Module {
-                        let mut m = ::rawr::Module::new();
+                    pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                        let mut m = ::rawr_runtime::Module::new();
                         rawr_generate_into_module(&mut m, false);
                         m.build_index();
                         m
                     }
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("increment").with_params_info(increment_token::PARAM_NAMES)
+                    pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("increment").with_params_info(increment_token::PARAM_NAMES)
                              .set_into_module_raw(_m, &increment_token::param_types(), increment_token().into());
                     }
                     #[allow(non_camel_case_types)]
@@ -1511,11 +1511,11 @@ mod generate_tests {
                         pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut FLOAT", "()"];
                         #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<FLOAT>()] }
                     }
-                    impl ::rawr::plugin::PluginFunc for increment_token {
+                    impl ::rawr_runtime::plugin::PluginFunc for increment_token {
                         #[inline(always)]
-                        fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                        fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                             let arg0 = &mut args[0usize].write_lock::<FLOAT>().unwrap();
-                            Ok(::rawr::Dynamic::from(increment(arg0)))
+                            Ok(::rawr_runtime::Dynamic::from(increment(arg0)))
                         }
 
                         #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1529,15 +1529,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     if _flatten {
                         self::it_is::rawr_generate_into_module(_m, _flatten);
                     } else {
@@ -1573,16 +1573,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("get$square").with_namespace(::rawr::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("get$square").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &int_foo_token::param_types(), int_foo_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1593,11 +1593,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut u64", "u64"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<u64>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for int_foo_token {
+                impl ::rawr_runtime::plugin::PluginFunc for int_foo_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = &mut args[0usize].write_lock::<u64>().unwrap();
-                        Ok(::rawr::Dynamic::from(int_foo(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(int_foo(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1634,18 +1634,18 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("square").with_params_info(int_foo_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("square").with_params_info(int_foo_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &int_foo_token::param_types(), int_foo_token().into());
-                    ::rawr::FuncRegistration::new("get$square").with_namespace(::rawr::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("get$square").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &int_foo_token::param_types(), int_foo_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1656,11 +1656,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut u64", "u64"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<u64>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for int_foo_token {
+                impl ::rawr_runtime::plugin::PluginFunc for int_foo_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = &mut args[0usize].write_lock::<u64>().unwrap();
-                        Ok(::rawr::Dynamic::from(int_foo(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(int_foo(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1697,16 +1697,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("set$squared").with_namespace(::rawr::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("set$squared").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &int_foo_token::param_types(), int_foo_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1717,12 +1717,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut u64", "y: u64", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<u64>(), ::core::any::TypeId::of::<u64>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for int_foo_token {
+                impl ::rawr_runtime::plugin::PluginFunc for int_foo_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<u64>();
                         let arg0 = &mut args[0usize].write_lock::<u64>().unwrap();
-                        Ok(::rawr::Dynamic::from(int_foo(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(int_foo(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1759,18 +1759,18 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("set_sq").with_params_info(int_foo_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("set_sq").with_params_info(int_foo_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &int_foo_token::param_types(), int_foo_token().into());
-                    ::rawr::FuncRegistration::new("set$squared").with_namespace(::rawr::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("set$squared").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(int_foo_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &int_foo_token::param_types(), int_foo_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1781,12 +1781,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut u64", "y: u64", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<u64>(), ::core::any::TypeId::of::<u64>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for int_foo_token {
+                impl ::rawr_runtime::plugin::PluginFunc for int_foo_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<u64>();
                         let arg0 = &mut args[0usize].write_lock::<u64>().unwrap();
-                        Ok(::rawr::Dynamic::from(int_foo(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(int_foo(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1823,16 +1823,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("index$get$").with_namespace(::rawr::FnNamespace::Global).with_params_info(get_by_index_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("index$get$").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(get_by_index_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &get_by_index_token::param_types(), get_by_index_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1843,12 +1843,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut MyCollection", "i: u64", "FLOAT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<MyCollection>(), ::core::any::TypeId::of::<u64>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for get_by_index_token {
+                impl ::rawr_runtime::plugin::PluginFunc for get_by_index_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<u64>();
                         let arg0 = &mut args[0usize].write_lock::<MyCollection>().unwrap();
-                        Ok(::rawr::Dynamic::from(get_by_index(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(get_by_index(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1889,17 +1889,17 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     #[cfg(hello)]
-                    ::rawr::FuncRegistration::new("index$get$").with_namespace(::rawr::FnNamespace::Global).with_params_info(get_by_index_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("index$get$").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(get_by_index_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &get_by_index_token::param_types(), get_by_index_token().into());
                 }
                 #[cfg(hello)]
@@ -1913,12 +1913,12 @@ mod generate_tests {
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<MyCollection>(), ::core::any::TypeId::of::<u64>()] }
                 }
                 #[cfg(hello)]
-                impl ::rawr::plugin::PluginFunc for get_by_index_token {
+                impl ::rawr_runtime::plugin::PluginFunc for get_by_index_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<u64>();
                         let arg0 = &mut args[0usize].write_lock::<MyCollection>().unwrap();
-                        Ok(::rawr::Dynamic::from(get_by_index(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(get_by_index(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -1955,18 +1955,18 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("get").with_params_info(get_by_index_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("get").with_params_info(get_by_index_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &get_by_index_token::param_types(), get_by_index_token().into());
-                    ::rawr::FuncRegistration::new("index$get$").with_namespace(::rawr::FnNamespace::Global).with_params_info(get_by_index_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("index$get$").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(get_by_index_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &get_by_index_token::param_types(), get_by_index_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -1977,12 +1977,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut MyCollection", "i: u64", "FLOAT"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<MyCollection>(), ::core::any::TypeId::of::<u64>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for get_by_index_token {
+                impl ::rawr_runtime::plugin::PluginFunc for get_by_index_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<u64>();
                         let arg0 = &mut args[0usize].write_lock::<MyCollection>().unwrap();
-                        Ok(::rawr::Dynamic::from(get_by_index(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(get_by_index(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -2019,16 +2019,16 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("index$set$").with_namespace(::rawr::FnNamespace::Global).with_params_info(set_by_index_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("index$set$").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(set_by_index_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &set_by_index_token::param_types(), set_by_index_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -2039,13 +2039,13 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut MyCollection", "i: u64", "item: FLOAT", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 3usize] { [::core::any::TypeId::of::<MyCollection>(), ::core::any::TypeId::of::<u64>(), ::core::any::TypeId::of::<FLOAT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for set_by_index_token {
+                impl ::rawr_runtime::plugin::PluginFunc for set_by_index_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<u64>();
                         let arg2 = ::core::mem::take(args[2usize]).cast::<FLOAT>();
                         let arg0 = &mut args[0usize].write_lock::<MyCollection>().unwrap();
-                        Ok(::rawr::Dynamic::from(set_by_index(arg0, arg1, arg2)))
+                        Ok(::rawr_runtime::Dynamic::from(set_by_index(arg0, arg1, arg2)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -2082,18 +2082,18 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
-                    ::rawr::FuncRegistration::new("set").with_params_info(set_by_index_token::PARAM_NAMES)
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
+                    ::rawr_runtime::FuncRegistration::new("set").with_params_info(set_by_index_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &set_by_index_token::param_types(), set_by_index_token().into());
-                    ::rawr::FuncRegistration::new("index$set$").with_namespace(::rawr::FnNamespace::Global).with_params_info(set_by_index_token::PARAM_NAMES)
+                    ::rawr_runtime::FuncRegistration::new("index$set$").with_namespace(::rawr_runtime::FnNamespace::Global).with_params_info(set_by_index_token::PARAM_NAMES)
                          .set_into_module_raw(_m, &set_by_index_token::param_types(), set_by_index_token().into());
                 }
                 #[allow(non_camel_case_types)]
@@ -2104,13 +2104,13 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut MyCollection", "i: u64", "item: FLOAT", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 3usize] { [::core::any::TypeId::of::<MyCollection>(), ::core::any::TypeId::of::<u64>(), ::core::any::TypeId::of::<FLOAT>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for set_by_index_token {
+                impl ::rawr_runtime::plugin::PluginFunc for set_by_index_token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<u64>();
                         let arg2 = ::core::mem::take(args[2usize]).cast::<FLOAT>();
                         let arg0 = &mut args[0usize].write_lock::<MyCollection>().unwrap();
-                        Ok(::rawr::Dynamic::from(set_by_index(arg0, arg1, arg2)))
+                        Ok(::rawr_runtime::Dynamic::from(set_by_index(arg0, arg1, arg2)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -2146,15 +2146,15 @@ mod generate_tests {
 
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_module_generate() -> ::rawr::Module {
-                        let mut m = ::rawr::Module::new();
+                    pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                        let mut m = ::rawr_runtime::Module::new();
                         rawr_generate_into_module(&mut m, false);
                         m.build_index();
                         m
                     }
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                    pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                         _m.set_var("MYSTIC_NUMBER", MYSTIC_NUMBER);
                     }
                 }
@@ -2163,15 +2163,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     if _flatten {
                         self::it_is::rawr_generate_into_module(_m, _flatten);
                     } else {
@@ -2210,15 +2210,15 @@ mod generate_tests {
 
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_module_generate() -> ::rawr::Module {
-                        let mut m = ::rawr::Module::new();
+                    pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                        let mut m = ::rawr_runtime::Module::new();
                         rawr_generate_into_module(&mut m, false);
                         m.build_index();
                         m
                     }
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                    pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                         _m.set_var("MYSTIC_NUMBER", MYSTIC_NUMBER);
                     }
                 }
@@ -2231,15 +2231,15 @@ mod generate_tests {
 
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_module_generate() -> ::rawr::Module {
-                        let mut m = ::rawr::Module::new();
+                    pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                        let mut m = ::rawr_runtime::Module::new();
                         rawr_generate_into_module(&mut m, false);
                         m.build_index();
                         m
                     }
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                    pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                         #[cfg(hello)]
                         _m.set_var("SPECIAL_CPU_NUMBER", SPECIAL_CPU_NUMBER);
                     }
@@ -2249,15 +2249,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     if _flatten {
                         self::first_is::rawr_generate_into_module(_m, _flatten);
                         self::second_is::rawr_generate_into_module(_m, _flatten);
@@ -2323,15 +2323,15 @@ mod generate_tests {
 
                             #[doc(hidden)]
                             #[inline(always)]
-                            pub fn rawr_module_generate() -> ::rawr::Module {
-                                let mut m = ::rawr::Module::new();
+                            pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                                let mut m = ::rawr_runtime::Module::new();
                                 rawr_generate_into_module(&mut m, false);
                                 m.build_index();
                                 m
                             }
                             #[doc(hidden)]
                             #[inline(always)]
-                            pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                            pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                                 _m.set_var("VALUE", VALUE);
                             }
                         }
@@ -2343,15 +2343,15 @@ mod generate_tests {
 
                             #[doc(hidden)]
                             #[inline(always)]
-                            pub fn rawr_module_generate() -> ::rawr::Module {
-                                let mut m = ::rawr::Module::new();
+                            pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                                let mut m = ::rawr_runtime::Module::new();
                                 rawr_generate_into_module(&mut m, false);
                                 m.build_index();
                                 m
                             }
                             #[doc(hidden)]
                             #[inline(always)]
-                            pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                            pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                                 _m.set_var("VALUE", VALUE);
                             }
                         }
@@ -2360,15 +2360,15 @@ mod generate_tests {
 
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_module_generate() -> ::rawr::Module {
-                            let mut m = ::rawr::Module::new();
+                        pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                            let mut m = ::rawr_runtime::Module::new();
                             rawr_generate_into_module(&mut m, false);
                             m.build_index();
                             m
                         }
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                        pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                             _m.set_var("VALUE", VALUE);
 
                             if _flatten {
@@ -2388,15 +2388,15 @@ mod generate_tests {
 
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_module_generate() -> ::rawr::Module {
-                            let mut m = ::rawr::Module::new();
+                        pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                            let mut m = ::rawr_runtime::Module::new();
                             rawr_generate_into_module(&mut m, false);
                             m.build_index();
                             m
                         }
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                        pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                             _m.set_var("VALUE", VALUE);
                         }
                     }
@@ -2405,15 +2405,15 @@ mod generate_tests {
 
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_module_generate() -> ::rawr::Module {
-                        let mut m = ::rawr::Module::new();
+                    pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                        let mut m = ::rawr_runtime::Module::new();
                         rawr_generate_into_module(&mut m, false);
                         m.build_index();
                         m
                     }
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                    pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                         _m.set_var("VALUE", VALUE);
 
                         if _flatten {
@@ -2436,15 +2436,15 @@ mod generate_tests {
 
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_module_generate() -> ::rawr::Module {
-                            let mut m = ::rawr::Module::new();
+                        pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                            let mut m = ::rawr_runtime::Module::new();
                             rawr_generate_into_module(&mut m, false);
                             m.build_index();
                             m
                         }
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                        pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                             _m.set_var("VALUE", VALUE);
                         }
                     }
@@ -2456,15 +2456,15 @@ mod generate_tests {
 
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_module_generate() -> ::rawr::Module {
-                            let mut m = ::rawr::Module::new();
+                        pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                            let mut m = ::rawr_runtime::Module::new();
                             rawr_generate_into_module(&mut m, false);
                             m.build_index();
                             m
                         }
                         #[doc(hidden)]
                         #[inline(always)]
-                        pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                        pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                             _m.set_var("VALUE", VALUE);
                         }
                     }
@@ -2473,15 +2473,15 @@ mod generate_tests {
 
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_module_generate() -> ::rawr::Module {
-                        let mut m = ::rawr::Module::new();
+                    pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                        let mut m = ::rawr_runtime::Module::new();
                         rawr_generate_into_module(&mut m, false);
                         m.build_index();
                         m
                     }
                     #[doc(hidden)]
                     #[inline(always)]
-                    pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                    pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                         _m.set_var("VALUE", VALUE);
 
                         if _flatten {
@@ -2498,15 +2498,15 @@ mod generate_tests {
 
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_module_generate() -> ::rawr::Module {
-                    let mut m = ::rawr::Module::new();
+                pub fn rawr_module_generate() -> ::rawr_runtime::Module {
+                    let mut m = ::rawr_runtime::Module::new();
                     rawr_generate_into_module(&mut m, false);
                     m.build_index();
                     m
                 }
                 #[doc(hidden)]
                 #[inline(always)]
-                pub fn rawr_generate_into_module(_m: &mut ::rawr::Module, _flatten: bool) {
+                pub fn rawr_generate_into_module(_m: &mut ::rawr_runtime::Module, _flatten: bool) {
                     _m.set_var("VALUE", VALUE);
 
                     if _flatten {

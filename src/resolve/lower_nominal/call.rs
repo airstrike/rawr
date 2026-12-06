@@ -439,7 +439,7 @@ impl<'a> Parser<'a> {
         }
         let mut returned = value.surrounded("[", "");
         for name in &self.copy_out {
-            returned.push_text(format!(", {}({name})", crate::engine::KEYWORD_MOVE));
+            returned.push_text(format!(", {}({name})", rawr_runtime::engine::KEYWORD_MOVE));
         }
         returned.push_text("]");
         Some(returned)
@@ -469,7 +469,7 @@ impl<'a> Parser<'a> {
             return Ok(call);
         }
         // Each value moves out of the returned array, which ends here.
-        let moved = crate::engine::KEYWORD_MOVE;
+        let moved = rawr_runtime::engine::KEYWORD_MOVE;
         let returned = self.temporary("returned");
         let mut source = origin::Fragment::plain(format!("{{ let {returned} = "));
         source.push(call);
@@ -1154,12 +1154,12 @@ impl<'a> Parser<'a> {
                 (name.as_str(), ty)
             })
             .collect::<Vec<_>>();
-        let item = crate::item::Value::new(
+        let item = rawr_runtime::item::Value::new(
             (*key).clone(),
-            crate::item::Kind::Function,
+            rawr_runtime::item::Kind::Function,
             None,
             None,
-            crate::signature::Fingerprint::closure(inputs.len(), &signature, &captured),
+            rawr_runtime::signature::Fingerprint::closure(inputs.len(), &signature, &captured),
             capability::Fingerprint::default(),
         );
         // Its captures are read where the closure is written.
@@ -1227,7 +1227,7 @@ impl<'a> Parser<'a> {
             return;
         };
         self.closure_count += 1;
-        let key = crate::item::Key::closure(callable, self.closure_count);
+        let key = rawr_runtime::item::Key::closure(callable, self.closure_count);
         let pointer = ImmutableString::from(self.temporary("pointer"));
         let arguments = (0..inputs.len())
             .map(|_| ImmutableString::from(self.temporary("eta")))
@@ -1248,7 +1248,7 @@ impl<'a> Parser<'a> {
             span: value.span,
             header: value.span,
             held: origin::Fragment::default(),
-            frames: crate::eval::machine::Frames::Resumed,
+            frames: rawr_runtime::eval::machine::Frames::Resumed,
         });
         value.prelude = origin::Fragment::default();
         value.source = origin::Fragment::plain("()");
@@ -1397,9 +1397,9 @@ impl<'a> Parser<'a> {
     pub(super) fn native_output(&self, name: &str, arity: usize) -> Option<Ty> {
         use std::any::TypeId;
         let ty = |id: TypeId| -> Option<Ty> {
-            Some(if id == TypeId::of::<crate::INT>() {
+            Some(if id == TypeId::of::<rawr_runtime::INT>() {
                 Ty::Int(Int::I64)
-            } else if id == TypeId::of::<crate::FLOAT>() {
+            } else if id == TypeId::of::<rawr_runtime::FLOAT>() {
                 Ty::Float(Float::F64)
             } else if id == TypeId::of::<bool>() {
                 Ty::Bool
@@ -1465,9 +1465,15 @@ impl<'a> Parser<'a> {
             // A value with drop glue runs it here.
             let source = if self.needs_drop(&argument.ty, argument.span)? {
                 let shape = origin::Fragment::plain(self.drop_shape(&argument.ty));
-                origin::Fragment::call(crate::naming::GLUE, [argument.rendered_source(), shape])
+                origin::Fragment::call(
+                    rawr_runtime::naming::GLUE,
+                    [argument.rendered_source(), shape],
+                )
             } else {
-                origin::Fragment::call(crate::engine::KEYWORD_DROP, [argument.rendered_source()])
+                origin::Fragment::call(
+                    rawr_runtime::engine::KEYWORD_DROP,
+                    [argument.rendered_source()],
+                )
             };
             return Ok(self.operator_expr(source, Ty::Unit, call));
         }
@@ -1479,7 +1485,7 @@ impl<'a> Parser<'a> {
             // A `use` of a crate module with a function of its name beside
             // it, as iced's `combo_box`, names the function rawr can't
             // call, and the import says why.
-            let written = crate::tokenizer::raw_names(&name);
+            let written = rawr_runtime::tokenizer::raw_names(&name);
             let reference = Span::new(name_span.start(), text_end(name_span.start(), &written));
             return Err(self.module_value(&name, reference).unwrap_or(error));
         }
@@ -1835,8 +1841,8 @@ impl<'a> Parser<'a> {
             ty: output,
             span: span(name_span.start(), end),
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }

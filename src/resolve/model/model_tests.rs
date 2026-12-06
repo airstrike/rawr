@@ -1,10 +1,10 @@
 //! program::model's tests, whose models resolve::model builds from a
 //! resolved program.
 
-use crate::program::{construction, GenerationId};
 use crate::resolve::{self, item};
-use crate::types::nominal::{self, variant};
-use crate::{host, type_def, Dynamic, Engine};
+use rawr_runtime::program::{construction, GenerationId};
+use rawr_runtime::types::nominal::{self, variant};
+use rawr_runtime::{host, type_def, Dynamic, Engine};
 
 #[test]
 fn proof_owns_the_exact_values_that_were_validated() {
@@ -291,7 +291,7 @@ fn a_scalar_field_is_checked_by_its_values_kind() {
     let sample_identity = identity(sample);
     let prove =
         |fields: Vec<Dynamic>| model.prove_struct(&sample_identity, sample.schema(), fields.into());
-    let text = || Dynamic::from(crate::ImmutableString::from("a"));
+    let text = || Dynamic::from(rawr_runtime::ImmutableString::from("a"));
     assert!(prove(vec![
         Dynamic::from_float(1.5),
         Dynamic::from(3_i64),

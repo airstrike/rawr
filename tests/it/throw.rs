@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Engine, EvalAltResult, INT};
+use rawr_runtime::{Engine, EvalAltResult, INT};
 
 #[test]
 fn test_panic() {

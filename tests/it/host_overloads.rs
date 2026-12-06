@@ -1,7 +1,8 @@
-use rawr::host::{facade, item, signature, type_ref};
 use rawr::package::Compiler;
+use rawr::resolve;
 use rawr::resolve::compile;
-use rawr::{Engine, capability, receiver, resolve};
+use rawr_runtime::host::{facade, item, signature, type_ref};
+use rawr_runtime::{Engine, capability, receiver};
 
 #[test]
 fn exact_integer_and_string_host_method_overloads_compile_under_one_spelling() {

@@ -1,13 +1,15 @@
 //! Resolved item-header type references.
 
 use super::Error;
-use crate::item;
+use rawr_runtime::item;
 #[cfg(feature = "rust-import")]
-use crate::resolved::{is_native_trait, OBJECT_PINNED, OBJECT_SEND, OBJECT_SYNC, OPAQUE_PREFIX};
-use crate::resolved::{
+use rawr_runtime::resolved::{
+    is_native_trait, OBJECT_PINNED, OBJECT_SEND, OBJECT_SYNC, OPAQUE_PREFIX,
+};
+use rawr_runtime::resolved::{
     substitute, Alias, Argument, Path, Target, Type, CORE_FUTURE, DYN_PREFIX, UNSIZED_STR,
 };
-use crate::{host, ImmutableString, Span};
+use rawr_runtime::{host, ImmutableString, Span};
 use std::collections::BTreeMap;
 
 /// A crate's type alias (`host::Entry::TypeAlias`), as `iced::Result` is
@@ -779,7 +781,12 @@ fn resolve_path(
                 && !types.contains_key(first.name.text.as_str())
                 && !types.contains_key(name.as_str()) =>
         {
-            super::std_path::check(&name, crate::std_table::Namespace::Type, "type", span)?
+            super::std_path::check(
+                &name,
+                rawr_runtime::std_table::Namespace::Type,
+                "type",
+                span,
+            )?
         }
         _ => None,
     };
@@ -794,7 +801,7 @@ fn resolve_path(
     // A std type Rawr represents reads as its own name: `alloc::vec::Vec`
     // is `Vec`, and `std::sync::Weak` is `SyncWeak`.
     let name = match std.and_then(super::std_path::spelling) {
-        _ if let Some(weak) = crate::std_value::counted::std_weak(&name) => weak.into(),
+        _ if let Some(weak) = rawr_runtime::std_value::counted::std_weak(&name) => weak.into(),
         Some(spelling) => ImmutableString::from(spelling),
         None => name,
     };
@@ -891,7 +898,7 @@ fn resolve_path(
         target.clone()
     } else if host.is_builtin(name.as_str())
         || prelude_arity(&parsed).is_some()
-        || crate::std_value::counted::std_weak(&written).is_some()
+        || rawr_runtime::std_value::counted::std_weak(&written).is_some()
         || name.as_str() == item::type_ref::ITER_TYPE
     {
         Target::Builtin
@@ -1235,10 +1242,10 @@ fn host_type(
                 .collect::<Option<_>>()?,
             span,
         },
-        Shape::Builtin(crate::host::type_ref::Builtin::Duration) => {
+        Shape::Builtin(rawr_runtime::host::type_ref::Builtin::Duration) => {
             path("Duration", Target::Builtin, Box::default())
         }
-        Shape::Builtin(crate::host::type_ref::Builtin::Instant) => {
+        Shape::Builtin(rawr_runtime::host::type_ref::Builtin::Instant) => {
             path("Instant", Target::Builtin, Box::default())
         }
         Shape::Builtin(builtin) => path(builtin.name()?, Target::Builtin, Box::default()),
@@ -1354,7 +1361,7 @@ fn host_type(
         // bindings, which a crate's type argument of it names (D1142.4).
         #[cfg(feature = "rust-import")]
         Shape::Object(object) => {
-            let object: &crate::host::type_ref::Object = object;
+            let object: &rawr_runtime::host::type_ref::Object = object;
             let pointer = &object.pointer();
             let identity = object.identity();
             let inner = object.arguments();
@@ -1440,10 +1447,15 @@ fn std_reexported(path: item::type_ref::Path, host: &host::Registry) -> item::ty
         .join("::");
     let std = super::std_reexport(&written, host);
     let names_std = std.as_str() != written
-        && super::std_path::check(&std, crate::std_table::Namespace::Type, "type", path.span)
-            .ok()
-            .flatten()
-            .is_some();
+        && super::std_path::check(
+            &std,
+            rawr_runtime::std_table::Namespace::Type,
+            "type",
+            path.span,
+        )
+        .ok()
+        .flatten()
+        .is_some();
     if !names_std {
         return path;
     }
@@ -1907,7 +1919,7 @@ fn std_alias_path(
         .collect::<Vec<_>>()
         .join("::");
     let std = host.std_alias(&written)?;
-    if *std == *written || !crate::std_table::is_root(std.split("::").next()?) {
+    if *std == *written || !rawr_runtime::std_table::is_root(std.split("::").next()?) {
         return None;
     }
     let count = std.split("::").count();
@@ -1915,7 +1927,7 @@ fn std_alias_path(
         .split("::")
         .enumerate()
         .map(|(index, text)| item::type_ref::Segment {
-            name: crate::item::Name {
+            name: rawr_runtime::item::Name {
                 text: text.into(),
                 span: if index + 1 == count {
                     last.name.span

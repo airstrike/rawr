@@ -14,8 +14,8 @@
 //! checked at runtime. A crate without `impl Drop` lowers as before.
 
 use super::*;
-use crate::naming::GLUE;
 use crate::resolve::borrowck::{Path, Step};
+use rawr_runtime::naming::GLUE;
 
 /// A local whose value may drop at the end of its scope.
 #[derive(Clone)]
@@ -163,7 +163,7 @@ pub(super) enum DropUse {
 /// a part its type says is a reference is passed over, since what it
 /// refers to is not the value's to drop.
 pub(super) fn parts(value: &Dynamic, shape: &Dynamic, models: &Models) -> Dynamic {
-    let mut parts = crate::Array::new();
+    let mut parts = rawr_runtime::Array::new();
     each_part(value, shape, models, &mut |part, shape| {
         if !matches!(shape.union(), Union::Bool(false, ..)) && holds(part, models) {
             parts.push(vec![part.clone(), shape].into());
@@ -195,7 +195,7 @@ fn each_part(
                 .collect(),
             None => Vec::new(),
         };
-        let shapes: crate::Array = types
+        let shapes: rawr_runtime::Array = types
             .into_iter()
             .map(|ty| match ty {
                 resolved::Type::Reference { .. } => false.into(),
@@ -242,13 +242,13 @@ fn each_part(
         }
         Union::Shared(..) => each_part(&value.flatten_clone(), shape, models, each),
         Union::Variant(..) => {
-            if let Some(inner) = crate::std_value::cell::owned_value(value) {
+            if let Some(inner) = rawr_runtime::std_value::cell::owned_value(value) {
                 each(&inner, shape.clone());
-            } else if let Some(Some(inner)) = crate::option::read(value) {
+            } else if let Some(Some(inner)) = rawr_runtime::option::read(value) {
                 each(&inner, shape.clone());
-            } else if let Some(Ok(inner)) = crate::result::read(value) {
+            } else if let Some(Ok(inner)) = rawr_runtime::result::read(value) {
                 each(&inner, key(shape, "ok"));
-            } else if let Some(Err(inner)) = crate::result::read(value) {
+            } else if let Some(Err(inner)) = rawr_runtime::result::read(value) {
                 each(&inner, key(shape, "err"));
             }
         }
@@ -343,7 +343,7 @@ pub(super) fn write_glue(
     output: &mut location::Generated,
     models: &Models,
     ops: &mut Vec<ExecutableOp>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     declaration: Span,
     type_index: &str,
 ) {
@@ -382,7 +382,7 @@ pub(super) fn write_glue(
 fn clear_text(place: &str, prefix: &[usize], moves: &[Vec<usize>]) -> String {
     let mut text = String::new();
     for path in moves {
-        let _ = write!(text, "{}({place}", crate::engine::KEYWORD_CLEAR);
+        let _ = write!(text, "{}({place}", rawr_runtime::engine::KEYWORD_CLEAR);
         for index in prefix.iter().chain(path.iter()) {
             let _ = write!(text, ", {index}");
         }
@@ -2214,7 +2214,7 @@ impl Parser<'_> {
         // How std's declaration takes the receiver (D711 step 4).
         let owner = self.inference.resolve(&value.ty);
         let by_reference = super::std_method::receiver_mode(without_references(&owner), member)
-            .is_some_and(|mode| mode != crate::receiver::Mode::Owned);
+            .is_some_and(|mode| mode != rawr_runtime::receiver::Mode::Owned);
         // `r.unwrap()` of an `&Option<String>`: a method that takes the
         // value moves it out from behind the reference, rustc's E0507.
         // std's `IntoIterator` for `&Option<T>` and `&Result<T, E>` takes

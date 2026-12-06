@@ -2,7 +2,7 @@
 //! see the slot engine or the tree-walker run.
 
 use crate::package::Compiler;
-use crate::{Engine, Scope};
+use rawr_runtime::{Engine, Scope};
 
 /// Which engine each of `source`'s functions that ran was given, by name,
 /// after `run()` returned what it returns.

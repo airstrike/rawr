@@ -9,7 +9,7 @@
 //! body's own calls through `Self` do.
 
 use super::super::polyglot::{module_items, ModuleItem, Token};
-use crate::naming::SELF_TYPE;
+use rawr_runtime::naming::SELF_TYPE;
 
 /// The name of the receiver parameter that stands for `self`.
 const RECEIVER: &str = "__rawr_self";
@@ -76,7 +76,7 @@ pub(crate) fn templates(
             &bound,
             &parameters,
             trait_where,
-            &crate::naming::provided(trait_name, name),
+            &rawr_runtime::naming::provided(trait_name, name),
         ) {
             written.push('\n');
             written.push_str(&template);

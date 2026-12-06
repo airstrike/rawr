@@ -1,10 +1,10 @@
 //! A held facade as the runtime reads it (`host::Source`).
 
 use super::{outline, Held, Plan};
-use crate::host;
-use crate::host::source::{Group, Inside, Kind};
-use crate::Shared;
 use rawr_import::surface::facade::image::Facade;
+use rawr_runtime::host;
+use rawr_runtime::host::source::{Group, Inside, Kind};
+use rawr_runtime::Shared;
 use std::collections::BTreeSet;
 
 impl host::Source for Held {
@@ -143,7 +143,6 @@ impl host::Source for Held {
         self.index
     }
 
-    #[cfg(test)]
     fn built(&self) -> usize {
         Held::built(self)
     }

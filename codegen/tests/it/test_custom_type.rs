@@ -1,11 +1,11 @@
 use rawr::package::Compiler;
-use rawr::{CustomType, Engine, TypeBuilder, INT};
+use rawr_runtime::{CustomType, Engine, TypeBuilder, INT};
 
 // Sanity check to make sure everything compiles
 
 #[derive(Clone, CustomType)]
 pub struct Bar(
-    #[rawr_type(skip)] rawr::FLOAT,
+    #[rawr_type(skip)] rawr_runtime::FLOAT,
     INT,
     #[rawr_type(name = "boo", readonly)] String,
     Vec<INT>,
@@ -15,7 +15,7 @@ pub struct Bar(
 #[rawr_type(name = "MyFoo", extra = Self::build_extra)]
 pub struct Foo {
     #[rawr_type(skip)]
-    _dummy: rawr::FLOAT,
+    _dummy: rawr_runtime::FLOAT,
     #[rawr_type(get = get_bar)]
     pub bar: INT,
     #[rawr_type(name = "boo", readonly)]

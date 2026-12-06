@@ -10,8 +10,8 @@
 //! `Debug` of a `Cow` are its payload's, as std's impls are `B`'s.
 
 use super::*;
-use crate::std_table::{self, Namespace, Resolved};
-use crate::std_value::cow::Value;
+use rawr_runtime::std_table::{self, Namespace, Resolved};
+use rawr_runtime::std_value::cow::Value;
 
 /// std's definition of `Cow`.
 pub(super) const DEFINITION: &str = "alloc::borrow::Cow";

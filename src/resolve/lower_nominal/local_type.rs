@@ -77,14 +77,14 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_range_type(&mut self, range: &str) -> Result<Ty, Error> {
         if range == "RangeFull" {
             return Ok(Ty::OpenRange(
-                crate::std_value::range::Open::Full,
+                rawr_runtime::std_value::range::Open::Full,
                 Box::new(Ty::Unit),
             ));
         }
         self.expect(Token::LessThan, "'<' after a range type")?;
         let element = self.parse_local_type()?;
         self.expect_close_angle("'>' after a range type's element")?;
-        if let Some(open) = crate::std_value::range::Open::named(range) {
+        if let Some(open) = rawr_runtime::std_value::range::Open::named(range) {
             return Ok(Ty::OpenRange(open, Box::new(element)));
         }
         if range != "RangeInclusive" {
@@ -506,7 +506,7 @@ impl<'a> Parser<'a> {
             // `std::rc::Weak<T>`, or `sync::Weak<T>` after `use std::sync;`.
             if let Some(weak) = self
                 .std_scoped(&name)
-                .and_then(|path| crate::std_value::counted::std_weak(&path))
+                .and_then(|path| rawr_runtime::std_value::counted::std_weak(&path))
                 && matches!(self.peek(), Token::LessThan)
             {
                 self.next();
@@ -524,7 +524,7 @@ impl<'a> Parser<'a> {
             if self.models.get(&first).is_none() && self.models.import(&first).is_none() {
                 let std = crate::resolve::std_path::check(
                     &name,
-                    crate::std_table::Namespace::Type,
+                    rawr_runtime::std_table::Namespace::Type,
                     "type",
                     name_span,
                 )?;
@@ -541,7 +541,7 @@ impl<'a> Parser<'a> {
                     if !spelling.contains("::")
                         && self.models.get(spelling).is_none()
                         && self.models.import(spelling).is_none()
-                        && crate::std_table::prelude(crate::resolve::std_path::EDITION)
+                        && rawr_runtime::std_table::prelude(crate::resolve::std_path::EDITION)
                             .any(|path| path.path.rsplit("::").next() == Some(spelling))
                     {
                         self.splice_tokens(vec![(
@@ -641,13 +641,13 @@ impl<'a> Parser<'a> {
             }
             // A crate's alias of a builtin, as iced's `markdown::Uri` is
             // `String`.
-            if let Some(crate::host::Entry::Builtin(builtin)) = self.models.host.entry(&path)
+            if let Some(rawr_runtime::host::Entry::Builtin(builtin)) = self.models.host.entry(&path)
                 && let Some(ty) = builtin_path_type(builtin)
             {
                 return Ok(ty);
             }
             // A crate's type alias, as `iced::Result`.
-            if let Some(crate::host::Entry::TypeAlias(alias)) = self.models.host.entry(&path)
+            if let Some(rawr_runtime::host::Entry::TypeAlias(alias)) = self.models.host.entry(&path)
                 && let Some(alias) = type_ref::host_alias(alias, &self.models.host, name_span)
             {
                 return self.parse_alias_type(name, name_span, &alias);
@@ -662,7 +662,7 @@ impl<'a> Parser<'a> {
                 if let Some(error) = crate::resolve::std_path::not_yet(
                     &path,
                     &path,
-                    crate::std_table::Namespace::Type,
+                    rawr_runtime::std_table::Namespace::Type,
                     name_span,
                 ) {
                     return Err(error);
@@ -1033,7 +1033,7 @@ impl<'a> Parser<'a> {
     pub(super) fn opaque_function_owner(&self, trait_path: &str, member: &str) -> Option<String> {
         if !matches!(
             self.models.host.entry(trait_path),
-            Some(crate::host::Entry::Module | crate::host::Entry::ModuleItem(_))
+            Some(rawr_runtime::host::Entry::Module | rawr_runtime::host::Entry::ModuleItem(_))
         ) {
             return None;
         }
@@ -1295,7 +1295,7 @@ impl<'a> Parser<'a> {
     /// declares a trait at `path`.
     #[cfg(feature = "rust-import")]
     pub(super) fn trait_known_as(&self, path: &str) -> Option<ImmutableString> {
-        let parsed = crate::host::path::Path::parse(path).ok()?;
+        let parsed = rawr_runtime::host::path::Path::parse(path).ok()?;
         let header = self.models.host.trait_header(&parsed)?;
         Some(
             self.models
@@ -1348,7 +1348,7 @@ impl<'a> Parser<'a> {
         if self.models.import(first).is_some() || self.models.host.entry(first).is_none() {
             return None;
         }
-        let parsed = crate::host::path::Path::parse(written).ok()?;
+        let parsed = rawr_runtime::host::path::Path::parse(written).ok()?;
         if self.models.host.trait_header(&parsed).is_some()
             || self.models.host.source_type(written).is_some()
         {
@@ -1420,7 +1420,7 @@ impl<'a> Parser<'a> {
         positional: &mut Vec<Ty>,
         span: Span,
     ) -> Result<(), Error> {
-        let Some(header) = crate::host::path::Path::parse(trait_name)
+        let Some(header) = rawr_runtime::host::path::Path::parse(trait_name)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path).cloned())
         else {
@@ -1508,7 +1508,7 @@ impl<'a> Parser<'a> {
         if trait_name == "Future"
             && (!self.models.traits.contains_key(trait_name) || self.std_trait(trait_name))
             && positional.is_empty()
-            && let Some(definition) = self.models.host.type_(crate::future::facade::FUTURE)
+            && let Some(definition) = self.models.host.type_(rawr_runtime::future::facade::FUTURE)
         {
             let output = match &mut bindings[..] {
                 [] => Ty::Unit,
@@ -1525,7 +1525,7 @@ impl<'a> Parser<'a> {
             let owner = self
                 .models
                 .host
-                .type_owner(crate::future::facade::FUTURE)
+                .type_owner(rawr_runtime::future::facade::FUTURE)
                 .cloned();
             return Ok(Ty::Host {
                 proof: HostTyProof::new(definition.clone(), None, owner),
@@ -1656,7 +1656,7 @@ impl<'a> Parser<'a> {
             // builtin.
             name if let Some(binding) = self.models.import(name)
                 && matches!(binding.target, item::Import::Alias)
-                && let Some(crate::host::Entry::Builtin(builtin)) =
+                && let Some(rawr_runtime::host::Entry::Builtin(builtin)) =
                     self.models.host.entry(&binding.qualified)
                 && let Some(ty) = builtin_path_type(builtin) =>
             {
@@ -1959,14 +1959,16 @@ impl<'a> Parser<'a> {
             }
             _ => return self.parse_local_type(),
         }
-        let pieces = crate::item::constant::pieces(&tokens);
-        if let Some([crate::item::constant::Piece::Name(name)]) = pieces.as_deref()
+        let pieces = rawr_runtime::item::constant::pieces(&tokens);
+        if let Some([rawr_runtime::item::constant::Piece::Name(name)]) = pieces.as_deref()
             && self.constants.contains_key(name)
         {
             return Ok(Ty::param(name.clone()));
         }
         let value = pieces.and_then(|pieces| {
-            crate::item::constant::evaluate(&pieces, &mut |name| self.constant_value(name, 0))
+            rawr_runtime::item::constant::evaluate(&pieces, &mut |name| {
+                self.constant_value(name, 0)
+            })
         });
         let Some(value) = value else {
             return Err(Error::UnsupportedNominalSyntax {

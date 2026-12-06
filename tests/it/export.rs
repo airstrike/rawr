@@ -1,19 +1,19 @@
-//! `#[rawr::export]`: an app's struct, methods, fields and free functions,
+//! `#[rawr_runtime::export]`: an app's struct, methods, fields and free functions,
 //! called from typed scripts through `Engine::compile` and `call_fn`.
 
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Engine, Exports, Scope};
+use rawr_runtime::{Engine, Exports, Scope};
 
 #[derive(Clone)]
-#[rawr::export]
+#[rawr_runtime::export]
 pub struct Order {
     pub customer: String,
     pub items: i64,
     discount: f64,
 }
 
-#[rawr::export]
+#[rawr_runtime::export]
 impl Order {
     pub fn new(customer: &str) -> Self {
         Self { customer: customer.into(), items: 0, discount: 0.0 }
@@ -41,12 +41,12 @@ impl Order {
     }
 }
 
-#[rawr::export]
+#[rawr_runtime::export]
 fn tax_rate(state: &str) -> f64 {
     if state == "NY" { 0.08875 } else { 0.0 }
 }
 
-#[rawr::export]
+#[rawr_runtime::export]
 pub fn label(order: &Order, suffix: String) -> String {
     format!("{} x{}{suffix}", order.customer, order.items)
 }
@@ -63,7 +63,7 @@ fn order() -> Order {
     Order { customer: "Ada".into(), items: 2, discount: 0.0 }
 }
 
-fn call<T: Clone + Send + Sync + 'static>(source: &str, name: &str, args: impl rawr::FuncArgs) -> T {
+fn call<T: Clone + Send + Sync + 'static>(source: &str, name: &str, args: impl rawr_runtime::FuncArgs) -> T {
     let engine = engine();
     let ast = Compiler::new(&engine).compile(source).unwrap_or_else(|error| panic!("{error}"));
     engine.call_fn::<T>(&mut Scope::new(), &ast, name, args).unwrap_or_else(|error| panic!("{error}"))
@@ -175,21 +175,21 @@ fn export_rejects_a_taken_root() {
     again.add::<tax_rate>();
     let error = engine.export(again).expect_err("the root `shop` is taken").to_string();
     // An embedder's mistake names the attribute and the item (D662.4).
-    assert!(error.contains("`#[rawr::export]`"), "{error}");
+    assert!(error.contains("`#[rawr_runtime::export]`"), "{error}");
     assert!(error.contains("`shop`"), "{error}");
     assert!(!error.to_lowercase().contains("facade"), "{error}");
 }
 
 static GUARDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-#[rawr::export]
+#[rawr_runtime::export]
 fn guarded() -> i64 {
     GUARDED.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as i64
 }
 
 static COUNTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-#[rawr::export]
+#[rawr_runtime::export]
 fn counted() -> i64 {
     COUNTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as i64
 }
@@ -240,10 +240,10 @@ fn export_binding_fails_before_a_callback_on_another_engine() {
 fn export_binding_fails_before_a_callback_when_a_facade_is_missing() {
     // The engine knows `count` at compile time but implements only `other`.
     let mut engine = Engine::new();
-    let mut builder = rawr::host::facade::Builder::new("count", rawr::host::facade::Abi::new(1).unwrap()).unwrap();
-    let mut signature = rawr::host::signature::Builder::new();
-    signature.output(rawr::host::type_ref::Type::builtin(rawr::host::type_ref::Builtin::I64));
-    builder.item(rawr::host::item::Definition::function("guarded", signature.finish()).unwrap()).unwrap();
+    let mut builder = rawr_runtime::host::facade::Builder::new("count", rawr_runtime::host::facade::Abi::new(1).unwrap()).unwrap();
+    let mut signature = rawr_runtime::host::signature::Builder::new();
+    signature.output(rawr_runtime::host::type_ref::Type::builtin(rawr_runtime::host::type_ref::Builtin::I64));
+    builder.item(rawr_runtime::host::item::Definition::function("guarded", signature.finish()).unwrap()).unwrap();
     engine.register_host_facade(builder.finish().unwrap()).unwrap();
     let mut other = Exports::new("other");
     other.add::<counted>();
@@ -259,10 +259,10 @@ fn export_binding_fails_before_a_callback_when_a_facade_is_missing() {
 #[test]
 fn export_without_a_registry_reports_the_missing_binding() {
     let mut engine = Engine::new();
-    let mut builder = rawr::host::facade::Builder::new("count", rawr::host::facade::Abi::new(1).unwrap()).unwrap();
-    let mut signature = rawr::host::signature::Builder::new();
-    signature.output(rawr::host::type_ref::Type::builtin(rawr::host::type_ref::Builtin::I64));
-    builder.item(rawr::host::item::Definition::function("counted", signature.finish()).unwrap()).unwrap();
+    let mut builder = rawr_runtime::host::facade::Builder::new("count", rawr_runtime::host::facade::Abi::new(1).unwrap()).unwrap();
+    let mut signature = rawr_runtime::host::signature::Builder::new();
+    signature.output(rawr_runtime::host::type_ref::Type::builtin(rawr_runtime::host::type_ref::Builtin::I64));
+    builder.item(rawr_runtime::host::item::Definition::function("counted", signature.finish()).unwrap()).unwrap();
     engine.register_host_facade(builder.finish().unwrap()).unwrap();
     let ast = Compiler::new(&engine).compile("use count::counted; fn f() -> i64 { counted() }").unwrap();
     let error = engine.call_fn::<i64>(&mut Scope::new(), &ast, "f", ()).expect_err("nothing implements `count::counted`");
@@ -280,12 +280,12 @@ fn export_programs_on_one_engine_share_its_host() {
 }
 
 #[derive(Clone)]
-#[rawr::export]
+#[rawr_runtime::export]
 pub struct Tally {
     pub count: i64,
 }
 
-#[rawr::export]
+#[rawr_runtime::export]
 impl Tally {
     pub fn count(&self) -> i64 {
         self.count * 10

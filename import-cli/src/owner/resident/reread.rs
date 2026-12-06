@@ -92,8 +92,8 @@ pub(super) fn attempt(
     revision: rawr_import::supervisor::Revision,
     watched: &mut Watched,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
-    diagnostic: &rawr::diagnostic::Source,
-) -> Result<Reread, rawr::diagnostic::Report> {
+    diagnostic: &rawr_runtime::diagnostic::Source,
+) -> Result<Reread, rawr_runtime::diagnostic::Report> {
     let framework =
         |error: &dyn std::fmt::Display| crate::owner::framework(error, diagnostic.clone());
     let proof = lane
@@ -203,9 +203,8 @@ pub(super) fn attempt(
         resident::Outcome::Obsolete => super::obsolete(adapter, watch_request, diagnostic)?,
         _ if !adapter.is_current(watch_request) => Attempt::Settled,
         resident::Outcome::Source(report) => {
-            return Err(
-                rawr::diagnostic::Report::decode(&report).unwrap_or_else(|error| framework(&error))
-            );
+            return Err(rawr_runtime::diagnostic::Report::decode(&report)
+                .unwrap_or_else(|error| framework(&error)));
         }
         resident::Outcome::Resource(reason) => return Err(framework(&reason)),
     };

@@ -12,7 +12,13 @@ help: a struct with a similar name exists
 12 -     pub fn test_fn(input: Pointer) -> bool {
 12 +     pub fn test_fn(input: Point) -> bool {
    |
-help: consider importing this trait
+help: consider importing one of these items
+   |
+11 +     use crate::mem::type_info::Pointer;
    |
 11 +     use std::fmt::Pointer;
+   |
+11 +     use std::mem::type_info::Pointer;
+   |
+11 +     use rawr_runtime::plugin::mem::type_info::Pointer;
    |

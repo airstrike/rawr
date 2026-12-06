@@ -730,11 +730,11 @@ pub(super) fn point_span(position: Position) -> Span {
 
 /// Whether the evaluator's standard library has a function `name`.
 pub(super) fn standard_function(name: &str) -> bool {
-    use crate::packages::Package as _;
+    use rawr_runtime::packages::Package as _;
     static NAMES: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     NAMES
         .get_or_init(|| {
-            crate::packages::StandardPackage::new()
+            rawr_runtime::packages::StandardPackage::new()
                 .as_shared_module()
                 .iter_fn()
                 .map(|(_, metadata)| metadata.name.to_string())
@@ -866,18 +866,18 @@ mod tests {
     #[test]
     fn a_stringify_in_an_expansion_is_its_tokens_as_written() {
         let text = "let hex = 0x00ff00 as u32; stringify!(0x00ff00).len()";
-        let lexed = crate::tokenizer::rust::lex_rust(&crate::Engine::new_raw(), text)
+        let lexed = rawr_runtime::tokenizer::rust::lex_rust(&rawr_runtime::Engine::new_raw(), text)
             .into_iter()
-            .filter(|(token, _)| *token != crate::tokenizer::Token::EOF)
+            .filter(|(token, _)| *token != rawr_runtime::tokenizer::Token::EOF)
             .collect();
         let tokens = super::stringified(text, lexed);
         assert!(tokens.iter().any(|(token, _)| matches!(
             token,
-            crate::tokenizer::Token::StringConstant(written) if written.as_str() == "0x00ff00"
+            rawr_runtime::tokenizer::Token::StringConstant(written) if written.as_str() == "0x00ff00"
         )));
         assert!(!tokens.iter().any(|(token, _)| matches!(
             token,
-            crate::tokenizer::Token::Identifier(name) if name.as_str() == "stringify"
+            rawr_runtime::tokenizer::Token::Identifier(name) if name.as_str() == "stringify"
         )));
     }
 

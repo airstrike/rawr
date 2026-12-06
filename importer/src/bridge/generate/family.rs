@@ -491,11 +491,11 @@ pub(super) fn render(output: &mut String) {
                 output,
                 "pub struct RawrGiven{index};
 
-impl __rawr_internal::scope::Family for RawrGiven{index} {{
+impl __rawr_runtime::scope::Family for RawrGiven{index} {{
     type Of<'x> = ({types});
 }}
 
-impl __rawr_internal::scope::Inputs for RawrGiven{index} {{
+impl __rawr_runtime::scope::Inputs for RawrGiven{index} {{
     fn name() -> &'static str {{
         {shown:?}
     }}

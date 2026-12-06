@@ -13,7 +13,7 @@ use toml_edit::{Document, DocumentMut, Item, Table, TableLike, Value};
 
 use super::cargo::Cargo;
 use super::{byte_span, Error};
-use crate::frontmatter;
+use rawr_runtime::frontmatter;
 
 /// The edition cargo gives a script that names none: the latest.
 const EDITION: &str = "2024";

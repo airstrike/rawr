@@ -51,6 +51,10 @@ pub(crate) const LOADER_PATH: &str = "LD_LIBRARY_PATH";
 const INTERNAL_ENVIRONMENT_PREFIX: &str = "RAWR_IMPORT_";
 const UNSTABLE_ENVIRONMENT_PREFIX: &str = "CARGO_UNSTABLE_";
 pub(crate) const INTERNAL_ALIAS: &str = "__rawr_internal";
+/// The name generated code reaches rawr's runtime crate by (D1168.3).
+pub(crate) const RUNTIME_ALIAS: &str = "__rawr_runtime";
+/// rawr's runtime crate, a dependency of `rawr` in its `runtime` directory.
+pub(crate) const RUNTIME_PACKAGE: &str = "rawr-runtime";
 
 type EnvironmentValue = (Box<str>, Box<str>);
 
@@ -1622,7 +1626,7 @@ fn validated_alias(alias: &str) -> Result<Box<str>> {
 }
 
 fn validated_library_alias(alias: &str) -> Result<Box<str>> {
-    if alias == INTERNAL_ALIAS {
+    if alias == INTERNAL_ALIAS || alias == RUNTIME_ALIAS {
         return Err(Error::Request {
             reason: format!("the dependency name `{alias}` is reserved by rawr").into_boxed_str(),
         });

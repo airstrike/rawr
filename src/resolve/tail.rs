@@ -3,7 +3,7 @@
 //! of them keeps past the local's end (E0597).
 
 use super::borrowck::{Body, Local};
-use crate::{ImmutableString, Span};
+use rawr_runtime::{ImmutableString, Span};
 
 /// What dropping a temporary runs, as rustc names it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -1,6 +1,6 @@
 //! rawr embedded: a Rust program that loads a script written in Rust.
 use rawr::package::Compiler;
-use rawr::{Engine, Scope};
+use rawr_runtime::{Engine, Scope};
 
 fn main() -> Result<(), rawr::package::eval::Error> {
     let engine = Engine::new();

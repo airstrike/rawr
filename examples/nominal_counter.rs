@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::Engine;
+use rawr_runtime::Engine;
 
 fn main() -> Result<(), rawr::package::eval::Error> {
     let value =

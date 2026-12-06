@@ -28,11 +28,11 @@ use super::demand::Asked;
 use super::surface::{fixed_parameter, fixed_surface_type, imported_surface_type, ImportedUse};
 use super::ty::{contains_inference, reaches_param, Spelling, Ty};
 use super::Parser;
-use crate::host::defined::crate_item;
-use crate::host::facade::{Dependency, ImplHeader};
-use crate::host::type_ref::Shape;
-use crate::ImmutableString;
-use crate::Span;
+use rawr_runtime::host::defined::crate_item;
+use rawr_runtime::host::facade::{Dependency, ImplHeader};
+use rawr_runtime::host::type_ref::Shape;
+use rawr_runtime::ImmutableString;
+use rawr_runtime::Span;
 use std::collections::BTreeMap;
 
 /// How deep a bound's own bounds are followed before one is taken to hold.
@@ -44,8 +44,8 @@ impl Parser<'_> {
     /// `requirements`, when each is settled.
     pub(super) fn bind_exact_instances(
         &mut self,
-        item: &crate::host::item::Definition,
-        requirements: &[(ImmutableString, Ty, crate::capability::Set)],
+        item: &rawr_runtime::host::item::Definition,
+        requirements: &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
         span: Span,
     ) {
         let path = item.path();
@@ -55,7 +55,7 @@ impl Parser<'_> {
         let Some(trait_path) = path.rsplitn(3, "::").nth(2) else {
             return;
         };
-        let Ok(parsed) = crate::host::path::Path::parse(trait_path) else {
+        let Ok(parsed) = rawr_runtime::host::path::Path::parse(trait_path) else {
             return;
         };
         let host = self.models.host.clone();
@@ -139,8 +139,8 @@ impl Parser<'_> {
     /// call's other types, which the binding reads.
     fn bind_through_bound(
         &mut self,
-        item: &crate::host::item::Definition,
-        requirements: &[(ImmutableString, Ty, crate::capability::Set)],
+        item: &rawr_runtime::host::item::Definition,
+        requirements: &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
         (identity, given): ([u8; 32], &[Ty]),
         (member, arguments): (ImmutableString, Box<[ImmutableString]>),
         span: Span,
@@ -221,7 +221,7 @@ impl Parser<'_> {
             .script_impls
             .iter()
             .filter(|script| {
-                crate::host::path::Path::parse(script.path.as_str())
+                rawr_runtime::host::path::Path::parse(script.path.as_str())
                     .ok()
                     .and_then(|path| host.trait_header(&path))
                     .is_some_and(|header| header.identity() == identity)
@@ -264,7 +264,7 @@ impl Parser<'_> {
             }
             let Some(header) = bound
                 .opaque_trait()
-                .and_then(|path| crate::host::path::Path::parse(path).ok())
+                .and_then(|path| rawr_runtime::host::path::Path::parse(path).ok())
                 .and_then(|path| host.trait_header(&path))
             else {
                 continue;
@@ -303,7 +303,7 @@ impl Parser<'_> {
             self.bind_trait_instance(identity, given, None, span, true);
             return;
         };
-        let registry = crate::Shared::downgrade(&self.models.host);
+        let registry = rawr_runtime::Shared::downgrade(&self.models.host);
         let kept = CELLS.with_borrow_mut(|cells| {
             // A crate type the program marks is its mirror where an impl
             // header names it, so the cells hold while the marks do.
@@ -520,7 +520,7 @@ impl Parser<'_> {
     /// fixes and the call's other `types`.
     fn bind_text_members(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         header: &ImplHeader,
         found: &Exact,
         types: &[(ImmutableString, Ty)],
@@ -574,14 +574,14 @@ impl Parser<'_> {
             owners.push(definition.path());
         }
         let owner = host.type_owner(&proof.definition.path()).cloned();
-        let mut members = Vec::<&crate::host::item::Definition>::new();
+        let mut members = Vec::<&rawr_runtime::host::item::Definition>::new();
         for path in &owners {
             for member in host.members(path) {
                 let inherent = member.trait_of().is_none()
                     && matches!(
                         member.kind(),
-                        crate::host::item::Kind::Method
-                            | crate::host::item::Kind::AssociatedFunction
+                        rawr_runtime::host::item::Kind::Method
+                            | rawr_runtime::host::item::Kind::AssociatedFunction
                     );
                 if inherent && !members.contains(&member) {
                     members.push(member);
@@ -625,7 +625,7 @@ impl Parser<'_> {
     /// none.
     fn inherent_instances(
         &mut self,
-        member: &crate::host::item::Definition,
+        member: &rawr_runtime::host::item::Definition,
         parameters: &mut BTreeMap<ImmutableString, Ty>,
         owner: Option<&Dependency>,
     ) -> Option<Vec<Vec<(ImmutableString, Ty)>>> {
@@ -666,12 +666,12 @@ impl Parser<'_> {
     /// on it. `None` when no bound lists them.
     fn listed_types(
         &mut self,
-        member: &crate::host::item::Definition,
+        member: &rawr_runtime::host::item::Definition,
         name: &str,
         parameters: &mut BTreeMap<ImmutableString, Ty>,
         owner: Option<&Dependency>,
     ) -> Option<Vec<Ty>> {
-        use crate::host::signature::Pattern;
+        use rawr_runtime::host::signature::Pattern;
         let path = member.path();
         let mut listed: Option<Vec<Ty>> = None;
         for relation in member.signature().relations() {
@@ -838,7 +838,7 @@ impl Parser<'_> {
         &mut self,
         identity: [u8; 32],
         given: &[Ty],
-        paths: &[crate::host::path::Path],
+        paths: &[rawr_runtime::host::path::Path],
         names: &[ImmutableString],
         span: Span,
     ) {
@@ -847,7 +847,7 @@ impl Parser<'_> {
         let Some(trait_name) = host.trait_name(&identity) else {
             return;
         };
-        let has_object = crate::host::path::Path::parse(&trait_name)
+        let has_object = rawr_runtime::host::path::Path::parse(&trait_name)
             .ok()
             .and_then(|path| host.trait_header(&path))
             .is_some_and(|header| header.object().is_some());
@@ -956,7 +956,7 @@ impl Parser<'_> {
     /// whose bound leaves a type open fills none.
     fn object_inputs(
         &mut self,
-        member: &crate::host::item::Definition,
+        member: &rawr_runtime::host::item::Definition,
         known: &BTreeMap<ImmutableString, Ty>,
     ) -> BTreeMap<ImmutableString, Ty> {
         use rawr_import::classify::representability::signature::is_object_input;
@@ -1049,7 +1049,7 @@ impl Parser<'_> {
         let host = self.models.host.clone();
         let identities = match written {
             Some(written) => {
-                let parsed = crate::host::path::Path::parse(written).ok()?;
+                let parsed = rawr_runtime::host::path::Path::parse(written).ok()?;
                 vec![host.trait_header(&parsed)?.identity()]
             }
             None => host.traits_declaring(member),
@@ -1239,7 +1239,7 @@ impl Parser<'_> {
     /// is that use, whichever path spells either.
     fn bind_member(
         &mut self,
-        member: &crate::host::item::Definition,
+        member: &rawr_runtime::host::item::Definition,
         types: Option<Vec<(ImmutableString, Ty)>>,
         stand_in: Option<&str>,
         span: Span,
@@ -1311,7 +1311,7 @@ impl Parser<'_> {
 /// defines at the same types is that use, whichever path spells either.
 fn use_member(
     uses: &mut Vec<ImportedUse>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     binding: Binding,
     span: Span,
 ) {
@@ -1376,7 +1376,12 @@ struct Cell {
 
 impl Cell {
     /// Each of the cell's uses among `uses`, as uses of `source` at `span`.
-    fn replay(&self, uses: &mut Vec<ImportedUse>, source: crate::program::source::Id, span: Span) {
+    fn replay(
+        &self,
+        uses: &mut Vec<ImportedUse>,
+        source: rawr_runtime::program::source::Id,
+        span: Span,
+    ) {
         for binding in &self.uses {
             use_member(uses, source, binding.clone(), span);
         }
@@ -1400,7 +1405,11 @@ impl Given {
     }
 
     /// Each of the cell's uses among `uses`, as uses of `source`.
-    pub(super) fn replay(&self, uses: &mut Vec<ImportedUse>, source: crate::program::source::Id) {
+    pub(super) fn replay(
+        &self,
+        uses: &mut Vec<ImportedUse>,
+        source: rawr_runtime::program::source::Id,
+    ) {
         self.cell.replay(uses, source, self.span);
     }
 }
@@ -1421,7 +1430,7 @@ pub(super) struct Key {
 /// they read.
 #[derive(Default)]
 struct Cells {
-    registry: std::sync::Weak<crate::host::Registry>,
+    registry: std::sync::Weak<rawr_runtime::host::Registry>,
     /// The crate types the program marked, which it holds as its mirrors.
     mirrors: std::collections::BTreeSet<Box<[ImmutableString]>>,
     by: BTreeMap<Key, std::sync::Arc<Cell>>,
@@ -1450,8 +1459,8 @@ struct Exact {
 
 /// The trait header's parameter names at `parsed`.
 fn header_names(
-    host: &crate::host::Registry,
-    parsed: &crate::host::path::Path,
+    host: &rawr_runtime::host::Registry,
+    parsed: &rawr_runtime::host::path::Path,
 ) -> Vec<ImmutableString> {
     host.trait_header(parsed)
         .map(|header| header.parameters().to_vec())
@@ -1469,7 +1478,7 @@ fn header_arguments(names: &[ImmutableString], given: &[Ty]) -> BTreeMap<Immutab
 /// `declared` it doesn't name, else `self_type`. `None` when one is the
 /// member's own, which no instance fixes, or they don't pair one to one.
 fn member_parameters(
-    member: &crate::host::item::Definition,
+    member: &rawr_runtime::host::item::Definition,
     declared: &[ImmutableString],
     parameters: &BTreeMap<ImmutableString, Ty>,
     self_type: Option<&Ty>,
@@ -1513,7 +1522,7 @@ fn member_parameters(
 /// `Row::with_children`, whose input is read as a `Vec<W>`, is. A call
 /// leaves it to the adapter, which gives it the `Vec` it makes. An `impl
 /// Into<T>` read as its `T` is not one: a call gives it its own type.
-fn erased(member: &crate::host::item::Definition, name: &str) -> bool {
+fn erased(member: &rawr_runtime::host::item::Definition, name: &str) -> bool {
     let signature = member.signature();
     let mut bounds = signature
         .relations()

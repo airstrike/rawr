@@ -2,7 +2,7 @@
 //! placeholder for rawr's own data such as `<module>` (#539, D664).
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// The message and the line and column of the error compiling `source`.
 fn rejected_at(source: &str) -> (String, Option<usize>, Option<usize>) {
@@ -70,10 +70,10 @@ fn a_generic_parameter_named_twice_is_rustcs_e0403() {
     );
     assert_eq!((line, column), (Some(1), Some(10)));
     let error = crate::resolve::Error::DuplicateMember {
-        owner: crate::ImmutableString::new(),
+        owner: rawr_runtime::ImmutableString::new(),
         member: "T".into(),
-        declaration: crate::Span::NONE,
-        previous_declaration: crate::Span::NONE,
+        declaration: rawr_runtime::Span::NONE,
+        previous_declaration: rawr_runtime::Span::NONE,
     };
     assert!(error.to_string().ends_with("(E0403)"), "{error}");
 }
@@ -92,7 +92,7 @@ fn a_generic_call_with_an_unknown_type_is_rustcs_e0282() {
     assert_eq!((line, column), (Some(2), Some(31)));
     let error = crate::resolve::Error::TypeAnnotationsNeeded {
         parameter: "T".into(),
-        reference: crate::Span::NONE,
+        reference: rawr_runtime::Span::NONE,
     };
     assert_eq!(
         error.category(),
@@ -105,7 +105,10 @@ fn a_generic_call_with_an_unknown_type_is_rustcs_e0282() {
 /// program uses the item, not at no location.
 #[test]
 fn an_unreached_signature_type_is_reported_at_its_use() {
-    let at = crate::Span::new(crate::Position::new(3, 5), crate::Position::new(3, 12));
+    let at = rawr_runtime::Span::new(
+        rawr_runtime::Position::new(3, 5),
+        rawr_runtime::Position::new(3, 12),
+    );
     match super::unnamed_signature_type("iced::run", at, Some("iced::Settings")) {
         crate::resolve::Error::InvalidHostOperation {
             item,

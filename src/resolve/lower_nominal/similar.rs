@@ -96,17 +96,17 @@ impl Parser<'_> {
         let near = |name: &str| {
             similar::substring_distance(member, name, reach).is_some_and(|score| score > 0)
         };
-        let method = |item: &crate::std_table::Item| {
+        let method = |item: &rawr_runtime::std_table::Item| {
             item.kind == "assoc-fn"
-                && item.stability == crate::std_table::Stability::Stable
+                && item.stability == rawr_runtime::std_table::Stability::Stable
                 && item.receiver().is_some()
         };
-        let inherent = crate::std_table::members(definition)
+        let inherent = rawr_runtime::std_table::members(definition)
             .filter(|item| method(item) && near(item.name()))
             .filter(|item| std_method::inherent(ty, item.name()).is_some());
-        let traits = crate::std_table::trait_function_names()
+        let traits = rawr_runtime::std_table::trait_function_names()
             .filter(|name| near(name))
-            .flat_map(crate::std_table::trait_functions)
+            .flat_map(rawr_runtime::std_table::trait_functions)
             .copied()
             .filter(|item| method(item))
             .filter(|item| {
@@ -114,14 +114,14 @@ impl Parser<'_> {
                     std_impl::holds(&mut std_impl::Probe(self), owner, ty, &[], true, 0).is_ok()
                 })
             });
-        let mut candidates: Vec<crate::std_table::Item> = inherent.chain(traits).collect();
+        let mut candidates: Vec<rawr_runtime::std_table::Item> = inherent.chain(traits).collect();
         candidates.sort_by_key(|item| item.name());
         candidates.dedup_by_key(|item| item.name());
         let names: Vec<&str> = candidates.iter().map(|item| item.name()).collect();
         let chosen = candidates[similar::best(&names, member)?];
         let parameters =
-            crate::std_table::Declared::parse(chosen.declaration()).map_or(0, |declared| {
-                crate::std_table::split_list(declared.inputs)
+            rawr_runtime::std_table::Declared::parse(chosen.declaration()).map_or(0, |declared| {
+                rawr_runtime::std_table::split_list(declared.inputs)
                     .len()
                     .saturating_sub(1)
             });

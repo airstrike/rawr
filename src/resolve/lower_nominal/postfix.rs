@@ -22,11 +22,11 @@ impl<'a> Parser<'a> {
                 .host_items(&format!("{}::into", proof.definition.path()))
                 .is_some_and(|items| {
                     items.iter().any(|item| {
-                        item.kind() == crate::host::item::Kind::Method
+                        item.kind() == rawr_runtime::host::item::Kind::Method
                             && item.signature().parameters().is_empty()
                             && matches!(
                                 item.signature().output().shape(),
-                                crate::host::type_ref::Shape::Registered { .. }
+                                rawr_runtime::host::type_ref::Shape::Registered { .. }
                             )
                     })
                 })
@@ -146,7 +146,7 @@ impl<'a> Parser<'a> {
         else {
             return error;
         };
-        let forms = crate::std_facade::held_forms(owner);
+        let forms = rawr_runtime::std_facade::held_forms(owner);
         let Some(form) = forms.first().copied() else {
             return self.native_no_item(error);
         };
@@ -155,19 +155,22 @@ impl<'a> Parser<'a> {
         // doesn't bind yet. A type std's alias names (`AtomicUsize`) has
         // the functions of the impls of that type (`Atomic<usize>`).
         for form in &forms {
-            let aliased = crate::std_table::aliased(form);
+            let aliased = rawr_runtime::std_table::aliased(form);
             let owner = aliased.map_or(*form, |target| target.split('<').next().unwrap_or(target));
-            let Some(path) = crate::std_table::path(owner, crate::std_table::Namespace::Type)
+            let Some(path) =
+                rawr_runtime::std_table::path(owner, rawr_runtime::std_table::Namespace::Type)
             else {
                 continue;
             };
-            let declared =
-                crate::std_table::items(&format!("{}::{member}", path.definition)).any(|item| {
-                    item.kind == "assoc-fn"
-                        && item.stability == crate::std_table::Stability::Stable
-                        && aliased
-                            .is_none_or(|target| item.impl_self().is_none_or(|own| own == target))
-                });
+            let declared = rawr_runtime::std_table::items(&format!(
+                "{}::{member}",
+                path.definition
+            ))
+            .any(|item| {
+                item.kind == "assoc-fn"
+                    && item.stability == rawr_runtime::std_table::Stability::Stable
+                    && aliased.is_none_or(|target| item.impl_self().is_none_or(|own| own == target))
+            });
             if declared {
                 let name = form.rsplit("::").next().unwrap_or(form);
                 return Error::NotYet {
@@ -178,16 +181,20 @@ impl<'a> Parser<'a> {
         }
         // rustc names the type's definition with its parameters where it
         // declares the member missing: `Atomic<T>` of an `AtomicUsize`.
-        let (definition, declared) = match crate::std_table::aliased(form) {
+        let (definition, declared) = match rawr_runtime::std_table::aliased(form) {
             Some(target) => {
                 let head = target.split('<').next().unwrap_or(target);
-                let declared = crate::std_table::path(head, crate::std_table::Namespace::Type)
-                    .map(|path| super::trimmed::declared(path.definition, &self.models));
+                let declared =
+                    rawr_runtime::std_table::path(head, rawr_runtime::std_table::Namespace::Type)
+                        .map(|path| super::trimmed::declared(path.definition, &self.models));
                 (head, declared)
             }
             None => (form, None),
         };
-        let kind = match crate::std_table::path(definition, crate::std_table::Namespace::Type) {
+        let kind = match rawr_runtime::std_table::path(
+            definition,
+            rawr_runtime::std_table::Namespace::Type,
+        ) {
             Some(path) if path.kind == "enum" => "enum",
             Some(path) if path.kind == "struct" => "struct",
             _ => return error,
@@ -241,26 +248,29 @@ impl<'a> Parser<'a> {
         let Some((definition, _)) = std_impl::std_definition(without_references(ty)) else {
             return error;
         };
-        let Some(kind) = crate::std_table::item(definition).and_then(|item| match item.kind {
-            "struct" => Some("struct"),
-            "enum" => Some("enum"),
-            _ => None,
-        }) else {
+        let Some(kind) =
+            rawr_runtime::std_table::item(definition).and_then(|item| match item.kind {
+                "struct" => Some("struct"),
+                "enum" => Some("enum"),
+                _ => None,
+            })
+        else {
             return error;
         };
         // A std trait's method, which rustc reports by the trait: its
         // bounds unmet (`sum` of a `Range<{float}>`), or its trait unused.
-        if !crate::std_table::trait_functions(member).is_empty() {
+        if !rawr_runtime::std_table::trait_functions(member).is_empty() {
             return error;
         }
         let found = ty.name(&self.models);
         let (kind, declared) = if matches!(ty, Ty::Reference { .. }) {
             (ty.sort(&self.models), found.clone())
         } else {
-            let derefs = crate::std_table::impls("core::ops::deref::Deref", definition)
+            let derefs = rawr_runtime::std_table::impls("core::ops::deref::Deref", definition)
                 .next()
                 .is_some();
-            let inherent = crate::std_table::item(&format!("{definition}::{member}")).is_some();
+            let inherent =
+                rawr_runtime::std_table::item(&format!("{definition}::{member}")).is_some();
             let declared = if derefs || inherent {
                 found.clone()
             } else {
@@ -271,10 +281,10 @@ impl<'a> Parser<'a> {
         // The impls for other instances that have the method, by their self
         // types as rustc names them, sorted.
         let mut found_for: Vec<ImmutableString> =
-            crate::std_table::items(&format!("{definition}::{member}"))
+            rawr_runtime::std_table::items(&format!("{definition}::{member}"))
                 .filter(|item| {
                     item.kind == "assoc-fn"
-                        && item.stability == crate::std_table::Stability::Stable
+                        && item.stability == rawr_runtime::std_table::Stability::Stable
                         && item.receiver().is_some()
                 })
                 .filter_map(|item| item.impl_self())
@@ -324,7 +334,7 @@ impl<'a> Parser<'a> {
         } = &error
             && let Some(ty) = self.std_probed.get(&reference.start())
             && let Some(unstable) = std_method::steps(ty).into_iter().find_map(|step| {
-                crate::std_table::item(&format!("{}::{member}", step.owner))
+                rawr_runtime::std_table::item(&format!("{}::{member}", step.owner))
                     .filter(|item| item.kind == "assoc-fn")
                     .and_then(|item| crate::resolve::std_path::unstable(item.stability, *reference))
             })
@@ -880,7 +890,8 @@ impl<'a> Parser<'a> {
                     .formatter
                     .as_ref()
                     .is_some_and(|formatter| value.source.as_str() == formatter.as_str())
-                && crate::std_table::item(&format!("core::fmt::Formatter::{member}")).is_some()
+                && rawr_runtime::std_table::item(&format!("core::fmt::Formatter::{member}"))
+                    .is_some()
             {
                 return Err(Error::NotYet {
                     path: format!("std::fmt::Formatter::{member}").into(),
@@ -959,7 +970,7 @@ impl<'a> Parser<'a> {
                 self.peek(),
                 Token::LeftParen | Token::Unit | Token::DoubleColon
             ) && std_method::inherent(without_references(&builtin), &member).is_none()
-                && crate::std_table::trait_functions(&member).is_empty()
+                && rawr_runtime::std_table::trait_functions(&member).is_empty()
                 && matches!(
                     without_references(&builtin),
                     Ty::Option(_)
@@ -1983,7 +1994,7 @@ impl<'a> Parser<'a> {
             }
             let Some(definition_id) = self.inference.resolve(&value.ty).script() else {
                 // `f.curry(1)` on a closure: rustc's E0599, or E0609 for a field.
-                let written = crate::tokenizer::raw_names(&member).into_owned();
+                let written = rawr_runtime::tokenizer::raw_names(&member).into_owned();
                 return Err(Error::UnknownMember {
                     owner: self.inference.resolve(&value.ty).name(&self.models),
                     reference: Span::new(
@@ -2187,8 +2198,8 @@ impl<'a> Parser<'a> {
                     ty,
                     span: expression_span,
                     lvalue: None,
-                    outcome: crate::host::usage::Outcome::Conservative,
-                    evaluation: crate::host::usage::Evaluation::Required,
+                    outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                    evaluation: rawr_runtime::host::usage::Evaluation::Required,
                 }
                 .retain_origin();
                 continue;
@@ -2296,8 +2307,8 @@ impl<'a> Parser<'a> {
                 ty,
                 span: expression_span,
                 lvalue,
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             }
             .retain_origin();
             if let Some(part) = part {
@@ -2671,7 +2682,7 @@ impl<'a> Parser<'a> {
                         });
                     }
                     Some(Writeback::Place(origin::Fragment::call(
-                        crate::engine::KEYWORD_LEND,
+                        rawr_runtime::engine::KEYWORD_LEND,
                         [place],
                     )))
                 }
@@ -2679,7 +2690,7 @@ impl<'a> Parser<'a> {
                     if definition.asynchronous() && matches!(mode, receiver::Mode::Mutable) =>
                 {
                     Some(Writeback::Place(origin::Fragment::call(
-                        crate::engine::KEYWORD_LEND,
+                        rawr_runtime::engine::KEYWORD_LEND,
                         [value.rendered_source()],
                     )))
                 }
@@ -2760,8 +2771,8 @@ impl<'a> Parser<'a> {
                 ty: instantiate(&Ty::from_resolved(definition.output()), &substitution),
                 span: expression_span,
                 lvalue: None,
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             }
             .retain_origin()));
         }
@@ -3033,7 +3044,7 @@ impl<'a> Parser<'a> {
         let Some((kind, element)) = range::parts(&self.inference.resolve(&value.ty)) else {
             return Ok(value);
         };
-        let indexes = kind == crate::std_value::range::Kind::Full
+        let indexes = kind == rawr_runtime::std_value::range::Kind::Full
             || matches!(self.inference.resolve(&element), Ty::Int(_));
         if value.lvalue.is_none() || !indexes {
             return Ok(value);
@@ -3047,22 +3058,23 @@ impl<'a> Parser<'a> {
         };
         let start = matches!(
             kind,
-            crate::std_value::range::Kind::Range
-                | crate::std_value::range::Kind::Inclusive
-                | crate::std_value::range::Kind::From
+            rawr_runtime::std_value::range::Kind::Range
+                | rawr_runtime::std_value::range::Kind::Inclusive
+                | rawr_runtime::std_value::range::Kind::From
         )
         .then(|| bound(self, "0"));
         let end = matches!(
             kind,
-            crate::std_value::range::Kind::Range
-                | crate::std_value::range::Kind::Inclusive
-                | crate::std_value::range::Kind::To
-                | crate::std_value::range::Kind::ToInclusive
+            rawr_runtime::std_value::range::Kind::Range
+                | rawr_runtime::std_value::range::Kind::Inclusive
+                | rawr_runtime::std_value::range::Kind::To
+                | rawr_runtime::std_value::range::Kind::ToInclusive
         )
         .then(|| bound(self, "1"));
         let inclusive = matches!(
             kind,
-            crate::std_value::range::Kind::Inclusive | crate::std_value::range::Kind::ToInclusive
+            rawr_runtime::std_value::range::Kind::Inclusive
+                | rawr_runtime::std_value::range::Kind::ToInclusive
         );
         Err((start, end, inclusive))
     }
@@ -4116,8 +4128,11 @@ impl<'a> Parser<'a> {
             // reference to its elements (`view.rs`), with std's panic.
             ("split_at_mut", [mid]) => {
                 self.coerce_expr(&Ty::Int(Int::Usize), mid)?;
-                let source =
-                    self.view_call(&value, crate::eval::view::SPLIT, mid.rendered_source())?;
+                let source = self.view_call(
+                    &value,
+                    rawr_runtime::eval::view::SPLIT,
+                    mid.rendered_source(),
+                )?;
                 let half = Ty::Reference {
                     mutable: true,
                     target: Box::new(Ty::sequence(sequence::Kind::Slice, element)),
@@ -4127,8 +4142,11 @@ impl<'a> Parser<'a> {
             // `chunks_mut(size)`: an iterator over the views of each chunk.
             ("chunks_mut", [size]) => {
                 self.coerce_expr(&Ty::Int(Int::Usize), size)?;
-                let chunks =
-                    self.view_call(&value, crate::eval::view::CHUNKS, size.rendered_source())?;
+                let chunks = self.view_call(
+                    &value,
+                    rawr_runtime::eval::view::CHUNKS,
+                    size.rendered_source(),
+                )?;
                 let item = Ty::Reference {
                     mutable: true,
                     target: Box::new(Ty::sequence(sequence::Kind::Slice, element)),

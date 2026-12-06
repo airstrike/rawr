@@ -255,16 +255,16 @@ fn defaults(written: &str, name: &str, own: &Own) -> Vec<Option<String>> {
     }
     let definition = if written.contains("::") {
         let path = written.replacen("core::", "std::", 1);
-        crate::std_table::stable_trait(&path)
+        rawr_runtime::std_table::stable_trait(&path)
     } else {
         crate::resolve::std_trait::anywhere(name)
     };
     definition
-        .and_then(crate::std_table::item)
+        .and_then(rawr_runtime::std_table::item)
         .map(|item| {
             item.generics()
                 .filter(|parameter| {
-                    parameter.kind == crate::std_table::ParameterKind::Type
+                    parameter.kind == rawr_runtime::std_table::ParameterKind::Type
                         && parameter.name != "Self"
                 })
                 .map(|parameter| parameter.default.map(str::to_owned))

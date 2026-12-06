@@ -1,7 +1,7 @@
 //! Proven compiler-private operations over a static host facade.
 
-pub(super) use crate::host::runtime::type_ref::Type;
-use crate::{host, Dynamic, EvalAltResult, ImmutableString, RawrResult, Span};
+pub(super) use rawr_runtime::host::runtime::type_ref::Type;
+use rawr_runtime::{host, Dynamic, EvalAltResult, ImmutableString, RawrResult, Span};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -20,7 +20,7 @@ pub(super) struct Proof {
     item: host::item::Fingerprint,
     path: ImmutableString,
     kind: host::item::Kind,
-    receiver: Option<crate::receiver::Mode>,
+    receiver: Option<rawr_runtime::receiver::Mode>,
     operands: Box<[Operand]>,
     output: Type,
     span: Span,
@@ -43,7 +43,7 @@ pub(super) struct Proof {
     /// in a location it gives and in a panic it raises
     /// (`std_facade::panic::calling`). It is boxed, so the proof holds a
     /// pointer's width.
-    caller: Option<Box<crate::std_facade::panic::Site>>,
+    caller: Option<Box<rawr_runtime::std_facade::panic::Site>>,
 }
 
 impl Operand {
@@ -89,7 +89,7 @@ impl Proof {
     /// This call, made at the program's `caller`.
     pub(super) fn with_caller(
         mut self,
-        caller: Option<Box<crate::std_facade::panic::Site>>,
+        caller: Option<Box<rawr_runtime::std_facade::panic::Site>>,
     ) -> Self {
         self.caller = caller;
         self
@@ -163,12 +163,12 @@ impl Proof {
 
     /// Whether this is a method with a `&mut self` receiver.
     pub(super) fn mutates_receiver(&self) -> bool {
-        self.receiver == Some(crate::receiver::Mode::Mutable)
+        self.receiver == Some(rawr_runtime::receiver::Mode::Mutable)
     }
 
     /// Whether this is a method with a `&self` receiver.
     pub(super) fn borrows_receiver(&self) -> bool {
-        self.receiver == Some(crate::receiver::Mode::Shared)
+        self.receiver == Some(rawr_runtime::receiver::Mode::Shared)
     }
 
     /// The op's name among the program's private names: a hash of what
@@ -180,7 +180,7 @@ impl Proof {
     /// left out, so a live crate frame that makes the same call lowers to
     /// the same name in the next generation (D1141.2, #2698).
     pub(super) fn symbol_id(&self) -> u64 {
-        crate::program::schema::symbol_id(&Identity(self))
+        rawr_runtime::program::schema::symbol_id(&Identity(self))
     }
 
     /// This proof with each program type's schema as `schema` gives it
@@ -188,7 +188,9 @@ impl Proof {
     #[cfg(feature = "rust-import")]
     pub(super) fn renewed(
         &self,
-        schema: &dyn Fn(&crate::type_def::Identity) -> Option<crate::program::schema::Fingerprint>,
+        schema: &dyn Fn(
+            &rawr_runtime::type_def::Identity,
+        ) -> Option<rawr_runtime::program::schema::Fingerprint>,
     ) -> Option<Self> {
         Some(Self {
             operands: self
@@ -221,7 +223,7 @@ impl Proof {
         runtime: &host::runtime::Registry,
         invocation: Option<&host::runtime::invocation::Proof>,
         args: &mut [&mut Dynamic],
-        model: &crate::program::model::Model,
+        model: &rawr_runtime::program::model::Model,
     ) -> RawrResult {
         self.invoke_prepared(
             runtime,
@@ -231,7 +233,7 @@ impl Proof {
             model,
             None,
             None,
-            crate::Position::NONE,
+            rawr_runtime::Position::NONE,
         )
     }
 
@@ -246,10 +248,10 @@ impl Proof {
         requirement: &host::runtime::Requirement,
         invocation: Option<&host::runtime::invocation::Proof>,
         args: &mut [&mut Dynamic],
-        model: &crate::program::model::Model,
+        model: &rawr_runtime::program::model::Model,
         equal: Option<&host::runtime::Equal<'_>>,
-        engine: Option<&crate::Engine>,
-        at: crate::Position,
+        engine: Option<&rawr_runtime::Engine>,
+        at: rawr_runtime::Position,
     ) -> RawrResult {
         if args.len() != self.operands.len() {
             return Err(EvalAltResult::ErrorRuntime(
@@ -287,19 +289,19 @@ impl Proof {
         // A field a pattern borrows is lent to the call alone, or to the
         // scope frame the call opens, which reaches it itself.
         let mut call = |args: &mut [&mut Dynamic]| {
-            crate::std_facade::panic::calling(self.caller.as_deref(), || {
+            rawr_runtime::std_facade::panic::calling(self.caller.as_deref(), || {
                 runtime.invoke(requirement, args, invocation, equal, engine)
             })
         };
         let result = if self.opens {
             call(args)
         } else {
-            crate::scope::opened(args, &mut call)
+            rawr_runtime::scope::opened(args, &mut call)
         };
 
         for (index, (operand, value)) in self.operands.iter().zip(args.iter()).enumerate() {
-            let observable =
-                operand.receiver && !matches!(self.receiver, Some(crate::receiver::Mode::Owned));
+            let observable = operand.receiver
+                && !matches!(self.receiver, Some(rawr_runtime::receiver::Mode::Owned));
             if observable && let Err(error) = operand.ty.validate(value, model, runtime) {
                 return Err(EvalAltResult::ErrorRuntime(
                         format!(
@@ -316,22 +318,22 @@ impl Proof {
         let result = result?;
 
         #[cfg(feature = "rust-import")]
-        if self.place && result.is::<crate::island::place::Place>() {
+        if self.place && result.is::<rawr_runtime::island::place::Place>() {
             return Ok(result);
         }
         // `Some` of a place, or `None`, of an `Option<&mut T>` the method
         // lends.
         #[cfg(feature = "rust-import")]
         if self.place
-            && crate::option::read(&result).is_some_and(|option| {
-                option.is_none_or(|inner| inner.is::<crate::island::place::Place>())
+            && rawr_runtime::option::read(&result).is_some_and(|option| {
+                option.is_none_or(|inner| inner.is::<rawr_runtime::island::place::Place>())
             })
         {
             return Ok(result);
         }
         // A scope frame the call made (D558 tier 1): what it makes is
         // checked by the adapter that makes it, in the frame.
-        if crate::scope::is_opening(&result) {
+        if rawr_runtime::scope::is_opening(&result) {
             return Ok(result);
         }
         // `[value, copies..]`: the value is the call's output, and each copy
@@ -351,7 +353,7 @@ impl Proof {
             .into())
         };
         if self.copies != 0
-            && let Some(given) = result.read_lock::<crate::Array>()
+            && let Some(given) = result.read_lock::<rawr_runtime::Array>()
             && given.len() == usize::from(self.copies) + 1
         {
             if let Err(error) = self.output.validate(&given[0], model, runtime) {
@@ -408,9 +410,10 @@ impl std::hash::Hash for Identity<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Operand, Proof, Type};
-    use crate::host::{facade, item, signature, type_ref};
-    use crate::program::{model::Model, GenerationId};
-    use crate::{host, resolve, Dynamic, Engine, Span};
+    use crate::resolve;
+    use rawr_runtime::host::{facade, item, signature, type_ref};
+    use rawr_runtime::program::{model::Model, GenerationId};
+    use rawr_runtime::{host, Dynamic, Engine, Span};
     use std::any::TypeId;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -425,24 +428,30 @@ mod tests {
         let first_item = first.items().next().unwrap().clone();
         let second_item = second.items().next().unwrap().clone();
         let operand = Operand::new(
-            Type::builtin("i64", TypeId::of::<crate::INT>()),
+            Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
             Span::NONE,
             false,
         );
         let first = Proof::new(
             first.fingerprint().clone(),
-            crate::host::facade::Dependency::new(first.root_path(), first.fingerprint().clone()),
+            rawr_runtime::host::facade::Dependency::new(
+                first.root_path(),
+                first.fingerprint().clone(),
+            ),
             &first_item,
             vec![operand.clone()].into_boxed_slice(),
-            Type::builtin("i64", TypeId::of::<crate::INT>()),
+            Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
             Span::NONE,
         );
         let second = Proof::new(
             second.fingerprint().clone(),
-            crate::host::facade::Dependency::new(second.root_path(), second.fingerprint().clone()),
+            rawr_runtime::host::facade::Dependency::new(
+                second.root_path(),
+                second.fingerprint().clone(),
+            ),
             &second_item,
             vec![operand].into_boxed_slice(),
-            Type::builtin("i64", TypeId::of::<crate::INT>()),
+            Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
             Span::NONE,
         );
 
@@ -456,11 +465,17 @@ mod tests {
     fn a_shared_operation_reports_each_calls_own_site() {
         let facade = list_facade(1);
         let item = facade.items().next().unwrap().clone();
-        let integer = || Type::builtin("i64", TypeId::of::<crate::INT>());
-        let first = Span::new(crate::Position::new(3, 5), crate::Position::new(3, 9));
+        let integer = || Type::builtin("i64", TypeId::of::<rawr_runtime::INT>());
+        let first = Span::new(
+            rawr_runtime::Position::new(3, 5),
+            rawr_runtime::Position::new(3, 9),
+        );
         let proof = Proof::new(
             facade.fingerprint().clone(),
-            crate::host::facade::Dependency::new(facade.root_path(), facade.fingerprint().clone()),
+            rawr_runtime::host::facade::Dependency::new(
+                facade.root_path(),
+                facade.fingerprint().clone(),
+            ),
             &item,
             vec![Operand::new(integer(), first, false)].into_boxed_slice(),
             integer(),
@@ -478,13 +493,13 @@ mod tests {
                     &empty_model(),
                     None,
                     None,
-                    crate::Position::new(line, 1),
+                    rawr_runtime::Position::new(line, 1),
                 )
                 .unwrap_err()
                 .position()
         };
-        assert_eq!(raised_at(3), crate::Position::new(3, 1));
-        assert_eq!(raised_at(40), crate::Position::new(40, 1));
+        assert_eq!(raised_at(3), rawr_runtime::Position::new(3, 1));
+        assert_eq!(raised_at(40), rawr_runtime::Position::new(40, 1));
     }
 
     /// A save that registers more of a crate's items changes its facade's
@@ -508,7 +523,7 @@ mod tests {
             builder.finish().unwrap()
         };
         assert_ne!(base.fingerprint(), grown.fingerprint());
-        let integer = || Type::builtin("i64", TypeId::of::<crate::INT>());
+        let integer = || Type::builtin("i64", TypeId::of::<rawr_runtime::INT>());
         let proof = |facade: &facade::Definition, operand: Type, span: Span| {
             let item = facade
                 .items()
@@ -517,7 +532,7 @@ mod tests {
                 .clone();
             Proof::new(
                 facade.fingerprint().clone(),
-                crate::host::facade::Dependency::new(
+                rawr_runtime::host::facade::Dependency::new(
                     facade.root_path(),
                     facade.fingerprint().clone(),
                 ),
@@ -527,7 +542,10 @@ mod tests {
                 span,
             )
         };
-        let moved = Span::new(crate::Position::new(518, 5), crate::Position::new(518, 40));
+        let moved = Span::new(
+            rawr_runtime::Position::new(518, 5),
+            rawr_runtime::Position::new(518, 40),
+        );
         assert_eq!(
             proof(&base, integer(), Span::NONE).symbol_id(),
             proof(&grown, integer(), moved).symbol_id()
@@ -547,11 +565,11 @@ mod tests {
     fn operation_proofs_retain_item_and_structural_type_facade_owners() {
         let item_facade = list_facade(1);
         let type_facade = named_list_facade("theme", 1);
-        let item_owner = crate::host::facade::Dependency::new(
+        let item_owner = rawr_runtime::host::facade::Dependency::new(
             item_facade.root_path(),
             item_facade.fingerprint().clone(),
         );
-        let type_owner = crate::host::facade::Dependency::new(
+        let type_owner = rawr_runtime::host::facade::Dependency::new(
             type_facade.root_path(),
             type_facade.fingerprint().clone(),
         );
@@ -585,19 +603,21 @@ mod tests {
     fn invocation_validates_operands_before_callback_and_results_afterward() {
         let facade = list_facade(1);
         let item = facade.items().next().unwrap().clone();
-        let owner =
-            crate::host::facade::Dependency::new(facade.root_path(), facade.fingerprint().clone());
+        let owner = rawr_runtime::host::facade::Dependency::new(
+            facade.root_path(),
+            facade.fingerprint().clone(),
+        );
         let proof = Proof::new(
             facade.fingerprint().clone(),
             owner,
             &item,
             vec![Operand::new(
-                Type::builtin("i64", TypeId::of::<crate::INT>()),
+                Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
                 Span::NONE,
                 false,
             )]
             .into_boxed_slice(),
-            Type::builtin("i64", TypeId::of::<crate::INT>()),
+            Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
             Span::NONE,
         );
         let calls = Arc::new(AtomicUsize::new(0));
@@ -635,8 +655,10 @@ mod tests {
     fn invocation_revalidates_an_observable_mutated_receiver() {
         let facade = mutable_facade();
         let item = facade.items().next().unwrap().clone();
-        let owner =
-            crate::host::facade::Dependency::new(facade.root_path(), facade.fingerprint().clone());
+        let owner = rawr_runtime::host::facade::Dependency::new(
+            facade.root_path(),
+            facade.fingerprint().clone(),
+        );
         let proof = Proof::new(
             facade.fingerprint().clone(),
             owner.clone(),
@@ -676,8 +698,10 @@ mod tests {
     #[test]
     fn selected_overload_fingerprints_dispatch_exact_runtime_contracts() {
         let facade = overload_facade(1);
-        let owner =
-            crate::host::facade::Dependency::new(facade.root_path(), facade.fingerprint().clone());
+        let owner = rawr_runtime::host::facade::Dependency::new(
+            facade.root_path(),
+            facade.fingerprint().clone(),
+        );
         let integer = facade
             .items()
             .find(|item| {
@@ -696,12 +720,12 @@ mod tests {
             owner.clone(),
             integer,
             vec![Operand::new(
-                Type::builtin("i64", TypeId::of::<crate::INT>()),
+                Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
                 Span::NONE,
                 false,
             )]
             .into_boxed_slice(),
-            Type::builtin("i64", TypeId::of::<crate::INT>()),
+            Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
             Span::NONE,
         );
         let string = Proof::new(
@@ -709,12 +733,12 @@ mod tests {
             owner,
             string,
             vec![Operand::new(
-                Type::builtin("String", TypeId::of::<crate::ImmutableString>()),
+                Type::builtin("String", TypeId::of::<rawr_runtime::ImmutableString>()),
                 Span::NONE,
                 false,
             )]
             .into_boxed_slice(),
-            Type::builtin("String", TypeId::of::<crate::ImmutableString>()),
+            Type::builtin("String", TypeId::of::<rawr_runtime::ImmutableString>()),
             Span::NONE,
         );
         assert_ne!(integer.runtime_requirement(), string.runtime_requirement());
@@ -736,13 +760,13 @@ mod tests {
             .invoke(&registry, None, &mut [&mut integer_value], &empty_model())
             .unwrap();
         assert_eq!(result.as_int().unwrap(), 42);
-        let mut string_value = Dynamic::from(crate::ImmutableString::from("forty-two"));
+        let mut string_value = Dynamic::from(rawr_runtime::ImmutableString::from("forty-two"));
         let result = string
             .invoke(&registry, None, &mut [&mut string_value], &empty_model())
             .unwrap();
-        assert_eq!(result.cast::<crate::ImmutableString>(), "forty-two");
+        assert_eq!(result.cast::<rawr_runtime::ImmutableString>(), "forty-two");
 
-        let mut wrong = Dynamic::from(crate::ImmutableString::from("wrong"));
+        let mut wrong = Dynamic::from(rawr_runtime::ImmutableString::from("wrong"));
         let error = integer
             .invoke(&registry, None, &mut [&mut wrong], &empty_model())
             .unwrap_err();
@@ -753,8 +777,10 @@ mod tests {
     #[test]
     fn a_requirement_remembers_its_binding_only_for_the_registry_that_served_it() {
         let facade = overload_facade(1);
-        let owner =
-            crate::host::facade::Dependency::new(facade.root_path(), facade.fingerprint().clone());
+        let owner = rawr_runtime::host::facade::Dependency::new(
+            facade.root_path(),
+            facade.fingerprint().clone(),
+        );
         let item = facade
             .items()
             .find(|item| {
@@ -766,12 +792,12 @@ mod tests {
             owner,
             item,
             vec![Operand::new(
-                Type::builtin("i64", TypeId::of::<crate::INT>()),
+                Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
                 Span::NONE,
                 false,
             )]
             .into_boxed_slice(),
-            Type::builtin("i64", TypeId::of::<crate::INT>()),
+            Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
             Span::NONE,
         );
         let registry = |offset: i64| {
@@ -798,7 +824,7 @@ mod tests {
                     &empty_model(),
                     None,
                     None,
-                    crate::Position::NONE,
+                    rawr_runtime::Position::NONE,
                 )
                 .unwrap()
                 .as_int()
@@ -815,7 +841,7 @@ mod tests {
     #[test]
     fn overload_runtime_rejects_a_foreign_facade_fingerprint() {
         let compiled = overload_facade(1);
-        let owner = crate::host::facade::Dependency::new(
+        let owner = rawr_runtime::host::facade::Dependency::new(
             compiled.root_path(),
             compiled.fingerprint().clone(),
         );
@@ -825,12 +851,12 @@ mod tests {
             owner.clone(),
             item,
             vec![Operand::new(
-                Type::builtin("i64", TypeId::of::<crate::INT>()),
+                Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
                 Span::NONE,
                 false,
             )]
             .into_boxed_slice(),
-            Type::builtin("i64", TypeId::of::<crate::INT>()),
+            Type::builtin("i64", TypeId::of::<rawr_runtime::INT>()),
             Span::NONE,
         );
         let foreign = overload_facade(2);
@@ -874,7 +900,7 @@ mod tests {
             .item(
                 item::Definition::intrinsic_method(
                     "Value::change",
-                    crate::receiver::Mode::Mutable,
+                    rawr_runtime::receiver::Mode::Mutable,
                     signature::Builder::new().finish(),
                 )
                 .unwrap(),

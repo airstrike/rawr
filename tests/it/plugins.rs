@@ -1,18 +1,18 @@
 use rawr::package::Compiler;
-use rawr::plugin::*;
-use rawr::{Engine, INT, Module};
+use rawr_runtime::plugin::*;
+use rawr_runtime::{Engine, INT, Module};
 
 mod test {
     use super::*;
 
     #[export_module]
     pub mod special_array_package {
-        use rawr::{Array, INT};
+        use rawr_runtime::{Array, INT};
 
         pub const MYSTIC_NUMBER: INT = 42;
 
         pub mod feature {
-            use rawr::{Array, Dynamic, EvalAltResult};
+            use rawr_runtime::{Array, Dynamic, EvalAltResult};
 
             #[rawr_fn(get = "foo", return_raw)]
             #[inline(always)]

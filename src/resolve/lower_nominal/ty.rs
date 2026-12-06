@@ -7,10 +7,10 @@ use super::{
     any_object, dyn_arguments, error_object, range, range_type_id, sequence, thread, Models,
     Nominal, ParseError, PreludeOp,
 };
-use crate::resolved;
-use crate::std_value::int::Kind;
-use crate::types::nominal;
-use crate::{type_def, Dynamic, ImmutableString, INT};
+use rawr_runtime::resolved;
+use rawr_runtime::std_value::int::Kind;
+use rawr_runtime::types::nominal;
+use rawr_runtime::{type_def, Dynamic, ImmutableString, INT};
 use std::any::TypeId;
 use std::collections::BTreeMap;
 #[cfg(feature = "rust-import")]
@@ -19,9 +19,9 @@ use std::collections::BTreeSet;
 #[derive(Clone, Debug, Eq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct HostTyProof {
-    pub(super) definition: crate::host::type_def::Definition,
-    pub(super) alias: Option<crate::host::type_def::Definition>,
-    pub(super) owner: Option<crate::host::facade::Dependency>,
+    pub(super) definition: rawr_runtime::host::type_def::Definition,
+    pub(super) alias: Option<rawr_runtime::host::type_def::Definition>,
+    pub(super) owner: Option<rawr_runtime::host::facade::Dependency>,
     /// The program function's `impl Trait` of a crate trait this type is
     /// the hidden type of, at the value that function gives (D1117): the
     /// value is lowered as this type and known by the bound. Two types
@@ -35,7 +35,7 @@ pub(super) struct HostTyProof {
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct OpaqueTag {
     /// The function whose output it is.
-    pub(super) function: crate::item::Key,
+    pub(super) function: rawr_runtime::item::Key,
     /// The bound's trait, by its path from its crate's root.
     pub(super) bound: ImmutableString,
     /// The function's type arguments at the call, by their parameters'
@@ -69,7 +69,7 @@ std::thread_local! {
 
 /// Each marked type by its mirror's identity (`Models::mirrored`).
 #[cfg(feature = "rust-import")]
-pub(super) type Mirrored = BTreeMap<crate::host::type_def::import::Identity, type_def::Id>;
+pub(super) type Mirrored = BTreeMap<rawr_runtime::host::type_def::import::Identity, type_def::Id>;
 
 #[cfg(feature = "rust-import")]
 std::thread_local! {
@@ -90,20 +90,22 @@ pub(super) fn lower_mirrors(mirrored: std::sync::Arc<Mirrored>) {
 
 /// The marked type `definition` mirrors in the program being lowered.
 #[cfg(feature = "rust-import")]
-pub(super) fn mirrored(definition: &crate::host::type_def::Definition) -> Option<type_def::Id> {
+pub(super) fn mirrored(
+    definition: &rawr_runtime::host::type_def::Definition,
+) -> Option<type_def::Id> {
     let identity = definition.identity().imported()?;
     MIRRORED.with_borrow(|mirrored| mirrored.get(identity).copied())
 }
 
 impl HostTyProof {
     pub(super) fn new(
-        definition: crate::host::type_def::Definition,
-        alias: Option<crate::host::type_def::Definition>,
-        owner: Option<crate::host::facade::Dependency>,
-    ) -> crate::Shared<Self> {
+        definition: rawr_runtime::host::type_def::Definition,
+        alias: Option<rawr_runtime::host::type_def::Definition>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
+    ) -> rawr_runtime::Shared<Self> {
         #[cfg(all(test, feature = "rust-import"))]
         HOST_TY_PROOF_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
-        crate::Shared::new(Self {
+        rawr_runtime::Shared::new(Self {
             definition,
             alias,
             owner,
@@ -113,8 +115,8 @@ impl HostTyProof {
 
     /// This type as the hidden type of the opaque output `tag` (D1117).
     #[cfg(feature = "rust-import")]
-    pub(super) fn tagged(&self, tag: OpaqueTag) -> crate::Shared<Self> {
-        crate::Shared::new(Self {
+    pub(super) fn tagged(&self, tag: OpaqueTag) -> rawr_runtime::Shared<Self> {
+        rawr_runtime::Shared::new(Self {
             opaque: Some(Box::new(tag)),
             ..self.clone()
         })
@@ -693,7 +695,7 @@ pub(super) enum PartialEqImpl {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) enum FnCandidate {
-    Script(crate::item::Key),
+    Script(rawr_runtime::item::Key),
     /// A crate's function, whose value is `()`: its type names it, as
     /// `text::warning` beside `text::default` is.
     #[cfg(feature = "rust-import")]
@@ -729,7 +731,7 @@ impl FnCandidate {
             (Self::Script(left), Self::Script(right)) => left == right,
             #[cfg(feature = "rust-import")]
             (Self::Imported { proof: left, .. }, Self::Imported { proof: right, .. }) => {
-                use crate::host::defined::Defined;
+                use rawr_runtime::host::defined::Defined;
                 Defined::of_item(&left.item, Some(&left.owner))
                     == Defined::of_item(&right.item, Some(&right.owner))
                     && left.parameters == right.parameters
@@ -771,7 +773,7 @@ pub(super) enum Ty {
     Callable {
         inputs: Box<[Ty]>,
         output: Box<Ty>,
-        item: Option<Box<crate::item::Value>>,
+        item: Option<Box<rawr_runtime::item::Value>>,
     },
     #[cfg(feature = "rust-import")]
     ImportedFunctionItem {
@@ -783,7 +785,7 @@ pub(super) enum Ty {
     ProfileMapper {
         input: Box<Ty>,
         output: Box<Ty>,
-        item: Box<crate::item::Value>,
+        item: Box<rawr_runtime::item::Value>,
         seal: [u8; 16],
     },
     #[cfg(feature = "rust-import")]
@@ -814,7 +816,7 @@ pub(super) enum Ty {
     /// A named function or non-capturing closure, which has its own type as
     /// in Rust and coerces to `fn` pointers and host callables.
     FnItem {
-        key: Box<crate::item::Key>,
+        key: Box<rawr_runtime::item::Key>,
         inputs: Box<[Ty]>,
         output: Box<Ty>,
     },
@@ -823,7 +825,7 @@ pub(super) enum Ty {
     /// its candidates so a host callable can take each exact item. At
     /// runtime, `[index, fn pointer]`.
     FnChoice {
-        keys: crate::Shared<Vec<FnCandidate>>,
+        keys: rawr_runtime::Shared<Vec<FnCandidate>>,
         inputs: Box<[Ty]>,
         output: Box<Ty>,
     },
@@ -857,8 +859,8 @@ pub(super) enum Ty {
     Range(Box<Ty>),
     /// `a..`, `..b`, `..=b` or `..` of `T` (`Unit` for `..`): std.s
     /// `RangeFrom<T>`, `RangeTo<T>`, `RangeToInclusive<T>` or `RangeFull`,
-    /// a `RangeFrom<Dynamic>` and kin at runtime (`crate::std_value::range::Open`).
-    OpenRange(crate::std_value::range::Open, Box<Ty>),
+    /// a `RangeFrom<Dynamic>` and kin at runtime (`rawr_runtime::std_value::range::Open`).
+    OpenRange(rawr_runtime::std_value::range::Open, Box<Ty>),
     /// Rust's `RangeInclusive<T>` of a crate's type, as iced's
     /// `Radians::RANGE` is: a `RangeInclusive<Dynamic>` of its two bounds
     /// at runtime.
@@ -882,7 +884,7 @@ pub(super) enum Ty {
         target: Box<Ty>,
     },
     Host {
-        proof: crate::Shared<HostTyProof>,
+        proof: rawr_runtime::Shared<HostTyProof>,
         arguments: Box<[Ty]>,
     },
     /// A script struct or enum, with its type arguments when generic.
@@ -907,9 +909,9 @@ pub(super) enum Ty {
     /// which `compare_value` orders backwards.
     Reverse(Box<Ty>),
     /// `std::borrow::Cow<'_, B>` of its borrowed type `B` (`str`, `[T]` or
-    /// a sized `T`): a `crate::std_value::cow::Value` at runtime.
+    /// a sized `T`): a `rawr_runtime::std_value::cow::Value` at runtime.
     Cow(Box<Ty>),
-    /// `std::cell::RefCell<T>` or `std::cell::Cell<T>`: a `crate::std_value::cell::Cell` at
+    /// `std::cell::RefCell<T>` or `std::cell::Cell<T>`: a `rawr_runtime::std_value::cell::Cell` at
     /// runtime, which every copy of it shares (`cell.rs`).
     Cell(CellKind, Box<Ty>),
     /// `std::thread::JoinHandle<T>`, `std::sync::mpsc::Sender<T>` or
@@ -927,8 +929,8 @@ pub(super) enum Ty {
         #[cfg_attr(
             feature = "rust-import",
             serde(
-                serialize_with = "crate::stored::text::serialize_optional",
-                deserialize_with = "crate::stored::text::deserialize_optional"
+                serialize_with = "rawr_runtime::stored::text::serialize_optional",
+                deserialize_with = "rawr_runtime::stored::text::deserialize_optional"
             )
         )]
         Option<Std>,
@@ -1033,7 +1035,7 @@ impl Auto {
                 declared
                     .supertraits
                     .0
-                    .contains(crate::capability::Kind::Send)
+                    .contains(rawr_runtime::capability::Kind::Send)
             })
     }
 
@@ -1153,7 +1155,7 @@ impl Ty {
                 Nominal::Struct { .. } => "struct",
             },
             Self::Host { proof, .. } => match proof.definition.shape() {
-                crate::host::type_def::Shape::Enum { .. } => "enum",
+                rawr_runtime::host::type_def::Shape::Enum { .. } => "enum",
                 _ => "struct",
             },
             Self::Fn { .. } | Self::FnChoice { .. } => "fn pointer",
@@ -1161,7 +1163,7 @@ impl Ty {
             Self::Dyn(..) => "trait object",
             Self::Param(_, Parameter::Opaque(..)) => "opaque type",
             Self::Param(name, _)
-                if crate::item::type_ref::projection_parameter_name(name).is_some() =>
+                if rawr_runtime::item::type_ref::projection_parameter_name(name).is_some() =>
             {
                 "associated type"
             }
@@ -1202,7 +1204,7 @@ impl Ty {
     #[cfg(feature = "rust-import")]
     pub(super) fn collect_dependencies(
         &self,
-        dependencies: &mut BTreeSet<crate::host::facade::Dependency>,
+        dependencies: &mut BTreeSet<rawr_runtime::host::facade::Dependency>,
     ) {
         match self {
             Self::Callable { inputs, output, .. } => {
@@ -1370,7 +1372,7 @@ impl Ty {
         }
         if let Some((item, _)) = ty.iterator_item() {
             let peekable = matches!(ty, resolved::Type::Path(path)
-                if path.name.as_str() == crate::item::type_ref::PEEKABLE_TYPE);
+                if path.name.as_str() == rawr_runtime::item::type_ref::PEEKABLE_TYPE);
             let traits = if peekable {
                 Traits::PEEKABLE
             } else {
@@ -1419,14 +1421,14 @@ impl Ty {
             resolved::Type::Path(_) if ty.is_str() => Self::Str,
             resolved::Type::Path(path) => match &path.target {
                 resolved::Target::Builtin => match path.name.as_str() {
-                    crate::item::type_ref::NEVER_TYPE => Self::Never,
-                    name if let Some(value) = crate::item::type_ref::const_value(name) => {
+                    rawr_runtime::item::type_ref::NEVER_TYPE => Self::Never,
+                    name if let Some(value) = rawr_runtime::item::type_ref::const_value(name) => {
                         Self::Const(value.text().into())
                     }
                     "bool" => Self::Bool,
                     "char" => Self::Char,
                     "String" => Self::String,
-                    crate::resolved::UNSIZED_STR => Self::UnsizedStr,
+                    rawr_runtime::resolved::UNSIZED_STR => Self::UnsizedStr,
                     "Ordering" => Self::Ordering,
                     "Arguments" => Self::Arguments,
                     "Duration" => Self::Time(Time::Duration),
@@ -1447,15 +1449,16 @@ impl Ty {
                         }
                         _ => Self::InclusiveRange(Int::I64),
                     },
-                    "RangeFull" => {
-                        Self::OpenRange(crate::std_value::range::Open::Full, Box::new(Self::Unit))
-                    }
+                    "RangeFull" => Self::OpenRange(
+                        rawr_runtime::std_value::range::Open::Full,
+                        Box::new(Self::Unit),
+                    ),
                     name @ ("Range" | "RangeFrom" | "RangeTo" | "RangeToInclusive") => {
                         let element = match path.arguments.first() {
                             Some(resolved::Argument::Type(element)) => Self::from_resolved(element),
                             _ => Self::Unknown,
                         };
-                        match crate::std_value::range::Open::named(name) {
+                        match rawr_runtime::std_value::range::Open::named(name) {
                             Some(open) => Self::OpenRange(open, Box::new(element)),
                             None => Self::Range(Box::new(element)),
                         }
@@ -1555,7 +1558,10 @@ impl Ty {
             } => {
                 let mut name = fn_type_spelled(parameters(input), output, models, spelling);
                 if let Some(item) = item {
-                    name += &format!(" {{{}}}", crate::host::path::public(&item.item.path()));
+                    name += &format!(
+                        " {{{}}}",
+                        rawr_runtime::host::path::public(&item.item.path())
+                    );
                 }
                 name.into()
             }
@@ -1576,7 +1582,7 @@ impl Ty {
             }
             Self::FloatRange => format!("{}<f64>", self.std_head(models)).into(),
             Self::String
-            | Self::OpenRange(crate::std_value::range::Open::Full, _)
+            | Self::OpenRange(rawr_runtime::std_value::range::Open::Full, _)
             | Self::Ordering
             | Self::Time(_)
             | Self::ParseError(_) => self.std_head(models).as_ref().into(),
@@ -1728,7 +1734,7 @@ impl Ty {
                     .join(", ")
             )
             .into(),
-            Self::Param(name, _) => crate::item::type_ref::projection_parameter_name(name)
+            Self::Param(name, _) => rawr_runtime::item::type_ref::projection_parameter_name(name)
                 .map_or_else(|| name.clone(), ImmutableString::from),
             Self::Const(name) => name.clone(),
             Self::Projection(base, _, name) => {
@@ -1752,33 +1758,39 @@ impl Ty {
         match self {
             Self::Never => Some(TypeId::of::<Dynamic>()),
             Self::Unit => Some(TypeId::of::<()>()),
-            Self::Callable { .. } => Some(TypeId::of::<crate::item::Value>()),
-            Self::Fn { .. } | Self::FnItem { .. } => Some(TypeId::of::<crate::FnPtr>()),
+            Self::Callable { .. } => Some(TypeId::of::<rawr_runtime::item::Value>()),
+            Self::Fn { .. } | Self::FnItem { .. } => Some(TypeId::of::<rawr_runtime::FnPtr>()),
             Self::Array { .. }
             | Self::Tuple(_)
             | Self::FnChoice { .. }
             | Self::Iter(..)
-            | Self::Keyed(..) => Some(TypeId::of::<crate::Array>()),
+            | Self::Keyed(..) => Some(TypeId::of::<rawr_runtime::Array>()),
             Self::Reverse(_) => Some(TypeId::of::<std::cmp::Reverse<Dynamic>>()),
-            Self::Cow(_) => Some(TypeId::of::<crate::std_value::cow::Value>()),
-            Self::Cell(..) => Some(TypeId::of::<crate::std_value::cell::Cell>()),
+            Self::Cow(_) => Some(TypeId::of::<rawr_runtime::std_value::cow::Value>()),
+            Self::Cell(..) => Some(TypeId::of::<rawr_runtime::std_value::cell::Cell>()),
             Self::Thread(kind, _) => match kind {
-                thread::Kind::JoinHandle => Some(TypeId::of::<crate::eval::threads::Handle>()),
+                thread::Kind::JoinHandle => {
+                    Some(TypeId::of::<rawr_runtime::eval::threads::Handle>())
+                }
                 thread::Kind::ScopedJoinHandle => {
-                    Some(TypeId::of::<crate::eval::threads::Handle>())
+                    Some(TypeId::of::<rawr_runtime::eval::threads::Handle>())
                 }
                 thread::Kind::Scope => Some(TypeId::of::<thread::Scope>()),
                 thread::Kind::Sender => Some(TypeId::of::<thread::Sender>()),
                 thread::Kind::SyncSender => Some(TypeId::of::<thread::SyncSender>()),
-                thread::Kind::Receiver => Some(TypeId::of::<crate::std_value::thread::Receiver>()),
+                thread::Kind::Receiver => {
+                    Some(TypeId::of::<rawr_runtime::std_value::thread::Receiver>())
+                }
                 thread::Kind::SendError => Some(TypeId::of::<thread::SendError>()),
                 thread::Kind::Panic => Some(TypeId::of::<thread::Panic>()),
                 // No value is made: no lock rawr runs is poisoned.
                 thread::Kind::PoisonError => Some(TypeId::of::<Dynamic>()),
-                thread::Kind::LocalKey => Some(TypeId::of::<crate::eval::thread_local::LocalKey>()),
+                thread::Kind::LocalKey => {
+                    Some(TypeId::of::<rawr_runtime::eval::thread_local::LocalKey>())
+                }
             },
-            Self::Option(_) => Some(TypeId::of::<crate::option::Value>()),
-            Self::Result(..) => Some(TypeId::of::<crate::result::Value>()),
+            Self::Option(_) => Some(TypeId::of::<rawr_runtime::option::Value>()),
+            Self::Result(..) => Some(TypeId::of::<rawr_runtime::result::Value>()),
             #[cfg(feature = "rust-import")]
             Self::ImportedFunctionItem { .. } => None,
             #[cfg(feature = "rust-import")]
@@ -1790,20 +1802,20 @@ impl Ty {
             // An `i128` or a `u128` is an `i64` or, past it, boxed: any value.
             Self::Int(kind) if kind.wide() => None,
             Self::Int(_) => Some(TypeId::of::<INT>()),
-            Self::Float(_) => Some(TypeId::of::<crate::FLOAT>()),
+            Self::Float(_) => Some(TypeId::of::<rawr_runtime::FLOAT>()),
             Self::String | Self::UnsizedStr | Self::Str => Some(TypeId::of::<ImmutableString>()),
             Self::InclusiveRange(_) => Some(TypeId::of::<std::ops::RangeInclusive<INT>>()),
-            Self::FloatRange => Some(TypeId::of::<std::ops::RangeInclusive<crate::FLOAT>>()),
+            Self::FloatRange => Some(TypeId::of::<std::ops::RangeInclusive<rawr_runtime::FLOAT>>()),
             Self::Range(element) => Some(range_type_id(element)),
             Self::InclusiveOf(_) => Some(TypeId::of::<std::ops::RangeInclusive<Dynamic>>()),
             Self::OpenRange(open, _) => Some(range::type_id(*open)),
             Self::Ordering => Some(TypeId::of::<INT>()),
             Self::Time(Time::Duration) => Some(TypeId::of::<std::time::Duration>()),
-            Self::Time(Time::Instant) => Some(TypeId::of::<crate::Instant>()),
+            Self::Time(Time::Instant) => Some(TypeId::of::<rawr_runtime::Instant>()),
             Self::ParseError(_) | Self::Arguments => Some(TypeId::of::<ImmutableString>()),
             Self::Reference { target, .. } | Self::Boxed(target) => target.native_type_id(models),
-            Self::Counted(..) => Some(TypeId::of::<crate::std_value::counted::Counted>()),
-            Self::Weak(..) => Some(TypeId::of::<crate::std_value::counted::Weak>()),
+            Self::Counted(..) => Some(TypeId::of::<rawr_runtime::std_value::counted::Counted>()),
+            Self::Weak(..) => Some(TypeId::of::<rawr_runtime::std_value::counted::Weak>()),
             Self::Host { proof, .. } => proof.definition.native_identity(),
 
             Self::Script(id, ..) => Some(match models.definition(*id) {
@@ -1839,35 +1851,35 @@ impl Ty {
         [
             TypeId::of::<Dynamic>(),
             TypeId::of::<()>(),
-            TypeId::of::<crate::item::Value>(),
-            TypeId::of::<crate::FnPtr>(),
-            TypeId::of::<crate::Array>(),
+            TypeId::of::<rawr_runtime::item::Value>(),
+            TypeId::of::<rawr_runtime::FnPtr>(),
+            TypeId::of::<rawr_runtime::Array>(),
             TypeId::of::<std::cmp::Reverse<Dynamic>>(),
-            TypeId::of::<crate::std_value::cow::Value>(),
-            TypeId::of::<crate::std_value::cell::Cell>(),
-            TypeId::of::<crate::eval::threads::Handle>(),
+            TypeId::of::<rawr_runtime::std_value::cow::Value>(),
+            TypeId::of::<rawr_runtime::std_value::cell::Cell>(),
+            TypeId::of::<rawr_runtime::eval::threads::Handle>(),
             TypeId::of::<thread::Scope>(),
             TypeId::of::<thread::Sender>(),
             TypeId::of::<thread::SyncSender>(),
-            TypeId::of::<crate::std_value::thread::Receiver>(),
+            TypeId::of::<rawr_runtime::std_value::thread::Receiver>(),
             TypeId::of::<thread::SendError>(),
             TypeId::of::<thread::Panic>(),
-            TypeId::of::<crate::option::Value>(),
-            TypeId::of::<crate::result::Value>(),
+            TypeId::of::<rawr_runtime::option::Value>(),
+            TypeId::of::<rawr_runtime::result::Value>(),
             TypeId::of::<bool>(),
             TypeId::of::<char>(),
             TypeId::of::<INT>(),
-            TypeId::of::<crate::FLOAT>(),
+            TypeId::of::<rawr_runtime::FLOAT>(),
             TypeId::of::<ImmutableString>(),
             TypeId::of::<std::ops::RangeInclusive<INT>>(),
-            TypeId::of::<std::ops::RangeInclusive<crate::FLOAT>>(),
+            TypeId::of::<std::ops::RangeInclusive<rawr_runtime::FLOAT>>(),
             TypeId::of::<std::ops::Range<INT>>(),
-            TypeId::of::<std::ops::Range<crate::FLOAT>>(),
+            TypeId::of::<std::ops::Range<rawr_runtime::FLOAT>>(),
             TypeId::of::<std::ops::RangeInclusive<Dynamic>>(),
             TypeId::of::<std::time::Duration>(),
-            TypeId::of::<crate::Instant>(),
-            TypeId::of::<crate::std_value::counted::Counted>(),
-            TypeId::of::<crate::std_value::counted::Weak>(),
+            TypeId::of::<rawr_runtime::Instant>(),
+            TypeId::of::<rawr_runtime::std_value::counted::Counted>(),
+            TypeId::of::<rawr_runtime::std_value::counted::Weak>(),
             TypeId::of::<nominal::Struct>(),
             TypeId::of::<nominal::Enum>(),
             TypeId::of::<error_object::ErrorObject>(),
@@ -1876,11 +1888,12 @@ impl Ty {
         .into_iter()
     }
 
-    pub(super) fn invocation(&self) -> Option<&crate::host::type_def::Definition> {
+    pub(super) fn invocation(&self) -> Option<&rawr_runtime::host::type_def::Definition> {
         match self {
             Self::Reference { target, .. } => target.invocation(),
             Self::Host { proof, .. }
-                if proof.definition.storage() == crate::host::type_def::Storage::Invocation =>
+                if proof.definition.storage()
+                    == rawr_runtime::host::type_def::Storage::Invocation =>
             {
                 Some(&proof.definition)
             }
@@ -1905,7 +1918,7 @@ impl Ty {
         }
     }
 
-    pub(super) fn host(&self) -> Option<&crate::host::type_def::Definition> {
+    pub(super) fn host(&self) -> Option<&rawr_runtime::host::type_def::Definition> {
         match self {
             Self::Reference { target, .. } => target.host(),
             Self::Host { proof, .. } => Some(&proof.definition),
@@ -1913,7 +1926,7 @@ impl Ty {
         }
     }
 
-    pub(super) fn host_alias(&self) -> Option<&crate::host::type_def::Definition> {
+    pub(super) fn host_alias(&self) -> Option<&rawr_runtime::host::type_def::Definition> {
         match self {
             Self::Reference { target, .. } => target.host_alias(),
             Self::Host { proof, .. } => match proof.definition.identity().imported() {
@@ -1928,9 +1941,9 @@ impl Ty {
     pub(super) fn imported_alias_context(
         &self,
     ) -> Option<(
-        &crate::host::type_def::import::Identity,
-        &crate::host::facade::Dependency,
-        Option<&crate::host::type_def::Definition>,
+        &rawr_runtime::host::type_def::import::Identity,
+        &rawr_runtime::host::facade::Dependency,
+        Option<&rawr_runtime::host::type_def::Definition>,
     )> {
         match self {
             Self::Reference { target, .. } => target.imported_alias_context(),
@@ -1951,15 +1964,15 @@ impl Ty {
         }
     }
 
-    pub(super) fn usage(&self) -> crate::host::usage::Policy {
+    pub(super) fn usage(&self) -> rawr_runtime::host::usage::Policy {
         match self {
             Self::Host { proof, .. } => proof.definition.usage(),
             #[cfg(feature = "rust-import")]
-            Self::ImportedFunctionItem { .. } => crate::host::usage::Policy::Ordinary,
+            Self::ImportedFunctionItem { .. } => rawr_runtime::host::usage::Policy::Ordinary,
             #[cfg(feature = "rust-import")]
-            Self::ProfileMapper { .. } => crate::host::usage::Policy::Ordinary,
+            Self::ProfileMapper { .. } => rawr_runtime::host::usage::Policy::Ordinary,
             #[cfg(feature = "rust-import")]
-            Self::ProfileMessage { .. } => crate::host::usage::Policy::Ordinary,
+            Self::ProfileMessage { .. } => rawr_runtime::host::usage::Policy::Ordinary,
             Self::Never
             | Self::Unit
             | Self::Callable { .. }
@@ -2002,7 +2015,7 @@ impl Ty {
             | Self::Dyn(..)
             | Self::Const(_)
             | Self::Infer(_)
-            | Self::Unknown => crate::host::usage::Policy::Ordinary,
+            | Self::Unknown => rawr_runtime::host::usage::Policy::Ordinary,
         }
     }
 
@@ -2067,11 +2080,12 @@ impl Spelling {
     fn host(self, proof: &HostTyProof, models: &Models) -> ImmutableString {
         match self {
             Self::Display => host_type_name(proof, models),
-            Self::Identity => {
-                crate::host::defined::Defined::of_type(&proof.definition, proof.owner.as_ref())
-                    .written()
-                    .into()
-            }
+            Self::Identity => rawr_runtime::host::defined::Defined::of_type(
+                &proof.definition,
+                proof.owner.as_ref(),
+            )
+            .written()
+            .into(),
         }
     }
 }
@@ -2138,7 +2152,7 @@ pub(super) fn parameters(input: &Ty) -> &[Ty] {
 /// crate's root (`iced_core::text::Span`, `host::path::public`). Every type
 /// a message names goes through here, by way of [`Ty::name`].
 pub(super) fn host_type_name(proof: &HostTyProof, models: &Models) -> ImmutableString {
-    use crate::host::path::{is_hidden, public};
+    use rawr_runtime::host::path::{is_hidden, public};
     if let Some(alias) = proof.alias.as_ref().map(|alias| alias.path())
         && !is_hidden(&alias)
     {
@@ -2146,7 +2160,7 @@ pub(super) fn host_type_name(proof: &HostTyProof, models: &Models) -> ImmutableS
     }
     #[cfg(feature = "rust-import")]
     if let Some(identity) = proof.definition.identity().imported() {
-        use crate::host::path::through_source_dependency;
+        use rawr_runtime::host::path::through_source_dependency;
         let imported = models
             .imports
             .range((models.context, ImmutableString::new())..)
@@ -2220,12 +2234,12 @@ pub(super) fn same_head(left: &Ty, right: &Ty) -> bool {
 }
 
 pub(super) fn same_host_definition(
-    left: &crate::host::type_def::Definition,
-    left_owner: &Option<crate::host::facade::Dependency>,
-    right: &crate::host::type_def::Definition,
-    right_owner: &Option<crate::host::facade::Dependency>,
+    left: &rawr_runtime::host::type_def::Definition,
+    left_owner: &Option<rawr_runtime::host::facade::Dependency>,
+    right: &rawr_runtime::host::type_def::Definition,
+    right_owner: &Option<rawr_runtime::host::facade::Dependency>,
 ) -> bool {
-    use crate::host::defined::Defined;
+    use rawr_runtime::host::defined::Defined;
     Defined::of_type(left, left_owner.as_ref()) == Defined::of_type(right, right_owner.as_ref())
 }
 

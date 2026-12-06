@@ -185,7 +185,10 @@ pub(super) fn floor_root(
         .into_iter()
         .flat_map(|table| rebased(table, without).into_iter())
         .map(|(key, _)| key.to_string())
-        .filter(|key| key != crate::cargo::config::INTERNAL_ALIAS);
+        .filter(|key| {
+            key != crate::cargo::config::INTERNAL_ALIAS
+                && key != crate::cargo::config::RUNTIME_ALIAS
+        });
     let loaded = members
         .iter()
         .filter(|member| !matches!(member, Member::Floor { .. }))
@@ -202,7 +205,7 @@ pub(super) fn floor_root(
          pub use ::{BASE_KEY}::__rawr_runner::{{Adapter, Surface}};\n\
          #[cfg(all(unix, not(target_arch = \"wasm32\")))]\n\
          #[doc(hidden)]\n\
-         pub use __rawr_internal::piece::Registration;\n\
+         pub use __rawr_runtime::piece::Registration;\n\
          /// Emit a piece's registration of `$surface`, a `&'static Surface`,\n\
          /// which runs `$setup`, the registrations the piece adds, each time\n\
          /// it is read: each registers once, whoever runs it first.\n\

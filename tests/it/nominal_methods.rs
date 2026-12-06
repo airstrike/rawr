@@ -1,7 +1,7 @@
 use rawr::package::Compiler;
 use rawr::resolve::Category;
 use rawr::resolve::compile;
-use rawr::{Dynamic, Engine, Position, Scope};
+use rawr_runtime::{Dynamic, Engine, Position, Scope};
 
 #[test]
 fn mutable_and_shared_receivers_execute_with_typed_parameters_and_outputs() {

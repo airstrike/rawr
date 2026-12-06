@@ -17,7 +17,7 @@ impl<'a> Parser<'a> {
         &self,
         name: &str,
         depth: usize,
-    ) -> Option<crate::item::constant::Value> {
+    ) -> Option<rawr_runtime::item::constant::Value> {
         if depth > CONSTANT_DEPTH {
             return None;
         }
@@ -81,7 +81,7 @@ impl<'a> Parser<'a> {
         if plain_initializer(tokens.iter()) {
             return None;
         }
-        let kept = crate::place::statics::KEPT;
+        let kept = rawr_runtime::place::statics::KEPT;
         Some(format!("{kept}{}", self.item_key(definition, &tokens)).into())
     }
 
@@ -586,8 +586,8 @@ impl<'a> Parser<'a> {
             ty,
             span,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin()
     }
@@ -640,7 +640,7 @@ impl Place {
 
 /// The bytes of the file at `target`, when the program may read it.
 pub(super) fn included(
-    access: &crate::Access,
+    access: &rawr_runtime::Access,
     target: &std::path::Path,
 ) -> std::io::Result<Vec<u8>> {
     access.read(target).and_then(|()| std::fs::read(target))

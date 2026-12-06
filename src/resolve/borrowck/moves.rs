@@ -8,7 +8,7 @@
 //! binding, a closure's capture by value) and the body's control flow.
 
 use super::{describe, Access, Block, Body, Fact, Place, Point};
-use crate::Span;
+use rawr_runtime::Span;
 
 /// A use of a place that may have been moved: rustc's E0382.
 #[derive(Clone, Debug, PartialEq, Eq)]

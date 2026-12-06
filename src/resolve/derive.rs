@@ -1,10 +1,10 @@
 //! Derive resolution: the capabilities each of a program's nominal types
 //! gets from its derives and impls, checked as rustc checks them.
 
-use crate::capability::{Kind, Set};
 use crate::resolve::{item, std_path, Error, Expansion, LocatedError};
-use crate::resolved;
-use crate::{program, std_table, type_def, ImmutableString, Span};
+use rawr_runtime::capability::{Kind, Set};
+use rawr_runtime::resolved;
+use rawr_runtime::{program, std_table, type_def, ImmutableString, Span};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -68,9 +68,9 @@ fn std_derive(path: &[&str]) -> Option<Kind> {
 /// What the derive `path`, written in a file whose imports are `uses`,
 /// names.
 fn derive_target(
-    path: &crate::item::type_ref::Path,
+    path: &rawr_runtime::item::type_ref::Path,
     uses: &[&item::Use],
-    host: &crate::host::Registry,
+    host: &rawr_runtime::host::Registry,
 ) -> Derive {
     let segments = path
         .segments
@@ -133,7 +133,7 @@ pub(crate) type Expanded = BTreeMap<(program::source::Id, Span), Loaded>;
 
 pub(crate) fn resolve(
     items: &[item::Shell],
-    host: &crate::host::Registry,
+    host: &rawr_runtime::host::Registry,
     expanded: &Expanded,
 ) -> Result<BTreeMap<type_def::Id, Set>, LocatedError> {
     let mut requests = BTreeMap::new();
@@ -143,12 +143,8 @@ pub(crate) fn resolve(
             uses.entry(shell.source).or_default().push(used);
         }
     }
-    let derive =
-        |source: program::source::Id, path: &crate::item::type_ref::Path| match derive_target(
-            path,
-            uses.get(&source).map_or(&[][..], Vec::as_slice),
-            host,
-        ) {
+    let derive = |source: program::source::Id, path: &rawr_runtime::item::type_ref::Path| {
+        match derive_target(path, uses.get(&source).map_or(&[][..], Vec::as_slice), host) {
             Derive::Crate(resolved) => match expanded.get(&(source, path.span)) {
                 Some(loaded) if loaded.resolved == resolved => {
                     Derive::Expanded(loaded.helpers.clone())
@@ -156,7 +152,8 @@ pub(crate) fn resolve(
                 _ => Derive::Crate(resolved),
             },
             target => target,
-        };
+        }
+    };
     let mut unexpanded = Vec::new();
 
     for shell in items {
@@ -223,7 +220,7 @@ pub(crate) fn resolve(
         // An item whose crate derive isn't expanded yet is rustc's to
         // expand first, and its attributes are checked once it is.
         if request.unexpanded.is_empty() {
-            let members: Vec<&crate::item::Attribute> = match &shell.kind {
+            let members: Vec<&rawr_runtime::item::Attribute> = match &shell.kind {
                 item::Kind::Struct(item) => item
                     .fields
                     .iter()
@@ -520,7 +517,7 @@ fn objects(items: &[item::Shell]) -> BTreeMap<ImmutableString, Set> {
 /// or a path names it.
 fn native_objects<'a>(
     members: impl IntoIterator<Item = &'a resolved::Type>,
-    host: &crate::host::Registry,
+    host: &rawr_runtime::host::Registry,
     objects: &mut BTreeMap<ImmutableString, Set>,
 ) {
     #[cfg(feature = "rust-import")]
@@ -542,7 +539,7 @@ fn native_objects<'a>(
                     if !resolved::is_native_trait(name) || objects.contains_key(name) {
                         continue;
                     }
-                    let Some(header) = crate::host::path::Path::parse(name)
+                    let Some(header) = rawr_runtime::host::path::Path::parse(name)
                         .ok()
                         .and_then(|path| host.trait_header(&path))
                     else {
@@ -581,7 +578,7 @@ fn supertraits_give(supertraits: &[ImmutableString]) -> Set {
 /// ([`crate::resolve::attribute::unknown`]).
 fn attributes_in_scope<'a>(
     shell: &item::Shell,
-    attributes: impl IntoIterator<Item = &'a crate::item::Attribute>,
+    attributes: impl IntoIterator<Item = &'a rawr_runtime::item::Attribute>,
     uses: &BTreeMap<program::source::Id, Vec<&item::Use>>,
     helpers: &[ImmutableString],
 ) -> Result<(), LocatedError> {
@@ -594,9 +591,9 @@ fn attributes_in_scope<'a>(
 
 impl Request {
     fn new(
-        derive: &dyn Fn(program::source::Id, &crate::item::type_ref::Path) -> Derive,
+        derive: &dyn Fn(program::source::Id, &rawr_runtime::item::type_ref::Path) -> Derive,
         source: program::source::Id,
-        header: &crate::item::Header,
+        header: &rawr_runtime::item::Header,
         owner: &str,
         owner_span: Span,
         kind: type_def::Kind,
@@ -627,7 +624,7 @@ impl Request {
                     // (D740).
                     Derive::Crate(path) => {
                         unexpanded.push((
-                            crate::item::written_path(argument).into(),
+                            rawr_runtime::item::written_path(argument).into(),
                             path,
                             argument.span,
                         ));
@@ -735,7 +732,7 @@ impl Request {
         {
             Some(ty) => format!(
                 "the field or variant payload `{}` doesn't implement `{}`",
-                crate::resolved::full_type_name(ty),
+                rawr_runtime::resolved::full_type_name(ty),
                 capability.name()
             )
             .into(),
@@ -899,7 +896,8 @@ pub(crate) fn compares_with_self(arguments: &[resolved::Type], owner: &resolved:
                 argument,
                 resolved::Type::Path(resolved::Path { name, target: resolved::Target::Parameter, .. })
                     if name.as_str() == "Self"
-            ) || crate::resolved::full_type_name(argument) == crate::resolved::full_type_name(owner)
+            ) || rawr_runtime::resolved::full_type_name(argument)
+                == rawr_runtime::resolved::full_type_name(owner)
         }
         _ => false,
     }
@@ -909,7 +907,7 @@ pub(crate) fn compares_with_self(arguments: &[resolved::Type], owner: &resolved:
 /// the capability's trait for the std type it stands for. Each such type
 /// owns its value, so it is `Send` and `Static`.
 pub(crate) fn builtin_supports(name: &str, capability: Kind) -> bool {
-    let Some(key) = std_path::builtin_key(crate::host::runtime_builtin(name)) else {
+    let Some(key) = std_path::builtin_key(rawr_runtime::host::runtime_builtin(name)) else {
         return false;
     };
     match capability.std_trait() {
@@ -921,8 +919,9 @@ pub(crate) fn builtin_supports(name: &str, capability: Kind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Kind;
-    use crate::host::facade;
-    use crate::{capability, resolve, Engine, ImmutableString};
+    use crate::resolve;
+    use rawr_runtime::host::facade;
+    use rawr_runtime::{capability, Engine, ImmutableString};
 
     struct Opaque;
 
@@ -991,7 +990,7 @@ mod tests {
                     supertraits.iter().map(|path| (*path).into()).collect(),
                 )
                 .unwrap();
-            let mut allocation = crate::host::TestImportAllocation::default();
+            let mut allocation = rawr_runtime::host::TestImportAllocation::default();
             let (facade, _) = builder
                 .finish_imported(Box::default(), &mut allocation)
                 .unwrap();

@@ -12,10 +12,10 @@
 //! macros' expansions are (`parser::item_macro`), and calls among its items
 //! expand in turn.
 
-use crate::item::MacroCall;
-use crate::parser::item::Expansion;
 use crate::resolve::package::Failure;
-use crate::{host, ImmutableString};
+use rawr_runtime::item::MacroCall;
+use rawr_runtime::parser::item::Expansion;
+use rawr_runtime::{host, ImmutableString};
 
 /// The most calls one source's expansions make, a bound on a macro that
 /// keeps expanding to more calls.
@@ -143,18 +143,19 @@ impl super::Graph {
                     None => continue,
                 };
                 let first = parsed.items().len();
-                let nested =
-                    crate::parser::item::lay_out_call(parsed, &call, &name, &expansion, &features)
-                        .map_err(|error| Failure {
-                            primary: source,
-                            secondary: None,
-                            error: crate::resolve::Error::Syntax {
-                                message: error.0.to_string().into(),
-                                label: ImmutableString::new(),
-                                help: None,
-                                at: call.span,
-                            },
-                        })?;
+                let nested = rawr_runtime::parser::item::lay_out_call(
+                    parsed, &call, &name, &expansion, &features,
+                )
+                .map_err(|error| Failure {
+                    primary: source,
+                    secondary: None,
+                    error: crate::resolve::Error::Syntax {
+                        message: error.0.to_string().into(),
+                        label: ImmutableString::new(),
+                        help: None,
+                        at: call.span,
+                    },
+                })?;
                 if let Some(nested) = nested {
                     laid = true;
                     added.get_or_insert(first);
@@ -195,7 +196,7 @@ impl super::Graph {
         &mut self,
         index: usize,
         first: usize,
-        features: &crate::features::Enabled,
+        features: &rawr_runtime::features::Enabled,
     ) -> Result<(), Failure> {
         let parent = self.units[index].source;
         let items = self.units[index].parsed.items();
@@ -207,7 +208,7 @@ impl super::Graph {
             .zip(ordinals)
             .skip(first)
             .filter_map(|(item, ordinal)| match item {
-                crate::item::Parsed::Module(module) => Some((
+                rawr_runtime::item::Parsed::Module(module) => Some((
                     module.inline?,
                     module.span,
                     crate::resolve::block::module_segment(&module.name.text, ordinal),
@@ -238,7 +239,7 @@ impl super::Graph {
                 super::keep_span(around.expanded_text(), inline),
             )
             .map_err(|error| failed(error.to_string()))?;
-            let parsed = crate::Engine::new_raw()
+            let parsed = rawr_runtime::Engine::new_raw()
                 .parse_unit_with(source.text(), features)
                 .map_err(|error| failed(error.0.to_string()))?;
             if !parsed.expansions().is_empty() {
@@ -256,7 +257,7 @@ impl super::Graph {
 /// through the `use` that binds its first name: `None` for a path that
 /// starts at no dependency.
 fn crate_path(
-    parsed: &crate::parse::Unit,
+    parsed: &rawr_runtime::parse::Unit,
     call: &MacroCall,
     prelude: &crate::resolve::extern_prelude::Prelude,
 ) -> Option<String> {
@@ -269,7 +270,7 @@ fn crate_path(
             used.scope
                 .is_none_or(|scope| scope.start() <= at && at < scope.end())
         })
-        .flat_map(crate::item::Use::bindings)
+        .flat_map(rawr_runtime::item::Use::bindings)
         .rfind(|(name, _)| name.text == *first)
         .map(|(_, path)| path);
     let mut segments: Vec<ImmutableString> = bound.map_or_else(|| vec![first.clone()], Vec::from);
@@ -293,26 +294,26 @@ fn crate_path(
 /// it when it has none yet.
 #[cfg(feature = "rust-import")]
 fn expansion_kept(
-    parsed: &crate::parse::Unit,
+    parsed: &rawr_runtime::parse::Unit,
     call: &MacroCall,
     path: &str,
     project: &std::path::Path,
     named: &mut rawr_import::expand::kept::Named,
 ) -> Result<(String, Vec<Option<u32>>), crate::resolve::Error> {
     use rawr_import::expand::call as expand;
-    let tokens = crate::tokenizer::rust::lex_rust(
-        &crate::Engine::new_raw(),
+    let tokens = rawr_runtime::tokenizer::rust::lex_rust(
+        &rawr_runtime::Engine::new_raw(),
         &parsed.source().only([call.group]),
     );
     let tokens = tokens
         .iter()
-        .filter(|(token, _)| *token != crate::tokenizer::Token::EOF)
+        .filter(|(token, _)| *token != rawr_runtime::tokenizer::Token::EOF)
         .collect::<Vec<_>>();
     let delimiter = match tokens.first().map(|(token, _)| token) {
-        Some(crate::tokenizer::Token::LeftBracket) => expand::Delimiter::Bracket,
-        Some(crate::tokenizer::Token::LeftBrace | crate::tokenizer::Token::MapStart) => {
-            expand::Delimiter::Brace
-        }
+        Some(rawr_runtime::tokenizer::Token::LeftBracket) => expand::Delimiter::Bracket,
+        Some(
+            rawr_runtime::tokenizer::Token::LeftBrace | rawr_runtime::tokenizer::Token::MapStart,
+        ) => expand::Delimiter::Brace,
         _ => expand::Delimiter::Parenthesis,
     };
     let inner = tokens
@@ -324,7 +325,7 @@ fn expansion_kept(
     let call_of = expand::Call {
         path: path.to_owned(),
         delimiter,
-        input: crate::tokenizer::rust::token_text(&inner),
+        input: rawr_runtime::tokenizer::rust::token_text(&inner),
         place: expand::Place::Statements,
     };
     let source = call_of.source_path(project);

@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Engine, INT};
+use rawr_runtime::{Engine, INT};
 
 #[test]
 fn test_decrement() {

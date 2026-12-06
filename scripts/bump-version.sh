@@ -20,7 +20,7 @@ import re
 import sys
 
 CRATES = [".", "codegen", "canonical", "cli", "importer", "importer/embedded", "directory",
-          "toml", "import-cli", "hot", "identity", "macros", "location", "play", "reload", "std-table",
+          "toml", "import-cli", "hot", "identity", "macros", "location", "play", "reload", "runtime", "std-table",
           "watch", "web", "shells/tui", "shells/gui"]
 
 def package_version(text):
@@ -61,6 +61,12 @@ for crate in CRATES:
                         f'rawr_codegen = {{ version = "{new}", path = "codegen" }}')
     text = text.replace(f'rawr = {{ path = "..", version = "{old}"',
                         f'rawr = {{ path = "..", version = "{new}"')
+    text = text.replace(f'rawr_codegen = {{ version = "{old}", path = "../codegen" }}',
+                        f'rawr_codegen = {{ version = "{new}", path = "../codegen" }}')
+    text = text.replace(f'package = "rawr-runtime", version = "{old}"',
+                        f'package = "rawr-runtime", version = "{new}"')
+    text = text.replace(f'rawr-runtime = {{ path = "../runtime", version = "{old}" }}',
+                        f'rawr-runtime = {{ path = "../runtime", version = "{new}" }}')
     writes.append((path, text))
 for path, text in writes + [("Cargo.lock", lock)]:
     open(path, "w").write(text)

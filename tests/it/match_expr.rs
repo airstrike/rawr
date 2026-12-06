@@ -1,8 +1,8 @@
 use rawr::package::Compiler;
 use rawr::resolve::compile;
 #[cfg(feature = "internals")]
-use rawr::{ASTNode, Expr};
-use rawr::{Engine, INT, Scope};
+use rawr_runtime::{ASTNode, Expr};
+use rawr_runtime::{Engine, INT, Scope};
 
 #[test]
 fn test_match_literals() {
@@ -257,7 +257,7 @@ fn test_match_ranges() {
 fn test_match_walk_visits_default_case_body() {
     let mut engine = Engine::new();
     // Without optimization the variables stay in the tree.
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     // `extra` is inside the catch-all arm's body and must be visited.
     let ast = Compiler::new(&engine)
         .compile(
@@ -290,7 +290,7 @@ fn test_match_walk_visits_default_case_body() {
 fn test_match_walk_visits_all_case_bodies_and_default() {
     let mut engine = Engine::new();
     // Without optimization the variables stay in the tree.
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     let ast = Compiler::new(&engine)
         .compile(
             r#"
@@ -323,7 +323,7 @@ fn test_match_walk_visits_all_case_bodies_and_default() {
 fn test_match_walk_default_only() {
     let mut engine = Engine::new();
     // Without optimization the variables stay in the tree.
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     // A match with only a catch-all arm: the body must still be visited.
     let ast = Compiler::new(&engine)
         .compile("fn fallback(value: i64) -> i64 { value } let x = 1; let y = 2; match x { _ => fallback(y) }")

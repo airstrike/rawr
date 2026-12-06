@@ -2,13 +2,13 @@
 //! `program`'s runtime types are made of, which the runtime can't read
 //! from a `resolve::Program` itself.
 
-use crate::program::model::{
+use crate::resolve::{item, Program};
+use rawr_runtime::program::model::{
     associated_path, crossing_name, Crossed, Declared, Field, Layout, Model, Variant,
 };
-use crate::program::{schema, GenerationId};
-use crate::resolve::{item, Program};
-use crate::types::nominal;
-use crate::{resolved, type_def, ImmutableString};
+use rawr_runtime::program::{schema, GenerationId};
+use rawr_runtime::types::nominal;
+use rawr_runtime::{resolved, type_def, ImmutableString};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The schema manifest of `program`'s nominal types.
@@ -100,7 +100,7 @@ fn declared<'program>(
             item.name.text.clone(),
             generics(&item.generics),
             Layout::Struct {
-                named: matches!(item.form, crate::item::StructForm::Named),
+                named: matches!(item.form, rawr_runtime::item::StructForm::Named),
                 fields: item
                     .fields
                     .iter()
@@ -113,7 +113,7 @@ fn declared<'program>(
                                 .iter()
                                 .filter(|attribute| {
                                     attribute.path.global
-                                        || !crate::item::inert(
+                                        || !rawr_runtime::item::inert(
                                             attribute
                                                 .path
                                                 .segments
@@ -253,7 +253,11 @@ fn associated(program: &Program, model: &Model) -> BTreeMap<String, resolved::Ty
 /// mirror's identity (`resolve::Program::mirrored`), and its members'
 /// types read again with them.
 #[cfg(feature = "rust-import")]
-pub(crate) fn mirroring(model: Model, program: &Program, host: &crate::host::Registry) -> Model {
+pub(crate) fn mirroring(
+    model: Model,
+    program: &Program,
+    host: &rawr_runtime::host::Registry,
+) -> Model {
     let model = model.with_mirrored(
         program
             .mirrored(host)
@@ -273,7 +277,7 @@ pub(crate) fn mirroring(model: Model, program: &Program, host: &crate::host::Reg
 fn members(
     program: &Program,
     model: &Model,
-) -> BTreeMap<String, Box<[Option<crate::host::runtime::type_ref::Type>]>> {
+) -> BTreeMap<String, Box<[Option<rawr_runtime::host::runtime::type_ref::Type>]>> {
     let mut members = BTreeMap::new();
     for method in program.methods().iter().chain(program.builtin_methods()) {
         if method.trait_name().is_none() {
@@ -299,7 +303,7 @@ fn members(
                     resolved::Type::Reference { target, .. } => target,
                     ty => ty,
                 };
-                crate::host::runtime::type_ref::Type::from_resolved_in(ty, model, &[]).ok()
+                rawr_runtime::host::runtime::type_ref::Type::from_resolved_in(ty, model, &[]).ok()
             })
             .collect();
         members.insert(path, types);
@@ -362,7 +366,7 @@ fn inputs(program: &Program) -> BTreeMap<(bool, String), Box<[Option<resolved::T
                         .cloned()
                         .map(resolved::Argument::Type)
                         .collect(),
-                    span: crate::Span::NONE,
+                    span: rawr_runtime::Span::NONE,
                 })
             })
         });

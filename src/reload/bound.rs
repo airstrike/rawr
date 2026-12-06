@@ -1,19 +1,19 @@
 //! Execution through exact launch-bound authority.
 
-use crate::{host, program, Shared};
+use rawr_runtime::{host, program, Shared};
 #[cfg(feature = "rust-import")]
-use crate::{item, Dynamic};
+use rawr_runtime::{item, Dynamic};
 use std::fmt;
 
 /// A catalog whose complete native runtime boundary is proven.
 pub struct BoundCatalog {
-    authority: program::Authority,
+    authority: crate::program::Authority,
     runtime: Shared<host::runtime::Registry>,
 }
 
 impl BoundCatalog {
     pub(crate) fn new(
-        authority: program::Authority,
+        authority: crate::program::Authority,
         runtime: Shared<host::runtime::Registry>,
     ) -> Self {
         Self { authority, runtime }
@@ -22,7 +22,7 @@ impl BoundCatalog {
     /// Call the root package's `fn main` once. `None` when the package has
     /// no `main`.
     #[doc(hidden)]
-    pub fn invoke_main(&self) -> Option<Result<crate::Dynamic, program::Error>> {
+    pub fn invoke_main(&self) -> Option<Result<rawr_runtime::Dynamic, program::Error>> {
         self.invoke_root("main", &mut [])
     }
 
@@ -33,12 +33,12 @@ impl BoundCatalog {
     pub fn invoke_root(
         &self,
         name: &str,
-        args: &mut [crate::Dynamic],
-    ) -> Option<Result<crate::Dynamic, program::Error>> {
+        args: &mut [rawr_runtime::Dynamic],
+    ) -> Option<Result<rawr_runtime::Dynamic, program::Error>> {
         let package = self.authority.package();
         let function = self.authority.items().find(|item| {
             let key = item.key();
-            item.kind() == crate::item::Kind::Function
+            item.kind() == rawr_runtime::item::Kind::Function
                 && key.package() == package
                 && key.modules().is_empty()
                 && key.name() == name
@@ -51,7 +51,7 @@ impl BoundCatalog {
 
     /// The program, for its top level's evaluation.
     #[cfg(feature = "rust-import")]
-    pub(crate) const fn authority(&self) -> &program::Authority {
+    pub(crate) const fn authority(&self) -> &crate::program::Authority {
         &self.authority
     }
 
@@ -94,11 +94,11 @@ impl program::Bound for BoundCatalog {
         &self.runtime
     }
 
-    fn libraries(&self) -> [&crate::SharedModule; 2] {
+    fn libraries(&self) -> [&rawr_runtime::SharedModule; 2] {
         self.authority.libraries()
     }
 
-    fn kept_statics(&self) -> std::collections::BTreeSet<crate::ImmutableString> {
+    fn kept_statics(&self) -> std::collections::BTreeSet<rawr_runtime::ImmutableString> {
         self.authority.kept_statics()
     }
 
@@ -123,7 +123,10 @@ impl program::Bound for BoundCatalog {
             .invoke_bound(item, arguments, self.runtime.clone())
     }
 
-    fn next_item(&self, value: &mut Dynamic) -> Result<Option<Dynamic>, Box<crate::EvalAltResult>> {
+    fn next_item(
+        &self,
+        value: &mut Dynamic,
+    ) -> Result<Option<Dynamic>, Box<rawr_runtime::EvalAltResult>> {
         self.authority.next_item(value, self.runtime.clone())
     }
 }

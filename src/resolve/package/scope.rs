@@ -4,7 +4,7 @@
 
 use super::{sees, Address, BlockItems, Target};
 use crate::resolve::item;
-use crate::{std_table, ImmutableString, Span};
+use rawr_runtime::{std_table, ImmutableString, Span};
 
 /// The blocks and `use`s of a unit, as the item declared in the block
 /// `scope` (or the module's, `None`) sees them.

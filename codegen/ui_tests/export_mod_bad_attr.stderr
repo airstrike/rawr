@@ -1,5 +1,5 @@
 error: unknown attribute 'unknown'
-  --> ui_tests/export_mod_bad_attr.rs:11:11
+  --> ui_tests/export_mod_bad_attr.rs:11:15
    |
-11 | #[rawr_fn(unknown = "thing")]
-   |           ^^^^^^^
+11 |     #[rawr_fn(unknown = "thing")]
+   |               ^^^^^^^

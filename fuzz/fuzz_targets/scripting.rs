@@ -1,9 +1,9 @@
 #![no_main]
-use rawr::{Dynamic, Engine, OptimizationLevel};
+use rawr_runtime::{Dynamic, Engine, OptimizationLevel};
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use rawr::Scope;
+use rawr_runtime::Scope;
 use std::collections::HashMap;
 use std::{hint::black_box, time::Instant};
 
@@ -77,7 +77,7 @@ fuzz_target!(|ctx: Ctx| {
                 _ = black_box(val.clone().into_immutable_string().unwrap());
             }
             if val.is_timestamp() {
-                _ = black_box(val.clone().try_cast::<rawr::Instant>().unwrap());
+                _ = black_box(val.clone().try_cast::<rawr_runtime::Instant>().unwrap());
             }
             _ = black_box(val.is_decimal());
             _ = black_box(val.is_locked());

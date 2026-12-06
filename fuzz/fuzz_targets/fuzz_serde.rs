@@ -3,7 +3,7 @@ use std::{hint::black_box, time::Instant};
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use rawr::{
+use rawr_runtime::{
     serde::{from_dynamic, to_dynamic},
     Dynamic, Engine, OptimizationLevel, Scope,
 };

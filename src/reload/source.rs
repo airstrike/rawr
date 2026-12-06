@@ -7,7 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::{diagnostic, package, ImmutableString};
+use crate::package;
+use rawr_runtime::{diagnostic, ImmutableString};
 
 /// Bounded filesystem observation transport; never a current membership proof.
 #[cfg(all(feature = "rust-import", unix))]
@@ -35,7 +36,7 @@ pub struct Package {
     /// rawr it is.
     records: Option<(PathBuf, String)>,
     /// The features Cargo enables for the package's target.
-    features: crate::features::Enabled,
+    features: rawr_runtime::features::Enabled,
 }
 
 /// One exact Rawr source snapshot in the resolved graph.
@@ -86,7 +87,7 @@ pub struct Snapshot {
     /// The entry package's features, which a runner's compile of the
     /// snapshot holds its `cfg(feature = "..")`s under.
     #[cfg(feature = "rust-import")]
-    features: crate::features::Enabled,
+    features: rawr_runtime::features::Enabled,
 }
 
 /// Failure to revalidate one compiled source snapshot.
@@ -903,7 +904,8 @@ mod tests {
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
-            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
         let graph = super::Graph::from_package(&graph);
         let inputs = Inputs::from_graph(&graph);
         let source = graph.entry_source().path();
@@ -967,7 +969,8 @@ mod tests {
             let mut answers = crate::project::cargo::Answers::new();
             let target = crate::project::Target::discover(&project, &mut answers).unwrap();
             let graph =
-                crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+                crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                    .unwrap();
             let graph = super::Graph::from_package(&graph);
             let source = graph.entry_source().path().to_path_buf();
             let shared = project.parent().unwrap().join("_target/rawr/shared");
@@ -1073,7 +1076,8 @@ mod tests {
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
-            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
         let snapshot = Snapshot::from_graph(&super::Graph::from_package(&graph));
         let limits = rawr_import::limits::Limits::standard();
         snapshot.imported(&limits).unwrap();
@@ -1100,7 +1104,8 @@ mod tests {
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
-            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
         let snapshot = Snapshot::from_graph(&super::Graph::from_package(&graph));
         let limits = rawr_import::limits::Limits::standard();
         snapshot.imported(&limits).unwrap();
@@ -1137,7 +1142,8 @@ mod tests {
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
-            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
         let limits = rawr_import::limits::Limits::standard();
         let mut source = super::Graph::from_package(&graph);
         let without = Snapshot::from_graph(&source).imported(&limits).unwrap();
@@ -1180,7 +1186,8 @@ mod tests {
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
-            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
         let source = super::Graph::from_package(&graph);
         let snapshot = Snapshot::from_graph(&source);
         let main = fs::canonicalize(root.join("src/main.rs")).unwrap();
@@ -1214,7 +1221,7 @@ mod tests {
             }),
             files: files.into(),
             entry,
-            features: crate::features::Enabled::default(),
+            features: rawr_runtime::features::Enabled::default(),
         };
 
         assert!(matches!(

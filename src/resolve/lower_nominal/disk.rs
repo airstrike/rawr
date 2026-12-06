@@ -19,8 +19,8 @@
 //! program the exiting runner compiled lexes no source, digests no item
 //! or instance and walks no declaration again.
 
-use crate::stored::Known;
-use crate::Engine;
+use rawr_runtime::stored::Known;
+use rawr_runtime::Engine;
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
 

@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::Graph;
 use crate::package::island::Seen;
-use crate::{project, Engine, ImmutableString};
+use crate::project;
+use rawr_runtime::{Engine, ImmutableString};
 
 /// A copy of the import CLI's test crate `name` under the build directory,
 /// removed when it drops.
@@ -213,14 +214,14 @@ fn a_macro_defined_before_a_mod_is_in_scope_in_its_files() {
     let (ast, main) = crate::package::Compiler::new(&engine)
         .compile_package(graph)
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut scope = crate::Scope::new();
-    let _: crate::Dynamic = engine
-        .eval_ast_with_scope::<crate::Dynamic>(&mut scope, &ast)
+    let mut scope = rawr_runtime::Scope::new();
+    let _: rawr_runtime::Dynamic = engine
+        .eval_ast_with_scope::<rawr_runtime::Dynamic>(&mut scope, &ast)
         .unwrap();
     let main = main.expect("the package has a main");
-    let _: crate::Dynamic = engine
-        .call_fn_with_options::<crate::Dynamic>(
-            crate::CallFnOptions::new()
+    let _: rawr_runtime::Dynamic = engine
+        .call_fn_with_options::<rawr_runtime::Dynamic>(
+            rawr_runtime::CallFnOptions::new()
                 .eval_ast(false)
                 .rewind_scope(false),
             &mut scope,
@@ -271,7 +272,7 @@ fn a_spelled_path_goes_through_its_longest_spelled_prefix() {
     ];
     let path = |text: &str| {
         text.split("::")
-            .map(crate::ImmutableString::from)
+            .map(rawr_runtime::ImmutableString::from)
             .collect::<Vec<_>>()
     };
     assert_eq!(

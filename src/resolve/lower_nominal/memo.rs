@@ -4,7 +4,7 @@
 //! an earlier runner kept on disk (#1755, #1899).
 
 use super::disk::{self, Disk};
-use crate::Engine;
+use rawr_runtime::Engine;
 use std::collections::BTreeMap;
 
 /// The file of a memo holds each value's own key.

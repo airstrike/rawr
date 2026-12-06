@@ -21,10 +21,10 @@
 use super::kept::{Part, Session};
 use super::location::Generated;
 use super::relocate::{relocate_block, relocate_statements};
-use crate::ast::{ScriptFuncDef, StmtBlockContainer};
-use crate::parser::ParseResult;
-use crate::program::source;
-use crate::{Engine, OptimizationLevel, Position, Scope, Shared, AST};
+use rawr_runtime::ast::{ScriptFuncDef, StmtBlockContainer};
+use rawr_runtime::parser::ParseResult;
+use rawr_runtime::program::source;
+use rawr_runtime::{Engine, OptimizationLevel, Position, Scope, Shared, AST};
 
 /// What a compile parsed of one kept part's text, before its names were
 /// rewritten, and where in the whole text that text started.
@@ -67,7 +67,7 @@ impl Parsed {
             };
             relocate_statements(&mut statements, &mut locate);
             for function in &mut functions {
-                let function = crate::func::shared_make_mut(function);
+                let function = rawr_runtime::func::shared_make_mut(function);
                 relocate_block(&mut function.body, &mut locate);
             }
         }
@@ -183,20 +183,23 @@ impl Pieces {
             line += lines;
             start = end;
         }
-        Ok(Some(AST::new(statements, crate::Module::from(functions))))
+        Ok(Some(AST::new(
+            statements,
+            rawr_runtime::Module::from(functions),
+        )))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Parsed;
-    use crate::{Engine, OptimizationLevel, Position};
+    use rawr_runtime::{Engine, OptimizationLevel, Position};
 
     const FIRST: &str = "fn first(a) {\n    let b = a + 1;\n    for (item, index) in a {\n        b += item * index;\n    }\n    b * 2\n}\n";
     const SECOND: &str = "fn second(x) {\n    let total = 0;\n    for item in x {\n        total += item;\n    }\n    let add = |y| y + total;\n    add.call(3)\n}\n";
 
     /// Each function's body as the parse holds it, its positions written.
-    fn bodies(module: &crate::SharedModule) -> Vec<String> {
+    fn bodies(module: &rawr_runtime::SharedModule) -> Vec<String> {
         let mut bodies = module
             .iter_script_fn()
             .map(|(.., function)| format!("{} {:?}", function.name, function.body))
@@ -250,7 +253,7 @@ mod tests {
             .compile_legacy_piece(None, FIRST, Position::new(9, 0), level)
             .unwrap();
         assert_eq!(
-            bodies(&crate::Module::from(moved.functions).into()),
+            bodies(&rawr_runtime::Module::from(moved.functions).into()),
             bodies(&there)
         );
         // Another text, or another column, is parsed again.

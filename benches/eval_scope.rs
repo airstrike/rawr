@@ -3,7 +3,7 @@
 ///! Test evaluating with scope
 extern crate test;
 
-use rawr::{Engine, OptimizationLevel, Scope, INT};
+use rawr_runtime::{Engine, OptimizationLevel, Scope, INT};
 use test::Bencher;
 
 #[bench]

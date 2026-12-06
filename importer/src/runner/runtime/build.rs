@@ -444,6 +444,20 @@ fn publish(entry: &Path, key: &str, messages: &[u8]) -> Result<(), node::Error> 
             format!("rawr's runtime build named {rawr} `rawr` libraries, not one").into_boxed_str(),
         ));
     }
+    // Generated code links the runtime crate by name too (D1168.3).
+    let runtime = files
+        .keys()
+        .filter(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("librawr_runtime-") && name.ends_with(".rlib")
+        })
+        .count();
+    if runtime != 1 {
+        return Err(node::Error::Transform(
+            format!("rawr's runtime build named {runtime} `rawr_runtime` libraries, not one")
+                .into_boxed_str(),
+        ));
+    }
     let id = std::process::id();
     let staging = entry.join(format!(".lib-{id}"));
     let _ = fs::remove_dir_all(&staging);

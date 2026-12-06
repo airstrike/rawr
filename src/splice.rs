@@ -14,10 +14,10 @@
 //! each piece is shown, so an error in it is reported where the reader
 //! wrote it.
 
-use crate::ast::Stmt;
-use crate::diagnostic::{Report, Source};
-use crate::tokenizer::Token;
-use crate::{Engine, Position, Span};
+use rawr_runtime::ast::Stmt;
+use rawr_runtime::diagnostic::{Report, Source};
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{Engine, Position, Span};
 
 /// The binding a frame keeps its tail's `{:?}` text in.
 pub(crate) const VALUE: &str = "__rawr_eval";
@@ -37,7 +37,7 @@ pub(crate) struct Code<'a> {
 pub(crate) fn split<'a>(engine: &Engine, code: &'a str) -> Code<'a> {
     let mut depth = 0usize;
     let mut end = 0;
-    for (token, position) in crate::tokenizer::rust::lex_rust(engine, code) {
+    for (token, position) in rawr_runtime::tokenizer::rust::lex_rust(engine, code) {
         match token {
             Token::LeftBrace | Token::LeftParen | Token::LeftBracket | Token::MapStart => {
                 depth += 1
@@ -102,7 +102,7 @@ fn is_statement(text: &str) -> bool {
 /// The byte offset in `text` of `position`, a one-based line and character
 /// column.
 fn offset(text: &str, position: Position) -> usize {
-    crate::diagnostic::offset(
+    rawr_runtime::diagnostic::offset(
         text,
         position.line().unwrap_or(1),
         position.position().unwrap_or(1),
@@ -276,11 +276,11 @@ pub(crate) fn framed<'a>(
     let mut found = None;
     let mut path = Vec::new();
     for statement in statements {
-        statement.walk(&mut path, &mut |path: &[crate::ast::ASTNode]| {
+        statement.walk(&mut path, &mut |path: &[rawr_runtime::ast::ASTNode]| {
             if found.is_some() {
                 return false;
             }
-            if let Some(crate::ast::ASTNode::Stmt(Stmt::Block(block))) = path.last()
+            if let Some(rawr_runtime::ast::ASTNode::Stmt(Stmt::Block(block))) = path.last()
                 && place(block.position()) == Some(start)
             {
                 found = Some(block.iter().cloned().collect());

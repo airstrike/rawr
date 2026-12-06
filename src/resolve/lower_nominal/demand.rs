@@ -24,9 +24,10 @@ use super::kept;
 use super::models::Models;
 use super::ty::{Spelling, Ty};
 use super::{body_source, source_span, ImportedContext, ImportedUse, Parser};
+use crate::method;
 use crate::resolve::{item, Program};
-use crate::resolved;
-use crate::{method, Engine, ImmutableString, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::{Engine, ImmutableString, Span};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,7 +74,7 @@ pub(super) type Bound = BTreeSet<Asked>;
 /// names (`Parser::bound_instances`): a kept demand read is valid while
 /// each is as it was, found or not, whatever instances its templates gain
 /// at other types (D1166.3).
-pub(super) type BoundInstances = BTreeSet<(crate::item::Key, Box<[ImmutableString]>)>;
+pub(super) type BoundInstances = BTreeSet<(rawr_runtime::item::Key, Box<[ImmutableString]>)>;
 
 /// The templates read for demand, each once.
 pub(super) type Done = crate::resolve::Demanded;
@@ -84,7 +85,7 @@ pub(super) type Done = crate::resolve::Demanded;
 pub(super) fn read(
     engine: &Engine,
     (program, models): (&Program, &Models),
-    allocation: &mut dyn crate::host::ImportAllocation,
+    allocation: &mut dyn rawr_runtime::host::ImportAllocation,
     mut readings: Option<&mut kept::Readings<'_>>,
     seeds: &[Seed],
     done: &mut Done,
@@ -121,7 +122,7 @@ pub(super) fn read(
             continue;
         };
         let node = Node::new((program, models), &key, &fixed, &names, marks);
-        let read = |allocation: &mut dyn crate::host::ImportAllocation,
+        let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
                     reads: &mut Vec<kept::Read>| {
             read_one(
                 engine,
@@ -167,7 +168,7 @@ enum Template<'p> {
 }
 
 impl Template<'_> {
-    fn source(self) -> crate::program::source::Id {
+    fn source(self) -> rawr_runtime::program::source::Id {
         match self {
             Self::Method(definition) => definition.source(),
             Self::Function(shell, _) => shell.source,
@@ -185,7 +186,7 @@ impl Template<'_> {
 /// The program's templates by their keys, found in one walk of it per
 /// pass (D1166.4): a read looks up each template it calls, rather than
 /// walking the program for it.
-pub(super) struct Templates<'p>(BTreeMap<&'p crate::item::Key, Template<'p>>);
+pub(super) struct Templates<'p>(BTreeMap<&'p rawr_runtime::item::Key, Template<'p>>);
 
 impl<'p> Templates<'p> {
     pub(super) fn new(program: &'p Program) -> Self {
@@ -210,12 +211,12 @@ impl<'p> Templates<'p> {
     }
 
     /// The template `key`.
-    fn get(&self, key: &crate::item::Key) -> Option<Template<'p>> {
+    fn get(&self, key: &rawr_runtime::item::Key) -> Option<Template<'p>> {
         self.0.get(key).copied()
     }
 
     /// The names of the generic parameters of the template `key`, in order.
-    fn generics(&self, key: &crate::item::Key) -> Option<Vec<ImmutableString>> {
+    fn generics(&self, key: &rawr_runtime::item::Key) -> Option<Vec<ImmutableString>> {
         let names = self
             .get(key)?
             .generics()
@@ -245,7 +246,7 @@ pub(super) struct Node {
 impl Node {
     pub(super) fn new(
         (program, models): (&Program, &Models),
-        key: &crate::item::Key,
+        key: &rawr_runtime::item::Key,
         fixed: &[(ImmutableString, Ty)],
         names: &[(ImmutableString, ImmutableString)],
         marks: [u8; 32],
@@ -313,7 +314,7 @@ impl Uses {
     fn extend(&mut self, uses: impl IntoIterator<Item = ImportedUse>) {
         for using in uses {
             let mut bare = using.clone();
-            bare.source = crate::program::source::Id::ROOT;
+            bare.source = rawr_runtime::program::source::Id::ROOT;
             bare.span = Span::NONE;
             if self.seen.insert(bare) {
                 self.uses.push(using);
@@ -330,7 +331,7 @@ impl Uses {
 pub(super) struct Read {
     uses: Vec<ImportedUse>,
     cells: Vec<super::exact::Given>,
-    next: Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)>,
+    next: Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)>,
 }
 
 /// Each template `calls` and the script impls `impl_uses` reach, at the
@@ -339,9 +340,9 @@ pub(super) struct Read {
 fn next(
     (program, models): (&Program, &Models),
     templates: &Templates<'_>,
-    calls: Vec<(crate::item::Key, Vec<Ty>, Span)>,
+    calls: Vec<(rawr_runtime::item::Key, Vec<Ty>, Span)>,
     impl_uses: Vec<super::imported::ImplUse>,
-) -> Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)> {
+) -> Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)> {
     let mut next = Vec::new();
     for (called, types, _) in calls {
         let Some(generics) = templates.generics(&called) else {
@@ -374,7 +375,7 @@ fn impl_templates(
     program: &Program,
     index: usize,
     fixed: &[(ImmutableString, Ty)],
-    pending: &mut Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)>,
+    pending: &mut Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)>,
 ) {
     let Some(item::Kind::Impl(implementation)) = program.items.get(index).map(|shell| &shell.kind)
     else {
@@ -406,7 +407,9 @@ fn defaulted(program: &Program) -> Vec<Seed> {
         // concrete type's generic inherent methods in.
         let inherent = match &implementation.trait_ {
             None => true,
-            Some(item::TraitImpl::User { name, .. }) => crate::naming::is_inherent(&name.text),
+            Some(item::TraitImpl::User { name, .. }) => {
+                rawr_runtime::naming::is_inherent(&name.text)
+            }
             Some(item::TraitImpl::Native { .. }) => false,
         };
         if !inherent {
@@ -464,7 +467,7 @@ fn defaulted(program: &Program) -> Vec<Seed> {
 /// The generics each of `program`'s structs declares, by its definition:
 /// one walk of the program, where each impl or signature looks its struct
 /// up. The first struct of a definition is its own.
-fn struct_generics(program: &Program) -> BTreeMap<crate::type_def::Id, &[item::Generic]> {
+fn struct_generics(program: &Program) -> BTreeMap<rawr_runtime::type_def::Id, &[item::Generic]> {
     let mut declared = BTreeMap::new();
     for shell in program.items.iter() {
         if let item::Kind::Struct(struct_) = &shell.kind {
@@ -476,7 +479,9 @@ fn struct_generics(program: &Program) -> BTreeMap<crate::type_def::Id, &[item::G
     declared
 }
 
-fn defaulted_templates(program: &Program) -> Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)> {
+fn defaulted_templates(
+    program: &Program,
+) -> Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)> {
     let declared = struct_generics(program);
     let functions = program.items.iter().filter_map(|shell| match &shell.kind {
         item::Kind::Function(definition) => Some((
@@ -534,7 +539,7 @@ fn defaulted_templates(program: &Program) -> Vec<(crate::item::Key, Vec<(Immutab
 /// crate::Theme`.
 fn struct_position_defaults(
     ty: &resolved::Type,
-    declared: &BTreeMap<crate::type_def::Id, &[item::Generic]>,
+    declared: &BTreeMap<rawr_runtime::type_def::Id, &[item::Generic]>,
     candidates: &mut BTreeMap<ImmutableString, Vec<resolved::Type>>,
 ) {
     let path = match ty {
@@ -625,10 +630,10 @@ fn fixed_defaults(
 }
 
 /// Whether `key` is an item of an opened module's program module.
-fn opened(key: &crate::item::Key) -> bool {
+fn opened(key: &rawr_runtime::item::Key) -> bool {
     key.modules()
         .first()
-        .is_some_and(|module| crate::naming::is_name(module))
+        .is_some_and(|module| rawr_runtime::naming::is_name(module))
 }
 
 /// Whether `ty` is settled and a signature can name it.
@@ -701,8 +706,11 @@ fn kept_generics(
 fn read_one(
     engine: &Engine,
     (program, models): (&Program, &Models),
-    (allocation, reads): (&mut dyn crate::host::ImportAllocation, &mut Vec<kept::Read>),
-    (templates, key): (&Templates<'_>, &crate::item::Key),
+    (allocation, reads): (
+        &mut dyn rawr_runtime::host::ImportAllocation,
+        &mut Vec<kept::Read>,
+    ),
+    (templates, key): (&Templates<'_>, &rawr_runtime::item::Key),
     fixed: &[(ImmutableString, Ty)],
 ) -> Result<kept::Found, rawr_import::surface::Error> {
     let Some(template) = templates.get(key) else {
@@ -851,8 +859,8 @@ fn read_one(
 #[cfg(test)]
 mod tests {
     use super::{fixed_defaults, Ty};
-    use crate::resolved::{Argument, Path, Target, Type};
-    use crate::{ImmutableString, Span};
+    use rawr_runtime::resolved::{Argument, Path, Target, Type};
+    use rawr_runtime::{ImmutableString, Span};
     use std::collections::BTreeMap;
 
     fn path(name: &str, target: Target, arguments: Vec<Type>) -> Type {
@@ -903,7 +911,7 @@ mod tests {
         use rawr_identity::{Definition, Selector};
         use rawr_import::classify::representability::convert::{Builtin, Type};
         let used = |types: &[Type], at: usize| crate::resolve::lower_nominal::ImportedUse {
-            source: crate::program::source::Id::from_index(at),
+            source: rawr_runtime::program::source::Id::from_index(at),
             path: "iced::widget::text".into(),
             selector: Selector::Function {
                 item: Definition::authenticated([1; 32]),
@@ -939,7 +947,7 @@ mod tests {
     /// (D1166.4).
     #[test]
     fn a_pass_finds_its_templates_in_one_walk_of_the_program() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let mut program = crate::resolve::resolve(
             engine
                 .parse_unit(
@@ -971,7 +979,7 @@ mod tests {
     /// program rather than one per impl.
     #[test]
     fn an_inherent_impl_seeds_its_structs_default_from_one_walk_of_the_program() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let program = crate::resolve::resolve(
             engine
                 .parse_unit(

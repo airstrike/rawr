@@ -4,8 +4,8 @@ pub mod account;
 #[cfg(test)]
 mod tests;
 
-use crate::{host, receiver, ImmutableString};
 use rawr_import::surface::facade::{self, ItemKind};
+use rawr_runtime::{host, receiver, ImmutableString};
 
 /// One generated runtime's metadata binding scope in its engine's native account.
 ///
@@ -96,7 +96,7 @@ fn semantic_type(
     arguments: Box<[host::type_ref::Type]>,
 ) -> Result<Option<host::type_ref::Type>, host::Error> {
     if let Some(path) = super::core_future_type(identity) {
-        let future = crate::future::facade::definition()?.export_type(path)?;
+        let future = rawr_runtime::future::facade::definition()?.export_type(path)?;
         return host::type_ref::Type::external(future, arguments).map(Some);
     }
     // std's `Cell`, `RefCell` or `Mutex`: rawr's cell (D1139.1).
@@ -107,7 +107,7 @@ fn semantic_type(
         return Ok(Some(host::type_ref::Type::cell(kind, element)));
     }
     if let Some(path) = rawr_import::surface::identity::std_path(identity) {
-        let std = crate::std_facade::definition().export_type(path)?;
+        let std = rawr_runtime::std_facade::definition().export_type(path)?;
         return host::type_ref::Type::external(std, arguments).map(Some);
     }
     // Rust's `Box<T>`: rawr's `Box` (D711 step 5).
@@ -149,7 +149,7 @@ fn semantic_type(
 /// brand: the runner's image, which each facade reads where it lies and
 /// builds an entry of the first time a lookup reaches it (#1518).
 pub fn install(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     image: &'static [u8],
 ) -> Result<Box<[host::facade::Definition]>, Error> {
     let mut allocation = account::Attempt::fresh();
@@ -162,7 +162,7 @@ pub fn install(
 /// each source's lowering then reads entry by entry (#1735).
 #[doc(hidden)]
 pub fn install_retained(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     image: &'static [u8],
     path_crates: &[&str],
     native: &mut account::Native,
@@ -171,16 +171,16 @@ pub fn install_retained(
 }
 
 fn install_image(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     image: &'static [u8],
     path_crates: &[&str],
     allocation: &mut account::Attempt,
 ) -> Result<Box<[host::facade::Definition]>, Error> {
-    let plan = host::image::Plan::read(image, path_crates)?;
+    let plan = crate::host::image::Plan::read(image, path_crates)?;
     let mut definitions = Vec::new();
     // In build order: a runtime registry installs each facade after those
     // whose types it names, as cargo builds a dependency before its user.
-    for held in host::image::Plan::held(&plan) {
+    for held in crate::host::image::Plan::held(&plan) {
         let root = held.root().to_string();
         let type_aliases = held
             .type_aliases()
@@ -189,7 +189,7 @@ fn install_image(
         use host::ImportAllocation as _;
         allocation.retain_checked(Some(held.entries()), Some(image.len()))?;
         let definition = host::facade::Definition::from_held(
-            crate::Shared::new(held),
+            rawr_runtime::Shared::new(held),
             type_aliases.into_boxed_slice(),
         );
         engine
@@ -204,7 +204,7 @@ fn install_image(
 /// them, each built whole: what a held facade's lookups are tested against.
 #[cfg(test)]
 pub(crate) fn install_plan(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     bytes: &[u8],
 ) -> Result<Box<[host::facade::Definition]>, Error> {
     let plan = facade::Plan::decode(bytes)?;
@@ -213,11 +213,11 @@ pub(crate) fn install_plan(
 
 #[cfg(test)]
 fn install_decoded(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     plan: &facade::Plan,
     allocation: &mut account::Attempt,
 ) -> Result<Box<[host::facade::Definition]>, Error> {
-    let mut shapes = Vec::<([u8; 32], crate::Shared<host::type_def::Shape>)>::new();
+    let mut shapes = Vec::<([u8; 32], rawr_runtime::Shared<host::type_def::Shape>)>::new();
     let mut definitions = Vec::new();
     use host::ImportAllocation as _;
     allocation.retain_checked(
@@ -329,7 +329,7 @@ fn retain_registry_definition(
 /// Admit manifest-authenticated private structural adapters into this compiler.
 #[doc(hidden)]
 pub fn admit_generated_structural(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     definitions: &[host::facade::Definition],
     manifest: &[u8],
     rows: &[host::structural::Row],
@@ -349,7 +349,7 @@ pub fn admit_generated_structural(
 /// never proves anything, it replays what the host proved.
 #[doc(hidden)]
 pub fn admit_generated_applications(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     _definitions: &[host::facade::Definition],
     encoded: &[u8],
     adapters: impl Iterator<Item = [u8; 32]>,
@@ -372,7 +372,7 @@ pub fn admit_generated_applications(
 /// Admit structural bindings under the same account as the retained carrier.
 #[doc(hidden)]
 pub fn admit_generated_structural_retained(
-    engine: &mut crate::Engine,
+    engine: &mut rawr_runtime::Engine,
     definitions: &[host::facade::Definition],
     rows: &[host::structural::Row],
     native: &mut account::Native,
@@ -519,7 +519,7 @@ fn copy_scalar(ty: &host::type_ref::Type, facade: &host::facade::Definition) -> 
             let copy = |definition: &host::type_def::Definition| {
                 definition
                     .capabilities()
-                    .contains(crate::capability::Kind::Copy)
+                    .contains(rawr_runtime::capability::Kind::Copy)
             };
             match facade.held() {
                 Some(held) => held
@@ -715,7 +715,7 @@ fn structural_path<'facade>(
 fn build(
     facade: &facade::Facade,
     foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
-    shapes: &mut Vec<([u8; 32], crate::Shared<host::type_def::Shape>)>,
+    shapes: &mut Vec<([u8; 32], rawr_runtime::Shared<host::type_def::Shape>)>,
     allocation: &mut account::Attempt,
 ) -> Result<(host::facade::Definition, Vec<host::family::Pending>), Error> {
     let abi = host::facade::Abi::new(1)?;
@@ -755,7 +755,7 @@ fn build(
                 let shape = shape(ty.shape(), ty.layout())
                     .map_err(|source| entry_error(facade.root(), ty.path(), source))?;
                 retain_shape(&shape, allocation)?;
-                let shape = crate::Shared::new(shape);
+                let shape = rawr_runtime::Shared::new(shape);
                 shapes.try_reserve(1).map_err(|_| Error::Allocation)?;
                 shapes.insert(index, (identity, shape.clone()));
                 shape
@@ -1118,7 +1118,7 @@ pub(crate) fn impl_header(header: &facade::ImplHeader) -> Option<host::facade::I
 pub(crate) fn imported_type(
     path: host::path::Path,
     ty: &facade::TypeDefinition,
-    shape: crate::Shared<host::type_def::Shape>,
+    shape: rawr_runtime::Shared<host::type_def::Shape>,
 ) -> Result<host::type_def::Definition, Error> {
     let parameters = ty.parameters().map(ImmutableString::from).collect();
     let defaults = ty
@@ -1583,7 +1583,7 @@ pub(crate) fn ty(source: &facade::Type) -> Result<host::type_ref::Type, Error> {
             arguments.iter().map(ty).collect::<Result<_, _>>()?,
             bound
                 .iter()
-                .map(|name| crate::ImmutableString::from(&**name))
+                .map(|name| rawr_runtime::ImmutableString::from(&**name))
                 .collect(),
             auto.clone(),
         ),

@@ -4,7 +4,7 @@
 //! branch or loop iteration the other was in.
 
 use super::{Access, Block, Body, Fact, Local};
-use crate::Span;
+use rawr_runtime::Span;
 
 /// An assignment to a local that may already have its value.
 #[derive(Clone, Debug, PartialEq, Eq)]

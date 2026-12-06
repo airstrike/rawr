@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::resolve::compile;
-use crate::{diagnostic, EvalAltResult};
+use rawr_runtime::{diagnostic, EvalAltResult};
 
 /// Why compiling source and running it failed: the compile's failure, the
 /// run's, or the source's when it can't be read or named.

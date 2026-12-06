@@ -1,5 +1,5 @@
-use rawr::debugger::{BreakPoint, DebuggerCommand, DebuggerEvent};
-use rawr::{Dynamic, Engine, EvalAltResult, Position, Scope, INT};
+use rawr_runtime::debugger::{BreakPoint, DebuggerCommand, DebuggerEvent};
+use rawr_runtime::{Dynamic, Engine, EvalAltResult, Position, Scope, INT};
 
 use rawr::package::Compiler;
 use std::{
@@ -54,7 +54,7 @@ fn print_source(lines: &[String], pos: Position, offset: usize, window: (usize, 
 }
 
 fn print_current_source(
-    context: &mut rawr::EvalContext,
+    context: &mut rawr_runtime::EvalContext,
     source: Option<&str>,
     pos: Position,
     lines: &[String],
@@ -158,7 +158,7 @@ fn print_debug_help() {
 }
 
 // Load script to debug.
-fn load_script(engine: &Engine) -> (rawr::AST, String) {
+fn load_script(engine: &Engine) -> (rawr_runtime::AST, String) {
     if let Some(filename) = env::args().nth(1) {
         let mut contents = String::new();
 
@@ -223,9 +223,9 @@ fn load_script(engine: &Engine) -> (rawr::AST, String) {
 
 // Main callback for debugging.
 fn debug_callback(
-    mut context: rawr::EvalContext,
+    mut context: rawr_runtime::EvalContext,
     event: DebuggerEvent,
-    node: rawr::ASTNode,
+    node: rawr_runtime::ASTNode,
     source: Option<&str>,
     pos: Position,
     lines: &[String],
@@ -386,7 +386,7 @@ fn debug_callback(
                         .iter()
                         .enumerate(),
                     |(i, bp)| match bp {
-                        rawr::debugger::BreakPoint::AtPosition { pos, .. } => {
+                        rawr_runtime::debugger::BreakPoint::AtPosition { pos, .. } => {
                             let line_num = format!("[{}] line ", i + 1);
                             print!("{line_num}");
                             print_source(lines, *pos, line_num.len(), (0, 0));
@@ -471,7 +471,7 @@ fn debug_callback(
                 }
                 ["break" | "b", fn_name, args] => {
                     if let Ok(args) = args.parse::<usize>() {
-                        let bp = rawr::debugger::BreakPoint::AtFunctionCall {
+                        let bp = rawr_runtime::debugger::BreakPoint::AtFunctionCall {
                             name: fn_name.trim().into(),
                             args,
                             enabled: true,
@@ -488,7 +488,7 @@ fn debug_callback(
                 }
                 // Property name
                 ["break" | "b", param] if param.starts_with('.') && param.len() > 1 => {
-                    let bp = rawr::debugger::BreakPoint::AtProperty {
+                    let bp = rawr_runtime::debugger::BreakPoint::AtProperty {
                         name: param[1..].into(),
                         enabled: true,
                     };
@@ -509,7 +509,7 @@ fn debug_callback(
                     };
 
                     if range.contains(&n) {
-                        let bp = rawr::debugger::BreakPoint::AtPosition {
+                        let bp = rawr_runtime::debugger::BreakPoint::AtPosition {
                             source: source.map(|s| s.into()),
                             pos: Position::new(n as u16, 0),
                             enabled: true,
@@ -526,7 +526,7 @@ fn debug_callback(
                 }
                 // Function name parameter
                 ["break" | "b", param] => {
-                    let bp = rawr::debugger::BreakPoint::AtFunctionName {
+                    let bp = rawr_runtime::debugger::BreakPoint::AtFunctionName {
                         name: param.trim().into(),
                         enabled: true,
                     };
@@ -538,7 +538,7 @@ fn debug_callback(
                         .push(bp);
                 }
                 ["break" | "b"] => {
-                    let bp = rawr::debugger::BreakPoint::AtPosition {
+                    let bp = rawr_runtime::debugger::BreakPoint::AtPosition {
                         source: source.map(|s| s.into()),
                         pos,
                         enabled: true,
@@ -555,8 +555,8 @@ fn debug_callback(
                     let value = num.trim().parse::<INT>().unwrap().into();
                     break Err(EvalAltResult::ErrorRuntime(value, pos).into());
                 }
-                ["throw", num] if num.trim().parse::<rawr::FLOAT>().is_ok() => {
-                    let value = num.trim().parse::<rawr::FLOAT>().unwrap().into();
+                ["throw", num] if num.trim().parse::<rawr_runtime::FLOAT>().is_ok() => {
+                    let value = num.trim().parse::<rawr_runtime::FLOAT>().unwrap().into();
                     break Err(EvalAltResult::ErrorRuntime(value, pos).into());
                 }
                 ["throw", ..] => {
@@ -585,7 +585,7 @@ fn main() {
     // Initialize scripting engine
     let mut engine = Engine::new();
 
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
 
     let (ast, script) = load_script(&engine);
 

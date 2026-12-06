@@ -23,6 +23,7 @@ members = [
     "identity",
     "macros",
     "reload",
+    "runtime",
     "shells/gui",
     "shells/tui",
     "std-table",
@@ -42,6 +43,7 @@ iced_split = { git = "https://github.com/edwloef/iced_split", rev = "a8b7da03a03
 iced_test = { git = "https://github.com/iced-rs/iced", rev = "be88873d38544455e26c7a104eb757da2cbbac6b" }
 ratatui = "0.30"
 rawr = { path = "." }
+rawr-runtime = { path = "runtime" }
 softbuffer = "0.4"
 winit = "0.30"
 
@@ -62,63 +64,50 @@ keywords = ["scripting", "scripting-language", "interpreter", "hot-reload"]
 categories = ["development-tools", "parser-implementations"]
 
 [dependencies]
+# rawr's runtime, without its default features: `default` turns them on, and
+# a runner's manifest, which turns `default` off, keeps hashing at a
+# compile-time random number.
+rawr_runtime = { package = "rawr-runtime", version = "0.5.24", path = "runtime", default-features = false }
 # A project's runner links this crate beside the project's own crates, and any
 # feature added here makes a second smallvec, with every crate above it.
 smallvec = { version = "1.7.0", default-features = false }
-thin-vec = { version = "0.2.13", default-features = false }
 ahash = { version = "0.8.4", default-features = false, features = ["std", "compile-time-rng"] }
-num-traits = { version = "0.2.14", default-features = false, features = ["std"] }
 # A project's runner links this crate beside the project's own crates, and any
 # feature added here makes a second once_cell.
 once_cell = { version = "1.20.1", default-features = false, features = ["std"] }
-bitflags = { version = "2.3.3", default-features = false }
-# A crate's result that borrows the values a runner lends it lives beside
-# them in one value (#846).
-self_cell = "1.2"
 futures-core = { version = "0.3.31", default-features = false }
 sha2 = { version = "0.10.9", default-features = false }
-smartstring = { version = "1.0.0", default-features = false, features = ["std"] }
-rawr_codegen = { version = "0.5.24", path = "codegen" }
-rawr-std-table = { path = "std-table" }
 toml_edit = { package = "rawr-toml-edit", path = "toml/edit", default-features = false, features = ["parse", "display"] }
 rawr_import = { package = "rawr-import", path = "importer", optional = true }
 rawr_identity = { package = "rawr-identity", path = "identity", optional = true }
 rawr_location = { package = "rawr-location", path = "location", optional = true }
 thiserror = { version = "2", optional = true }
-# The `syntax` feature parses what a `#[cfg]` leaves out, as rustc does.
-syn = { version = "2.0.0", default-features = false, features = ["full", "parsing"], optional = true }
-proc-macro2 = { version = "1.0.60", default-features = false, features = ["span-locations"], optional = true }
 
 serde = { version = "1.0.136", default-features = false, features = ["derive", "alloc"], optional = true }
 serde_json = { version = "1.0.45", default-features = false, features = ["alloc"] }
-# Reports render as rustc renders its own, with the crate rustc renders with.
-annotate-snippets = "0.12"
 # A runner keeps each source's lowering on disk for its next start (#1638).
 rmp-serde = { version = "1.3.1", optional = true }
-unicode-xid = { version = "0.2.0", default-features = false, optional = true }
-rust_decimal = { version = "1.24.0", default-features = false, features = ["maths"], optional = true }
-getrandom = { version = "0.3.4", optional = true }
 rustyline = { version = "15.0.0", optional = true }
 document-features = { version = "0.2.0", optional = true }
-arbitrary = { version = "1.3.2", optional = true, features = ["derive"] }
 
 [dev-dependencies]
 rmp-serde = "1.1.1"
+rawr_runtime = { package = "rawr-runtime", path = "runtime", default-features = false, features = ["test-fixtures"] }
 rawr_import = { package = "rawr-import", path = "importer", features = ["test-fixtures"] }
 rawr_location = { package = "rawr-location", path = "location" }
 
 [features]
 
 ## Default features: uses runtime random numbers for hashing.
-default = ["std", "ahash/runtime-rng"] # ahash/runtime-rng trumps ahash/compile-time-rng
+default = ["std", "rawr_runtime/default"]
 ## Always on. The name stays because generated runner manifests enable it.
 ## Without the default features, hashing uses a compile-time random number.
-std = []
+std = ["rawr_runtime/std"]
 ## Enable Rawr manifest transformation into a zero-touch Cargo importer request.
 ## It takes serde for the lowerings a runner keeps, but not the `serde` feature,
 ## which turns on serde in smallvec, smartstring and thin-vec: a runner links
 ## those beside the project's own, which a feature added here would split.
-rust-import = ["dep:rawr_import", "dep:rawr_identity", "dep:rawr_location", "dep:thiserror", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
+rust-import = ["rawr_runtime/rust-import", "dep:rawr_import", "dep:rawr_identity", "dep:rawr_location", "dep:thiserror", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
 ## Build exact real-extraction integration tests with the pinned importer driver.
 rust-import-driver-tests = ["rust-import", "rawr_import/rustc-driver"]
 ## Enable the pinned compiler metadata probe used by Phase 1 extraction.
@@ -127,22 +116,22 @@ rust-import-driver = ["rust-import", "rawr_import/rustc-driver"]
 ## Report a syntax error in an item a `#[cfg]` leaves out, as rustc parses
 ## every item before it drops those. `rawr` turns it on; a project's runner
 ## does not, since `rawr` parsed the program first.
-syntax = ["dep:syn", "dep:proc-macro2"]
+syntax = ["rawr_runtime/syntax"]
 
 #! ### Enable Special Functionalities
 
 ## Add support for the [`Decimal`](https://crates.io/crates/rust_decimal) data type.
-decimal = ["rust_decimal"]
+decimal = ["rawr_runtime/decimal"]
 ## Enable serialization/deserialization of Rawr data types via [`serde`](https://crates.io/crates/serde).
-serde = ["dep:serde", "smartstring/serde", "smallvec/serde", "thin-vec/serde"]
+serde = ["rawr_runtime/serde"]
 ## Allow [Unicode Standard Annex #31](https://unicode.org/reports/tr31/) for identifiers.
-unicode-xid-ident = ["unicode-xid"]
+unicode-xid-ident = ["rawr_runtime/unicode-xid-ident"]
 ## Enable functions metadata (including doc-comments); implies [`serde`](#feature-serde).
-metadata = ["serde", "rawr_codegen/metadata", "smartstring/serde"]
+metadata = ["serde", "rawr_runtime/metadata"]
 ## Expose internal data structures (e.g. `AST` nodes).
-internals = []
+internals = ["rawr_runtime/internals"]
 ## Enable the debugging interface (implies [`internals`](#feature-internals)).
-debugging = ["internals"]
+debugging = ["internals", "rawr_runtime/debugging"]
 ## Run every program a universe loads under a debugger its host asks
 ## (D1057, D1071). In a browser: an inspector without a socket, attached
 ## from the run's start, a `debug` export that takes its requests, and
@@ -150,30 +139,30 @@ debugging = ["internals"]
 ## browser universe enables it; the plain one has none of it. It places
 ## and evaluates code in the compiled program, whose sources it shares
 ## between threads.
-browser-debugger = ["debugging"]
+browser-debugger = ["debugging", "rawr_runtime/browser-debugger"]
 ## Features and dependencies required by `bin` tools: `decimal`, `metadata`, `serde`, `debugging` and [`rustyline`](https://crates.io/crates/rustyline).
 bin-features = ["decimal", "metadata", "serde", "debugging", "rustyline"]
 ## Enable fuzzing via the [`arbitrary`](https://crates.io/crates/arbitrary) crate.
-fuzz = ["arbitrary", "rust_decimal?/rust-fuzz", "serde", "grain"]
+fuzz = ["rawr_runtime/fuzz", "serde", "grain"]
 ## Enable the experimental `grain` bytecode VM
-grain = []
+grain = ["rawr_runtime/grain"]
 
 #! ### JavaScript Interface for WASM
 
 ## Use [`wasm-bindgen`](https://crates.io/crates/wasm-bindgen) as JavaScript interface.
-wasm-bindgen = ["getrandom/wasm_js"]
+wasm-bindgen = ["rawr_runtime/wasm-bindgen"]
 
 #! ### Features used in testing environments only
 
 ## Compiled with a non-stable compiler (i.e. beta or nightly)
-unstable = []
+unstable = ["rawr_runtime/unstable"]
 
 ## Running under a testing environment.
-testing-environ = []
+testing-environ = ["rawr_runtime/testing-environ"]
 
 ## Count the locks `benches/locks` reads. Only that bench enables it;
 ## without it each counted site compiles to nothing.
-lock-counters = []
+lock-counters = ["rawr_runtime/lock-counters"]
 
 [[bin]]
 name = "rawr-repl"
@@ -267,19 +256,6 @@ codegen-units = 256
 incremental = true
 #opt-level = "z"     # optimize for size
 #panic = 'abort'     # remove stack backtrace
-
-# A script call evaluates on a stack grown on demand, so the call-depth limit,
-# not a debug build's frame sizes or the host thread's stack, ends recursion.
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-stacker = "0.1.15"
-
-# A runner clears its signal mask and leaves with `_exit` (#1755). stacker
-# already links this libc, with these features.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2.156"
-
-[target.'cfg(target_family = "wasm")'.dependencies]
-web-time = { version = "1.1.0" } # WASM implementation of std::time::Instant
 
 # A universe's browser entry (#1395), which a runner built for a page exports.
 # Its `run` is a JSPI export, so a sleep suspends it (wasm-bindgen 0.2.128).

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rawr::package::Compiler;
-use rawr::{Access, Engine};
+use rawr_runtime::{Access, Engine};
 
 /// A directory of its own under the temporary directory, removed on drop.
 struct Scratch(PathBuf);

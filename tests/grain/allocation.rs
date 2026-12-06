@@ -26,8 +26,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use rawr::Engine;
-use rawr::grain::Compiler;
+use rawr_runtime::Engine;
+use rawr_runtime::grain::Compiler;
 
 static LIVE: AtomicIsize = AtomicIsize::new(0);
 static COUNT: AtomicIsize = AtomicIsize::new(0);
@@ -220,7 +220,7 @@ fn allocation_footprint() {
         assert_eq!(program.residual_count(), 0, "LOADABLE must lower completely, or this measures the walker",);
 
         let (stripped, _) = program.write_stripped().expect("must be writable");
-        let loaded = measure(|| rawr::grain::Program::read(&stripped).expect("must load"));
+        let loaded = measure(|| rawr_runtime::grain::Program::read(&stripped).expect("must load"));
 
         // Borrowed, not copied: the code section contributes nothing at all to
         // what a load retains, which is the whole reason for the byte encoding.

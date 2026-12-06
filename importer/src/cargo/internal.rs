@@ -325,6 +325,8 @@ impl Recipe {
         // toolchains ship broken. Nothing is stripped, so the build never
         // runs it.
         override_table.insert("strip", value(false));
+        // rawr's runtime crate, the interpreter itself, is as optimized.
+        packages.insert(config::RUNTIME_PACKAGE, Item::Table(override_table.clone()));
         packages.insert(self.package_id.as_ref(), Item::Table(override_table));
         // No `build-override`: build scripts and proc macros are units the
         // project's own `cargo build` compiles, and they must stay the same.

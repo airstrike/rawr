@@ -1030,11 +1030,11 @@ impl Parser<'_> {
         };
         let signature = signature::Signature {
             receiver: function.receiver.as_ref().map(|receiver| match receiver {
-                crate::item::Receiver::Shared(_) => signature::Receiver::Shared,
-                crate::item::Receiver::Mutable(_) => signature::Receiver::Mutable,
-                crate::item::Receiver::Owned(_)
-                | crate::item::Receiver::OwnedMutable(_)
-                | crate::item::Receiver::Boxed { .. } => signature::Receiver::Owned,
+                rawr_runtime::item::Receiver::Shared(_) => signature::Receiver::Shared,
+                rawr_runtime::item::Receiver::Mutable(_) => signature::Receiver::Mutable,
+                rawr_runtime::item::Receiver::Owned(_)
+                | rawr_runtime::item::Receiver::OwnedMutable(_)
+                | rawr_runtime::item::Receiver::Boxed { .. } => signature::Receiver::Owned,
             }),
             parameters: function
                 .parameters
@@ -1057,7 +1057,7 @@ impl Parser<'_> {
     #[cfg(feature = "rust-import")]
     pub(super) fn refuse_unlent_call(
         &mut self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         span: Span,
     ) -> Result<(), Error> {
         if !lends_only(item) || self.collecting_instances {
@@ -1087,7 +1087,7 @@ impl Parser<'_> {
     /// ..)` in a program's `Widget::overlay` is: native code calls it in a
     /// lending region, which lends the call what it keeps.
     #[cfg(feature = "rust-import")]
-    fn in_lending_method(&self, item: &crate::host::item::Definition) -> bool {
+    fn in_lending_method(&self, item: &rawr_runtime::host::item::Definition) -> bool {
         let Some(owner) = item
             .trait_of()
             .and_then(|identity| self.models.host.trait_name(identity))
@@ -1120,7 +1120,7 @@ impl Parser<'_> {
     /// (D564); any other value it gives owns what it holds.
     pub(super) fn host_summary(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         receiver: Option<&Ty>,
         output: &Ty,
         arguments: &[Ty],
@@ -1161,7 +1161,7 @@ impl Parser<'_> {
 
     fn host_keeps(
         &self,
-        item: &crate::host::item::Definition,
+        item: &rawr_runtime::host::item::Definition,
         receiver: Option<&Ty>,
         output: &Ty,
         arguments: usize,
@@ -1189,7 +1189,7 @@ impl Parser<'_> {
         // as `view<'a>(&'a self, theme: &'a Theme)` takes its theme, for as
         // long as the value lives.
         match item.frame() {
-            Some(crate::host::item::Frame::Inputs) => {
+            Some(rawr_runtime::host::item::Frame::Inputs) => {
                 return Summary::taps(
                     mode.or(Some(signature::Receiver::Owned)),
                     (0..arguments)
@@ -1198,7 +1198,7 @@ impl Parser<'_> {
                     Vec::new(),
                 );
             }
-            Some(crate::host::item::Frame::Receiver) => {
+            Some(rawr_runtime::host::item::Frame::Receiver) => {
                 return match mode {
                     Some(mode @ (signature::Receiver::Shared | signature::Receiver::Mutable)) => {
                         Summary::taps(
@@ -2773,9 +2773,9 @@ fn last_segment(path: &str) -> &str {
 /// self, tree: &'b mut Tree, .., renderer: &Renderer, ..)` does, which a
 /// frame that runs the rest of the scope can't hold (#2698).
 #[cfg(feature = "rust-import")]
-fn lends_only(item: &crate::host::item::Definition) -> bool {
-    use crate::host::type_ref::Shape;
-    if item.frame() != Some(crate::host::item::Frame::Receiver)
+fn lends_only(item: &rawr_runtime::host::item::Definition) -> bool {
+    use rawr_runtime::host::type_ref::Shape;
+    if item.frame() != Some(rawr_runtime::host::item::Frame::Receiver)
         || item.receiver() != Some(receiver::Mode::Mutable)
     {
         return false;

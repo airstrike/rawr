@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{CustomType, Engine, EvalAltResult, INT, Position, TypeBuilder};
+use rawr_runtime::{CustomType, Engine, EvalAltResult, INT, Position, TypeBuilder};
 
 #[test]
 fn test_build_type() {

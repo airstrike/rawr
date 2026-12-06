@@ -9,7 +9,7 @@
 //! stands for which std type. They state no signature, impl or arity.
 
 use super::*;
-use crate::std_table::{self, Written};
+use rawr_runtime::std_table::{self, Written};
 
 /// What an impl's parameters stand for once its header matched.
 #[derive(Clone, Debug, Default)]
@@ -107,9 +107,10 @@ pub(super) fn std_definition(ty: &Ty) -> Option<(&'static str, Vec<Ty>)> {
             "core::ops::range::RangeInclusive",
             vec![Ty::Float(Float::F64)],
         ),
-        Ty::OpenRange(crate::std_value::range::Open::Full, _) => {
-            (crate::std_value::range::Open::Full.definition(), Vec::new())
-        }
+        Ty::OpenRange(rawr_runtime::std_value::range::Open::Full, _) => (
+            rawr_runtime::std_value::range::Open::Full.definition(),
+            Vec::new(),
+        ),
         Ty::OpenRange(open, element) => (open.definition(), one(element)),
         _ => return None,
     })
@@ -177,15 +178,18 @@ pub(super) fn std_type(definition: &str, arguments: &[Ty]) -> Option<Ty> {
             element => Ty::InclusiveOf(Box::new(element.clone())),
         },
         "core::ops::range::RangeFrom" => {
-            Ty::OpenRange(crate::std_value::range::Open::From, first()?)
+            Ty::OpenRange(rawr_runtime::std_value::range::Open::From, first()?)
         }
-        "core::ops::range::RangeTo" => Ty::OpenRange(crate::std_value::range::Open::To, first()?),
+        "core::ops::range::RangeTo" => {
+            Ty::OpenRange(rawr_runtime::std_value::range::Open::To, first()?)
+        }
         "core::ops::range::RangeToInclusive" => {
-            Ty::OpenRange(crate::std_value::range::Open::ToInclusive, first()?)
+            Ty::OpenRange(rawr_runtime::std_value::range::Open::ToInclusive, first()?)
         }
-        "core::ops::range::RangeFull" => {
-            Ty::OpenRange(crate::std_value::range::Open::Full, Box::new(Ty::Unit))
-        }
+        "core::ops::range::RangeFull" => Ty::OpenRange(
+            rawr_runtime::std_value::range::Open::Full,
+            Box::new(Ty::Unit),
+        ),
         _ => return None,
     })
 }
@@ -698,7 +702,7 @@ fn bind(
             // lends (#1675).
             if let Ty::Host { proof, .. } = &ty {
                 return arguments.is_empty()
-                    && crate::std_facade::held_forms(&proof.definition.path())
+                    && rawr_runtime::std_facade::held_forms(&proof.definition.path())
                         .into_iter()
                         .filter_map(std_table::definition_of)
                         .any(|form| form == definition);
@@ -1020,7 +1024,7 @@ impl Parser<'_> {
 /// type at `definition`, and its `DerefMut` with `mutable`, targets
 /// another std type the same value stands for: `Path` of `PathBuf`.
 fn held_deref(definition: &str, mutable: bool) -> bool {
-    let forms = crate::std_facade::held_forms(definition)
+    let forms = rawr_runtime::std_facade::held_forms(definition)
         .into_iter()
         .filter_map(std_table::definition_of)
         .collect::<Vec<_>>();
@@ -1508,7 +1512,7 @@ impl Parser<'_> {
                     .host_items(&format!("{}::{member}", owner.path()))?;
                 items
                     .iter()
-                    .find_map(crate::host::item::Definition::receiver)
+                    .find_map(rawr_runtime::host::item::Definition::receiver)
             }
             ty => std_method::inherent(&ty, member).map(|found| found.mode),
         }
@@ -1522,9 +1526,9 @@ impl Parser<'_> {
     #[cfg(feature = "rust-import")]
     fn host_deref_target(&mut self, ty: &Ty, mutable: bool) -> Option<Ty> {
         let (name, guard) = if mutable {
-            ("deref_mut", crate::host::item::Guard::Mutable)
+            ("deref_mut", rawr_runtime::host::item::Guard::Mutable)
         } else {
-            ("deref", crate::host::item::Guard::Shared)
+            ("deref", rawr_runtime::host::item::Guard::Shared)
         };
         let Some(owner) = self.host_member_owner(ty, name) else {
             // The type may implement `Deref` all the same, as a member miss
@@ -1596,12 +1600,10 @@ impl Parser<'_> {
     /// own, which the method probe finds before it derefs.
     #[cfg(feature = "rust-import")]
     fn host_own_member(&self, ty: &Ty, member: &str) -> bool {
-        self.host_member_owner(ty, member).is_some()
-            || ty.host_alias().is_some_and(|definition| {
-                matches!(definition.shape(), crate::host::type_def::Shape::Struct { fields, .. }
+        self.host_member_owner(ty, member).is_some() || ty.host_alias().is_some_and(|definition| {
+            matches!(definition.shape(), rawr_runtime::host::type_def::Shape::Struct { fields, .. }
                     if fields.iter().any(|field| field.name() == member))
-            })
-            || self.imported_field_owner(ty, member).is_some()
+        }) || self.imported_field_owner(ty, member).is_some()
     }
 
     /// The definition of the crate's type `ty` whose facade declares the
@@ -1611,7 +1613,7 @@ impl Parser<'_> {
         &self,
         ty: &Ty,
         member: &str,
-    ) -> Option<crate::host::type_def::Definition> {
+    ) -> Option<rawr_runtime::host::type_def::Definition> {
         ty.host_alias()
             .filter(|definition| {
                 self.models

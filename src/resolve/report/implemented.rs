@@ -3,7 +3,7 @@
 //! implements trait `From<T>`:", or, where their self types differ, "the
 //! following other types implement trait `From<T>`:".
 
-use crate::std_table;
+use rawr_runtime::std_table;
 
 /// How many impls rustc lists as text: with fewer, it marks each in std's
 /// source, which the table doesn't locate; with more, it lists eight and

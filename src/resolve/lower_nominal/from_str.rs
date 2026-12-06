@@ -337,19 +337,21 @@ pub(super) fn parse_text(text: &str, code: INT) -> Dynamic {
         value: impl FnOnce(T) -> Dynamic,
     ) -> Dynamic {
         match parsed {
-            Ok(parsed) => crate::result::ok(value(parsed)),
-            Err(error) => crate::result::err(ImmutableString::from(error.to_string()).into()),
+            Ok(parsed) => rawr_runtime::result::ok(value(parsed)),
+            Err(error) => {
+                rawr_runtime::result::err(ImmutableString::from(error.to_string()).into())
+            }
         }
     }
     let int = |value: i128| Dynamic::from(value as INT);
     match code {
         10 => result(text.parse::<f32>(), |value| {
-            Dynamic::from(crate::FLOAT::from(value))
+            Dynamic::from(rawr_runtime::FLOAT::from(value))
         }),
-        11 => result(text.parse::<crate::FLOAT>(), Dynamic::from),
+        11 => result(text.parse::<rawr_runtime::FLOAT>(), Dynamic::from),
         12 => result(text.parse::<char>(), Dynamic::from),
         15 => result(text.parse::<bool>(), Dynamic::from),
-        16 => crate::result::ok(ImmutableString::from(text).into()),
+        16 => rawr_runtime::result::ok(ImmutableString::from(text).into()),
         code => match Int::from_code(code).map_or("i64", Int::name) {
             "i128" => result(text.parse::<i128>(), wide_i128),
             "u128" => result(text.parse::<u128>(), wide_u128),

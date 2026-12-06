@@ -16,7 +16,7 @@
 //! block takes that name.
 
 use super::*;
-use crate::engine::{KEYWORD_LEND, KEYWORD_SLOT_OF, KEYWORD_THIS, KEYWORD_THROUGH};
+use rawr_runtime::engine::{KEYWORD_LEND, KEYWORD_SLOT_OF, KEYWORD_THIS, KEYWORD_THROUGH};
 
 impl Parser<'_> {
     /// Whether the whole local `name` may be what a `&mut` local refers to:
@@ -518,7 +518,7 @@ impl Parser<'_> {
                 {
                     KEYWORD_LEND
                 }
-                BindingKind::Local => crate::engine::KEYWORD_MOVE,
+                BindingKind::Local => rawr_runtime::engine::KEYWORD_MOVE,
                 BindingKind::Receiver { .. } => KEYWORD_LEND,
                 BindingKind::Invocation => continue,
             };

@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
 use rawr::resolve::compile;
-use rawr::{Array, Dynamic, Engine, INT};
+use rawr_runtime::{Array, Dynamic, Engine, INT};
 use std::iter::FromIterator;
 
 #[test]
@@ -534,7 +534,7 @@ fn test_array_invalid_index_callback() {
             arr.last_mut().unwrap().try_into()
         }
         100 => Ok(Dynamic::from(100 as INT).into()),
-        _ => Err(rawr::EvalAltResult::ErrorArrayBounds(arr.len(), index, rawr::Position::NONE).into()),
+        _ => Err(rawr_runtime::EvalAltResult::ErrorArrayBounds(arr.len(), index, rawr_runtime::Position::NONE).into()),
     });
 
     assert_eq!(

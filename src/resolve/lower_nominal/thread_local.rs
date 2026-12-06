@@ -34,7 +34,7 @@ impl Parser<'_> {
             let shape = self.drop_shape(ty);
             format!(
                 "(|__rawr_value| {}(__rawr_value, {shape}))",
-                crate::naming::GLUE
+                rawr_runtime::naming::GLUE
             )
         } else {
             "()".into()
@@ -157,10 +157,11 @@ impl Parser<'_> {
         member: &str,
         member_span: Span,
     ) -> Result<(), Error> {
-        let Some(declared) = crate::std_table::Declared::parse(found.item.declaration()) else {
+        let Some(declared) = rawr_runtime::std_table::Declared::parse(found.item.declaration())
+        else {
             return Ok(());
         };
-        let unmet = crate::std_table::split_list(declared.wheres)
+        let unmet = rawr_runtime::std_table::split_list(declared.wheres)
             .into_iter()
             .filter_map(|clause| clause.trim().strip_prefix("T:"))
             .flat_map(|bounds| bounds.split('+'))
@@ -310,7 +311,7 @@ impl Parser<'_> {
         let called = self.callable_call(&mut function, &[input], &output, vec![read])?;
         self.move_local(&mut function)?;
         let release = self.prelude_op(PreludeOp::CellRelease, [guard.as_str().into()]);
-        let moved = crate::engine::KEYWORD_MOVE;
+        let moved = rawr_runtime::engine::KEYWORD_MOVE;
         let mut source = origin::Fragment::plain(format!("{{ let {cell} = "));
         source.push(local);
         source.push_text(format!("; let {guard} = "));

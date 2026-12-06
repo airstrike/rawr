@@ -4,7 +4,8 @@
 //! output to its admitted artifact, original request, epoch and publication
 //! gate. Native runtime binding remains mandatory before installation.
 
-use crate::{package, reload, Engine, Shared};
+use crate::{package, reload};
+use rawr_runtime::{Engine, Shared};
 
 use super::runner::account;
 use package::compile::captured;
@@ -397,7 +398,7 @@ impl Compiled {
     /// The same compiled program's top level, for a runner that evaluates
     /// it when it installs the candidate. Nothing is compiled again.
     #[must_use]
-    pub fn with_top_level(mut self) -> (Self, crate::AST) {
+    pub fn with_top_level(mut self) -> (Self, rawr_runtime::AST) {
         let (candidate, ast) = self.candidate.with_top_level();
         self.candidate = candidate;
         (self, ast)

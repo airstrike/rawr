@@ -11,9 +11,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::item;
 use crate::package::{error, manifest, source, Error};
-use crate::{diagnostic, parse, project, Engine, ImmutableString, Position, Span};
+use crate::project;
+use rawr_runtime::item;
+use rawr_runtime::{diagnostic, parse, Engine, ImmutableString, Position, Span};
 
 type Parts = (
     Box<[Package]>,
@@ -47,7 +48,7 @@ pub struct Package {
     /// The profile's panic strategy, as Cargo builds the target.
     panic: project::cargo::Panic,
     /// The features Cargo enables for the target: its `cfg(feature)`s.
-    features: crate::features::Enabled,
+    features: rawr_runtime::features::Enabled,
     /// The crate is the package's library, not a binary.
     library: bool,
     /// The package's target the crate is, as Cargo lists it.
@@ -181,7 +182,7 @@ type ChildRoutes = Vec<(ImmutableString, Box<[ImmutableString]>)>;
 /// (`crate_source`) reads its `crate::` and `super::` paths from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CrateSourceRoot {
-    /// The program module ([`crate::naming::name`]).
+    /// The program module ([`rawr_runtime::naming::name`]).
     module: ImmutableString,
     /// The program's path to the root module of the crate that defines it.
     root: Box<[ImmutableString]>,
@@ -280,7 +281,7 @@ struct NativeRoot {
     /// The root's top-level `use` declarations, parsed: what a marked
     /// module's path through `crate` stands for, as `pub use
     /// theme::Theme;` makes `crate::Theme` the marked `theme::Theme`.
-    uses: Box<[crate::item::Parsed]>,
+    uses: Box<[rawr_runtime::item::Parsed]>,
 }
 
 /// A package's binary crate when the program runs from its library: an
@@ -475,8 +476,9 @@ impl Package {
                         file == source.path() && source.modules().contains(&root.module)
                     })?;
                 let root = self.crate_source_roots.get(at)?;
-                let frame =
-                    crate::naming::name(&root.root.iter().chain(&root.path).collect::<Vec<_>>());
+                let frame = rawr_runtime::naming::name(
+                    &root.root.iter().chain(&root.path).collect::<Vec<_>>(),
+                );
                 let natives = self
                     .crate_source_natives
                     .iter()
@@ -528,7 +530,7 @@ impl Package {
                     return super::crate_source::Origin::Other;
                 }
                 match source.modules().first() {
-                    Some(module) if crate::naming::is_name(module) => self
+                    Some(module) if rawr_runtime::naming::is_name(module) => self
                         .crate_source_roots
                         .iter()
                         .find(|root| source.modules().contains(&root.module))
@@ -948,7 +950,7 @@ impl Package {
     /// and for a runner's snapshot, which does not ask Cargo, the ones its
     /// parent's Cargo enabled for the entry package.
     #[must_use]
-    pub const fn features(&self) -> &crate::features::Enabled {
+    pub const fn features(&self) -> &rawr_runtime::features::Enabled {
         &self.features
     }
 
@@ -1051,9 +1053,9 @@ impl Package {
 
     /// The edition the package's source is written in: its Cargo
     /// manifest's, else rawr's own for a package no manifest declares.
-    pub(crate) fn edition(&self) -> crate::edition::Edition {
+    pub(crate) fn edition(&self) -> rawr_runtime::edition::Edition {
         self.cargo.as_ref().map_or_else(Default::default, |cargo| {
-            crate::edition::Edition::from_cargo(cargo.edition.as_deref())
+            rawr_runtime::edition::Edition::from_cargo(cargo.edition.as_deref())
         })
     }
 
@@ -1168,7 +1170,9 @@ impl Graph {
     #[must_use]
     pub fn root_of(target: &project::Target) -> PathBuf {
         match target {
-            project::Target::File(source) if crate::frontmatter::is_script(source.text()) => {
+            project::Target::File(source)
+                if rawr_runtime::frontmatter::is_script(source.text()) =>
+            {
                 manifest::script::directory(source.path())
             }
             project::Target::File(source) => {
@@ -1245,7 +1249,7 @@ impl Graph {
     pub(crate) fn load_parsed(
         engine: &Engine,
         snapshot: &super::snapshot::Snapshot,
-        entry: crate::parse::Unit,
+        entry: rawr_runtime::parse::Unit,
         answers: &mut project::cargo::Answers,
     ) -> Result<Self, Error> {
         let mut builder = Builder::from_snapshot(engine, snapshot, answers);
@@ -1326,7 +1330,7 @@ impl Graph {
         &self,
         platform: &str,
         answers: &mut project::cargo::Answers,
-    ) -> Result<crate::features::Enabled, project::cargo::Error> {
+    ) -> Result<rawr_runtime::features::Enabled, project::cargo::Error> {
         let entry = self.entry_source().path();
         let described = self.entry_package().cargo().and_then(|cargo| {
             project::cargo::Workspace::of(&cargo.path, answers)
@@ -1446,7 +1450,7 @@ impl Graph {
 
     /// The `use` declarations of the native crate root, which name marked
     /// types by other paths, as `pub use theme::Theme;` does.
-    fn native_root_items(&self) -> &[crate::item::Parsed] {
+    fn native_root_items(&self) -> &[rawr_runtime::item::Parsed] {
         self.entry_package()
             .native_root
             .as_ref()
@@ -1510,7 +1514,7 @@ impl Graph {
     /// Every source with its items, as loading parsed them.
     pub(crate) fn parsed_sources(
         &self,
-    ) -> impl Iterator<Item = (&source::Source, &[crate::item::Parsed])> {
+    ) -> impl Iterator<Item = (&source::Source, &[rawr_runtime::item::Parsed])> {
         self.units
             .iter()
             .map(|unit| (&self.sources[unit.source.index()], unit.parsed.items()))
@@ -1541,7 +1545,10 @@ impl Graph {
             .iter()
             .map(|(&(source, span), loaded)| {
                 (
-                    (crate::program::source::Id::from_index(source.index()), span),
+                    (
+                        rawr_runtime::program::source::Id::from_index(source.index()),
+                        span,
+                    ),
                     loaded.clone(),
                 )
             })
@@ -1583,7 +1590,7 @@ fn file_root(source: &Path, text: &str, exists: impl Fn(&Path) -> bool) -> PathB
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    if crate::frontmatter::is_script(text) {
+    if rawr_runtime::frontmatter::is_script(text) {
         return parent;
     }
     parent
@@ -1600,7 +1607,7 @@ fn file_root(source: &Path, text: &str, exists: impl Fn(&Path) -> bool) -> PathB
 /// read that package, else [`file_root`]'s.
 fn snapshot_root(entry: &Path, snapshot: &super::snapshot::Snapshot) -> PathBuf {
     let text = snapshot.read(entry).unwrap_or_default();
-    if !crate::frontmatter::is_script(text)
+    if !rawr_runtime::frontmatter::is_script(text)
         && let Some(root) = entry
             .ancestors()
             .skip(1)
@@ -1621,7 +1628,7 @@ struct Builder<'a> {
     snapshot: Option<&'a super::snapshot::Snapshot>,
     /// The entry source's parse, when the caller already has it, with the
     /// configuration it was parsed with.
-    entry: Option<(crate::parse::Unit, crate::features::Enabled)>,
+    entry: Option<(rawr_runtime::parse::Unit, rawr_runtime::features::Enabled)>,
     evidence: Vec<diagnostic::Source>,
     sources: Vec<source::Source>,
     units: Vec<Unit>,
@@ -1636,7 +1643,7 @@ struct Builder<'a> {
     /// The program's own macros of the modules around the one being
     /// loaded that are in its textual scope: those defined before its
     /// `mod` item, which a call where an item goes may name.
-    inherited: Vec<crate::Shared<crate::macro_rules::Rules>>,
+    inherited: Vec<rawr_runtime::Shared<rawr_runtime::macro_rules::Rules>>,
     /// Those macros' definitions as written, which a native module's
     /// copy is built with.
     inherited_text: Vec<ImmutableString>,
@@ -1779,7 +1786,7 @@ impl<'a> Builder<'a> {
         })?;
         // A script's manifest is its frontmatter, wherever it sits, and its
         // package lives in rawr's area for scripts (D608 point 6).
-        let script = crate::frontmatter::is_script(&text);
+        let script = rawr_runtime::frontmatter::is_script(&text);
         let cargo = if script {
             self.script_cargo(&canonical, &text)?
         } else {
@@ -2319,7 +2326,7 @@ impl<'a> Builder<'a> {
             // parent's path, so it holds the program module of a prepared
             // parent, whose items stay native through its glob. Kept
             // modules come first.
-            let name = crate::naming::name(
+            let name = rawr_runtime::naming::name(
                 found
                     .mount
                     .as_deref()
@@ -2515,7 +2522,7 @@ impl<'a> Builder<'a> {
                 .root
                 .iter()
                 .cloned()
-                .chain([ImmutableString::from(crate::naming::REGISTRY)])
+                .chain([ImmutableString::from(rawr_runtime::naming::REGISTRY)])
                 .chain(found.module.iter().cloned())
                 .collect::<Vec<_>>();
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -2564,7 +2571,7 @@ impl<'a> Builder<'a> {
             self.packages[package.0]
                 .crate_source_roots
                 .push(CrateSourceRoot {
-                    module: crate::naming::name(&path),
+                    module: rawr_runtime::naming::name(&path),
                     root: found.root,
                     path: found.module,
                     mounted,
@@ -2585,7 +2592,7 @@ impl<'a> Builder<'a> {
                 &name,
                 &root,
                 &module_root,
-                Box::new([crate::naming::name(&path)]),
+                Box::new([rawr_runtime::naming::name(&path)]),
                 file.clone(),
                 file,
                 made.generic.clone(),
@@ -3089,7 +3096,7 @@ impl<'a> Builder<'a> {
                 .and_then(|parses| parses.get(&place, source.text(), features, inherited))
         };
         let parse = || {
-            crate::parser::item::inheriting(&self.inherited, || {
+            rawr_runtime::parser::item::inheriting(&self.inherited, || {
                 self.engine.parse_unit_with(source.text(), features)
             })
             .map_err(|error| Error::parse(self.evidence.clone(), evidence, error))
@@ -3142,9 +3149,14 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|definition| {
                 let rules =
-                    crate::macro_rules::Rules::parse(definition.span.text(&file_text)).ok()?;
+                    rawr_runtime::macro_rules::Rules::parse(definition.span.text(&file_text))
+                        .ok()?;
                 let written = ImmutableString::from(definition.span.text(&file_text));
-                Some((definition.span.end(), crate::Shared::new(rules), written))
+                Some((
+                    definition.span.end(),
+                    rawr_runtime::Shared::new(rules),
+                    written,
+                ))
             })
             .collect::<Vec<_>>();
         #[cfg(feature = "rust-import")]
@@ -4163,7 +4175,7 @@ fn derived_items(text: &str, items: &[item::Parsed]) -> Vec<Derived> {
             .derives()
             .filter(|path| {
                 !matches!(path.segments.as_ref(), [only]
-                    if !path.global && crate::capability::Kind::from_derive(&only.name.text).is_some())
+                    if !path.global && rawr_runtime::capability::Kind::from_derive(&only.name.text).is_some())
             })
             .peekable();
         if arguments.peek().is_none() {
@@ -4349,7 +4361,7 @@ fn program_sources<'s>(
             && !source
                 .modules()
                 .first()
-                .is_some_and(|module| crate::naming::is_name(module))
+                .is_some_and(|module| rawr_runtime::naming::is_name(module))
     })
 }
 

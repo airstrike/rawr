@@ -2,7 +2,7 @@
 //! `String` and `&str`, `Option`, `Result` and `bool`.
 
 use super::*;
-use crate::std_value::slice::slice_index_fail;
+use rawr_runtime::std_value::slice::slice_index_fail;
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_number_method(
@@ -238,15 +238,19 @@ impl<'a> Parser<'a> {
             let code = match (member.as_str(), kind) {
                 (
                     "start",
-                    crate::std_value::range::Kind::Range | crate::std_value::range::Kind::From,
+                    rawr_runtime::std_value::range::Kind::Range
+                    | rawr_runtime::std_value::range::Kind::From,
                 ) => 0,
                 (
                     "end",
-                    crate::std_value::range::Kind::Range
-                    | crate::std_value::range::Kind::To
-                    | crate::std_value::range::Kind::ToInclusive,
+                    rawr_runtime::std_value::range::Kind::Range
+                    | rawr_runtime::std_value::range::Kind::To
+                    | rawr_runtime::std_value::range::Kind::ToInclusive,
                 ) => 1,
-                ("start" | "end" | "exhausted", crate::std_value::range::Kind::Inclusive) => {
+                (
+                    "start" | "end" | "exhausted",
+                    rawr_runtime::std_value::range::Kind::Inclusive,
+                ) => {
                     let reference =
                         Span::new(member_span.start(), text_end(member_span.start(), &member));
                     return Err(Error::private_field_read(
@@ -258,12 +262,12 @@ impl<'a> Parser<'a> {
                 _ => {
                     // The public fields std declares, which rustc lists.
                     let available: &[&str] = match kind {
-                        crate::std_value::range::Kind::Range => &["start", "end"],
-                        crate::std_value::range::Kind::From => &["start"],
-                        crate::std_value::range::Kind::To
-                        | crate::std_value::range::Kind::ToInclusive => &["end"],
-                        crate::std_value::range::Kind::Inclusive
-                        | crate::std_value::range::Kind::Full => &[],
+                        rawr_runtime::std_value::range::Kind::Range => &["start", "end"],
+                        rawr_runtime::std_value::range::Kind::From => &["start"],
+                        rawr_runtime::std_value::range::Kind::To
+                        | rawr_runtime::std_value::range::Kind::ToInclusive => &["end"],
+                        rawr_runtime::std_value::range::Kind::Inclusive
+                        | rawr_runtime::std_value::range::Kind::Full => &[],
                     };
                     return Err(Error::NoField {
                         owner: range.name(&self.models),
@@ -284,15 +288,16 @@ impl<'a> Parser<'a> {
             );
             return Ok(self.operator_expr(source, element, span(value.span.start(), end)));
         }
-        let inclusive = kind == crate::std_value::range::Kind::Inclusive;
+        let inclusive = kind == rawr_runtime::std_value::range::Kind::Inclusive;
         let code = match member.as_str() {
             "start" if inclusive => 0,
             "end" if inclusive => 1,
-            "contains" if kind != crate::std_value::range::Kind::Full => 2,
+            "contains" if kind != rawr_runtime::std_value::range::Kind::Full => 2,
             "is_empty"
                 if matches!(
                     kind,
-                    crate::std_value::range::Kind::Range | crate::std_value::range::Kind::Inclusive
+                    rawr_runtime::std_value::range::Kind::Range
+                        | rawr_runtime::std_value::range::Kind::Inclusive
                 ) =>
             {
                 3
@@ -467,7 +472,7 @@ impl<'a> Parser<'a> {
             item.signature().parameters().first().is_some_and(|ty| {
                 matches!(
                     ty.shape(),
-                    crate::host::type_ref::Shape::Reference { mutable: true, .. }
+                    rawr_runtime::host::type_ref::Shape::Reference { mutable: true, .. }
                 )
             })
         });
@@ -2045,7 +2050,9 @@ impl<'a> Parser<'a> {
                     Ty::Char => self.prelude_op(
                         PreludeOp::RangeNew,
                         [
-                            crate::std_value::range::CHAR_RANGE.to_string().into(),
+                            rawr_runtime::std_value::range::CHAR_RANGE
+                                .to_string()
+                                .into(),
                             bound.clone(),
                             bound,
                         ],
@@ -2058,10 +2065,10 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            Ty::OpenRange(crate::std_value::range::Open::Full, _) => self.prelude_op(
+            Ty::OpenRange(rawr_runtime::std_value::range::Open::Full, _) => self.prelude_op(
                 PreludeOp::RangeNew,
                 [
-                    crate::std_value::range::Open::Full
+                    rawr_runtime::std_value::range::Open::Full
                         .code()
                         .to_string()
                         .into(),
@@ -2387,8 +2394,8 @@ pub(super) fn vec_method(
     };
     let code = args[1].as_int().unwrap_or(-1);
     let at = |value: &Dynamic| usize::try_from(value.as_int().unwrap_or(-1)).unwrap_or(usize::MAX);
-    if let Some(place) = crate::place::get(args[0]) {
-        use crate::place::Operation;
+    if let Some(place) = rawr_runtime::place::get(args[0]) {
+        use rawr_runtime::place::Operation;
         let name = VEC_METHODS
             .get(usize::try_from(code).unwrap_or(usize::MAX))
             .copied();
@@ -2410,9 +2417,18 @@ pub(super) fn vec_method(
             Some("reserve_exact") => (Operation::Reserve { exact: true }, &[2]),
             Some("reverse") => (Operation::Reverse, &[]),
             Some("append") => (Operation::Append, &[2]),
-            Some("extend_move") => (Operation::Extend(crate::place::ExtendMode::Move), &[2]),
-            Some("extend_copy") => (Operation::Extend(crate::place::ExtendMode::Copy), &[2]),
-            Some("extend_clone") => (Operation::Extend(crate::place::ExtendMode::Clone), &[2]),
+            Some("extend_move") => (
+                Operation::Extend(rawr_runtime::place::ExtendMode::Move),
+                &[2],
+            ),
+            Some("extend_copy") => (
+                Operation::Extend(rawr_runtime::place::ExtendMode::Copy),
+                &[2],
+            ),
+            Some("extend_clone") => (
+                Operation::Extend(rawr_runtime::place::ExtendMode::Clone),
+                &[2],
+            ),
             Some("resize") => (Operation::Resize, &[2, 3]),
             Some("resize_with") => (Operation::ResizeWith, &[2, 3]),
             Some("retain") => (Operation::Retain, &[2]),
@@ -2500,7 +2516,7 @@ pub(super) fn vec_method(
         Some("swap_remove") => Ok(array.swap_remove(a)),
         // A new `Vec` with room for `a` items, as `VecCapacity` reads it
         // back; it grows by doubling from 4, as Rust's does.
-        Some("with_capacity") => Ok(Dynamic::from_array(crate::Array::with_capacity(a))),
+        Some("with_capacity") => Ok(Dynamic::from_array(rawr_runtime::Array::with_capacity(a))),
         Some("swap") => match [a, b].into_iter().find(|index| *index >= len) {
             Some(index) => fail(format!(
                 "index out of bounds: the len is {len} but the index is {index}"
@@ -2515,18 +2531,18 @@ pub(super) fn vec_method(
             Ok(Dynamic::UNIT)
         }
         Some("pop") => Ok(match array.pop() {
-            Some(last) => crate::option::some(last),
-            None => crate::option::none(),
+            Some(last) => rawr_runtime::option::some(last),
+            None => rawr_runtime::option::none(),
         }),
         // A deque's removals, `None` past its end.
         Some("deque_remove" | "swap_remove_back" | "swap_remove_front") if a >= len => {
-            Ok(crate::option::none())
+            Ok(rawr_runtime::option::none())
         }
-        Some("deque_remove") => Ok(crate::option::some(array.remove(a))),
-        Some("swap_remove_back") => Ok(crate::option::some(array.swap_remove(a))),
+        Some("deque_remove") => Ok(rawr_runtime::option::some(array.remove(a))),
+        Some("swap_remove_back") => Ok(rawr_runtime::option::some(array.swap_remove(a))),
         Some("swap_remove_front") => {
             array.swap(0, a);
-            Ok(crate::option::some(array.remove(0)))
+            Ok(rawr_runtime::option::some(array.remove(0)))
         }
         Some("rotate_left" | "rotate_right") if a > len => {
             fail("assertion failed: n <= self.len()".into())
@@ -2539,8 +2555,8 @@ pub(super) fn vec_method(
             array.rotate_right(a);
             Ok(Dynamic::UNIT)
         }
-        Some("pop_front") if array.is_empty() => Ok(crate::option::none()),
-        Some("pop_front") => Ok(crate::option::some(array.remove(0))),
+        Some("pop_front") if array.is_empty() => Ok(rawr_runtime::option::none()),
+        Some("pop_front") => Ok(rawr_runtime::option::some(array.remove(0))),
         // A changed copy of `array[a..]` stored back over it.
         Some("store") => {
             let copy = value.into_array().unwrap_or_default();
@@ -2633,15 +2649,17 @@ pub(super) fn str_change(
         "make_ascii_lowercase" => Some(str::make_ascii_lowercase as fn(&mut str)),
         _ => None,
     } {
-        if let Some(place) = crate::place::get(args[0]) {
-            let mut text = crate::place::text::copied(args[0])?;
+        if let Some(place) = rawr_runtime::place::get(args[0]) {
+            let mut text = rawr_runtime::place::text::copied(args[0])?;
             change(&mut text);
             let mut operands = [Dynamic::from(ImmutableString::from(text))];
             return match context {
-                Some(context) => {
-                    place.invoke_in(context, crate::place::Operation::Store, &mut operands)
-                }
-                None => place.invoke(crate::place::Operation::Store, &mut operands),
+                Some(context) => place.invoke_in(
+                    context,
+                    rawr_runtime::place::Operation::Store,
+                    &mut operands,
+                ),
+                None => place.invoke(rawr_runtime::place::Operation::Store, &mut operands),
             };
         }
         let mut text = args[0]
@@ -2650,8 +2668,8 @@ pub(super) fn str_change(
         change(text.make_mut());
         return Ok(Dynamic::UNIT);
     }
-    if let Some(place) = crate::place::get(args[0]) {
-        use crate::place::Operation;
+    if let Some(place) = rawr_runtime::place::get(args[0]) {
+        use rawr_runtime::place::Operation;
         let (operation, indexes): (Operation, &[usize]) = match STR_CHANGES.get(code).copied() {
             Some("pop") => (Operation::Pop, &[]),
             Some("clear") => (Operation::Clear, &[]),
@@ -2690,14 +2708,14 @@ pub(super) fn str_change(
         }
     };
     match name {
-        "retain" => crate::place::text::retain_with(
+        "retain" => rawr_runtime::place::text::retain_with(
             context.ok_or_else(|| invariant("String::retain requires its script call context"))?,
             operand,
             |predicate| text.make_mut().retain(predicate),
         ),
         "pop" => Ok(match text.make_mut().pop() {
-            Some(c) => crate::option::some(c.into()),
-            None => crate::option::none(),
+            Some(c) => rawr_runtime::option::some(c.into()),
+            None => rawr_runtime::option::none(),
         }),
         "clear" => {
             *text = ImmutableString::new();
@@ -2805,9 +2823,9 @@ fn str_range_change(
         }
         Ok((low, high))
     };
-    if let Some(place) = crate::place::get(receiver) {
-        use crate::place::Operation;
-        let text = crate::place::text::copied(receiver)?;
+    if let Some(place) = rawr_runtime::place::get(receiver) {
+        use rawr_runtime::place::Operation;
+        let text = rawr_runtime::place::text::copied(receiver)?;
         let (low, high) = match checked(&text) {
             Ok(window) => window,
             Err(message) => return panic(message),
@@ -2880,8 +2898,8 @@ pub(super) fn str_pieces(args: &mut FnCallArgs) -> RawrResult {
             String::from_utf8_lossy(&bytes).as_ref(),
         ));
         return Ok(Dynamic::from(match std::str::from_utf8(&bytes) {
-            Ok(_) => crate::std_value::cow::Value::Borrowed(text),
-            Err(_) => crate::std_value::cow::Value::Owned(text),
+            Ok(_) => rawr_runtime::std_value::cow::Value::Borrowed(text),
+            Err(_) => rawr_runtime::std_value::cow::Value::Owned(text),
         }));
     }
     if name == "from_utf8" {
@@ -2892,10 +2910,10 @@ pub(super) fn str_pieces(args: &mut FnCallArgs) -> RawrResult {
             .map(|byte| u8::try_from(byte.as_int().unwrap_or_default()).unwrap_or_default())
             .collect();
         return Ok(match String::from_utf8(bytes) {
-            Ok(text) => crate::result::ok(Dynamic::from(ImmutableString::from(text))),
-            Err(error) => {
-                crate::result::err(Dynamic::from(ImmutableString::from(format!("{error:?}"))))
-            }
+            Ok(text) => rawr_runtime::result::ok(Dynamic::from(ImmutableString::from(text))),
+            Err(error) => rawr_runtime::result::err(Dynamic::from(ImmutableString::from(format!(
+                "{error:?}"
+            )))),
         });
     }
     // `FromUtf8Error { bytes: [..], error: Utf8Error { valid_up_to: 0,
@@ -2917,8 +2935,8 @@ pub(super) fn str_pieces(args: &mut FnCallArgs) -> RawrResult {
         return Ok(Dynamic::from(ImmutableString::from(text)));
     }
     if name == "debug" {
-        if let Some(place) = crate::place::get(args[0]) {
-            return place.invoke(crate::place::Operation::Debug, &mut []);
+        if let Some(place) = rawr_runtime::place::get(args[0]) {
+            return place.invoke(rawr_runtime::place::Operation::Debug, &mut []);
         }
         let text = match args[0].as_char() {
             Ok(c) => format!("{c:?}"),
@@ -2928,14 +2946,16 @@ pub(super) fn str_pieces(args: &mut FnCallArgs) -> RawrResult {
     }
     let text = args[0].clone_cast::<ImmutableString>();
     let string = |piece: &str| Dynamic::from(ImmutableString::from(piece));
-    let pieces: crate::Array = match name {
+    let pieces: rawr_runtime::Array = match name {
         "bytes" => text
             .bytes()
-            .map(|byte| Dynamic::from(crate::INT::from(byte)))
+            .map(|byte| Dynamic::from(rawr_runtime::INT::from(byte)))
             .collect(),
         "char_indices" => text
             .char_indices()
-            .map(|(index, c)| Dynamic::from_array(vec![(index as crate::INT).into(), c.into()]))
+            .map(|(index, c)| {
+                Dynamic::from_array(vec![(index as rawr_runtime::INT).into(), c.into()])
+            })
             .collect(),
         "splitn" => {
             let count = usize::try_from(args[2].as_int().unwrap_or_default()).unwrap_or(0);
@@ -2968,7 +2988,10 @@ pub(super) fn str_pieces(args: &mut FnCallArgs) -> RawrResult {
             } else {
                 found
                     .map(|(index, piece)| {
-                        Dynamic::from_array(vec![(index as crate::INT).into(), string(piece)])
+                        Dynamic::from_array(vec![
+                            (index as rawr_runtime::INT).into(),
+                            string(piece),
+                        ])
                     })
                     .collect()
             }
@@ -3018,8 +3041,8 @@ pub(super) fn str_method(
         Err(_) => value.clone_cast::<ImmutableString>().to_string(),
     };
     let option = |value: Option<Dynamic>| match value {
-        Some(value) => crate::option::some(value),
-        None => crate::option::none(),
+        Some(value) => rawr_runtime::option::some(value),
+        None => rawr_runtime::option::none(),
     };
     let name = STR_METHODS.get(code).map_or("", |(name, ..)| *name);
     Ok(match name {
@@ -3101,8 +3124,8 @@ pub(super) fn char_method(c: char, name: &str, argument: &Dynamic) -> Dynamic {
         "to_ascii_uppercase" => c.to_ascii_uppercase().into(),
         "to_ascii_lowercase" => c.to_ascii_lowercase().into(),
         "to_digit" => match c.to_digit(radix()) {
-            Some(digit) => crate::option::some(INT::from(digit).into()),
-            None => crate::option::none(),
+            Some(digit) => rawr_runtime::option::some(INT::from(digit).into()),
+            None => rawr_runtime::option::none(),
         },
         "len_utf8" => (c.len_utf8() as INT).into(),
         name => match name {
@@ -3140,24 +3163,24 @@ pub(super) fn slice_value(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
     let checked = op == PreludeOp::SliceGetRange;
     let fail = |message: String| -> RawrResult {
         if checked {
-            return Ok(crate::option::none());
+            return Ok(rawr_runtime::option::none());
         }
         Err(EvalAltResult::ErrorRuntime(message.into(), Position::NONE).into())
     };
     let found = |value: Dynamic| -> RawrResult {
         Ok(if checked {
-            crate::option::some(value)
+            rawr_runtime::option::some(value)
         } else {
             value
         })
     };
     // A native slice, as a marked page's `&BLOCKS[1..2]` (#1291), is cut
     // where it is: the range borrows its elements, as Rust's does.
-    let place = crate::place::get(args[0]);
+    let place = rawr_runtime::place::get(args[0]);
     let text = args[0].clone().into_immutable_string().ok();
     let len = match (&place, &text, args[0].as_array_ref()) {
         (Some(place), ..) => place
-            .invoke(crate::place::Operation::Len, &mut [])?
+            .invoke(rawr_runtime::place::Operation::Len, &mut [])?
             .as_int()
             .ok()
             .and_then(|len| usize::try_from(len).ok())
@@ -3411,11 +3434,11 @@ pub(super) fn int_method(kinds: [INT; 2], args: &mut FnCallArgs) -> RawrResult {
         let source = operand_kind.widen(value);
         // `TryFromIntError`'s `Debug`, its runtime value.
         return Ok(if (low..=high).contains(&source) {
-            crate::result::ok(kind.store(source).into())
+            rawr_runtime::result::ok(kind.store(source).into())
         } else if source > high {
-            crate::result::err(ImmutableString::from("TryFromIntError(PosOverflow)").into())
+            rawr_runtime::result::err(ImmutableString::from("TryFromIntError(PosOverflow)").into())
         } else {
-            crate::result::err(ImmutableString::from("TryFromIntError(NegOverflow)").into())
+            rawr_runtime::result::err(ImmutableString::from("TryFromIntError(NegOverflow)").into())
         });
     }
     let a = kind.widen(value);
@@ -3450,7 +3473,7 @@ pub(super) fn int_method(kinds: [INT; 2], args: &mut FnCallArgs) -> RawrResult {
         }
         "div" | "rem" | "euclid" if b == 0 => {
             if name.starts_with("checked") {
-                return Ok(crate::option::none());
+                return Ok(rawr_runtime::option::none());
             }
             return panic(if operation == "rem" || name == "rem_euclid" {
                 "attempt to calculate the remainder with a divisor of zero"
@@ -3466,8 +3489,8 @@ pub(super) fn int_method(kinds: [INT; 2], args: &mut FnCallArgs) -> RawrResult {
     let in_range = exact.filter(|exact| (low..=high).contains(exact));
     let result: Dynamic = match output {
         'o' => match in_range {
-            Some(exact) => crate::option::some(kind.store(exact).into()),
-            None => crate::option::none(),
+            Some(exact) => rawr_runtime::option::some(kind.store(exact).into()),
+            None => rawr_runtime::option::none(),
         },
         'p' => Dynamic::from_array(vec![wrapped.into(), in_range.is_none().into()]),
         't' if name.len() <= 2 && name != "<<" && name != ">>" && name != "!" => match in_range {

@@ -2,8 +2,8 @@
 #![cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
 
 use crate::package::{eval, Compiler};
-use crate::types::dynamic::Variant;
-use crate::Engine;
+use rawr_runtime::types::dynamic::Variant;
+use rawr_runtime::Engine;
 use std::path::Path;
 
 /// Read the contents of a file into a string, without its shebang line.

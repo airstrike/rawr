@@ -4,8 +4,9 @@
 //! brings it in; each extension says itself what brings it in, from the
 //! [`Facts`] of the program.
 
-use crate::item::{self, type_ref};
-use crate::{diagnostic, package, parse, ImmutableString};
+use crate::package;
+use rawr_runtime::item::{self, type_ref};
+use rawr_runtime::{diagnostic, parse, ImmutableString};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -397,7 +398,8 @@ mod tests {
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&path, &mut answers).unwrap();
         let graph =
-            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
         std::fs::remove_file(path).unwrap();
         Facts::of(&graph)
     }
@@ -425,7 +427,8 @@ mod tests {
 
     #[test]
     fn a_snippet_uses_the_names_it_neither_declares_nor_imports() {
-        let unit = |source: &str| Facts::of_unit(&crate::Engine::new().parse_unit(source).unwrap());
+        let unit =
+            |source: &str| Facts::of_unit(&rawr_runtime::Engine::new().parse_unit(source).unwrap());
         let facts = unit(
             "fn main() { println!(\"{:?}\", column![text(\"hi\"), helper()].padding(Pad::new())); }\n\
              fn helper() -> i64 { let n = 1; n.text() }\nstruct Pad;",
@@ -451,7 +454,8 @@ mod tests {
             sections: Vec::new(),
             prelude: vec!["gui::widget::label".into()],
         };
-        let unit = |source: &str| Facts::of_unit(&crate::Engine::new().parse_unit(source).unwrap());
+        let unit =
+            |source: &str| Facts::of_unit(&rawr_runtime::Engine::new().parse_unit(source).unwrap());
         let named = unit("fn main() { let x = gui::widget::label(\"a\"); }");
         assert!(claims.claim(&named) && claims.claim_snippet(&named));
         let prelude = unit("fn main() { let x = label(\"a\"); }");
@@ -479,7 +483,8 @@ mod tests {
             let mut answers = crate::project::cargo::Answers::new();
             let target = crate::project::Target::discover(&root, &mut answers).unwrap();
             sheet.update(
-                &crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap(),
+                &crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                    .unwrap(),
             )
         };
         let update = |recomputed, changed| super::Update {

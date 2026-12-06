@@ -1,27 +1,31 @@
 //! Resolved, deliberately non-executable item shells.
 
-use crate::resolved;
-use crate::{item, type_def, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::{item, type_def, Span};
 
 /// A generic trait's name and its type arguments: `(Convert, [i64])` of
 /// `Convert<i64>`.
-pub type TraitArgument = (crate::ImmutableString, Box<[resolved::Type]>);
+pub type TraitArgument = (rawr_runtime::ImmutableString, Box<[resolved::Type]>);
 
 /// An associated type equality of a bound, as `(trait, name, type)`:
 /// `(Iterator, Item, Self::For)` of `Iterator<Item = Self::For>`.
-pub type Equality = (crate::ImmutableString, crate::item::Name, resolved::Type);
+pub type Equality = (
+    rawr_runtime::ImmutableString,
+    rawr_runtime::item::Name,
+    resolved::Type,
+);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Shell {
     pub id: item::Id,
-    pub source: crate::program::source::Id,
+    pub source: rawr_runtime::program::source::Id,
     pub key: Option<item::Key>,
     pub span: Span,
     pub kind: Kind,
     /// The declarations of the facade traits the item names through its
     /// scope (`use iced::widget::Component;`, `component::Component`).
-    pub facades: Box<[crate::ImmutableString]>,
+    pub facades: Box<[rawr_runtime::ImmutableString]>,
 }
 
 impl Shell {
@@ -52,21 +56,21 @@ pub(crate) enum Kind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Use {
-    pub header: crate::item::Header,
+    pub header: rawr_runtime::item::Header,
     pub bindings: Box<[Binding]>,
     /// The crate traits the import puts in scope, by the names the
     /// lowering knows them by: one it names, renames, names `as _` or
     /// reaches through a glob. A trait's methods are callable only where
     /// the trait is in scope.
-    pub traits: Box<[crate::ImmutableString]>,
+    pub traits: Box<[rawr_runtime::ImmutableString]>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Binding {
-    pub name: crate::item::Name,
-    pub qualified: crate::ImmutableString,
+    pub name: rawr_runtime::item::Name,
+    pub qualified: rawr_runtime::ImmutableString,
     pub target: Import,
 }
 
@@ -75,8 +79,8 @@ pub(crate) struct Binding {
 pub(crate) enum Import {
     Module,
     ModuleItem {
-        definitions: Box<[crate::host::item::Definition]>,
-        owner: Option<crate::host::facade::Dependency>,
+        definitions: Box<[rawr_runtime::host::item::Definition]>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
     },
     ScriptType {
         definition: type_def::Id,
@@ -86,12 +90,12 @@ pub(crate) enum Import {
         key: item::Key,
     },
     Type {
-        definition: crate::host::type_def::Definition,
-        owner: Option<crate::host::facade::Dependency>,
+        definition: rawr_runtime::host::type_def::Definition,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
     },
     Item {
-        definitions: Box<[crate::host::item::Definition]>,
-        owner: Option<crate::host::facade::Dependency>,
+        definitions: Box<[rawr_runtime::host::item::Definition]>,
+        owner: Option<rawr_runtime::host::facade::Dependency>,
     },
     /// A type alias, which the importing module's types name.
     Alias,
@@ -108,7 +112,7 @@ pub(crate) enum Import {
     /// or the re-exported `use iced::Center;` binds it: `owner` is the
     /// enum's path, as its facade spells it.
     HostVariant {
-        owner: crate::ImmutableString,
+        owner: rawr_runtime::ImmutableString,
     },
     /// A crate's derive macro and nothing else at its path, as serde's
     /// `Deserialize` when the program names no trait of that name: only a
@@ -164,8 +168,11 @@ impl Import {
     pub(crate) fn kind(&self, side: Namespace, qualified: &str) -> &'static str {
         match (side, self) {
             (Namespace::Type, Self::Module) => {
-                match crate::std_table::path(qualified, crate::std_table::Namespace::Type)
-                    .map(|found| found.kind)
+                match rawr_runtime::std_table::path(
+                    qualified,
+                    rawr_runtime::std_table::Namespace::Type,
+                )
+                .map(|found| found.kind)
                 {
                     None | Some("mod") => "module",
                     Some("trait") => "trait",
@@ -232,20 +239,26 @@ impl Binding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Generic {
-    pub name: crate::item::Name,
-    pub bounds: crate::capability::Set,
+    pub name: rawr_runtime::item::Name,
+    pub bounds: rawr_runtime::capability::Set,
     /// Where each of `bounds` is written, as rustc's "required by this
     /// bound" marks it: `Display` of `T: Display`.
-    pub written: Box<[(crate::capability::Kind, crate::Span)]>,
-    pub traits: Box<[crate::item::Name]>,
+    pub written: Box<[(rawr_runtime::capability::Kind, rawr_runtime::Span)]>,
+    pub traits: Box<[rawr_runtime::item::Name]>,
     /// Where each of `traits` the program writes is written, its path
     /// whole, as rustc's "required by this bound" marks it: `io::Write`
     /// of `W: io::Write`. A trait's name in `traits` is its last segment.
-    pub written_traits: Box<[(crate::ImmutableString, Span)]>,
+    pub written_traits: Box<[(rawr_runtime::ImmutableString, Span)]>,
     /// Associated type equalities of the bounds: `Output = i64` of
     /// `T: Shape<Output = i64>`.
     /// Each is `(trait, name, type)`: `(Shape, Output, i64)`.
-    pub projections: Box<[(crate::item::Name, crate::item::Name, resolved::Type)]>,
+    pub projections: Box<
+        [(
+            rawr_runtime::item::Name,
+            rawr_runtime::item::Name,
+            resolved::Type,
+        )],
+    >,
     /// The type arguments of each generic trait among `traits`: `i64` of
     /// `T: Convert<i64>`, as `(trait, arguments)`.
     pub trait_arguments: Box<[TraitArgument]>,
@@ -266,7 +279,7 @@ pub(crate) struct Generic {
     /// associated types the parameter's projections may name
     /// (`Theme::Class<'a>`).
     #[cfg_attr(feature = "rust-import", serde(default))]
-    pub native_traits: Box<[crate::ImmutableString]>,
+    pub native_traits: Box<[rawr_runtime::ImmutableString]>,
     /// An argument-position `impl Trait`, which a turbofish doesn't name.
     pub lifted: bool,
     /// A const parameter's value type: `usize` of `const N: usize`. Its
@@ -303,15 +316,20 @@ impl Generic {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Trait {
-    pub header: crate::item::Header,
-    pub name: crate::item::Name,
+    pub header: rawr_runtime::item::Header,
+    pub name: rawr_runtime::item::Name,
     pub functions: Box<[Function]>,
     pub provided: Box<[bool]>,
     /// Associated types each impl names: `type Output;`.
-    pub associated: Box<[crate::item::Name]>,
+    pub associated: Box<[rawr_runtime::item::Name]>,
     /// The bounds of each of `associated` (`type Output: Clone + Shape;`):
     /// its capabilities and user traits.
-    pub associated_bounds: Box<[(crate::capability::Set, Box<[crate::item::Name]>)]>,
+    pub associated_bounds: Box<
+        [(
+            rawr_runtime::capability::Set,
+            Box<[rawr_runtime::item::Name]>,
+        )],
+    >,
     /// The type arguments of each generic trait among each of
     /// `associated_bounds`, in this trait's parameters and `Self`:
     /// `String` of `type Item: Into<String>;`.
@@ -324,7 +342,10 @@ pub(crate) struct Trait {
     /// Supertraits (`trait Named: Shape + Clone`): their capabilities and
     /// user traits. Every impl of this trait needs them, and a bound by it
     /// implies them.
-    pub supertraits: (crate::capability::Set, Box<[crate::item::Name]>),
+    pub supertraits: (
+        rawr_runtime::capability::Set,
+        Box<[rawr_runtime::item::Name]>,
+    ),
     /// The type arguments of each generic trait among `supertraits`, in
     /// this trait's parameters and `Self`: `T` of `trait Both<T>:
     /// Convert<T>`, `Self` of `trait Ord2: PartialOrd2<Self>`; made
@@ -344,7 +365,7 @@ pub(crate) struct Trait {
     pub lifetimes: usize,
     /// The declaration of a facade trait (iced's `canvas::Program`), whose
     /// text its default bodies span.
-    pub declaration: Option<crate::ImmutableString>,
+    pub declaration: Option<rawr_runtime::ImmutableString>,
     /// A std trait's definition, `core::str::traits::FromStr`, whose
     /// declaration is std's (D711 step 2).
     pub std: Option<&'static str>,
@@ -359,18 +380,18 @@ pub(crate) struct ReferenceForward {
     /// The impl is for `&mut T`.
     pub mutable: bool,
     /// `Copy` of `impl<T: For + Copy> For for &T`.
-    pub bounds: crate::capability::Set,
+    pub bounds: rawr_runtime::capability::Set,
     /// The referent's trait bounds other than the trait itself.
-    pub traits: Box<[crate::item::Name]>,
+    pub traits: Box<[rawr_runtime::item::Name]>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Struct {
-    pub header: crate::item::Header,
+    pub header: rawr_runtime::item::Header,
     pub definition: type_def::Id,
     pub key: type_def::Key,
-    pub name: crate::item::Name,
+    pub name: rawr_runtime::item::Name,
     pub generics: Box<[Generic]>,
     /// The parameters lifted for its `where` bounds on other types
     /// (`Vec<T>: Debug`), which building a value checks.
@@ -382,31 +403,31 @@ pub(crate) struct Struct {
     /// with where its name is: E0106 if it declares one.
     pub unnamed: Box<[(type_def::Id, Span)]>,
     pub fields: Box<[Field]>,
-    pub form: crate::item::StructForm,
+    pub form: rawr_runtime::item::StructForm,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Field {
-    pub name: crate::item::Name,
+    pub name: rawr_runtime::item::Name,
     pub ty: resolved::Type,
     pub span: Span,
     /// The field is written `&str`, which `ty` reads as `String`: `Copy`,
     /// as a shared reference is.
     pub shared_str: bool,
     /// The field's attributes as written, as `#[serde(default)]`.
-    pub attributes: Box<[crate::item::Attribute]>,
+    pub attributes: Box<[rawr_runtime::item::Attribute]>,
     /// The field's `pub` marker, when it has one.
-    pub visibility: Option<crate::item::Visibility>,
+    pub visibility: Option<rawr_runtime::item::Visibility>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Enum {
-    pub header: crate::item::Header,
+    pub header: rawr_runtime::item::Header,
     pub definition: type_def::Id,
     pub key: type_def::Key,
-    pub name: crate::item::Name,
+    pub name: rawr_runtime::item::Name,
     pub generics: Box<[Generic]>,
     /// The parameters lifted for its `where` bounds on other types
     /// (`Vec<T>: Debug`), which building a value checks.
@@ -427,16 +448,16 @@ pub(crate) struct Enum {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct TypeRegions {
-    pub params: Box<[crate::ImmutableString]>,
+    pub params: Box<[rawr_runtime::ImmutableString]>,
     pub written: Lifetimes,
-    pub bounds: Box<[(crate::ImmutableString, crate::ImmutableString)]>,
+    pub bounds: Box<[(rawr_runtime::ImmutableString, rawr_runtime::ImmutableString)]>,
 }
 
 impl TypeRegions {
     /// A type's, from its declared lifetimes and its fields' types.
     pub(crate) fn of<'a>(
-        lifetimes: &crate::item::Lifetimes,
-        fields: impl IntoIterator<Item = &'a crate::item::type_ref::Type>,
+        lifetimes: &rawr_runtime::item::Lifetimes,
+        fields: impl IntoIterator<Item = &'a rawr_runtime::item::type_ref::Type>,
     ) -> Self {
         let mut written = Lifetimes::default();
         for ty in fields {
@@ -461,25 +482,25 @@ impl TypeRegions {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Variant {
-    pub name: crate::item::Name,
+    pub name: rawr_runtime::item::Name,
     pub payload: Box<[resolved::Type]>,
     /// A struct variant's field names, one per payload type.
-    pub fields: Option<Box<[crate::item::Name]>>,
+    pub fields: Option<Box<[rawr_runtime::item::Name]>>,
     /// `#[default]`: the variant a derived `Default` builds.
     pub default: Option<Span>,
     /// `V = 5`: the explicit discriminant an `as` cast reads.
-    pub discriminant: Option<crate::INT>,
+    pub discriminant: Option<rawr_runtime::INT>,
     pub span: Span,
     /// The variant's attributes as written, as `#[serde(rename = "all")]`.
-    pub attributes: Box<[crate::item::Attribute]>,
+    pub attributes: Box<[rawr_runtime::item::Attribute]>,
     /// Each payload field's attributes as written, one list per payload.
-    pub field_attributes: Box<[Box<[crate::item::Attribute]>]>,
+    pub field_attributes: Box<[Box<[rawr_runtime::item::Attribute]>]>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Impl {
-    pub header: crate::item::Header,
+    pub header: rawr_runtime::item::Header,
     pub generics: Box<[Generic]>,
     pub trait_: Option<TraitImpl>,
     pub owner: resolved::Type,
@@ -488,7 +509,7 @@ pub(crate) struct Impl {
     pub statics: bool,
     pub functions: Box<[Function]>,
     /// Associated types: `type Output = i64;`.
-    pub associated: Box<[(crate::item::Name, resolved::Type)]>,
+    pub associated: Box<[(rawr_runtime::item::Name, resolved::Type)]>,
     /// std's impl, of the std trait this defines, for one of std's own
     /// types (`std_trait::impls`); `None` for the program's.
     pub std: Option<&'static str>,
@@ -502,7 +523,7 @@ pub(crate) enum TraitImpl {
     /// prelude (`From<T>`), with the trait's type arguments: `i64`
     /// of `impl Convert<i64> for Owner`.
     User {
-        name: crate::item::Name,
+        name: rawr_runtime::item::Name,
         arguments: Box<[resolved::Type]>,
     },
     /// `impl canvas::Program<Message> for Arc` of a dependency's trait, by
@@ -511,27 +532,27 @@ pub(crate) enum TraitImpl {
     /// impl's functions through the runner's proxy of the owner (D594).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     Native {
-        path: crate::ImmutableString,
-        name: crate::item::Name,
+        path: rawr_runtime::ImmutableString,
+        name: rawr_runtime::item::Name,
         arguments: Box<[resolved::Type]>,
         /// The lifetime arguments the header writes before the types, as
         /// `'a` of `impl<'a, M> Component<'a, M> for C`.
         lifetimes: usize,
         /// Those lifetime arguments by name, as `'a`.
-        lifetime_names: Box<[crate::ImmutableString]>,
+        lifetime_names: Box<[rawr_runtime::ImmutableString]>,
     },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Function {
-    pub header: crate::item::Header,
-    pub name: crate::item::Name,
+    pub header: rawr_runtime::item::Header,
+    pub name: rawr_runtime::item::Name,
     /// The function's own generic parameters; an impl's are on the impl.
     pub generics: Box<[Generic]>,
     /// What the borrow checker reads of the signature's lifetimes.
     pub lifetimes: Lifetimes,
-    pub receiver: Option<crate::item::Receiver>,
+    pub receiver: Option<rawr_runtime::item::Receiver>,
     pub parameters: Box<[Parameter]>,
     pub output: Option<resolved::Type>,
     pub body: Body,
@@ -545,7 +566,7 @@ pub(crate) struct Function {
     pub opaque_outputs: Box<[(resolved::Opaque, OpaqueOutput)]>,
     /// The parameter written `&mut fmt::Formatter`, through any path to
     /// it, whose body writes into it as a `fmt` body does.
-    pub formatter: Option<crate::ImmutableString>,
+    pub formatter: Option<rawr_runtime::ImmutableString>,
     /// `Self` of `where Self: Sized`: a trait's method that `dyn Trait`
     /// does not have.
     pub sized_self: Option<Span>,
@@ -559,7 +580,7 @@ pub(crate) struct Function {
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct OpaqueOutput {
     pub bounds: Generic,
-    pub captured: Box<[crate::ImmutableString]>,
+    pub captured: Box<[rawr_runtime::ImmutableString]>,
 }
 
 /// A type parameter of a dependency's trait method that an impl's function
@@ -568,9 +589,9 @@ pub(crate) struct OpaqueOutput {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct OpaqueGeneric {
-    pub name: crate::ImmutableString,
+    pub name: rawr_runtime::ImmutableString,
     /// The host path of its opaque type.
-    pub path: crate::ImmutableString,
+    pub path: rawr_runtime::ImmutableString,
     pub bounds: Box<[OpaqueBound]>,
 }
 
@@ -579,8 +600,8 @@ pub(crate) struct OpaqueGeneric {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct OpaqueBound {
-    pub path: crate::ImmutableString,
-    pub lifetimes: Box<[crate::ImmutableString]>,
+    pub path: rawr_runtime::ImmutableString,
+    pub lifetimes: Box<[rawr_runtime::ImmutableString]>,
     pub arguments: Box<[resolved::Type]>,
 }
 
@@ -591,11 +612,11 @@ pub(crate) struct OpaqueBound {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Lifetimes {
-    pub names: std::collections::BTreeMap<Span, crate::ImmutableString>,
+    pub names: std::collections::BTreeMap<Span, rawr_runtime::ImmutableString>,
     /// `'a` of `&'a self`.
-    pub receiver: Option<crate::ImmutableString>,
+    pub receiver: Option<rawr_runtime::ImmutableString>,
     /// `('b, 'a)` for `'b: 'a`, and `(T, 'a)` for `T: 'a`.
-    pub bounds: Box<[(crate::ImmutableString, crate::ImmutableString)]>,
+    pub bounds: Box<[(rawr_runtime::ImmutableString, rawr_runtime::ImmutableString)]>,
     /// The impl's owner, for a method: `S<'a>` of `impl<'a> S<'a>`.
     pub owner: Option<Box<resolved::Type>>,
     /// The output as written, once `lower_nominal::reveal` has named the
@@ -610,10 +631,10 @@ pub(crate) struct Lifetimes {
     pub written_parameters: Option<Box<[resolved::Type]>>,
     /// Each lifetime parameter the function and its impl declare, by name,
     /// and where: rustc's lifetime errors mark it.
-    pub declared: Box<[(crate::ImmutableString, Span)]>,
+    pub declared: Box<[(rawr_runtime::ImmutableString, Span)]>,
     /// The function's own first lifetime parameter, which rustc's
     /// suggestion of a named lifetime reuses.
-    pub first: Option<crate::ImmutableString>,
+    pub first: Option<rawr_runtime::ImmutableString>,
     /// Where that suggestion declares a new one otherwise.
     pub introduced: Option<Introduced>,
 }
@@ -632,7 +653,7 @@ pub(crate) struct Introduced {
 
 impl Lifetimes {
     /// A function's, from its parsed signature.
-    pub(crate) fn of(function: &crate::item::Function) -> Self {
+    pub(crate) fn of(function: &rawr_runtime::item::Function) -> Self {
         let mut lifetimes = Self {
             receiver: function
                 .receiver_lifetime
@@ -658,7 +679,7 @@ impl Lifetimes {
     }
 
     /// The lifetimes written in `ty`.
-    pub(crate) fn of_type(ty: &crate::item::type_ref::Type) -> Self {
+    pub(crate) fn of_type(ty: &rawr_runtime::item::type_ref::Type) -> Self {
         let mut lifetimes = Self::default();
         lifetimes.name(ty);
         lifetimes
@@ -667,8 +688,8 @@ impl Lifetimes {
     /// A method's, with its impl's lifetimes and owner.
     pub(crate) fn within(
         &mut self,
-        lifetimes: &crate::item::Lifetimes,
-        written: &crate::item::type_ref::Type,
+        lifetimes: &rawr_runtime::item::Lifetimes,
+        written: &rawr_runtime::item::type_ref::Type,
         owner: &resolved::Type,
     ) {
         self.name(written);
@@ -677,7 +698,7 @@ impl Lifetimes {
         self.owner = Some(Box::new(owner.clone()));
     }
 
-    fn declare(&mut self, lifetimes: &crate::item::Lifetimes) {
+    fn declare(&mut self, lifetimes: &rawr_runtime::item::Lifetimes) {
         let mut declared = self.declared.to_vec();
         // A parameter's name is after its apostrophe.
         declared.extend(lifetimes.params.iter().map(|param| {
@@ -690,7 +711,7 @@ impl Lifetimes {
         self.declared = declared.into_boxed_slice();
     }
 
-    fn bound(&mut self, lifetimes: &crate::item::Lifetimes) {
+    fn bound(&mut self, lifetimes: &rawr_runtime::item::Lifetimes) {
         let mut bounds = self.bounds.to_vec();
         bounds.extend(
             lifetimes
@@ -702,8 +723,8 @@ impl Lifetimes {
     }
 
     /// Each lifetime written in `ty`, by its span.
-    fn name(&mut self, ty: &crate::item::type_ref::Type) {
-        use crate::item::type_ref::{Argument, Type};
+    fn name(&mut self, ty: &rawr_runtime::item::type_ref::Type) {
+        use rawr_runtime::item::type_ref::{Argument, Type};
         match ty {
             Type::Unit(_) => {}
             Type::Tuple { members, .. } => members.iter().for_each(|member| self.name(member)),
@@ -731,7 +752,7 @@ impl Lifetimes {
 
 impl Introduced {
     /// `function`'s.
-    fn of(function: &crate::item::Function) -> Self {
+    fn of(function: &rawr_runtime::item::Function) -> Self {
         // A lifetime parameter's span is after its apostrophe.
         let lifetimes = function.lifetimes.params.iter().map(|param| {
             let mut start = param.span.start();
@@ -764,10 +785,10 @@ impl Introduced {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Parameter {
-    pub name: crate::item::Name,
+    pub name: rawr_runtime::item::Name,
     pub ty: resolved::Type,
     pub span: Span,
-    pub pattern: Option<crate::item::ParameterPattern>,
+    pub pattern: Option<rawr_runtime::item::ParameterPattern>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -775,7 +796,7 @@ pub(crate) struct Parameter {
 pub(crate) struct Body {
     pub span: Span,
     pub lowering: Lowering,
-    pub syntax: crate::item::BodySyntax,
+    pub syntax: rawr_runtime::item::BodySyntax,
     pub constant: bool,
     /// A `static` item: a `constant` that is one place, which no use moves
     /// out of and every thread shares.
@@ -788,7 +809,7 @@ pub(crate) struct Body {
     pub asynchronous: bool,
     /// The text `span` selects when Rawr wrote the body itself; `None`
     /// for a body in its source.
-    pub text: Option<crate::ImmutableString>,
+    pub text: Option<rawr_runtime::ImmutableString>,
     /// Source within `span` the body leaves out, as blanks: the application
     /// entry at the end of `main`, whose statements before it run once.
     pub elide: Option<Span>,

@@ -35,8 +35,8 @@ use super::{
 use crate::package::source;
 use crate::resolve::miss::{Family, Misses};
 use crate::resolve::{item, std_trait};
-use crate::resolved;
-use crate::{program, ImmutableString, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::{program, ImmutableString, Span};
 
 /// A compiler's kept resolutions.
 pub(crate) struct Resolutions {
@@ -100,9 +100,9 @@ impl Every {
 /// One unit as it was resolved, and what its resolutions gave.
 pub(super) struct Unit {
     context: Context,
-    items: Box<[crate::item::Parsed]>,
+    items: Box<[rawr_runtime::item::Parsed]>,
     /// Each item's key, `None` for an item with no slot.
-    keys: Box<[Option<Option<crate::item::Key>>]>,
+    keys: Box<[Option<Option<rawr_runtime::item::Key>>]>,
     blocks: BlockItems,
     calls: Option<Memo<ResolvedQualifiedCalls>>,
     owners: Option<Memo<PatternOwners>>,
@@ -251,7 +251,7 @@ impl Unit {
     fn first_difference(
         &self,
         unit: &super::Unit,
-        keys: &[Option<Option<crate::item::Key>>],
+        keys: &[Option<Option<rawr_runtime::item::Key>>],
     ) -> Option<&'static str> {
         let context = &unit.context;
         let parts = [
@@ -471,7 +471,7 @@ impl Resolver<'_> {
 mod tests {
     use super::Resolutions;
     use crate::resolve::{package, Program};
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     const MAIN: &str = r#"// rawr
 mod paint;
@@ -663,7 +663,7 @@ pub fn outline(circle: &Circle) -> f64 {
     #[test]
     fn a_crate_source_path_from_crate_never_reads_the_programs_root() {
         use crate::package::crate_source::{keep_in, program_item, program_items, Cause};
-        use crate::ImmutableString;
+        use rawr_runtime::ImmutableString;
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/graph-tests")
@@ -709,8 +709,8 @@ pub fn outline(circle: &Circle) -> f64 {
         ));
         // The crate's concrete items are native, as its facade declares.
         let mut engine = Engine::new();
-        let abi = crate::host::facade::Abi::new(1).unwrap();
-        let mut parts = crate::host::facade::Builder::new("parts", abi).unwrap();
+        let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
+        let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
         parts.module("row").unwrap();
         parts.module("shapes").unwrap();
         parts.module("__rawr_registry").unwrap();
@@ -728,7 +728,7 @@ pub fn outline(circle: &Circle) -> f64 {
             let mut answers = crate::project::cargo::Answers::new();
             let target = crate::project::Target::discover(&root, &mut answers).unwrap();
             let graph = crate::package::Graph::load(&engine, &target, &mut answers).unwrap();
-            let mut allocation = crate::host::TestImportAllocation::default();
+            let mut allocation = rawr_runtime::host::TestImportAllocation::default();
             let native =
                 crate::resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
             package::resolve_kept(graph, engine.host_registry(), Some(native), kept)
@@ -743,7 +743,7 @@ pub fn outline(circle: &Circle) -> f64 {
                     .namespace
                     .modules
                     .first()
-                    .is_some_and(|module| crate::naming::is_name(module))
+                    .is_some_and(|module| rawr_runtime::naming::is_name(module))
             })
             .expect("the program holds `shapes` as a crate-source module");
         let resolved = crate_source
@@ -757,16 +757,19 @@ pub fn outline(circle: &Circle) -> f64 {
     }
 
     /// An empty facade at `root`.
-    fn facade(root: &str) -> crate::host::facade::Definition {
-        crate::host::facade::Builder::new(root, crate::host::facade::Abi::new(1).unwrap())
-            .unwrap()
-            .finish()
-            .unwrap()
+    fn facade(root: &str) -> rawr_runtime::host::facade::Definition {
+        rawr_runtime::host::facade::Builder::new(
+            root,
+            rawr_runtime::host::facade::Abi::new(1).unwrap(),
+        )
+        .unwrap()
+        .finish()
+        .unwrap()
     }
 
     #[test]
     fn a_kept_resolution_reads_what_the_registry_declares_not_what_it_admits() {
-        use crate::host::{self, structural};
+        use rawr_runtime::host::{self, structural};
         let structure = facade("structure");
         let owner = host::facade::Dependency::new(
             &host::path::Path::parse("structure").unwrap(),

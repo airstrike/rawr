@@ -174,20 +174,7 @@ use super::{
     imports::Wanted, intrinsic, item, type_ref, BindingSite, Callee, Candidate, Cloning, Error,
     Imports, MoveCause, MovedPlace, OwningParameter, PatternOrigin, Unresolved,
 };
-use crate::ast::{NominalPattern, NominalPayloadType, NOMINAL_MATCH_SENTINEL};
-use crate::func::{FnCallArgs, NativeCallContext};
-use crate::resolved;
-use crate::std_value::compare::equal_value;
-use crate::std_value::int;
-use crate::std_value::invariant;
-use crate::std_value::slice::slice_window;
-use crate::tokenizer::rust::{lex_rust, token_text};
-use crate::tokenizer::{is_valid_identifier, Token};
-use crate::types::dynamic::Union;
-use crate::{
-    capability, method, receiver, type_def, Dynamic, Engine, EvalAltResult, ImmutableString,
-    Position, RawrResult, Scope, Shared, Span, INT,
-};
+use crate::method;
 use builtin_method::default_value;
 #[cfg(feature = "rust-import")]
 use builtin_method::is_string_method;
@@ -304,6 +291,20 @@ use op::{
 };
 use operator::{compound_operator, kind_code, unsigned_negation, unsigned_order};
 use pattern::{PatternBinding, Prelude};
+use rawr_runtime::ast::{NominalPattern, NominalPayloadType, NOMINAL_MATCH_SENTINEL};
+use rawr_runtime::func::{FnCallArgs, NativeCallContext};
+use rawr_runtime::resolved;
+use rawr_runtime::std_value::compare::equal_value;
+use rawr_runtime::std_value::int;
+use rawr_runtime::std_value::invariant;
+use rawr_runtime::std_value::slice::slice_window;
+use rawr_runtime::tokenizer::rust::{lex_rust, token_text};
+use rawr_runtime::tokenizer::{is_valid_identifier, Token};
+use rawr_runtime::types::dynamic::Union;
+use rawr_runtime::{
+    capability, receiver, type_def, Dynamic, Engine, EvalAltResult, ImmutableString, Position,
+    RawrResult, Scope, Shared, Span, INT,
+};
 pub(crate) use relocate::relocate;
 use relocate::rewrite_statements;
 #[cfg(feature = "rust-import")]
@@ -338,8 +339,8 @@ use tokens::{
     text_end, without_borrow, without_reference, without_references, Continuation,
 };
 // A hover reads where each token of a line ends.
-use crate::std_value::wide::kind_value;
-use crate::std_value::wide::{wide_i128, wide_order, wide_u128, wide_value, Wide};
+use rawr_runtime::std_value::wide::kind_value;
+use rawr_runtime::std_value::wide::{wide_i128, wide_order, wide_u128, wide_value, Wide};
 #[cfg(feature = "debugging")]
 pub(crate) use tokens::token_length;
 #[cfg(feature = "rust-import")]
@@ -392,7 +393,7 @@ struct Parser<'a> {
     last_type: Ty,
     last_expression: Option<(usize, Span)>,
     inference: Inference,
-    callable: Option<crate::item::Key>,
+    callable: Option<rawr_runtime::item::Key>,
     /// In a trait's default body copied into an impl: the owner and the
     /// trait, whose own functions `self.f()` names, as with a generic `Self`.
     default_trait: Option<(type_def::Id, ImmutableString)>,
@@ -505,14 +506,14 @@ struct Parser<'a> {
     index_mut_elements: BTreeSet<Span>,
     /// The closures that own a capture which is not `Copy`, so they move
     /// as values that are not `Copy` do.
-    owning_closures: BTreeSet<crate::item::Key>,
+    owning_closures: BTreeSet<rawr_runtime::item::Key>,
     /// The closures that move out a capture: `FnOnce`, so a call moves
     /// the closure. Each has where it is written, and the capture it first
     /// moves out whole and where.
-    once_closures: BTreeMap<crate::item::Key, (Span, Option<(ImmutableString, Span)>)>,
+    once_closures: BTreeMap<rawr_runtime::item::Key, (Span, Option<(ImmutableString, Span)>)>,
     /// The `Copy` closures that change what they captured by value, with
     /// those captures: a copy of one has its own (`KEYWORD_COPY_CLOSURE`).
-    copied_state: BTreeMap<crate::item::Key, Vec<ImmutableString>>,
+    copied_state: BTreeMap<rawr_runtime::item::Key, Vec<ImmutableString>>,
     /// Calls whose value is a function a call borrows shared (`impl Fn`,
     /// `fn`), by their span, and the locals declared with one, by their
     /// declaration (T179).
@@ -561,7 +562,7 @@ struct Parser<'a> {
     std_macro_ahead: bool,
     /// The `macro_rules!` macros the blocks being parsed define so far,
     /// the innermost last.
-    local_macros: Vec<(ImmutableString, Shared<crate::macro_rules::Rules>)>,
+    local_macros: Vec<(ImmutableString, Shared<rawr_runtime::macro_rules::Rules>)>,
     /// The statics the blocks being parsed declare, the innermost last.
     block_statics: Vec<block_static::Declared>,
     /// Where those statics are read: a borrow of one is `'static`.
@@ -608,7 +609,7 @@ struct Parser<'a> {
     /// stores it back after (`self.counts.entry(k)`).
     field_entries: Vec<(origin::Fragment, origin::Fragment)>,
     /// The engine's global modules: the native functions a call may name.
-    native_modules: Vec<crate::SharedModule>,
+    native_modules: Vec<rawr_runtime::SharedModule>,
     /// How a `Some(&mut place)` value finds its place, by its span: the
     /// statements that find it, and the test that it is `None`
     /// (`optional_place`, `borrowed_call`), for a pattern matching it
@@ -822,13 +823,13 @@ struct Parser<'a> {
     trait_turbofish: Option<Vec<Ty>>,
     /// The closures that stand for a path to a function (`Vec::len`,
     /// `Look::name`), which rustc's notes call functions.
-    path_values: HashSet<crate::item::Key>,
+    path_values: HashSet<rawr_runtime::item::Key>,
     /// The output each closure that stands for a path to a method of the
     /// program's is written with, by the closure's key: an `impl Trait`
     /// there is what rustc knows the closure's value by
     /// (`take_opaque_arguments`).
     #[cfg(feature = "rust-import")]
-    path_outputs: BTreeMap<crate::item::Key, resolved::Type>,
+    path_outputs: BTreeMap<rawr_runtime::item::Key, resolved::Type>,
     /// What each call of a program's function or method whose output is
     /// written `impl Trait` gives, with that written output: rustc knows
     /// the value by its bound alone (`take_opaque_arguments`), as iced_test's
@@ -892,7 +893,7 @@ struct Parser<'a> {
     /// A host call's one signature, whose closure arguments take their
     /// parameter types from the arguments before them, as Rust infers
     /// `pick_list(selected, options, |x| x.to_string())`'s `x`.
-    deferred_hints: Option<(Box<[crate::host::item::Definition]>, Option<Ty>)>,
+    deferred_hints: Option<(Box<[rawr_runtime::host::item::Definition]>, Option<Ty>)>,
     /// Bounds a generic call requires of its inferred type arguments,
     /// checked once they are known, each with the function whose bound
     /// it is and where the program writes it, when it does.
@@ -924,7 +925,7 @@ struct Parser<'a> {
     /// Each call of a generic function compiled per instantiation (D629):
     /// its key and the type each generic parameter takes.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    instance_calls: Vec<(crate::item::Key, Vec<Ty>, Span)>,
+    instance_calls: Vec<(rawr_runtime::item::Key, Vec<Ty>, Span)>,
     /// In an instance, each parameter its template bounds by `Into<U>`
     /// into a native type, by its declaration, with its `U`
     /// (`Instances::conversions`).
@@ -1180,7 +1181,7 @@ impl<'a> Parser<'a> {
         };
         self.models
             .host
-            .type_(&crate::host::path::public(owner))
+            .type_(&rawr_runtime::host::path::public(owner))
             .is_some_and(|definition| definition.identity().imported().is_some())
     }
 
@@ -1661,7 +1662,7 @@ impl<'a> Parser<'a> {
         source: &'a str,
         models: Models,
         definition: &item::Function,
-        key: crate::item::Key,
+        key: rawr_runtime::item::Key,
         op_offset: usize,
         pattern_offset: usize,
         #[cfg(feature = "rust-import")] imported: Option<ImportedContext<'a>>,
@@ -1775,9 +1776,9 @@ impl<'a> Parser<'a> {
         use std::any::TypeId;
         for (name, constant, value) in scope.iter_raw() {
             let id = value.type_id();
-            let ty = if id == TypeId::of::<crate::INT>() {
+            let ty = if id == TypeId::of::<rawr_runtime::INT>() {
                 Ty::Int(Int::I64)
-            } else if id == TypeId::of::<crate::FLOAT>() {
+            } else if id == TypeId::of::<rawr_runtime::FLOAT>() {
                 Ty::Float(Float::F64)
             } else if id == TypeId::of::<bool>() {
                 Ty::Bool

@@ -3,7 +3,7 @@
 //! trait (D1118, #2698), as iced's `Widget::overlay` is for a native
 //! `Text`. The opened trait module holds each provided method the program
 //! reaches as a generic function over the trait's `Self`
-//! (`crate::naming::provided`), and the call is that function's, given the
+//! (`rawr_runtime::naming::provided`), and the call is that function's, given the
 //! receiver as its method's receiver takes it.
 
 use super::*;
@@ -76,7 +76,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Each opened trait's provided method `member` as its function
-    /// (`crate::naming::provided`), with the trait's path, which bounds the
+    /// (`rawr_runtime::naming::provided`), with the trait's path, which bounds the
     /// function's `Self`.
     fn provided_templates(&self, member: &str) -> Vec<(ImmutableString, ScriptFunction)> {
         self.models
@@ -88,11 +88,13 @@ impl<'a> Parser<'a> {
                     .definition
                     .generics
                     .iter()
-                    .find(|parameter| parameter.name.text.as_str() == crate::naming::SELF_TYPE)?
+                    .find(|parameter| {
+                        parameter.name.text.as_str() == rawr_runtime::naming::SELF_TYPE
+                    })?
                     .native_traits
                     .first()?;
                 let trait_name = bound.rsplit("::").next()?;
-                let written = crate::naming::provided(trait_name, member);
+                let written = rawr_runtime::naming::provided(trait_name, member);
                 (function.definition.name.text.as_str() == written)
                     .then(|| (bound.clone(), function.clone()))
             })
@@ -104,7 +106,7 @@ impl<'a> Parser<'a> {
     /// override it (`ImplHeader::defaulted`), or the program's own impl
     /// for a program type, which gave no method of the name.
     fn leaves_to_trait(&mut self, ty: &Ty, trait_path: &str, member: &str) -> bool {
-        let Some(header) = crate::host::path::Path::parse(trait_path)
+        let Some(header) = rawr_runtime::host::path::Path::parse(trait_path)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path))
             .cloned()
@@ -141,9 +143,9 @@ impl<'a> Parser<'a> {
                 };
                 let known = self.trait_known_as(trait_path);
                 self.models.script_impls.iter().any(|candidate| {
-                    matches!(&candidate.owner, crate::resolved::Type::Path(
-                        crate::resolved::Path {
-                            target: crate::resolved::Target::Script { definition, .. },
+                    matches!(&candidate.owner, rawr_runtime::resolved::Type::Path(
+                        rawr_runtime::resolved::Path {
+                            target: rawr_runtime::resolved::Target::Script { definition, .. },
                             ..
                         }
                     ) if *definition == owner)
@@ -201,7 +203,7 @@ impl<'a> Parser<'a> {
             .first()
             .map(|input| &input.ty)
         {
-            Some(crate::resolved::Type::Reference { mutable, .. }) => Some(*mutable),
+            Some(rawr_runtime::resolved::Type::Reference { mutable, .. }) => Some(*mutable),
             _ => None,
         };
         let resolved = self.inference.resolve(&value.ty);
@@ -246,7 +248,7 @@ impl<'a> Parser<'a> {
 }
 
 /// Whether `ty` names a projection of the provided method's `Self`
-/// (`crate::naming::SELF_TYPE`), as `&mut Self::State` does.
+/// (`rawr_runtime::naming::SELF_TYPE`), as `&mut Self::State` does.
 fn projects_self(ty: &resolved::Type) -> bool {
     match ty {
         resolved::Type::Unit(_) => false,
@@ -256,7 +258,7 @@ fn projects_self(ty: &resolved::Type) -> bool {
             let own = match &path.target {
                 resolved::Target::Projection(base, _) => {
                     matches!(&**base, resolved::Type::Path(base)
-                        if base.name.as_str() == crate::naming::SELF_TYPE)
+                        if base.name.as_str() == rawr_runtime::naming::SELF_TYPE)
                         || projects_self(base)
                 }
                 _ => false,
@@ -293,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_provided_signature_projects_self_only_through_its_self_type() {
-        let own = path(crate::naming::SELF_TYPE, resolved::Target::Parameter);
+        let own = path(rawr_runtime::naming::SELF_TYPE, resolved::Target::Parameter);
         let state = path(
             "State",
             resolved::Target::Projection(Box::new(own), Some("Program".into())),
@@ -319,13 +321,14 @@ mod tests {
     fn a_lowering_keeps_the_provided_methods_apart_from_every_other_function() {
         let text = format!(
             "fn {}() {{}}\nfn __rawr_bind_1() {{}}\nfn other() {{}}\n",
-            crate::naming::provided("Widget", "overlay"),
+            rawr_runtime::naming::provided("Widget", "overlay"),
         );
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let program =
             crate::resolve::resolve(engine.parse_unit(&text).unwrap(), engine.host_registry())
                 .unwrap();
-        let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+        let runtime =
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
         let models = Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let provided = models
             .provided

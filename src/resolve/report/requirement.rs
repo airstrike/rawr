@@ -4,9 +4,10 @@
 //! out, a run of impls of one trait folded into "N redundant requirements
 //! hidden".
 
-use crate::{resolve, Position, Span};
+use crate::resolve;
+use rawr_runtime::{Position, Span};
 
-use crate::diagnostic::{Section, Source};
+use rawr_runtime::diagnostic::{Section, Source};
 
 /// One note of a chain: at the program's impl, or a line of its own.
 enum Entry<'a> {

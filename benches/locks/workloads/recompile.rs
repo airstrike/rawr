@@ -95,7 +95,7 @@ fn saved(generation: u64) -> Snapshot {
 pub fn workload() -> Workload {
     let carrier = rawr_import::runner::manifest::carrier_fixture(&[]);
     let native = account::Native::decode(&carrier).expect("the fixture carrier decodes");
-    let owner = Owner::new(rawr::Engine::new(), native);
+    let owner = Owner::new(rawr_runtime::Engine::new(), native);
     // The first compile is the runner's start; each run after is a save.
     let mut cache = Cache::new();
     let mut generation = 0;

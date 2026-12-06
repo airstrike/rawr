@@ -3,7 +3,7 @@
 //! debug, where overflow panics.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// The `String` a program evaluates to.
 fn text(source: &str) -> String {
@@ -182,7 +182,7 @@ fn language_rust_meaning_host_reads_integer_kinds() {
             "pub fn big(x: u64) -> u64 { x * 2 } pub fn count(v: Vec<i64>) -> usize { v.len() }",
         )
         .unwrap();
-    let mut scope = crate::Scope::new();
+    let mut scope = rawr_runtime::Scope::new();
     assert_eq!(
         engine
             .call_fn::<u64>(&mut scope, &ast, "big", (1_i64 << 62,))
@@ -195,7 +195,7 @@ fn language_rust_meaning_host_reads_integer_kinds() {
                 &mut scope,
                 &ast,
                 "count",
-                (vec![crate::Dynamic::from(1_i64)],)
+                (vec![rawr_runtime::Dynamic::from(1_i64)],)
             )
             .unwrap(),
         1
@@ -261,18 +261,18 @@ fn language_rust_meaning_runtime_errors_point_at_the_script() {
         .unwrap();
     let error = Engine::new()
         .call_fn::<i64>(
-            &mut crate::Scope::new(),
+            &mut rawr_runtime::Scope::new(),
             &ast,
             "get",
-            (crate::Array::new(),),
+            (rawr_runtime::Array::new(),),
         )
         .expect_err("the index is out of bounds");
     assert_eq!(deepest(&error).position().line(), Some(2), "{error}");
 }
 
-fn deepest(error: &crate::EvalAltResult) -> &crate::EvalAltResult {
+fn deepest(error: &rawr_runtime::EvalAltResult) -> &rawr_runtime::EvalAltResult {
     match error {
-        crate::EvalAltResult::ErrorInFunctionCall(_, _, inner, _) => deepest(inner),
+        rawr_runtime::EvalAltResult::ErrorInFunctionCall(_, _, inner, _) => deepest(inner),
         leaf => leaf,
     }
 }
@@ -532,7 +532,7 @@ fn a_block_whose_last_statement_ends_in_a_semicolon_is_unit() {
             "#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut scope = crate::Scope::new();
+    let mut scope = rawr_runtime::Scope::new();
     engine
         .call_fn::<()>(&mut scope, &ast, "main", ())
         .unwrap_or_else(|error| panic!("{error}"));

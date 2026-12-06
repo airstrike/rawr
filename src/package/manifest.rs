@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use toml_edit::Item;
 
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::{ImmutableString, Position, Span};
 
 pub(crate) mod cargo;
 pub(crate) mod features;
@@ -56,8 +56,8 @@ fn valid_package_name(name: &str) -> bool {
 }
 
 fn valid_alias(alias: &str) -> bool {
-    crate::tokenizer::is_valid_identifier(alias)
-        && crate::tokenizer::Token::lookup_symbol_from_syntax(alias).is_none()
+    rawr_runtime::tokenizer::is_valid_identifier(alias)
+        && rawr_runtime::tokenizer::Token::lookup_symbol_from_syntax(alias).is_none()
         && alias != "crate"
         && alias != "super"
 }

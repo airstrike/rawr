@@ -3,10 +3,11 @@
 
 use std::any::TypeId;
 
-use crate::host::runtime::{type_ref, Registry};
-use crate::program::GenerationId;
-use crate::types::nominal;
-use crate::{host, resolve, type_def, Dynamic, Engine};
+use crate::resolve;
+use rawr_runtime::host::runtime::{type_ref, Registry};
+use rawr_runtime::program::GenerationId;
+use rawr_runtime::types::nominal;
+use rawr_runtime::{host, type_def, Dynamic, Engine};
 
 #[test]
 fn nominal_validation_rejects_the_same_identity_with_a_stale_schema() {
@@ -42,7 +43,7 @@ fn nominal_validation_rejects_the_same_identity_with_a_stale_schema() {
         .unwrap_err();
     assert!(matches!(
         error,
-        type_ref::Error::Nominal(crate::program::construction::Error::SchemaMismatch { .. })
+        type_ref::Error::Nominal(rawr_runtime::program::construction::Error::SchemaMismatch { .. })
     ));
 }
 

@@ -215,7 +215,7 @@ fn resident_cold_retry_observes_fresh_sources_without_a_hot_begin() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(&fixture.root, &mut answers).unwrap();
     fixture.write("src/main.rs", "pub fn main( {");
-    let source = rawr::diagnostic::Source::new("main.rs", "pub fn main( {").unwrap();
+    let source = rawr_runtime::diagnostic::Source::new("main.rs", "pub fn main( {").unwrap();
     let result = super::attempt(
         &mut lane,
         &mut adapter,
@@ -237,7 +237,7 @@ fn resident_cold_retry_observes_fresh_sources_without_a_hot_begin() {
         panic!("a cold retry must capture current source before continuing native preparation");
     };
     assert!(
-        !rawr::diagnostic::render(&report).contains("no admitted runner"),
+        !rawr_runtime::diagnostic::render(&report).contains("no admitted runner"),
         "source capture must fail first"
     );
 }
@@ -318,7 +318,7 @@ fn resident_obsolete_completed_failures_do_not_publish_fresh_diagnostics() {
     let fixture = Fixture::new();
     let mut adapter = rawr_watch::Adapter::manual_inputs(fixture.inputs(), Duration::ZERO).unwrap();
     let request = adapter.observe_and_start(Instant::now()).unwrap().unwrap();
-    let source = rawr::diagnostic::Source::new("main.rs", "pub fn main() {}").unwrap();
+    let source = rawr_runtime::diagnostic::Source::new("main.rs", "pub fn main() {}").unwrap();
     let drift = || {
         Error::Process(RunnerError::Snapshot(
             rawr_import::supervisor::snapshot::Error::Mismatch,
@@ -357,7 +357,7 @@ fn resident_runner_late_event_cannot_drop_the_newest_write() {
     let main = fixture.root.join("src/main.rs");
     let mut adapter = rawr_watch::Adapter::manual_inputs(fixture.inputs(), Duration::ZERO).unwrap();
     let mut runner = scheduler::Gate::new(Duration::ZERO);
-    let source = rawr::diagnostic::Source::new("main.rs", "pub fn main() {}").unwrap();
+    let source = rawr_runtime::diagnostic::Source::new("main.rs", "pub fn main() {}").unwrap();
     // The CLI watcher sees the final write first; its request captures those
     // bytes and HotBegin opens the runner's request on the runner's own gate.
     fixture.write("src/main.rs", "pub fn main() -> i64 { 2 }\n");
@@ -396,7 +396,7 @@ fn resident_runner_late_event_at_install_retries_but_real_failures_report() {
     let main = fixture.root.join("src/main.rs");
     let mut adapter = rawr_watch::Adapter::manual_inputs(fixture.inputs(), Duration::ZERO).unwrap();
     let mut runner = scheduler::Gate::new(Duration::ZERO);
-    let source = rawr::diagnostic::Source::new("main.rs", "pub fn main() {}").unwrap();
+    let source = rawr_runtime::diagnostic::Source::new("main.rs", "pub fn main() {}").unwrap();
     fixture.write("src/main.rs", "pub fn main() -> i64 { 2 }\n");
     adapter.inject_modify(&main);
     let request = adapter.start(Instant::now()).unwrap();
@@ -483,7 +483,7 @@ impl Fixture {
     fn graph(&self) -> rawr::package::Graph {
         let mut answers = rawr::project::cargo::Answers::new();
         let target = rawr::project::Target::discover(&self.root, &mut answers).unwrap();
-        rawr::package::Graph::load(&rawr::Engine::new(), &target, &mut answers).unwrap()
+        rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap()
     }
 
     fn inputs(&self) -> source::Inputs {

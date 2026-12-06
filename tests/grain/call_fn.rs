@@ -6,9 +6,9 @@
 //! support in the library — a tuple, a string slice, a field of a struct — and
 //! rawr finds it only in `global.lib`.
 
-use rawr::grain::format::WriteError;
-use rawr::grain::{Compiler, Vm};
-use rawr::{CallFnOptions, Dynamic, Engine, EvalAltResult, INT, Scope};
+use rawr_runtime::grain::format::WriteError;
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{CallFnOptions, Dynamic, Engine, EvalAltResult, INT, Scope};
 
 /// `max` and `min` on an `i64` are compiler-owned support, which is the part
 /// of the program only the library can answer.

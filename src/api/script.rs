@@ -7,17 +7,18 @@
 //! [`Script::reload`] rereads the file and swaps every handle to the new
 //! program together, or keeps the old one when the new one fails.
 
-use crate::ast::ScriptFuncDef;
-use crate::diagnostic::{self, code, Report};
-use crate::eval::Caches;
-use crate::func::{locked_read, locked_write, Locked};
-use crate::host::export::Value;
 use crate::package::{eval, Compiler};
 use crate::program::signatures::{self, Signatures, Ty};
+use crate::resolve;
 use crate::resolve::compile;
-use crate::{
-    host, resolve, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Position,
-    RawrResult, Scope, Shared, AST, ERR,
+use rawr_runtime::ast::ScriptFuncDef;
+use rawr_runtime::diagnostic::{self, code, Report};
+use rawr_runtime::eval::Caches;
+use rawr_runtime::func::{locked_read, locked_write, Locked};
+use rawr_runtime::host::export::Value;
+use rawr_runtime::{
+    host, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Position, RawrResult,
+    Scope, Shared, AST, ERR,
 };
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,8 @@ type Weak<T> = std::sync::Weak<T>;
 ///
 /// ```
 /// # fn main() -> Result<(), rawr::package::eval::Error> {
-/// use rawr::{Engine, Script};
+/// use rawr::Script;
+/// use rawr_runtime::Engine;
 ///
 /// let script = Script::new(Engine::new(), "fn price(subtotal: f64, items: i64) -> f64 {
 ///     subtotal + 4.99 * items as f64
@@ -480,7 +482,7 @@ fn check(
             resolve::Error::UnknownFunction {
                 name: want.name.clone(),
                 imports: Box::default(),
-                reference: crate::Span::NONE,
+                reference: rawr_runtime::Span::NONE,
             },
             Position::NONE,
         ));
@@ -541,7 +543,8 @@ fn failure(report: Report, error: resolve::Error, position: Position) -> eval::E
 
 #[cfg(test)]
 mod tests {
-    use crate::{Engine, Script};
+    use crate::Script;
+    use rawr_runtime::Engine;
 
     fn script(text: &str) -> Script {
         Script::new(Engine::new(), text).unwrap_or_else(|error| panic!("{error}"))

@@ -1,10 +1,11 @@
 //! types::nominal's tests, whose models resolve::model builds from a
 //! resolved program.
 
+use crate::resolve;
 use crate::resolve::item;
-use crate::types::dynamic::Union;
-use crate::types::nominal::{Enum, Struct};
-use crate::{host, resolve, type_def, Dynamic, Engine};
+use rawr_runtime::types::dynamic::Union;
+use rawr_runtime::types::nominal::{Enum, Struct};
+use rawr_runtime::{host, type_def, Dynamic, Engine};
 
 #[test]
 fn struct_value_preserves_identity_schema_and_field_order() {
@@ -32,16 +33,22 @@ fn a_changed_copy_leaves_the_original_with_few_or_many_fields() {
         "Wide",
     );
     let identity = type_def::Identity::Script(definition.key().clone());
-    let before = crate::types::nominal::census::count(&identity);
+    let before = rawr_runtime::types::nominal::census::count(&identity);
     let wide = construct_struct(&model, &definition, (0..6_i64).map(Dynamic::from).collect());
     let mut copy = wide.clone();
     copy.fields_mut()[5] = Dynamic::from(60_i64);
     assert_eq!(wide.fields()[5].as_int().unwrap(), 5);
     assert_eq!(copy.fields()[5].as_int().unwrap(), 60);
-    assert_eq!(crate::types::nominal::census::count(&identity), before + 2);
+    assert_eq!(
+        rawr_runtime::types::nominal::census::count(&identity),
+        before + 2
+    );
     drop(copy);
     drop(wide);
-    assert_eq!(crate::types::nominal::census::count(&identity), before);
+    assert_eq!(
+        rawr_runtime::types::nominal::census::count(&identity),
+        before
+    );
 
     let (model, definition, _) = struct_model("struct Pair { a: i64, b: i64 }", "Pair");
     let pair = construct_struct(&model, &definition, (0..2_i64).map(Dynamic::from).collect());
@@ -222,11 +229,12 @@ fn definition_kind_is_proven_before_runtime_value_construction() {
     let (enum_model, enum_definition, enum_item) = enum_model("enum Message { Tick }", "Message");
     let struct_identity = type_def::Identity::Script(struct_definition.key().clone());
     let enum_identity = type_def::Identity::Script(enum_definition.key().clone());
-    let enum_variant = crate::types::nominal::variant::Id::from_name(&enum_item.variants[0].name);
+    let enum_variant =
+        rawr_runtime::types::nominal::variant::Id::from_name(&enum_item.variants[0].name);
 
     assert!(matches!(
         enum_model.prove_struct(&enum_identity, enum_definition.schema(), Default::default()),
-        Err(crate::program::construction::Error::KindMismatch { .. })
+        Err(rawr_runtime::program::construction::Error::KindMismatch { .. })
     ));
     assert!(matches!(
         struct_model.prove_enum(
@@ -235,7 +243,7 @@ fn definition_kind_is_proven_before_runtime_value_construction() {
             &enum_variant,
             Default::default(),
         ),
-        Err(crate::program::construction::Error::KindMismatch { .. })
+        Err(rawr_runtime::program::construction::Error::KindMismatch { .. })
     ));
 }
 
@@ -251,10 +259,10 @@ fn a_struct_copy_shares_its_fields_until_one_changes_and_counts_while_it_lives()
         &definition,
         smallvec::smallvec![Dynamic::from(1_i64)],
     );
-    assert_eq!(crate::types::nominal::census::count(&identity), 1);
+    assert_eq!(rawr_runtime::types::nominal::census::count(&identity), 1);
 
     let mut copy = value.clone();
-    assert_eq!(crate::types::nominal::census::count(&identity), 2);
+    assert_eq!(rawr_runtime::types::nominal::census::count(&identity), 2);
     assert!(std::ptr::eq(value.fields(), copy.fields()));
 
     copy.fields_mut()[0] = Dynamic::from(2_i64);
@@ -264,10 +272,10 @@ fn a_struct_copy_shares_its_fields_until_one_changes_and_counts_while_it_lives()
     assert_eq!(copy.schema(), value.schema());
 
     drop(copy);
-    assert_eq!(crate::types::nominal::census::count(&identity), 1);
+    assert_eq!(rawr_runtime::types::nominal::census::count(&identity), 1);
     let fields = value.into_fields();
     assert_eq!(fields[0].as_int().unwrap(), 1);
-    assert_eq!(crate::types::nominal::census::count(&identity), 0);
+    assert_eq!(rawr_runtime::types::nominal::census::count(&identity), 0);
 }
 
 /// A construction checks its fields' own identity and schema
@@ -277,10 +285,14 @@ fn a_struct_copy_shares_its_fields_until_one_changes_and_counts_while_it_lives()
 fn recursive_shared_value_cycles_are_rejected_without_recursing_forever() {
     let (model, definition, _) = struct_model("struct Loop { next: Box<Loop> }", "Loop");
     let identity = type_def::Identity::Script(definition.key().clone());
-    let census = crate::types::nominal::census::Entry::of(&identity);
+    let census = rawr_runtime::types::nominal::census::Entry::of(&identity);
     census.enter();
     let malformed = Struct::unchecked(
-        crate::types::nominal::Kind::new(identity.clone(), definition.schema().clone(), census),
+        rawr_runtime::types::nominal::Kind::new(
+            identity.clone(),
+            definition.schema().clone(),
+            census,
+        ),
         vec![Dynamic::UNIT].into(),
     );
     let mut shared = Dynamic::from(malformed).into_shared();
@@ -317,7 +329,7 @@ fn struct_model(
     source: &str,
     name: &str,
 ) -> (
-    crate::program::model::Model,
+    rawr_runtime::program::model::Model,
     type_def::Definition,
     item::Struct,
 ) {
@@ -332,7 +344,7 @@ fn enum_model(
     source: &str,
     name: &str,
 ) -> (
-    crate::program::model::Model,
+    rawr_runtime::program::model::Model,
     type_def::Definition,
     item::Enum,
 ) {
@@ -347,14 +359,14 @@ fn model(
     source: &str,
     name: &str,
 ) -> (
-    crate::program::model::Model,
+    rawr_runtime::program::model::Model,
     type_def::Definition,
     item::Kind,
 ) {
     let engine = Engine::new();
     let program =
         resolve::resolve(engine.parse_unit(source).unwrap(), &host::Registry::new()).unwrap();
-    let model = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+    let model = crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     let definition = program
         .types()
         .iter()
@@ -372,9 +384,9 @@ fn model(
 }
 
 fn construct_struct(
-    model: &crate::program::model::Model,
+    model: &rawr_runtime::program::model::Model,
     definition: &type_def::Definition,
-    fields: crate::types::nominal::Members,
+    fields: rawr_runtime::types::nominal::Members,
 ) -> Struct {
     let identity = type_def::Identity::Script(definition.key().clone());
     let proof = model
@@ -384,24 +396,25 @@ fn construct_struct(
 }
 
 fn construct_enum(
-    model: &crate::program::model::Model,
+    model: &rawr_runtime::program::model::Model,
     definition: &type_def::Definition,
     item: &item::Enum,
     variant: usize,
-    payload: crate::types::nominal::Members,
+    payload: rawr_runtime::types::nominal::Members,
 ) -> Enum {
     let identity = type_def::Identity::Script(definition.key().clone());
-    let variant = crate::types::nominal::variant::Id::from_name(&item.variants[variant].name);
+    let variant =
+        rawr_runtime::types::nominal::variant::Id::from_name(&item.variants[variant].name);
     let proof = model
         .prove_enum(&identity, definition.schema(), &variant, payload)
         .unwrap();
     Enum::construct(model, &identity, definition.schema(), &variant, proof).unwrap()
 }
 
-fn contains_cycle(error: &crate::program::construction::Error) -> bool {
+fn contains_cycle(error: &rawr_runtime::program::construction::Error) -> bool {
     match error {
-        crate::program::construction::Error::Cycle { .. } => true,
-        crate::program::construction::Error::Member { source, .. } => contains_cycle(source),
+        rawr_runtime::program::construction::Error::Cycle { .. } => true,
+        rawr_runtime::program::construction::Error::Member { source, .. } => contains_cycle(source),
         _ => false,
     }
 }

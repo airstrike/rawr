@@ -18,8 +18,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use crate::host::ImportAllocation;
 use rawr_import::{runner::manifest::Carrier, surface::Error};
+use rawr_runtime::host::ImportAllocation;
 
 /// Decoded native metadata held with its compiler/runtime owner.
 ///
@@ -193,8 +193,8 @@ impl Attempt {
 impl Receipt {
     /// The keep-alive a runtime registry holds of this receipt: one per
     /// receipt, which every next generation's registry clones.
-    pub(crate) fn into_keep(self) -> crate::keep::Keep {
-        crate::keep::Keep::new(Arc::new(self))
+    pub(crate) fn into_keep(self) -> rawr_runtime::keep::Keep {
+        rawr_runtime::keep::Keep::new(Arc::new(self))
     }
 }
 
@@ -203,12 +203,12 @@ impl ImportAllocation for Attempt {
         &mut self,
         items: Option<usize>,
         bytes: Option<usize>,
-    ) -> Result<(), crate::host::Error> {
+    ) -> Result<(), rawr_runtime::host::Error> {
         // A refusal is terminal for the whole shared account. Every later
         // admission (a charge, a fresh attempt or a reconstruction sharing
         // the account) is refused and the first cause is preserved.
         if self.latch.get().is_some() {
-            return Err(crate::host::Error::Allocation);
+            return Err(rawr_runtime::host::Error::Allocation);
         }
         let axis = match (items, bytes) {
             (Some(_), Some(_)) => return Ok(()),
@@ -218,7 +218,7 @@ impl ImportAllocation for Attempt {
         // Of two scopes that refuse at once, the first to set the latch
         // keeps its cause.
         let _ = self.latch.set(Refusal { axis });
-        Err(crate::host::Error::Allocation)
+        Err(rawr_runtime::host::Error::Allocation)
     }
 }
 
@@ -240,25 +240,25 @@ impl ImportAllocation for Contract<'_> {
         &mut self,
         items: Option<usize>,
         bytes: Option<usize>,
-    ) -> Result<(), crate::host::Error> {
+    ) -> Result<(), rawr_runtime::host::Error> {
         self.0.retain_checked(items, bytes).map_err(refusal)
     }
 }
 
 /// The runtime's refusal for the importer's `error`: a limit keeps its axis
 /// and amounts, and any other refusal is the runtime's allocation refusal.
-pub(crate) fn refusal(error: Error) -> crate::host::Error {
+pub(crate) fn refusal(error: Error) -> rawr_runtime::host::Error {
     match error {
         Error::Limit {
             resource,
             limit,
             actual,
-        } => crate::host::Error::Limit {
+        } => rawr_runtime::host::Error::Limit {
             resource,
             limit,
             actual,
         },
-        _ => crate::host::Error::Allocation,
+        _ => rawr_runtime::host::Error::Allocation,
     }
 }
 

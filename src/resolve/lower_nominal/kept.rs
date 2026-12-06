@@ -75,14 +75,14 @@ use super::splice::Parsed;
 use super::surface::ImportedUse;
 use super::ty::Ty;
 use super::Parser;
-use crate::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
-use crate::program::source;
 use crate::resolve::miss::{self, Family, Misses};
 use crate::resolve::package::Resolutions;
 use crate::resolve::Program;
-use crate::ImmutableString;
-use crate::{host, Engine, Scope, Span};
 use rawr_import::expand::kept::Named;
+use rawr_runtime::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
+use rawr_runtime::program::source;
+use rawr_runtime::ImmutableString;
+use rawr_runtime::{host, Engine, Scope, Span};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -131,13 +131,13 @@ pub(super) enum Read {
     /// writes them: a struct pattern's discards, a derived `Default`'s
     /// fields.
     Fields {
-        identity: crate::type_def::Identity,
-        schema: crate::program::schema::Fingerprint,
+        identity: rawr_runtime::type_def::Identity,
+        schema: rawr_runtime::program::schema::Fingerprint,
     },
     /// Whether the program's struct `identity` has a field `name`, which
     /// the method probe asks (`own_member`).
     Field {
-        identity: crate::type_def::Identity,
+        identity: rawr_runtime::type_def::Identity,
         name: Box<str>,
         found: bool,
     },
@@ -173,18 +173,22 @@ impl Read {
     }
 
     /// The read of the fields of the program's type `definition`.
-    pub(super) fn fields(definition: &crate::type_def::Definition) -> Self {
+    pub(super) fn fields(definition: &rawr_runtime::type_def::Definition) -> Self {
         Self::Fields {
-            identity: crate::type_def::Identity::Script(definition.key().clone()),
+            identity: rawr_runtime::type_def::Identity::Script(definition.key().clone()),
             schema: definition.schema().clone(),
         }
     }
 
     /// The read of whether the program's struct `definition` has a field
     /// `name`, which it `found`.
-    pub(super) fn field(definition: &crate::type_def::Definition, name: &str, found: bool) -> Self {
+    pub(super) fn field(
+        definition: &rawr_runtime::type_def::Definition,
+        name: &str,
+        found: bool,
+    ) -> Self {
         Self::Field {
-            identity: crate::type_def::Identity::Script(definition.key().clone()),
+            identity: rawr_runtime::type_def::Identity::Script(definition.key().clone()),
             name: name.into(),
             found,
         }
@@ -249,7 +253,7 @@ impl Parser<'_> {
 
     /// Note that the lowering read the fields of the program's type
     /// `definition` whole (`Read::Fields`).
-    pub(super) fn read_fields(&mut self, definition: &crate::type_def::Definition) {
+    pub(super) fn read_fields(&mut self, definition: &rawr_runtime::type_def::Definition) {
         self.read(Read::fields(definition));
     }
 }
@@ -371,14 +375,14 @@ pub(super) fn name(reads: &[Read], named: &mut Named) {
 pub(super) struct Found {
     /// Each call of a template the body makes: the template, the types
     /// the call gives, and the call's span.
-    pub(super) calls: Vec<(crate::item::Key, Vec<Ty>, Span)>,
+    pub(super) calls: Vec<(rawr_runtime::item::Key, Vec<Ty>, Span)>,
     pub(super) impl_uses: Vec<ImplUse>,
     /// Whether the body, read with its parameters erased, touches a
     /// crate's types (`reaches_host`).
     pub(super) reaches: bool,
     /// Each template whose instances the reading read: each its calls
     /// bind, the calls it keeps no record of among them (`called_templates`).
-    pub(super) templates: BTreeSet<crate::item::Key>,
+    pub(super) templates: BTreeSet<rawr_runtime::item::Key>,
     /// Each instance a demand read looked up, by its template and its
     /// types' names: it reads these of its templates' instances, not each
     /// template's whole list (D1166.3).
@@ -402,7 +406,7 @@ struct Scanned {
     /// The digest of each of `found`'s templates' instances as the
     /// reading read them (`Instances`): it is reused only while each is
     /// the same.
-    instances: Box<[(crate::item::Key, Option<[u8; 32]>)]>,
+    instances: Box<[(rawr_runtime::item::Key, Option<[u8; 32]>)]>,
     /// Each instance a demand read looked up, with its digest as the read
     /// read it (`Instances::looked`): it is reused only while each is the
     /// same (D1166.3).
@@ -432,7 +436,7 @@ pub(crate) struct Lowerings {
     /// What the last interface read of the native surface, by how many
     /// facades were registered when it was read: a runner's image doesn't
     /// change while it runs (#1725).
-    native: Option<(usize, crate::Shared<Native>)>,
+    native: Option<(usize, rawr_runtime::Shared<Native>)>,
     /// The identity of the native carrier of the compile they are lent
     /// to, `None` for a compile with no carrier, as a check's.
     carrier: Option<[u8; 32]>,
@@ -942,7 +946,7 @@ pub(super) struct Reading<'a> {
     /// The source the body is in.
     pub(super) source: source::Id,
     /// The function's or the method's key.
-    pub(super) key: &'a crate::item::Key,
+    pub(super) key: &'a rawr_runtime::item::Key,
     pub(super) purpose: Purpose<'a>,
 }
 
@@ -1065,7 +1069,7 @@ pub(super) struct Session<'e> {
     /// its part reads of its own calls alone (`body_key`).
     calls: Option<Calls>,
     /// The level the compile optimizes the text it lowers at.
-    level: crate::OptimizationLevel,
+    level: rawr_runtime::OptimizationLevel,
     earlier: BTreeMap<(source::Id, Part), Kept>,
     kept: BTreeMap<(source::Id, Part), Kept>,
     lowered: BTreeSet<source::Id>,
@@ -1134,7 +1138,7 @@ impl<'e> Session<'e> {
         program: &Program,
         models: &Models,
         scope: Option<&Scope>,
-        optimization_level: crate::OptimizationLevel,
+        optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Self {
         let earlier = std::mem::take(&mut lowerings.kept);
         let earlier_bodies = std::mem::take(&mut lowerings.bodies);
@@ -1341,7 +1345,7 @@ impl<'e> Session<'e> {
         outline: &[u8; 32],
         body: super::entry::Body<'_>,
         text: &str,
-        instance: Option<&crate::item::Key>,
+        instance: Option<&rawr_runtime::item::Key>,
     ) -> Option<BodyKey> {
         let part_key = part_key?;
         let (interface, _) = self.interface.as_ref()?;
@@ -1580,7 +1584,7 @@ impl<'e> Checks<'e> {
         &self,
         source: source::Id,
         program: &Program,
-        bodies: impl Iterator<Item = (Option<&'b crate::item::Key>, &'b Body<'b>)>,
+        bodies: impl Iterator<Item = (Option<&'b rawr_runtime::item::Key>, &'b Body<'b>)>,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
         for (key, body) in bodies {
@@ -1765,7 +1769,7 @@ impl host::ImportAllocation for Recording<'_> {
         Ok(())
     }
 
-    fn support_owner(&self) -> Option<crate::keep::Keep> {
+    fn support_owner(&self) -> Option<rawr_runtime::keep::Keep> {
         self.inner.support_owner()
     }
 }
@@ -1786,7 +1790,7 @@ fn interface(
         .filter(|(at, native)| *at == registered && native.is_of(&program.own));
     let native = kept.map_or_else(
         || {
-            crate::Shared::new(Native::outlined(program, &models.host, |image, held| {
+            rawr_runtime::Shared::new(Native::outlined(program, &models.host, |image, held| {
                 outline(engine, lowerings.disk.as_mut(), image, held)
             }))
         },
@@ -1861,7 +1865,7 @@ impl ExecutableOp {
     /// a witnessed op with no instance yet. `None` when a type it holds is
     /// gone or the default can't be made.
     fn renewed(&self, models: &Models) -> Option<Self> {
-        let schema = |identity: &crate::type_def::Identity| models.schema(identity);
+        let schema = |identity: &rawr_runtime::type_def::Identity| models.schema(identity);
         Some(match self {
             Self::Struct { definition, .. } => match models.nominal(definition)? {
                 Nominal::Struct { definition, item } => Self::Struct {
@@ -1907,7 +1911,7 @@ impl ExecutableOp {
                     value: models
                         .runtime
                         .materialize_default(
-                            &crate::type_def::Identity::Script(definition.key().clone()),
+                            &rawr_runtime::type_def::Identity::Script(definition.key().clone()),
                             definition.schema(),
                         )
                         .ok()?,
@@ -2023,16 +2027,18 @@ impl Models {
 impl Models {
     /// The program's type `definition` names, by its key, as the program
     /// has it now.
-    fn nominal(&self, definition: &crate::type_def::Definition) -> Option<&Nominal> {
+    fn nominal(&self, definition: &rawr_runtime::type_def::Definition) -> Option<&Nominal> {
         self.by_identity
-            .get(&crate::type_def::Identity::Script(definition.key().clone()))
+            .get(&rawr_runtime::type_def::Identity::Script(
+                definition.key().clone(),
+            ))
     }
 
     /// The schema the program's type `identity` has now.
     fn schema(
         &self,
-        identity: &crate::type_def::Identity,
-    ) -> Option<crate::program::schema::Fingerprint> {
+        identity: &rawr_runtime::type_def::Identity,
+    ) -> Option<rawr_runtime::program::schema::Fingerprint> {
         Some(
             self.by_identity
                 .get(identity)?
@@ -2046,9 +2052,9 @@ impl Models {
 #[cfg(test)]
 mod tests {
     use super::{adapters, applications, Kept, Outside};
-    use crate::host::{self, facade, structural};
     use crate::resolve::lower_nominal::entry::{Hidden, Lowered};
     use crate::resolve::lower_nominal::op::{ExecutableOp, WitnessedOp};
+    use rawr_runtime::host::{self, facade, structural};
     use std::collections::BTreeSet;
 
     /// A kept part whose one op is a witnessed op over a template that
@@ -2059,7 +2065,7 @@ mod tests {
             Box::default(),
             host::runtime::type_ref::Type::unit(),
             None,
-            crate::Span::NONE,
+            rawr_runtime::Span::NONE,
         )
         .expect("an adapter of no operands takes none");
         let op = ExecutableOp::Witnessed(Box::new(WitnessedOp::new(
@@ -2100,7 +2106,7 @@ mod tests {
             &host::path::Path::parse("structure").unwrap(),
             definition.fingerprint().clone(),
         );
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         engine.register_host_facade(definition).unwrap();
         let adapter = structural::Definition::new(
             owner,
@@ -2129,7 +2135,7 @@ mod tests {
     /// template's source changed reads it again.
     #[test]
     fn a_kept_demand_read_is_reused_until_its_templates_source_changes() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let mut lowerings = super::Lowerings::new();
         // What a reveal of `text` finds of `f` at no fixed types, given a
         // fresh read finds `fresh`.
@@ -2138,7 +2144,7 @@ mod tests {
                 crate::resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
                     .unwrap();
             let runtime =
-                crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+                crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
             let models =
                 super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
             let key = program
@@ -2206,11 +2212,12 @@ mod tests {
         for path in [&read, &unread] {
             std::fs::write(path, text).unwrap();
         }
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let program =
             crate::resolve::resolve(engine.parse_unit("").unwrap(), engine.host_registry())
                 .unwrap();
-        let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+        let runtime =
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
         let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let mut lowerings = super::Lowerings::new();
         let source = program.source.entry();
@@ -2245,11 +2252,12 @@ mod tests {
         let home = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/tests"))
             .join(format!("rawr-kept-checks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let program =
             crate::resolve::resolve(engine.parse_unit("").unwrap(), engine.host_registry())
                 .unwrap();
-        let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+        let runtime =
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
         let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let source = program.source.entry();
         let identity = program.source.identity_at(source);

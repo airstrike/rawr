@@ -2,9 +2,9 @@
 //! and label: rustc's own codes, never one rawr made up, and a plain
 //! `error:` where rustc gives none.
 
-use crate::diagnostic::{render, Source};
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::diagnostic::{render, Source};
+use rawr_runtime::Engine;
 
 /// rustc's code (empty when it has none), message and primary label for
 /// `source`, which rawr refuses.
@@ -752,7 +752,7 @@ fn a_non_exhaustive_match_is_e0004() {
         let label = report.labels().first().expect("a label on the scrutinee");
         assert_eq!(
             label.span().start(),
-            crate::Position::new(4, 11),
+            rawr_runtime::Position::new(4, 11),
             "{source}"
         );
         let label = label.message().unwrap_or_default().to_string();
@@ -922,7 +922,7 @@ fn a_refutable_pattern_in_a_let_or_a_for_is_e0005() {
         let label = report.labels().first().expect("a label on the pattern");
         assert_eq!(
             label.span().start(),
-            crate::Position::new(3, 5 + u16::try_from(pattern).expect("a short body")),
+            rawr_runtime::Position::new(3, 5 + u16::try_from(pattern).expect("a short body")),
             "{source}"
         );
         let label = label.message().unwrap_or_default().to_string();
@@ -1012,8 +1012,8 @@ fn a_refutable_pattern_in_a_let_or_a_for_is_e0005() {
 struct Style;
 
 /// A facade `Style` whose `width` and `height` a pattern reads.
-fn style_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, item, signature, type_ref};
+fn style_facade() -> rawr_runtime::host::facade::Definition {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<Style>("Style", &[], &[]).unwrap();
     let mut default = signature::Builder::new();
@@ -1028,7 +1028,7 @@ fn style_facade() -> crate::host::facade::Definition {
             .item(
                 item::Definition::method(
                     format!("Style::{field}"),
-                    crate::receiver::Mode::Shared,
+                    rawr_runtime::receiver::Mode::Shared,
                     read.finish(),
                 )
                 .unwrap(),

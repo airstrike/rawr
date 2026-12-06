@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::features::{Enabled, Operator};
+use rawr_runtime::features::{Enabled, Operator};
 
 /// One file-module declaration (`mod name;`) found in Rust source.
 #[derive(Debug, Eq, PartialEq)]
@@ -1963,7 +1963,7 @@ pub(crate) fn placed(text: &str) -> Vec<(Token<'_>, usize)> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     // Rust starts after a shebang line and a frontmatter block.
-    let mut index = crate::frontmatter::read(text).map_or(0, |lead| lead.source);
+    let mut index = rawr_runtime::frontmatter::read(text).map_or(0, |lead| lead.source);
     while index < bytes.len() {
         let byte = bytes[index];
         match byte {
@@ -2097,7 +2097,7 @@ fn raw_string(bytes: &[u8], index: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::declarations;
-    use crate::features::Enabled;
+    use rawr_runtime::features::Enabled;
 
     /// A Linux target with the feature `x`, as rustc and Cargo give them.
     fn features() -> Enabled {

@@ -2,10 +2,10 @@
 //! lowered text to the script's, and calls renamed to the runtime's.
 
 use super::naming::{NATIVE_ONLY, SENTINEL};
-use crate::ast::{
+use rawr_runtime::ast::{
     BinaryExpr, FlowControl, FnCallExpr, FnCallHashes, NominalPattern, Stmt, NOMINAL_MATCH_SENTINEL,
 };
-use crate::{ast, calc_fn_hash, Dynamic, ImmutableString, Position, AST};
+use rawr_runtime::{ast, calc_fn_hash, Dynamic, ImmutableString, Position, AST};
 use std::collections::BTreeMap;
 
 /// Move every position in `ast`'s statements and functions by `locate`:
@@ -128,9 +128,9 @@ pub(super) fn relocate_expr(expr: &mut ast::Expr, locate: &mut dyn FnMut(Positio
 
 /// A folded closure's body, or those of the closures an array holds.
 pub(super) fn relocate_constant(value: &mut Dynamic, locate: &mut dyn FnMut(Position) -> Position) {
-    if let Some(pointer) = value.downcast_mut::<crate::FnPtr>() {
-        if let crate::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
-            let definition = crate::func::shared_make_mut(definition);
+    if let Some(pointer) = value.downcast_mut::<rawr_runtime::FnPtr>() {
+        if let rawr_runtime::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
+            let definition = rawr_runtime::func::shared_make_mut(definition);
             relocate_statements(definition.body.statements_mut(), locate);
         }
         for value in pointer.iter_curry_mut() {
@@ -138,7 +138,7 @@ pub(super) fn relocate_constant(value: &mut Dynamic, locate: &mut dyn FnMut(Posi
         }
         return;
     }
-    if let Some(array) = value.downcast_mut::<crate::Array>() {
+    if let Some(array) = value.downcast_mut::<rawr_runtime::Array>() {
         for element in array.iter_mut() {
             relocate_constant(element, locate);
         }
@@ -289,11 +289,11 @@ pub(super) fn rewrite_constant(
     rewrites: &BTreeMap<ImmutableString, ImmutableString>,
     patterns: &BTreeMap<ImmutableString, NominalPattern>,
 ) {
-    if let Some(pointer) = value.downcast_mut::<crate::FnPtr>() {
+    if let Some(pointer) = value.downcast_mut::<rawr_runtime::FnPtr>() {
         rewrite_pointer(pointer, rewrites, patterns);
         return;
     }
-    if let Some(array) = value.downcast_mut::<crate::Array>() {
+    if let Some(array) = value.downcast_mut::<rawr_runtime::Array>() {
         for element in array.iter_mut() {
             rewrite_constant(element, rewrites, patterns);
         }
@@ -306,21 +306,23 @@ pub(super) fn rewrite_constant(
 /// names are final, as an async body does (`entry`). Its body is the
 /// lowering's own loops, which a machine always lowers.
 pub(super) fn rewrite_pointer(
-    pointer: &mut crate::FnPtr,
+    pointer: &mut rawr_runtime::FnPtr,
     rewrites: &BTreeMap<ImmutableString, ImmutableString>,
     patterns: &BTreeMap<ImmutableString, NominalPattern>,
 ) {
-    if let crate::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
-        let definition = crate::func::shared_make_mut(definition);
+    if let rawr_runtime::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
+        let definition = rawr_runtime::func::shared_make_mut(definition);
         rewrite_statements(definition.body.statements_mut(), rewrites, patterns);
         if definition.machine.is_none() {
-            let lowered =
-                crate::eval::machine::lower(definition, crate::eval::machine::Frames::Copied);
+            let lowered = rawr_runtime::eval::machine::lower(
+                definition,
+                rawr_runtime::eval::machine::Frames::Copied,
+            );
             debug_assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
         }
     }
     for value in pointer.iter_curry_mut() {
-        if let Some(captured) = value.downcast_mut::<crate::FnPtr>() {
+        if let Some(captured) = value.downcast_mut::<rawr_runtime::FnPtr>() {
             rewrite_pointer(captured, rewrites, patterns);
         }
     }
@@ -389,7 +391,7 @@ pub(super) fn rewrite_call(
 pub(super) fn name_closures(ast: &mut AST) {
     let mut names = Names::default();
     ast.for_each_fn_def_mut(|function| {
-        if crate::parser::is_anonymous_fn(&function.name) {
+        if rawr_runtime::parser::is_anonymous_fn(&function.name) {
             return;
         }
         let item = function.name.clone();
@@ -426,32 +428,33 @@ impl Names {
     /// Name `pointer`'s closure, the next of `item`'s at `ordinal`, and
     /// the closures its body and its captures hold. A closure named
     /// already takes that name again.
-    fn name(&mut self, pointer: &mut crate::FnPtr, item: &str, ordinal: &mut usize) {
+    fn name(&mut self, pointer: &mut rawr_runtime::FnPtr, item: &str, ordinal: &mut usize) {
         let parsed = pointer.name().clone();
-        let fresh = crate::parser::is_anonymous_fn(&parsed)
+        let fresh = rawr_runtime::parser::is_anonymous_fn(&parsed)
             && !self.new.contains(&parsed)
             && !self.given.contains_key(&parsed);
         let own = *ordinal;
         if fresh {
             *ordinal += 1;
         }
-        if let crate::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
-            let definition = crate::func::shared_make_mut(definition);
+        if let rawr_runtime::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
+            let definition = rawr_runtime::func::shared_make_mut(definition);
             each_pointer(definition.body.statements_mut(), &mut |inner| {
                 self.name(inner, item, ordinal);
             });
             if fresh {
-                let content = crate::types::position::unplaced(|| {
+                let content = rawr_runtime::types::position::unplaced(|| {
                     use std::hash::{Hash, Hasher};
-                    let hasher = &mut crate::func::hashing::get_hasher();
+                    let hasher = &mut rawr_runtime::func::hashing::get_hasher();
                     item.hash(hasher);
                     own.hash(hasher);
                     definition.params.hash(hasher);
                     definition.body.hash(hasher);
                     hasher.finish()
                 });
-                let name: ImmutableString =
-                    crate::parser::make_anonymous_fn(content).as_str().into();
+                let name: ImmutableString = rawr_runtime::parser::make_anonymous_fn(content)
+                    .as_str()
+                    .into();
                 self.given.insert(parsed.clone(), name.clone());
                 self.new.insert(name);
             }
@@ -474,13 +477,16 @@ impl Names {
 fn relower(definition: &mut ast::ScriptFuncDef) {
     if definition.machine.is_some() {
         definition.machine = None;
-        let lowered = crate::eval::machine::lower(definition, crate::eval::machine::Frames::Copied);
+        let lowered = rawr_runtime::eval::machine::lower(
+            definition,
+            rawr_runtime::eval::machine::Frames::Copied,
+        );
         debug_assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
     }
 }
 
 /// Call `found` with each closure constant `statements` hold, in order.
-fn each_pointer(statements: &mut [Stmt], found: &mut dyn FnMut(&mut crate::FnPtr)) {
+fn each_pointer(statements: &mut [Stmt], found: &mut dyn FnMut(&mut rawr_runtime::FnPtr)) {
     for statement in statements {
         match statement {
             Stmt::Var(value, ..) => each_expr_pointer(&mut value.1, found),
@@ -522,7 +528,7 @@ fn each_pointer(statements: &mut [Stmt], found: &mut dyn FnMut(&mut crate::FnPtr
     }
 }
 
-fn each_expr_pointer(expr: &mut ast::Expr, found: &mut dyn FnMut(&mut crate::FnPtr)) {
+fn each_expr_pointer(expr: &mut ast::Expr, found: &mut dyn FnMut(&mut rawr_runtime::FnPtr)) {
     match expr {
         ast::Expr::FnCall(call, ..) | ast::Expr::MethodCall(call, ..) => {
             for arg in &mut call.args {
@@ -563,12 +569,12 @@ fn each_expr_pointer(expr: &mut ast::Expr, found: &mut dyn FnMut(&mut crate::FnP
 }
 
 /// A folded closure, or each one an array holds.
-fn each_constant_pointer(value: &mut Dynamic, found: &mut dyn FnMut(&mut crate::FnPtr)) {
-    if let Some(pointer) = value.downcast_mut::<crate::FnPtr>() {
+fn each_constant_pointer(value: &mut Dynamic, found: &mut dyn FnMut(&mut rawr_runtime::FnPtr)) {
+    if let Some(pointer) = value.downcast_mut::<rawr_runtime::FnPtr>() {
         found(pointer);
         return;
     }
-    if let Some(array) = value.downcast_mut::<crate::Array>() {
+    if let Some(array) = value.downcast_mut::<rawr_runtime::Array>() {
         for element in array.iter_mut() {
             each_constant_pointer(element, found);
         }

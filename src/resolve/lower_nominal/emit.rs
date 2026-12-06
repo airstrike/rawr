@@ -121,7 +121,7 @@ impl<'a> Parser<'a> {
         // `&mut PathBuf` a crate's call takes moved in (`moved_input`).
         if self.moves_by_value(&operand.ty) || moved_input(&self.inference, &operand.ty) {
             return origin::Fragment::call(
-                crate::engine::KEYWORD_MOVE,
+                rawr_runtime::engine::KEYWORD_MOVE,
                 [origin::Fragment::plain(temporary)],
             );
         }

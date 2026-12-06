@@ -2,9 +2,9 @@
 //! lookup reaches it, as a runner's facade builder would have built it.
 
 use super::Held;
-use crate::host::source::Group;
 use crate::package::import::runner;
-use crate::{host, ImmutableString};
+use rawr_runtime::host::source::Group;
+use rawr_runtime::{host, ImmutableString};
 
 /// The account a held facade's entries are built under: none is counted
 /// (D674), and an amount that can't be represented is refused.
@@ -55,7 +55,9 @@ impl Held {
         let view = self.view();
         let ty = view.type_definition(index)?;
         let shape = self.plan.shapes[view.type_body(index)]
-            .get_or_try_init(|| runner::shape(ty.shape(), ty.layout()).map(crate::Shared::new))?
+            .get_or_try_init(|| {
+                runner::shape(ty.shape(), ty.layout()).map(rawr_runtime::Shared::new)
+            })?
             .clone();
         runner::imported_type(self.qualified(view.type_path(index))?, &ty, shape)
     }
@@ -270,7 +272,7 @@ impl host::declared::Declared for Held {
         let entry = &foreign[index];
         Some(entry.export.get_or_init(|| {
             Held {
-                plan: crate::Shared::clone(&self.plan),
+                plan: rawr_runtime::Shared::clone(&self.plan),
                 index: entry.provider,
             }
             .export(identity)

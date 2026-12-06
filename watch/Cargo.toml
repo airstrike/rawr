@@ -15,6 +15,7 @@ manual = []
 [dependencies]
 notify = { package = "rawr-notify", path = "notify" }
 rawr = { path = ".." }
+rawr-runtime = { path = "../runtime" }
 
 # Waiting for a child's end without reaping it (`exit::wait`).
 [target.'cfg(unix)'.dependencies]

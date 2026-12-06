@@ -62,7 +62,7 @@ pub(crate) enum Error {
 /// Why `rawr run --web` ended without serving: the program's report or the
 /// command's own error.
 pub(crate) enum Failure {
-    Report(Box<rawr::diagnostic::Report>),
+    Report(Box<rawr_runtime::diagnostic::Report>),
     Web(Error),
 }
 
@@ -83,8 +83,8 @@ impl From<Error> for Failure {
     }
 }
 
-impl From<rawr::diagnostic::Report> for Failure {
-    fn from(report: rawr::diagnostic::Report) -> Self {
+impl From<rawr_runtime::diagnostic::Report> for Failure {
+    fn from(report: rawr_runtime::diagnostic::Report) -> Self {
         Self::Report(Box::new(report))
     }
 }

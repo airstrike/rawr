@@ -322,7 +322,7 @@ pub(super) fn time_code(name: &str) -> usize {
 /// One of `TIME_METHODS` on `args[0]` with the operand `args[2]`, with
 /// Rust's panics.
 pub(super) fn time_method(args: &mut FnCallArgs) -> RawrResult {
-    use crate::Instant;
+    use rawr_runtime::Instant;
     use std::time::Duration;
     let fail = |message: &str| -> RawrResult {
         Err(EvalAltResult::ErrorRuntime(message.into(), Position::NONE).into())
@@ -331,10 +331,12 @@ pub(super) fn time_method(args: &mut FnCallArgs) -> RawrResult {
     let instant = |value: &Dynamic| value.read_lock::<Instant>().map(|value| *value);
     let unsigned = |value: &Dynamic| u64::try_from(value.as_int().unwrap_or(0)).unwrap_or(0);
     let number = |value: &Dynamic| value.as_float().unwrap_or(0.0);
-    let int =
-        |value: u128| Dynamic::from_int(crate::INT::try_from(value).unwrap_or(crate::INT::MAX));
-    let optional =
-        |value: Option<Dynamic>| value.map_or_else(crate::option::none, crate::option::some);
+    let int = |value: u128| {
+        Dynamic::from_int(rawr_runtime::INT::try_from(value).unwrap_or(rawr_runtime::INT::MAX))
+    };
+    let optional = |value: Option<Dynamic>| {
+        value.map_or_else(rawr_runtime::option::none, rawr_runtime::option::some)
+    };
     let code = usize::try_from(args[1].as_int().unwrap_or(-1)).unwrap_or(usize::MAX);
     let name = TIME_METHODS.get(code).copied().unwrap_or("");
     let (value, operand) = (&*args[0], &*args[2]);
@@ -352,7 +354,7 @@ pub(super) fn time_method(args: &mut FnCallArgs) -> RawrResult {
         "from_millis" => Dynamic::from(Duration::from_millis(unsigned(operand))),
         "sleep" => {
             if let Some(duration) = duration(operand) {
-                crate::future::sleep(duration);
+                rawr_runtime::future::sleep(duration);
             }
             Dynamic::UNIT
         }
@@ -422,7 +424,7 @@ pub(super) fn time_method(args: &mut FnCallArgs) -> RawrResult {
                 (.., Some(lhs), Some(rhs)) => lhs.cmp(&rhs),
                 _ => return Err(invariant("a `std::time` value is not Rust's at runtime")),
             };
-            Dynamic::from_int(ordering as crate::INT)
+            Dynamic::from_int(ordering as rawr_runtime::INT)
         }
         _ => {
             let Some(span) = duration(value) else {

@@ -1,7 +1,7 @@
 use rawr::package::Compiler;
 use rawr::resolve::Category;
 use rawr::resolve::compile;
-use rawr::{Dynamic, Engine, FuncRegistration, INT, Module, NativeCallContext, ParseErrorType, Shared};
+use rawr_runtime::{Dynamic, Engine, FuncRegistration, INT, Module, NativeCallContext, ParseErrorType, Shared};
 
 #[test]
 fn test_functions() {
@@ -130,7 +130,7 @@ fn test_functions_constants() {
     let error = Compiler::new(&engine).compile("fn foo() -> i64 { ANSWER } { const ANSWER: i64 = 42; foo() }").unwrap_err();
     assert!(matches!(error.kind(), compile::Kind::Resolution(e) if e.category() == Category::UnknownVariable), "{error:?}");
 
-    engine.register_fn("do_stuff", |context: NativeCallContext, callback: rawr::FnPtr| -> Result<INT, _> { callback.call_within_context(&context, ()) });
+    engine.register_fn("do_stuff", |context: NativeCallContext, callback: rawr_runtime::FnPtr| -> Result<INT, _> { callback.call_within_context(&context, ()) });
 
     // A closure reads the script's constants and its own.
     {

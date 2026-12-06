@@ -12,9 +12,9 @@
 
 use super::item::{self, ReferenceForward};
 use super::{Error, LocatedError};
-use crate::item::{BodyTokenKind as Kind, Receiver};
-use crate::resolved;
-use crate::{capability, Span};
+use rawr_runtime::item::{BodyTokenKind as Kind, Receiver};
+use rawr_runtime::resolved;
+use rawr_runtime::{capability, Span};
 
 /// Folds each forwarding impl for references of a crate's trait into the
 /// trait (`item::Trait::reference_forwards`), and refuses any other impl of
@@ -108,7 +108,7 @@ pub(super) fn fold_reference_impls(items: &mut Vec<item::Shell>) -> Result<(), L
         // rustc checks it of any impl (E0046, E0050, E0053, E0407).
         super::trait_impl_functions(
             declared,
-            &crate::resolved::full_type_name(&implementation.owner),
+            &rawr_runtime::resolved::full_type_name(&implementation.owner),
             &implementation.owner,
             &implementation.functions,
             &implementation.associated,
@@ -126,14 +126,14 @@ pub(super) fn fold_reference_impls(items: &mut Vec<item::Shell>) -> Result<(), L
             else {
                 return Err(refuse(&format!(
                     "that leaves `{}` to the trait's default",
-                    crate::tokenizer::raw_names(&function.name.text)
+                    rawr_runtime::tokenizer::raw_names(&function.name.text)
                 )));
             };
             let copy = generic.bounds.contains(capability::Kind::Copy);
             if !forwards_function(written, parameter, &name.text, *mutable, copy) {
                 return Err(refuse(&format!(
                     "whose `{}` does not forward to `{parameter}`'s",
-                    crate::tokenizer::raw_names(&function.name.text)
+                    rawr_runtime::tokenizer::raw_names(&function.name.text)
                 )));
             }
         }

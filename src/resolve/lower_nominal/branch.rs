@@ -784,8 +784,8 @@ impl<'a> Parser<'a> {
             ty: output_type,
             span: span(match_span.start(), end),
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -1257,7 +1257,8 @@ impl<'a> Parser<'a> {
         // (`imported_variant_pattern`), or a linked enum's, as std's
         // `fmt::Alignment`, each the facade's associated value of its name
         // matched by `==`.
-        if let crate::host::type_def::Shape::Enum { variants, .. } = proof.definition.shape() {
+        if let rawr_runtime::host::type_def::Shape::Enum { variants, .. } = proof.definition.shape()
+        {
             return Some(
                 variants
                     .iter()
@@ -1266,8 +1267,10 @@ impl<'a> Parser<'a> {
             );
         }
         let path = proof.definition.path();
-        let own = crate::host::type_ref::Type::registered(path.as_str()).ok();
-        let bool_ty = crate::host::type_ref::Type::builtin(crate::host::type_ref::Builtin::Bool);
+        let own = rawr_runtime::host::type_ref::Type::registered(path.as_str()).ok();
+        let bool_ty = rawr_runtime::host::type_ref::Type::builtin(
+            rawr_runtime::host::type_ref::Builtin::Bool,
+        );
         let camel = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase());
         let mut readers = false;
         let mut variants = Vec::<ImmutableString>::new();
@@ -1281,9 +1284,9 @@ impl<'a> Parser<'a> {
                 && (*item.signature().output() == bool_ty
                     || matches!(
                         item.signature().output().shape(),
-                        crate::host::type_ref::Shape::Option(_)
+                        rawr_runtime::host::type_ref::Shape::Option(_)
                     ));
-            let value = item.kind() == crate::host::item::Kind::AssociatedValue
+            let value = item.kind() == rawr_runtime::host::item::Kind::AssociatedValue
                 && own.as_ref() == Some(item.signature().output())
                 && name.chars().any(|c| c.is_ascii_lowercase());
             readers |= reader;
@@ -1302,14 +1305,14 @@ impl<'a> Parser<'a> {
             return None;
         };
         let path = proof.definition.path();
-        let own = crate::host::type_ref::Type::registered(path.as_str()).ok()?;
+        let own = rawr_runtime::host::type_ref::Type::registered(path.as_str()).ok()?;
         let mut variants = Vec::new();
         for item in self.models.host.members(&path) {
             if *item.signature().output() != own {
                 continue;
             }
             match item.kind() {
-                crate::host::item::Kind::AssociatedValue => {
+                rawr_runtime::host::item::Kind::AssociatedValue => {
                     let name = item.path_ref().name();
                     if name.starts_with(|c: char| c.is_ascii_uppercase())
                         && name.chars().any(|c| c.is_ascii_lowercase())
@@ -1317,7 +1320,7 @@ impl<'a> Parser<'a> {
                         variants.push(ImmutableString::from(name));
                     }
                 }
-                crate::host::item::Kind::AssociatedFunction => return None,
+                rawr_runtime::host::item::Kind::AssociatedFunction => return None,
                 _ => {}
             }
         }
@@ -1379,8 +1382,8 @@ impl<'a> Parser<'a> {
             .host
             .source_type(&full)
             .filter(|definition| definition.identity().imported().is_some())?;
-        let crate::host::type_def::Shape::Struct {
-            form: crate::host::type_def::Form::Unit,
+        let rawr_runtime::host::type_def::Shape::Struct {
+            form: rawr_runtime::host::type_def::Form::Unit,
             ..
         } = definition.shape()
         else {
@@ -1411,7 +1414,7 @@ impl<'a> Parser<'a> {
             && proof.definition.identity().imported().is_some()
             && matches!(
                 proof.definition.shape(),
-                crate::host::type_def::Shape::Struct { .. }
+                rawr_runtime::host::type_def::Shape::Struct { .. }
             )
         {
             let definition = proof.definition.clone();
@@ -1550,7 +1553,7 @@ impl<'a> Parser<'a> {
             &subject_ty,
             Ty::Host { proof, .. } if matches!(
                 proof.definition.shape(),
-                crate::host::type_def::Shape::Enum { non_exhaustive: true, .. }
+                rawr_runtime::host::type_def::Shape::Enum { non_exhaustive: true, .. }
             )
         );
         if !exhaustive
@@ -1572,7 +1575,7 @@ impl<'a> Parser<'a> {
             let prefix = self.reference_prefix(&written);
             let imported = matches!(
                 proof.definition.shape(),
-                crate::host::type_def::Shape::Enum { .. }
+                rawr_runtime::host::type_def::Shape::Enum { .. }
             );
             let mut witnesses = Vec::<ImmutableString>::new();
             if !sealed
@@ -1922,7 +1925,7 @@ impl<'a> Parser<'a> {
                     || !condition.otherwise.is_empty()
                     || !condition.copies.is_empty()
                     || !condition.after.is_empty()
-                    || binds.as_str().contains(crate::engine::KEYWORD_CLEAR)
+                    || binds.as_str().contains(rawr_runtime::engine::KEYWORD_CLEAR)
                 {
                     return Err(Error::UnsupportedNominalSyntax {
                         construct: crate::resolve::Unsupported::said(
@@ -2251,8 +2254,8 @@ impl<'a> Parser<'a> {
             ty: output,
             span,
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
     }
@@ -2361,8 +2364,8 @@ impl<'a> Parser<'a> {
                     ty,
                     span: endpoint,
                     lvalue: None,
-                    outcome: crate::host::usage::Outcome::Conservative,
-                    evaluation: crate::host::usage::Evaluation::Required,
+                    outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                    evaluation: rawr_runtime::host::usage::Evaluation::Required,
                 }
                 .retain_origin(),
                 syntax,
@@ -2495,8 +2498,8 @@ impl<'a> Parser<'a> {
                 ty: Ty::Unit,
                 span: span(start, end.end()),
                 lvalue: None,
-                outcome: crate::host::usage::Outcome::Conservative,
-                evaluation: crate::host::usage::Evaluation::Required,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
             }
             .retain_origin();
             return Ok(Branch {
@@ -2595,8 +2598,8 @@ impl<'a> Parser<'a> {
             ty: Ty::Unit,
             span: span(start, replacement.span.end()),
             lvalue: None,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin();
         Ok(Branch {

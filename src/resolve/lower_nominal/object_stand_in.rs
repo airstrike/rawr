@@ -18,10 +18,10 @@
 use super::op::{IntrinsicOperation, Op};
 use super::ty::{Auto, Ty};
 use super::{invariant, ParsedExpr, Parser};
-use crate::func::FnCallArgs;
-use crate::host::type_ref::Shape;
 use crate::resolve::Error;
-use crate::{Dynamic, ImmutableString, RawrResult, Span};
+use rawr_runtime::func::FnCallArgs;
+use rawr_runtime::host::type_ref::Shape;
+use rawr_runtime::{Dynamic, ImmutableString, RawrResult, Span};
 use std::collections::BTreeMap;
 
 /// An argument of a crate call that may fill its parameter as the
@@ -55,7 +55,7 @@ impl Coercion {
     pub(super) fn name(&self) -> String {
         format!(
             "\0rawr.object.stand-in.{:016x}",
-            crate::program::schema::symbol_id(self)
+            rawr_runtime::program::schema::symbol_id(self)
         )
     }
 
@@ -69,8 +69,8 @@ impl Coercion {
         let Some(members) = &self.members else {
             return Ok(value);
         };
-        let value = crate::std_value::counted::value(&value).unwrap_or(value);
-        Ok(Dynamic::from(crate::object::Program::coerced(
+        let value = rawr_runtime::std_value::counted::value(&value).unwrap_or(value);
+        Ok(Dynamic::from(rawr_runtime::object::Program::coerced(
             value,
             members.iter().cloned().collect(),
         )))
@@ -87,8 +87,8 @@ impl Parser<'_> {
     /// call is still to be pushed.
     pub(super) fn stand_in_arguments(
         &mut self,
-        item: &crate::host::item::Definition,
-        requirements: &[(ImmutableString, Ty, crate::capability::Set)],
+        item: &rawr_runtime::host::item::Definition,
+        requirements: &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
         arguments: &mut [ParsedExpr],
         call: Span,
     ) -> Result<Vec<(usize, Pending)>, Error> {
@@ -225,9 +225,9 @@ impl Parser<'_> {
     /// the trait's predicates name.
     fn stand_in_bound<'r>(
         &self,
-        relations: &'r [crate::host::signature::Relation],
+        relations: &'r [rawr_runtime::host::signature::Relation],
         name: &str,
-    ) -> Option<(&'r crate::host::signature::Relation, ImmutableString)> {
+    ) -> Option<(&'r rawr_runtime::host::signature::Relation, ImmutableString)> {
         let bounds = relations
             .iter()
             .filter(|relation| relation.parameter() == name)
@@ -239,7 +239,7 @@ impl Parser<'_> {
         // A trait is its identity, whichever path spells it: the program's
         // `events::framed::Meta` or its canonical copy's.
         bounds.iter().find_map(|(relation, identity, trait_name)| {
-            let supertraits = crate::host::path::Path::parse(trait_name)
+            let supertraits = rawr_runtime::host::path::Path::parse(trait_name)
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path))?
                 .object()?;
@@ -300,7 +300,7 @@ impl Parser<'_> {
             // The body's own bound on the value's type fixes what the call
             // leaves open, as `item: impl Diffed<Note>` gives `M` of
             // `visited<M>(item: impl Diffed<M>)`.
-            if let Some(header) = crate::host::path::Path::parse(&trait_name)
+            if let Some(header) = rawr_runtime::host::path::Path::parse(&trait_name)
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path).cloned())
             {
@@ -400,8 +400,9 @@ pub(super) fn standing_in(
 }
 
 /// Whether `ty` names the type parameter `name`, at any depth.
-fn mentions(ty: &crate::host::type_ref::Type, name: &str) -> bool {
-    let any = |types: &[crate::host::type_ref::Type]| types.iter().any(|ty| mentions(ty, name));
+fn mentions(ty: &rawr_runtime::host::type_ref::Type, name: &str) -> bool {
+    let any =
+        |types: &[rawr_runtime::host::type_ref::Type]| types.iter().any(|ty| mentions(ty, name));
     match ty.shape() {
         Shape::Parameter(parameter) => parameter.to_string() == name,
         Shape::Unit | Shape::Builtin(_) => false,

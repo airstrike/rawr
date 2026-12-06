@@ -41,10 +41,10 @@ pub(super) fn registrations() -> Vec<String> {
             let factory = if holds_nominal(ty) {
                 String::new()
             } else {
-                format!("    __rawr_internal::place::sequence::register::<{element}>(&{key:?}).expect(\"unique generated native sequence descriptor\");\n")
+                format!("    __rawr_runtime::place::sequence::register::<{element}>(&{key:?}).expect(\"unique generated native sequence descriptor\");\n")
             };
             registrations.push(format!(
-                "{factory}    __rawr_internal::place::sequence::register_capabilities::<{rust}>(
+                "{factory}    __rawr_runtime::place::sequence::register_capabilities::<{rust}>(
         (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_sequence_cloning(),
         (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_sequence_copying(),
         (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_sequence_comparing(),
@@ -65,7 +65,7 @@ fn holds_nominal(ty: &convert::Type) -> bool {
 
 fn arena(expression: &str) -> String {
     format!(
-        "with_arena(|arena| {{ let mut none: [&mut Dynamic; 0] = []; let arguments = &mut Arguments {{ values: &mut none, arena }}; {expression} }}).map_err(|error| -> Box<__rawr_internal::EvalAltResult> {{ __rawr_internal::EvalAltResult::ErrorRuntime(format!(\"native place conversion: {{error:?}}\").into(), __rawr_internal::Position::NONE).into() }})"
+        "with_arena(|arena| {{ let mut none: [&mut Dynamic; 0] = []; let arguments = &mut Arguments {{ values: &mut none, arena }}; {expression} }}).map_err(|error| -> Box<__rawr_runtime::EvalAltResult> {{ __rawr_runtime::EvalAltResult::ErrorRuntime(format!(\"native place conversion: {{error:?}}\").into(), __rawr_runtime::Position::NONE).into() }})"
     )
 }
 
@@ -122,7 +122,7 @@ pub(super) fn around(
     for (position, mutable, policy) in places.iter().rev() {
         let borrow = if *mutable { "borrow" } else { "borrow_ref" };
         call = format!(
-            "__rawr_internal::place::{borrow}::<{policy}, _>(input_{position}, place_witnesses.get({position}).and_then(Option::as_ref).expect(\"checked native sequence parameter witness\"), |place_{position}| {{ {call} }}).unwrap_or_else(|error| panic!(\"rawr: native place: {{error}}\"))"
+            "__rawr_runtime::place::{borrow}::<{policy}, _>(input_{position}, place_witnesses.get({position}).and_then(Option::as_ref).expect(\"checked native sequence parameter witness\"), |place_{position}| {{ {call} }}).unwrap_or_else(|error| panic!(\"rawr: native place: {{error}}\"))"
         );
     }
     format!("let place_witnesses = {witnesses};\n        {call}")
@@ -146,7 +146,7 @@ pub(super) fn around_slices(
     let borrow = if kept { "borrow_kept" } else { "borrow_ref" };
     for (position, element) in slices.iter().rev() {
         call = format!(
-            "__rawr_internal::place::slice::{borrow}::<{element}, _>(input_{position}, slice_witnesses.get({position}).and_then(Option::as_ref).expect(\"checked native slice parameter witness\"), |place_{position}| {{ {call} }}).unwrap_or_else(|error| panic!(\"rawr: native place: {{error}}\"))"
+            "__rawr_runtime::place::slice::{borrow}::<{element}, _>(input_{position}, slice_witnesses.get({position}).and_then(Option::as_ref).expect(\"checked native slice parameter witness\"), |place_{position}| {{ {call} }}).unwrap_or_else(|error| panic!(\"rawr: native place: {{error}}\"))"
         );
     }
     format!("let slice_witnesses = {witnesses};\n        {call}")
@@ -158,7 +158,7 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
     let drift = || request::drift("a native place descriptor's concrete type");
     match ty {
         convert::Type::Builtin(convert::Builtin::String) => {
-            return Ok("__rawr_internal::place::text::Text".into());
+            return Ok("__rawr_runtime::place::text::Text".into());
         }
         convert::Type::Sequence {
             element,
@@ -168,7 +168,7 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
             let element = policy(element)?;
             VECTORS.with_borrow_mut(|vectors| vectors.insert(ty.clone(), element.clone()));
             return Ok(format!(
-                "__rawr_internal::place::sequence::Vector<{element}>"
+                "__rawr_runtime::place::sequence::Vector<{element}>"
             ));
         }
         _ => {}
@@ -203,7 +203,7 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
                 }
                 let descriptor = policy(argument)?;
                 accepts.push_str(&format!(
-                    " && witness.argument_witness({at}).is_some_and(|witness| <{descriptor} as __rawr_internal::place::Policy>::accepts(&witness))"
+                    " && witness.argument_witness({at}).is_some_and(|witness| <{descriptor} as __rawr_runtime::place::Policy>::accepts(&witness))"
                 ));
             }
             let copy = super::COPY_TYPES.with_borrow(|types| types.contains(definition.as_bytes()));
@@ -224,10 +224,10 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
     let copied = if copy {
         "Self::into_dynamic(*value.read(), witness)".to_owned()
     } else {
-        "Err(__rawr_internal::EvalAltResult::ErrorRuntime(\"the native element does not implement Copy\".into(), __rawr_internal::Position::NONE).into())".to_owned()
+        "Err(__rawr_runtime::EvalAltResult::ErrorRuntime(\"the native element does not implement Copy\".into(), __rawr_runtime::Position::NONE).into())".to_owned()
     };
     let copy_operand = if !copy {
-        "Err(__rawr_internal::EvalAltResult::ErrorRuntime(\"the native element does not implement Copy\".into(), __rawr_internal::Position::NONE).into())".to_owned()
+        "Err(__rawr_runtime::EvalAltResult::ErrorRuntime(\"the native element does not implement Copy\".into(), __rawr_runtime::Position::NONE).into())".to_owned()
     } else if nominal {
         arena(&format!("let handle = value.clone().try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch)?; arguments.arena.shared::<{rust}, _>(handle, |value| *value)"))
     } else {
@@ -242,11 +242,11 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
     let lending = if nominal {
         format!(
             "
-    fn lend(value: &mut {rust}, _witness: &__rawr_internal::host::runtime::Witness, rest: &mut __rawr_internal::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
-        __rawr_internal::scope::lend::<__rawr_internal::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_internal::scope::Lent::new(nonce, {rust:?}, Some(&Self::MUTABLE), Some(&Self::SHARED)))))
+    fn lend(value: &mut {rust}, _witness: &__rawr_runtime::host::runtime::Witness, rest: &mut __rawr_runtime::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
+        __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, Some(&Self::MUTABLE), Some(&Self::SHARED)))))
     }}
-    fn lend_ref(value: &{rust}, _witness: &__rawr_internal::host::runtime::Witness, rest: &mut __rawr_internal::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
-        __rawr_internal::scope::lend_ref::<__rawr_internal::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_internal::scope::Lent::new(nonce, {rust:?}, None, Some(&Self::SHARED)))))
+    fn lend_ref(value: &{rust}, _witness: &__rawr_runtime::host::runtime::Witness, rest: &mut __rawr_runtime::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
+        __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, None, Some(&Self::SHARED)))))
     }}
 "
         )
@@ -256,10 +256,10 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
     let family = if nominal {
         format!(
             "
-impl __rawr_internal::scope::Family for {name} {{ type Of<'a> = {rust}; }}
+impl __rawr_runtime::scope::Family for {name} {{ type Of<'a> = {rust}; }}
 impl {name} {{
-    pub const SHARED: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with_ref::<__rawr_internal::scope::Fixed<{rust}>, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);
-    pub const MUTABLE: fn(u64, &mut dyn FnMut(&mut {rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with::<__rawr_internal::scope::Fixed<{rust}>, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);
+    pub const SHARED: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_runtime::scope::with_ref::<__rawr_runtime::scope::Fixed<{rust}>, _>(__rawr_runtime::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_runtime::scope::Error::code);
+    pub const MUTABLE: fn(u64, &mut dyn FnMut(&mut {rust})) -> Result<(), u8> = |nonce, visit| __rawr_runtime::scope::with::<__rawr_runtime::scope::Fixed<{rust}>, _>(__rawr_runtime::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_runtime::scope::Error::code);
 }}
 "
         )
@@ -269,51 +269,51 @@ impl {name} {{
     let owner = if nominal {
         format!("PlaceOwner<{rust}>")
     } else {
-        "__rawr_internal::place::ownership::Native".to_owned()
+        "__rawr_runtime::place::ownership::Native".to_owned()
     };
     let source = format!(
         "
 #[allow(dead_code)]
 pub struct {name};
 #[allow(clippy::all, unused_variables)]
-impl __rawr_internal::place::Policy for {name} {{
+impl __rawr_runtime::place::Policy for {name} {{
     type Value = {rust};
     type Owner = {owner};
-    fn accepts(witness: &__rawr_internal::host::runtime::Witness) -> bool {{ {accepts} }}
-    fn from_dynamic(value: Dynamic, witness: &__rawr_internal::host::runtime::Witness) -> Result<{rust}, Box<__rawr_internal::EvalAltResult>> {{
-        if let Some(place) = __rawr_internal::place::get(&value) {{ return __rawr_internal::place::take::<Self>(&place, witness); }}
+    fn accepts(witness: &__rawr_runtime::host::runtime::Witness) -> bool {{ {accepts} }}
+    fn from_dynamic(value: Dynamic, witness: &__rawr_runtime::host::runtime::Witness) -> Result<{rust}, Box<__rawr_runtime::EvalAltResult>> {{
+        if let Some(place) = __rawr_runtime::place::get(&value) {{ return __rawr_runtime::place::take::<Self>(&place, witness); }}
         {decoded}
     }}
-    fn into_dynamic(value: {rust}, witness: &__rawr_internal::host::runtime::Witness) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{ {encoded} }}
-    fn cloning() -> Option<&'static __rawr_internal::place::sequence::Cloning<{rust}>> {{
-        static CLONING: std::sync::LazyLock<Option<__rawr_internal::place::sequence::Cloning<{rust}>>> = std::sync::LazyLock::new(|| {{
+    fn into_dynamic(value: {rust}, witness: &__rawr_runtime::host::runtime::Witness) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{ {encoded} }}
+    fn cloning() -> Option<&'static __rawr_runtime::place::sequence::Cloning<{rust}>> {{
+        static CLONING: std::sync::LazyLock<Option<__rawr_runtime::place::sequence::Cloning<{rust}>>> = std::sync::LazyLock::new(|| {{
             #[allow(unused_imports)]
             use crate::__rawr_runner::{{ViaSequenceClone as _, WithoutSequenceClone as _}};
             (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_sequence_cloning()
         }});
         CLONING.as_ref()
     }}
-    fn copying() -> Option<&'static __rawr_internal::place::sequence::Copying<{rust}>> {{
-        static COPYING: std::sync::LazyLock<Option<__rawr_internal::place::sequence::Copying<{rust}>>> = std::sync::LazyLock::new(|| {{
+    fn copying() -> Option<&'static __rawr_runtime::place::sequence::Copying<{rust}>> {{
+        static COPYING: std::sync::LazyLock<Option<__rawr_runtime::place::sequence::Copying<{rust}>>> = std::sync::LazyLock::new(|| {{
             #[allow(unused_imports)]
             use crate::__rawr_runner::{{ViaSequenceCopy as _, WithoutSequenceCopy as _}};
             (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_sequence_copying()
         }});
         COPYING.as_ref()
     }}
-    fn comparing() -> Option<&'static __rawr_internal::place::sequence::Comparing<{rust}>> {{
-        static COMPARING: std::sync::LazyLock<Option<__rawr_internal::place::sequence::Comparing<{rust}>>> = std::sync::LazyLock::new(|| {{
+    fn comparing() -> Option<&'static __rawr_runtime::place::sequence::Comparing<{rust}>> {{
+        static COMPARING: std::sync::LazyLock<Option<__rawr_runtime::place::sequence::Comparing<{rust}>>> = std::sync::LazyLock::new(|| {{
             #[allow(unused_imports)]
             use crate::__rawr_runner::{{ViaSequenceEqual as _, WithoutSequenceEqual as _}};
             (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_sequence_comparing()
         }});
         COMPARING.as_ref()
     }}
-    fn reading() -> Option<&'static __rawr_internal::place::reading::Reading<{rust}>> {{
-        static READING: std::sync::LazyLock<__rawr_internal::place::reading::Reading<{rust}>> = std::sync::LazyLock::new(|| {{
+    fn reading() -> Option<&'static __rawr_runtime::place::reading::Reading<{rust}>> {{
+        static READING: std::sync::LazyLock<__rawr_runtime::place::reading::Reading<{rust}>> = std::sync::LazyLock::new(|| {{
             #[allow(unused_imports)]
             use crate::__rawr_runner::{{ViaPlaceDebug as _, WithoutPlaceDebug as _, ViaPlaceDisplay as _, WithoutPlaceDisplay as _, ViaPlacePartial as _, WithoutPlacePartial as _, ViaPlaceTotal as _, WithoutPlaceTotal as _}};
-            __rawr_internal::place::reading::Reading::from_traits(
+            __rawr_runtime::place::reading::Reading::from_traits(
                 (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_place_debugging(),
                 (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_place_displaying(),
                 (&DebugProbe::<{rust}>(std::marker::PhantomData)).native_place_partial(),
@@ -322,30 +322,30 @@ impl __rawr_internal::place::Policy for {name} {{
         }});
         Some(&READING)
     }}
-    fn with_dynamic<R>(value: &Dynamic, witness: &__rawr_internal::host::runtime::Witness, visit: impl FnOnce(&{rust}) -> Result<R, Box<__rawr_internal::EvalAltResult>>) -> Result<R, Box<__rawr_internal::EvalAltResult>> {{
-        if let Some(place) = __rawr_internal::place::get(value) {{
-            return __rawr_internal::place::reach::<Self, _>(&place, witness, false, |value| visit(value.read()));
+    fn with_dynamic<R>(value: &Dynamic, witness: &__rawr_runtime::host::runtime::Witness, visit: impl FnOnce(&{rust}) -> Result<R, Box<__rawr_runtime::EvalAltResult>>) -> Result<R, Box<__rawr_runtime::EvalAltResult>> {{
+        if let Some(place) = __rawr_runtime::place::get(value) {{
+            return __rawr_runtime::place::reach::<Self, _>(&place, witness, false, |value| visit(value.read()));
         }}
         {borrowed}
     }}
-    fn copy_dynamic(value: &Dynamic, witness: &__rawr_internal::host::runtime::Witness) -> Result<{rust}, Box<__rawr_internal::EvalAltResult>> {{
-        if let Some(place) = __rawr_internal::place::get(value) {{
-            let value = place.invoke(__rawr_internal::place::Operation::Copy, &mut [])?;
+    fn copy_dynamic(value: &Dynamic, witness: &__rawr_runtime::host::runtime::Witness) -> Result<{rust}, Box<__rawr_runtime::EvalAltResult>> {{
+        if let Some(place) = __rawr_runtime::place::get(value) {{
+            let value = place.invoke(__rawr_runtime::place::Operation::Copy, &mut [])?;
             return Self::from_dynamic(value, witness);
         }}
         {copy_operand}
     }}
-    fn invoke(mut value: __rawr_internal::place::Access<'_, {rust}>, witness: &__rawr_internal::host::runtime::Witness, operation: __rawr_internal::place::Operation, arguments: &mut [Dynamic], _rest: Option<&mut __rawr_internal::scope::Rest<'_>>) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
+    fn invoke(mut value: __rawr_runtime::place::Access<'_, {rust}>, witness: &__rawr_runtime::host::runtime::Witness, operation: __rawr_runtime::place::Operation, arguments: &mut [Dynamic], _rest: Option<&mut __rawr_runtime::scope::Rest<'_>>) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
         match operation {{
-            __rawr_internal::place::Operation::Copy => {{ {copied} }}
-            __rawr_internal::place::Operation::Clone => {{ let copied = ({duplicated})?; Self::into_dynamic(copied, witness) }}
-            __rawr_internal::place::Operation::Store => {{
-                let incoming = arguments.get_mut(0).ok_or_else(|| __rawr_internal::EvalAltResult::ErrorRuntime(\"missing native store operand\".into(), __rawr_internal::Position::NONE))?.take();
+            __rawr_runtime::place::Operation::Copy => {{ {copied} }}
+            __rawr_runtime::place::Operation::Clone => {{ let copied = ({duplicated})?; Self::into_dynamic(copied, witness) }}
+            __rawr_runtime::place::Operation::Store => {{
+                let incoming = arguments.get_mut(0).ok_or_else(|| __rawr_runtime::EvalAltResult::ErrorRuntime(\"missing native store operand\".into(), __rawr_runtime::Position::NONE))?.take();
                 let incoming = Self::from_dynamic(incoming, witness)?;
                 *value.write()? = incoming;
                 Ok(Dynamic::UNIT)
             }}
-            _ => __rawr_internal::place::reading::invoke::<Self>(value, witness, operation, arguments),
+            _ => __rawr_runtime::place::reading::invoke::<Self>(value, witness, operation, arguments),
         }}
     }}{lending}
 }}

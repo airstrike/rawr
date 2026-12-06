@@ -7,7 +7,7 @@ use super::read::{Frame, Need, Read};
 use super::within;
 use crate::inspect::evaluate::{self, Program};
 use crate::inspect::{depth_of, read, Placed, Request, Shared};
-use crate::{EvalContext, Position};
+use rawr_runtime::{EvalContext, Position};
 
 /// What a hover asks to read.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ impl Shared {
         let unread = |why: &str| json!({ "unread": why });
         let (source, lexed, function, at) = match ask {
             Ask::Code(code) => {
-                let lexed = crate::tokenizer::rust::lex_rust(context.engine(), code);
+                let lexed = rawr_runtime::tokenizer::rust::lex_rust(context.engine(), code);
                 (code.as_str(), lexed, None, None)
             }
             Ask::At {
@@ -104,9 +104,9 @@ impl Shared {
                         "the line changed since the program compiled it: save it to read it",
                     );
                 }
-                let lexed = crate::tokenizer::rust::lex_rust(context.engine(), source);
+                let lexed = rawr_runtime::tokenizer::rust::lex_rust(context.engine(), source);
                 let function = within::function(&lexed, *line, *column);
-                let at = crate::diagnostic::offset(source, *line, *column);
+                let at = rawr_runtime::diagnostic::offset(source, *line, *column);
                 (source, lexed, function, Some((*line, at)))
             }
         };
@@ -194,7 +194,7 @@ impl Shared {
         let symbol = self.frame_symbol(context, frame, position);
         let stops = self.state().stops.clone();
         let declaring = symbol.map(|symbol| match &stops {
-            Some(stops) => crate::ImmutableString::from(stops.declaring(&symbol)),
+            Some(stops) => rawr_runtime::ImmutableString::from(stops.declaring(&symbol)),
             None => symbol,
         });
         let line = crate::inspect::frame_line(context, frame, position, placed)
@@ -221,7 +221,7 @@ struct Paused<'p> {
     position: Position,
     /// The function the frame's bindings are declared in, for their
     /// types, and the line the frame is at (0 when not known).
-    declaring: Option<crate::ImmutableString>,
+    declaring: Option<rawr_runtime::ImmutableString>,
     line: usize,
 }
 
@@ -274,7 +274,7 @@ fn written(context: &EvalContext) -> Vec<(String, &'static str)> {
 fn owned(symbol: &str) -> Option<(String, &'static str)> {
     const METHODS: [&str; 4] = ["deref", "deref_mut", "index", "index_mut"];
     const TRAITS: [&str; 4] = ["Deref", "DerefMut", "Index", "IndexMut"];
-    let shown = crate::naming::function_display_name(symbol);
+    let shown = rawr_runtime::naming::function_display_name(symbol);
     // The path's segments, past the `::` inside generic arguments.
     let mut segments = Vec::new();
     let (mut depth, mut start) = (0usize, 0);
@@ -347,7 +347,7 @@ fn main() {
     /// `line`, then what the program printed.
     fn hovered(program: &str, line: usize, codes: &[&str]) -> (Vec<Read>, String) {
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         let printed = Arc::new(Mutex::new(String::new()));
         let printing = Arc::clone(&printed);
         engine.on_output(move |_, text| printing.lock().unwrap().push_str(text));
@@ -359,14 +359,14 @@ fn main() {
         #[allow(deprecated)]
         engine.register_debugger(
             |_, mut debugger| {
-                debugger.set_status(crate::eval::DebuggerStatus::STEP);
+                debugger.set_status(rawr_runtime::eval::DebuggerStatus::STEP);
                 debugger
             },
             move |mut context, event, node, _, position| {
                 if done.load(Ordering::Acquire) {
-                    return Ok(crate::debugger::DebuggerCommand::StepInto);
+                    return Ok(rawr_runtime::debugger::DebuggerCommand::StepInto);
                 }
-                let paused = matches!(event, crate::debugger::DebuggerEvent::Step)
+                let paused = matches!(event, rawr_runtime::debugger::DebuggerEvent::Step)
                     && at.lock().unwrap().as_ref().is_some_and(|(_, stops)| {
                         stops
                             .get(position, &node)
@@ -382,7 +382,7 @@ fn main() {
                         declaring: None,
                         line: 0,
                     };
-                    let engine = crate::Engine::new();
+                    let engine = rawr_runtime::Engine::new();
                     for code in &codes {
                         let tokens = Tokens::of(&engine, code);
                         let node = tokens.whole().expect("each code is one expression");
@@ -390,10 +390,10 @@ fn main() {
                         reading.lock().unwrap().push(read);
                     }
                 }
-                Ok(crate::debugger::DebuggerCommand::StepInto)
+                Ok(rawr_runtime::debugger::DebuggerCommand::StepInto)
             },
         );
-        let engine = crate::Shared::new(engine);
+        let engine = rawr_runtime::Shared::new(engine);
         let (ast, positions) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_with_positions(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -412,22 +412,22 @@ fn main() {
             Some((file.identity().to_owned(), span.start().line()?))
         });
         *shared.lock().unwrap() = Some((Program::new(snapshot, entry, positions), stops));
-        let mut scope = crate::Scope::new();
+        let mut scope = rawr_runtime::Scope::new();
         let _ = engine
-            .eval_ast_with_scope::<crate::Dynamic>(&mut scope, &ast)
+            .eval_ast_with_scope::<rawr_runtime::Dynamic>(&mut scope, &ast)
             .unwrap();
         let main = ast
             .iter_fn_def()
             .map(|function| function.name.clone())
             .find(|name| {
-                crate::naming::function_display_name(name)
+                rawr_runtime::naming::function_display_name(name)
                     .rsplit("::")
                     .next()
                     == Some("main")
             })
             .expect("the program has a `fn main`");
         let _ = engine
-            .call_fn::<crate::Dynamic>(&mut scope, &ast, main, ())
+            .call_fn::<rawr_runtime::Dynamic>(&mut scope, &ast, main, ())
             .unwrap_or_else(|error| panic!("{error}"));
         let reads = std::mem::take(&mut *reads.lock().unwrap());
         let printed = printed.lock().unwrap().clone();
@@ -467,7 +467,7 @@ fn main() {
 
     #[test]
     fn a_programs_deref_and_index_impls_are_named_by_their_types() {
-        let ast = crate::package::Compiler::new(&crate::Engine::new())
+        let ast = crate::package::Compiler::new(&rawr_runtime::Engine::new())
             .compile(
                 "use std::ops::{Deref, Index};\n\
                  struct Wrapper { inner: i64 }\n\

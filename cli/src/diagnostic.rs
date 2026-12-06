@@ -13,7 +13,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use rawr::diagnostic::Report;
+use rawr_runtime::diagnostic::Report;
 use serde_json::{json, Value};
 
 /// The file a `rawr check` started by `rawr mcp` records its diagnostics
@@ -24,7 +24,7 @@ pub const SINK: &str = "RAWR_DIAGNOSTICS";
 /// colours when stderr takes them ([`crate::color::stderr`]).
 #[must_use]
 pub fn render(report: &Report) -> String {
-    rawr::diagnostic::render_with(report, crate::color::stderr())
+    rawr_runtime::diagnostic::render_with(report, crate::color::stderr())
 }
 
 /// Print `report` to stderr, and record it as data when [`SINK`] names a
@@ -127,7 +127,7 @@ pub fn shape(report: &Report, base: &Path) -> Vec<Value> {
     let labels = view.labels();
     let primary = labels
         .iter()
-        .filter(|label| label.kind() == rawr::diagnostic::LabelKind::Primary)
+        .filter(|label| label.kind() == rawr_runtime::diagnostic::LabelKind::Primary)
         .collect::<Vec<_>>();
     let chosen = if primary.is_empty() {
         labels.iter().collect()
@@ -343,9 +343,9 @@ pub fn lines(diagnostics: &[Value]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rawr::diagnostic::suggestion::{Edit, Style};
-    use rawr::diagnostic::{code, Report, Section, Source, Suggestion};
-    use rawr::{Position, Span};
+    use rawr_runtime::diagnostic::suggestion::{Edit, Style};
+    use rawr_runtime::diagnostic::{code, Report, Section, Source, Suggestion};
+    use rawr_runtime::{Position, Span};
     use serde_json::json;
     use std::path::Path;
 

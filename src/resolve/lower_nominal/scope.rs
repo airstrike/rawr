@@ -4,7 +4,7 @@
 use super::ty::Ty;
 use super::{iterator, origin, pattern, sequence, ParsedExpr};
 use crate::resolve::borrowck;
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::{ImmutableString, Position, Span};
 use std::collections::BTreeSet;
 
 /// A `for` loop's iterator when it holds borrows, its element, the

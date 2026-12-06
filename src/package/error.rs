@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::resolve::compile;
-use crate::{diagnostic, ImmutableString, ParseError, Span};
+use rawr_runtime::{diagnostic, ImmutableString, ParseError, Span};
 
 /// Stable package-compilation failure family.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -522,7 +522,9 @@ impl Error {
             Kind::Compilation { evidence, error } => match evidence {
                 crate::resolve::LoweringEvidence::Original(_) => error,
                 crate::resolve::LoweringEvidence::Generated { span, .. } => error.at(span.start()),
-                crate::resolve::LoweringEvidence::Unmapped(_) => error.at(crate::Position::NONE),
+                crate::resolve::LoweringEvidence::Unmapped(_) => {
+                    error.at(rawr_runtime::Position::NONE)
+                }
             },
             Kind::Resource { primary, .. } => {
                 refused(primary.map_or(Span::NONE, |label| label.span))
@@ -710,8 +712,8 @@ pub(crate) fn resource_message(action: &str, path: PathBuf, source: &io::Error) 
 #[cfg(test)]
 mod tests {
     use super::Error;
-    use crate::diagnostic::Source;
-    use crate::{ParseError, ParseErrorType, Position};
+    use rawr_runtime::diagnostic::Source;
+    use rawr_runtime::{ParseError, ParseErrorType, Position};
 
     #[test]
     fn unmapped_aggregate_failure_does_not_claim_the_entry_or_dependency_source() {

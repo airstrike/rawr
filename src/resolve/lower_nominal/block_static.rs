@@ -159,7 +159,7 @@ impl Parser<'_> {
                 }
             } else {
                 let plain = constant::plain_initializer(value.iter().map(|(token, _)| token));
-                let kept = crate::place::statics::KEPT;
+                let kept = rawr_runtime::place::statics::KEPT;
                 let key = (!plain).then(|| format!("{kept}{key}").into());
                 Kind::Interpreted { value, key }
             };
@@ -574,7 +574,7 @@ impl Parser<'_> {
         if constant::plain_initializer(tokens.iter()) {
             return None;
         }
-        Some(format!("{}{key}", crate::place::statics::KEPT).into())
+        Some(format!("{}{key}", rawr_runtime::place::statics::KEPT).into())
     }
 }
 
@@ -586,7 +586,7 @@ impl Parser<'_> {
 pub(super) fn sites(
     program: &crate::resolve::Program,
     engine: &Engine,
-) -> BTreeMap<(crate::program::source::Id, Position), ImmutableString> {
+) -> BTreeMap<(rawr_runtime::program::source::Id, Position), ImmutableString> {
     let mut blocks = BTreeMap::<_, Vec<&item::Function>>::new();
     for shell in program.items.iter() {
         if let item::Kind::Function(function) = &shell.kind
@@ -653,7 +653,11 @@ fn is_static(token: &Token) -> bool {
 /// std's `macro_rules!` matcher has no rule for it.
 fn no_thread_local_rule(token: &Token, position: Position) -> Error {
     Error::Syntax {
-        message: format!("no rules expected {}", crate::parser::item::found(token)).into(),
+        message: format!(
+            "no rules expected {}",
+            rawr_runtime::parser::item::found(token)
+        )
+        .into(),
         label: "no rules expected this token in macro call".into(),
         help: None,
         at: span(position, text_end(position, &token.to_string())),

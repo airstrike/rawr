@@ -1,5 +1,5 @@
 //! std, core and alloc paths as rustc resolves them, from the std table
-//! (`crate::std_table`, D711 step 1).
+//! (`rawr_runtime::std_table`, D711 step 1).
 //!
 //! A path into std resolves when std has it, through every re-export and
 //! glob, and is refused in rustc's words when it doesn't (E0432, E0433,
@@ -8,9 +8,9 @@
 //! (D712.1).
 
 use super::Error;
-use crate::std_table::{self, Missing, Namespace, Resolved, Stability};
-use crate::types::never;
-use crate::{ImmutableString, Span};
+use rawr_runtime::std_table::{self, Missing, Namespace, Resolved, Stability};
+use rawr_runtime::types::never;
+use rawr_runtime::{ImmutableString, Span};
 
 /// The edition whose prelude a program sees.
 pub(crate) const EDITION: &str = "2024";
@@ -444,7 +444,7 @@ pub(crate) fn check(
 /// written on one line with no blanks, as rustc marks the segment a path
 /// stops resolving at: `None` where it is written another way.
 fn segment_span(path: &str, reference: Span, index: usize) -> Option<Span> {
-    let advance = |mut position: crate::Position, count: usize| {
+    let advance = |mut position: rawr_runtime::Position, count: usize| {
         for _ in 0..count {
             position.advance();
         }
@@ -496,7 +496,7 @@ pub(crate) fn bound_type(qualified: &str) -> Option<ImmutableString> {
     // A std module the std facade holds (`rawr_std::sync::mpsc`) stands
     // for its std path.
     if let Some(rest) = qualified
-        .strip_prefix(crate::std_facade::ROOT)
+        .strip_prefix(rawr_runtime::std_facade::ROOT)
         .and_then(|rest| rest.strip_prefix("::"))
     {
         let module = format!("std::{rest}");
@@ -608,7 +608,9 @@ pub(crate) fn qualified(name: &str, binding: Option<&str>) -> Option<String> {
 /// `std::fmt::Display` or `fmt::Debug` (after `use std::fmt;`): the name it
 /// is known by at the path's last segment, when it is a stable std trait
 /// (D711 step 2): `std::io::Write` of `io::Write` beside `fmt::Write`.
-pub(crate) fn trait_path(segments: &[crate::item::type_ref::Segment]) -> Option<crate::item::Name> {
+pub(crate) fn trait_path(
+    segments: &[rawr_runtime::item::type_ref::Segment],
+) -> Option<rawr_runtime::item::Name> {
     let [prefix @ .., last] = segments else {
         return None;
     };
@@ -619,7 +621,7 @@ pub(crate) fn trait_path(segments: &[crate::item::type_ref::Segment]) -> Option<
         .iter()
         .map(|segment| segment.name.text.as_str())
         .collect::<Vec<_>>();
-    super::std_trait::by_path(&written).map(|definition| crate::item::Name {
+    super::std_trait::by_path(&written).map(|definition| rawr_runtime::item::Name {
         text: super::std_trait::known(definition).into(),
         span: last.name.span,
     })

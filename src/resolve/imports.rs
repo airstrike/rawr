@@ -2,7 +2,7 @@
 //! nothing, which rustc suggests importing: the program's own, which the
 //! resolver finds, and std's, from the std table.
 
-use crate::{std_table, ImmutableString, Position, Span};
+use rawr_runtime::{std_table, ImmutableString, Position, Span};
 
 use super::Error;
 
@@ -116,8 +116,11 @@ impl Imports {
 
 impl Wanted {
     /// What rustc calls the program's struct of `form` it offers.
-    pub(crate) const fn struct_noun(self, form: crate::item::StructForm) -> Option<&'static str> {
-        use crate::item::StructForm;
+    pub(crate) const fn struct_noun(
+        self,
+        form: rawr_runtime::item::StructForm,
+    ) -> Option<&'static str> {
+        use rawr_runtime::item::StructForm;
         match (self, form) {
             (Self::Type | Self::Path, _) => Some("struct"),
             (Self::Value | Self::Call, StructForm::Unit) => Some("unit struct"),

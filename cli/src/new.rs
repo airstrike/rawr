@@ -908,8 +908,8 @@ mod tests {
         let mut answers = rawr::project::cargo::Answers::new();
         let target = rawr::project::Target::discover(&target, &mut answers).unwrap();
         assert!(matches!(target, rawr::project::Target::Project(_)));
-        let graph =
-            rawr::package::Graph::load(&rawr::Engine::new(), &target, &mut answers).unwrap();
+        let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+            .unwrap();
         assert!(!graph.declares_rust_import());
         std::fs::remove_dir_all(&sandbox).unwrap();
     }

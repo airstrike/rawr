@@ -2,12 +2,13 @@
 //! checked handle, and `Script::reload` swaps every handle to a new program
 //! or keeps the old one.
 
+use rawr::Script;
 use rawr::package::Compiler;
-use rawr::{Engine, Exports, Script};
+use rawr_runtime::{Engine, Exports};
 use std::path::PathBuf;
 
 #[derive(Clone)]
-#[rawr::export]
+#[rawr_runtime::export]
 pub struct Transaction {
     pub payee: String,
     pub amount: f64,
@@ -159,7 +160,7 @@ fn a_reload_that_removes_a_handle_s_function_is_e0425() {
 
 mod ledger {
     #[derive(Clone)]
-    #[rawr::export]
+    #[rawr_runtime::export]
     pub struct Transaction {
         pub amount: f64,
     }
@@ -230,7 +231,7 @@ fn inline_modules_resolve_paths_use_and_super_as_rustc_does() {
 
     let engine = Engine::new();
     let ast = Compiler::new(&engine).compile(GAME).unwrap();
-    let score: i64 = engine.call_fn(&mut rawr::Scope::new(), &ast, "score", (3_i64,)).unwrap();
+    let score: i64 = engine.call_fn(&mut rawr_runtime::Scope::new(), &ast, "score", (3_i64,)).unwrap();
     assert_eq!(score, 70);
 }
 
@@ -265,7 +266,7 @@ fn settle(label: String, tx: &mut Transaction) -> String {
 fn call_fn_passes_a_leading_mut_parameter_as_written() {
     let engine = engine();
     let ast = Compiler::new(&engine).compile(UPDATE).unwrap();
-    let mut scope = rawr::Scope::new();
+    let mut scope = rawr_runtime::Scope::new();
     let amount: f64 = engine.call_fn(&mut scope, &ast, "update", (coffee(), 0.5)).unwrap();
     assert_eq!(amount, -5.0);
     // A `&mut` parameter after another one.
@@ -273,16 +274,16 @@ fn call_fn_passes_a_leading_mut_parameter_as_written() {
     assert_eq!(payee, "paid Blue Bottle");
     // The arity the function is written with is the one a call names.
     let error = engine.call_fn::<f64>(&mut scope, &ast, "update", (0.5,)).unwrap_err();
-    assert!(matches!(*error, rawr::EvalAltResult::ErrorFunctionNotFound(..)), "{error}");
+    assert!(matches!(*error, rawr_runtime::EvalAltResult::ErrorFunctionNotFound(..)), "{error}");
 }
 
 #[test]
 fn bind_this_ptr_still_lends_a_leading_mut_parameter() {
     let engine = engine();
     let ast = Compiler::new(&engine).compile(UPDATE).unwrap();
-    let mut tx = rawr::Dynamic::from(coffee());
-    let options = rawr::CallFnOptions::new().bind_this_ptr(&mut tx);
-    let amount = engine.call_fn_with_options::<f64>(options, &mut rawr::Scope::new(), &ast, "update", (0.5,)).unwrap();
+    let mut tx = rawr_runtime::Dynamic::from(coffee());
+    let options = rawr_runtime::CallFnOptions::new().bind_this_ptr(&mut tx);
+    let amount = engine.call_fn_with_options::<f64>(options, &mut rawr_runtime::Scope::new(), &ast, "update", (0.5,)).unwrap();
     assert_eq!(amount, -5.0);
     assert_eq!(tx.cast::<Transaction>().amount, -5.0);
 }
@@ -324,10 +325,10 @@ fn score(hits: i64) -> i64 {
     let ast = Compiler::new(&engine)
         .compile("fn update(score: &mut i64, hits: i64) -> i64 {\n    *score += hits * 10;\n    *score\n}")
         .unwrap();
-    let mut scope = rawr::Scope::new();
+    let mut scope = rawr_runtime::Scope::new();
     assert_eq!(engine.call_fn::<i64>(&mut scope, &ast, "update", (5_i64, 2_i64)).unwrap(), 25);
-    let mut score = rawr::Dynamic::from(5_i64);
-    let options = rawr::CallFnOptions::new().bind_this_ptr(&mut score);
+    let mut score = rawr_runtime::Dynamic::from(5_i64);
+    let options = rawr_runtime::CallFnOptions::new().bind_this_ptr(&mut score);
     engine.call_fn_with_options::<i64>(options, &mut scope, &ast, "update", (2_i64,)).unwrap();
     assert_eq!(score.as_int().unwrap(), 25);
 }

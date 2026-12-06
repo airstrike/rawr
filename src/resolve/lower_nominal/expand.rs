@@ -1,9 +1,9 @@
 //! A `macro_rules!` macro called from a body, the program's own or a
-//! dependency's: its rules (`crate::macro_rules`) expand the call's
+//! dependency's: its rules (`rawr_runtime::macro_rules`) expand the call's
 //! tokens, which are parsed in its place, as rustc parses an expansion.
 
 use super::*;
-use crate::macro_rules;
+use rawr_runtime::macro_rules;
 
 /// The input after a crate macro call's `!`, as it is ahead.
 #[cfg(feature = "rust-import")]
@@ -31,7 +31,7 @@ impl Parser<'_> {
     /// `macro_rules!` macro `rules`, from its `!`.
     pub(super) fn expand_macro_rules(
         &mut self,
-        rules: &crate::host::item::MacroRules,
+        rules: &rawr_runtime::host::item::MacroRules,
         name_span: Span,
     ) -> Result<ParsedExpr, Error> {
         let parsed = rules
@@ -357,18 +357,18 @@ impl Parser<'_> {
             }
             // A dependency's `macro_rules!` expands from its rules, as an
             // expression's call does (`parse_host_macro`).
-            let host = crate::Shared::clone(&self.models.host);
+            let host = rawr_runtime::Shared::clone(&self.models.host);
             if let Some(rules) = host
                 .overloads(&path)
                 .filter(|items| {
                     !items
                         .iter()
-                        .any(|item| item.kind() == crate::host::item::Kind::IntrinsicMacro)
+                        .any(|item| item.kind() == rawr_runtime::host::item::Kind::IntrinsicMacro)
                 })
                 .and_then(|items| {
                     items
                         .iter()
-                        .find_map(crate::host::item::Definition::macro_rules_source)
+                        .find_map(rawr_runtime::host::item::Definition::macro_rules_source)
                 })
             {
                 let path_span = self.take_path(taken);
@@ -640,7 +640,7 @@ impl Parser<'_> {
         let key = self.models.sources.key(self.models.context.index());
         let written = self.models.sources.resolve(key).ok();
         let written = written.as_ref().map(|source| source.text());
-        let input = crate::tokenizer::rust::token_text_in(&tokens, written);
+        let input = rawr_runtime::tokenizer::rust::token_text_in(&tokens, written);
         let call = call::Call {
             path: path.to_owned(),
             delimiter,
@@ -676,7 +676,7 @@ impl Parser<'_> {
             }
             return Ok(Some(span(name_span.start(), end)));
         };
-        let origins = crate::tokenizer::rust::location_origins(
+        let origins = rawr_runtime::tokenizer::rust::location_origins(
             &tokens,
             written,
             &call::locations(&text).unwrap_or_default(),
@@ -694,7 +694,7 @@ impl Parser<'_> {
         let expansion = match self.models.laid_out(at) {
             Some(laid_out) => laid_out.to_vec(),
             None => {
-                let lexed = lex_rust(&crate::Engine::new_raw(), text)
+                let lexed = lex_rust(&rawr_runtime::Engine::new_raw(), text)
                     .into_iter()
                     .filter(|(token, _)| *token != Token::EOF)
                     .collect();
@@ -702,7 +702,8 @@ impl Parser<'_> {
                     .into_iter()
                     .map(|(token, _)| (token, at))
                     .collect::<Vec<_>>();
-                let calls = crate::tokenizer::rust::location_calls(&expansion).collect::<Vec<_>>();
+                let calls =
+                    rawr_runtime::tokenizer::rust::location_calls(&expansion).collect::<Vec<_>>();
                 for (index, origin) in calls.into_iter().zip(origins) {
                     if let Some(origin) = origin {
                         expansion[index].1 = origin;

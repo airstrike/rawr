@@ -16,16 +16,16 @@ use super::{
     borrows, drops, instantiate, origin, pattern_name, point_span, sequence, span, text_end,
     Binding, BindingKind, Branch, Continuation, ParsedExpr, Parser,
 };
-use crate::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
-#[cfg(feature = "rust-import")]
-use crate::capability;
 use crate::resolve::borrowck;
 use crate::resolve::borrowck::record::Matched;
 use crate::resolve::{BindingSite, Error, PatternOrigin, PatternTypes};
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::types::nominal;
-use crate::{ast, receiver, type_def, ImmutableString, Position, Span};
+use rawr_runtime::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
+#[cfg(feature = "rust-import")]
+use rawr_runtime::capability;
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::types::nominal;
+use rawr_runtime::{ast, receiver, type_def, ImmutableString, Position, Span};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -1127,8 +1127,8 @@ impl<'a> Parser<'a> {
         if !made && !whole.is_empty() && !syntax.has_ref_mut() && self.moves_by_value(&ty) {
             rendered.push_text(format!(
                 " {}({}({whole}));",
-                crate::engine::KEYWORD_DROP,
-                crate::engine::KEYWORD_MOVE
+                rawr_runtime::engine::KEYWORD_DROP,
+                rawr_runtime::engine::KEYWORD_MOVE
             ));
         }
         let rendered = self.with_field_entries(pending, rendered);
@@ -1209,7 +1209,7 @@ impl<'a> Parser<'a> {
             ),
             Token::FloatConstant(value) => (
                 ast::NominalLiteral::Float(if negative {
-                    crate::types::FloatWrapper::new(-*value.0)
+                    rawr_runtime::types::FloatWrapper::new(-*value.0)
                 } else {
                     value.0
                 }),
@@ -1694,7 +1694,7 @@ impl<'a> Parser<'a> {
                 let Nominal::Struct { item, .. } = &model else {
                     unreachable!("matched a struct");
                 };
-                if item.form == crate::item::StructForm::Tuple
+                if item.form == rawr_runtime::item::StructForm::Tuple
                     && matches!(self.peek(), Token::LeftParen | Token::Unit)
                 {
                     let written = if segments.len() == 1 {
@@ -1705,13 +1705,13 @@ impl<'a> Parser<'a> {
                     self.private_constructor(&model, written, *last_span)?;
                     return self.parse_tuple_struct_pattern(model, path);
                 }
-                if item.form != crate::item::StructForm::Tuple
+                if item.form != rawr_runtime::item::StructForm::Tuple
                     && matches!(self.peek(), Token::LeftBrace)
                 {
                     return self.parse_struct_pattern(model, path);
                 }
                 if segments.len() > 1
-                    && item.form == crate::item::StructForm::Unit
+                    && item.form == rawr_runtime::item::StructForm::Unit
                     && item.generics.is_empty()
                 {
                     return Ok(Syntax::UnitStruct {
@@ -1730,7 +1730,7 @@ impl<'a> Parser<'a> {
                 .is_some_and(|(name, _)| name.starts_with(char::is_uppercase))
             && matches!(
                 self.models.host.entry(&self.host_pattern_owner(&segments)),
-                Some(crate::host::Entry::Type(_) | crate::host::Entry::TypeAlias(_))
+                Some(rawr_runtime::host::Entry::Type(_) | rawr_runtime::host::Entry::TypeAlias(_))
             )
         {
             let (variant, variant_span) = segments.last().cloned().expect("a pattern path");
@@ -3281,8 +3281,11 @@ impl<'a> Parser<'a> {
     /// its enum has others (E0005).
     fn parameter_struct_syntax(
         &mut self,
-        path: &[crate::item::Name],
-        fields: &[(crate::item::Name, crate::item::ParameterPattern)],
+        path: &[rawr_runtime::item::Name],
+        fields: &[(
+            rawr_runtime::item::Name,
+            rawr_runtime::item::ParameterPattern,
+        )],
         rest: bool,
         span: Span,
     ) -> Result<Syntax, Error> {
@@ -3310,7 +3313,7 @@ impl<'a> Parser<'a> {
             .collect::<Vec<_>>();
         let host_struct = matches!(
             self.models.host.entry(&self.host_pattern_owner(&segments)),
-            Some(crate::host::Entry::Type(_) | crate::host::Entry::TypeAlias(_))
+            Some(rawr_runtime::host::Entry::Type(_) | rawr_runtime::host::Entry::TypeAlias(_))
         );
         let (owner, owner_span) = if host_struct {
             (&segments[..], path_span)
@@ -3351,18 +3354,18 @@ impl<'a> Parser<'a> {
     /// declaration.
     pub(super) fn parameter_pattern_syntax(
         &mut self,
-        pattern: &crate::item::ParameterPattern,
+        pattern: &rawr_runtime::item::ParameterPattern,
     ) -> Result<Syntax, Error> {
         Ok(match pattern {
-            crate::item::ParameterPattern::Binding { name, mutable } => Syntax::Binding {
+            rawr_runtime::item::ParameterPattern::Binding { name, mutable } => Syntax::Binding {
                 name: name.text.clone(),
                 span: name.span,
                 mutable: *mutable,
             },
-            crate::item::ParameterPattern::Discard(span) => Syntax::Discard { span: *span },
-            crate::item::ParameterPattern::Literal { literal, span } => {
+            rawr_runtime::item::ParameterPattern::Discard(span) => Syntax::Discard { span: *span },
+            rawr_runtime::item::ParameterPattern::Literal { literal, span } => {
                 let (literal, ty) = match literal {
-                    crate::item::PatternLiteral::Integer {
+                    rawr_runtime::item::PatternLiteral::Integer {
                         value,
                         suffix: Some(suffix),
                     } => {
@@ -3376,13 +3379,15 @@ impl<'a> Parser<'a> {
                                 }
                                 ast::NominalLiteral::Int(kind.store(i128::from(*value)))
                             }
-                            _ => ast::NominalLiteral::Float(crate::types::FloatWrapper::new(
-                                *value as crate::FLOAT,
-                            )),
+                            _ => {
+                                ast::NominalLiteral::Float(rawr_runtime::types::FloatWrapper::new(
+                                    *value as rawr_runtime::FLOAT,
+                                ))
+                            }
                         };
                         (literal, ty)
                     }
-                    crate::item::PatternLiteral::Integer {
+                    rawr_runtime::item::PatternLiteral::Integer {
                         value,
                         suffix: None,
                     } => {
@@ -3393,13 +3398,13 @@ impl<'a> Parser<'a> {
                         self.literal_values.push((id, *value, *span));
                         (ast::NominalLiteral::Int(*value), Ty::Int(Int::Var(id)))
                     }
-                    crate::item::PatternLiteral::Char(value) => {
+                    rawr_runtime::item::PatternLiteral::Char(value) => {
                         (ast::NominalLiteral::Char(*value), Ty::Char)
                     }
-                    crate::item::PatternLiteral::Bool(value) => {
+                    rawr_runtime::item::PatternLiteral::Bool(value) => {
                         (ast::NominalLiteral::Bool(*value), Ty::Bool)
                     }
-                    crate::item::PatternLiteral::Str(value) => {
+                    rawr_runtime::item::PatternLiteral::Str(value) => {
                         (ast::NominalLiteral::Str(value.clone()), Ty::Str)
                     }
                 };
@@ -3409,18 +3414,18 @@ impl<'a> Parser<'a> {
                     span: *span,
                 }
             }
-            crate::item::ParameterPattern::Struct {
+            rawr_runtime::item::ParameterPattern::Struct {
                 path,
                 fields,
                 rest,
                 span,
             } => self.parameter_struct_syntax(path, fields, *rest, *span)?,
-            crate::item::ParameterPattern::Rest { binding, span } => Syntax::Rest {
+            rawr_runtime::item::ParameterPattern::Rest { binding, span } => Syntax::Rest {
                 binding: binding.as_ref().map(|name| (name.text.clone(), name.span)),
                 span: *span,
             },
             // `[x, y]`, split at its `..` as the body's slice pattern is.
-            crate::item::ParameterPattern::Slice { members, span } => {
+            rawr_runtime::item::ParameterPattern::Slice { members, span } => {
                 let mut before = Vec::new();
                 let mut rest = None::<Box<Syntax>>;
                 let mut after = Vec::new();
@@ -3448,14 +3453,14 @@ impl<'a> Parser<'a> {
                     span: *span,
                 }
             }
-            crate::item::ParameterPattern::Tuple { members, span } => Syntax::Tuple {
+            rawr_runtime::item::ParameterPattern::Tuple { members, span } => Syntax::Tuple {
                 members: members
                     .iter()
                     .map(|member| self.parameter_pattern_syntax(member))
                     .collect::<Result<_, _>>()?,
                 span: *span,
             },
-            crate::item::ParameterPattern::Reference {
+            rawr_runtime::item::ParameterPattern::Reference {
                 mutable,
                 pattern,
                 span,
@@ -3467,7 +3472,7 @@ impl<'a> Parser<'a> {
             // `Some(x): Option<i32>`, which the coverage check refuses as
             // rustc's E0005, as the pattern parser reads the prelude's
             // variants.
-            crate::item::ParameterPattern::TupleStruct {
+            rawr_runtime::item::ParameterPattern::TupleStruct {
                 path,
                 members,
                 span,
@@ -3482,7 +3487,7 @@ impl<'a> Parser<'a> {
                     span: *span,
                 }
             }
-            crate::item::ParameterPattern::TupleStruct {
+            rawr_runtime::item::ParameterPattern::TupleStruct {
                 path,
                 members,
                 span,
@@ -3495,7 +3500,7 @@ impl<'a> Parser<'a> {
                     .cloned()
                     .filter(|model| {
                         matches!(model, Nominal::Struct { item, .. }
-                            if item.form == crate::item::StructForm::Tuple)
+                            if item.form == rawr_runtime::item::StructForm::Tuple)
                     });
                 // `E::A(x): E`: an enum's variant, which the coverage check
                 // finds irrefutable for an enum of one variant, as the
@@ -3547,7 +3552,7 @@ impl<'a> Parser<'a> {
                         Span::new(path[0].span.start(), last.span.end()),
                         &members
                             .iter()
-                            .map(crate::item::ParameterPattern::span)
+                            .map(rawr_runtime::item::ParameterPattern::span)
                             .collect::<Vec<_>>(),
                         &fields,
                         definition.id(),
@@ -3973,7 +3978,7 @@ impl<'a> Parser<'a> {
             && proof.definition.identity().imported().is_some()
             && matches!(
                 proof.definition.shape(),
-                crate::host::type_def::Shape::Enum { .. }
+                rawr_runtime::host::type_def::Shape::Enum { .. }
             )
         {
             return self.imported_variant_pattern(pattern, value, ty, out);
@@ -4004,9 +4009,11 @@ impl<'a> Parser<'a> {
             .host_items(&variant_path)
             .ok_or_else(unknown)?
             .to_vec();
-        let bool_ty = crate::host::type_ref::Type::builtin(crate::host::type_ref::Builtin::Bool);
+        let bool_ty = rawr_runtime::host::type_ref::Type::builtin(
+            rawr_runtime::host::type_ref::Builtin::Bool,
+        );
         let reader = items.iter().find(|item| {
-            item.kind() == crate::host::item::Kind::Method
+            item.kind() == rawr_runtime::host::item::Kind::Method
                 && item.receiver() == Some(receiver::Mode::Shared)
                 && item.signature().parameters().is_empty()
         });
@@ -4020,7 +4027,7 @@ impl<'a> Parser<'a> {
             // A unit variant that is a value: `value == Owner::Variant`.
             let Some(item) = items
                 .iter()
-                .find(|item| item.kind() == crate::host::item::Kind::AssociatedValue)
+                .find(|item| item.kind() == rawr_runtime::host::item::Kind::AssociatedValue)
                 .cloned()
             else {
                 return Err(unknown());
@@ -4120,7 +4127,7 @@ impl<'a> Parser<'a> {
         };
         let definition = proof.definition.clone();
         let path: ImmutableString = definition.path().as_str().into();
-        let crate::host::type_def::Shape::Enum { variants, .. } = definition.shape() else {
+        let rawr_runtime::host::type_def::Shape::Enum { variants, .. } = definition.shape() else {
             unreachable!("imported variant patterns match enums");
         };
         let at = pattern.variant_span;
@@ -4158,17 +4165,22 @@ impl<'a> Parser<'a> {
         // A matcher reads the value by its handle and gives new values, its
         // fields, which take its output's witness; the value stays
         // observable after it, but for the one that moves the fields out.
-        let operation = |kind: crate::host::structural::Kind, output: Ty| ImportedOperation {
-            kind,
-            operands: vec![(ty.clone(), at, kind != crate::host::structural::Kind::Take)]
+        let operation =
+            |kind: rawr_runtime::host::structural::Kind, output: Ty| ImportedOperation {
+                kind,
+                operands: vec![(
+                    ty.clone(),
+                    at,
+                    kind != rawr_runtime::host::structural::Kind::Take,
+                )]
                 .into_boxed_slice(),
-            output,
-            receiver: None,
-        };
+                output,
+                receiver: None,
+            };
         // The test reads no field, so a field without `Clone` is no
         // obstacle to it.
         let tested = operation(
-            crate::host::structural::Kind::Test,
+            rawr_runtime::host::structural::Kind::Test,
             Ty::Option(Box::new(Ty::Unit)),
         );
         let tester = self.push_imported_op(&path, selector, Some(tested), at)?;
@@ -4241,9 +4253,9 @@ impl<'a> Parser<'a> {
                     pattern: at,
                 })?;
                 let kind = if lent {
-                    crate::host::structural::Kind::Borrow { field }
+                    rawr_runtime::host::structural::Kind::Borrow { field }
                 } else {
-                    crate::host::structural::Kind::Read { field }
+                    rawr_runtime::host::structural::Kind::Read { field }
                 };
                 let read = operation(kind, fields[index].clone());
                 let helper = this.push_imported_op(&path, selector, Some(read), at)?;
@@ -4302,11 +4314,11 @@ impl<'a> Parser<'a> {
         let moves = binds(None) || nested.iter().any(|(.., below)| below.moves());
         let lends = binds(Some(false));
         let kind = if mutable {
-            Some(crate::host::structural::Kind::LendMut)
+            Some(rawr_runtime::host::structural::Kind::LendMut)
         } else if moves {
-            Some(crate::host::structural::Kind::Take)
+            Some(rawr_runtime::host::structural::Kind::Take)
         } else if lends {
-            Some(crate::host::structural::Kind::Lend)
+            Some(rawr_runtime::host::structural::Kind::Lend)
         } else {
             None
         };
@@ -4314,8 +4326,9 @@ impl<'a> Parser<'a> {
             Some(kind) => {
                 let output = Ty::Tuple(fields.clone().into_boxed_slice());
                 // A guard binds what the arm moves by reference.
-                let guard = if kind == crate::host::structural::Kind::Take {
-                    let lent = operation(crate::host::structural::Kind::Lend, output.clone());
+                let guard = if kind == rawr_runtime::host::structural::Kind::Take {
+                    let lent =
+                        operation(rawr_runtime::host::structural::Kind::Lend, output.clone());
                     let lender = self.push_imported_op(&path, selector, Some(lent), at)?;
                     Some(origin::Fragment::call(&lender, [value.clone()]))
                 } else {
@@ -4327,7 +4340,7 @@ impl<'a> Parser<'a> {
                     self.temporary("part"),
                     origin::Fragment::call(&read, [value.clone()]),
                     guard,
-                    kind == crate::host::structural::Kind::LendMut,
+                    kind == rawr_runtime::host::structural::Kind::LendMut,
                 );
                 Some(out.part(part))
             }
@@ -4467,18 +4480,21 @@ fn require_same_names(
 /// The literal a pattern matches for a constant of type `ty` whose value
 /// is `value`. An `f32` constant holds its initializer rounded to `f32`, as
 /// rustc evaluates it in the constant's type.
-fn pattern_value(value: crate::item::constant::Value, ty: &Ty) -> Option<ast::NominalLiteral> {
-    use crate::item::constant::Value;
+fn pattern_value(
+    value: rawr_runtime::item::constant::Value,
+    ty: &Ty,
+) -> Option<ast::NominalLiteral> {
+    use rawr_runtime::item::constant::Value;
     Some(match value {
         Value::Integer(value) => ast::NominalLiteral::Int(match ty {
             Ty::Int(kind) => kind.store(value),
-            _ => crate::INT::try_from(value).ok()?,
+            _ => rawr_runtime::INT::try_from(value).ok()?,
         }),
         Value::Bool(value) => ast::NominalLiteral::Bool(value),
         Value::Char(value) => ast::NominalLiteral::Char(value),
         Value::Float(value) => ast::NominalLiteral::Float(match ty {
             Ty::Float(super::Float::F32) => {
-                crate::types::FloatWrapper::new(crate::FLOAT::from(*value as f32))
+                rawr_runtime::types::FloatWrapper::new(rawr_runtime::FLOAT::from(*value as f32))
             }
             _ => value,
         }),

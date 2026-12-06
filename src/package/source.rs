@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{diagnostic, ImmutableString};
+use rawr_runtime::{diagnostic, ImmutableString};
 
 /// An opaque source identity owned by one package graph.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

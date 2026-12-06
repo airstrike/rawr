@@ -25,9 +25,9 @@ use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::features::Enabled;
-use crate::item::{self, type_ref};
-use crate::{parse, source, ImmutableString, Position, Span};
+use rawr_runtime::features::Enabled;
+use rawr_runtime::item::{self, type_ref};
+use rawr_runtime::{parse, source, ImmutableString, Position, Span};
 
 const MAGIC: &[u8; 4] = b"RPCL";
 
@@ -49,8 +49,8 @@ fn stamp_checking(syntax: bool) -> String {
         env!("CARGO_PKG_VERSION"),
         env!("RAWR_PARSER_DIGEST"),
         if syntax { "+syntax" } else { "" },
-        core::mem::size_of::<crate::INT>(),
-        core::mem::size_of::<crate::FLOAT>(),
+        core::mem::size_of::<rawr_runtime::INT>(),
+        core::mem::size_of::<rawr_runtime::FLOAT>(),
     )
 }
 
@@ -463,7 +463,7 @@ impl Codec for u32 {
     }
 }
 
-impl Codec for crate::INT {
+impl Codec for rawr_runtime::INT {
     fn put(&self, writer: &mut Writer) {
         writer.number(*self as u64);
     }
@@ -990,8 +990,8 @@ impl Codec for item::BodyToken {
         let kind = match reader.byte()? {
             0 => Kind::Identifier(Codec::get(reader)?),
             1 => {
-                let bytes = reader.take(core::mem::size_of::<crate::INT>())?;
-                Kind::Integer(crate::INT::from_le_bytes(bytes.try_into().ok()?))
+                let bytes = reader.take(core::mem::size_of::<rawr_runtime::INT>())?;
+                Kind::Integer(rawr_runtime::INT::from_le_bytes(bytes.try_into().ok()?))
             }
             2 => Kind::DoubleColon,
             3 => Kind::DoubleArrow,
@@ -1029,7 +1029,7 @@ impl Codec for item::BodyToken {
                     1 => item::constant::Value::Bool(payload != 0),
                     2 => item::constant::Value::Char(char::from_u32(u32::try_from(payload).ok()?)?),
                     3 => item::constant::Value::Float(
-                        crate::FLOAT::from_bits(u64::try_from(payload).ok()?).into(),
+                        rawr_runtime::FLOAT::from_bits(u64::try_from(payload).ok()?).into(),
                     ),
                     _ => return None,
                 })
@@ -1118,7 +1118,7 @@ mod tests {
     #[test]
     fn lexical_imports_and_inner_attributes_survive_parse_cells() {
         let text = "#![allow(dead_code)] fn left() { use dep::Trait; { use dep::Trait; } } fn right() { use dep::Trait; }";
-        let unit = crate::Engine::new().parse_unit(text).unwrap();
+        let unit = rawr_runtime::Engine::new().parse_unit(text).unwrap();
         let cells = Cells::new(std::env::temp_dir().join("rawr-lexical-cell-codec"));
         let features = super::Enabled::default();
         let encoded = cells.encode(text, &features, &unit).unwrap();
@@ -1191,7 +1191,7 @@ pub fn main() -> iced::Result {
         .unwrap();
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let mut load = |cells: &Cells| {
             crate::package::Graph::load_with_cells(&engine, &target, cells, &mut answers)
         };

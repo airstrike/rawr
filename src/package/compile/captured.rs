@@ -7,9 +7,10 @@ pub(crate) mod tests;
 pub(crate) mod native_tests;
 
 use super::Reuse;
-use crate::{diagnostic, host, package, program, reload, resolve, Scope, Span};
+use crate::{package, reload, resolve};
 use rawr_import::classify::representability::convert;
 use rawr_import::runner::manifest::{self, coverage};
+use rawr_runtime::{diagnostic, host, Scope, Span};
 use sha2::{Digest as _, Sha256};
 
 /// Unbound compiler output. Native coverage and live-owner admission are still
@@ -227,7 +228,7 @@ impl Output {
 fn unheld_import(
     native: &resolve::native::Capture,
     host: &host::Registry,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     error: &resolve::Error,
 ) -> bool {
     match error {
@@ -268,7 +269,7 @@ fn resident_miss(used: &str, error: &resolve::Error) -> String {
 /// What one compile against the retained native surface lowered, and what
 /// `read` took of its package graph first.
 struct Lowered<T> {
-    executable: program::Executable,
+    executable: crate::program::Executable,
     imported: resolve::lower_nominal::ImportedOutput,
     sources: Box<[diagnostic::Source]>,
     read: T,
@@ -342,12 +343,12 @@ fn lower<A: host::ImportAllocation, T>(
                 resolve::Error::ExpansionRequired { .. }
                     | resolve::Error::MacroExpansionRequired { .. }
             ) || native.matches(
-                crate::program::source::Id::from_index(failure.primary.index()),
+                rawr_runtime::program::source::Id::from_index(failure.primary.index()),
                 &failure.error,
             ) || unheld_import(
                 &native,
                 engine.host_registry(),
-                crate::program::source::Id::from_index(failure.primary.index()),
+                rawr_runtime::program::source::Id::from_index(failure.primary.index()),
                 &failure.error,
             );
             #[cfg(not(target_arch = "wasm32"))]
@@ -380,7 +381,7 @@ fn lower<A: host::ImportAllocation, T>(
             }
             let resident = native
                 .resident(
-                    crate::program::source::Id::from_index(failure.primary.index()),
+                    rawr_runtime::program::source::Id::from_index(failure.primary.index()),
                     &failure.error,
                 )
                 .map(|used| resident_miss(used, &failure.error));
@@ -712,7 +713,7 @@ fn first_used(
 
 /// The program `snapshot` holds, compiled as a save compiles it against
 /// `native`, the native surface `compiler` lends ([`Output::transform_plain`]
-/// then [`Output::cover`]), with the [`program::Positions`] that place its
+/// then [`Output::cover`]), with the [`crate::program::Positions`] that place its
 /// steps in its files. A source whose text `parses` holds the parse of is
 /// read from it, and nothing the compile does is kept. A use `native`'s
 /// carrier doesn't cover is the error [`Unbound::running`] reports: code
@@ -722,7 +723,7 @@ pub(crate) fn positioned(
     native: &package::import::runner::account::Native,
     snapshot: &package::snapshot::Snapshot,
     parses: Option<&package::Parses>,
-) -> Result<(crate::AST, program::Positions), package::Error> {
+) -> Result<(rawr_runtime::AST, crate::program::Positions), package::Error> {
     let resource = |error| package::Error::import(package::import::Error::Surface(error));
     let mut attempt = package::import::runner::account::support::Pending::transform(
         native.attempt().map_err(resource)?,
@@ -922,7 +923,7 @@ impl Matched {
 /// ends at `c`). The code goes on to that token's end.
 fn written(source: &diagnostic::Source, span: Span) -> Option<&str> {
     let text = source.text();
-    let byte = |at: crate::Position| {
+    let byte = |at: rawr_runtime::Position| {
         diagnostic::offset(text, at.line().unwrap_or(1), at.position().unwrap_or(1))
     };
     let start = byte(span.start());

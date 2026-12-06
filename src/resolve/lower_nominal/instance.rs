@@ -12,11 +12,11 @@ use super::models::Models;
 use super::naming::{function_name, method_key_name, INSTANCE_SENTINEL, METHOD_INSTANCE_SENTINEL};
 use super::ty::{contains, Float, Int, Ty};
 use super::Parser;
-use crate::capability::Kind;
 use crate::resolve::item;
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::capability::Kind;
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{ImmutableString, Position, Span};
 use std::collections::BTreeMap;
 
 /// The traits a bound names that tell a body nothing of its parameter's
@@ -230,7 +230,7 @@ pub(super) fn template_parameters(function: &item::Function) -> Option<Box<[Immu
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Demand {
-    pub(super) template: crate::item::Key,
+    pub(super) template: rawr_runtime::item::Key,
     pub(super) types: Box<[Ty]>,
     /// The call that binds it.
     pub(super) call: Span,
@@ -241,7 +241,7 @@ pub(super) struct Demand {
 impl Demand {
     /// The instance's key: its template's, named with its types as rustc
     /// names an instance, `twice::<u8>`.
-    pub(super) fn key(&self, models: &Models) -> crate::item::Key {
+    pub(super) fn key(&self, models: &Models) -> rawr_runtime::item::Key {
         self.instance_key(models)
     }
 
@@ -260,7 +260,7 @@ impl Demand {
         }
     }
 
-    fn instance_key(&self, models: &Models) -> crate::item::Key {
+    fn instance_key(&self, models: &Models) -> rawr_runtime::item::Key {
         let types = self
             .types
             .iter()
@@ -281,7 +281,7 @@ impl Demand {
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Uses {
     pub(super) demands: Vec<Demand>,
-    pub(super) erased: Vec<(crate::item::Key, Span)>,
+    pub(super) erased: Vec<(rawr_runtime::item::Key, Span)>,
     pub(super) gap: bool,
     /// Each method a template's generic read calls on a value of one of
     /// its parameters' types, through that parameter's bound.
@@ -297,7 +297,7 @@ pub(super) struct Uses {
     /// Each trait impl's method of the program's the body calls outside a
     /// method of the same trait and name, with the call.
     #[cfg_attr(feature = "rust-import", serde(default))]
-    pub(super) method_calls: Vec<(crate::item::Key, Span)>,
+    pub(super) method_calls: Vec<(rawr_runtime::item::Key, Span)>,
     /// Each instance its calls looked up, by its template and its types'
     /// names, found or not (`Parser::bound_instances`): what its lowering
     /// and its check read of the program's instances, which a kept one is
@@ -353,7 +353,7 @@ impl Adjustment {
 /// body is read, as rustc's monomorphisation knows them only then.
 pub(super) struct Pending {
     placeholder: String,
-    template: crate::item::Key,
+    template: rawr_runtime::item::Key,
     types: Box<[Ty]>,
     call: Span,
     method: bool,
@@ -376,8 +376,8 @@ pub(super) fn concrete(ty: &Ty) -> bool {
 }
 
 /// The tokens of `text`, each at `at`.
-fn lexed(engine: &crate::Engine, text: &str, at: Position) -> Vec<(Token, Position)> {
-    crate::tokenizer::rust::lex_rust(engine, text)
+fn lexed(engine: &rawr_runtime::Engine, text: &str, at: Position) -> Vec<(Token, Position)> {
+    rawr_runtime::tokenizer::rust::lex_rust(engine, text)
         .into_iter()
         .filter(|(token, _)| !matches!(token, Token::EOF))
         .map(|(token, _)| (token, at))
@@ -401,7 +401,7 @@ impl Parser<'_> {
     /// (`finish_template_calls`). `None` when it is no template.
     pub(super) fn template_call(
         &mut self,
-        template: &crate::item::Key,
+        template: &rawr_runtime::item::Key,
         substitution: &BTreeMap<ImmutableString, Ty>,
         call: Span,
         method: bool,
@@ -469,7 +469,7 @@ impl Parser<'_> {
     /// body's, where its erased body runs.
     pub(super) fn instance_name(
         &mut self,
-        template: &crate::item::Key,
+        template: &rawr_runtime::item::Key,
         substitution: &BTreeMap<ImmutableString, Ty>,
         call: Span,
     ) -> Option<String> {
@@ -481,10 +481,10 @@ impl Parser<'_> {
     /// running program holds it by.
     pub(super) fn instance_key(
         &mut self,
-        template: &crate::item::Key,
+        template: &rawr_runtime::item::Key,
         substitution: &BTreeMap<ImmutableString, Ty>,
         call: Span,
-    ) -> Option<crate::item::Key> {
+    ) -> Option<rawr_runtime::item::Key> {
         let types = self
             .models
             .templates
@@ -688,7 +688,7 @@ impl Parser<'_> {
     /// (`spliced_traits`): the generic body never sees an inherent method
     /// of the instance's type.
     #[cfg(feature = "rust-import")]
-    pub(super) fn seed_selections(&mut self, key: &crate::item::Key) {
+    pub(super) fn seed_selections(&mut self, key: &rawr_runtime::item::Key) {
         let Some(template) = self
             .models
             .instances
@@ -728,21 +728,37 @@ impl Parser<'_> {
             ty = target;
         }
         let adjustment = match (&function.receiver, references) {
-            (Some(crate::item::Receiver::Shared(_)), 0) => Adjustment::Borrow,
-            (Some(crate::item::Receiver::Mutable(_)), 0) => Adjustment::BorrowMut,
-            (Some(crate::item::Receiver::Shared(_) | crate::item::Receiver::Mutable(_)), 1)
+            (Some(rawr_runtime::item::Receiver::Shared(_)), 0) => Adjustment::Borrow,
+            (Some(rawr_runtime::item::Receiver::Mutable(_)), 0) => Adjustment::BorrowMut,
+            (
+                Some(
+                    rawr_runtime::item::Receiver::Shared(_)
+                    | rawr_runtime::item::Receiver::Mutable(_),
+                ),
+                1,
+            )
             | (
                 Some(
-                    crate::item::Receiver::Owned(_)
-                    | crate::item::Receiver::OwnedMutable(_)
-                    | crate::item::Receiver::Boxed { .. },
+                    rawr_runtime::item::Receiver::Owned(_)
+                    | rawr_runtime::item::Receiver::OwnedMutable(_)
+                    | rawr_runtime::item::Receiver::Boxed { .. },
                 ),
                 0,
             ) => Adjustment::Value,
-            (Some(crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_)), 1)
-            | (Some(crate::item::Receiver::Shared(_) | crate::item::Receiver::Mutable(_)), 2) => {
-                Adjustment::Deref
-            }
+            (
+                Some(
+                    rawr_runtime::item::Receiver::Owned(_)
+                    | rawr_runtime::item::Receiver::OwnedMutable(_),
+                ),
+                1,
+            )
+            | (
+                Some(
+                    rawr_runtime::item::Receiver::Shared(_)
+                    | rawr_runtime::item::Receiver::Mutable(_),
+                ),
+                2,
+            ) => Adjustment::Deref,
             _ => return,
         };
         self.instance_uses.bound.push(Bound {
@@ -760,7 +776,7 @@ impl Parser<'_> {
     /// selects the impl of.
     pub(super) fn qualify_bound_methods(
         &mut self,
-        engine: &crate::Engine,
+        engine: &rawr_runtime::Engine,
         generics: &[item::Generic],
         bound: &[Bound],
         text: &str,
@@ -898,7 +914,7 @@ impl Parser<'_> {
     /// source, where each bound is written.
     pub(super) fn qualify_parameter_paths(
         &mut self,
-        engine: &crate::Engine,
+        engine: &rawr_runtime::Engine,
         generics: &[item::Generic],
         parameters: &[ImmutableString],
         text: &str,
@@ -1007,7 +1023,7 @@ impl Parser<'_> {
                         .any(|name| name.text.as_str() == member);
             }
             crate::resolve::std_trait::anywhere(trait_name).is_some_and(|definition| {
-                crate::std_table::item(&format!("{definition}::{member}")).is_some()
+                rawr_runtime::std_table::item(&format!("{definition}::{member}")).is_some()
             })
         };
         let capabilities = generic.bounds.iter().map(|kind| format!("{kind:?}"));

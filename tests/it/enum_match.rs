@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Dynamic, Engine, INT, Scope};
+use rawr_runtime::{Dynamic, Engine, INT, Scope};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 #[allow(dead_code)]

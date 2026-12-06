@@ -1,8 +1,8 @@
 //! host::family's tests that compile a program against a facade whose
 //! imported items form a family.
 
-use crate::{host, receiver};
 use rawr_identity::ownership;
+use rawr_runtime::{host, receiver};
 
 fn method(id: u8, output: host::type_ref::Builtin) -> host::item::Definition {
     let mut signature = host::signature::Builder::new();
@@ -39,7 +39,7 @@ fn fixture() -> (host::facade::Definition, Vec<host::family::Pending>) {
 #[test]
 fn used_family_is_explicitly_unsupported_without_selecting_by_output() {
     let (ordinary, families) = fixture();
-    let mut engine = crate::Engine::new();
+    let mut engine = rawr_runtime::Engine::new();
     engine.register_host_facade(ordinary).unwrap();
     engine.host_registry_mut().defer_imported(families).unwrap();
     crate::package::Compiler::new(&engine)
@@ -92,7 +92,7 @@ fn a_family_of_associated_functions_is_reported_only_where_it_is_called() {
         .unwrap();
     assert_eq!(families.len(), 1);
     assert_eq!(families[0].len(), 2);
-    let mut engine = crate::Engine::new();
+    let mut engine = rawr_runtime::Engine::new();
     engine.register_host_facade(ordinary).unwrap();
     engine.host_registry_mut().defer_imported(families).unwrap();
     crate::package::Compiler::new(&engine)

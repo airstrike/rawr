@@ -4,10 +4,10 @@
 //! that removes or provides them.
 
 use crate::resolve::{Arguments, Missing};
-use crate::{ImmutableString, Position, Span};
+use rawr_runtime::{ImmutableString, Position, Span};
 
-use crate::diagnostic::suggestion::{Edit, Style};
-use crate::diagnostic::{Error, Source, Suggestion};
+use rawr_runtime::diagnostic::suggestion::{Edit, Style};
+use rawr_runtime::diagnostic::{Error, Source, Suggestion};
 
 /// The labels rustc puts beside the callee: one at each unexpected
 /// argument, and one at each run of adjacent missing parameters.

@@ -1,7 +1,7 @@
 //! eval::site's tests, which compile the programs whose call sites they
 //! follow across a save.
 
-use crate::{Engine, Scope};
+use rawr_runtime::{Engine, Scope};
 
 /// A save that changes the function a kept body calls: the body's call
 /// site resolved to the old function, and the next call, in the new

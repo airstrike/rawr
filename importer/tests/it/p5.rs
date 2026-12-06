@@ -363,7 +363,7 @@ fn success_source() -> String {
         _cache: &mut __rawr_internal::package::import::resident::Cache,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
-    ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {
+    ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_runtime::AST)> {
         owner.compiler().compile_package_snapshot(snapshot)
             .map(|ast| (None, ast))
             .map_err(|error| std::io::Error::other(error.to_string()))
@@ -375,13 +375,13 @@ fn success_source() -> String {
         _expected: &[u8; 32],
     ) -> std::io::Result<Option<__rawr_internal::reload::Candidate>> { Ok(None) }
     pub fn bind_runtime(
-        _definitions: &[__rawr_internal::host::facade::Definition],
-        _builders: &mut [__rawr_internal::host::runtime::Builder],
+        _definitions: &[__rawr_runtime::host::facade::Definition],
+        _builders: &mut [__rawr_runtime::host::runtime::Builder],
     ) -> Result<(), &'static str> { Ok(()) }
     pub fn install_compiler_bindings(
-        engine: &mut __rawr_internal::Engine,
+        engine: &mut __rawr_runtime::Engine,
         native: &mut __rawr_internal::package::import::runner::account::Native,
-    ) -> std::io::Result<(Box<[__rawr_internal::host::facade::Definition]>, ApplicationContract)> {
+    ) -> std::io::Result<(Box<[__rawr_runtime::host::facade::Definition]>, ApplicationContract)> {
         if super::IMPORTED_BINDINGS.is_empty() { return Ok((Box::default(), ApplicationContract)); }
         __rawr_internal::package::import::runner::install_retained(engine, super::IMPORTED_BINDINGS, super::PATH_CRATES, native)
             .map(|definitions| (definitions, ApplicationContract))
@@ -441,7 +441,7 @@ fn exclusive_source(path: &Path) -> String {
         _cache: &mut __rawr_internal::package::import::resident::Cache,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
-    ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {{
+    ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_runtime::AST)> {{
         owner.compiler().compile_package_snapshot(snapshot)
             .map(|ast| (None, ast))
             .map_err(|error| std::io::Error::other(error.to_string()))
@@ -453,13 +453,13 @@ fn exclusive_source(path: &Path) -> String {
         _expected: &[u8; 32],
     ) -> std::io::Result<Option<__rawr_internal::reload::Candidate>> {{ Ok(None) }}
     pub fn bind_runtime(
-        _definitions: &[__rawr_internal::host::facade::Definition],
-        _builders: &mut [__rawr_internal::host::runtime::Builder],
+        _definitions: &[__rawr_runtime::host::facade::Definition],
+        _builders: &mut [__rawr_runtime::host::runtime::Builder],
     ) -> Result<(), &'static str> {{ Ok(()) }}
     pub fn install_compiler_bindings(
-        engine: &mut __rawr_internal::Engine,
+        engine: &mut __rawr_runtime::Engine,
         native: &mut __rawr_internal::package::import::runner::account::Native,
-    ) -> std::io::Result<(Box<[__rawr_internal::host::facade::Definition]>, ApplicationContract)> {{
+    ) -> std::io::Result<(Box<[__rawr_runtime::host::facade::Definition]>, ApplicationContract)> {{
         if super::IMPORTED_BINDINGS.is_empty() {{ return Ok((Box::default(), ApplicationContract)); }}
         __rawr_internal::package::import::runner::install_retained(engine, super::IMPORTED_BINDINGS, super::PATH_CRATES, native)
             .map(|definitions| (definitions, ApplicationContract))

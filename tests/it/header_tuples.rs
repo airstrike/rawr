@@ -1,8 +1,9 @@
-use rawr::host::{self, signature as host_signature, type_ref as host_type};
-use rawr::item::{self, type_ref};
 use rawr::package::Compiler;
+use rawr::resolve;
 use rawr::resolve::compile;
-use rawr::{Engine, ParseErrorType, resolve};
+use rawr_runtime::host::{self, signature as host_signature, type_ref as host_type};
+use rawr_runtime::item::{self, type_ref};
+use rawr_runtime::{Engine, ParseErrorType};
 
 #[test]
 fn parser_retains_ordered_tuple_members_and_complete_span() {

@@ -9,9 +9,9 @@
 //! drops a body's locals; a temporary, a `let _` or a moved value drops
 //! where Rust drops it. An entry that fails is not kept.
 
-use crate::diagnostic::{self, Report, Source};
 use crate::splice::{self, Spliced};
-use crate::{Dynamic, Engine, ImmutableString, Position, Scope, AST};
+use rawr_runtime::diagnostic::{self, Report, Source};
+use rawr_runtime::{Dynamic, Engine, ImmutableString, Position, Scope, AST};
 
 /// The name a session's errors give its entries.
 const IDENTITY: &str = "<repl>";
@@ -173,7 +173,7 @@ impl Body {
         engine: &Engine,
         scope: &mut Scope,
         ast: &AST,
-        statements: Vec<crate::ast::Stmt>,
+        statements: Vec<rawr_runtime::ast::Stmt>,
     ) -> Result<(), String> {
         let mut ast = ast.clone();
         *ast.statements_mut() = statements.into_iter().collect();

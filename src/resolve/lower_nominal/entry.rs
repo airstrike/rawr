@@ -24,21 +24,22 @@ use super::{
 };
 #[cfg(feature = "rust-import")]
 use super::{kept, splice, ImportedContext};
-use crate::ast::NominalPattern;
-use crate::naming::private_function_name;
+use crate::method;
 use crate::resolve::{item, Error, LoweringFailure, Program};
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::{method, Engine, ImmutableString, Module, Position, Scope, Shared, Span, AST};
+use rawr_runtime::ast::NominalPattern;
+use rawr_runtime::naming::private_function_name;
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{Engine, ImmutableString, Module, Position, Scope, Shared, Span, AST};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 pub(in crate::resolve) fn lower(
     engine: &Engine,
     program: &Program,
-    runtime_model: &crate::program::model::Model,
+    runtime_model: &rawr_runtime::program::model::Model,
     scope: Option<&Scope>,
-    optimization_level: crate::OptimizationLevel,
+    optimization_level: rawr_runtime::OptimizationLevel,
 ) -> Result<Output, LoweringFailure> {
     let models = Models::new(
         program,
@@ -61,14 +62,14 @@ pub(in crate::resolve) fn lower(
 
 /// Lower executable support and retain its exact imported uses in the same pass.
 #[cfg(feature = "rust-import")]
-pub(crate) fn with_uses<A: crate::host::ImportAllocation>(
+pub(crate) fn with_uses<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     kept: Option<&mut kept::Lowerings>,
     program: &Program,
-    runtime_model: &crate::program::model::Model,
+    runtime_model: &rawr_runtime::program::model::Model,
     allocation: &mut A,
     scope: Option<&Scope>,
-    optimization_level: crate::OptimizationLevel,
+    optimization_level: rawr_runtime::OptimizationLevel,
 ) -> Result<(Output, ImportedOutput), crate::resolve::ImportedFailure> {
     crate::package::compile::steps::next("lower › models");
     let mut models = Models::new(
@@ -185,7 +186,7 @@ impl<'a> Body<'a> {
 
     /// The key of the function or method whose body it is; `None` for an
     /// instance's, which its demand names, and a script's.
-    pub(super) fn key(&self) -> Option<&crate::item::Key> {
+    pub(super) fn key(&self) -> Option<&rawr_runtime::item::Key> {
         match self {
             Self::Function(shell, _) => shell.key.as_ref(),
             Self::Method(definition) => Some(definition.key()),
@@ -194,7 +195,7 @@ impl<'a> Body<'a> {
     }
 
     /// The source the body is in.
-    fn source(&self) -> crate::program::source::Id {
+    fn source(&self) -> rawr_runtime::program::source::Id {
         match self {
             Self::Function(shell, _) | Self::Instance(shell, ..) => shell.source,
             Self::Method(definition) | Self::MethodInstance(definition, ..) => definition.source(),
@@ -214,7 +215,7 @@ impl<'a> Body<'a> {
     }
 
     /// The template whose generic read this body is (D1115).
-    fn template(&self, models: &Models) -> Option<crate::item::Key> {
+    fn template(&self, models: &Models) -> Option<rawr_runtime::item::Key> {
         match self {
             Self::Function(shell, _) => shell
                 .key
@@ -305,16 +306,16 @@ struct Assembly {
     declared: BTreeMap<ImmutableString, Vec<Declared>>,
     /// What each body, in its source, knows of opaque outputs' hidden
     /// types (D1109).
-    hidden: Vec<(crate::program::source::Id, Hidden)>,
+    hidden: Vec<(rawr_runtime::program::source::Id, Hidden)>,
     /// What each body found of instances (D1115), with the template whose
     /// generic read it is.
-    instances: Vec<(Option<crate::item::Key>, Uses)>,
+    instances: Vec<(Option<rawr_runtime::item::Key>, Uses)>,
     /// The instances lowered so far, by key.
-    instanced: BTreeSet<crate::item::Key>,
+    instanced: BTreeSet<rawr_runtime::item::Key>,
     /// Each program method whose body (an instance's or its own) makes a
     /// crate call that runs only in a lending region, with that call's
     /// item (#2698).
-    lending: BTreeMap<crate::item::Key, ImmutableString>,
+    lending: BTreeMap<rawr_runtime::item::Key, ImmutableString>,
 }
 
 /// One source's part being lowered, and what its lowering reads.
@@ -323,7 +324,7 @@ struct Unit<'a> {
     program: &'a Program,
     models: &'a Models,
     scope: Option<&'a Scope<'a>>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     /// What its ops' and patterns' names say before their numbers
     /// (`Parser::numbering`).
     numbering: ImmutableString,
@@ -879,7 +880,7 @@ fn lower_body<'a>(
 fn lower_instances(
     unit: &Unit<'_>,
     assembly: &mut Assembly,
-    after_script: Option<crate::program::source::Id>,
+    after_script: Option<rawr_runtime::program::source::Id>,
     #[cfg(feature = "rust-import")] mut imported: Option<&mut ImportedContext<'_>>,
 ) -> Result<(), LoweringFailure> {
     let shells = unit
@@ -970,7 +971,7 @@ fn lower_instances(
 fn erased_needed(
     unit: &Unit<'_>,
     assembly: &Assembly,
-    gaps: &mut BTreeMap<crate::item::Key, LoweringFailure>,
+    gaps: &mut BTreeMap<rawr_runtime::item::Key, LoweringFailure>,
 ) -> Result<(), LoweringFailure> {
     // The erased bodies that run: those the running bodies call, and
     // those each of those calls.
@@ -1048,8 +1049,14 @@ fn lending_called(assembly: &Assembly) -> Result<(), LoweringFailure> {
 /// the call, whose method is one of `lending`'s, refused with the crate
 /// call its body makes (#2698).
 pub(super) fn refuse_lending_calls<'k>(
-    lending: &BTreeMap<crate::item::Key, ImmutableString>,
-    mut calls: impl Iterator<Item = (crate::program::source::Id, &'k crate::item::Key, Span)>,
+    lending: &BTreeMap<rawr_runtime::item::Key, ImmutableString>,
+    mut calls: impl Iterator<
+        Item = (
+            rawr_runtime::program::source::Id,
+            &'k rawr_runtime::item::Key,
+            Span,
+        ),
+    >,
 ) -> Result<(), LoweringFailure> {
     if lending.is_empty() {
         return Ok(());
@@ -1189,7 +1196,7 @@ pub(super) fn lower_with_context(
     program: &Program,
     models: Models,
     scope: Option<&Scope>,
-    optimization_level: crate::OptimizationLevel,
+    optimization_level: rawr_runtime::OptimizationLevel,
     #[cfg(feature = "rust-import")] kept: Option<&mut kept::Lowerings>,
     #[cfg(feature = "rust-import")] mut imported: Option<ImportedContext<'_>>,
 ) -> Result<Output, LoweringFailure> {
@@ -1625,24 +1632,24 @@ pub(super) fn lower_with_context(
     // with its frames as its closure's are kept.
     let copied = closures
         .iter()
-        .filter(|closure| matches!(closure.frames, crate::eval::machine::Frames::Copied))
+        .filter(|closure| matches!(closure.frames, rawr_runtime::eval::machine::Frames::Copied))
         .map(|closure| closure.dispatch.clone())
         .collect::<BTreeSet<_>>();
     let mut unsupported = None;
     ast.for_each_fn_def_mut(|function| {
         if unsupported.is_none() {
             let frames = if copied.contains(&function.name) {
-                crate::eval::machine::Frames::Copied
+                rawr_runtime::eval::machine::Frames::Copied
             } else {
-                crate::eval::machine::Frames::Resumed
+                rawr_runtime::eval::machine::Frames::Resumed
             };
-            unsupported = crate::eval::machine::lower(function, frames).err();
+            unsupported = rawr_runtime::eval::machine::lower(function, frames).err();
         }
     });
-    if let Some(crate::eval::machine::Unsupported(what, position)) = unsupported {
-        let error = crate::ParseError(
-            Box::new(crate::ParseErrorType::BadInput(
-                crate::LexError::ImproperSymbol(
+    if let Some(rawr_runtime::eval::machine::Unsupported(what, position)) = unsupported {
+        let error = rawr_runtime::ParseError(
+            Box::new(rawr_runtime::ParseErrorType::BadInput(
+                rawr_runtime::LexError::ImproperSymbol(
                     "await".into(),
                     format!("{what} is not supported in Rawr yet"),
                 ),
@@ -1673,17 +1680,17 @@ pub(super) fn lower_with_context(
 /// Whether the item `key` names is a crate module's run from source: its
 /// module is a program module of a crate module (D1120.2), so its frame is
 /// no program frame (D1141.1).
-fn crate_frame(key: Option<&crate::item::Key>) -> bool {
+fn crate_frame(key: Option<&rawr_runtime::item::Key>) -> bool {
     key.and_then(|key| key.modules().first())
-        .is_some_and(|module| crate::naming::is_name(module))
+        .is_some_and(|module| rawr_runtime::naming::is_name(module))
 }
 
 pub(crate) struct Output {
     pub(crate) ast: AST,
     pub(crate) locations: Box<[Location]>,
-    pub(crate) dependencies: Box<[crate::host::facade::Dependency]>,
-    pub(crate) runtime_requirements: Box<[crate::host::runtime::Requirement]>,
-    pub(crate) projection_requirements: Box<[crate::host::projection::Site]>,
+    pub(crate) dependencies: Box<[rawr_runtime::host::facade::Dependency]>,
+    pub(crate) runtime_requirements: Box<[rawr_runtime::host::runtime::Requirement]>,
+    pub(crate) projection_requirements: Box<[rawr_runtime::host::projection::Site]>,
     pub(crate) closures: Box<[closure::Callable]>,
 }
 
@@ -1850,7 +1857,7 @@ pub(super) struct Declared {
 /// its hidden types have one.
 fn write_hidden_dispatcher(
     output: &mut location::Generated,
-    hidden: &[(crate::program::source::Id, Hidden)],
+    hidden: &[(rawr_runtime::program::source::Id, Hidden)],
     models: &Models,
 ) -> BTreeMap<resolved::Opaque, Option<HiddenWitness>> {
     let mut fills = BTreeMap::<resolved::Opaque, Vec<&Filled>>::new();
@@ -1961,7 +1968,7 @@ fn witnessed_hidden(
     witnesses: &BTreeMap<resolved::Opaque, Option<HiddenWitness>>,
     assembly: &mut Assembly,
     models: &Models,
-) -> Result<BTreeMap<crate::item::Key, LoweringFailure>, LoweringFailure> {
+) -> Result<BTreeMap<rawr_runtime::item::Key, LoweringFailure>, LoweringFailure> {
     let mut gaps = BTreeMap::new();
     for ((source, hidden), (template, uses)) in assembly.hidden.iter().zip(&mut assembly.instances)
     {
@@ -2010,7 +2017,7 @@ fn witnessed_hidden(
 /// proves no auto trait.
 fn sent_hidden(
     engine: &Engine,
-    hidden: &[(crate::program::source::Id, Hidden)],
+    hidden: &[(rawr_runtime::program::source::Id, Hidden)],
     models: &Models,
 ) -> Result<(), LoweringFailure> {
     let mut fills = BTreeMap::<resolved::Opaque, Vec<&Filled>>::new();
@@ -2074,7 +2081,7 @@ fn sent_hidden(
 /// The blocks of the import at `span` among a source's `imports`, and of
 /// each import there that binds what it binds, which hoisting merged into
 /// it: `None` when one of them is the module's.
-pub(super) fn use_blocks(imports: &[crate::item::Use], span: Span) -> Option<Vec<Span>> {
+pub(super) fn use_blocks(imports: &[rawr_runtime::item::Use], span: Span) -> Option<Vec<Span>> {
     let key = imports.iter().find(|used| used.span == span)?.hoist_key();
     imports
         .iter()
@@ -2165,7 +2172,7 @@ pub(super) fn body_source(source: &str, body: &item::Body) -> String {
 
 /// Whether `path` names a runtime's entry macro: a crate's `main`, as
 /// `#[tokio::main]` and `#[async_std::main]` are.
-pub(in crate::resolve) fn runtime_entry(path: &crate::item::type_ref::Path) -> bool {
+pub(in crate::resolve) fn runtime_entry(path: &rawr_runtime::item::type_ref::Path) -> bool {
     path.segments.len() > 1
         && path
             .segments
@@ -2176,7 +2183,7 @@ pub(in crate::resolve) fn runtime_entry(path: &crate::item::type_ref::Path) -> b
 #[cfg(test)]
 mod tests {
     use super::{objects_lexed, trait_objects};
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     /// Each round of a save builds the models over the same texts: a text
     /// the last call read is not lexed again, and one a save changed is

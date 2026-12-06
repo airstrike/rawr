@@ -1162,7 +1162,7 @@ impl<'a> Parser<'a> {
             return None;
         };
         Some(Ty::FnChoice {
-            keys: crate::Shared::new(keys),
+            keys: rawr_runtime::Shared::new(keys),
             inputs,
             output,
         })
@@ -1385,7 +1385,10 @@ impl<'a> Parser<'a> {
             .host
             .trait_types()
             .filter(|(definition, _)| {
-                !matches!(definition.shape(), crate::host::type_def::Shape::Trait(_))
+                !matches!(
+                    definition.shape(),
+                    rawr_runtime::host::type_def::Shape::Trait(_)
+                )
             })
             .map(|(definition, owner)| (definition.clone(), owner.clone()))
             .collect::<Vec<_>>();
@@ -1459,9 +1462,9 @@ impl<'a> Parser<'a> {
                         chain: crate::resolve::Chain::default(),
                     });
                 };
-                let item = crate::item::Value::new(
+                let item = rawr_runtime::item::Value::new(
                     method.key().clone(),
-                    crate::item::Kind::Method,
+                    rawr_runtime::item::Kind::Method,
                     Some(method.owner_identity().clone()),
                     method.receiver(),
                     method.fingerprint().clone(),
@@ -1557,7 +1560,10 @@ impl<'a> Parser<'a> {
         target: &str,
     ) -> Option<(ImmutableString, String)> {
         self.models.host.trait_types().find_map(|(definition, _)| {
-            if !matches!(definition.shape(), crate::host::type_def::Shape::Trait(_)) {
+            if !matches!(
+                definition.shape(),
+                rawr_runtime::host::type_def::Shape::Trait(_)
+            ) {
                 return None;
             }
             // The trait's projection, or the type it projects to when that
@@ -1641,10 +1647,12 @@ impl<'a> Parser<'a> {
                     .arguments()
                     .iter()
                     .map(|argument| match argument {
-                        crate::host::type_def::Argument::Source(name) => {
+                        rawr_runtime::host::type_def::Argument::Source(name) => {
                             substitutions.get(name.as_str()).cloned()
                         }
-                        crate::host::type_def::Argument::Fresh => Some(self.inference.fresh()),
+                        rawr_runtime::host::type_def::Argument::Fresh => {
+                            Some(self.inference.fresh())
+                        }
                     })
                     .collect::<Option<Box<[_]>>>()?;
                 let alias = target.identity().imported().map(|_| target.clone());
@@ -1700,8 +1708,8 @@ impl<'a> Parser<'a> {
             ty: self.last_type.clone(),
             span,
             lvalue,
-            outcome: crate::host::usage::Outcome::Conservative,
-            evaluation: crate::host::usage::Evaluation::Required,
+            outcome: rawr_runtime::host::usage::Outcome::Conservative,
+            evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
     }
 }

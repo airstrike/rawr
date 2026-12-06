@@ -5,7 +5,7 @@
 //! only an out-of-scope std trait gives the receiver's std type.
 
 use super::*;
-use crate::std_table;
+use rawr_runtime::std_table;
 
 impl Parser<'_> {
     /// Whether the stable std trait `definition` may be in scope at `at`. A
@@ -35,7 +35,7 @@ impl Parser<'_> {
             .iter()
             .filter(|used| used.visible_at(at))
             .any(|used| {
-                if let crate::item::UseTree::Glob { prefix, .. } = &used.tree {
+                if let rawr_runtime::item::UseTree::Glob { prefix, .. } = &used.tree {
                     let mut path = prefix
                         .segments
                         .iter()
@@ -86,7 +86,7 @@ impl Parser<'_> {
         member: &ImmutableString,
         at: Position,
     ) -> Option<Error> {
-        let path = facade.strip_prefix(crate::std_facade::ROOT)?;
+        let path = facade.strip_prefix(rawr_runtime::std_facade::ROOT)?;
         let owner = std_table::path(&format!("std{path}"), std_table::Namespace::Type)?;
         if std_table::item(&format!("{}::{member}", owner.definition)).is_some() {
             return None;

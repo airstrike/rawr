@@ -8,7 +8,7 @@ use super::{
     region, signature, Body, Conflict, Flow, Local, Names, Origin, Path, Projection, Reborrow,
 };
 use crate::resolve::outlives;
-use crate::{Position, Span};
+use rawr_runtime::{Position, Span};
 
 /// Each parameter's borrow that the function returns at a position of its
 /// output whose lifetime it does not relate to as the output's type
@@ -267,7 +267,7 @@ impl Names {
                     .declared
                     .iter()
                     .find(|(declared, _)| declared == name)
-                    .map_or(crate::Span::NONE, |(_, at)| *at);
+                    .map_or(rawr_runtime::Span::NONE, |(_, at)| *at);
                 outlives::Region::Named {
                     name: name.clone(),
                     declared,

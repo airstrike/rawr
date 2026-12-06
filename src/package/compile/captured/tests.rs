@@ -1,7 +1,8 @@
 use super::{Error, Output};
-use crate::{capability, host, package, Engine};
+use crate::package;
 use rawr_identity::{Definition, Selector};
 use rawr_import::classify::representability::convert::{Builtin, Type};
+use rawr_runtime::{capability, host, Engine};
 
 #[derive(Clone)]
 struct ResultValue;
@@ -367,45 +368,42 @@ fn shapes_facade() -> host::facade::Definition {
             Box::default(),
         )
         .unwrap()
-        .impl_header(host::facade::ImplHeader {
-            parameters: Box::from(["M".into()]),
-            trait_identity: identity,
-            arguments: Box::from([host::type_ref::Type::parameter("M").unwrap()]),
-            self_type: host::type_ref::Type::registered("Square").unwrap(),
-            bounds: Box::default(),
-            projections: Box::default(),
-            associated: Box::from([(
+        .impl_header(host::facade::ImplHeader::new(
+            Box::from(["M".into()]),
+            identity,
+            Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+            host::type_ref::Type::registered("Square").unwrap(),
+            Box::default(),
+            Box::default(),
+            Box::from([(
                 "Size".into(),
                 host::type_ref::Type::builtin(host::type_ref::Builtin::primitive("u32").unwrap()),
             )]),
-            defaulted: Box::default(),
-        })
+            Box::default(),
+        ))
         .unwrap()
-        .impl_header(host::facade::ImplHeader {
-            parameters: Box::from(["M".into()]),
-            trait_identity: identity,
-            arguments: Box::from([host::type_ref::Type::parameter("M").unwrap()]),
-            self_type: host::type_ref::Type::applied(
-                "Boxed",
-                [host::type_ref::Type::parameter("M").unwrap()],
-            )
-            .unwrap(),
-            bounds: Box::default(),
-            projections: Box::default(),
-            associated: Box::default(),
-            defaulted: Box::default(),
-        })
+        .impl_header(host::facade::ImplHeader::new(
+            Box::from(["M".into()]),
+            identity,
+            Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+            host::type_ref::Type::applied("Boxed", [host::type_ref::Type::parameter("M").unwrap()])
+                .unwrap(),
+            Box::default(),
+            Box::default(),
+            Box::default(),
+            Box::default(),
+        ))
         .unwrap()
-        .impl_header(host::facade::ImplHeader {
-            parameters: Box::from(["M".into()]),
-            trait_identity: identity,
-            arguments: Box::from([host::type_ref::Type::parameter("M").unwrap()]),
-            self_type: host::type_ref::Type::registered("Disc").unwrap(),
-            bounds: Box::default(),
-            projections: Box::default(),
-            associated: Box::default(),
-            defaulted: Box::default(),
-        })
+        .impl_header(host::facade::ImplHeader::new(
+            Box::from(["M".into()]),
+            identity,
+            Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+            host::type_ref::Type::registered("Disc").unwrap(),
+            Box::default(),
+            Box::default(),
+            Box::default(),
+            Box::default(),
+        ))
         .unwrap();
     let boxed = |own: Option<&str>| {
         let mut signature = host::signature::Builder::new();
@@ -432,7 +430,7 @@ fn shapes_facade() -> host::facade::Definition {
         .item(
             host::item::Definition::method(
                 "Square::boxed",
-                crate::receiver::Mode::Owned,
+                rawr_runtime::receiver::Mode::Owned,
                 boxed(None),
             )
             .unwrap()
@@ -471,7 +469,7 @@ fn shapes_facade() -> host::facade::Definition {
         .item(
             host::item::Definition::method(
                 "Boxed::paint",
-                crate::receiver::Mode::Mutable,
+                rawr_runtime::receiver::Mode::Mutable,
                 paint(None),
             )
             .unwrap()
@@ -507,12 +505,16 @@ fn shapes_facade() -> host::facade::Definition {
         )
         .unwrap()
         .item(
-            host::item::Definition::method("Disc::size", crate::receiver::Mode::Shared, size(None))
-                .unwrap()
-                .imported(Selector::Function {
-                    item: Definition::authenticated([0x68; 32]),
-                })
-                .implementing(Some(identity)),
+            host::item::Definition::method(
+                "Disc::size",
+                rawr_runtime::receiver::Mode::Shared,
+                size(None),
+            )
+            .unwrap()
+            .imported(Selector::Function {
+                item: Definition::authenticated([0x68; 32]),
+            })
+            .implementing(Some(identity)),
         )
         .unwrap();
     // `trait Visit {}`, whose header records no stand-in object, as iced's
@@ -567,7 +569,7 @@ fn shapes_facade() -> host::facade::Definition {
         .item(
             host::item::Definition::method(
                 "Disc::visit",
-                crate::receiver::Mode::Shared,
+                rawr_runtime::receiver::Mode::Shared,
                 visit(None),
             )
             .unwrap()

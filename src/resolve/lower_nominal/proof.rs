@@ -67,12 +67,12 @@ impl<'a> Parser<'a> {
                 // struct update's `..base` can read a field before a later
                 // use fixes its type.
                 let mut operation = operation;
-                if let crate::host::structural::Kind::Field { copy } = &mut operation.kind
+                if let rawr_runtime::host::structural::Kind::Field { copy } = &mut operation.kind
                     && !*copy
                     && self.type_provides(&operation.output, capability::Kind::Copy)
                 {
                     *copy = true;
-                    operation.receiver = Some(crate::receiver::Mode::Shared);
+                    operation.receiver = Some(rawr_runtime::receiver::Mode::Shared);
                 }
                 let definition = self
                     .models
@@ -101,13 +101,13 @@ impl<'a> Parser<'a> {
                     .iter()
                     .map(|(ty, operand, receiver)| {
                         self.proven_type(ty, definition.path(), *operand).map(|ty| {
-                            crate::host::structural::Operand::new(ty, *operand, *receiver)
+                            rawr_runtime::host::structural::Operand::new(ty, *operand, *receiver)
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?
                     .into_boxed_slice();
                 let output = self.proven_type(&operation.output, definition.path(), span)?;
-                let proof = crate::host::structural::Proof::transform(
+                let proof = rawr_runtime::host::structural::Proof::transform(
                     definition,
                     operands,
                     output,
@@ -168,7 +168,7 @@ impl<'a> Parser<'a> {
                                 derive: matches!(ty, Ty::Script(..)),
                                 declared: self.declared_name(&ty),
                                 required_by: Some(crate::resolve::Required::by(
-                                    crate::host::path::public(&item.path()).as_ref(),
+                                    rawr_runtime::host::path::public(&item.path()).as_ref(),
                                 )),
                                 formatted: None,
                                 chain: crate::resolve::Chain::default(),
@@ -239,7 +239,7 @@ impl<'a> Parser<'a> {
                 let source = self.proven_type(&source, &name, span)?;
                 let target = self.proven_type(&target, &name, span)?;
                 ExecutableOp::Projection {
-                    proof: Box::new(crate::host::projection::Site::new(
+                    proof: Box::new(rawr_runtime::host::projection::Site::new(
                         key, source, target, span,
                     )),
                 }
@@ -373,11 +373,11 @@ impl<'a> Parser<'a> {
     /// method call's name, else the call's start. A crate's
     /// `#[track_caller]` function the call runs sees it as its caller, as
     /// `file!()`, `line!()` and `column!()` there name it.
-    fn call_site(&self, span: Span) -> Option<Box<crate::std_facade::panic::Site>> {
+    fn call_site(&self, span: Span) -> Option<Box<rawr_runtime::std_facade::panic::Site>> {
         let key = self.models.sources.key(self.models.context.index());
         let source = self.models.sources.resolve(key).ok()?;
-        let (line, column) = crate::diagnostic::call_position(source.text(), span)?;
-        Some(Box::new(crate::std_facade::panic::Site::new(
+        let (line, column) = rawr_runtime::diagnostic::call_position(source.text(), span)?;
+        Some(Box::new(rawr_runtime::std_facade::panic::Site::new(
             self.file_name(),
             u32::try_from(line).ok()?,
             u32::try_from(column).ok()?,
@@ -579,7 +579,7 @@ impl<'a> Parser<'a> {
             // std's `Poll<T>` derives what it is from `T`, its `Copy`,
             // `Clone`, `Debug`, comparisons and `Hash`, as an `Option` does.
             Ty::Host { proof, arguments }
-                if proof.definition.path().as_str() == crate::future::facade::POLL =>
+                if proof.definition.path().as_str() == rawr_runtime::future::facade::POLL =>
             {
                 !matches!(
                     capability,
@@ -701,7 +701,10 @@ impl<'a> Parser<'a> {
             // A `Cow<str>` a crate's `Cow<'_, str>` input takes (#1390):
             // std's runtime `Cow`, whose text the binding reads.
             Ty::Cow(ref borrowed) if matches!(**borrowed, Ty::UnsizedStr) => {
-                intrinsic::Type::builtin("Cow<str>", TypeId::of::<crate::std_value::cow::Value>())
+                intrinsic::Type::builtin(
+                    "Cow<str>",
+                    TypeId::of::<rawr_runtime::std_value::cow::Value>(),
+                )
             }
             Ty::Reverse(_) | Ty::Cow(_) => {
                 return Err(unpassable(ty.name(&self.models), operation, span));
@@ -715,7 +718,7 @@ impl<'a> Parser<'a> {
                     Ty::Fn { .. } | Ty::FnItem { .. } | Ty::FnChoice { .. } | Ty::Callable { .. }
                 ) =>
             {
-                intrinsic::Type::Object(crate::item::type_ref::FN_TYPE.into())
+                intrinsic::Type::Object(rawr_runtime::item::type_ref::FN_TYPE.into())
             }
             // A `Box` is its value at runtime (D492.3), which a crate's
             // `Box<T>` boxes where it takes it.
@@ -735,14 +738,15 @@ impl<'a> Parser<'a> {
             }
             // A `RefCell`, as a canvas Program's State, the host keeps and
             // hands back as it is.
-            Ty::Cell(kind, _) => {
-                intrinsic::Type::builtin(kind.name(), TypeId::of::<crate::std_value::cell::Cell>())
-            }
+            Ty::Cell(kind, _) => intrinsic::Type::builtin(
+                kind.name(),
+                TypeId::of::<rawr_runtime::std_value::cell::Cell>(),
+            ),
             // A thread's `JoinHandle`, the program's or a crate's (#1266,
             // #1274): rawr's thread handle, whose value becomes rawr's where
             // it is joined, attested as its `T` (#1275).
             Ty::Thread(thread::Kind::JoinHandle, inner) => intrinsic::Type::joined(
-                TypeId::of::<crate::eval::threads::Handle>(),
+                TypeId::of::<rawr_runtime::eval::threads::Handle>(),
                 self.proven_type(&inner, operation, span)?,
             ),
             Ty::Thread(..) => return Err(unpassable(ty.name(&self.models), operation, span)),
@@ -770,7 +774,7 @@ impl<'a> Parser<'a> {
             Ty::Bool => intrinsic::Type::builtin("bool", TypeId::of::<bool>()),
             Ty::Char => intrinsic::Type::builtin("char", TypeId::of::<char>()),
             Ty::Int(_) => intrinsic::Type::builtin("i64", TypeId::of::<INT>()),
-            Ty::Float(_) => intrinsic::Type::builtin("f64", TypeId::of::<crate::FLOAT>()),
+            Ty::Float(_) => intrinsic::Type::builtin("f64", TypeId::of::<rawr_runtime::FLOAT>()),
             Ty::String | Ty::UnsizedStr | Ty::Str => {
                 intrinsic::Type::builtin("String", TypeId::of::<ImmutableString>())
             }
@@ -794,7 +798,7 @@ impl<'a> Parser<'a> {
                 intrinsic::Type::builtin("Duration", TypeId::of::<std::time::Duration>())
             }
             Ty::Time(Time::Instant) => {
-                intrinsic::Type::builtin("Instant", TypeId::of::<crate::Instant>())
+                intrinsic::Type::builtin("Instant", TypeId::of::<rawr_runtime::Instant>())
             }
             Ty::ParseError(_) | Ty::Arguments => {
                 intrinsic::Type::builtin("String", TypeId::of::<ImmutableString>())
@@ -826,7 +830,10 @@ impl<'a> Parser<'a> {
                         if matches!(self.inference.resolve(argument), Ty::Infer(_))
                             && definition.defaults().get(index).is_some_and(|default| {
                                 default.as_ref().is_some_and(|default| {
-                                    matches!(default.shape(), crate::host::type_ref::Shape::Unit)
+                                    matches!(
+                                        default.shape(),
+                                        rawr_runtime::host::type_ref::Shape::Unit
+                                    )
                                 })
                             })
                         {
@@ -843,7 +850,7 @@ impl<'a> Parser<'a> {
                                 | Ty::Callable { .. }
                         ) {
                             return Ok(intrinsic::Type::Object(
-                                crate::item::type_ref::FN_TYPE.into(),
+                                rawr_runtime::item::type_ref::FN_TYPE.into(),
                             ));
                         }
                         self.proven_type(argument, operation, span)

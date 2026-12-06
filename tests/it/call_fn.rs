@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, INT, Scope};
+use rawr_runtime::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, INT, Scope};
 
 #[test]
 fn test_call_fn() {

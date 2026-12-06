@@ -35,7 +35,7 @@ impl Parser<'_> {
     /// `task::ready!`: in full, or by a crate's re-export of it.
     pub(super) fn names_std_ready(&self, path: &str) -> bool {
         let std = |path: &str| {
-            crate::std_table::any(path)
+            rawr_runtime::std_table::any(path)
                 .is_some_and(|std| std.definition == crate::resolve::STD_READY)
         };
         std(path)
@@ -144,12 +144,12 @@ impl Parser<'_> {
         }
         let items = self
             .models
-            .host_items(crate::future::facade::POLL_ONCE)
+            .host_items(rawr_runtime::future::facade::POLL_ONCE)
             .map(<[_]>::to_vec)
             .ok_or_else(|| self.unsupported("`Future::poll` in a program without async"))?;
         let owner = self
             .models
-            .item_owner(crate::future::facade::POLL_ONCE)
+            .item_owner(rawr_runtime::future::facade::POLL_ONCE)
             .cloned();
         let mut receiver = future.clone();
         receiver.prelude = origin::Fragment::default();
@@ -164,7 +164,7 @@ impl Parser<'_> {
     pub(super) fn poll_output(&self, ty: &Ty) -> Option<Ty> {
         match self.inference.resolve(ty) {
             Ty::Host { proof, arguments }
-                if proof.definition.path().as_str() == crate::future::facade::POLL =>
+                if proof.definition.path().as_str() == rawr_runtime::future::facade::POLL =>
             {
                 arguments.first().cloned()
             }
@@ -185,10 +185,10 @@ impl Parser<'_> {
             None => written,
         };
         crate::resolve::std_reexport(&qualified, &self.models.host).as_str()
-            == crate::future::facade::POLL
+            == rawr_runtime::future::facade::POLL
             || self.models.host.std_alias(&qualified).is_some_and(|std| {
                 crate::resolve::std_reexport(&std, &self.models.host).as_str()
-                    == crate::future::facade::POLL
+                    == rawr_runtime::future::facade::POLL
             })
     }
 
@@ -280,7 +280,7 @@ impl Parser<'_> {
 
     /// std's `Poll<T>` of `output`, the core future's `Poll`.
     pub(super) fn poll_type(&self, output: Ty) -> Ty {
-        let path = crate::future::facade::POLL;
+        let path = rawr_runtime::future::facade::POLL;
         let definition = self
             .models
             .host

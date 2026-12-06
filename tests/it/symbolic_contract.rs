@@ -4,12 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::{Engine, package, project, reload};
+use rawr::{package, project, reload};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::classify;
 use rawr_import::extract;
 use rawr_import::process::Native;
+use rawr_runtime::Engine;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -253,7 +254,7 @@ fn a_typo_in_a_demanded_path_is_unresolved_without_demand() {
         Err(error) => error,
     };
     assert_eq!(error.rust_miss(), None, "a path the index lacks is never demanded");
-    let shown = rawr::diagnostic::render(&error.report().expect("the miss has a report"));
+    let shown = rawr_runtime::diagnostic::render(&error.report().expect("the miss has a report"));
     assert!(shown.starts_with("error[E0432]: unresolved import `app::widget::buton`\n"), "{shown}");
     assert!(shown.contains("no `buton` in `widget`") && shown.contains("a similar name exists in the module: `button`"), "{shown}");
 }

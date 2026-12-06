@@ -7,12 +7,12 @@
 use super::{invariant, origin, FnCallArgs, NativeCallContext, Op};
 use super::{Error, Parameter, Parser, Ty};
 #[cfg(feature = "rust-import")]
-use crate::host::runtime::type_ref::Type;
-use crate::resolved;
-use crate::tokenizer::Token;
-use crate::ImmutableString;
+use rawr_runtime::host::runtime::type_ref::Type;
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::ImmutableString;
 #[cfg(feature = "rust-import")]
-use crate::{Dynamic, RawrResult, Span};
+use rawr_runtime::{Dynamic, RawrResult, Span};
 #[cfg(feature = "rust-import")]
 use std::collections::BTreeSet;
 
@@ -103,8 +103,8 @@ impl Kind {
     pub(super) fn of(ty: &resolved::Type) -> Option<(&resolved::Type, Self)> {
         if let Some((element, length)) = ty.array_element() {
             let length = match length {
-                crate::item::type_ref::Length::Fixed(length) => Length::Fixed(length),
-                crate::item::type_ref::Length::Param(name) => Length::Param(name.into()),
+                rawr_runtime::item::type_ref::Length::Fixed(length) => Length::Fixed(length),
+                rawr_runtime::item::type_ref::Length::Param(name) => Length::Param(name.into()),
             };
             return Some((element, Self::Array(length)));
         }
@@ -158,7 +158,7 @@ impl Constructor {
         Self { key, target }
     }
 
-    pub(super) fn dependencies(&self) -> BTreeSet<crate::host::facade::Dependency> {
+    pub(super) fn dependencies(&self) -> BTreeSet<rawr_runtime::host::facade::Dependency> {
         let mut dependencies = BTreeSet::new();
         if let Some(target) = &self.target {
             target.collect_dependencies(&mut dependencies);
@@ -170,7 +170,9 @@ impl Constructor {
     /// gives it (`Type::renewed`).
     pub(super) fn renewed(
         &self,
-        schema: &dyn Fn(&crate::type_def::Identity) -> Option<crate::program::schema::Fingerprint>,
+        schema: &dyn Fn(
+            &rawr_runtime::type_def::Identity,
+        ) -> Option<rawr_runtime::program::schema::Fingerprint>,
     ) -> Option<Self> {
         Some(Self {
             key: self.key.clone(),
@@ -184,7 +186,7 @@ impl Constructor {
     pub(super) fn name(&self) -> String {
         format!(
             "\0rawr.sequence.construct.{:016x}",
-            crate::program::schema::symbol_id(&self.key)
+            rawr_runtime::program::schema::symbol_id(&self.key)
         )
     }
 
@@ -205,9 +207,9 @@ impl Constructor {
             self.target.as_ref(),
             context.and_then(|context| context.host_runtime()),
         ) && let Some(native) =
-            crate::place::sequence::construct(key, &runtime.witness_for(target), capacity)?
+            rawr_runtime::place::sequence::construct(key, &runtime.witness_for(target), capacity)?
         {
-            let place = crate::place::get(&native)
+            let place = rawr_runtime::place::get(&native)
                 .ok_or_else(|| invariant("a native sequence factory lost its place"))?;
             match mode {
                 0 => {}
@@ -216,20 +218,20 @@ impl Constructor {
                         .into_array()
                         .map_err(|_| invariant("a sequence literal lost its evaluated operands"))?;
                     for item in items {
-                        let _ = place.invoke(crate::place::Operation::Push, &mut [item])?;
+                        let _ = place.invoke(rawr_runtime::place::Operation::Push, &mut [item])?;
                     }
                 }
                 2 => {
                     let _ = place.invoke(
-                        crate::place::Operation::Resize,
-                        &mut [Dynamic::from_int(capacity as crate::INT), value],
+                        rawr_runtime::place::Operation::Resize,
+                        &mut [Dynamic::from_int(capacity as rawr_runtime::INT), value],
                     )?;
                 }
                 _ => return Err(invariant("an unknown sequence constructor mode")),
             }
             return Ok(native);
         }
-        let mut items = crate::Array::with_capacity(capacity);
+        let mut items = rawr_runtime::Array::with_capacity(capacity);
         match mode {
             0 => {}
             1 => items.extend(
@@ -261,7 +263,7 @@ impl Parser<'_> {
         &mut self,
         kind: Kind,
         name: &str,
-        name_span: crate::Span,
+        name_span: rawr_runtime::Span,
     ) -> Result<Ty, Error> {
         self.next();
         let element = self.parse_local_type()?;

@@ -1,8 +1,8 @@
 //! Stable method signatures and generation-local resolved definitions.
 
 use crate::resolve;
-use crate::resolved;
-use crate::{item, program, receiver, signature, type_def, ImmutableString, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::{item, program, receiver, signature, type_def, ImmutableString, Span};
 
 /// A generation-local resolved method identifier.
 ///
@@ -47,7 +47,7 @@ pub(crate) struct Definition {
     source: program::source::Id,
     /// The function's `pub` marker, which says where it is visible.
     visibility: Option<item::Visibility>,
-    name: crate::item::Name,
+    name: rawr_runtime::item::Name,
     receiver: Option<receiver::Mode>,
     receiver_span: Option<Span>,
     /// `mut self`: the owned receiver binding is mutable.
@@ -73,10 +73,10 @@ pub(crate) struct Definition {
     asynchronous: bool,
     /// The value of such a constant when it is one integer literal, as an
     /// array length (`[T; Self::N]`) names it.
-    integer: Option<crate::INT>,
+    integer: Option<rawr_runtime::INT>,
     /// The value of such a constant when its initializer is a constant
     /// expression of literals alone, as a pattern matches it.
-    value: Option<crate::item::constant::Value>,
+    value: Option<rawr_runtime::item::constant::Value>,
     /// The impl's generic parameters, then the method's own.
     generics: Box<[resolve::item::Generic]>,
     /// The type parameters native code fills (`opaque`).
@@ -113,21 +113,27 @@ impl Definition {
         source: program::source::Id,
     ) -> Self {
         let receiver = function.receiver.as_ref().map(|receiver| match receiver {
-            crate::item::Receiver::Shared(_) => receiver::Mode::Shared,
-            crate::item::Receiver::Mutable(_) => receiver::Mode::Mutable,
-            crate::item::Receiver::Owned(_)
-            | crate::item::Receiver::OwnedMutable(_)
-            | crate::item::Receiver::Boxed { .. } => receiver::Mode::Owned,
+            rawr_runtime::item::Receiver::Shared(_) => receiver::Mode::Shared,
+            rawr_runtime::item::Receiver::Mutable(_) => receiver::Mode::Mutable,
+            rawr_runtime::item::Receiver::Owned(_)
+            | rawr_runtime::item::Receiver::OwnedMutable(_)
+            | rawr_runtime::item::Receiver::Boxed { .. } => receiver::Mode::Owned,
         });
-        let receiver_span = function.receiver.as_ref().map(crate::item::Receiver::span);
+        let receiver_span = function
+            .receiver
+            .as_ref()
+            .map(rawr_runtime::item::Receiver::span);
         let receiver_mutable = matches!(
             function.receiver,
             Some(
-                crate::item::Receiver::OwnedMutable(_)
-                    | crate::item::Receiver::Boxed { mutable: true, .. }
+                rawr_runtime::item::Receiver::OwnedMutable(_)
+                    | rawr_runtime::item::Receiver::Boxed { mutable: true, .. }
             )
         );
-        let receiver_boxed = matches!(function.receiver, Some(crate::item::Receiver::Boxed { .. }));
+        let receiver_boxed = matches!(
+            function.receiver,
+            Some(rawr_runtime::item::Receiver::Boxed { .. })
+        );
         let output = function
             .output
             .clone()
@@ -324,12 +330,12 @@ impl Definition {
     }
 
     /// An integer-literal associated constant's value.
-    pub(crate) const fn integer(&self) -> Option<crate::INT> {
+    pub(crate) const fn integer(&self) -> Option<rawr_runtime::INT> {
         self.integer
     }
 
     /// An associated constant's value, of an initializer of literals.
-    pub(crate) const fn value(&self) -> Option<crate::item::constant::Value> {
+    pub(crate) const fn value(&self) -> Option<rawr_runtime::item::constant::Value> {
         self.value
     }
 
@@ -541,7 +547,7 @@ impl Definition {
 
 /// The generated name of the method keyed `key` (`Definition::symbol`).
 pub(crate) fn symbol(key: &item::Key) -> ImmutableString {
-    use crate::naming::PRIVATE_METHOD;
+    use rawr_runtime::naming::PRIVATE_METHOD;
     match key.block() {
         Some(block) => format!("{PRIVATE_METHOD}{block}\0{key}").into(),
         None => format!("{PRIVATE_METHOD}{key}").into(),
@@ -566,8 +572,9 @@ fn bound_further(generic: &mut resolve::item::Generic, lifted: &resolve::item::G
     fn joined<T: Clone>(own: &[T], more: &[T]) -> Box<[T]> {
         own.iter().chain(more).cloned().collect()
     }
-    generic.bounds =
-        crate::capability::Set::from_explicit(generic.bounds.iter().chain(lifted.bounds.iter()));
+    generic.bounds = rawr_runtime::capability::Set::from_explicit(
+        generic.bounds.iter().chain(lifted.bounds.iter()),
+    );
     generic.written = joined(&generic.written, &lifted.written);
     generic.traits = joined(&generic.traits, &lifted.traits);
     generic.written_traits = joined(&generic.written_traits, &lifted.written_traits);

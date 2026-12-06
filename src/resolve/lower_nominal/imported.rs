@@ -12,11 +12,13 @@ use super::{
     mentions_parameter, names_param, source_span, ImportedContext, ImportedUse, Parser,
 };
 #[cfg(feature = "rust-import")]
-use crate::resolve::{item, Error, LoweringFailure, Program};
-use crate::resolved;
+use crate::method;
 #[cfg(feature = "rust-import")]
-use crate::{method, Engine, Shared};
-use crate::{type_def, ImmutableString, Span};
+use crate::resolve::{item, Error, LoweringFailure, Program};
+use rawr_runtime::resolved;
+use rawr_runtime::{type_def, ImmutableString, Span};
+#[cfg(feature = "rust-import")]
+use rawr_runtime::{Engine, Shared};
 #[cfg(feature = "rust-import")]
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,16 +32,16 @@ pub(super) type ImplArguments = Vec<(
 )>;
 
 #[cfg(feature = "rust-import")]
-pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
+pub(in crate::resolve) fn imported<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     program: &Program,
-    host: &Shared<crate::host::Registry>,
+    host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut kept: Option<&mut kept::Lowerings>,
     refused: &dyn Fn(&Error) -> bool,
 ) -> Result<ImportedOutput, crate::resolve::ImportedFailure> {
     let runtime = crate::resolve::model::mirroring(
-        crate::resolve::model::new(crate::program::GenerationId::issue(), program),
+        crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
         program,
         host,
     );
@@ -79,7 +81,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     let mut named = rawr_import::expand::kept::Named::new();
     // What each source lowered again found so far, and whether each of its
     // bodies lowered.
-    let mut lowered_sources = BTreeMap::<crate::program::source::Id, (Finding, bool)>::new();
+    let mut lowered_sources = BTreeMap::<rawr_runtime::program::source::Id, (Finding, bool)>::new();
     // Each program method whose body runs only where native code lends,
     // and each call of a program trait method outside its trait's method
     // (#2698).
@@ -88,7 +90,8 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     let mut dropped = Vec::new();
     // Each instance each source's bodies looked up, those that bind
     // nothing among them, which a kept check is valid by (D1167.2).
-    let mut looked = BTreeMap::<crate::program::source::Id, super::demand::BoundInstances>::new();
+    let mut looked =
+        BTreeMap::<rawr_runtime::program::source::Id, super::demand::BoundInstances>::new();
     for checked in &bodies {
         let source = checked.source;
         if reused.contains(&source) {
@@ -150,7 +153,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
             && LoweringFailure::miss_of(error).is_none_or(refused)
             && let Some(key) = checked
                 .key
-                .filter(|key| crate::naming::is_binding(key.modules(), key.name()))
+                .filter(|key| rawr_runtime::naming::is_binding(key.modules(), key.name()))
         {
             // Never silently: the item the binding names is then missing
             // from every runner of the configuration, and a save that
@@ -278,11 +281,11 @@ fn one_spelling(uses: &mut [ImportedUse]) {
         Option<&'u str>,
     );
     fn instance(using: &ImportedUse) -> Option<Instance<'_>> {
-        crate::host::defined::crate_item(&using.selector)?;
+        rawr_runtime::host::defined::crate_item(&using.selector)?;
         // A member of an opaque type, as the `next` of each iterator iced's
         // `Layout::iter` and `Layout::iter_mut` give, is its trait's item
         // at a `Self` only its path names.
-        if crate::host::defined::opaque_member(&using.path) {
+        if rawr_runtime::host::defined::opaque_member(&using.path) {
             return None;
         }
         Some((
@@ -339,7 +342,7 @@ fn one_spelling(uses: &mut [ImportedUse]) {
 #[derive(Default)]
 struct Finding {
     uses: Vec<ImportedUse>,
-    dependencies: BTreeSet<crate::host::facade::Dependency>,
+    dependencies: BTreeSet<rawr_runtime::host::facade::Dependency>,
     charges: Vec<kept::Charge>,
     reads: Vec<kept::Read>,
 }
@@ -348,9 +351,9 @@ struct Finding {
 #[cfg(feature = "rust-import")]
 struct CheckedBody<'p> {
     body: Body<'p>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     /// Its item's key; `None` for the entry's statements outside its items.
-    key: Option<&'p crate::item::Key>,
+    key: Option<&'p rawr_runtime::item::Key>,
 }
 
 /// The bodies the check of `program` lowers, in the order it lowers them:
@@ -473,10 +476,10 @@ impl CheckedBody<'_> {
 /// is a leniency `cargo check` reports. A body that calls another such
 /// function waits for that one's reveal, round by round.
 #[cfg(feature = "rust-import")]
-pub(crate) fn reveal<A: crate::host::ImportAllocation>(
+pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     program: &mut Program,
-    host: &Shared<crate::host::Registry>,
+    host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     kept: Option<&mut kept::Lowerings>,
 ) -> Result<(), crate::resolve::ImportedFailure> {
@@ -571,7 +574,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
         }
         crate::package::compile::steps::next("reveal › opaque outputs");
         let runtime = crate::resolve::model::mirroring(
-            crate::resolve::model::new(crate::program::GenerationId::issue(), program),
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
             program,
             host,
         );
@@ -884,7 +887,7 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolve
         Ty::Bool => builtin("bool", Vec::new()),
         Ty::Char => builtin("char", Vec::new()),
         Ty::String => builtin("String", Vec::new()),
-        Ty::UnsizedStr => builtin(crate::resolved::UNSIZED_STR, Vec::new()),
+        Ty::UnsizedStr => builtin(rawr_runtime::resolved::UNSIZED_STR, Vec::new()),
         // A `&str` is the `String` path with the reference's lifetime.
         Ty::Str => resolved::Type::Path(resolved::Path {
             name: "String".into(),
@@ -907,14 +910,14 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolve
         Ty::Array { element, kind } => builtin(
             &match kind {
                 sequence::Kind::Array(sequence::Length::Fixed(length)) => {
-                    crate::item::type_ref::array_name(*length)
+                    rawr_runtime::item::type_ref::array_name(*length)
                 }
                 sequence::Kind::Array(sequence::Length::Param(name)) => {
-                    crate::item::type_ref::named_array_name(name)
+                    rawr_runtime::item::type_ref::named_array_name(name)
                 }
                 sequence::Kind::Array(sequence::Length::Infer(_)) => return None,
                 sequence::Kind::Vec => "Vec".into(),
-                sequence::Kind::Slice => crate::item::type_ref::SLICE_TYPE.into(),
+                sequence::Kind::Slice => rawr_runtime::item::type_ref::SLICE_TYPE.into(),
                 sequence::Kind::Deque => "VecDeque".into(),
             },
             vec![named(element)?],
@@ -950,7 +953,7 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolve
                     | Ty::FnChoice { inputs, output, .. } => {
                         let mut types = all(inputs)?;
                         types.push(named(output)?);
-                        Some(builtin(crate::item::type_ref::FN_TYPE, types))
+                        Some(builtin(rawr_runtime::item::type_ref::FN_TYPE, types))
                     }
                     argument => named(argument),
                 })
@@ -984,7 +987,7 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolve
         | Ty::FnItem { inputs, output, .. } => {
             let mut types = all(inputs)?;
             types.push(named(output)?);
-            builtin(crate::item::type_ref::FN_TYPE, types)
+            builtin(rawr_runtime::item::type_ref::FN_TYPE, types)
         }
         _ => return None,
     })
@@ -1080,10 +1083,10 @@ pub(super) fn instanced_method(definition: &method::Definition) -> bool {
         .key()
         .modules()
         .first()
-        .is_some_and(|module| crate::naming::is_name(module))
+        .is_some_and(|module| rawr_runtime::naming::is_name(module))
         || definition
             .trait_name()
-            .is_some_and(|name| crate::naming::is_inherent(name));
+            .is_some_and(|name| rawr_runtime::naming::is_inherent(name));
     if crate_source {
         return definition
             .generics()
@@ -1156,7 +1159,7 @@ pub(super) fn identity_suffix(names: &[ImmutableString]) -> String {
 #[cfg(feature = "rust-import")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CarriedInstance {
-    template: crate::item::Key,
+    template: rawr_runtime::item::Key,
     types: Box<[Ty]>,
 }
 
@@ -1168,7 +1171,7 @@ pub(crate) struct CarriedInstance {
 #[cfg(feature = "rust-import")]
 struct Held<'p> {
     types: BTreeSet<type_def::Id>,
-    functions: BTreeSet<&'p crate::item::Key>,
+    functions: BTreeSet<&'p rawr_runtime::item::Key>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -1233,7 +1236,7 @@ fn callable_stand_in(ty: &Ty) -> std::borrow::Cow<'_, Ty> {
 }
 
 #[cfg(feature = "rust-import")]
-pub(super) use crate::resolved::substitute_parameters;
+pub(super) use rawr_runtime::resolved::substitute_parameters;
 
 /// The calls of generic functions compiled per instantiation that a body
 /// makes, with the types each gives, resolved once the body is read, and
@@ -1241,7 +1244,7 @@ pub(super) use crate::resolved::substitute_parameters;
 #[cfg(feature = "rust-import")]
 pub(super) fn take_instance_calls(
     parser: &mut Parser<'_>,
-) -> Vec<(crate::item::Key, Vec<Ty>, Span)> {
+) -> Vec<(rawr_runtime::item::Key, Vec<Ty>, Span)> {
     std::mem::take(&mut parser.instance_calls)
         .into_iter()
         .map(|(key, types, call)| {
@@ -1279,7 +1282,7 @@ pub(super) fn fall_back_open_literals(parser: &mut Parser<'_>) {
 /// Each template whose instances a body's reading read: each one its calls
 /// bind (`bind_instance`), those `take_instance_calls` drops among them.
 #[cfg(feature = "rust-import")]
-pub(super) fn called_templates(parser: &Parser<'_>) -> BTreeSet<crate::item::Key> {
+pub(super) fn called_templates(parser: &Parser<'_>) -> BTreeSet<rawr_runtime::item::Key> {
     parser
         .instance_calls
         .iter()
@@ -1408,10 +1411,10 @@ pub(super) fn instance_templates(program: &mut Program) -> bool {
 /// read once with its parameters erased, and again while another joins the
 /// templates. Whether any template is listed.
 #[cfg(feature = "rust-import")]
-pub(super) fn body_templates<A: crate::host::ImportAllocation>(
+pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     program: &mut Program,
-    host: &Shared<crate::host::Registry>,
+    host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut readings: Option<&mut kept::Readings<'_>>,
 ) -> Result<bool, crate::resolve::ImportedFailure> {
@@ -1515,7 +1518,7 @@ pub(super) fn body_templates<A: crate::host::ImportAllocation>(
         }
         crate::package::compile::steps::next("reveal › erased bodies round");
         let runtime = crate::resolve::model::mirroring(
-            crate::resolve::model::new(crate::program::GenerationId::issue(), program),
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
             program,
             host,
         );
@@ -1529,7 +1532,7 @@ pub(super) fn body_templates<A: crate::host::ImportAllocation>(
                 Added::Function(index) => program.items[index].source,
                 Added::Method(index) => method_at(program, index).source(),
             };
-            let read = |allocation: &mut dyn crate::host::ImportAllocation,
+            let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
                         reads: &mut Vec<kept::Read>| {
                 let mut uses = Vec::new();
                 let mut dependencies = BTreeSet::new();
@@ -1675,10 +1678,10 @@ fn select_templates(
     engine: &Engine,
     program: &Program,
     models: &Models,
-    templates: &BTreeSet<crate::item::Key>,
-    allocation: &mut dyn crate::host::ImportAllocation,
+    templates: &BTreeSet<rawr_runtime::item::Key>,
+    allocation: &mut dyn rawr_runtime::host::ImportAllocation,
     ahead: &mut Vec<ImportedUse>,
-) -> Vec<(crate::item::Key, crate::resolve::Selections)> {
+) -> Vec<(rawr_runtime::item::Key, crate::resolve::Selections)> {
     let mut selected = Vec::new();
     for key in templates {
         if program.instances.selections.contains_key(key) {
@@ -1903,7 +1906,7 @@ pub(super) fn instance_trait_bounds(
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 fn stood_types(
     program: &Program,
-    template: &crate::item::Key,
+    template: &rawr_runtime::item::Key,
     named: &[Ty],
     models: &Models,
 ) -> Option<Vec<(Vec<Ty>, String)>> {
@@ -2044,21 +2047,26 @@ fn given_types(
 #[cfg(feature = "rust-import")]
 #[derive(Default)]
 struct Adding {
-    list: Vec<(crate::item::Key, Vec<ImmutableString>, Vec<Ty>)>,
-    named: BTreeMap<crate::item::Key, BTreeSet<Vec<ImmutableString>>>,
+    list: Vec<(rawr_runtime::item::Key, Vec<ImmutableString>, Vec<Ty>)>,
+    named: BTreeMap<rawr_runtime::item::Key, BTreeSet<Vec<ImmutableString>>>,
 }
 
 #[cfg(feature = "rust-import")]
 impl Adding {
     /// Whether the instance of `template` at `names` is added already.
-    fn holds(&self, template: &crate::item::Key, names: &[ImmutableString]) -> bool {
+    fn holds(&self, template: &rawr_runtime::item::Key, names: &[ImmutableString]) -> bool {
         self.named
             .get(template)
             .is_some_and(|added| added.contains(names))
     }
 
     /// Add the instance of `template` at `names`, whose types are `types`.
-    fn push(&mut self, template: crate::item::Key, names: Vec<ImmutableString>, types: Vec<Ty>) {
+    fn push(
+        &mut self,
+        template: rawr_runtime::item::Key,
+        names: Vec<ImmutableString>,
+        types: Vec<Ty>,
+    ) {
         self.named
             .entry(template.clone())
             .or_default()
@@ -2084,8 +2092,8 @@ enum Placed {
 #[cfg(feature = "rust-import")]
 fn placed<'k>(
     program: &Program,
-    templates: impl Iterator<Item = &'k crate::item::Key>,
-) -> BTreeMap<crate::item::Key, Placed> {
+    templates: impl Iterator<Item = &'k rawr_runtime::item::Key>,
+) -> BTreeMap<rawr_runtime::item::Key, Placed> {
     let wanted = templates.collect::<BTreeSet<_>>();
     let mut placed = BTreeMap::new();
     if wanted.is_empty() {
@@ -2120,10 +2128,10 @@ pub(super) const MAX_INSTANCE_ROUNDS: usize = 32;
 
 /// One round of `monomorphize`: the instance items and methods added.
 #[cfg(feature = "rust-import")]
-pub(super) fn instance_round<A: crate::host::ImportAllocation>(
+pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     program: &mut Program,
-    host: &Shared<crate::host::Registry>,
+    host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut readings: Option<&mut kept::Readings<'_>>,
 ) -> Result<Vec<Added>, crate::resolve::ImportedFailure> {
@@ -2136,7 +2144,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
     {
         crate::package::compile::steps::next("reveal › instance round: models and interface");
         let runtime = crate::resolve::model::mirroring(
-            crate::resolve::model::new(crate::program::GenerationId::issue(), program),
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
             program,
             host,
         );
@@ -2151,7 +2159,12 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         program.instances.selections.extend(selections);
         program.instances.ahead.append(&mut ahead);
         // Each call, by the body that makes it: the template and its types.
-        let mut found = Vec::<(crate::item::Key, crate::item::Key, Vec<Ty>, Span)>::new();
+        let mut found = Vec::<(
+            rawr_runtime::item::Key,
+            rawr_runtime::item::Key,
+            Vec<Ty>,
+            Span,
+        )>::new();
         let mut impl_uses = Vec::new();
         let mut seeds = Vec::new();
         crate::package::compile::steps::next("reveal › instance round: reading bodies");
@@ -2165,7 +2178,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             if templates.contains(&key) {
                 continue;
             }
-            let read = |allocation: &mut dyn crate::host::ImportAllocation,
+            let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
                         reads: &mut Vec<kept::Read>| {
                 let body_source = body_source(
                     definition
@@ -2244,7 +2257,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             if templates.contains(definition.key()) {
                 continue;
             }
-            let read = |allocation: &mut dyn crate::host::ImportAllocation,
+            let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
                         reads: &mut Vec<kept::Read>| {
                 let body_source = source_span(
                     definition
@@ -2328,7 +2341,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         // its trampoline calls it by, ahead of marked callers', which then
         // share it (D869).
         let mut keyed =
-            BTreeMap::<(crate::item::Key, Vec<ImmutableString>), ImmutableString>::new();
+            BTreeMap::<(rawr_runtime::item::Key, Vec<ImmutableString>), ImmutableString>::new();
         #[cfg(not(target_arch = "wasm32"))]
         for native in &program.instances.natives {
             // The template native code's call names: a function, or a
@@ -2380,7 +2393,8 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         // Two calls a macro gives one span may take two instances: neither
         // is known by its span.
         crate::package::compile::steps::next("reveal › instance round: calls' instances");
-        let mut calls = BTreeMap::<(crate::item::Key, Span), Option<Box<[ImmutableString]>>>::new();
+        let mut calls =
+            BTreeMap::<(rawr_runtime::item::Key, Span), Option<Box<[ImmutableString]>>>::new();
         for (caller, template, types, call) in found {
             let Some(names) = instance_names(&types, &models) else {
                 continue;
@@ -2595,11 +2609,11 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                 Some(key) => format!("{}#{key}", definition.name.text).into(),
                 None => format!("{}#{}", definition.name.text, identity_suffix(&names)).into(),
             };
-            let key = crate::item::Key::new(
+            let key = rawr_runtime::item::Key::new(
                 template.package().into(),
                 template.modules().to_vec().into_boxed_slice(),
                 name.clone(),
-                crate::item::Kind::Function,
+                rawr_runtime::item::Kind::Function,
             );
             instances.push((names.into_boxed_slice(), key.clone()));
             let span = definition.name.span;
@@ -2667,7 +2681,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             }
             program.instances.types.insert(key.clone(), substituted);
             items.push(item::Shell {
-                id: crate::item::Id::from_index(next + offset),
+                id: rawr_runtime::item::Id::from_index(next + offset),
                 key: Some(key),
                 kind: item::Kind::Function(instance),
                 ..shell
@@ -2707,7 +2721,7 @@ pub(crate) struct ImportedOutput {
 /// source and span its lowering failed at, and the error.
 #[cfg(feature = "rust-import")]
 pub(crate) struct Dropped {
-    pub(crate) source: crate::program::source::Id,
+    pub(crate) source: rawr_runtime::program::source::Id,
     pub(crate) span: Span,
     pub(crate) reason: Box<str>,
 }
@@ -2729,7 +2743,7 @@ pub(crate) struct NativeImpl {
 #[cfg(feature = "rust-import")]
 pub(crate) struct Programs {
     mains: Box<[Box<[ImmutableString]>]>,
-    sources: BTreeMap<crate::program::source::Id, Box<str>>,
+    sources: BTreeMap<rawr_runtime::program::source::Id, Box<str>>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -2784,7 +2798,7 @@ impl Programs {
     }
 
     /// The program `source` is in.
-    pub(crate) fn source(&self, source: crate::program::source::Id) -> &str {
+    pub(crate) fn source(&self, source: rawr_runtime::program::source::Id) -> &str {
         self.sources.get(&source).map_or("", |program| program)
     }
 }
@@ -2796,7 +2810,7 @@ pub(super) fn body<T>(
     lowered: Result<T, Error>,
     more: Vec<Error>,
     allocation_failure: &mut Option<rawr_import::surface::Error>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     missed: &mut Option<LoweringFailure>,
 ) -> Result<Option<T>, crate::resolve::ImportedFailure> {
     missing(
@@ -2836,7 +2850,7 @@ pub(super) fn recovered_result<T>(
     lowered: Result<T, Error>,
     more: Vec<Error>,
     allocation_failure: &mut Option<rawr_import::surface::Error>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
 ) -> Result<T, crate::resolve::ImportedFailure> {
     match imported_result(lowered, allocation_failure, source) {
         Err(crate::resolve::ImportedFailure::Lowering(mut failure)) => {
@@ -2874,7 +2888,7 @@ pub(super) fn missing<T>(
 pub(super) fn imported_result<T>(
     result: Result<T, Error>,
     allocation_failure: &mut Option<rawr_import::surface::Error>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
 ) -> Result<T, crate::resolve::ImportedFailure> {
     match result {
         Ok(value) => Ok(value),
@@ -3041,11 +3055,11 @@ pub(super) fn native_impl(
                     impl_surface_type(models, &Ty::from_resolved(&at_instance(ty)), &generics)?;
                 holds_value(&converted).then(|| {
                     (
-                        crate::resolved::full_type_name(ty),
+                        rawr_runtime::resolved::full_type_name(ty),
                         rawr_import::classify::representability::convert::Type::Script {
                             path: format!(
                                 "{krate}::{}",
-                                crate::program::model::associated_path(owner, &name.text)
+                                rawr_runtime::program::model::associated_path(owner, &name.text)
                             )
                             .into(),
                             arguments: Box::default(),
@@ -3056,7 +3070,7 @@ pub(super) fn native_impl(
             })
             .collect::<Vec<_>>();
         let proxy = |ty: &resolved::Type| {
-            let text = crate::resolved::full_type_name(ty);
+            let text = rawr_runtime::resolved::full_type_name(ty);
             proxies
                 .iter()
                 .find(|(written, _)| *written == text)
@@ -3089,7 +3103,7 @@ pub(super) fn native_impl(
                                 "`{}` in an impl of `{path}` whose functions native code calls \
                                  is not supported in Rawr yet: the type has no Rust type for the \
                                  impl to name",
-                                crate::resolved::full_type_name(ty)
+                                rawr_runtime::resolved::full_type_name(ty)
                             )),
                             source: crate::resolve::type_span(ty),
                         }
@@ -3152,7 +3166,7 @@ pub(super) fn native_impl(
                 };
             // The member as the running program holds it: its owner's path,
             // as the runner names the owner (`crossing_path`), then its name
-            // (`crate::island::shared`).
+            // (`rawr_runtime::island::shared`).
             let owner_path = match definition.key().owner() {
                 Some(type_def::Identity::Script(owner)) => models.tables.runtime.crossing_path(
                     &owner
@@ -3167,12 +3181,12 @@ pub(super) fn native_impl(
             };
             let receiver = match &function.receiver {
                 None => ImplReceiver::None,
-                Some(crate::item::Receiver::Shared(_)) => ImplReceiver::Shared,
-                Some(crate::item::Receiver::Mutable(_)) => ImplReceiver::Mutable,
+                Some(rawr_runtime::item::Receiver::Shared(_)) => ImplReceiver::Shared,
+                Some(rawr_runtime::item::Receiver::Mutable(_)) => ImplReceiver::Mutable,
                 Some(
-                    crate::item::Receiver::Owned(_)
-                    | crate::item::Receiver::OwnedMutable(_)
-                    | crate::item::Receiver::Boxed { .. },
+                    rawr_runtime::item::Receiver::Owned(_)
+                    | rawr_runtime::item::Receiver::OwnedMutable(_)
+                    | rawr_runtime::item::Receiver::Boxed { .. },
                 ) => ImplReceiver::Owned,
             };
             let (inputs, output) = match instance {
@@ -3275,7 +3289,7 @@ mod tests {
     /// by its template and names, not by walking those added before it.
     #[test]
     fn a_round_finds_each_templates_place_and_each_added_instance_by_key() {
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let program = crate::resolve::resolve(
             engine
                 .parse_unit(
@@ -3312,12 +3326,12 @@ mod tests {
         assert_eq!(placed.len(), 2, "only the templates asked for are placed");
 
         let mut added = Adding::default();
-        let names = vec![crate::ImmutableString::from("i64")];
+        let names = vec![rawr_runtime::ImmutableString::from("i64")];
         assert!(!added.holds(&pick, &names));
         added.push(pick.clone(), names.clone(), Vec::new());
         assert!(added.holds(&pick, &names));
         assert!(!added.holds(&get, &names), "another template's instance");
-        assert!(!added.holds(&pick, &[crate::ImmutableString::from("f64")]));
+        assert!(!added.holds(&pick, &[rawr_runtime::ImmutableString::from("f64")]));
         assert_eq!(added.list.len(), 1);
     }
 
@@ -3327,7 +3341,7 @@ mod tests {
     #[test]
     fn a_round_asks_whether_a_carried_instances_types_are_held_from_one_index() {
         use super::super::ty::Ty;
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let program = crate::resolve::resolve(
             engine
                 .parse_unit("struct S;\nfn pick() {}\nfn main() {}\n")
@@ -3339,7 +3353,7 @@ mod tests {
         let id = program.types()[0].id();
         assert!(held.holds(&Ty::Script(id, Box::default())));
         let mut taken = std::collections::BTreeSet::from([id]);
-        let removed = crate::type_def::Id::keyed(program.types()[0].key(), &mut taken);
+        let removed = rawr_runtime::type_def::Id::keyed(program.types()[0].key(), &mut taken);
         assert!(
             !held.holds(&Ty::Script(removed, Box::default())),
             "a type the program no longer declares"

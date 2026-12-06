@@ -14,8 +14,8 @@
 // that run all of them.
 use super::corpus;
 
-use rawr::grain::{Compiler, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 /// Run a source through the VM with the callback wrappers installed.
 fn run(engine: &Engine, source: &str) -> Result<String, String> {

@@ -2,7 +2,8 @@
 
 use super::tests::{compiler, native_snapshot};
 use super::{Error, Output};
-use crate::{host, package, resolve, Engine, Shared};
+use crate::{package, resolve};
+use rawr_runtime::{host, Engine, Shared};
 
 fn failure(engine: &Engine, source: &str) -> Error {
     match Output::transform_plain(
@@ -230,7 +231,7 @@ fn an_unheld_default_of_a_resident_type_is_a_resident_miss() {
         .imported_type(
             "Bounds",
             host::type_def::import::Identity::new([72; 32]),
-            &[crate::capability::Kind::Default],
+            &[rawr_runtime::capability::Kind::Default],
             Box::default(),
             Box::default(),
             Shared::new(host::type_def::Shape::Opaque),
@@ -333,10 +334,13 @@ fn an_unheld_crate_import_reported_anywhere_requests_preparation() {
     let native =
         resolve::native::Capture::from_graph(&graph, &mut host::TestImportAllocation::default())
             .unwrap();
-    let source = crate::program::source::Id::from_index(0);
+    let source = rawr_runtime::program::source::Id::from_index(0);
     let import = |path: &str| resolve::Error::UnknownImport {
         path: path.into(),
-        reference: crate::Span::new(crate::Position::new(9, 3), crate::Position::new(9, 9)),
+        reference: rawr_runtime::Span::new(
+            rawr_runtime::Position::new(9, 3),
+            rawr_runtime::Position::new(9, 9),
+        ),
         missing: resolve::Unresolved::Path,
     };
     assert!(super::unheld_import(

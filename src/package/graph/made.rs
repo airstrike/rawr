@@ -18,7 +18,7 @@ use std::rc::Rc;
 use sha2::{Digest as _, Sha256};
 
 use crate::package::crate_source::{bound, generic, private::Refusal, Prepared};
-use crate::ImmutableString;
+use rawr_runtime::ImmutableString;
 
 /// How many loads an entry no load used outlives.
 const KEPT_LOADS: u64 = 4;
@@ -206,7 +206,7 @@ pub(super) fn selected_text(text: &str, found: &super::CrateModule) -> String {
     let selected = match &found.features {
         Some(features) => crate::package::polyglot::cfg_resolved(
             text,
-            &crate::features::Enabled::of_names(features.iter().map(String::as_str))
+            &rawr_runtime::features::Enabled::of_names(features.iter().map(String::as_str))
                 .with_target(crate::project::cargo::host_target().clone()),
         ),
         None => text.to_owned(),

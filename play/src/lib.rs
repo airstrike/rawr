@@ -132,13 +132,13 @@ fn prebuilt(source: &str, limits: &Limits) -> Result<Output, PlayError> {
 }
 
 /// A report as the user's own source shows it (see [`rawr_snippet::report`]).
-fn report(report: &rawr::diagnostic::Report, program: &str, source: &str) -> String {
-    rawr_snippet::report(&rawr::diagnostic::render(report), program, source)
+fn report(report: &rawr_runtime::diagnostic::Report, program: &str, source: &str) -> String {
+    rawr_snippet::report(&rawr_runtime::diagnostic::render(report), program, source)
 }
 
 /// `report`, a run-time failure, as a Cargo-built program prints its panic.
-fn panic(report: &rawr::diagnostic::Report, program: &str, source: &str) -> String {
-    rawr_snippet::panic(&rawr::diagnostic::panic(report), program, source)
+fn panic(report: &rawr_runtime::diagnostic::Report, program: &str, source: &str) -> String {
+    rawr_snippet::panic(&rawr_runtime::diagnostic::panic(report), program, source)
 }
 
 /// The limit an error's `text` reports, as a user reads it, or `None` when
@@ -263,7 +263,7 @@ mod tests {
             format!(
                 "\nthread 'main' panicked at play.rs:1:49:\n\
                  index out of bounds: the len is 3 but the index is 5\n{}\n",
-                rawr::diagnostic::BACKTRACE_NOTE
+                rawr_runtime::diagnostic::BACKTRACE_NOTE
             )
         );
         let output = text("let x: u8 = 255; let y = x + 1; y");
@@ -337,7 +337,7 @@ mod tests {
             format!(
                 "before\n\nthread 'main' panicked at play.rs:2:1:\n\
                  assertion `left == right` failed\n  left: 2\n right: 3\n{}\n",
-                rawr::diagnostic::BACKTRACE_NOTE
+                rawr_runtime::diagnostic::BACKTRACE_NOTE
             )
         );
     }

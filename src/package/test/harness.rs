@@ -11,8 +11,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::{Expected, Test};
-use crate::harness::{capture_text, captured, Output};
-use crate::{diagnostic, Dynamic, Engine, EvalAltResult};
+use rawr_runtime::harness::{capture_text, captured, Output};
+use rawr_runtime::{diagnostic, Dynamic, Engine, EvalAltResult};
 
 /// libtest's exit status when a test failed.
 pub const FAILED: u8 = 101;
@@ -208,10 +208,10 @@ pub fn run(tests: &[Test], options: &Options, place: &mut impl Tests) -> u8 {
         // test still runs on this thread; a panic that unwinds out of the
         // call, from native code the test called, was printed as it
         // happened.
-        let returned = crate::harness::catch(test.name(), options.output(), || {
+        let returned = rawr_runtime::harness::catch(test.name(), options.output(), || {
             place.call(test).map_err(|error| {
                 let report = place.located(&error);
-                crate::harness::print(|thread| diagnostic::hooked(&report, thread));
+                rawr_runtime::harness::print(|thread| diagnostic::hooked(&report, thread));
                 diagnostic::panic_message(&report)
             })
         });

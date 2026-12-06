@@ -3,7 +3,7 @@
 //! refuses is refused with rustc's code and message.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// What `source` prints.
 fn printed(source: &str) -> String {
@@ -452,7 +452,7 @@ fn language_a_script_value_of_a_cow_shows_its_payload() {
     // A `Cow`'s `Debug` and `Display` are its payload's, as std's are, for
     // a script's final value as for `{:?}` (#861).
     let value = Compiler::new(&Engine::new())
-        .eval::<crate::Dynamic>(
+        .eval::<rawr_runtime::Dynamic>(
             "use std::borrow::Cow;\nlet c: Cow<str> = Cow::Borrowed(\"a\");\nc\n",
         )
         .unwrap();
@@ -939,22 +939,25 @@ main();
 /// from run to run.
 fn panicked(source: &str) -> String {
     let engine = Engine::new();
-    let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
+    let evidence = rawr_runtime::diagnostic::Source::new("main.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
     let (ast, positions) = Compiler::new(&engine)
         .compile_unit_with_positions(unit, evidence.clone())
         .unwrap_or_else(|error| panic!("{error}"));
     let error = engine
-        .call_fn::<crate::Dynamic>(&mut crate::Scope::new(), &ast, "main", ())
+        .call_fn::<rawr_runtime::Dynamic>(&mut rawr_runtime::Scope::new(), &ast, "main", ())
         .expect_err("the program panics");
-    let report = crate::diagnostic::Report::from_evaluation_located(
+    let report = rawr_runtime::diagnostic::Report::from_evaluation_located(
         evidence,
         positions.translate(&error),
         &error,
     )
     .unwrap();
-    let panic = crate::diagnostic::panic(&report);
-    let id = format!(" ({}) panicked", crate::diagnostic::thread_id::current());
+    let panic = rawr_runtime::diagnostic::panic(&report);
+    let id = format!(
+        " ({}) panicked",
+        rawr_runtime::diagnostic::thread_id::current()
+    );
     let panic = panic
         .strip_prefix('\n')
         .expect("Rust's hook starts a panic with a blank line")
@@ -4305,11 +4308,11 @@ main();
     assert_eq!(output, "w(1)\nw(\"r\")\nw(7)\n2\ni2w([Some(3)])\nw(4)\n");
 }
 
-fn crate_facade() -> crate::host::facade::Definition {
-    use crate::host::{facade, type_def, type_ref};
+fn crate_facade() -> rawr_runtime::host::facade::Definition {
     use rawr_identity::{Form, Selector};
+    use rawr_runtime::host::{facade, type_def, type_ref};
     let mut builder = facade::Builder::new("crt", facade::Abi::new(1).unwrap()).unwrap();
-    let mut allocation = crate::host::TestImportAllocation::default();
+    let mut allocation = rawr_runtime::host::TestImportAllocation::default();
     let field = |name: &str, ty: type_ref::Type| {
         type_def::Field::new(name.into(), ty, Selector::Unavailable)
     };
@@ -4347,7 +4350,7 @@ fn crate_facade() -> crate::host::facade::Definition {
         .imported_type(
             "Flag",
             type_def::import::Identity::new([0x61; 32]),
-            &[crate::capability::Kind::Clone],
+            &[rawr_runtime::capability::Kind::Clone],
             Box::default(),
             Box::default(),
             type_def::Shape::Enum {
@@ -4362,7 +4365,7 @@ fn crate_facade() -> crate::host::facade::Definition {
         .imported_type(
             "Slot",
             type_def::import::Identity::new([0x62; 32]),
-            &[crate::capability::Kind::Clone],
+            &[rawr_runtime::capability::Kind::Clone],
             Box::default(),
             Box::default(),
             type_def::Shape::Struct {
@@ -4387,7 +4390,7 @@ fn crate_facade() -> crate::host::facade::Definition {
 }
 
 fn crate_lowered(source: &str) -> String {
-    use crate::diagnostic::{render, Source};
+    use rawr_runtime::diagnostic::{render, Source};
     let mut engine = Engine::new();
     engine.register_host_facade(crate_facade()).unwrap();
     let program = crate::resolve::resolve(
@@ -4395,7 +4398,7 @@ fn crate_lowered(source: &str) -> String {
         engine.host_registry(),
     )
     .expect("the program's headers resolve");
-    let mut allocation = crate::host::TestImportAllocation::default();
+    let mut allocation = rawr_runtime::host::TestImportAllocation::default();
     match super::imported(
         &engine,
         &program,
@@ -4415,7 +4418,7 @@ fn crate_lowered(source: &str) -> String {
 
 /// The report `rawr` renders for `source`, which it refuses, as rustc's.
 fn rendered(source: &str) -> String {
-    use crate::diagnostic::{render, Source};
+    use rawr_runtime::diagnostic::{render, Source};
     let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
@@ -7164,7 +7167,7 @@ fn a_swap_releases_the_value_of_a_static_the_next_generation_declares_otherwise(
     // One whose initializer changed holds no value while the swap is
     // checked, and drops the old one once admitted; a refused swap puts it
     // back (#2519, D862).
-    use crate::place::statics::{apart, kept, After};
+    use rawr_runtime::place::statics::{apart, kept, After};
     let program = |initializer: &str| {
         format!(
             "use std::sync::Mutex;\nstatic SWAPPED: Mutex<Vec<i32>> = {initializer};\n\
@@ -7183,7 +7186,7 @@ fn a_swap_releases_the_value_of_a_static_the_next_generation_declares_otherwise(
     assert_eq!(ours.len(), 1, "{ours:?}");
     assert!(edited.kept_statics().is_disjoint(&ours));
     // The statics of the tests running beside this one stay declared.
-    let declaring = |declared: std::collections::BTreeSet<crate::ImmutableString>| {
+    let declaring = |declared: std::collections::BTreeSet<rawr_runtime::ImmutableString>| {
         let mut others = kept();
         others.retain(|key| !ours.contains(key));
         others.extend(declared);
@@ -7458,7 +7461,7 @@ main();
 }
 
 /// What `source` prints, run with `access`.
-fn printed_with(source: &str, access: crate::Access) -> String {
+fn printed_with(source: &str, access: rawr_runtime::Access) -> String {
     let lines = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let mut engine = Engine::new();
     engine.set_access(access);
@@ -7606,7 +7609,7 @@ fn main() {{
 main();
 "#
     );
-    let output = printed_with(&source, crate::Access::all());
+    let output = printed_with(&source, rawr_runtime::Access::all());
     let denied = printed(&source);
     std::fs::remove_dir_all(&directory).unwrap();
     assert_eq!(
@@ -7818,13 +7821,13 @@ fn printed_package(name: &str, files: &[(&str, &str)]) -> String {
     let (ast, main) = crate::package::Compiler::new(&engine)
         .compile_package(graph)
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut scope = crate::Scope::new();
-    let _: crate::Dynamic = engine
-        .eval_ast_with_scope::<crate::Dynamic>(&mut scope, &ast)
+    let mut scope = rawr_runtime::Scope::new();
+    let _: rawr_runtime::Dynamic = engine
+        .eval_ast_with_scope::<rawr_runtime::Dynamic>(&mut scope, &ast)
         .unwrap();
-    let _: crate::Dynamic = engine
-        .call_fn_with_options::<crate::Dynamic>(
-            crate::CallFnOptions::new()
+    let _: rawr_runtime::Dynamic = engine
+        .call_fn_with_options::<rawr_runtime::Dynamic>(
+            rawr_runtime::CallFnOptions::new()
                 .eval_ast(false)
                 .rewind_scope(false),
             &mut scope,
@@ -9181,7 +9184,7 @@ fn main() {
 main();
 "#;
     assert_eq!(
-        printed_with(program, crate::Access::all()),
+        printed_with(program, rawr_runtime::Access::all()),
         "true Some(0) false Some(4) exit status: 3 \"ls\"\nErr(NotFound)\n"
     );
     // A program its engine doesn't grant the process is refused as the
@@ -9217,7 +9220,7 @@ fn main() {
 main();
 "#;
     assert_eq!(
-        printed_with(program, crate::Access::all()),
+        printed_with(program, rawr_runtime::Access::all()),
         "false Some(2)\nhi\n[111, 111, 112, 115, 10] 3\nA B c\n\"printf\" \"%s-%s\" \"x\" \"y\" [120, 45, 121]\n"
     );
 }
@@ -9417,7 +9420,7 @@ fn main() {{
 main();
 "#
     );
-    let output = printed_with(&source, crate::Access::all());
+    let output = printed_with(&source, rawr_runtime::Access::all());
     std::fs::remove_dir_all(&directory).unwrap();
     assert_eq!(
         output,
@@ -10459,7 +10462,7 @@ fn main() {{
 main();
 "#
     );
-    let output = printed_with(&source, crate::Access::all());
+    let output = printed_with(&source, rawr_runtime::Access::all());
     assert_eq!(
         output,
         "8192 0\none\ntwo\nthree\n4 \"one\\n\" \"two\\nthree\\n\"\n[\"x y\", \"z\"]\n"
@@ -11354,7 +11357,8 @@ fn edition_rendered(name: &str, edition: &str, main: &str) -> String {
         .map(|_| ())
         .expect_err("rawr refuses this package");
     let _ = std::fs::remove_dir_all(&root);
-    let report = crate::diagnostic::render(&error.report().expect("the error is in the package"));
+    let report =
+        rawr_runtime::diagnostic::render(&error.report().expect("the error is in the package"));
     let lines: Vec<&str> = report
         .lines()
         .filter(|line| !line.trim_start().starts_with("-->"))

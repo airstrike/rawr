@@ -1,5 +1,5 @@
-use rawr::Engine;
 use rawr::package::Compiler;
+use rawr_runtime::Engine;
 
 #[test]
 fn test_chars() {

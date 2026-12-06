@@ -26,8 +26,8 @@ use std::sync::{mpsc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rawr::diagnostic::Color;
 use rawr_location::env::check;
+use rawr_runtime::diagnostic::Color;
 
 use crate::color;
 
@@ -323,7 +323,7 @@ impl Running {
     ) -> Result<Self, Status> {
         let mut command = Command::new(program);
         let mut placed = None;
-        let selection = rawr::features::Selection::selected();
+        let selection = rawr_runtime::features::Selection::selected();
         if manifest
             .extension()
             .is_some_and(|extension| extension == "rs")
@@ -625,14 +625,17 @@ fn selection(graph: &rawr::package::Graph) -> Vec<OsString> {
 
 /// End `rawr check`: Rawr's result first, then cargo's under its own
 /// heading. Returns whether both passed.
-pub fn conclude(checked: Result<&Path, &rawr::diagnostic::Report>, cargo: Option<Pending>) -> bool {
+pub fn conclude(
+    checked: Result<&Path, &rawr_runtime::diagnostic::Report>,
+    cargo: Option<Pending>,
+) -> bool {
     concluded(checked.map_err(Some), cargo.map(Pending::finish))
 }
 
 /// [`conclude`] with cargo's status already read. A failed check with no
 /// report is one cargo's report says all of.
 pub fn concluded(
-    checked: Result<&Path, Option<&rawr::diagnostic::Report>>,
+    checked: Result<&Path, Option<&rawr_runtime::diagnostic::Report>>,
     cargo: Option<Status>,
 ) -> bool {
     let checked = match checked {

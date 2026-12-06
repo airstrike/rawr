@@ -4,9 +4,10 @@ use super::{
 };
 #[cfg(feature = "rust-import")]
 use super::{host_ty_proof_allocations, reset_host_ty_proof_allocations, HostTyProof};
-use crate::host::{facade, item, signature, type_ref};
 use crate::package::Compiler;
-use crate::{host, receiver, resolve, Dynamic, Engine, OptimizationLevel, Shared};
+use crate::resolve;
+use rawr_runtime::host::{facade, item, signature, type_ref};
+use rawr_runtime::{host, receiver, Dynamic, Engine, OptimizationLevel, Shared};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -115,7 +116,8 @@ fn two_functions_crate_opaque_outputs_are_two_types() {
         .clone();
     let engine = Engine::new_raw();
     let program = resolve::resolve(engine.parse_unit("").unwrap(), &host::Registry::new()).unwrap();
-    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime =
+        crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     let models = Models::new(
         &program,
         runtime,
@@ -126,11 +128,11 @@ fn two_functions_crate_opaque_outputs_are_two_types() {
     let hidden = HostTyProof::new(definition, None, None);
     let of = |function: &str| Ty::Host {
         proof: hidden.tagged(super::ty::OpaqueTag {
-            function: crate::item::Key::new(
+            function: rawr_runtime::item::Key::new(
                 "app".into(),
                 Box::default(),
                 function.into(),
-                crate::item::Kind::Function,
+                rawr_runtime::item::Kind::Function,
             ),
             bound: "aliases::Shown".into(),
             arguments: Box::default(),
@@ -200,7 +202,8 @@ fn spelled_two_ways(test: impl FnOnce(&Models, [Ty; 3])) {
     );
     let engine = Engine::new_raw();
     let program = resolve::resolve(engine.parse_unit("").unwrap(), &registry).unwrap();
-    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime =
+        crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     let models = Models::new(&program, runtime, Shared::new(registry), &engine);
     test(&models, [public, source, other]);
 }
@@ -236,7 +239,7 @@ fn one_type_spelled_two_ways_is_one_instance_under_one_name() {
         assert!(public.is_some());
         assert_eq!(public, source);
         assert_ne!(public, other);
-        let suffix = |names: Option<Vec<crate::ImmutableString>>| {
+        let suffix = |names: Option<Vec<rawr_runtime::ImmutableString>>| {
             super::imported::identity_suffix(&names.unwrap())
         };
         assert_eq!(suffix(public.clone()), suffix(source));
@@ -591,7 +594,7 @@ fn a_type_behind_a_hidden_crate_segment_prints_by_a_public_path() {
         };
         let actual = &mismatch.actual;
         let report = error
-            .report(crate::diagnostic::Source::new("main.rs", source).unwrap())
+            .report(rawr_runtime::diagnostic::Source::new("main.rs", source).unwrap())
             .expect("the error reports at its span");
         assert!(!report.message().contains("__rawr"), "{}", report.message());
         (error.to_string(), actual.to_string())
@@ -734,19 +737,19 @@ fn a_crate_traits_projection_of_a_builtin_type_is_its_impls_value() {
             .unwrap();
         if implemented {
             builder
-                .impl_header(facade::ImplHeader {
-                    parameters: Box::default(),
-                    trait_identity: identity,
-                    arguments: Box::default(),
-                    self_type: type_ref::Type::builtin(type_ref::Builtin::F64),
-                    bounds: Box::default(),
-                    projections: Box::default(),
-                    associated: Box::from([(
+                .impl_header(facade::ImplHeader::new(
+                    Box::default(),
+                    identity,
+                    Box::default(),
+                    type_ref::Type::builtin(type_ref::Builtin::F64),
+                    Box::default(),
+                    Box::default(),
+                    Box::from([(
                         "Err".into(),
                         type_ref::Type::builtin(type_ref::Builtin::I64),
                     )]),
-                    defaulted: Box::default(),
-                })
+                    Box::default(),
+                ))
                 .unwrap();
         }
         let mut allocation = host::TestImportAllocation::default();
@@ -1136,11 +1139,7 @@ fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
         (
             Box::from(["A".into()]),
             type_ref::Type::imported(renderer, [a.clone()]),
-            Box::from([facade::ImplBound {
-                ty: a.clone(),
-                trait_identity: svg,
-                arguments: Box::default(),
-            }]),
+            Box::from([facade::ImplBound::new(a.clone(), svg, Box::default())]),
         ),
         // `impl svg::Renderer for Skia`, and none for `Wgpu`.
         (
@@ -1150,16 +1149,16 @@ fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
         ),
     ] {
         builder
-            .impl_header(facade::ImplHeader {
+            .impl_header(facade::ImplHeader::new(
                 parameters,
-                trait_identity: svg,
-                arguments: Box::default(),
+                svg,
+                Box::default(),
                 self_type,
                 bounds,
-                projections: Box::default(),
-                associated: Box::default(),
-                defaulted: Box::default(),
-            })
+                Box::default(),
+                Box::default(),
+                Box::default(),
+            ))
             .unwrap();
     }
     let mut draw = signature::Builder::new();
@@ -1363,8 +1362,8 @@ fn an_imported_type_is_send_as_an_iced_message_needs() {
             panic!("{path} is an imported type");
         };
         for capability in [
-            crate::capability::Kind::Send,
-            crate::capability::Kind::Static,
+            rawr_runtime::capability::Kind::Send,
+            rawr_runtime::capability::Kind::Static,
         ] {
             assert!(
                 definition.capabilities().contains(capability),
@@ -1697,7 +1696,7 @@ pub fn inclusive() -> i64 {
         runtime
             .bind("order::range_width", |args| {
                 let range = args[0]
-                    .read_lock::<std::ops::RangeInclusive<crate::INT>>()
+                    .read_lock::<std::ops::RangeInclusive<rawr_runtime::INT>>()
                     .unwrap();
                 assert_eq!(*range, 11..=22);
                 Ok(Dynamic::from(*range.end() - *range.start()))
@@ -1879,8 +1878,8 @@ fn recursive_member_schema_changes_invalidate_retained_values() {
             &host::Registry::new(),
         )
         .unwrap();
-    let old_generation = crate::program::GenerationId::issue();
-    let new_generation = crate::program::GenerationId::issue();
+    let old_generation = rawr_runtime::program::GenerationId::issue();
+    let new_generation = rawr_runtime::program::GenerationId::issue();
     let old_runtime = crate::resolve::model::new(old_generation, &old);
     let new_runtime = crate::resolve::model::new(new_generation, &new);
     let old_models = Models::new(
@@ -2041,9 +2040,9 @@ fn imported_facade() -> facade::Definition {
             "CopyPair",
             copy_identity,
             &[
-                crate::capability::Kind::Copy,
-                crate::capability::Kind::Debug,
-                crate::capability::Kind::Clone,
+                rawr_runtime::capability::Kind::Copy,
+                rawr_runtime::capability::Kind::Debug,
+                rawr_runtime::capability::Kind::Clone,
             ],
             Box::default(),
             Box::default(),
@@ -2067,7 +2066,7 @@ fn imported_facade() -> facade::Definition {
         .imported_type(
             "Choice",
             host::type_def::import::Identity::new([0x32; 32]),
-            &[crate::capability::Kind::Clone],
+            &[rawr_runtime::capability::Kind::Clone],
             Box::default(),
             Box::default(),
             host::type_def::Shape::Enum {
@@ -2379,7 +2378,7 @@ fn variant_facade() -> facade::Definition {
             .imported_type(
                 name,
                 host::type_def::import::Identity::new([identity; 32]),
-                &[crate::capability::Kind::Clone],
+                &[rawr_runtime::capability::Kind::Clone],
                 Box::default(),
                 Box::default(),
                 host::type_def::Shape::Enum {
@@ -2545,9 +2544,9 @@ fn an_or_pattern_over_crate_variants_below_a_program_variant_binds_no_names() {
 #[test]
 fn a_span_s_text_is_the_span_at_its_places_and_no_more() {
     let source = "fn a() {\n    1\n}\n\nfn b() { 2 }\nfn c() {}\n";
-    let start = crate::Position::new(5, 8);
-    let end = crate::Position::new(5, 13);
-    let text = super::source_span(source, crate::Span::new(start, end));
+    let start = rawr_runtime::Position::new(5, 8);
+    let end = rawr_runtime::Position::new(5, 13);
+    let text = super::source_span(source, rawr_runtime::Span::new(start, end));
     assert_eq!(text, "\n\n\n\n       { 2 }");
 }
 
@@ -2586,9 +2585,9 @@ pub fn framed() -> i64 {
             .shared_lib()
             .iter_script_fn()
             .map(|(.., function)| function.name.to_string())
-            .filter(|name| crate::parser::is_anonymous_fn(name))
+            .filter(|name| rawr_runtime::parser::is_anonymous_fn(name))
             .collect::<std::collections::BTreeSet<_>>();
-        (crate::eval::machine::body_hash(&function), closures)
+        (rawr_runtime::eval::machine::body_hash(&function), closures)
     };
     let (before, closures) = lowered(kept);
     let (after, more) = lowered(&format!("{added}{kept}"));

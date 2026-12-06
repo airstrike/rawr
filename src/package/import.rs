@@ -2,7 +2,7 @@
 
 use rawr_import::classify::representability::{self, Representability};
 
-use crate::{capability, diagnostic, host, receiver, ImmutableString};
+use rawr_runtime::{capability, diagnostic, host, receiver, ImmutableString};
 
 #[doc(hidden)]
 pub mod runner;
@@ -248,11 +248,11 @@ impl super::Compiler<'_> {
         mut kept: Option<&mut Kept>,
         answers: &mut crate::project::cargo::Answers,
     ) -> Result<CompiledImported, super::Error> {
-        let mut step = crate::Instant::now();
+        let mut step = rawr_runtime::Instant::now();
         let mut steps = Vec::new();
         let mut took = |name| {
             steps.push((name, step.elapsed()));
-            step = crate::Instant::now();
+            step = rawr_runtime::Instant::now();
         };
         begin_step("checking › loading your program");
         snapshot
@@ -439,7 +439,7 @@ impl super::Compiler<'_> {
                         crate_indexes,
                         &failure.error,
                         &paths,
-                        crate::program::source::Id::from_index(failure.primary.index()),
+                        rawr_runtime::program::source::Id::from_index(failure.primary.index()),
                     );
                     if let Some(grew) =
                         next_round(&project, &crate_source_records, &sources, &refused)
@@ -1142,7 +1142,7 @@ fn unsupported_use(
     path: &str,
     identity: &str,
     text: &str,
-    span: crate::Span,
+    span: rawr_runtime::Span,
 ) -> super::Error {
     use rawr_import::surface::Error as Surface;
     let (message, label) = match error {
@@ -1317,7 +1317,7 @@ impl Rounds {
     fn closed(
         &self,
         seeds: Vec<(Box<[ImmutableString]>, String)>,
-        registry: &crate::host::Registry,
+        registry: &rawr_runtime::host::Registry,
     ) -> Vec<(Box<[ImmutableString]>, String)> {
         let given = seeds.len();
         let closed = closed_callees(
@@ -1356,7 +1356,7 @@ impl Rounds {
         &self,
         sources: &[diagnostic::Source],
         instances: &[super::crate_source::interpreted::Instance],
-        registry: &crate::host::Registry,
+        registry: &rawr_runtime::host::Registry,
     ) -> Option<usize> {
         let mut count = None;
         for instance in instances {
@@ -1389,7 +1389,7 @@ impl Rounds {
         sources: &[diagnostic::Source],
         source: usize,
         error: &crate::resolve::Error,
-        registry: &crate::host::Registry,
+        registry: &rawr_runtime::host::Registry,
     ) -> Option<usize> {
         // An import the running build's registry doesn't hold, as a
         // module's glob of its forwarders, is the build's miss to prepare,
@@ -1432,7 +1432,7 @@ impl Rounds {
         sources: &[diagnostic::Source],
         source: usize,
         error: &crate::resolve::Error,
-        registry: &crate::host::Registry,
+        registry: &rawr_runtime::host::Registry,
     ) -> Option<usize> {
         let crate::resolve::Error::UnknownMember { owner, member, .. } = error else {
             return None;
@@ -1445,7 +1445,7 @@ impl Rounds {
             super::crate_source::index::package::Namespace::Value,
             "the running build holds no native code for the method",
             Box::default(),
-            crate::program::source::Id::from_index(source),
+            rawr_runtime::program::source::Id::from_index(source),
             error.primary_span(),
         )?;
         self.next_round_closed(sources, &[instance], registry)
@@ -1463,7 +1463,7 @@ impl Rounds {
         sources: &[diagnostic::Source],
         source: usize,
         error: &crate::resolve::Error,
-        registry: &crate::host::Registry,
+        registry: &rawr_runtime::host::Registry,
     ) -> Option<usize> {
         let crate::resolve::Error::UnknownImport { path, .. } = error else {
             return None;
@@ -1476,7 +1476,7 @@ impl Rounds {
             super::crate_source::index::package::Namespace::Value,
             "the running build holds no native code for the function",
             Box::default(),
-            crate::program::source::Id::from_index(source),
+            rawr_runtime::program::source::Id::from_index(source),
             error.primary_span(),
         )?;
         self.next_round_closed(sources, &[instance], registry)
@@ -1491,7 +1491,7 @@ impl Rounds {
         &self,
         sources: &[diagnostic::Source],
         uncovered: &[crate::resolve::lower_nominal::ImportedUse],
-        registry: &crate::host::Registry,
+        registry: &rawr_runtime::host::Registry,
     ) -> bool {
         let Some(program) = &self.program else {
             return false;
@@ -1562,14 +1562,14 @@ impl Records {
         &self,
         sources: &[diagnostic::Source],
         source: usize,
-        span: crate::Span,
+        span: rawr_runtime::Span,
     ) -> Option<super::crate_source::Cause> {
         let diagnostic = sources.get(source)?;
         let text = diagnostic.text();
         let start = diagnostic
             .expansion_at(span.start())
             .map_or(span.start(), |expansion| expansion.call().start());
-        let at = crate::diagnostic::offset(
+        let at = rawr_runtime::diagnostic::offset(
             text,
             start.line().unwrap_or(1),
             start.position().unwrap_or(1),
@@ -2098,7 +2098,7 @@ fn dropped_item<'b, 't>(
         .find(|(index, _)| *index == source)?;
     let text = sources.get(source)?.text();
     let start = dropped.span.start();
-    let at = crate::diagnostic::offset(
+    let at = rawr_runtime::diagnostic::offset(
         text,
         start.line().unwrap_or(1),
         start.position().unwrap_or(1),
@@ -2125,7 +2125,7 @@ fn bound_items<'b>(
         .find(|(index, _)| *index == source)?;
     let text = sources.get(source)?.text();
     let start = error.primary_span().start();
-    let at = crate::diagnostic::offset(
+    let at = rawr_runtime::diagnostic::offset(
         text,
         start.line().unwrap_or(1),
         start.position().unwrap_or(1),
@@ -2174,7 +2174,7 @@ fn refused_instances(
     store: Option<fn() -> Option<std::path::PathBuf>>,
     error: &crate::resolve::Error,
     paths: &ImportedPaths<'_>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
 ) -> Vec<super::crate_source::interpreted::Instance> {
     use super::crate_source::index::package::Namespace;
     let mut named = match diagnostic_path(error) {
@@ -2296,7 +2296,7 @@ fn no_stand_in_carries(crossing: &[rawr_import::surface::instance::ScriptImpl]) 
 /// there are none.
 fn unresolved_uses(
     sources: &[diagnostic::Source],
-    unresolved: &[(crate::program::source::Id, crate::resolve::Error)],
+    unresolved: &[(rawr_runtime::program::source::Id, crate::resolve::Error)],
 ) -> Option<super::Error> {
     let ((source, error), others) = unresolved.split_first()?;
     let calls = others
@@ -2672,7 +2672,7 @@ fn macro_miss(error: &crate::resolve::Error) -> Option<Miss> {
     let crate::resolve::Error::MacroExpansionRequired { path, .. } = error else {
         return None;
     };
-    crate::host::path::is_hidden(path).then(|| Miss::Demand(path.to_string(), true, false))
+    rawr_runtime::host::path::is_hidden(path).then(|| Miss::Demand(path.to_string(), true, false))
 }
 
 /// A member `error` misses on a crate's type, demanded as well where each
@@ -3423,7 +3423,7 @@ impl super::Compiler<'_> {
         applications: &[rawr_import::surface::application::Application],
         allocation: &mut rawr_import::contract::Allocation,
         kept: Option<&mut Kept>,
-    ) -> Result<crate::Shared<host::Registry>, Error> {
+    ) -> Result<rawr_runtime::Shared<host::Registry>, Error> {
         let own = self.engine().host_registry().share();
         let shared = match kept
             .as_deref()
@@ -3431,7 +3431,7 @@ impl super::Compiler<'_> {
         {
             Some((installed, (items, bytes))) => {
                 allocation.retain(items, bytes)?;
-                crate::Shared::clone(installed)
+                rawr_runtime::Shared::clone(installed)
             }
             None => {
                 let (items, bytes) = allocation.retained_usage();
@@ -3440,14 +3440,14 @@ impl super::Compiler<'_> {
                 install(contract, &mut registry, allocation)?;
                 let Some(kept) = kept else {
                     admit_applications(&mut registry, applications)?;
-                    return Ok(crate::Shared::new(registry));
+                    return Ok(rawr_runtime::Shared::new(registry));
                 };
                 let (all_items, all_bytes) = allocation.retained_usage();
-                let installed = crate::Shared::new(registry);
+                let installed = rawr_runtime::Shared::new(registry);
                 kept.keep(
                     own,
                     contract,
-                    crate::Shared::clone(&installed),
+                    rawr_runtime::Shared::clone(&installed),
                     (all_items - items, all_bytes - bytes),
                 );
                 installed
@@ -3458,7 +3458,7 @@ impl super::Compiler<'_> {
         }
         let mut registry = host::Registry::clone(&shared);
         admit_applications(&mut registry, applications)?;
-        Ok(crate::Shared::new(registry))
+        Ok(rawr_runtime::Shared::new(registry))
     }
 }
 
@@ -3807,7 +3807,7 @@ fn install(
         Some(shape_count),
         shape_count.checked_mul(std::mem::size_of::<(
             rawr_identity::Definition,
-            crate::Shared<host::type_def::Shape>,
+            rawr_runtime::Shared<host::type_def::Shape>,
         )>()),
     )?;
     let mut shapes = Vec::new();
@@ -4030,7 +4030,7 @@ fn build(
     foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
     shapes: &mut Vec<(
         rawr_identity::Definition,
-        crate::Shared<host::type_def::Shape>,
+        rawr_runtime::Shared<host::type_def::Shape>,
     )>,
     allocation: &mut rawr_import::contract::Allocation,
 ) -> Result<(host::facade::Definition, Vec<host::family::Pending>), Error> {
@@ -4171,14 +4171,14 @@ fn build(
     // Its paths are the owners its members are declared under.
     let mut opaque_paths = std::collections::BTreeSet::new();
     for (path, definition, parameters, associated) in opaque_types(contract, &facade) {
-        let shape = crate::Shared::new(host::type_def::Shape::Opaque);
+        let shape = rawr_runtime::Shared::new(host::type_def::Shape::Opaque);
         // An iterator, as `impl Iterator<Item = T>` is, whatever bound
         // makes it one (`Definition::iterator`'s mark).
         let iterator = rawr_import::surface::identity::iterator();
         let implemented = associated
             .iter()
             .any(|(identity, ..)| identity == iterator.as_bytes())
-            .then_some(crate::capability::Kind::Iterator);
+            .then_some(rawr_runtime::capability::Kind::Iterator);
         match builder.imported_opaque_type(
             &path,
             imported_identity(definition),
@@ -4363,7 +4363,7 @@ fn build(
                         unreachable!("a type's entry is a struct or an enum")
                     }
                 };
-                let shape = crate::Shared::new(new_shape);
+                let shape = rawr_runtime::Shared::new(new_shape);
                 shapes.insert(index, (entry.definition, shape.clone()));
                 shape
             }
@@ -6103,7 +6103,7 @@ impl Types {
                 // core's future (D513.3), and std's `Duration` and `Instant`
                 // Rawr's own.
                 if let Some(path) = core_future_type(definition.as_bytes()) {
-                    let future = crate::future::facade::definition()?.export_type(path)?;
+                    let future = rawr_runtime::future::facade::definition()?.export_type(path)?;
                     return Ok(host::type_ref::Type::external(future, converted)?);
                 }
                 // A program's iterator where a crate takes one, as
@@ -6150,7 +6150,7 @@ impl Types {
                 // holds as their Rust values: Rawr's std's own type.
                 if let Some(path) = rawr_import::surface::identity::std_path(definition.as_bytes())
                 {
-                    let std = crate::std_facade::definition().export_type(path)?;
+                    let std = rawr_runtime::std_facade::definition().export_type(path)?;
                     return Ok(host::type_ref::Type::external(std, converted)?);
                 }
                 if *definition == rawr_import::surface::identity::duration() && converted.is_empty()
@@ -6897,8 +6897,8 @@ fn names(
 /// The traits a crate implements for a type, in the order `copy`,
 /// `default`, `debug`, `clone`, `partial_eq`, `eq`, `hash`, `partial_ord`,
 /// `ord`, `iterator` and `error`, as the capabilities they give it.
-pub(crate) fn implemented(traits: [bool; 11]) -> Vec<crate::capability::Kind> {
-    use crate::capability::Kind;
+pub(crate) fn implemented(traits: [bool; 11]) -> Vec<rawr_runtime::capability::Kind> {
+    use rawr_runtime::capability::Kind;
     [
         Kind::Copy,
         Kind::Default,
@@ -7040,9 +7040,9 @@ mod tests {
         use rawr_import::surface::Error as Surface;
         let text = "fn main() { modal(base, content, hide); }";
         let start = text.find("modal").unwrap();
-        let span = crate::Span::new(
-            crate::Position::new(1, start as u16 + 1),
-            crate::Position::new(1, start as u16 + 6),
+        let span = rawr_runtime::Span::new(
+            rawr_runtime::Position::new(1, start as u16 + 1),
+            rawr_runtime::Position::new(1, start as u16 + 6),
         );
         for (error, expected) in [
             (
@@ -7076,7 +7076,7 @@ mod tests {
     #[test]
     fn a_cow_str_input_is_apart_from_string_and_str() {
         use super::representability::convert::{Builtin, Type};
-        use crate::host::{signature, type_ref};
+        use rawr_runtime::host::{signature, type_ref};
         let input = |builtin| super::Types::item_input(&Type::Builtin(builtin), &[]).unwrap();
         assert_eq!(
             input(Builtin::Text),
@@ -7105,7 +7105,7 @@ mod tests {
         let required = |path: &str| crate::resolve::Error::MacroExpansionRequired {
             path: path.into(),
             call: Box::default(),
-            reference: crate::Span::NONE,
+            reference: rawr_runtime::Span::NONE,
         };
         let expanded = "located::__rawr_crate_located_00000000000000ab::support::format_args";
         let Some(super::Miss::Demand(path, through_alias, member)) =
@@ -7119,7 +7119,7 @@ mod tests {
         assert!(super::macro_miss(&crate::resolve::Error::NotInModule {
             module: "located::__rawr_crate_located_00000000000000ab::support".into(),
             item: "line".into(),
-            reference: crate::Span::NONE,
+            reference: rawr_runtime::Span::NONE,
         })
         .is_none());
     }
@@ -7145,29 +7145,29 @@ mod tests {
             let at = written.find(&format!("Pair::{name}(")).expect(&written);
             let line = written[..at].matches('\n').count() + 1;
             let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
-            let position = crate::Position::new(
+            let position = rawr_runtime::Position::new(
                 u16::try_from(line).expect("a short text"),
                 u16::try_from(column).expect("a short text"),
             );
             crate::resolve::Error::UnknownMember {
                 owner: "Pair".into(),
                 member: name.into(),
-                reference: crate::Span::new(position, position),
+                reference: rawr_runtime::Span::new(position, position),
             }
         };
         let directory =
             std::env::temp_dir().join(format!("rawr-refused-together-{}", std::process::id()));
         let file = directory.join("set.refused");
         let _ = std::fs::remove_file(&file);
-        let module: Box<[crate::ImmutableString]> = Box::new(["demo".into(), "pair".into()]);
+        let module: Box<[rawr_runtime::ImmutableString]> = Box::new(["demo".into(), "pair".into()]);
         let bindings = crate::package::crate_source::Bindings {
             unbound: Vec::new(),
             file: file.clone(),
             modules: vec![(1, module.clone())],
         };
         let sources = [
-            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
-            crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
         ];
         let (sum, half) = (error("sum"), error("half"));
         let refused = super::refused_bindings(
@@ -7226,21 +7226,21 @@ mod tests {
         );
         let error = |line: u16, column: u16| crate::resolve::Error::UnknownImport {
             path: "shape::Shape".into(),
-            reference: crate::Span::new(
-                crate::Position::new(line, column),
-                crate::Position::new(line, column),
+            reference: rawr_runtime::Span::new(
+                rawr_runtime::Position::new(line, column),
+                rawr_runtime::Position::new(line, column),
             ),
             missing: crate::resolve::Unresolved::Path,
         };
-        let module: Box<[crate::ImmutableString]> = Box::new(["demo".into()]);
+        let module: Box<[rawr_runtime::ImmutableString]> = Box::new(["demo".into()]);
         let bindings = crate::package::crate_source::Bindings {
             unbound: Vec::new(),
             file: std::path::PathBuf::from("unused.refused"),
             modules: vec![(1, module.clone())],
         };
         let sources = [
-            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
-            crate::diagnostic::Source::new("demo.rs", written.as_str()).expect("source"),
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("demo.rs", written.as_str()).expect("source"),
         ];
         let named = super::bound_items(&bindings, &sources, 1, &error(1, 16));
         assert_eq!(
@@ -7267,19 +7267,23 @@ mod tests {
         let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
         let error = crate::resolve::Error::UnknownType {
             name: "__rawr_source_parts::tally::LocalPinned".into(),
-            reference: crate::Span::new(crate::Position::new(1, 24), crate::Position::new(1, 34)),
+            reference: rawr_runtime::Span::new(
+                rawr_runtime::Position::new(1, 24),
+                rawr_runtime::Position::new(1, 34),
+            ),
             path: false,
             imports: Default::default(),
         };
-        let module: Box<[crate::ImmutableString]> = Box::new(["events".into(), "framed".into()]);
+        let module: Box<[rawr_runtime::ImmutableString]> =
+            Box::new(["events".into(), "framed".into()]);
         let bindings = crate::package::crate_source::Bindings {
             unbound: Vec::new(),
             file: std::path::PathBuf::from("unused.refused"),
             modules: vec![(1, module)],
         };
         let sources = [
-            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
-            crate::diagnostic::Source::new("framed.rs", text).expect("source"),
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("framed.rs", text).expect("source"),
         ];
         let refused = super::bound_items(&bindings, &sources, 1, &error);
         assert_eq!(
@@ -7301,18 +7305,22 @@ mod tests {
         let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
         let error = crate::resolve::Error::UnknownImport {
             path: "parts::tally::LocalPinned".into(),
-            reference: crate::Span::new(crate::Position::new(1, 24), crate::Position::new(1, 24)),
+            reference: rawr_runtime::Span::new(
+                rawr_runtime::Position::new(1, 24),
+                rawr_runtime::Position::new(1, 24),
+            ),
             missing: crate::resolve::Unresolved::Path,
         };
-        let module: Box<[crate::ImmutableString]> = Box::new(["events".into(), "framed".into()]);
+        let module: Box<[rawr_runtime::ImmutableString]> =
+            Box::new(["events".into(), "framed".into()]);
         let mut bindings = crate::package::crate_source::Bindings {
             unbound: Vec::new(),
             file: std::path::PathBuf::from("unused.refused"),
             modules: vec![(1, module)],
         };
         let sources = [
-            crate::diagnostic::Source::new("main.rs", text).expect("source"),
-            crate::diagnostic::Source::new("framed.rs", text).expect("source"),
+            rawr_runtime::diagnostic::Source::new("main.rs", text).expect("source"),
+            rawr_runtime::diagnostic::Source::new("framed.rs", text).expect("source"),
         ];
         assert!(super::refusable(Some(&bindings), &sources, 1, &error));
         assert!(!super::refusable(Some(&bindings), &sources, 0, &error));
@@ -7331,22 +7339,23 @@ mod tests {
         let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
         let import = |name: &str, column: u16| crate::resolve::Error::UnknownImport {
             path: format!("parts::tally::{name}").into(),
-            reference: crate::Span::new(
-                crate::Position::new(1, column),
-                crate::Position::new(1, column),
+            reference: rawr_runtime::Span::new(
+                rawr_runtime::Position::new(1, column),
+                rawr_runtime::Position::new(1, column),
             ),
             missing: crate::resolve::Unresolved::Path,
         };
         let error = import("LocalPinned", 24).with_unknown_import(import("Pinned", 37));
-        let module: Box<[crate::ImmutableString]> = Box::new(["events".into(), "framed".into()]);
+        let module: Box<[rawr_runtime::ImmutableString]> =
+            Box::new(["events".into(), "framed".into()]);
         let bindings = crate::package::crate_source::Bindings {
             unbound: Vec::new(),
             file: std::path::PathBuf::from("unused.refused"),
             modules: vec![(1, module)],
         };
         let sources = [
-            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
-            crate::diagnostic::Source::new("framed.rs", text).expect("source"),
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("framed.rs", text).expect("source"),
         ];
         // As `rust_miss` reads them: a `use`'s members by its first.
         let demandable = |error: &crate::resolve::Error| {
@@ -7397,12 +7406,12 @@ mod tests {
             crate::resolve::Error::MacroExpansionRequired {
                 path: "iced::widget::column".into(),
                 call: serde_json::to_vec(&column).unwrap().into(),
-                reference: crate::Span::NONE,
+                reference: rawr_runtime::Span::NONE,
             },
             crate::resolve::Error::UnknownMember {
                 owner: "demo::Pair".into(),
                 member: "left".into(),
-                reference: crate::Span::NONE,
+                reference: rawr_runtime::Span::NONE,
             },
         ];
         // A `use` of a crate macro rustc hasn't resolved, which the check
@@ -7411,7 +7420,7 @@ mod tests {
         let unresolved = crate::resolve::Error::MacroExpansionRequired {
             path: "iced::widget::column".into(),
             call: serde_json::to_vec(&used).unwrap().into(),
-            reference: crate::Span::NONE,
+            reference: rawr_runtime::Span::NONE,
         };
         let refused = crate::package::Error::import(super::Error::PreparedRefused { count: 1 });
         assert!(refused.rust_macro_calls().is_empty());
@@ -7439,14 +7448,14 @@ mod tests {
         let at = written.find("__a0.left").expect(&written) + "__a0.".len();
         let line = written[..at].matches('\n').count() + 1;
         let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
-        let position = crate::Position::new(
+        let position = rawr_runtime::Position::new(
             u16::try_from(line).expect("a short text"),
             u16::try_from(column).expect("a short text"),
         );
         let error = crate::resolve::Error::UnknownMember {
             owner: "demo::Pair".into(),
             member: "left".into(),
-            reference: crate::Span::new(position, position),
+            reference: rawr_runtime::Span::new(position, position),
         };
         let directory =
             std::env::temp_dir().join(format!("rawr-row-refused-{}", std::process::id()));
@@ -7458,8 +7467,8 @@ mod tests {
             modules: vec![(1, Box::new(["demo".into(), "pair".into()]))],
         };
         let sources = [
-            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
-            crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
         ];
         let demandable = |error: &crate::resolve::Error| match error {
             crate::resolve::Error::UnknownMember { owner, member, .. } => {
@@ -7508,14 +7517,14 @@ mod tests {
             let at = written.find(&format!("Pair::{name}(")).expect(&written);
             let line = written[..at].matches('\n').count() + 1;
             let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
-            let position = crate::Position::new(
+            let position = rawr_runtime::Position::new(
                 u16::try_from(line).expect("a short text"),
                 u16::try_from(column).expect("a short text"),
             );
             crate::resolve::Error::UnknownMember {
                 owner: "demo::Pair".into(),
                 member: name.into(),
-                reference: crate::Span::new(position, position),
+                reference: rawr_runtime::Span::new(position, position),
             }
         };
         let directory =
@@ -7528,8 +7537,8 @@ mod tests {
             modules: vec![(1, Box::new(["demo".into(), "pair".into()]))],
         };
         let sources = [
-            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
-            crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
         ];
         let (sum, half) = (error("sum"), error("half"));
         let demandable = |error: &crate::resolve::Error| match error {
@@ -7577,7 +7586,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_round_closes_an_opened_items_unheld_callees_of_its_crate() {
-        use crate::ImmutableString;
+        use rawr_runtime::ImmutableString;
         let module = |path: &str| -> Box<[ImmutableString]> {
             path.split("::").map(ImmutableString::from).collect()
         };
@@ -7679,8 +7688,10 @@ mod tests {
     /// its own (D1152.5).
     #[test]
     fn a_round_closes_over_the_alias_its_body_names() {
-        let module = |path: &str| -> Box<[crate::ImmutableString]> {
-            path.split("::").map(crate::ImmutableString::from).collect()
+        let module = |path: &str| -> Box<[rawr_runtime::ImmutableString]> {
+            path.split("::")
+                .map(rawr_runtime::ImmutableString::from)
+                .collect()
         };
         let mut included = std::collections::BTreeMap::new();
         included.insert(

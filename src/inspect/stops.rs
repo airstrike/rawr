@@ -12,8 +12,8 @@ use std::mem::Discriminant;
 
 use serde_json::{json, Value};
 
-use crate::ast::{ASTNode, Expr, Stmt};
-use crate::{Position, AST};
+use rawr_runtime::ast::{ASTNode, Expr, Stmt};
+use rawr_runtime::{Position, AST};
 
 /// Which node a step is at: a statement's or an expression's kind, so a
 /// node nested at the same position doesn't pause again.
@@ -94,14 +94,14 @@ impl Stops {
                 .map_or(function.name.as_str(), String::as_str);
             let first = stops.collect(function.body.iter(), Some(runs_as), locate);
             if let Some(first) = first.or_else(|| firsts.get(&function.name).copied()) {
-                let name = crate::naming::function_display_name(&function.name).to_owned();
+                let name = rawr_runtime::naming::function_display_name(&function.name).to_owned();
                 stops.functions.push((name, first));
             }
             let mut path = Vec::new();
             for statement in function.body.iter() {
                 statement.walk(&mut path, &mut |path: &[ASTNode]| {
                     if let Some(ASTNode::Expr(Expr::DynamicConstant(value, _))) = path.last()
-                        && let Some(pointer) = value.read_lock::<crate::FnPtr>()
+                        && let Some(pointer) = value.read_lock::<rawr_runtime::FnPtr>()
                         && pointer.is_anonymous()
                     {
                         // A root function the program also names by its
@@ -127,7 +127,7 @@ impl Stops {
     pub fn function_name(&self, name: &str) -> String {
         match self.closures.get(name) {
             Some(within) => format!("{}::{{{{closure}}}}", self.function_name(within)),
-            None => crate::naming::function_display_name(name).to_owned(),
+            None => rawr_runtime::naming::function_display_name(name).to_owned(),
         }
     }
 
@@ -265,7 +265,7 @@ fn paths(ast: &AST) -> HashMap<String, String> {
         .filter(|function| !function.name.contains("::"))
         .filter_map(|function| {
             let path = by_body.get(&function.body.position())?;
-            let shown = crate::naming::function_display_name(path);
+            let shown = rawr_runtime::naming::function_display_name(path);
             shown
                 .strip_suffix(function.name.as_str())?
                 .ends_with("::")
@@ -278,17 +278,17 @@ fn paths(ast: &AST) -> HashMap<String, String> {
 /// function the pointer calls, once each.
 pub(super) fn closures(
     statements: &[Stmt],
-    found: &mut Vec<crate::Shared<crate::ast::ScriptFuncDef>>,
+    found: &mut Vec<rawr_runtime::Shared<rawr_runtime::ast::ScriptFuncDef>>,
 ) {
     let mut path = Vec::new();
     for statement in statements {
         statement.walk(&mut path, &mut |path: &[ASTNode]| {
             if let Some(ASTNode::Expr(Expr::DynamicConstant(value, _))) = path.last()
-                && let Some(pointer) = value.read_lock::<crate::FnPtr>()
-                && let crate::types::fn_ptr::FnPtrType::Script(function) = pointer.typ()
+                && let Some(pointer) = value.read_lock::<rawr_runtime::FnPtr>()
+                && let rawr_runtime::types::fn_ptr::FnPtrType::Script(function) = pointer.typ()
                 && !found.iter().any(|known| known.name == function.name)
             {
-                found.push(crate::Shared::clone(function));
+                found.push(rawr_runtime::Shared::clone(function));
             }
             true
         });
@@ -489,11 +489,11 @@ mod tests {
 
     #[test]
     fn a_closure_is_named_by_the_function_it_is_written_in() {
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         #[allow(deprecated)]
         engine.register_debugger(
             |_, debugger| debugger,
-            |_, _, _, _, _| Ok(crate::debugger::DebuggerCommand::Continue),
+            |_, _, _, _, _| Ok(rawr_runtime::debugger::DebuggerCommand::Continue),
         );
         let ast = crate::package::Compiler::new(&engine)
             .compile("pub fn run() -> i64 { let f = |x: i64| x + 1; f(2) }\nrun()")
@@ -501,13 +501,13 @@ mod tests {
         let stops = super::Stops::of(&ast, &|_| None);
         let closure = ast
             .iter_fn_def()
-            .find(|function| crate::parser::is_anonymous_fn(&function.name))
+            .find(|function| rawr_runtime::parser::is_anonymous_fn(&function.name))
             .expect("the closure is a function of the program");
         // The function by its path, when the program also names it so.
         let run = ast
             .iter_fn_def()
-            .filter(|function| !crate::parser::is_anonymous_fn(&function.name))
-            .map(|function| crate::naming::function_display_name(&function.name))
+            .filter(|function| !rawr_runtime::parser::is_anonymous_fn(&function.name))
+            .map(|function| rawr_runtime::naming::function_display_name(&function.name))
             .max_by_key(|name| name.len())
             .expect("`run` is a function of the program");
         assert!(run.ends_with("run"), "{run}");
@@ -533,11 +533,11 @@ mod tests {
     fn a_destructuring_assignment_is_one_stop_on_its_line() {
         // Its `let` and its assignments are statements nested in the one
         // the program wrote (#2318).
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         #[allow(deprecated)]
         engine.register_debugger(
             |_, debugger| debugger,
-            |_, _, _, _, _| Ok(crate::debugger::DebuggerCommand::Continue),
+            |_, _, _, _, _| Ok(rawr_runtime::debugger::DebuggerCommand::Continue),
         );
         let ast = crate::package::Compiler::new(&engine)
             .compile(

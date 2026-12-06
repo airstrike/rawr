@@ -1,0 +1,131 @@
+[package]
+name = "rawr-runtime"
+version = "0.5.24"
+rust-version = "1.95.0"
+edition = "2024"
+authors = ["Andy Terra"]
+description = "rawr's runtime: values, the interpreter and native interop"
+homepage = "https://github.com/airstrike/rawr"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+readme = "../README.md"
+keywords = ["scripting", "scripting-language", "interpreter", "hot-reload"]
+categories = ["development-tools", "parser-implementations"]
+# Only one rawr-runtime is ever in a build, and its build script hands its
+# digests to rawr's (`DEP_RAWR_RUNTIME_*`).
+links = "rawr_runtime"
+
+[dependencies]
+# A project's runner links this crate beside the project's own crates, and any
+# feature added here makes a second smallvec, with every crate above it.
+smallvec = { version = "1.7.0", default-features = false }
+thin-vec = { version = "0.2.13", default-features = false }
+ahash = { version = "0.8.4", default-features = false, features = ["std", "compile-time-rng"] }
+num-traits = { version = "0.2.14", default-features = false, features = ["std"] }
+# A project's runner links this crate beside the project's own crates, and any
+# feature added here makes a second once_cell.
+once_cell = { version = "1.20.1", default-features = false, features = ["std"] }
+bitflags = { version = "2.3.3", default-features = false }
+# A crate's result that borrows the values a runner lends it lives beside
+# them in one value (#846).
+self_cell = "1.2"
+sha2 = { version = "0.10.9", default-features = false }
+smartstring = { version = "1.0.0", default-features = false, features = ["std"] }
+rawr_codegen = { version = "0.5.24", path = "../codegen" }
+rawr-std-table = { path = "../std-table" }
+rawr_identity = { package = "rawr-identity", path = "../identity", optional = true }
+thiserror = { version = "2", optional = true }
+# The `syntax` feature parses what a `#[cfg]` leaves out, as rustc does.
+syn = { version = "2.0.0", default-features = false, features = ["full", "parsing"], optional = true }
+proc-macro2 = { version = "1.0.60", default-features = false, features = ["span-locations"], optional = true }
+
+serde = { version = "1.0.136", default-features = false, features = ["derive", "alloc"], optional = true }
+serde_json = { version = "1.0.45", default-features = false, features = ["alloc"] }
+# Reports render as rustc renders its own, with the crate rustc renders with.
+annotate-snippets = "0.12"
+unicode-xid = { version = "0.2.0", default-features = false, optional = true }
+rust_decimal = { version = "1.24.0", default-features = false, features = ["maths"], optional = true }
+getrandom = { version = "0.3.4", optional = true }
+document-features = { version = "0.2.0", optional = true }
+arbitrary = { version = "1.3.2", optional = true, features = ["derive"] }
+
+[features]
+
+## Default features: uses runtime random numbers for hashing.
+default = ["std", "ahash/runtime-rng"] # ahash/runtime-rng trumps ahash/compile-time-rng
+## Always on. The name stays because generated runner manifests enable it.
+## Without the default features, hashing uses a compile-time random number.
+std = []
+## The crate interop a runner's native bindings use (`island`, `object`,
+## `stored`, `piece`, the host registry's crate parts). It pulls in no
+## importer: the importer vocabulary the runtime stores is rawr-identity's
+## (D1170.6, D1171). It takes serde for the values a runner keeps, but not
+## the `serde` feature, which turns on serde in smallvec, smartstring and
+## thin-vec: a runner links those beside the project's own, which a feature
+## added here would split.
+rust-import = ["dep:thiserror", "dep:rawr_identity", "dep:serde", "serde?/std", "serde?/rc"]
+
+## Report a syntax error in an item a `#[cfg]` leaves out, as rustc parses
+## every item before it drops those. `rawr` turns it on; a project's runner
+## does not, since `rawr` parsed the program first.
+syntax = ["dep:syn", "dep:proc-macro2"]
+
+## The runtime's test helpers, as plain public items, for the tests of the
+## crates above it (D1176.5).
+test-fixtures = []
+
+#! ### Enable Special Functionalities
+
+## Add support for the [`Decimal`](https://crates.io/crates/rust_decimal) data type.
+decimal = ["rust_decimal"]
+## Enable serialization/deserialization of Rawr data types via [`serde`](https://crates.io/crates/serde).
+serde = ["dep:serde", "smartstring/serde", "smallvec/serde", "thin-vec/serde"]
+## Allow [Unicode Standard Annex #31](https://unicode.org/reports/tr31/) for identifiers.
+unicode-xid-ident = ["unicode-xid"]
+## Enable functions metadata (including doc-comments); implies [`serde`](#feature-serde).
+metadata = ["serde", "rawr_codegen/metadata", "smartstring/serde"]
+## Expose internal data structures (e.g. `AST` nodes).
+internals = []
+## Enable the debugging interface (implies [`internals`](#feature-internals)).
+debugging = ["internals"]
+## Run every program a universe loads under a debugger its host asks
+## (D1057, D1071). Only the debugger build of the browser universe enables
+## it.
+browser-debugger = ["debugging"]
+## Enable fuzzing via the [`arbitrary`](https://crates.io/crates/arbitrary) crate.
+fuzz = ["arbitrary", "rust_decimal?/rust-fuzz", "serde", "grain"]
+## Enable the experimental `grain` bytecode VM
+grain = []
+
+#! ### JavaScript Interface for WASM
+
+## Use [`wasm-bindgen`](https://crates.io/crates/wasm-bindgen) as JavaScript interface.
+wasm-bindgen = ["getrandom/wasm_js"]
+
+#! ### Features used in testing environments only
+
+## Compiled with a non-stable compiler (i.e. beta or nightly)
+unstable = []
+
+## Running under a testing environment.
+testing-environ = []
+
+## Count the locks `benches/locks` reads. Only that bench enables it;
+## without it each counted site compiles to nothing.
+lock-counters = []
+
+# A script call evaluates on a stack grown on demand, so the call-depth limit,
+# not a debug build's frame sizes or the host thread's stack, ends recursion.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+stacker = "0.1.15"
+
+# A runner clears its signal mask and leaves with `_exit` (#1755). stacker
+# already links this libc, with these features.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.156"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-time = { version = "1.1.0" } # WASM implementation of std::time::Instant
+
+[package.metadata.docs.rs]
+features = ["document-features", "metadata", "serde", "internals", "decimal", "debugging"]

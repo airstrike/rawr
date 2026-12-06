@@ -22,7 +22,7 @@ impl<'a> Parser<'a> {
         if native {
             return None;
         }
-        let written = crate::tokenizer::raw_names(name);
+        let written = rawr_runtime::tokenizer::raw_names(name);
         let reference = Span::new(at.start(), text_end(at.start(), &written));
         if let Some(error) =
             self.trait_as_value(name, "function, tuple struct or tuple variant", reference)
@@ -67,7 +67,8 @@ impl<'a> Parser<'a> {
         let Some(here) = self.models.namespaces.get(&self.models.context) else {
             return Vec::new();
         };
-        let path = |source: &crate::program::source::Id, header: &crate::item::Header| {
+        let path = |source: &rawr_runtime::program::source::Id,
+                    header: &rawr_runtime::item::Header| {
             let namespace = self.models.namespaces.get(source)?;
             (*source != self.models.context
                 && namespace.package == here.package
@@ -140,7 +141,7 @@ impl<'a> Parser<'a> {
             binding.map(|binding| binding.qualified.as_str()),
         )?;
         let qualified = match qualified
-            .strip_prefix(crate::std_facade::ROOT)
+            .strip_prefix(rawr_runtime::std_facade::ROOT)
             .and_then(|rest| rest.strip_prefix("::"))
         {
             Some(rest) => format!("std::{rest}"),
@@ -190,7 +191,7 @@ impl<'a> Parser<'a> {
         expected: &'static str,
         reference: Span,
     ) -> Option<Error> {
-        let written = crate::tokenizer::raw_names(name);
+        let written = rawr_runtime::tokenizer::raw_names(name);
         let std_macro = || {
             let first = name.split("::").next().unwrap_or(name);
             let binding = self.models.import(first);
@@ -217,13 +218,13 @@ impl<'a> Parser<'a> {
         expected: &'static str,
         reference: Span,
     ) -> Option<Error> {
-        let written = crate::tokenizer::raw_names(name);
+        let written = rawr_runtime::tokenizer::raw_names(name);
         let std_trait = || {
             let first = name.split("::").next().unwrap_or(name);
             let binding = self.models.import(first);
             let binding = binding.map(|binding| binding.qualified.as_str());
             crate::resolve::std_path::qualified(&written, binding).is_some_and(|path| {
-                crate::std_table::path(&path, crate::std_table::Namespace::Type)
+                rawr_runtime::std_table::path(&path, rawr_runtime::std_table::Namespace::Type)
                     .is_some_and(|path| path.kind == "trait")
             })
         };
@@ -266,7 +267,7 @@ impl<'a> Parser<'a> {
         if let Some(error) = self.expected_operator(Continuation::Path) {
             return error;
         }
-        let written = crate::tokenizer::raw_names(name);
+        let written = rawr_runtime::tokenizer::raw_names(name);
         let reference = Span::new(at.start(), text_end(at.start(), &written));
         if let Some(error) = self.module_value(name, reference) {
             return error;
@@ -314,7 +315,7 @@ impl<'a> Parser<'a> {
             }
             // A glob is its module path and `*`: the proof enumerates the
             // module's traits from the crate's complete exports.
-            if let crate::item::UseTree::Glob { prefix, .. } = &used.tree {
+            if let rawr_runtime::item::UseTree::Glob { prefix, .. } = &used.tree {
                 paths.push(
                     prefix
                         .segments

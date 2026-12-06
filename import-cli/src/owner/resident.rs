@@ -421,7 +421,7 @@ impl Work {
         Self {
             parsed: cells.counts().parsed,
             api: rawr_import::progress::work(),
-            registered: rawr::Engine::registered_facades(),
+            registered: rawr_runtime::Engine::registered_facades(),
             roots: rawr_watch::derived_roots(),
             compared: rawr::package::compare_reads(),
             loads: rawr::package::Graph::loads(),
@@ -533,11 +533,11 @@ pub(super) fn attempt(
     refresh_required: bool,
     watched: &mut Watched,
     scope: &Scope,
-    parser: &rawr::Engine,
+    parser: &rawr_runtime::Engine,
     cells: &rawr::package::Cells,
     answers: &mut rawr::project::cargo::Answers,
-    diagnostic: &rawr::diagnostic::Source,
-) -> Result<Attempt, rawr::diagnostic::Report> {
+    diagnostic: &rawr_runtime::diagnostic::Source,
+) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
     let native_change = adapter.resident_change(native_baseline);
     let native_current = native_change.is_none();
     // A save that changes only the program's sources compiles the last
@@ -716,7 +716,7 @@ pub(super) fn attempt(
         _ if !adapter.is_current(watch_request) => Ok(Attempt::Settled),
         // The error the runner's compile found, in its own file, as the
         // owner's own compile reports it (#397).
-        resident::Outcome::Source(report) => Err(rawr::diagnostic::Report::decode(&report)
+        resident::Outcome::Source(report) => Err(rawr_runtime::diagnostic::Report::decode(&report)
             .unwrap_or_else(|error| super::framework(error, diagnostic.clone()))),
         resident::Outcome::Resource(reason) => Err(super::framework(reason, diagnostic.clone())),
     }
@@ -728,8 +728,8 @@ pub(super) fn attempt(
 fn obsolete(
     adapter: &mut rawr_watch::Adapter,
     request: &rawr::reload::scheduler::Request,
-    diagnostic: &rawr::diagnostic::Source,
-) -> Result<Attempt, rawr::diagnostic::Report> {
+    diagnostic: &rawr_runtime::diagnostic::Source,
+) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
     if adapter.is_current(request) {
         adapter
             .observe(std::time::Instant::now())
@@ -742,8 +742,8 @@ fn failed(
     error: crate::native::Error,
     adapter: &mut rawr_watch::Adapter,
     request: &rawr::reload::scheduler::Request,
-    diagnostic: &rawr::diagnostic::Source,
-) -> Result<Attempt, rawr::diagnostic::Report> {
+    diagnostic: &rawr_runtime::diagnostic::Source,
+) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
     use crate::native::Error;
     use rawr_import::process::RunnerError;
     // The runner's own watcher revoked the commit: same race as `obsolete`.

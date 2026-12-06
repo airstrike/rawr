@@ -4,7 +4,7 @@
 
 use crate::package::Compiler;
 use crate::resolve::{Callee, Category, Error};
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// The resolution error, and the report as `rawr` prints it, of compiling
 /// `source`.

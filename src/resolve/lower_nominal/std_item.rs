@@ -8,7 +8,7 @@ impl<'a> Parser<'a> {
     /// The type Rawr's std holds at `path` under its root, as
     /// `num::IntErrorKind`.
     pub(super) fn std_held(&self, path: &str) -> Option<Ty> {
-        let path = format!("{}::{path}", crate::std_facade::ROOT);
+        let path = format!("{}::{path}", rawr_runtime::std_facade::ROOT);
         let definition = self.models.host.type_(&path)?.clone();
         Some(Ty::Host {
             proof: HostTyProof::new(
@@ -39,7 +39,7 @@ impl<'a> Parser<'a> {
         };
         let checked = crate::resolve::std_path::check(
             &path,
-            crate::std_table::Namespace::Value,
+            rawr_runtime::std_table::Namespace::Value,
             kind,
             reference,
         );
@@ -65,12 +65,12 @@ impl<'a> Parser<'a> {
         };
         let method = match crate::resolve::std_path::check(
             path,
-            crate::std_table::Namespace::Value,
+            rawr_runtime::std_table::Namespace::Value,
             "function",
             reference,
         ) {
             Err(_) => true,
-            Ok(Some(crate::std_table::Resolved::Member {
+            Ok(Some(rawr_runtime::std_table::Resolved::Member {
                 member: Some(member),
                 ..
             })) => member.receiver().is_some(),
@@ -78,8 +78,8 @@ impl<'a> Parser<'a> {
         };
         method
             && matches!(
-                crate::resolve::std_path::check(owner, crate::std_table::Namespace::Type, "type", reference),
-                Ok(Some(crate::std_table::Resolved::Path(resolved))) if resolved.is_type()
+                crate::resolve::std_path::check(owner, rawr_runtime::std_table::Namespace::Type, "type", reference),
+                Ok(Some(rawr_runtime::std_table::Resolved::Path(resolved))) if resolved.is_type()
             )
     }
 
@@ -98,7 +98,7 @@ impl<'a> Parser<'a> {
             return Some(written);
         };
         let root = binding.qualified.split("::").next().unwrap_or_default();
-        (matches!(binding.target, item::Import::Module) && crate::std_table::is_root(root))
+        (matches!(binding.target, item::Import::Module) && rawr_runtime::std_table::is_root(root))
             .then(|| format!("{}{}", binding.qualified, &written[first.len()..]))
     }
 
@@ -155,7 +155,7 @@ impl<'a> Parser<'a> {
             binding.map(|binding| binding.qualified.as_str()),
         )?;
         // A prelude name reads as written; another as its std path.
-        let shown = if binding.is_none() && !crate::std_table::is_root(first) {
+        let shown = if binding.is_none() && !rawr_runtime::std_table::is_root(first) {
             name
         } else {
             qualified.as_str()
@@ -163,7 +163,7 @@ impl<'a> Parser<'a> {
         crate::resolve::std_path::not_yet(
             &qualified,
             shown,
-            crate::std_table::Namespace::Value,
+            rawr_runtime::std_table::Namespace::Value,
             reference,
         )
     }
@@ -193,7 +193,7 @@ impl<'a> Parser<'a> {
         crate::resolve::std_path::not_yet(
             &binding.qualified,
             &binding.qualified,
-            crate::std_table::Namespace::Type,
+            rawr_runtime::std_table::Namespace::Type,
             reference,
         )
     }
@@ -228,7 +228,9 @@ impl<'a> Parser<'a> {
         }
         let binding = self.models.import(name);
         if binding.is_some_and(|binding| {
-            !crate::std_table::is_root(binding.qualified.split("::").next().unwrap_or_default())
+            !rawr_runtime::std_table::is_root(
+                binding.qualified.split("::").next().unwrap_or_default(),
+            )
         }) {
             return None;
         }
@@ -237,12 +239,13 @@ impl<'a> Parser<'a> {
             binding.map(|binding| binding.qualified.as_str()),
         )?;
         let segments = qualified.split("::").collect::<Vec<_>>();
-        let crate::std_table::Resolved::Path(path) =
-            crate::std_table::resolve(&segments, crate::std_table::Namespace::Value).ok()?
+        let rawr_runtime::std_table::Resolved::Path(path) =
+            rawr_runtime::std_table::resolve(&segments, rawr_runtime::std_table::Namespace::Value)
+                .ok()?
         else {
             return None;
         };
-        if path.kind != "fn" || path.stability != crate::std_table::Stability::Stable {
+        if path.kind != "fn" || path.stability != rawr_runtime::std_table::Stability::Stable {
             return None;
         }
         let use_ = if called {
@@ -259,12 +262,13 @@ impl<'a> Parser<'a> {
                 .is_none()
                 .then_some(Use::Value)?
         };
-        let declaration = crate::std_table::item(path.definition)?.declaration();
-        let inputs =
-            crate::std_table::split_list(crate::std_table::Declared::parse(declaration)?.inputs)
-                .into_iter()
-                .filter(|input| !input.trim().is_empty())
-                .count();
+        let declaration = rawr_runtime::std_table::item(path.definition)?.declaration();
+        let inputs = rawr_runtime::std_table::split_list(
+            rawr_runtime::std_table::Declared::parse(declaration)?.inputs,
+        )
+        .into_iter()
+        .filter(|input| !input.trim().is_empty())
+        .count();
         Some(StdFunction {
             skip,
             turbofish,
@@ -497,14 +501,15 @@ impl<'a> Parser<'a> {
             #[cfg(feature = "rust-import")]
             Ty::Host { proof, arguments } => {
                 // A private item's facade path is its module's under the
-                // registry (`crate::naming::REGISTRY`), which re-exports it
-                // from `crate::naming::ITEMS`: its definition's path is the
+                // registry (`rawr_runtime::naming::REGISTRY`), which re-exports it
+                // from `rawr_runtime::naming::ITEMS`: its definition's path is the
                 // module's.
                 let path = proof.definition.path();
                 let path = path
                     .split("::")
                     .filter(|segment| {
-                        *segment != crate::naming::REGISTRY && *segment != crate::naming::ITEMS
+                        *segment != rawr_runtime::naming::REGISTRY
+                            && *segment != rawr_runtime::naming::ITEMS
                     })
                     .collect::<Vec<_>>();
                 if path.iter().any(|segment| segment.starts_with("__rawr")) {
@@ -957,7 +962,7 @@ impl<'a> Parser<'a> {
             || self.models.import(first).is_some();
         // A macro is std's at its crate's root, wherever it is defined:
         // core's `format_args` is `core::macros::builtin::format_args`.
-        let std = if crate::std_table::is_root(first) && !local {
+        let std = if rawr_runtime::std_table::is_root(first) && !local {
             path.clone().into()
         } else {
             self.std_alias(&first.into(), &path)?
@@ -983,7 +988,7 @@ impl<'a> Parser<'a> {
             return None;
         }
         let (path, path_span, next) = self.peek_path(first, point_span(position));
-        if next != Some(Token::Bang) || crate::std_table::is_root(first) {
+        if next != Some(Token::Bang) || rawr_runtime::std_table::is_root(first) {
             return None;
         }
         let qualified = match self.models.import(first) {
@@ -1008,7 +1013,7 @@ impl<'a> Parser<'a> {
     /// the resolver spells it. `None` for any other path.
     pub(super) fn std_spelled(&self, span: Span) -> Option<Vec<(Token, Position)>> {
         let spelled = self.models.qualified_rust(span)?;
-        if !crate::std_table::is_root(spelled.first()?) {
+        if !rawr_runtime::std_table::is_root(spelled.first()?) {
             return None;
         }
         let at = span.start();
@@ -1033,7 +1038,7 @@ impl<'a> Parser<'a> {
         let path = self.std_scoped(name)?;
         let spelling = crate::resolve::std_path::check(
             &path,
-            crate::std_table::Namespace::Type,
+            rawr_runtime::std_table::Namespace::Type,
             "type",
             Span::NONE,
         )
@@ -1044,7 +1049,7 @@ impl<'a> Parser<'a> {
             self.models.get(spelling).is_some() || self.models.import(spelling).is_some();
         (spelling != name
             && !shadowed
-            && crate::std_table::prelude(crate::resolve::std_path::EDITION)
+            && rawr_runtime::std_table::prelude(crate::resolve::std_path::EDITION)
                 .any(|prelude| prelude.path.rsplit("::").next() == Some(spelling)))
         .then_some(spelling)
     }
@@ -1060,16 +1065,16 @@ impl<'a> Parser<'a> {
             None => name.to_owned(),
         };
         let std = self.models.host.std_alias(&qualified)?;
-        if !crate::std_table::is_root(std.split("::").next()?) || *std == *qualified {
+        if !rawr_runtime::std_table::is_root(std.split("::").next()?) || *std == *qualified {
             return None;
         }
         // An item defined in a private module, or a member of one, goes by
         // a path std writes.
-        let std = match crate::std_table::any(&std) {
+        let std = match rawr_runtime::std_table::any(&std) {
             None => std::iter::once(std.len())
                 .chain(std.rmatch_indices("::").map(|(end, _)| end))
                 .find_map(|end| {
-                    let public = crate::std_table::public_path(&std[..end])?;
+                    let public = rawr_runtime::std_table::public_path(&std[..end])?;
                     Some(ImmutableString::from(format!("{public}{}", &std[end..])))
                 })
                 .unwrap_or(std),
@@ -1082,13 +1087,13 @@ impl<'a> Parser<'a> {
         // crate's `Span`, goes by its std path (#344).
         let prelude = |name: &str| {
             self.models.get(name).is_none()
-                && crate::std_table::prelude(crate::resolve::std_path::EDITION)
+                && rawr_runtime::std_table::prelude(crate::resolve::std_path::EDITION)
                     .any(|prelude| prelude.path.rsplit("::").next() == Some(name))
         };
         let spelled = |path: &str| {
             crate::resolve::std_path::check(
                 path,
-                crate::std_table::Namespace::Type,
+                rawr_runtime::std_table::Namespace::Type,
                 "type",
                 Span::NONE,
             )

@@ -1,7 +1,7 @@
-use rawr::{Engine, INT};
+use rawr_runtime::{Engine, INT};
 
-use rawr::FLOAT;
 use rawr::package::Compiler;
+use rawr_runtime::FLOAT;
 
 const EPSILON: FLOAT = FLOAT::EPSILON;
 

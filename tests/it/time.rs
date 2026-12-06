@@ -1,6 +1,6 @@
-use rawr::FLOAT;
 use rawr::package::Compiler;
-use rawr::{Engine, INT};
+use rawr_runtime::FLOAT;
+use rawr_runtime::{Engine, INT};
 
 #[test]
 fn test_timestamp() {

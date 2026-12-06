@@ -245,7 +245,7 @@ impl {path} for {defaults} {{
     let mut text = format!(
         "/// The runner's one stand-in for `{dynamic}`: a program's value of any type, \
          whose impl each method calls (#2698).
-pub struct {name}(pub __rawr_internal::crossing::Object);
+pub struct {name}(pub __rawr_runtime::crossing::Object);
 {impls}"
     );
     if traits
@@ -257,7 +257,7 @@ pub struct {name}(pub __rawr_internal::crossing::Object);
             "
 /// The value of a [`{name}`] where a provided method its impl doesn't
 /// write runs the trait's body, which calls the impl's required methods.
-pub struct {defaults}(pub __rawr_internal::crossing::Object);
+pub struct {defaults}(pub __rawr_runtime::crossing::Object);
 {required_impls}"
         )
         .map_err(request::unwritable)?;
@@ -373,7 +373,7 @@ fn program_arm(object: &Object, rust: &str) -> Result<Option<String>, request::E
     };
     let owner = owner(object.pointer());
     Ok(Some(format!(
-        "Ok::<{rust}, Error>({owner}({name}(__rawr_internal::crossing::Object::new(inner))))"
+        "Ok::<{rust}, Error>({owner}({name}(__rawr_runtime::crossing::Object::new(inner))))"
     )))
 }
 
@@ -522,7 +522,7 @@ pub(super) fn render_owned(
     if object.pointer() == Pointer::StandIn {
         return write!(
             output,
-            "{{ let value = {value}; match __rawr_internal::object::Coerced::of(&value) {{ Some((inner, tag)) if tag.as_str() == {PROGRAM:?} => Ok::<{rust}, Error>({rust}(__rawr_internal::crossing::Object::new(inner))), _ => Err(Error::TypeMismatch) }} }}"
+            "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) if tag.as_str() == {PROGRAM:?} => Ok::<{rust}, Error>({rust}(__rawr_runtime::crossing::Object::new(inner))), _ => Err(Error::TypeMismatch) }} }}"
         )
         .map_err(request::unwritable);
     }
@@ -573,7 +573,7 @@ pub(super) fn render_owned(
     };
     write!(
         output,
-        "{{ let value = {value}; match __rawr_internal::object::Coerced::of(&value) {{ Some((inner, tag)) => match tag.as_str() {{ {arms}_ => Err(Error::TypeMismatch) }}, None => value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| {given}) }} }}"
+        "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) => match tag.as_str() {{ {arms}_ => Err(Error::TypeMismatch) }}, None => value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| {given}) }} }}"
     )
     .map_err(request::unwritable)
 }
@@ -606,7 +606,7 @@ fn arm(
         }
         // A static's place, of a body or of native code (D862).
         (Kind::Native(path), Pointer::Lasting) => format!(
-            "__rawr_internal::place::statics::lasting::<{path}>(&inner).map(|lasting| -> {rust} {{ lasting }}).ok_or_else(|| Error::Value(\"borrowed value does not live long enough (E0597)\".to_owned()))"
+            "__rawr_runtime::place::statics::lasting::<{path}>(&inner).map(|lasting| -> {rust} {{ lasting }}).ok_or_else(|| Error::Value(\"borrowed value does not live long enough (E0597)\".to_owned()))"
         ),
         // The value the pointer holds, moved out of its slot.
         (Kind::Native(path), pointer) => {
@@ -680,7 +680,7 @@ fn callable_arm(object: &Object, rust: &str) -> Result<Option<String>, request::
     let dynamic = object_type(object).ok_or_else(|| request::drift("a trait object's type"))?;
     Ok(Some(match object.pointer() {
         Pointer::Lasting | Pointer::Shared => format!(
-            "match __rawr_internal::object::lasting::<{dynamic}, Error>(&inner, || -> Result<Box<{dynamic}>, Error> {{ let made = {closure}; Ok(Box::new(made)) }}) {{ Some(made) => made.map(|lasting| -> {rust} {{ lasting }}), None => Err(Error::Value(\"borrowed value does not live long enough (E0597)\".to_owned())) }}"
+            "match __rawr_runtime::object::lasting::<{dynamic}, Error>(&inner, || -> Result<Box<{dynamic}>, Error> {{ let made = {closure}; Ok(Box::new(made)) }}) {{ Some(made) => made.map(|lasting| -> {rust} {{ lasting }}), None => Err(Error::Value(\"borrowed value does not live long enough (E0597)\".to_owned())) }}"
         ),
         pointer => {
             let owner = owner(pointer);
@@ -722,7 +722,7 @@ pub(super) fn render_lent_input(
                 Kind::Arguments => {
                     writeln!(
                         kept,
-                        "    let argument_{local}_text = __rawr_internal::object::Coerced::of(&argument_{local}_value).filter(|(_, tag)| tag.as_str() == {ARGUMENTS:?}).and_then(|(inner, _)| inner.try_cast_result::<ImmutableString>().ok());
+                        "    let argument_{local}_text = __rawr_runtime::object::Coerced::of(&argument_{local}_value).filter(|(_, tag)| tag.as_str() == {ARGUMENTS:?}).and_then(|(inner, _)| inner.try_cast_result::<ImmutableString>().ok());
     let argument_{local}_str: &str = argument_{local}_text.as_ref().map_or(\"\", |text| text.as_str());
     let argument_{local}_arguments = ::core::format_args!(\"{{}}\", argument_{local}_str);"
                     )
@@ -748,7 +748,7 @@ pub(super) fn render_lent_input(
                     )
                     .map_err(request::unwritable)?;
                     format!(
-                        "match __rawr_internal::place::statics::lasting::<{path}>(&inner) {{ Some(lasting) => lasting, None => {{ argument_{local}_shared_{position} = inner.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.share::<{path}>(handle))?; &*argument_{local}_shared_{position} }} }}"
+                        "match __rawr_runtime::place::statics::lasting::<{path}>(&inner) {{ Some(lasting) => lasting, None => {{ argument_{local}_shared_{position} = inner.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.share::<{path}>(handle))?; &*argument_{local}_shared_{position} }} }}"
                     )
                 }
             };
@@ -778,7 +778,7 @@ pub(super) fn render_lent_input(
     if let Some(name) = stand_in(object)? {
         write!(
             arms,
-            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}(__rawr_internal::crossing::Object::new(inner))); &*argument_{local}_made }}, "
+            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}(__rawr_runtime::crossing::Object::new(inner))); &*argument_{local}_made }}, "
         )
         .map_err(request::unwritable)?;
     }
@@ -797,7 +797,7 @@ pub(super) fn render_lent_input(
 {kept}    let argument_{local}_lasting: {lasting};
     #[allow(unused_variables, unused_mut)]
     let mut argument_{local}_held: PlaceHeld<{boxed}>;
-    let argument_{local}: {rust} = match (__rawr_internal::object::Coerced::of(&argument_{local}_value), {lent}) {{
+    let argument_{local}: {rust} = match (__rawr_runtime::object::Coerced::of(&argument_{local}_value), {lent}) {{
         (Some((inner, tag)), _) => match tag.as_str() {{ {arms}_ => return Err(Error::TypeMismatch) }},
         (None, Some(object)) => object,
         (None, None) => {{
@@ -833,7 +833,7 @@ fn render_lent_mutable(
     let boxed = rust_type(&object.behind(Pointer::Boxed)).ok_or_else(unwritten)?;
     let arms = match stand_in(object)? {
         Some(name) => format!(
-            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}(__rawr_internal::crossing::Object::new(inner))); &mut *argument_{local}_made }}, "
+            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}(__rawr_runtime::crossing::Object::new(inner))); &mut *argument_{local}_made }}, "
         ),
         None => String::new(),
     };
@@ -849,7 +849,7 @@ fn render_lent_mutable(
     let mut argument_{local}_made: {boxed};
     #[allow(unused_variables, unused_mut)]
     let mut argument_{local}_held: PlaceHeld<{boxed}>;
-    let argument_{local}: {rust} = match (__rawr_internal::object::Coerced::of(&argument_{local}_value), {lent}) {{
+    let argument_{local}: {rust} = match (__rawr_runtime::object::Coerced::of(&argument_{local}_value), {lent}) {{
         (Some((inner, tag)), _) => match tag.as_str() {{ {arms}_ => return Err(Error::TypeMismatch) }},
         (None, Some(object)) => object,
         (None, None) => {{
@@ -967,7 +967,7 @@ pub(super) fn lent_slice(
     Ok(Lent {
         open: format!(
             "\n        let argument_{local}_texts: Vec<&str> = argument_{local}_made.iter().filter_map(|held| {text}).collect();
-        with_arguments(&argument_{local}_texts, Vec::new(), |argument_{local}_arguments| -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
+        with_arguments(&argument_{local}_texts, Vec::new(), |argument_{local}_arguments| -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
         let argument_{local}_objects: Vec<&({dynamic})> = argument_{local}_arguments.iter().map(|arguments| *arguments as &({dynamic})).collect();
         let mut argument_{local}_next = argument_{local}_objects.iter().copied();
         {lend}.map_err(runtime_error)?;
@@ -1018,7 +1018,7 @@ fn held_element(
             held_element(inner, "inner", &mut held)?;
             write!(
                 output,
-                "{{ let mut value = {value}; match __rawr_internal::option::take(&mut value).ok_or(Error::TypeMismatch)? {{ None => Ok(None), Some(inner) => ({held}).map(Some) }} }}"
+                "{{ let mut value = {value}; match __rawr_runtime::option::take(&mut value).ok_or(Error::TypeMismatch)? {{ None => Ok(None), Some(inner) => ({held}).map(Some) }} }}"
             )
             .map_err(request::unwritable)
         }
@@ -1081,7 +1081,7 @@ fn held_object(object: &Object, value: &str, output: &mut String) -> Result<(), 
                     format!("({converted}).map(|made| {held}::Made(Box::new(made)))")
                 }
                 Kind::Native(path) => format!(
-                    "match __rawr_internal::place::statics::lasting::<{path}>(&inner) {{ Some(lasting) => Ok({held}::Lasting(lasting)), None => inner.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.share::<{path}>(handle)).map(|shared| {held}::Shared(shared)) }}"
+                    "match __rawr_runtime::place::statics::lasting::<{path}>(&inner) {{ Some(lasting) => Ok({held}::Lasting(lasting)), None => inner.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.share::<{path}>(handle)).map(|shared| {held}::Shared(shared)) }}"
                 ),
                 Kind::Arguments => format!(
                     "inner.try_cast_result::<ImmutableString>().map_err(|_| Error::TypeMismatch).map({held}::Text)"
@@ -1101,13 +1101,13 @@ fn held_object(object: &Object, value: &str, output: &mut String) -> Result<(), 
     if let Some(name) = stand_in(object)? {
         write!(
             arms,
-            "{PROGRAM:?} => Ok({held}::Made(Box::new({name}(__rawr_internal::crossing::Object::new(inner))))), "
+            "{PROGRAM:?} => Ok({held}::Made(Box::new({name}(__rawr_runtime::crossing::Object::new(inner))))), "
         )
         .map_err(request::unwritable)?;
     }
     write!(
         output,
-        "{{ let value = {value}; match __rawr_internal::object::Coerced::of(&value) {{ Some((inner, tag)) => match tag.as_str() {{ {arms}_ => Err(Error::TypeMismatch) }}, None => value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.take::<{lasting}>(handle)).map({held}::Lasting) }} }}"
+        "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) => match tag.as_str() {{ {arms}_ => Err(Error::TypeMismatch) }}, None => value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.take::<{lasting}>(handle)).map({held}::Lasting) }} }}"
     )
     .map_err(request::unwritable)
 }

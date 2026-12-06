@@ -8,8 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::item;
-use crate::ImmutableString;
+use rawr_runtime::item;
+use rawr_runtime::ImmutableString;
 
 /// The private items of one marked module that native modules below it
 /// name, by the paths their sources write.
@@ -89,9 +89,9 @@ impl Seen {
 /// The spans of what `item` declares that native code sees when it sees
 /// `names`: a type's, an alias's or a trait's whole text, a function's
 /// signature, and the signatures of the methods of a type it sees.
-fn declarations(item: &item::Parsed, names: &BTreeSet<String>) -> Vec<crate::Span> {
+fn declarations(item: &item::Parsed, names: &BTreeSet<String>) -> Vec<rawr_runtime::Span> {
     let signature = |function: &item::Function| {
-        crate::Span::new(function.span.start(), function.body_span.start())
+        rawr_runtime::Span::new(function.span.start(), function.body_span.start())
     };
     match item {
         item::Parsed::Struct(declared) if names.contains(declared.name.text.as_str()) => {

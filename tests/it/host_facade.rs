@@ -1,7 +1,8 @@
-use rawr::host::{self, facade, item, signature, type_ref};
 use rawr::package::Compiler;
+use rawr::resolve;
 use rawr::resolve::compile;
-use rawr::{Engine, Position, capability, receiver, resolve};
+use rawr_runtime::host::{self, facade, item, signature, type_ref};
+use rawr_runtime::{Engine, Position, capability, receiver};
 
 #[test]
 fn facade_finish_produces_order_independent_structural_proofs() {

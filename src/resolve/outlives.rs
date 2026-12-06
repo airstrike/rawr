@@ -3,7 +3,7 @@
 //! signature's types require (T170): "lifetime may not live long enough",
 //! and E0621.
 
-use crate::{ImmutableString, Span};
+use rawr_runtime::{ImmutableString, Span};
 
 /// rustc's report of a returned value that breaks what its function's
 /// signature requires.
@@ -383,11 +383,11 @@ impl Report {
         }
     }
 
-    /// rustc's code, or [`crate::diagnostic::code::LIFETIME`] for its "lifetime may
+    /// rustc's code, or [`rawr_runtime::diagnostic::code::LIFETIME`] for its "lifetime may
     /// not live long enough".
     pub(crate) const fn code(&self) -> &'static str {
         match self {
-            Self::NotLongEnough { .. } => crate::diagnostic::code::LIFETIME,
+            Self::NotLongEnough { .. } => rawr_runtime::diagnostic::code::LIFETIME,
             Self::Explicit { .. } => "E0621",
         }
     }

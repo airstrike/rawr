@@ -5,8 +5,8 @@
 //! Self`, which no type has and no call reaches (#191).
 
 use super::item;
-use crate::resolved;
-use crate::{program, ImmutableString, Span};
+use rawr_runtime::resolved;
+use rawr_runtime::{program, ImmutableString, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The traits the resolver knows, by name, each with its source.
@@ -116,7 +116,7 @@ fn check(
         .iter()
         .map(|generic| parameter(&generic.name))
         .collect::<Box<[_]>>();
-    let self_name = crate::item::Name {
+    let self_name = rawr_runtime::item::Name {
         text: "Self".into(),
         span: declared.name.span,
     };
@@ -168,7 +168,7 @@ fn check(
 }
 
 /// The type parameter `name`.
-fn parameter(name: &crate::item::Name) -> resolved::Type {
+fn parameter(name: &rawr_runtime::item::Name) -> resolved::Type {
     resolved::Type::Path(resolved::Path {
         name: name.text.clone(),
         target: resolved::Target::Parameter,

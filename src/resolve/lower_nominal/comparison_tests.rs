@@ -6,7 +6,7 @@
 //! with the same E0277.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// What `source` prints.
 fn printed(source: &str) -> String {

@@ -2,11 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::diagnostic::code;
 use rawr::package::Compiler;
 use rawr::package::{Category, Graph};
 use rawr::resolve::compile;
-use rawr::{Dynamic, Engine, Position, Shared, host, item};
+use rawr_runtime::diagnostic::code;
+use rawr_runtime::{Dynamic, Engine, Position, Shared, host, item};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 

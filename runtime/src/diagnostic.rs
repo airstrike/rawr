@@ -1,0 +1,32 @@
+//! Presentation-independent structured diagnostics.
+
+mod adapter;
+pub mod code;
+mod panic;
+mod render;
+mod report;
+pub mod section;
+pub mod source;
+pub mod suggestion;
+pub mod thread_id;
+mod view;
+pub mod wire;
+
+pub use panic::call_position;
+pub use panic::located;
+pub use panic::{
+    hook_text, hooked, locate_panics_with, note, panic, panic_message, panicked, BACKTRACE_NOTE,
+};
+pub use render::offset;
+pub use render::{render, render_with, show_paths_from, Color};
+pub use report::{
+    Afterword, Builder, Category, Error, ExternalLabel, ExternalPosition, Label, LabelKind, Report,
+    Severity,
+};
+pub use section::Section;
+pub use source::Source;
+pub use suggestion::Suggestion;
+pub use view::{
+    EditView, ExternalLabelView, LabelView, PositionView, ReportView, SectionView, SourceView,
+    SpanView, SuggestionView,
+};

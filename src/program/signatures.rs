@@ -1,7 +1,8 @@
 //! The typed signatures of a program's free functions, which an app checks
 //! a typed handle against once, when it looks the function up (D514).
 
-use crate::{host, resolve, ImmutableString, Span};
+use crate::resolve;
+use rawr_runtime::{host, ImmutableString, Span};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -115,12 +116,12 @@ pub(crate) fn function_type(parameters: &[Ty], output: &Ty, full: bool) -> Strin
     }
 }
 
-fn span_of(ty: &crate::resolved::Type) -> Span {
+fn span_of(ty: &rawr_runtime::resolved::Type) -> Span {
     match ty {
-        crate::resolved::Type::Unit(span)
-        | crate::resolved::Type::Tuple { span, .. }
-        | crate::resolved::Type::Reference { span, .. } => *span,
-        crate::resolved::Type::Path(path) => path.span,
+        rawr_runtime::resolved::Type::Unit(span)
+        | rawr_runtime::resolved::Type::Tuple { span, .. }
+        | rawr_runtime::resolved::Type::Reference { span, .. } => *span,
+        rawr_runtime::resolved::Type::Path(path) => path.span,
     }
 }
 
@@ -146,7 +147,7 @@ pub(crate) enum Ty {
 }
 
 impl Ty {
-    fn from_resolved(ty: &crate::resolved::Type) -> Self {
+    fn from_resolved(ty: &rawr_runtime::resolved::Type) -> Self {
         // A header's `&str` resolves to `String` with the reference's
         // lifetime.
         if ty.is_str() {
@@ -156,26 +157,26 @@ impl Ty {
             };
         }
         match ty {
-            crate::resolved::Type::Unit(_) => Self::Unit,
-            crate::resolved::Type::Tuple { members, .. } => {
+            rawr_runtime::resolved::Type::Unit(_) => Self::Unit,
+            rawr_runtime::resolved::Type::Tuple { members, .. } => {
                 Self::Tuple(members.iter().map(Self::from_resolved).collect())
             }
-            crate::resolved::Type::Reference {
+            rawr_runtime::resolved::Type::Reference {
                 mutable, target, ..
             } => Self::Reference {
                 mutable: *mutable,
                 target: Box::new(Self::from_resolved(target)),
             },
-            crate::resolved::Type::Path(path) => {
+            rawr_runtime::resolved::Type::Path(path) => {
                 let types = || {
                     path.arguments.iter().filter_map(|argument| match argument {
-                        crate::resolved::Argument::Type(ty) => Some(ty),
-                        crate::resolved::Argument::Lifetime(_) => None,
+                        rawr_runtime::resolved::Argument::Type(ty) => Some(ty),
+                        rawr_runtime::resolved::Argument::Lifetime(_) => None,
                     })
                 };
                 let mut arguments = types();
                 match &path.target {
-                    crate::resolved::Target::Builtin if path.name.as_str() == "Option" => {
+                    rawr_runtime::resolved::Target::Builtin if path.name.as_str() == "Option" => {
                         match (arguments.next(), arguments.next()) {
                             (Some(inner), None) => {
                                 Self::Option(Box::new(Self::from_resolved(inner)))
@@ -183,7 +184,7 @@ impl Ty {
                             _ => Self::Named(path.name.clone()),
                         }
                     }
-                    crate::resolved::Target::Host { definition, .. } => Self::Host {
+                    rawr_runtime::resolved::Target::Host { definition, .. } => Self::Host {
                         path: definition.path().into(),
                         arguments: types().map(Self::from_resolved).collect(),
                     },

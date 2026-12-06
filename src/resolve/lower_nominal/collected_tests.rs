@@ -1,11 +1,12 @@
 //! Same-pass executable lowering and imported-use parity checks.
 
 use super::{ImportedOutput, ImportedUse};
-use crate::host::{facade, item, signature, type_ref};
 use crate::package::Compiler;
-use crate::{host, resolve, Dynamic, Engine, Shared};
+use crate::resolve;
 use rawr_import::classify::representability::convert;
 use rawr_import::surface::identity;
+use rawr_runtime::host::{facade, item, signature, type_ref};
+use rawr_runtime::{host, Dynamic, Engine, Shared};
 
 const CALLS: &str = r#"
 use native::{apply, identity, increment};
@@ -68,7 +69,7 @@ fn call_facade() -> facade::Definition {
         )
         .unwrap();
     let mut made = signature::Builder::new();
-    made.type_parameter("T", &[crate::capability::Kind::Default])
+    made.type_parameter("T", &[rawr_runtime::capability::Kind::Default])
         .unwrap();
     made.output(type_ref::Type::parameter("T").unwrap());
     builder
@@ -108,7 +109,7 @@ fn lower(
         program,
         allocation,
         None,
-        crate::OptimizationLevel::None,
+        rawr_runtime::OptimizationLevel::None,
     )
 }
 
@@ -676,7 +677,8 @@ fn collector_capacity_failures_remain_surface_allocation_errors() {
     let engine = Engine::new();
     let program = program(&engine, "");
     for kind in 0..3 {
-        let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+        let runtime =
+            crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
         let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let mut allocation = host::TestImportAllocation::default();
         let mut failure = None;
@@ -732,7 +734,7 @@ fn with_import_context<T>(
         native: None,
         allocation,
         failure: &mut failure,
-        source: crate::program::source::Id::from_index(0),
+        source: rawr_runtime::program::source::Id::from_index(0),
         uses: &mut uses,
         dependencies: &mut dependencies,
         reads: &mut reads,
@@ -782,7 +784,8 @@ fn native_evidence_buffers_require_budget_before_reserving_selected_entries() {
 fn empty_models() -> super::Models {
     let engine = Engine::new();
     let program = program(&engine, "");
-    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime =
+        crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     super::Models::new(&program, runtime, engine.host_registry().share(), &engine)
 }
 
@@ -807,7 +810,7 @@ fn profile_message_evidence_charges_its_box_before_payload_conversion() {
             &inference,
             &empty_models(),
             &message,
-            crate::Span::NONE,
+            rawr_runtime::Span::NONE,
             context,
         )?);
         Ok::<_, super::Error>(types.into_boxed_slice())
@@ -826,7 +829,7 @@ fn profile_message_evidence_charges_its_box_before_payload_conversion() {
             &inference,
             &empty_models(),
             &message,
-            crate::Span::NONE,
+            rawr_runtime::Span::NONE,
             context,
         )?);
         Ok::<_, super::Error>(types)
@@ -851,7 +854,7 @@ fn profile_message_evidence_charges_its_box_before_payload_conversion() {
             &inference,
             &empty_models(),
             &invalid,
-            crate::Span::NONE,
+            rawr_runtime::Span::NONE,
             context,
         )
     });
@@ -870,7 +873,7 @@ fn profile_message_evidence_charges_its_box_before_payload_conversion() {
             &inference,
             &empty_models(),
             &invalid,
-            crate::Span::NONE,
+            rawr_runtime::Span::NONE,
             context,
         )
     });
@@ -906,7 +909,7 @@ fn unsupported_type_arguments_name_the_program_type() {
                 &inference,
                 &empty_models(),
                 &ty,
-                crate::Span::NONE,
+                rawr_runtime::Span::NONE,
                 context,
             )
         });
@@ -931,10 +934,10 @@ fn unsupported_type_arguments_name_the_program_type() {
 /// later `Future` bound polls as the script future (#551).
 #[test]
 fn a_script_future_crosses_as_a_crate_type_argument_as_its_holder() {
-    let engine = crate::future::facade::engine();
+    let engine = rawr_runtime::future::facade::engine();
     let definition = engine
         .host_registry()
-        .type_(crate::future::facade::FUTURE)
+        .type_(rawr_runtime::future::facade::FUTURE)
         .expect("the core future facade declares its future")
         .clone();
     let ty = super::Ty::Host {
@@ -949,7 +952,7 @@ fn a_script_future_crosses_as_a_crate_type_argument_as_its_holder() {
     let models = empty_models();
     let mut allocation = host::TestImportAllocation::new(4, 4096);
     let (converted, failure) = with_import_context(&mut allocation, |context| {
-        super::imported_surface_type(&inference, &models, &ty, crate::Span::NONE, context)
+        super::imported_surface_type(&inference, &models, &ty, rawr_runtime::Span::NONE, context)
     });
     assert!(failure.is_none());
     assert_eq!(converted.ok(), Some(holder.clone()));
@@ -977,7 +980,7 @@ fn cloning_an_imported_value_leaves_it_available() {
         .imported_type(
             "Connection",
             identity,
-            &[crate::capability::Kind::Clone],
+            &[rawr_runtime::capability::Kind::Clone],
             Box::default(),
             Box::default(),
             Shared::new(host::type_def::Shape::Opaque),
@@ -1043,8 +1046,8 @@ fn defaulted_facade() -> facade::Definition {
                 path,
                 identity,
                 &[
-                    crate::capability::Kind::Copy,
-                    crate::capability::Kind::Clone,
+                    rawr_runtime::capability::Kind::Copy,
+                    rawr_runtime::capability::Kind::Clone,
                 ],
                 parameters,
                 defaults,
@@ -1103,7 +1106,7 @@ fn an_imported_type_written_without_its_defaulted_arguments_takes_them() {
 
 #[test]
 fn an_imported_type_compares_and_keys_a_map_by_the_traits_its_crate_implements() {
-    use crate::capability::Kind;
+    use rawr_runtime::capability::Kind;
     let finger = host::type_def::import::Identity::new([0x71; 32]);
     let instant = host::type_def::import::Identity::new([0x72; 32]);
     let mut builder = facade::Builder::new("touch", facade::Abi::new(1).unwrap()).unwrap();
@@ -1185,7 +1188,7 @@ fn an_imported_type_s_to_string_is_a_function_value_through_its_display() {
         .imported_type(
             "Preset",
             preset,
-            &[crate::capability::Kind::Copy],
+            &[rawr_runtime::capability::Kind::Copy],
             Box::default(),
             Box::default(),
             Shared::new(host::type_def::Shape::Opaque),
@@ -1404,7 +1407,7 @@ fn an_unfixed_crate_type_argument_is_ambiguous_by_its_bound() {
             .compile_executable(source)
             .map(|_| ())
             .expect_err(source);
-        let file = crate::diagnostic::Source::new("main.rs", source).unwrap();
+        let file = rawr_runtime::diagnostic::Source::new("main.rs", source).unwrap();
         let report = error.report(file).unwrap();
         assert_eq!(report.code().as_str(), code, "{source}");
         assert_eq!(report.message(), "type annotations needed", "{source}");
@@ -1495,10 +1498,10 @@ fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
         ),
     ];
     for (index, (path, identity)) in types.iter().enumerate() {
-        let copied: &[crate::capability::Kind] = if index == 0 {
+        let copied: &[rawr_runtime::capability::Kind] = if index == 0 {
             &[
-                crate::capability::Kind::Copy,
-                crate::capability::Kind::Clone,
+                rawr_runtime::capability::Kind::Copy,
+                rawr_runtime::capability::Kind::Clone,
             ]
         } else {
             &[]
@@ -1529,7 +1532,7 @@ fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
             .item(
                 item::Definition::method(
                     format!("Layout::{name}"),
-                    crate::receiver::Mode::Owned,
+                    rawr_runtime::receiver::Mode::Owned,
                     call.finish(),
                 )
                 .unwrap()
@@ -1553,7 +1556,7 @@ fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
             .item(
                 item::Definition::method(
                     format!("{opaque}::next"),
-                    crate::receiver::Mode::Mutable,
+                    rawr_runtime::receiver::Mode::Mutable,
                     next.finish(),
                 )
                 .unwrap()

@@ -2,9 +2,9 @@
 //! first keyword through its signature, the part of its header before its
 //! body (rustc's `def_span`).
 
-use crate::{Position, Span};
+use rawr_runtime::{Position, Span};
 
-use crate::diagnostic::Source;
+use rawr_runtime::diagnostic::Source;
 
 /// The keywords that introduce an item the program names.
 const ITEMS: [&str; 7] = ["fn", "struct", "enum", "union", "mod", "trait", "type"];

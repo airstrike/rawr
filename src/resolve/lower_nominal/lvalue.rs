@@ -5,8 +5,8 @@ use super::op::{Op, PreludeOp};
 use super::ty::Ty;
 use super::{origin, record, BindingKind, ParsedExpr, Parser};
 use crate::resolve::Error;
-use crate::tokenizer::Token;
-use crate::{type_def, ImmutableString, Position, Span};
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{type_def, ImmutableString, Position, Span};
 
 #[derive(Clone)]
 pub(super) struct Field {

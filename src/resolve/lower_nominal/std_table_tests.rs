@@ -3,7 +3,7 @@
 //! name a `use` binds to std's module of that name as the primitive.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 /// What `source` prints.
 fn printed(source: &str) -> String {

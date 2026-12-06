@@ -1,8 +1,8 @@
 //! A `use` of a dependency's path that its name index lacks, as rustc's
 //! E0432 reports it.
 
-use crate::diagnostic;
-use crate::{Position, Span};
+use rawr_runtime::diagnostic;
+use rawr_runtime::{Position, Span};
 
 /// A dependency path whose segment `missing` the module `parent` names has
 /// no public child of, with the closest child's name.
@@ -196,8 +196,8 @@ impl<'text> Segments<'text> {
 #[cfg(test)]
 mod tests {
     use super::Import;
-    use crate::diagnostic;
-    use crate::{Position, Span};
+    use rawr_runtime::diagnostic;
+    use rawr_runtime::{Position, Span};
 
     fn missing(path: &str, parent: &str, segment: &str, suggestion: Option<&str>) -> Import {
         let lookup = rawr_import::api::ledger::Lookup::Missing {

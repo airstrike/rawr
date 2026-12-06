@@ -19,20 +19,21 @@ use super::{
     Nominal, ParsedExpr, CHAR_METHODS, COLLECT_OPTION, COLLECT_RESULT, PRIVATE_PREFIX,
     SLICE_CHUNKS,
 };
-use crate::func::{FnCallArgs, NativeCallContext, RawrFunc};
+use crate::method;
 use crate::resolve::{intrinsic, item};
-use crate::resolved;
-use crate::std_value::int;
-use crate::std_value::int::Kind;
-use crate::std_value::invariant;
-use crate::std_value::narrow;
-use crate::std_value::wide;
-use crate::std_value::wide::{wide_value, Wide};
-use crate::types::dynamic::Union;
-use crate::types::nominal;
-use crate::{
-    capability, method, receiver, type_def, Dynamic, EvalAltResult, FuncRegistration,
-    ImmutableString, Module, Position, RawrResult, Shared, Span, INT,
+use rawr_runtime::func::{FnCallArgs, NativeCallContext, RawrFunc};
+use rawr_runtime::resolved;
+use rawr_runtime::std_value::int;
+use rawr_runtime::std_value::int::Kind;
+use rawr_runtime::std_value::invariant;
+use rawr_runtime::std_value::narrow;
+use rawr_runtime::std_value::wide;
+use rawr_runtime::std_value::wide::{wide_value, Wide};
+use rawr_runtime::types::dynamic::Union;
+use rawr_runtime::types::nominal;
+use rawr_runtime::{
+    capability, receiver, type_def, Dynamic, EvalAltResult, FuncRegistration, ImmutableString,
+    Module, Position, RawrResult, Shared, Span, INT,
 };
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,12 +62,12 @@ pub(super) enum Op {
     #[cfg(feature = "rust-import")]
     Imported {
         path: ImmutableString,
-        selector: crate::host::type_def::ImportedSelector,
+        selector: rawr_runtime::host::type_def::ImportedSelector,
         operation: ImportedOperation,
         span: Span,
     },
     Symbolic {
-        value: crate::item::Value,
+        value: rawr_runtime::item::Value,
         /// A lifted closure's captures, passed to the op where it is
         /// written: a `u32`, so the flag after it fits beside it.
         captures: u32,
@@ -236,16 +237,16 @@ pub(super) enum PreludeOp {
     /// `{:e}`, `{:E}` of a number: `format_exp(x, precision, mode)`, `mode`
     /// `1` for upper case, `2` an `f32`, `4` an integer, `8` an unsigned one.
     FormatExp,
-    /// A range's fields and methods (`crate::std_value::range::read`):
+    /// A range's fields and methods (`rawr_runtime::std_value::range::read`):
     /// `range_method(range, code, value)`, `code` `0` for `start`, `1`
     /// `end`, `2` `contains`, `3` `is_empty`, `5` `into_inner`, `6` `len`.
     RangeMethod,
     /// A range value std's `..` syntax makes that the runtime's `..` and
-    /// `..=` don't: `range_new(code, low, high)` (`crate::std_value::range::new`).
+    /// `..=` don't: `range_new(code, low, high)` (`rawr_runtime::std_value::range::new`).
     RangeNew,
     /// `Iterator::next` of a range a place holds: `range_next(range)`, the
     /// pair of its next item's `Option` and the range after it
-    /// (`crate::std_value::range::next`).
+    /// (`rawr_runtime::std_value::range::next`).
     RangeNext,
     /// `{:#?}`: Rust's pretty `Debug` of a one-line `Debug` text.
     PrettyDebug,
@@ -773,51 +774,56 @@ impl PreludeOp {
             Self::CellUpdate => vec![
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::FnPtr>(),
+                TypeId::of::<rawr_runtime::FnPtr>(),
             ],
             Self::ReverseInner => vec![TypeId::of::<std::cmp::Reverse<Dynamic>>()],
-            Self::CowValue => vec![TypeId::of::<crate::std_value::cow::Value>()],
+            Self::CowValue => vec![TypeId::of::<rawr_runtime::std_value::cow::Value>()],
             Self::IntFromBool | Self::FloatFromBool => vec![TypeId::of::<bool>()],
             Self::FloatTotalCmp => vec![TypeId::of::<Dynamic>(); 2],
-            Self::FloatFromInt => vec![TypeId::of::<crate::INT>()],
+            Self::FloatFromInt => vec![TypeId::of::<rawr_runtime::INT>()],
             Self::StringFromChar | Self::IntFromChar => vec![TypeId::of::<char>()],
-            Self::CharFromByte => vec![TypeId::of::<crate::INT>()],
+            Self::CharFromByte => vec![TypeId::of::<rawr_runtime::INT>()],
             Self::StrBytes => vec![TypeId::of::<ImmutableString>()],
             Self::FormatFloat => vec![
-                TypeId::of::<crate::FLOAT>(),
-                TypeId::of::<crate::INT>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::FLOAT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
-            Self::FormatRadix => vec![TypeId::of::<crate::INT>(), TypeId::of::<crate::INT>()],
+            Self::FormatRadix => vec![
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+            ],
             Self::FormatDebugLeaf => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::Array>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::Array>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
-            Self::FormatSpecDebug => vec![TypeId::of::<Dynamic>(), TypeId::of::<crate::Array>()],
+            Self::FormatSpecDebug => {
+                vec![TypeId::of::<Dynamic>(), TypeId::of::<rawr_runtime::Array>()]
+            }
             Self::FormatSpecDisplay => vec![
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
-            Self::FormatPart => vec![TypeId::of::<Dynamic>(), TypeId::of::<crate::INT>()],
+            Self::FormatPart => vec![TypeId::of::<Dynamic>(), TypeId::of::<rawr_runtime::INT>()],
             Self::FormatBits => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
             Self::FormatExp => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
             Self::RangeMethod => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::RangeNew => vec![
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
             ],
@@ -829,104 +835,110 @@ impl PreludeOp {
             Self::Join => vec![TypeId::of::<Dynamic>(), TypeId::of::<ImmutableString>()],
             Self::Narrow => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<ImmutableString>(),
             ],
-            Self::Cast => vec![TypeId::of::<Dynamic>(), TypeId::of::<crate::INT>()],
-            Self::WideLiteral => vec![TypeId::of::<ImmutableString>(), TypeId::of::<crate::INT>()],
+            Self::Cast => vec![TypeId::of::<Dynamic>(), TypeId::of::<rawr_runtime::INT>()],
+            Self::WideLiteral => vec![
+                TypeId::of::<ImmutableString>(),
+                TypeId::of::<rawr_runtime::INT>(),
+            ],
             Self::RoundF32 | Self::Unsigned => vec![TypeId::of::<Dynamic>()],
-            Self::StepBy => vec![TypeId::of::<crate::INT>(); 4],
+            Self::StepBy => vec![TypeId::of::<rawr_runtime::INT>(); 4],
             Self::WideStepBy => vec![
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
             Self::Parse | Self::ErrorParse => vec![TypeId::of::<ImmutableString>()],
             Self::Print => vec![TypeId::of::<ImmutableString>(), TypeId::of::<bool>()],
             Self::StrChange => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::StrPieces => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::SliceChunks => vec![
-                TypeId::of::<crate::Array>(),
-                TypeId::of::<crate::INT>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::Array>(),
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
-            Self::PathGet => vec![TypeId::of::<Dynamic>(), TypeId::of::<crate::Array>()],
+            Self::PathGet => vec![TypeId::of::<Dynamic>(), TypeId::of::<rawr_runtime::Array>()],
             Self::PathSet => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::Array>(),
+                TypeId::of::<rawr_runtime::Array>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::StrMethod => vec![
                 TypeId::of::<ImmutableString>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::IntMethod => vec![
-                TypeId::of::<crate::INT>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::Slice | Self::SliceGetRange => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<bool>(),
             ],
             Self::SliceGet | Self::SplitAt => {
-                vec![TypeId::of::<Dynamic>(), TypeId::of::<crate::INT>()]
+                vec![TypeId::of::<Dynamic>(), TypeId::of::<rawr_runtime::INT>()]
             }
             Self::View => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
             ],
-            Self::CharFrom => vec![TypeId::of::<crate::INT>(), TypeId::of::<crate::INT>()],
+            Self::CharFrom => vec![
+                TypeId::of::<rawr_runtime::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
+            ],
             Self::IntErrorKind => vec![TypeId::of::<ImmutableString>()],
             Self::CaseMapping => vec![TypeId::of::<char>(), TypeId::of::<bool>()],
             Self::SetAlgebra => vec![
-                TypeId::of::<crate::Array>(),
-                TypeId::of::<crate::Array>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::Array>(),
+                TypeId::of::<rawr_runtime::Array>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
             Self::KeyedRange => vec![
-                TypeId::of::<crate::Array>(),
+                TypeId::of::<rawr_runtime::Array>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
             Self::Time | Self::Thread | Self::Lazy => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::VecCapacity => vec![TypeId::of::<Dynamic>()],
             Self::FrameCopy => vec![
-                TypeId::of::<crate::scope::Opening>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::scope::Opening>(),
+                TypeId::of::<rawr_runtime::INT>(),
             ],
             Self::VecMethod => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::CharMethod => vec![
                 TypeId::of::<char>(),
-                TypeId::of::<crate::INT>(),
+                TypeId::of::<rawr_runtime::INT>(),
                 TypeId::of::<Dynamic>(),
             ],
             Self::CollectString
@@ -934,7 +946,7 @@ impl PreludeOp {
             | Self::CollectTry
             | Self::MapFrom
             | Self::SetFrom => {
-                vec![TypeId::of::<crate::Array>()]
+                vec![TypeId::of::<rawr_runtime::Array>()]
             }
             Self::CollectStop => vec![TypeId::of::<Dynamic>()],
             Self::MapGet
@@ -944,9 +956,11 @@ impl PreludeOp {
             | Self::MapSlot
             | Self::SetInsert
             | Self::SetRemove
-            | Self::SetContains => vec![TypeId::of::<crate::Array>(), TypeId::of::<Dynamic>()],
+            | Self::SetContains => {
+                vec![TypeId::of::<rawr_runtime::Array>(), TypeId::of::<Dynamic>()]
+            }
             Self::MapInsert | Self::MapSlotInsert => vec![
-                TypeId::of::<crate::Array>(),
+                TypeId::of::<rawr_runtime::Array>(),
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<Dynamic>(),
             ],
@@ -997,15 +1011,18 @@ impl PreludeOp {
             Err(EvalAltResult::ErrorRuntime(message.into(), Position::NONE).into())
         };
         match self {
-            Self::Some => return Ok(crate::option::some(args[0].take())),
-            Self::NativePlace => return Ok(crate::place::get(args[0]).is_some().into()),
+            Self::Some => return Ok(rawr_runtime::option::some(args[0].take())),
+            Self::NativePlace => return Ok(rawr_runtime::place::get(args[0]).is_some().into()),
             Self::Swapped => return Ok(args[0].is_unit().into()),
-            Self::None => return Ok(crate::option::none()),
-            Self::Ok => return Ok(crate::result::ok(args[0].take())),
-            Self::Err => return Ok(crate::result::err(args[0].take())),
+            Self::None => return Ok(rawr_runtime::option::none()),
+            Self::Ok => return Ok(rawr_runtime::result::ok(args[0].take())),
+            Self::Err => return Ok(rawr_runtime::result::err(args[0].take())),
             Self::SequenceContains => {
-                if let Some(place) = crate::place::get(args[0]) {
-                    return place.invoke(crate::place::Operation::Contains, &mut [args[1].clone()]);
+                if let Some(place) = rawr_runtime::place::get(args[0]) {
+                    return place.invoke(
+                        rawr_runtime::place::Operation::Contains,
+                        &mut [args[1].clone()],
+                    );
                 }
                 let array = args[0]
                     .as_array_ref()
@@ -1019,17 +1036,17 @@ impl PreludeOp {
             }
             Self::GenericEqual => return Ok(comparison.equal(args[0], args[1])?.into()),
             Self::GenericDebug => {
-                return match crate::place::get(args[0]) {
-                    Some(place) => place.invoke(crate::place::Operation::Debug, &mut []),
+                return match rawr_runtime::place::get(args[0]) {
+                    Some(place) => place.invoke(rawr_runtime::place::Operation::Debug, &mut []),
                     None => Ok(debug_value(args[0], models).into()),
                 }
             }
             Self::ValueClone => {
-                if let Some(projected) = args[0].read_lock::<crate::scope::Projected>() {
+                if let Some(projected) = args[0].read_lock::<rawr_runtime::scope::Projected>() {
                     return projected.cloned();
                 }
-                return match crate::place::get(args[0]) {
-                    Some(place) => place.invoke(crate::place::Operation::Clone, &mut []),
+                return match rawr_runtime::place::get(args[0]) {
+                    Some(place) => place.invoke(rawr_runtime::place::Operation::Clone, &mut []),
                     None => Ok(args[0].clone()),
                 };
             }
@@ -1056,21 +1073,21 @@ impl PreludeOp {
             Self::DropParts => return Ok(drops::parts(args[0], args[1], models)),
             Self::StaticValue => {
                 let key = args[0].clone_cast::<ImmutableString>();
-                return Ok(crate::place::statics::slot(&key).value());
+                return Ok(rawr_runtime::place::statics::slot(&key).value());
             }
             Self::StaticReserved => {
                 let key = args[0].clone_cast::<ImmutableString>();
-                return Ok(crate::place::statics::slot(&key).reserved().into());
+                return Ok(rawr_runtime::place::statics::slot(&key).reserved().into());
             }
             Self::StaticSettle => {
                 let key = args[0].clone_cast::<ImmutableString>();
                 let layout = static_layout(args[2]);
-                crate::place::statics::slot(&key).settle(args[1].take(), layout)?;
+                rawr_runtime::place::statics::slot(&key).settle(args[1].take(), layout)?;
                 return Ok(Dynamic::UNIT);
             }
             Self::StaticKeep => {
                 let key = args[0].clone_cast::<ImmutableString>();
-                return crate::place::statics::slot(&key).keep(args[1].take());
+                return rawr_runtime::place::statics::slot(&key).keep(args[1].take());
             }
             // An `Rc` or `Arc` coerced to a trait object's gives its value,
             // which native code puts behind its own pointer (#1304).
@@ -1079,15 +1096,17 @@ impl PreludeOp {
                 let owner = args[1].clone_cast::<ImmutableString>();
                 let trait_name = args[2].clone_cast::<ImmutableString>();
                 let value = args[0].take();
-                let value = crate::std_value::counted::value(&value).unwrap_or(value);
-                return crate::island::object(value, &owner, &trait_name).or_else(&panic);
+                let value = rawr_runtime::std_value::counted::value(&value).unwrap_or(value);
+                return rawr_runtime::island::object(value, &owner, &trait_name).or_else(&panic);
             }
             #[cfg(feature = "rust-import")]
             Self::NativeCoerce => {
                 let tag = args[1].clone_cast::<ImmutableString>();
                 let value = args[0].take();
-                let value = crate::std_value::counted::value(&value).unwrap_or(value);
-                return Ok(Dynamic::from(crate::object::Coerced::new(value, tag)));
+                let value = rawr_runtime::std_value::counted::value(&value).unwrap_or(value);
+                return Ok(Dynamic::from(rawr_runtime::object::Coerced::new(
+                    value, tag,
+                )));
             }
             #[cfg(feature = "rust-import")]
             Self::NativeProgram => {
@@ -1100,11 +1119,12 @@ impl PreludeOp {
                 let owner = args[2].clone_cast::<ImmutableString>();
                 let trait_name = args[3].clone_cast::<ImmutableString>();
                 let value = args[0].take();
-                let value = crate::std_value::counted::value(&value).unwrap_or(value);
-                if crate::island::declares_object(&owner) {
-                    return crate::island::object(value, &owner, &trait_name).or_else(&panic);
+                let value = rawr_runtime::std_value::counted::value(&value).unwrap_or(value);
+                if rawr_runtime::island::declares_object(&owner) {
+                    return rawr_runtime::island::object(value, &owner, &trait_name)
+                        .or_else(&panic);
                 }
-                return Ok(Dynamic::from(crate::object::Program::coerced(
+                return Ok(Dynamic::from(rawr_runtime::object::Program::coerced(
                     value,
                     members.into(),
                 )));
@@ -1114,23 +1134,25 @@ impl PreludeOp {
             Self::NativeObject => return Err(invariant("a native trait object without a crate")),
             Self::Compare => {
                 return Ok(match comparison.compare(args[0], args[1], shape)? {
-                    Some(ordering) => crate::option::some((ordering as crate::INT).into()),
-                    None => crate::option::none(),
+                    Some(ordering) => {
+                        rawr_runtime::option::some((ordering as rawr_runtime::INT).into())
+                    }
+                    None => rawr_runtime::option::none(),
                 })
             }
             Self::FloatTotalCmp => {
                 // `&f64` operands, either of them a stored referent.
                 let float = |value: &Dynamic| {
-                    crate::Engine::stored_referent(value)
+                    rawr_runtime::Engine::stored_referent(value)
                         .unwrap_or_else(|| value.clone())
                         .as_float()
                         .map_err(|_| invariant("a `total_cmp` operand is not a float"))
                 };
                 let ordering = float(args[0])?.total_cmp(&float(args[1])?);
-                return Ok((ordering as crate::INT).into());
+                return Ok((ordering as rawr_runtime::INT).into());
             }
             Self::IntFromBool => {
-                return Ok(crate::INT::from(args[0].as_bool().unwrap_or(false)).into())
+                return Ok(rawr_runtime::INT::from(args[0].as_bool().unwrap_or(false)).into())
             }
             Self::FloatFromBool => {
                 let value = if args[0].as_bool().unwrap_or(false) {
@@ -1145,7 +1167,7 @@ impl PreludeOp {
             #[allow(clippy::cast_precision_loss)]
             Self::FloatFromInt => {
                 return Ok(Dynamic::from_float(
-                    args[0].as_int().unwrap_or_default() as crate::FLOAT
+                    args[0].as_int().unwrap_or_default() as rawr_runtime::FLOAT
                 ))
             }
             Self::StringFromChar => {
@@ -1154,7 +1176,7 @@ impl PreludeOp {
             }
             Self::IntFromChar => {
                 let value = args[0].as_char().unwrap_or_default();
-                return Ok(crate::INT::from(u32::from(value)).into());
+                return Ok(rawr_runtime::INT::from(u32::from(value)).into());
             }
             Self::CharFromByte => {
                 let value = args[0].as_int().unwrap_or_default();
@@ -1165,7 +1187,7 @@ impl PreludeOp {
                 let text = args[0].clone_cast::<ImmutableString>();
                 let bytes = text
                     .bytes()
-                    .map(|byte| Dynamic::from(crate::INT::from(byte)))
+                    .map(|byte| Dynamic::from(rawr_runtime::INT::from(byte)))
                     .collect();
                 return Ok(Dynamic::from_array(bytes));
             }
@@ -1261,7 +1283,7 @@ impl PreludeOp {
             }
             Self::RangeMethod => {
                 let code = args[1].as_int().unwrap_or_default();
-                let Some(bounds) = crate::std_value::range::read(args[0]) else {
+                let Some(bounds) = rawr_runtime::std_value::range::read(args[0]) else {
                     return Err(invariant("a range method read a value that is not a range"));
                 };
                 let order = |lhs: &Dynamic, rhs: &Dynamic| compare_value(lhs, rhs, models);
@@ -1286,17 +1308,17 @@ impl PreludeOp {
                 };
             }
             Self::RangeNext => {
-                let Some((item, after)) = crate::std_value::range::next(args[0]) else {
+                let Some((item, after)) = rawr_runtime::std_value::range::next(args[0]) else {
                     return Err(invariant(
                         "a range's `next` read a range std doesn't iterate",
                     ));
                 };
-                let item = item.map_or_else(crate::option::none, crate::option::some);
+                let item = item.map_or_else(rawr_runtime::option::none, rawr_runtime::option::some);
                 return Ok(Dynamic::from_array(vec![item, after]));
             }
             Self::RangeNew => {
                 let code = args[0].as_int().unwrap_or_default();
-                return crate::std_value::range::new(code, args[1], args[2])
+                return rawr_runtime::std_value::range::new(code, args[1], args[2])
                     .ok_or_else(|| invariant("a range's bounds are not its element's values"));
             }
             Self::PrettyDebug => {
@@ -1342,41 +1364,42 @@ impl PreludeOp {
                 if step == 0 {
                     return panic("assertion failed: step != 0".into());
                 }
-                return Ok(Dynamic::from(crate::packages::iter_basic::StepBy::new(
-                    low,
-                    high,
-                    step as u64,
-                    flags & 1 == 1,
-                    flags & 2 == 2,
-                )));
+                return Ok(Dynamic::from(
+                    rawr_runtime::packages::iter_basic::StepBy::new(
+                        low,
+                        high,
+                        step as u64,
+                        flags & 1 == 1,
+                        flags & 2 == 2,
+                    ),
+                ));
             }
             Self::Slice | Self::SliceGetRange | Self::SplitAt => {
                 return slice_value(self, args);
             }
             Self::View => {
                 let code = args[1].as_int().unwrap_or(-1);
-                return crate::Engine::view(args[0], code, args[2]).or_else(panic);
+                return rawr_runtime::Engine::view(args[0], code, args[2]).or_else(panic);
             }
             Self::VecMethod => return vec_method(context, args),
             Self::PathGet | Self::PathSet => return places::path_invoke(self, args),
             Self::Memory => {
                 let mode = args[1].as_int().unwrap_or(-1);
                 let incoming = args[2].take();
-                if let Some(place) = crate::place::get(args[0]) {
+                if let Some(place) = rawr_runtime::place::get(args[0]) {
                     return match mode {
-                        0 => place.invoke(crate::place::Operation::Take, &mut []),
-                        1 => place.invoke(crate::place::Operation::Replace, &mut [incoming]),
-                        2 if crate::place::get(&incoming).is_some() => {
-                            place.invoke(crate::place::Operation::SwapValues, &mut [incoming])
-                        }
-                        2 => place.invoke(crate::place::Operation::Replace, &mut [incoming]),
+                        0 => place.invoke(rawr_runtime::place::Operation::Take, &mut []),
+                        1 => place.invoke(rawr_runtime::place::Operation::Replace, &mut [incoming]),
+                        2 if rawr_runtime::place::get(&incoming).is_some() => place
+                            .invoke(rawr_runtime::place::Operation::SwapValues, &mut [incoming]),
+                        2 => place.invoke(rawr_runtime::place::Operation::Replace, &mut [incoming]),
                         _ => Err(invariant("unknown native memory operation")),
                     };
                 }
                 let incoming = if mode == 2
-                    && let Some(other) = crate::place::get(&incoming)
+                    && let Some(other) = rawr_runtime::place::get(&incoming)
                 {
-                    other.invoke(crate::place::Operation::Take, &mut [])?
+                    other.invoke(rawr_runtime::place::Operation::Take, &mut [])?
                 } else {
                     incoming
                 };
@@ -1384,33 +1407,34 @@ impl PreludeOp {
             }
             Self::ReferentStore => {
                 let incoming = args[1].take();
-                if let Some(place) = crate::place::get(args[0]) {
-                    if crate::place::get(&incoming).is_some_and(|other| place.same_storage(&other))
+                if let Some(place) = rawr_runtime::place::get(args[0]) {
+                    if rawr_runtime::place::get(&incoming)
+                        .is_some_and(|other| place.same_storage(&other))
                     {
                         return Ok(Dynamic::UNIT);
                     }
-                    return place.invoke(crate::place::Operation::Store, &mut [incoming]);
+                    return place.invoke(rawr_runtime::place::Operation::Store, &mut [incoming]);
                 }
                 *args[0] = incoming;
                 return Ok(Dynamic::UNIT);
             }
             Self::VecCapacity => {
-                if let Some(place) = crate::place::get(args[0]) {
-                    return place.invoke(crate::place::Operation::Capacity, &mut []);
+                if let Some(place) = rawr_runtime::place::get(args[0]) {
+                    return place.invoke(rawr_runtime::place::Operation::Capacity, &mut []);
                 }
                 let capacity = args[0].as_array_ref().map_or(0, |array| array.capacity());
-                return Ok(Dynamic::from(capacity as crate::INT));
+                return Ok(Dynamic::from(capacity as rawr_runtime::INT));
             }
-            Self::StaticText => return Ok(crate::scope::lend_static(args[0].take())),
+            Self::StaticText => return Ok(rawr_runtime::scope::lend_static(args[0].take())),
             Self::FrameCopy => {
                 let index = usize::try_from(args[1].as_int().unwrap_or(0)).unwrap_or(0);
                 return Ok(args[0]
-                    .read_lock::<crate::scope::Opening>()
+                    .read_lock::<rawr_runtime::scope::Opening>()
                     .map_or(Dynamic::UNIT, |opening| opening.copies().get(index)));
             }
             Self::Time => return time_method(args),
             Self::Thread => return thread::invoke(context, args),
-            Self::Lazy => return crate::std_value::lazy::invoke(context, args),
+            Self::Lazy => return rawr_runtime::std_value::lazy::invoke(context, args),
             Self::StrChange => return str_change(context, args),
             Self::StrPieces => return str_pieces(args),
             Self::SliceChunks => {
@@ -1428,7 +1452,7 @@ impl PreludeOp {
                     .as_array_ref()
                     .map_err(|_| invariant("a slice is not an array at runtime"))?;
                 let slice = |items: &[Dynamic]| Dynamic::from_array(items.to_vec());
-                let slices: crate::Array = match name {
+                let slices: rawr_runtime::Array = match name {
                     "windows" => array.windows(size).map(slice).collect(),
                     "chunks_exact" => array.chunks_exact(size).map(slice).collect(),
                     "rchunks" => array.rchunks(size).map(slice).collect(),
@@ -1462,20 +1486,20 @@ impl PreludeOp {
                     },
                 };
                 return Ok(match c {
-                    Some(c) => crate::option::some(c.into()),
-                    None => crate::option::none(),
+                    Some(c) => rawr_runtime::option::some(c.into()),
+                    None => rawr_runtime::option::none(),
                 });
             }
             Self::IntErrorKind => {
                 let message = args[0].clone_cast::<ImmutableString>();
-                return crate::std_facade::int_error_kind(&message)
+                return rawr_runtime::std_facade::int_error_kind(&message)
                     .map(Dynamic::from)
                     .ok_or_else(|| invariant("a `ParseIntError` has std's message"));
             }
             Self::CaseMapping => {
                 let c = args[0].as_char().unwrap_or_default();
                 let upper = args[1].as_bool().unwrap_or_default();
-                return Ok(crate::std_facade::case_mapped(c, upper));
+                return Ok(rawr_runtime::std_facade::case_mapped(c, upper));
             }
             Self::CharMethod => {
                 let c = args[0].as_char().unwrap_or_default();
@@ -1494,15 +1518,15 @@ impl PreludeOp {
                     usize::try_from(index).ok()
                 };
                 return Ok(match index.and_then(|index| array.get(index)) {
-                    Some(element) => crate::option::some(element.clone()),
-                    None => crate::option::none(),
+                    Some(element) => rawr_runtime::option::some(element.clone()),
+                    None => rawr_runtime::option::none(),
                 });
             }
             Self::ReverseWrap => return Ok(Dynamic::from(std::cmp::Reverse(args[0].take()))),
             Self::CowBorrowed | Self::CowOwned | Self::CowValue => return cow::run(self, args[0]),
             Self::DisplayText => {
-                return match crate::place::get(args[0]) {
-                    Some(place) => place.invoke(crate::place::Operation::Display, &mut []),
+                return match rawr_runtime::place::get(args[0]) {
+                    Some(place) => place.invoke(rawr_runtime::place::Operation::Display, &mut []),
                     None => Ok(args[0].to_string().into()),
                 }
             }
@@ -1547,9 +1571,9 @@ impl PreludeOp {
                 let separator = args[1].clone_cast::<ImmutableString>();
                 // A native vector a crate's `&mut` call filled, held where
                 // the program's is (D651): each element's own `Display`.
-                if let Some(place) = crate::place::get(args[0]) {
+                if let Some(place) = rawr_runtime::place::get(args[0]) {
                     let len = place
-                        .invoke(crate::place::Operation::Len, &mut [])?
+                        .invoke(rawr_runtime::place::Operation::Len, &mut [])?
                         .as_int()
                         .ok()
                         .and_then(|len| usize::try_from(len).ok())
@@ -1561,7 +1585,7 @@ impl PreludeOp {
                         }
                         let piece = place
                             .project(at)?
-                            .invoke(crate::place::Operation::Display, &mut [])?;
+                            .invoke(rawr_runtime::place::Operation::Display, &mut [])?;
                         joined.push_str(&piece.clone_cast::<ImmutableString>());
                     }
                     return Ok(Dynamic::from(ImmutableString::from(joined)));
@@ -1584,7 +1608,7 @@ impl PreludeOp {
             Self::StrLines | Self::StrSplitWhitespace | Self::StrSplit => {
                 let text = args[0].clone_cast::<ImmutableString>();
                 let piece = |piece: &str| Dynamic::from(ImmutableString::from(piece));
-                let pieces: crate::Array = match self {
+                let pieces: rawr_runtime::Array = match self {
                     Self::StrLines => text.lines().map(piece).collect(),
                     Self::StrSplitWhitespace => text.split_whitespace().map(piece).collect(),
                     _ => match args[1].as_char() {
@@ -1613,9 +1637,9 @@ impl PreludeOp {
                 };
                 let collected = collect_try([code, 0], args[0].take())?;
                 let payload = if result {
-                    crate::result::read(&collected).and_then(Result::ok)
+                    rawr_runtime::result::read(&collected).and_then(Result::ok)
                 } else {
-                    crate::option::read(&collected).flatten()
+                    rawr_runtime::option::read(&collected).flatten()
                 };
                 let Some(mut payload) = payload else {
                     return Ok(collected);
@@ -1623,9 +1647,9 @@ impl PreludeOp {
                 let flags = flags & !(SHAPED_RESULT | SHAPED_OPTION);
                 let keyed = self.invoke(context, &mut [&mut payload], models, shape, flags)?;
                 return Ok(if result {
-                    crate::result::ok(keyed)
+                    rawr_runtime::result::ok(keyed)
                 } else {
-                    crate::option::some(keyed)
+                    rawr_runtime::option::some(keyed)
                 });
             }
             Self::MapFrom | Self::SetFrom => {
@@ -1636,7 +1660,7 @@ impl PreludeOp {
                 let map = self == Self::MapFrom;
                 let keys = Keys::new(&comparison, shape, flags, map);
                 items.sort_by(|lhs, rhs| keys.order_entries(lhs, rhs));
-                let mut entries = crate::Array::with_capacity(items.len());
+                let mut entries = rawr_runtime::Array::with_capacity(items.len());
                 for item in items {
                     let same = match keys.hashed {
                         true => entries
@@ -1683,7 +1707,7 @@ impl PreludeOp {
             Self::CollectString => {
                 let mut text = String::new();
                 for item in args[0]
-                    .read_lock::<crate::Array>()
+                    .read_lock::<rawr_runtime::Array>()
                     .iter()
                     .flat_map(|items| items.iter())
                 {
@@ -1702,7 +1726,7 @@ impl PreludeOp {
                 else {
                     return Err(invariant("an enum cast operand has no enum model"));
                 };
-                let mut next: crate::INT = 0;
+                let mut next: rawr_runtime::INT = 0;
                 for variant in &item.variants {
                     let discriminant = variant.discriminant.unwrap_or(next);
                     if variant.name.text == value.variant().name() {
@@ -1732,13 +1756,13 @@ impl PreludeOp {
                             .get(identity)
                             .map(|nominal| nominal.definition().id())
                     })
-                    .and_then(|id| crate::INT::try_from(id.number()).ok())
+                    .and_then(|id| rawr_runtime::INT::try_from(id.number()).ok())
                     .unwrap_or(-1);
                 return Ok(index.into());
             }
             Self::IsSome | Self::Unwrap | Self::Expect => {}
             Self::IsOk | Self::UnwrapOk | Self::UnwrapErr | Self::ExpectOk | Self::ExpectErr => {
-                let result = crate::result::read(args[0])
+                let result = rawr_runtime::result::read(args[0])
                     .ok_or_else(|| invariant("a `Result` operand is not a result at runtime"))?;
                 // Rust's messages: the expectation, then the other value's `Debug`.
                 return match (self, result) {
@@ -1763,8 +1787,8 @@ impl PreludeOp {
         }
         // `unwrap` and `expect` consume their operand, so its value moves out.
         let option = match self {
-            Self::IsSome => crate::option::read(args[0]),
-            _ => crate::option::take(args[0]),
+            Self::IsSome => rawr_runtime::option::read(args[0]),
+            _ => rawr_runtime::option::take(args[0]),
         }
         .ok_or_else(|| invariant("an `Option` operand is not an option at runtime"))?;
         match (self, option) {
@@ -1798,7 +1822,7 @@ pub(super) struct Keys<'k, 'a, 'c> {
     pub(super) shape: &'k Shape,
     pub(super) hashed: bool,
     pub(super) map: bool,
-    pub(super) failure: std::cell::RefCell<Option<crate::RawrError>>,
+    pub(super) failure: std::cell::RefCell<Option<rawr_runtime::RawrError>>,
 }
 
 impl<'k, 'a, 'c> Keys<'k, 'a, 'c> {
@@ -1817,7 +1841,7 @@ impl<'k, 'a, 'c> Keys<'k, 'a, 'c> {
         }
     }
 
-    pub(super) fn keep<T>(&self, result: Result<T, crate::RawrError>, otherwise: T) -> T {
+    pub(super) fn keep<T>(&self, result: Result<T, rawr_runtime::RawrError>, otherwise: T) -> T {
         result.unwrap_or_else(|error| {
             self.failure.borrow_mut().get_or_insert(error);
             otherwise
@@ -1852,7 +1876,7 @@ impl<'k, 'a, 'c> Keys<'k, 'a, 'c> {
         self.same(&entry_key(lhs, self.map), &entry_key(rhs, self.map))
     }
 
-    pub(super) fn finish(&self) -> Result<(), crate::RawrError> {
+    pub(super) fn finish(&self) -> Result<(), rawr_runtime::RawrError> {
         match self.failure.borrow_mut().take() {
             Some(error) => Err(error),
             None => Ok(()),
@@ -1902,27 +1926,27 @@ pub(super) fn keyed_operation(op: PreludeOp, args: &mut FnCallArgs, keys: &Keys)
             .and_then(|pair| pair.get(1).cloned())
             .unwrap_or_default()
     };
-    let index = |at: usize| Dynamic::from(at as crate::INT);
+    let index = |at: usize| Dynamic::from(at as rawr_runtime::INT);
     Ok(match (op, slot) {
         (PreludeOp::MapInsert, Ok(at)) => {
             let mut pair = entries[at]
                 .as_array_mut()
                 .map_err(|_| invariant("a map entry is not a pair at runtime"))?;
-            crate::option::some(std::mem::replace(&mut pair[1], value))
+            rawr_runtime::option::some(std::mem::replace(&mut pair[1], value))
         }
         (PreludeOp::MapInsert, Err(at)) => {
             entries.insert(at, Dynamic::from_array(vec![key, value]));
-            crate::option::none()
+            rawr_runtime::option::none()
         }
-        (PreludeOp::MapGet, Ok(at)) => crate::option::some(value_of(&entries[at])),
-        (PreludeOp::MapRemove, Ok(at)) => crate::option::some(value_of(&entries.remove(at))),
-        (PreludeOp::MapGet | PreludeOp::MapRemove, Err(_)) => crate::option::none(),
+        (PreludeOp::MapGet, Ok(at)) => rawr_runtime::option::some(value_of(&entries[at])),
+        (PreludeOp::MapRemove, Ok(at)) => rawr_runtime::option::some(value_of(&entries.remove(at))),
+        (PreludeOp::MapGet | PreludeOp::MapRemove, Err(_)) => rawr_runtime::option::none(),
         (PreludeOp::MapIndex, Ok(at)) => value_of(&entries[at]),
         (PreludeOp::MapIndex, Err(_)) => {
             return Err(EvalAltResult::ErrorRuntime("key not found".into(), Position::NONE).into())
         }
         (PreludeOp::MapSlot | PreludeOp::MapSlotInsert, Ok(at)) => index(at),
-        (PreludeOp::MapSlot, Err(_)) => Dynamic::from(-1 as crate::INT),
+        (PreludeOp::MapSlot, Err(_)) => Dynamic::from(-1 as rawr_runtime::INT),
         (PreludeOp::MapSlotInsert, Err(at)) => {
             entries.insert(at, Dynamic::from_array(vec![key, value]));
             index(at)
@@ -2059,7 +2083,7 @@ pub(super) fn owner_id(ty: &Ty) -> Option<type_def::Id> {
         Ty::Script(id, _) => Some(*id),
         Ty::Boxed(..) | Ty::Counted(..) | Ty::Weak(..) => None,
         Ty::Host { proof, .. } => Some(type_def::Id::foreign(
-            &crate::host::defined::Defined::of_type(&proof.definition, proof.owner.as_ref()),
+            &rawr_runtime::host::defined::Defined::of_type(&proof.definition, proof.owner.as_ref()),
         )),
 
         ty => builtin_code(ty).map(type_def::Id::builtin),
@@ -2085,7 +2109,7 @@ pub(super) fn owner_key(owner: type_def::Id) -> String {
 }
 
 /// The discriminant of an `Ordering` variant, as Rust gives it.
-pub(super) fn ordering_discriminant(name: &str) -> Option<crate::INT> {
+pub(super) fn ordering_discriminant(name: &str) -> Option<rawr_runtime::INT> {
     Some(match name {
         "Less" => -1,
         "Equal" => 0,
@@ -2107,7 +2131,7 @@ pub(super) fn builtin_path_type(name: &str) -> Option<Ty> {
 /// The witness code of a builtin type: `T::default()`'s witness, a
 /// builtin value's runtime type key and a builtin impl owner's key.
 /// `Box<T>` is `T` at runtime, so it has `T`'s code.
-pub(super) fn builtin_code(ty: &Ty) -> Option<crate::INT> {
+pub(super) fn builtin_code(ty: &Ty) -> Option<rawr_runtime::INT> {
     Some(match ty {
         Ty::Int(_) => -2,
         Ty::Float(_) => -3,
@@ -2182,12 +2206,12 @@ pub(super) fn witness_key_statement() -> String {
 
 /// The runtime type key of an `Rc` or `Arc`, which owns no impl: what a
 /// std trait's dispatcher derefs it by.
-pub(super) const COUNTED_KEY: crate::INT = -12;
+pub(super) const COUNTED_KEY: rawr_runtime::INT = -12;
 
 /// The runtime type key of a builtin value: the witness code of its type
 /// (`builtin_code`). One match on the value's tag, after the script-type
 /// arms, so script dispatch pays nothing for it.
-pub(super) fn builtin_type_key(value: &Dynamic) -> Option<crate::INT> {
+pub(super) fn builtin_type_key(value: &Dynamic) -> Option<rawr_runtime::INT> {
     Some(match &value.union() {
         Union::Int(..) => -2,
         Union::Variant(..) if wide_value(value).is_some() => -2,
@@ -2198,9 +2222,11 @@ pub(super) fn builtin_type_key(value: &Dynamic) -> Option<crate::INT> {
         Union::Array(..) => -8,
         Union::Unit(..) => -9,
         Union::FnPtr(..) => crate::resolve::FN_OWNER,
-        Union::Variant(..) if crate::option::is(value) => -7,
-        Union::Variant(..) if crate::result::is(value) => -10,
-        Union::Variant(..) if value.is::<crate::std_value::counted::Counted>() => COUNTED_KEY,
+        Union::Variant(..) if rawr_runtime::option::is(value) => -7,
+        Union::Variant(..) if rawr_runtime::result::is(value) => -10,
+        Union::Variant(..) if value.is::<rawr_runtime::std_value::counted::Counted>() => {
+            COUNTED_KEY
+        }
         _ => return None,
     })
 }
@@ -2223,13 +2249,13 @@ pub(super) enum ExecutableOp {
     BoxedCallable,
     #[cfg(feature = "rust-import")]
     Imported {
-        proof: crate::host::structural::Proof,
+        proof: rawr_runtime::host::structural::Proof,
     },
     /// A host operation of a body whose signature names generics inside a
     /// host type: its proof is instantiated by the witnesses it takes.
     Witnessed(Box<WitnessedOp>),
     Symbolic {
-        value: crate::item::Value,
+        value: rawr_runtime::item::Value,
         /// A lifted closure's captures, passed to the op where it is written.
         captures: usize,
         /// Whether the closure changes what it captures (`FnMut`): each
@@ -2240,7 +2266,7 @@ pub(super) enum ExecutableOp {
         proof: intrinsic::Proof,
     },
     Projection {
-        proof: Box<crate::host::projection::Site>,
+        proof: Box<rawr_runtime::host::projection::Site>,
     },
     Struct {
         definition: type_def::Definition,
@@ -2289,9 +2315,9 @@ pub(super) enum ExecutableOp {
 
 #[derive(Clone)]
 pub(super) struct IntrinsicOperation {
-    pub(super) facade: crate::host::facade::Fingerprint,
-    pub(super) owner: crate::host::facade::Dependency,
-    pub(super) item: crate::host::item::Definition,
+    pub(super) facade: rawr_runtime::host::facade::Fingerprint,
+    pub(super) owner: rawr_runtime::host::facade::Dependency,
+    pub(super) item: rawr_runtime::host::item::Definition,
     pub(super) requirements: Box<[(ImmutableString, Ty, capability::Set)]>,
     pub(super) operands: Box<[(Ty, Span, bool)]>,
     pub(super) output: Ty,
@@ -2304,16 +2330,16 @@ pub(super) struct IntrinsicOperation {
 #[cfg(feature = "rust-import")]
 #[derive(Clone)]
 pub(super) struct ImportedOperation {
-    pub(super) kind: crate::host::structural::Kind,
+    pub(super) kind: rawr_runtime::host::structural::Kind,
     pub(super) operands: Box<[(Ty, Span, bool)]>,
     pub(super) output: Ty,
-    pub(super) receiver: Option<crate::receiver::Mode>,
+    pub(super) receiver: Option<rawr_runtime::receiver::Mode>,
 }
 
 #[cfg(feature = "rust-import")]
 impl ImportedOperation {
     pub(super) fn instance(&self, inference: &Inference) -> Box<[Ty]> {
-        use crate::host::structural::Kind;
+        use rawr_runtime::host::structural::Kind;
         let owner = match self.kind {
             // A generic enum's variant is made at the instance its fields
             // and use infer, as a struct is.
@@ -2342,7 +2368,7 @@ impl ImportedOperation {
 
     pub(super) fn collect_dependencies(
         &self,
-        dependencies: &mut BTreeSet<crate::host::facade::Dependency>,
+        dependencies: &mut BTreeSet<rawr_runtime::host::facade::Dependency>,
     ) {
         for (operand, _, _) in &self.operands {
             operand.collect_dependencies(dependencies);
@@ -2353,7 +2379,7 @@ impl ImportedOperation {
 
 #[derive(Clone)]
 pub(super) struct ProjectionOperation {
-    pub(super) key: crate::host::projection::Key,
+    pub(super) key: rawr_runtime::host::projection::Key,
     pub(super) source: Ty,
     pub(super) target: Ty,
     pub(super) span: Span,
@@ -2371,15 +2397,15 @@ pub(super) struct WitnessedOp {
     pub(super) placeholder: ExecutableOp,
     pub(super) witnesses: usize,
     #[cfg_attr(feature = "rust-import", serde(skip))]
-    pub(super) instances: Shared<crate::Locked<WitnessedInstances>>,
+    pub(super) instances: Shared<rawr_runtime::Locked<WitnessedInstances>>,
 }
 
 /// A witnessed op's instances, by the witnesses its calls pass.
-pub(super) type WitnessedInstances = BTreeMap<Box<[crate::INT]>, Shared<WitnessedInstance>>;
+pub(super) type WitnessedInstances = BTreeMap<Box<[rawr_runtime::INT]>, Shared<WitnessedInstance>>;
 
 pub(super) struct WitnessedInstance {
     pub(super) op: ExecutableOp,
-    pub(super) requirement: Option<crate::host::runtime::Requirement>,
+    pub(super) requirement: Option<rawr_runtime::host::runtime::Requirement>,
 }
 
 impl WitnessedOp {
@@ -2389,7 +2415,7 @@ impl WitnessedOp {
             template,
             placeholder,
             witnesses,
-            instances: Shared::new(crate::Locked::new(BTreeMap::new())),
+            instances: Shared::new(rawr_runtime::Locked::new(BTreeMap::new())),
         }
     }
 
@@ -2409,7 +2435,7 @@ impl WitnessedOp {
                     .map_err(|_| invariant("a type witness is not a code"))
             })
             .collect::<Result<Box<[_]>, _>>()?;
-        let known = crate::func::waited_read(&self.instances)
+        let known = rawr_runtime::func::waited_read(&self.instances)
             .get(&codes)
             .cloned();
         let instance = match known {
@@ -2429,7 +2455,7 @@ impl WitnessedOp {
                 let op = self.template.instantiate(&arguments);
                 let requirement = op.runtime_requirement();
                 let instance = Shared::new(WitnessedInstance { op, requirement });
-                crate::func::waited_write(&self.instances).insert(codes, instance.clone());
+                rawr_runtime::func::waited_write(&self.instances).insert(codes, instance.clone());
                 instance
             }
         };
@@ -2444,10 +2470,10 @@ impl WitnessedOp {
 
 /// The runtime type a witness code names (`witness_code`, or a script
 /// type's id's number).
-pub(super) fn witness_type(models: &Models, code: crate::INT) -> Option<intrinsic::Type> {
+pub(super) fn witness_type(models: &Models, code: rawr_runtime::INT) -> Option<intrinsic::Type> {
     Some(match witness_key(code) {
         -2 => intrinsic::Type::builtin("i64", TypeId::of::<INT>()),
-        -3 => intrinsic::Type::builtin("f64", TypeId::of::<crate::FLOAT>()),
+        -3 => intrinsic::Type::builtin("f64", TypeId::of::<rawr_runtime::FLOAT>()),
         -4 => intrinsic::Type::builtin("String", TypeId::of::<ImmutableString>()),
         -5 => intrinsic::Type::builtin("bool", TypeId::of::<bool>()),
         -6 => intrinsic::Type::builtin("char", TypeId::of::<char>()),
@@ -2494,7 +2520,7 @@ impl ExecutableOp {
                 proof: proof.instantiate(arguments),
             },
             Self::Projection { proof } => Self::Projection {
-                proof: Box::new(crate::host::projection::Site::new(
+                proof: Box::new(rawr_runtime::host::projection::Site::new(
                     proof.key().clone(),
                     proof.source().instantiate(arguments),
                     proof.target().instantiate(arguments),
@@ -2505,7 +2531,7 @@ impl ExecutableOp {
         }
     }
 
-    pub(super) fn dependencies(&self) -> BTreeSet<crate::host::facade::Dependency> {
+    pub(super) fn dependencies(&self) -> BTreeSet<rawr_runtime::host::facade::Dependency> {
         match self {
             #[cfg(feature = "rust-import")]
             Self::Sequence(constructor) => constructor.dependencies(),
@@ -2533,7 +2559,7 @@ impl ExecutableOp {
         }
     }
 
-    pub(super) fn projection_requirement(&self) -> Option<crate::host::projection::Site> {
+    pub(super) fn projection_requirement(&self) -> Option<rawr_runtime::host::projection::Site> {
         match self {
             Self::Witnessed(op) => op.placeholder.projection_requirement(),
             Self::Projection { proof } => Some((**proof).clone()),
@@ -2559,11 +2585,13 @@ impl ExecutableOp {
         }
     }
 
-    pub(super) fn runtime_requirement(&self) -> Option<crate::host::runtime::Requirement> {
+    pub(super) fn runtime_requirement(&self) -> Option<rawr_runtime::host::runtime::Requirement> {
         match self {
             Self::Witnessed(op) => op.placeholder.runtime_requirement(),
             #[cfg(feature = "rust-import")]
-            Self::Imported { proof } => Some(crate::host::runtime::Requirement::structural(proof)),
+            Self::Imported { proof } => {
+                Some(rawr_runtime::host::runtime::Requirement::structural(proof))
+            }
             #[cfg(feature = "rust-import")]
             Self::Sequence(_)
             | Self::CallableObject(_)
@@ -2625,7 +2653,7 @@ impl ExecutableOp {
                 return format!(
                     "\0rawr.symbolic.{}.{:016x}",
                     value.key().name(),
-                    crate::program::schema::symbol_id(value)
+                    rawr_runtime::program::schema::symbol_id(value)
                 );
             }
             Self::Intrinsic { proof } => {
@@ -2744,7 +2772,7 @@ impl ExecutableOp {
             {
                 vec![
                     TypeId::of::<Dynamic>(),
-                    TypeId::of::<crate::INT>(),
+                    TypeId::of::<rawr_runtime::INT>(),
                     TypeId::of::<Dynamic>(),
                 ]
             }
@@ -2759,7 +2787,7 @@ impl ExecutableOp {
         context: Option<NativeCallContext<'_>>,
         args: &mut FnCallArgs,
         models: &Models,
-        requirement: Option<&crate::host::runtime::Requirement>,
+        requirement: Option<&rawr_runtime::host::runtime::Requirement>,
     ) -> RawrResult {
         match self {
             #[cfg(feature = "rust-import")]
@@ -2973,9 +3001,9 @@ impl ExecutableOp {
             }
             Self::Prelude(PreludeOp::Print) => {
                 let output = if args[1].as_bool().unwrap_or(false) {
-                    crate::Output::Stderr
+                    rawr_runtime::Output::Stderr
                 } else {
-                    crate::Output::Stdout
+                    rawr_runtime::Output::Stdout
                 };
                 if let Some(context) = &context {
                     context
@@ -3006,8 +3034,12 @@ impl ExecutableOp {
                 op: PreludeOp::CollectStop,
                 kinds,
             } => Ok(match kinds[0] {
-                COLLECT_RESULT => crate::result::read(args[0]).is_some_and(|item| item.is_err()),
-                COLLECT_OPTION => crate::option::read(args[0]).is_some_and(|item| item.is_none()),
+                COLLECT_RESULT => {
+                    rawr_runtime::result::read(args[0]).is_some_and(|item| item.is_err())
+                }
+                COLLECT_OPTION => {
+                    rawr_runtime::option::read(args[0]).is_some_and(|item| item.is_none())
+                }
                 _ => false,
             }
             .into()),
@@ -3066,9 +3098,9 @@ pub(super) fn moved_input(inference: &Inference, ty: &Ty) -> bool {
                 if proof
                     .definition
                     .path()
-                    .strip_prefix(crate::std_facade::ROOT)
+                    .strip_prefix(rawr_runtime::std_facade::ROOT)
                     .and_then(|path| path.strip_prefix("::"))
-                    .is_some_and(crate::std_facade::crosses))
+                    .is_some_and(rawr_runtime::std_facade::crosses))
                 || matches!(inference.resolve(&target), Ty::Script(..))
     )
 }
@@ -3078,8 +3110,10 @@ pub(super) fn moved_input(inference: &Inference, ty: &Ty) -> bool {
 pub(super) fn move_into_call(inference: &Inference, inputs: &[Ty], arguments: &mut [ParsedExpr]) {
     for (input, argument) in inputs.iter().zip(arguments.iter_mut()) {
         if moved_input(inference, input) && argument.lvalue.is_some() {
-            argument.source =
-                origin::Fragment::call(crate::engine::KEYWORD_MOVE, [argument.rendered_source()]);
+            argument.source = origin::Fragment::call(
+                rawr_runtime::engine::KEYWORD_MOVE,
+                [argument.rendered_source()],
+            );
             argument.prelude = origin::Fragment::default();
         }
     }
@@ -3091,7 +3125,7 @@ pub(super) fn move_into_call(inference: &Inference, inputs: &[Ty], arguments: &m
 /// either against the operand's exact type before the binding runs, and
 /// each operation's name is unique to it, so no overload is widened.
 pub(super) fn place_operand(ty: TypeId) -> TypeId {
-    if ty == TypeId::of::<crate::Array>() || ty == TypeId::of::<ImmutableString>() {
+    if ty == TypeId::of::<rawr_runtime::Array>() || ty == TypeId::of::<ImmutableString>() {
         TypeId::of::<Dynamic>()
     } else {
         ty
@@ -3129,7 +3163,7 @@ pub(super) fn register(
         op,
         ExecutableOp::Prelude(PreludeOp::Print | PreludeOp::Time)
     );
-    let func: Shared<crate::func::native::FnAny> =
+    let func: Shared<rawr_runtime::func::native::FnAny> =
         Shared::new(move |context, args| op.invoke(context, args, &models, requirement.as_ref()));
     let func = match by_reference {
         Some(mutates) => RawrFunc::Method {
@@ -3151,7 +3185,7 @@ pub(super) fn register(
 }
 
 pub(super) fn construction_invariant(
-    error: crate::program::construction::Error,
+    error: rawr_runtime::program::construction::Error,
 ) -> Box<EvalAltResult> {
     invariant(&error.to_string())
 }
@@ -3195,7 +3229,7 @@ pub(super) fn matches_runtime_model(value: &Dynamic, model: &Nominal, models: &M
 
 /// A static's layout as the lowering writes it, `[size, offsets..]`.
 fn static_layout(layout: &Dynamic) -> Option<(usize, Box<[usize]>)> {
-    let words = layout.read_lock::<crate::Array>()?;
+    let words = layout.read_lock::<rawr_runtime::Array>()?;
     let mut words = words.iter().map(|word| {
         word.as_int()
             .ok()

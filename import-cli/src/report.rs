@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rawr::diagnostic;
+use rawr_runtime::diagnostic;
 
 /// The report of a package that did not load or check, or one saying its
 /// exact evidence could not be kept.
@@ -139,7 +139,7 @@ fn shown(file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{failure, Task};
-    use rawr::diagnostic;
+    use rawr_runtime::diagnostic;
 
     /// An internal failure reads as rustc's own: an `error:` headline that
     /// says what rawr was doing for which file, and the detail in a note.

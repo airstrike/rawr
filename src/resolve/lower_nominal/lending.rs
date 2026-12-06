@@ -143,7 +143,7 @@ impl<'a> Parser<'a> {
             // yet. std's table has every impl of a type Rawr's std holds,
             // as `Path`.
             if let Ty::Host { proof, .. } = &borrowed
-                && crate::std_facade::held_forms(&proof.definition.path()).is_empty()
+                && rawr_runtime::std_facade::held_forms(&proof.definition.path()).is_empty()
             {
                 return Err(Error::NotYet {
                     path: format!("impl {bound} for {}", source.name(&self.models)).into(),
@@ -192,7 +192,7 @@ impl<'a> Parser<'a> {
         let Ty::Host { proof, .. } = borrowed else {
             return Ok(None);
         };
-        if crate::std_facade::held_forms(&proof.definition.path()).is_empty() {
+        if rawr_runtime::std_facade::held_forms(&proof.definition.path()).is_empty() {
             return Ok(None);
         }
         // A `str` receiver is given as the `&str` rawr holds.
@@ -214,7 +214,7 @@ impl<'a> Parser<'a> {
     /// the `PathBuf` that holds it, else its own name.
     fn borrowed_name(&self, borrowed: &Ty) -> ImmutableString {
         if let Ty::Host { proof, .. } = borrowed
-            && let Some(lent) = crate::std_facade::lent_form(&proof.definition.path())
+            && let Some(lent) = rawr_runtime::std_facade::lent_form(&proof.definition.path())
         {
             return lent.rsplit("::").next().unwrap_or(lent).into();
         }

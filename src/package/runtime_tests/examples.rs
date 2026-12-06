@@ -7,7 +7,7 @@
 #[ignore = "its doc example never ran its `main`: the script's `x.update(41)` on a built type is an unknown member to the resolver"]
 fn custom_type() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{CustomType, Engine, TypeBuilder};
+    use rawr_runtime::{CustomType, Engine, TypeBuilder};
 
     #[derive(Debug, Clone, Eq, PartialEq)]
     struct TestStruct {
@@ -62,7 +62,7 @@ fn custom_type() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_call_fn() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Scope};
+    use rawr_runtime::{Engine, Scope};
 
     let engine = Engine::new();
 
@@ -93,7 +93,7 @@ fn engine_call_fn() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_call_fn_2() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Scope};
+    use rawr_runtime::{Engine, Scope};
 
     let engine = Engine::new();
     let ast = Compiler::new(&engine).compile(
@@ -113,7 +113,7 @@ fn engine_call_fn_2() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_call_fn_with_options() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{CallFnOptions, Engine, Scope};
+    use rawr_runtime::{CallFnOptions, Engine, Scope};
 
     let engine = Engine::new();
 
@@ -137,7 +137,7 @@ fn engine_call_fn_with_options() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_eval_ast() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let engine = Engine::new();
 
@@ -153,7 +153,7 @@ fn engine_eval_ast() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_eval_ast_with_scope() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Scope};
+    use rawr_runtime::{Engine, Scope};
 
     let engine = Engine::new();
 
@@ -183,7 +183,7 @@ fn engine_eval_ast_with_scope() -> Result<(), crate::package::eval::Error> {
 #[allow(deprecated)] // The API is volatile, not deprecated.
 fn engine_on_var() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Scope};
+    use rawr_runtime::{Engine, Scope};
 
     let mut engine = Engine::new();
 
@@ -209,7 +209,7 @@ fn engine_on_var() -> Result<(), crate::package::eval::Error> {
 #[allow(deprecated)] // The API is volatile, not deprecated.
 fn engine_on_def_var() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let mut engine = Engine::new();
 
@@ -238,7 +238,7 @@ fn engine_on_def_var() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_on_progress() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
     use std::sync::Arc;
     use std::sync::RwLock;
 
@@ -272,7 +272,7 @@ fn engine_on_progress() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_on_output() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Output};
+    use rawr_runtime::{Engine, Output};
     use std::sync::{Arc, RwLock};
 
     let result = Arc::new(RwLock::new(String::new()));
@@ -298,7 +298,7 @@ fn engine_on_output() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_on_invalid_array_index() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Dynamic, Engine, EvalAltResult, Position};
+    use rawr_runtime::{Dynamic, Engine, EvalAltResult, Position};
     use std::convert::TryInto;
     let mut engine = Engine::new();
 
@@ -335,7 +335,7 @@ fn engine_on_invalid_array_index() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_register_fn() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     // Normal function
     fn add(x: i64, y: i64) -> i64 {
@@ -375,7 +375,7 @@ fn engine_register_type() -> Result<(), crate::package::eval::Error> {
     }
 
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let mut engine = Engine::new();
 
@@ -409,7 +409,7 @@ fn engine_register_type_with_name() -> Result<(), crate::package::eval::Error> {
     }
 
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let mut engine = Engine::new();
 
@@ -438,7 +438,7 @@ fn engine_register_type_with_name() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_run_ast() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let engine = Engine::new();
 
@@ -454,7 +454,7 @@ fn engine_run_ast() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine_run_ast_with_scope() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Scope};
+    use rawr_runtime::{Engine, Scope};
 
     let engine = Engine::new();
 
@@ -483,7 +483,7 @@ fn engine_run_ast_with_scope() -> Result<(), crate::package::eval::Error> {
 fn ast_merge() -> Result<(), crate::package::eval::Error> {
     {
         use crate::package::Compiler;
-        use crate::Engine;
+        use rawr_runtime::Engine;
 
         let engine = Engine::new();
 
@@ -524,7 +524,7 @@ fn ast_merge() -> Result<(), crate::package::eval::Error> {
 fn ast_combine() -> Result<(), crate::package::eval::Error> {
     {
         use crate::package::Compiler;
-        use crate::Engine;
+        use rawr_runtime::Engine;
 
         let engine = Engine::new();
 
@@ -564,7 +564,7 @@ fn ast_combine() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn ast_merge_filtered() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let engine = Engine::new();
 
@@ -606,7 +606,7 @@ fn ast_merge_filtered() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn ast_combine_filtered() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let engine = Engine::new();
 
@@ -649,7 +649,7 @@ fn ast_combine_filtered() -> Result<(), crate::package::eval::Error> {
 fn ast_retain_functions() -> Result<(), crate::package::eval::Error> {
     {
         use crate::package::Compiler;
-        use crate::Engine;
+        use rawr_runtime::Engine;
 
         let engine = Engine::new();
 
@@ -672,7 +672,7 @@ fn ast_retain_functions() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn ast_iter_literal_variables() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Scope};
+    use rawr_runtime::{Engine, Scope};
 
     let engine = Engine::new();
 
@@ -725,7 +725,7 @@ fn ast_iter_literal_variables() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn engine() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::Engine;
+    use rawr_runtime::Engine;
 
     let engine = Engine::new();
 
@@ -739,7 +739,7 @@ fn engine() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn func_args_parse() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Dynamic, Engine, FuncArgs, Scope};
+    use rawr_runtime::{Dynamic, Engine, FuncArgs, Scope};
 
     // A struct containing function arguments
     struct Options {
@@ -784,9 +784,9 @@ fn func_args_parse() -> Result<(), crate::package::eval::Error> {
 /// The example of `grain`'s module docs: a compiled script run by the VM.
 #[cfg(feature = "grain")]
 #[test]
-fn grain_runs_a_compiled_script() -> Result<(), Box<crate::EvalAltResult>> {
-    use crate::grain::{Compiler, Vm};
-    use crate::{Engine, Scope};
+fn grain_runs_a_compiled_script() -> Result<(), Box<rawr_runtime::EvalAltResult>> {
+    use rawr_runtime::grain::{Compiler, Vm};
+    use rawr_runtime::{Engine, Scope};
 
     let engine = Engine::new();
     let ast = crate::package::Compiler::new(&engine)
@@ -808,9 +808,9 @@ fn grain_runs_a_compiled_script() -> Result<(), Box<crate::EvalAltResult>> {
 #[cfg(feature = "grain")]
 #[test]
 #[ignore = "its doc example never compiled: a compiled program's write refuses it with HasCompilerSupport"]
-fn grain_ships_an_artifact() -> Result<(), Box<crate::EvalAltResult>> {
-    use crate::grain::{Compiler, Program, Vm};
-    use crate::Engine;
+fn grain_ships_an_artifact() -> Result<(), Box<rawr_runtime::EvalAltResult>> {
+    use rawr_runtime::grain::{Compiler, Program, Vm};
+    use rawr_runtime::Engine;
 
     let engine = Engine::new();
 
@@ -837,7 +837,7 @@ fn grain_ships_an_artifact() -> Result<(), Box<crate::EvalAltResult>> {
 #[test]
 fn module_eval_ast_as_new() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Module, Scope};
+    use rawr_runtime::{Engine, Module, Scope};
 
     let mut engine = Engine::new();
     let ast = Compiler::new(&engine).compile("pub fn answer() -> i64 { 42 }")?;
@@ -853,7 +853,7 @@ fn module_eval_ast_as_new() -> Result<(), crate::package::eval::Error> {
 fn fn_ptr_call() -> Result<(), crate::package::eval::Error> {
     {
         use crate::package::Compiler;
-        use crate::{Engine, FnPtr};
+        use rawr_runtime::{Engine, FnPtr};
 
         let engine = Engine::new();
 
@@ -877,7 +877,7 @@ fn fn_ptr_call() -> Result<(), crate::package::eval::Error> {
 #[test]
 fn scope() -> Result<(), crate::package::eval::Error> {
     use crate::package::Compiler;
-    use crate::{Engine, Scope};
+    use rawr_runtime::{Engine, Scope};
 
     let engine = Engine::new();
     let mut my_scope = Scope::new();

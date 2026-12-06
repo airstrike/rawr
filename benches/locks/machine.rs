@@ -22,7 +22,7 @@ pub fn build() -> Value {
         "opt_level": env!("LOCK_BENCH_OPT_LEVEL"),
         "debug_assertions": cfg!(debug_assertions),
         "counters": cfg!(feature = "counters"),
-        "rawr": rawr::VERSION,
+        "rawr": rawr_runtime::VERSION,
         "binary_sha256": hash,
     })
 }

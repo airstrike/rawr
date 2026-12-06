@@ -8,7 +8,7 @@
 //! native code can see, copied as declared, and for each function native
 //! code can call, a trampoline with its signature whose body hands the
 //! arguments to the interpreter and takes the result back. Values cross by
-//! the small wire format of [`crate::island`], which both sides speak:
+//! the small wire format of [`rawr_runtime::island`], which both sides speak:
 //! numbers, `bool`, `char`, strings, `Vec`, `Option`, `Result`, tuples and
 //! the marked crate's own structs and enums made of them or of native
 //! values (#1466). A borrow of such a value lends the interpreter each
@@ -43,8 +43,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::item::{self, type_ref};
-use crate::{ImmutableString, Span};
+use rawr_runtime::item::{self, type_ref};
+use rawr_runtime::{ImmutableString, Span};
 
 mod handle;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -71,7 +71,11 @@ fn start(bin: bool) -> String {
 
 /// The Rawr text of a native crate root: its [`module_text`] and a `main`
 /// that starts the native program, the binary's with `bin`.
-pub(crate) fn root_text(text: &str, bin: bool, features: &crate::features::Enabled) -> String {
+pub(crate) fn root_text(
+    text: &str,
+    bin: bool,
+    features: &rawr_runtime::features::Enabled,
+) -> String {
     let mut declarations = module_text(text, features);
     declarations.push_str(&start(bin));
     declarations
@@ -82,7 +86,7 @@ pub(crate) fn root_text(text: &str, bin: bool, features: &crate::features::Enabl
 /// name;` declarations that Cargo compiles under `features`, each with its
 /// visibility, at their places, and everything else blanked (line breaks
 /// kept, so positions stay the file's).
-pub(crate) fn module_text(text: &str, features: &crate::features::Enabled) -> String {
+pub(crate) fn module_text(text: &str, features: &rawr_runtime::features::Enabled) -> String {
     let mut kept: Vec<std::ops::Range<usize>> = Vec::new();
     for declaration in super::polyglot::declarations(text, features) {
         if declaration.explicit_path || declaration.disabled || declaration.path.len() != 1 {
@@ -147,7 +151,7 @@ pub(crate) struct Shadow {
     /// the error that says why at its signature: an error before anything
     /// is built ([`refusal`]).
     #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
-    pub(crate) refused: Vec<crate::diagnostic::Builder>,
+    pub(crate) refused: Vec<rawr_runtime::diagnostic::Builder>,
     /// Each stand-in's maker, by its type's path from the crate's root and
     /// the maker's from the shadow crate's (#1264), for [`support`] to
     /// register.
@@ -868,7 +872,7 @@ struct Refusal {
 
 impl Refusal {
     /// The refusal as rustc reports an error in `file`.
-    fn report(self, file: &Source<'_>) -> crate::diagnostic::Builder {
+    fn report(self, file: &Source<'_>) -> rawr_runtime::diagnostic::Builder {
         let Self {
             message,
             at,
@@ -876,8 +880,8 @@ impl Refusal {
             help,
         } = self;
         let start = || {
-            let builder = crate::diagnostic::Report::error(
-                crate::diagnostic::code::RESOLVE_UNSUPPORTED_SYNTAX,
+            let builder = rawr_runtime::diagnostic::Report::error(
+                rawr_runtime::diagnostic::code::RESOLVE_UNSUPPORTED_SYNTAX,
                 message.as_str(),
             );
             match help {
@@ -885,7 +889,8 @@ impl Refusal {
                 None => builder,
             }
         };
-        let Ok(source) = crate::diagnostic::Source::new(file.path.display().to_string(), file.text)
+        let Ok(source) =
+            rawr_runtime::diagnostic::Source::new(file.path.display().to_string(), file.text)
         else {
             return start();
         };
@@ -900,8 +905,8 @@ impl Refusal {
 /// gives the errors of one check.
 #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
 pub(crate) fn refusal(
-    refused: Vec<crate::diagnostic::Builder>,
-) -> Option<crate::diagnostic::Report> {
+    refused: Vec<rawr_runtime::diagnostic::Builder>,
+) -> Option<rawr_runtime::diagnostic::Report> {
     let mut refused = refused.into_iter();
     let first = refused.next()?;
     Some(
@@ -1429,7 +1434,9 @@ impl<'a> Generator<'a> {
                         | "u32" | "u64" | "usize" | "f32" | "f64" | "String",
                         [],
                     ) if single => Ok(()),
-                    ("Vec" | "Option" | crate::item::type_ref::SLICE_TYPE, [inner]) if single => {
+                    ("Vec" | "Option" | rawr_runtime::item::type_ref::SLICE_TYPE, [inner])
+                        if single =>
+                    {
                         self.crosses(file, inner, owner)
                     }
                     // A keyed collection crosses as the interpreter keeps
@@ -1742,7 +1749,7 @@ impl<'a> Generator<'a> {
         };
         match last.name.text.as_str() {
             "Self" if path.segments.len() == 1 => matches!(owner, Owner::Native),
-            "Vec" | "Option" | crate::item::type_ref::SLICE_TYPE => false,
+            "Vec" | "Option" | rawr_runtime::item::type_ref::SLICE_TYPE => false,
             _ => self.marked(file, path).is_none(),
         }
     }
@@ -1794,10 +1801,9 @@ impl<'a> Generator<'a> {
                 return Some(Ok(Borrowed::Pinned));
             }
             type_ref::Type::Path(path)
-                if path
-                    .segments
-                    .last()
-                    .is_some_and(|last| last.name.text == crate::item::type_ref::SLICE_TYPE) =>
+                if path.segments.last().is_some_and(|last| {
+                    last.name.text == rawr_runtime::item::type_ref::SLICE_TYPE
+                }) =>
             {
                 let element = path
                     .segments
@@ -1959,7 +1965,7 @@ impl<'a> Generator<'a> {
         if path.segments.len() == 1 && last.name.text == "str" {
             return Some(Lasting::Text);
         }
-        if last.name.text == crate::item::type_ref::SLICE_TYPE {
+        if last.name.text == rawr_runtime::item::type_ref::SLICE_TYPE {
             let [type_ref::Argument::Type(element)] = &last.arguments[..] else {
                 return None;
             };
@@ -1978,7 +1984,7 @@ impl<'a> Generator<'a> {
         file: &Source<'_>,
         group: &[&Source<'_>],
         shape: &mut BTreeMap<String, Entry>,
-        refused: &mut Vec<crate::diagnostic::Builder>,
+        refused: &mut Vec<rawr_runtime::diagnostic::Builder>,
         objects: &mut Vec<(String, String)>,
     ) -> String {
         let mut items = String::new();
@@ -2291,7 +2297,7 @@ impl<'a> Generator<'a> {
         declared: &item::Impl,
         items: &mut String,
         shape: &mut BTreeMap<String, Entry>,
-        refused: &mut Vec<crate::diagnostic::Builder>,
+        refused: &mut Vec<rawr_runtime::diagnostic::Builder>,
     ) {
         let type_ref::Type::Path(written) = &declared.owner else {
             return;
@@ -4264,7 +4270,8 @@ fn slice_element(ty: &type_ref::Type) -> Option<&type_ref::Type> {
     let last = path.segments.last()?;
     match &last.arguments[..] {
         [type_ref::Argument::Type(element)]
-            if path.segments.len() == 1 && last.name.text == crate::item::type_ref::SLICE_TYPE =>
+            if path.segments.len() == 1
+                && last.name.text == rawr_runtime::item::type_ref::SLICE_TYPE =>
         {
             Some(element)
         }
@@ -4314,7 +4321,7 @@ struct Place<'p> {
     declared: &'p mut BTreeSet<String>,
     items: &'p mut String,
     shape: &'p mut BTreeMap<String, Entry>,
-    refused: &'p mut Vec<crate::diagnostic::Builder>,
+    refused: &'p mut Vec<rawr_runtime::diagnostic::Builder>,
     objects: &'p mut Vec<(String, String)>,
 }
 
@@ -4326,7 +4333,7 @@ fn append(shape: &mut BTreeMap<String, Entry>, path: &str, text: &str) {
 }
 
 /// What rustc builds of the generated `text`: it without comments and inert
-/// attributes (`crate::item::inert`), a space only between two words, and
+/// attributes (`rawr_runtime::item::inert`), a space only between two words, and
 /// its literals as written. Two texts that differ only in what this leaves
 /// out build the same native code: a doc comment, a lint, or a signature
 /// written over more lines (#1646).
@@ -4435,7 +4442,7 @@ fn literal(text: &str) -> Option<usize> {
 }
 
 /// How long the inert attribute `text`, after its `#`, is through its `]`
-/// (`crate::item::inert`); `None` when it is no inert attribute.
+/// (`rawr_runtime::item::inert`); `None` when it is no inert attribute.
 fn inert_attribute(text: &str) -> Option<usize> {
     let inside = text.strip_prefix('!').unwrap_or(text);
     let opened = text.len() - inside.len();
@@ -4446,7 +4453,7 @@ fn inert_attribute(text: &str) -> Option<usize> {
             !(character.is_alphanumeric() || character == '_' || character == ':')
         })
         .map_or(written, |end| &written[..end]);
-    if !crate::item::inert(path.split("::")) {
+    if !rawr_runtime::item::inert(path.split("::")) {
         return None;
     }
     Some(opened + 1 + bracketed(inside)? + 1)
@@ -5450,7 +5457,7 @@ pub(crate) fn package() -> [(&'static str, String); 2] {
 }
 
 /// The support package's library. The wire format matches
-/// [`crate::island`]'s.
+/// [`rawr_runtime::island`]'s.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const PACKAGE: &str = r#"//! Generated by Rawr: how the native code of a crate reaches its marked
 //! modules, which Rawr interprets. Each copy of a crate with marked modules
@@ -7967,7 +7974,7 @@ mod tests {
         called: Option<&BTreeSet<String>>,
         opaque: Option<&BTreeSet<String>>,
     ) -> Shadow {
-        let unit = crate::Engine::new().parse_unit(text).unwrap();
+        let unit = rawr_runtime::Engine::new().parse_unit(text).unwrap();
         let modules = [ImmutableString::from("physics")];
         shadow(
             Path::new("/crate/src"),
@@ -8214,7 +8221,7 @@ mod tests {
     fn a_root_keeps_only_its_module_declarations() {
         let text = "//! Native.\nmod physics;\npub mod util;\n#[cfg(test)]\nmod tests;\n\
                     fn main() { physics::run(); }\n";
-        let rawr = root_text(text, false, &crate::features::Enabled::default());
+        let rawr = root_text(text, false, &rawr_runtime::features::Enabled::default());
         let lines = rawr.lines().collect::<Vec<_>>();
         assert_eq!(lines[0].trim(), "");
         assert_eq!(lines[1], "mod physics;");
@@ -8496,7 +8503,7 @@ mod tests {
                       impl Item {\n    fn doubled(&self) -> i64 { self.cents * 2 }\n}\n\
                       fn later() -> impl Fn() { || {} }\n\
                       pub fn main() { println!(\"{}\", charts::draw()); }\n";
-        let unit = crate::Engine::new().parse_unit(source).unwrap();
+        let unit = rawr_runtime::Engine::new().parse_unit(source).unwrap();
         let every = Below::from([(Box::default(), Seen::Every)]);
         let shadow = shadow(
             Path::new("/crate/src"),
@@ -8567,7 +8574,7 @@ mod tests {
                       fn colors(item: &Item) -> i64 { item.cents }\n\
                       impl Item {\n    fn doubled(&self) -> i64 { self.cents * 2 }\n}\n\
                       pub fn main() { println!(\"{}\", charts::draw()); }\n";
-        let unit = crate::Engine::new().parse_unit(source).unwrap();
+        let unit = rawr_runtime::Engine::new().parse_unit(source).unwrap();
         let items = unit.items();
         let mut seen = Seen::default();
         seen.name(Some("colors"));
@@ -9661,7 +9668,7 @@ mod tests {
         // The refusal is rustc's error at the result's type (#1930).
         let refusal = refusal(shadow.refused).expect("one refusal");
         assert_eq!(
-            crate::diagnostic::render(&refusal),
+            rawr_runtime::diagnostic::render(&refusal),
             "error: native code can't borrow the result of `physics::Badge::Page::rows` through \
              rawr yet\n \
              --> /crate/src/physics.rs:7:23\n  \
@@ -9687,7 +9694,7 @@ mod tests {
         assert!(text.contains("__call.argument(&__a0);"), "{text}");
         assert_eq!(shadow.refused.len(), 1);
         let refusal = refusal(shadow.refused).expect("one refusal");
-        let rendered = crate::diagnostic::render(&refusal);
+        let rendered = rawr_runtime::diagnostic::render(&refusal);
         assert!(
             rendered.starts_with(
                 "error: `physics::points` returns `impl Iterator<Item = i64>`, and native code \

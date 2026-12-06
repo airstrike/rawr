@@ -1,7 +1,8 @@
 use super::{Attempt, Axis, Native, Receipt, Refusal};
 use crate::package::import::resident::Owner;
-use crate::{host, host::ImportAllocation as _, package::import::runner, Engine};
+use crate::package::import::runner;
 use rawr_import::runner::manifest::Carrier;
+use rawr_runtime::{host, host::ImportAllocation as _, Engine};
 use std::sync::{Arc, Barrier};
 
 /// Versioned empty metadata fixture, never a live native admission.
@@ -62,7 +63,7 @@ fn native_refusal_names_the_first_unrepresentable_axis() {
         let mut attempt = native.attempt().unwrap();
         assert!(matches!(
             attempt.retain_checked(items, bytes),
-            Err(crate::host::Error::Allocation)
+            Err(rawr_runtime::host::Error::Allocation)
         ));
         assert_eq!(native.first_refusal(), Some(Refusal { axis }));
     }
@@ -193,7 +194,7 @@ fn bind_runtime(
             .filter(|adapter| adapter.root() == definition.root())
         {
             builder
-                .bind_imported_structural(adapter, |_, _| Ok(crate::Dynamic::UNIT))
+                .bind_imported_structural(adapter, |_, _| Ok(rawr_runtime::Dynamic::UNIT))
                 .unwrap();
         }
         registry.install(builder.finish()).unwrap();
@@ -283,10 +284,10 @@ fn runtime_scope_binds_authenticated_rows_and_refuses_a_duplicate_binding() {
     let mut builder = host::runtime::Builder::new(source.clone());
     let adapter = &scope.structural()[0];
     builder
-        .bind_imported_structural(adapter, |_, _| Ok(crate::Dynamic::UNIT))
+        .bind_imported_structural(adapter, |_, _| Ok(rawr_runtime::Dynamic::UNIT))
         .unwrap();
     assert!(matches!(
-        builder.bind_imported_structural(adapter, |_, _| Ok(crate::Dynamic::UNIT)),
+        builder.bind_imported_structural(adapter, |_, _| Ok(rawr_runtime::Dynamic::UNIT)),
         Err(host::runtime::Error::DuplicateStructuralBinding { .. })
     ));
 }
@@ -331,7 +332,7 @@ fn arithmetic_refusal_suppresses_every_later_admission_and_keeps_the_first_cause
     // A genuine cause: the producer could not represent the item amount.
     assert!(matches!(
         first.retain_checked(None, Some(1)),
-        Err(crate::host::Error::Allocation)
+        Err(rawr_runtime::host::Error::Allocation)
     ));
     let cause = Refusal { axis: Axis::Items };
     assert_eq!(native.first_refusal(), Some(cause));
@@ -339,13 +340,13 @@ fn arithmetic_refusal_suppresses_every_later_admission_and_keeps_the_first_cause
     for attempt in [&mut first, &mut second] {
         assert!(matches!(
             attempt.retain_checked(Some(1), Some(1)),
-            Err(crate::host::Error::Allocation)
+            Err(rawr_runtime::host::Error::Allocation)
         ));
     }
     // A later arithmetic failure on another axis does not replace the cause.
     assert!(matches!(
         second.retain_checked(Some(0), None),
-        Err(crate::host::Error::Allocation)
+        Err(rawr_runtime::host::Error::Allocation)
     ));
     // A fresh attempt and a reconstruction sharing the account are refused.
     assert!(matches!(

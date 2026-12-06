@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::diagnostic;
+use rawr_runtime::diagnostic;
 
 /// `span`'s place in the program's own file when `span` is in rawr's copy
 /// of the program's crate under `project`: `None` for a span elsewhere, or

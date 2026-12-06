@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::Engine;
 use rawr::package::Graph;
+use rawr_runtime::Engine;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -128,7 +128,7 @@ impl Drop for Project {
 /// stands in for the imported crate.
 #[test]
 fn a_path_into_a_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     let project = Project::new("crate-path");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
     project.write("src/main.rs", "// rawr\nmod model;\nmod view;\nuse crate::model::answer;\n\npub fn main() -> i64 {\n    view::total() + answer()\n}\n");
@@ -159,7 +159,7 @@ fn a_path_into_a_rust_module_names_the_app_crate() {
 /// (`crate::model::answer()`, `super::model::answer()`) needs no `use`.
 #[test]
 fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     let project = Project::new("qualified-path");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
     project.write("src/main.rs", "// rawr\nmod model;\nmod view;\n\npub fn main() -> i64 {\n    view::total() + crate::model::answer()\n}\n");
@@ -189,7 +189,7 @@ fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
 /// (`let t: crate::model::Thing = ..`) names the app crate without a `use`.
 #[test]
 fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     struct Thing;
     let project = Project::new("qualified-type");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
@@ -219,7 +219,7 @@ fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
 /// the name, as rustc reaches them (#1117).
 #[test]
 fn a_use_bound_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     struct Thing;
     let project = Project::new("bound-module");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
@@ -271,7 +271,7 @@ fn a_use_bound_rust_module_names_the_app_crate() {
 /// root's marked and native modules keep their own spellings.
 #[test]
 fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     struct Thing;
     let project = Project::new("root-items");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");

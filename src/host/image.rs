@@ -8,10 +8,10 @@ mod lookup;
 mod outline;
 mod source;
 
-use crate::host::source::Group;
-use crate::{host, Shared};
 use once_cell::sync::OnceCell;
 use rawr_import::surface::facade::image::Image;
+use rawr_runtime::host::source::Group;
+use rawr_runtime::{host, Shared};
 
 /// A runner's image, and what has been built from it so far.
 pub(crate) struct Plan {
@@ -187,7 +187,6 @@ impl Held {
     }
 
     /// How many of the facade's entries have been built.
-    #[cfg(test)]
     pub(crate) fn built(&self) -> usize {
         let facade = self.facade();
         fn filled<T>(slots: &[OnceCell<T>]) -> usize {

@@ -23,7 +23,7 @@ impl Default for ExportedModParams {
             name: Default::default(),
             skip: Default::default(),
             scope: Default::default(),
-            root: syn::parse_quote!(::rawr),
+            root: syn::parse_quote!(::rawr_runtime),
         }
     }
 }
@@ -52,7 +52,7 @@ impl ExportedParams for ExportedModParams {
         let mut name = String::new();
         let mut skip = false;
         let mut scope = None;
-        let mut root: Path = syn::parse_quote!(::rawr);
+        let mut root: Path = syn::parse_quote!(::rawr_runtime);
         for attr in attrs {
             let AttrItem { key, value, .. } = attr;
             match (key.to_string().as_ref(), value) {

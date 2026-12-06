@@ -3,13 +3,13 @@
 use super::op::PreludeOp;
 use super::ty::{Float, Int, Ty};
 use super::{kind_code, origin, span, ParsedExpr, Parser, INT_METHODS};
-use crate::func::FnCallArgs;
 use crate::resolve::Error;
-use crate::std_value::int::Kind;
-use crate::std_value::wide;
-use crate::std_value::wide::{wide_i128_method, wide_u128_method, Wide};
-use crate::tokenizer::Token;
-use crate::{ImmutableString, RawrResult, Span, INT};
+use rawr_runtime::func::FnCallArgs;
+use rawr_runtime::std_value::int::Kind;
+use rawr_runtime::std_value::wide;
+use rawr_runtime::std_value::wide::{wide_i128_method, wide_u128_method, Wide};
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{ImmutableString, RawrResult, Span, INT};
 
 /// `value` in `kind`'s bounds, as `TryFrom` asks: `Err(true)` when it is
 /// below them, `Err(false)` above.
@@ -63,8 +63,8 @@ pub(super) fn wide_method(kind: Int, operand_kind: Int, args: &mut FnCallArgs) -
         let source = wide::kind_value(args[0], operand_kind.kind());
         // `TryFromIntError`'s `Debug`, its runtime value.
         return Ok(match fits(source, kind) {
-            Ok(()) => crate::result::ok(wide::store(source, kind.kind())),
-            Err(below) => crate::result::err(
+            Ok(()) => rawr_runtime::result::ok(wide::store(source, kind.kind())),
+            Err(below) => rawr_runtime::result::err(
                 ImmutableString::from(if below {
                     "TryFromIntError(NegOverflow)"
                 } else {

@@ -1,6 +1,7 @@
 use rawr::package::Compiler;
+use rawr::resolve::Error;
 use rawr::resolve::compile;
-use rawr::{Engine, INT, resolve::Error};
+use rawr_runtime::{Engine, INT};
 
 #[test]
 fn test_loop() {

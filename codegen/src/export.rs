@@ -1,4 +1,4 @@
-//! `#[rawr::export]`: an app's struct, impl block or free function, made
+//! `#[rawr_runtime::export]`: an app's struct, impl block or free function, made
 //! available to typed scripts through `rawr::Exports`.
 
 use proc_macro2::TokenStream;
@@ -13,7 +13,7 @@ pub fn expand(item: syn::Item) -> TokenStream {
         syn::Item::Fn(function) => free_function(function),
         other => Err(syn::Error::new(
             other.span(),
-            "`#[rawr::export]` exports a struct, its impl block or a free function",
+            "`#[rawr_runtime::export]` exports a struct, its impl block or a free function",
         )),
     };
     match expanded {
@@ -31,7 +31,7 @@ fn no_generics(generics: &syn::Generics, what: &str) -> syn::Result<()> {
     }
     Err(syn::Error::new(
         generics.span(),
-        format!("`#[rawr::export]` can't export a generic {what} yet"),
+        format!("`#[rawr_runtime::export]` can't export a generic {what} yet"),
     ))
 }
 
@@ -54,44 +54,44 @@ fn structure(definition: &syn::ItemStruct) -> syn::Result<TokenStream> {
         quote! {
             exports.field(
                 #path,
-                <#ty as ::rawr::host::export::Value>::ty(),
-                <Self as ::rawr::host::export::Value>::ty(),
+                <#ty as ::rawr_runtime::host::export::Value>::ty(),
+                <Self as ::rawr_runtime::host::export::Value>::ty(),
                 |args| {
                     if args.len() == 1 {
-                        return ::rawr::host::export::__private::shared::<#ident, _>(&*args[0], |this| {
-                            ::rawr::host::export::Value::into_dynamic(::core::clone::Clone::clone(&this.#member))
+                        return ::rawr_runtime::host::export::__private::shared::<#ident, _>(&*args[0], |this| {
+                            ::rawr_runtime::host::export::Value::into_dynamic(::core::clone::Clone::clone(&this.#member))
                         });
                     }
-                    let value: #ty = ::rawr::host::export::Value::from_dynamic(&*args[1])?;
-                    let mut this = ::rawr::host::export::__private::owned::<#ident>(&mut *args[0])?;
+                    let value: #ty = ::rawr_runtime::host::export::Value::from_dynamic(&*args[1])?;
+                    let mut this = ::rawr_runtime::host::export::__private::owned::<#ident>(&mut *args[0])?;
                     this.#member = value;
-                    ::core::result::Result::Ok(::rawr::host::export::Value::into_dynamic(this))
+                    ::core::result::Result::Ok(::rawr_runtime::host::export::Value::into_dynamic(this))
                 },
             );
         }
     });
     Ok(quote! {
-        impl ::rawr::host::export::Value for #ident {
-            fn ty() -> ::core::result::Result<::rawr::host::type_ref::Type, ::rawr::host::Error> {
-                ::rawr::host::type_ref::Type::registered(#name)
+        impl ::rawr_runtime::host::export::Value for #ident {
+            fn ty() -> ::core::result::Result<::rawr_runtime::host::type_ref::Type, ::rawr_runtime::host::Error> {
+                ::rawr_runtime::host::type_ref::Type::registered(#name)
             }
-            fn into_dynamic(self) -> ::rawr::Dynamic {
-                ::rawr::Dynamic::from(self)
+            fn into_dynamic(self) -> ::rawr_runtime::Dynamic {
+                ::rawr_runtime::Dynamic::from(self)
             }
             fn from_dynamic(
-                value: &::rawr::Dynamic,
-            ) -> ::core::result::Result<Self, ::std::boxed::Box<::rawr::EvalAltResult>> {
-                ::rawr::host::export::__private::shared::<Self, Self>(value, ::core::clone::Clone::clone)
+                value: &::rawr_runtime::Dynamic,
+            ) -> ::core::result::Result<Self, ::std::boxed::Box<::rawr_runtime::EvalAltResult>> {
+                ::rawr_runtime::host::export::__private::shared::<Self, Self>(value, ::core::clone::Clone::clone)
             }
         }
 
-        impl ::rawr::Export for #ident {
-            fn export(exports: &mut ::rawr::Exports) {
+        impl ::rawr_runtime::Export for #ident {
+            fn export(exports: &mut ::rawr_runtime::Exports) {
                 exports.type_::<Self>(#name);
                 #(#fields)*
                 {
-                    use ::rawr::host::export::__private::{NoMethods as _, ViaMethods as _};
-                    (&::rawr::host::export::__private::Probe::<Self>::new()).methods(exports);
+                    use ::rawr_runtime::host::export::__private::{NoMethods as _, ViaMethods as _};
+                    (&::rawr_runtime::host::export::__private::Probe::<Self>::new()).methods(exports);
                 }
             }
         }
@@ -111,21 +111,23 @@ fn callable(signature: &syn::Signature, first: usize) -> syn::Result<Callable> {
     if let Some(asyncness) = signature.asyncness {
         return Err(syn::Error::new(
             asyncness.span(),
-            "`#[rawr::export]` can't export an async function yet",
+            "`#[rawr_runtime::export]` can't export an async function yet",
         ));
     }
     let mut callable = Callable {
         inputs: Vec::new(),
         output: match &signature.output {
-            syn::ReturnType::Default => quote! { <() as ::rawr::host::export::Value>::ty() },
+            syn::ReturnType::Default => {
+                quote! { <() as ::rawr_runtime::host::export::Value>::ty() }
+            }
             syn::ReturnType::Type(_, ty) => {
                 if let syn::Type::Reference(reference) = ty.as_ref() {
                     return Err(syn::Error::new(
                         reference.span(),
-                        "`#[rawr::export]` can't export a function that returns a reference; return an owned value",
+                        "`#[rawr_runtime::export]` can't export a function that returns a reference; return an owned value",
                     ));
                 }
-                quote! { <#ty as ::rawr::host::export::Value>::ty() }
+                quote! { <#ty as ::rawr_runtime::host::export::Value>::ty() }
             }
         },
         reads: Vec::new(),
@@ -142,32 +144,32 @@ fn callable(signature: &syn::Signature, first: usize) -> syn::Result<Callable> {
             syn::Type::Reference(reference) if reference.mutability.is_some() => {
                 return Err(syn::Error::new(
                     reference.span(),
-                    "`#[rawr::export]` can't export a `&mut` parameter yet",
+                    "`#[rawr_runtime::export]` can't export a `&mut` parameter yet",
                 ));
             }
             syn::Type::Reference(reference) => {
                 let target = &reference.elem;
-                let owned = quote! { <#target as ::rawr::host::export::Param>::Owned };
+                let owned = quote! { <#target as ::rawr_runtime::host::export::Param>::Owned };
                 callable
                     .inputs
-                    .push(quote! { <#target as ::rawr::host::export::Param>::ty() });
+                    .push(quote! { <#target as ::rawr_runtime::host::export::Param>::ty() });
                 callable.reads.push(quote! {
-                    let #local: #owned = ::rawr::host::export::Value::from_dynamic(&*args[#slot])?;
+                    let #local: #owned = ::rawr_runtime::host::export::Value::from_dynamic(&*args[#slot])?;
                 });
                 callable.passes.push(quote! { &#local });
             }
             syn::Type::ImplTrait(ty) => {
                 return Err(syn::Error::new(
                     ty.span(),
-                    "`#[rawr::export]` can't export an `impl Trait` parameter yet",
+                    "`#[rawr_runtime::export]` can't export an `impl Trait` parameter yet",
                 ));
             }
             ty => {
                 callable
                     .inputs
-                    .push(quote! { <#ty as ::rawr::host::export::Value>::ty() });
+                    .push(quote! { <#ty as ::rawr_runtime::host::export::Value>::ty() });
                 callable.reads.push(quote! {
-                    let #local: #ty = ::rawr::host::export::Value::from_dynamic(&*args[#slot])?;
+                    let #local: #ty = ::rawr_runtime::host::export::Value::from_dynamic(&*args[#slot])?;
                 });
                 callable.passes.push(quote! { #local });
             }
@@ -181,14 +183,14 @@ fn methods(block: &syn::ItemImpl) -> syn::Result<TokenStream> {
     if let Some((_, path, _)) = &block.trait_ {
         return Err(syn::Error::new(
             path.span(),
-            "`#[rawr::export]` exports an inherent impl block, not a trait impl",
+            "`#[rawr_runtime::export]` exports an inherent impl block, not a trait impl",
         ));
     }
     let owner = &block.self_ty;
     let syn::Type::Path(path) = owner.as_ref() else {
         return Err(syn::Error::new(
             owner.span(),
-            "`#[rawr::export]` exports the impl block of a named struct",
+            "`#[rawr_runtime::export]` exports the impl block of a named struct",
         ));
     };
     let name = path
@@ -214,7 +216,7 @@ fn methods(block: &syn::ItemImpl) -> syn::Result<TokenStream> {
         {
             return Err(syn::Error::new(
                 receiver.span(),
-                "`#[rawr::export]` exports `self`, `&self` and `&mut self` receivers",
+                "`#[rawr_runtime::export]` exports `self`, `&self` and `&mut self` receivers",
             ));
         }
         let Callable {
@@ -230,17 +232,17 @@ fn methods(block: &syn::ItemImpl) -> syn::Result<TokenStream> {
                 quote! {
                     exports.associated_function(#item_path, ::std::vec![#(#inputs),*], #output, |args| {
                         #(#reads)*
-                        ::core::result::Result::Ok(::rawr::host::export::Value::into_dynamic(#call))
+                        ::core::result::Result::Ok(::rawr_runtime::host::export::Value::into_dynamic(#call))
                     });
                 }
             }
             Some(receiver) if receiver.reference.is_none() => {
                 let call = call(quote! { this, });
                 quote! {
-                    exports.method(#item_path, ::rawr::receiver::Mode::Owned, ::std::vec![#(#inputs),*], #output, |args| {
+                    exports.method(#item_path, ::rawr_runtime::receiver::Mode::Owned, ::std::vec![#(#inputs),*], #output, |args| {
                         #(#reads)*
-                        let this = ::rawr::host::export::__private::owned::<#owner>(&mut *args[0])?;
-                        ::core::result::Result::Ok(::rawr::host::export::Value::into_dynamic(#call))
+                        let this = ::rawr_runtime::host::export::__private::owned::<#owner>(&mut *args[0])?;
+                        ::core::result::Result::Ok(::rawr_runtime::host::export::Value::into_dynamic(#call))
                     });
                 }
             }
@@ -256,10 +258,10 @@ fn methods(block: &syn::ItemImpl) -> syn::Result<TokenStream> {
                     (quote! { Shared }, quote! { shared }, quote! { &*args[0] })
                 };
                 quote! {
-                    exports.method(#item_path, ::rawr::receiver::Mode::#mode, ::std::vec![#(#inputs),*], #output, |args| {
+                    exports.method(#item_path, ::rawr_runtime::receiver::Mode::#mode, ::std::vec![#(#inputs),*], #output, |args| {
                         #(#reads)*
-                        ::rawr::host::export::__private::#access::<#owner, _>(#argument, |this| #call)
-                            .map(::rawr::host::export::Value::into_dynamic)
+                        ::rawr_runtime::host::export::__private::#access::<#owner, _>(#argument, |this| #call)
+                            .map(::rawr_runtime::host::export::Value::into_dynamic)
                     });
                 }
             }
@@ -267,8 +269,8 @@ fn methods(block: &syn::ItemImpl) -> syn::Result<TokenStream> {
         declarations.push(declaration);
     }
     Ok(quote! {
-        impl ::rawr::host::export::__private::Methods for #owner {
-            fn methods(exports: &mut ::rawr::Exports) {
+        impl ::rawr_runtime::host::export::__private::Methods for #owner {
+            fn methods(exports: &mut ::rawr_runtime::Exports) {
                 #(#declarations)*
             }
         }
@@ -294,11 +296,11 @@ fn free_function(function: &syn::ItemFn) -> syn::Result<TokenStream> {
         #[allow(non_camel_case_types, dead_code)]
         #visibility struct #marker {}
 
-        impl ::rawr::Export for #marker {
-            fn export(exports: &mut ::rawr::Exports) {
+        impl ::rawr_runtime::Export for #marker {
+            fn export(exports: &mut ::rawr_runtime::Exports) {
                 exports.function(#name, ::std::vec![#(#inputs),*], #output, |args| {
                     #(#reads)*
-                    ::core::result::Result::Ok(::rawr::host::export::Value::into_dynamic(#ident(#(#passes),*)))
+                    ::core::result::Result::Ok(::rawr_runtime::host::export::Value::into_dynamic(#ident(#(#passes),*)))
                 });
             }
         }

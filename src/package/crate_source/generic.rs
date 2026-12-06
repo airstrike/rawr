@@ -19,7 +19,7 @@
 /// the module's forwarders in its crate's canonical copy (`canonical`),
 /// whose glob gives its bodies the module's private items as rustc lets
 /// the module's own name them. A module the program can't name takes its
-/// public items there too ([`crate::naming::ITEMS`]): each module has one route to
+/// public items there too ([`rawr_runtime::naming::ITEMS`]): each module has one route to
 /// its items. Each binding its bindings leave out comes with it
 /// (`bound::LeftOut`).
 pub(crate) fn text<S: AsRef<str>>(
@@ -58,7 +58,7 @@ pub(crate) fn text<S: AsRef<str>>(
             generic.push_str(&format!(
                 "use {}::{}::*;\n",
                 joined(registry),
-                crate::naming::ITEMS
+                rawr_runtime::naming::ITEMS
             ));
         }
     }

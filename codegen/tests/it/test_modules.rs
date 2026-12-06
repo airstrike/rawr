@@ -1,8 +1,8 @@
 use rawr::package::Compiler;
-use rawr::{Array, Engine, EvalAltResult, FLOAT, INT};
+use rawr_runtime::{Array, Engine, EvalAltResult, FLOAT, INT};
 
 pub mod empty_module {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[allow(non_snake_case)]
     #[export_module]
@@ -12,18 +12,18 @@ pub mod empty_module {
 #[test]
 fn empty_module_test() -> Result<(), Box<EvalAltResult>> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::empty_module::EmptyModule);
+    let m = rawr_runtime::exported_module!(crate::test_modules::empty_module::EmptyModule);
     engine.register_static_module("Module::Empty", m.into());
 
     Ok(())
 }
 
 pub mod one_fn_module {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module]
     pub mod advanced_math {
-        use rawr::FLOAT;
+        use rawr_runtime::FLOAT;
         pub fn get_mystic_number() -> FLOAT {
             42.0 as FLOAT
         }
@@ -33,7 +33,7 @@ pub mod one_fn_module {
 #[test]
 fn one_fn_module_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::one_fn_module::advanced_math);
+    let m = rawr_runtime::exported_module!(crate::test_modules::one_fn_module::advanced_math);
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
@@ -44,11 +44,11 @@ fn one_fn_module_test() -> Result<(), rawr::package::eval::Error> {
 }
 
 pub mod one_fn_and_const_module {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module]
     pub mod advanced_math {
-        use rawr::FLOAT;
+        use rawr_runtime::FLOAT;
 
         pub const MYSTIC_NUMBER: FLOAT = 42.0 as FLOAT;
 
@@ -61,7 +61,8 @@ pub mod one_fn_and_const_module {
 #[test]
 fn one_fn_and_const_module_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::one_fn_and_const_module::advanced_math);
+    let m =
+        rawr_runtime::exported_module!(crate::test_modules::one_fn_and_const_module::advanced_math);
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
@@ -78,7 +79,7 @@ fn one_fn_and_const_module_test() -> Result<(), rawr::package::eval::Error> {
 }
 
 pub mod raw_fn_str_module {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module]
     pub mod host_io {
@@ -92,7 +93,7 @@ pub mod raw_fn_str_module {
 #[test]
 fn raw_fn_str_module_test() -> Result<(), Box<EvalAltResult>> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::raw_fn_str_module::host_io);
+    let m = rawr_runtime::exported_module!(crate::test_modules::raw_fn_str_module::host_io);
     engine.register_static_module("Host::IO", m.into());
 
     assert!(Compiler::new(&engine)
@@ -102,8 +103,8 @@ fn raw_fn_str_module_test() -> Result<(), Box<EvalAltResult>> {
 }
 
 pub mod mut_opaque_ref_module {
-    use rawr::plugin::*;
-    use rawr::INT;
+    use rawr_runtime::plugin::*;
+    use rawr_runtime::INT;
 
     #[allow(dead_code)] // used inside `exported_module!`
     #[derive(Clone)]
@@ -143,7 +144,7 @@ pub mod mut_opaque_ref_module {
 #[test]
 fn mut_opaque_ref_test() -> Result<(), Box<EvalAltResult>> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::mut_opaque_ref_module::host_msg);
+    let m = rawr_runtime::exported_module!(crate::test_modules::mut_opaque_ref_module::host_msg);
     engine.register_static_module("Host::Msg", m.into());
 
     assert!(Compiler::new(&engine)
@@ -162,10 +163,10 @@ fn mut_opaque_ref_test() -> Result<(), Box<EvalAltResult>> {
 }
 
 mod duplicate_fn_rename {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
     #[export_module]
     pub mod my_adds {
-        use rawr::{FLOAT, INT};
+        use rawr_runtime::{FLOAT, INT};
 
         #[rawr_fn(name = "add")]
         pub fn add_float(f1: FLOAT, f2: FLOAT) -> FLOAT {
@@ -183,7 +184,7 @@ mod duplicate_fn_rename {
 fn duplicate_fn_rename_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     engine.register_fn("get_mystic_number", || 42 as FLOAT);
-    let m = rawr::exported_module!(crate::test_modules::duplicate_fn_rename::my_adds);
+    let m = rawr_runtime::exported_module!(crate::test_modules::duplicate_fn_rename::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
     let output_array = Compiler::new(&engine).eval::<Array>(
@@ -201,10 +202,10 @@ fn duplicate_fn_rename_test() -> Result<(), rawr::package::eval::Error> {
 }
 
 mod multiple_fn_rename {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
     #[export_module]
     pub mod my_adds {
-        use rawr::{FLOAT, INT};
+        use rawr_runtime::{FLOAT, INT};
 
         pub fn get_mystic_number() -> FLOAT {
             42.0
@@ -234,7 +235,7 @@ mod multiple_fn_rename {
 #[test]
 fn multiple_fn_rename_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::multiple_fn_rename::my_adds);
+    let m = rawr_runtime::exported_module!(crate::test_modules::multiple_fn_rename::my_adds);
     engine.register_global_module(m.into());
     engine.set_fast_operators(false);
 
@@ -270,11 +271,11 @@ fn multiple_fn_rename_test() -> Result<(), rawr::package::eval::Error> {
 
 #[allow(dead_code)] // used inside `export_module!`
 mod export_by_prefix {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module(export_prefix = "foo_")]
     pub mod my_adds {
-        use rawr::{FLOAT, INT};
+        use rawr_runtime::{FLOAT, INT};
 
         #[rawr_fn(name = "foo_add_f")]
         pub fn foo_add1(f1: FLOAT, f2: FLOAT) -> FLOAT {
@@ -308,7 +309,7 @@ mod export_by_prefix {
 #[test]
 fn export_by_prefix_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::export_by_prefix::my_adds);
+    let m = rawr_runtime::exported_module!(crate::test_modules::export_by_prefix::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
     let output_array = Compiler::new(&engine).eval::<Array>(
@@ -350,11 +351,11 @@ fn export_by_prefix_test() -> Result<(), rawr::package::eval::Error> {
 
 #[allow(dead_code)] // used inside `export_module!`
 mod export_all {
-    use rawr::plugin::*;
+    use rawr_runtime::plugin::*;
 
     #[export_module(export_all)]
     pub mod my_adds {
-        use rawr::{FLOAT, INT};
+        use rawr_runtime::{FLOAT, INT};
 
         #[rawr_fn(name = "foo_add_f")]
         pub fn add_float(f1: FLOAT, f2: FLOAT) -> FLOAT {
@@ -389,7 +390,7 @@ mod export_all {
 #[test]
 fn export_all_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
-    let m = rawr::exported_module!(crate::test_modules::export_all::my_adds);
+    let m = rawr_runtime::exported_module!(crate::test_modules::export_all::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
     let output_array = Compiler::new(&engine).eval::<Array>(

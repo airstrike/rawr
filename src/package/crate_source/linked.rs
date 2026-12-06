@@ -14,7 +14,7 @@ use std::path::Path;
 use super::index::scope::Crates;
 use super::interpreted::Program;
 use super::reach::Reach;
-use crate::ImmutableString;
+use rawr_runtime::ImmutableString;
 
 /// The file in a project's Rawr directory that names the configuration's
 /// linked crates: the key of the configuration they were found for on its

@@ -1,6 +1,6 @@
 //! Position evidence retained while nominal callbacks are emitted.
 
-use crate::{item, program, Position, Span};
+use rawr_runtime::{item, program, Position, Span};
 use std::cmp::Reverse;
 use std::fmt;
 use std::ops::Range;
@@ -253,8 +253,8 @@ pub(super) fn byte_at(source: &str, position: Position) -> Option<usize> {
 
 /// Compiler-created evidence translating one generated callback range.
 pub(crate) struct Location {
-    pub(crate) callable: Option<crate::item::Key>,
-    pub(crate) source: crate::program::source::Id,
+    pub(crate) callable: Option<rawr_runtime::item::Key>,
+    pub(crate) source: rawr_runtime::program::source::Id,
     pub(crate) generated: Span,
     pub(crate) original: Span,
     pub(crate) nesting: usize,
@@ -265,8 +265,8 @@ pub(crate) struct Location {
 pub(super) fn retain_locations(
     retained: &mut Vec<Pending>,
     body_offset: usize,
-    callable: Option<&crate::item::Key>,
-    source: crate::program::source::Id,
+    callable: Option<&rawr_runtime::item::Key>,
+    source: rawr_runtime::program::source::Id,
     locations: Vec<Output>,
 ) {
     retained.extend(locations.into_iter().filter_map(|location| {
@@ -325,7 +325,7 @@ pub(super) fn position_at(source: &str, lines: &[usize], byte: usize) -> Positio
 #[cfg(test)]
 mod tests {
     use super::{Generated, Output};
-    use crate::{program, Position, Span};
+    use rawr_runtime::{program, Position, Span};
 
     #[test]
     fn generated_body_and_framing_retain_exact_origins_across_prefixes() {

@@ -19,7 +19,7 @@ use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;
 use super::index::scope::Crates;
 use crate::resolve::lower_nominal::ImportedUse;
-use crate::{ImmutableString, Span};
+use rawr_runtime::{ImmutableString, Span};
 
 /// One use a round settled that the next round runs from source: its
 /// item, the path the program reaches the item's module by, its type
@@ -33,7 +33,7 @@ pub(crate) struct Instance {
     pub(crate) item: Rc<Fetched>,
     pub(crate) module: Box<[ImmutableString]>,
     pub(crate) types: Box<[Type]>,
-    pub(crate) source: crate::program::source::Id,
+    pub(crate) source: rawr_runtime::program::source::Id,
     pub(crate) span: Span,
 }
 
@@ -69,7 +69,7 @@ impl Program {
 
     /// The own modules of the Cargo package `name` whose manifest is
     /// `manifest`, of `sources`: none that holds a crate module's generic
-    /// items, which a round may add (`crate::naming::name`), so what a
+    /// items, which a round may add (`rawr_runtime::naming::name`), so what a
     /// walk of them finds is the program's alone (`linked`, `prepared`).
     pub(crate) fn own(
         manifest: &std::path::Path,
@@ -83,7 +83,7 @@ impl Program {
                     && !source
                         .modules()
                         .first()
-                        .is_some_and(|module| crate::naming::is_name(module))
+                        .is_some_and(|module| rawr_runtime::naming::is_name(module))
             })
             .map(|source| {
                 (
@@ -360,7 +360,7 @@ fn bounds_beyond_class(text: &str) -> bool {
 pub(crate) struct FirstUsed {
     pub(crate) path: Box<str>,
     pub(crate) arguments: Box<[Type]>,
-    pub(crate) source: crate::program::source::Id,
+    pub(crate) source: rawr_runtime::program::source::Id,
     pub(crate) span: Span,
 }
 
@@ -422,20 +422,22 @@ pub(crate) fn of_types(
 /// natively: the type is resident, so no round runs its module from
 /// source (D1156.1), as iced's `Size<f32>` an opened `Container` makes
 /// stays the floor's. [`of_uses`] takes it from each caller's registry.
-pub(crate) fn resident(using: &ImportedUse, registry: &crate::host::Registry) -> bool {
+pub(crate) fn resident(using: &ImportedUse, registry: &rawr_runtime::host::Registry) -> bool {
     matches!(namespace(&using.selector), Namespace::Type) && resident_type(&using.path, registry)
 }
 
 /// Whether the crate type at `path` is one `registry`, the build's, holds
 /// natively: resident, so neither it nor a member of its impls runs from
 /// source (D1156.1).
-pub(crate) fn resident_type(path: &str, registry: &crate::host::Registry) -> bool {
-    registry.type_(&crate::host::path::public(path)).is_some()
+pub(crate) fn resident_type(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
+    registry
+        .type_(&rawr_runtime::host::path::public(path))
+        .is_some()
 }
 
 /// Whether `registry`, the build's, holds the crate item it binds at
 /// `path` (`prepared::bound_at`) natively at some instance.
-pub(crate) fn held(path: &str, registry: &crate::host::Registry) -> bool {
+pub(crate) fn held(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
     registry.entry(path).is_some()
 }
 
@@ -491,7 +493,7 @@ pub(crate) fn refused(
     namespace: Namespace,
     why: &str,
     types: Box<[Type]>,
-    source: crate::program::source::Id,
+    source: rawr_runtime::program::source::Id,
     span: Span,
 ) -> Option<Instance> {
     let configuration = program.configuration(store())?;

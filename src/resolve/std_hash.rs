@@ -146,8 +146,8 @@ pub(super) fn sources() -> impl Iterator<Item = String> {
 /// name in it with the type it names.
 pub(super) struct Derived {
     pub(super) source: String,
-    pub(super) name: crate::ImmutableString,
-    pub(super) target: crate::resolved::Target,
+    pub(super) name: rawr_runtime::ImmutableString,
+    pub(super) target: rawr_runtime::resolved::Target,
 }
 
 /// The impl `#[derive(Hash)]` writes for each of `items`' structs and
@@ -225,17 +225,17 @@ pub(super) fn derived(items: &[super::item::Shell]) -> Vec<Derived> {
 
 /// The target a path names the program's type `definition` by.
 fn script_target(
-    definition: crate::type_def::Id,
-    key: &crate::type_def::Key,
-) -> crate::resolved::Target {
-    crate::resolved::Target::Script {
+    definition: rawr_runtime::type_def::Id,
+    key: &rawr_runtime::type_def::Key,
+) -> rawr_runtime::resolved::Target {
+    rawr_runtime::resolved::Target::Script {
         definition,
-        identity: crate::type_def::Identity::Script(key.clone()),
+        identity: rawr_runtime::type_def::Identity::Script(key.clone()),
     }
 }
 
 /// Whether `header`'s `#[derive(..)]` names `Hash`, by its name or a path.
-fn derives_hash(header: &crate::item::Header) -> bool {
+fn derives_hash(header: &rawr_runtime::item::Header) -> bool {
     header
         .attributes
         .iter()
@@ -265,7 +265,7 @@ fn enum_body(declared: &super::item::Enum) -> String {
     use std::fmt::Write;
     let write = repr_write(&declared.header);
     let several = declared.variants.len() > 1;
-    let mut discriminant: crate::INT = 0;
+    let mut discriminant: rawr_runtime::INT = 0;
     let mut arms = String::new();
     for variant in declared.variants.iter() {
         if let Some(explicit) = variant.discriminant {
@@ -304,7 +304,7 @@ fn enum_body(declared: &super::item::Enum) -> String {
 
 /// The `Hasher` method an enum's discriminant is written with: its
 /// `#[repr]` integer's, else `isize`'s.
-fn repr_write(header: &crate::item::Header) -> &'static str {
+fn repr_write(header: &rawr_runtime::item::Header) -> &'static str {
     header
         .attributes
         .iter()

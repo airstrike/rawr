@@ -14,9 +14,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::grain::bytecode::Op;
-use rawr::grain::{Compiler, Program, Vm};
-use rawr::{Dynamic, Engine, EvalAltResult, Scope};
+use rawr_runtime::grain::bytecode::Op;
+use rawr_runtime::grain::{Compiler, Program, Vm};
+use rawr_runtime::{Dynamic, Engine, EvalAltResult, Scope};
 
 /// A bare infinite loop, which the compiler lowers with nothing left over —
 /// asserted below, so this cannot silently become a test of the fallback.
@@ -95,7 +95,7 @@ fn a_loop_with_its_tick_removed_still_hits_the_limit() {
     // `Checkpoint` is the other one-byte instruction that does nothing to the
     // stack, so this swap leaves every offset, jump target and position entry
     // exactly where it was. Only the metering goes.
-    bytes[start + tick_at] = rawr::grain::bytecode::code::tag::CHECKPOINT;
+    bytes[start + tick_at] = rawr_runtime::grain::bytecode::code::tag::CHECKPOINT;
 
     let tickless = Program::read(&bytes).expect("still a valid artifact");
     assert!(!tickless.main().ops(tickless.code()).any(|(_, op)| op == Op::Tick), "the tick should be gone, or this tests nothing",);

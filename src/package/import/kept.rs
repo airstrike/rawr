@@ -2,7 +2,7 @@
 //! installed the crates' facades in, for a check against the same API
 //! (#1755), and what each source's check found.
 
-use crate::{host, Shared};
+use rawr_runtime::{host, Shared};
 
 /// What a compiler's checks of a program keep from one to the next, as an
 /// owner that checks the program again on each save holds it. A check

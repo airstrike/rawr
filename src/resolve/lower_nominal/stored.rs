@@ -22,7 +22,7 @@
 //! parameter, a `let` pattern, `unwrap()`.
 
 use super::*;
-use crate::engine::{KEYWORD_REF, KEYWORD_THROUGH};
+use rawr_runtime::engine::{KEYWORD_REF, KEYWORD_THROUGH};
 
 /// The role of the hidden local holding a stored `&mut` a use reaches
 /// its place through (`through_stored`).
@@ -180,7 +180,7 @@ impl Parser<'_> {
     pub(super) fn view_call(
         &mut self,
         value: &ParsedExpr,
-        code: crate::INT,
+        code: rawr_runtime::INT,
         argument: origin::Fragment,
     ) -> Result<origin::Fragment, Error> {
         let reference = self.view_of(value)?;

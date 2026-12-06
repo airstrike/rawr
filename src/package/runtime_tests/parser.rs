@@ -1,6 +1,6 @@
 //! The parser's tests that compile their program.
 
-use crate::{Engine, ImmutableString};
+use rawr_runtime::{Engine, ImmutableString};
 
 #[test]
 fn ordinary_scripts_and_new_function_remain_unchanged() {

@@ -217,7 +217,7 @@ fn discover_file(path: PathBuf, answers: &mut cargo::Answers) -> Result<Target, 
     }
     let file = source::File::load_explicit(path)?;
     // A script is its own package wherever it sits (D608 point 6).
-    if crate::frontmatter::is_script(file.text()) {
+    if rawr_runtime::frontmatter::is_script(file.text()) {
         return Ok(Target::File(file));
     }
     Ok(match owner(file.path(), answers)? {
@@ -424,7 +424,7 @@ fn reaches_marked(
             source,
         })
     };
-    let mut features: Option<crate::features::Enabled> = None;
+    let mut features: Option<rawr_runtime::features::Enabled> = None;
     let mut pending = vec![(Vec::<String>::new(), read(root)?)];
     let mut seen = std::collections::BTreeSet::new();
     while let Some((modules, text)) = pending.pop() {

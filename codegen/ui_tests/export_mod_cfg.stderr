@@ -1,5 +1,5 @@
 error: expected attribute arguments in parentheses: #[rawr_fn(...)]
-  --> ui_tests/export_mod_cfg.rs:12:3
+  --> ui_tests/export_mod_cfg.rs:12:7
    |
-12 | #[rawr_fn]
-   |   ^^^^^^^
+12 |     #[rawr_fn]
+   |       ^^^^^^^

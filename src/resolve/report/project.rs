@@ -1,7 +1,7 @@
 //! A project or environment discovery failure as a report.
 
-use crate::diagnostic::{code, Report};
 use crate::project;
+use rawr_runtime::diagnostic::{code, Report};
 
 /// Transform a project/environment discovery failure.
 #[must_use]

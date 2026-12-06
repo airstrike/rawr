@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Dynamic, Engine, Output};
+use rawr_runtime::{Dynamic, Engine, Output};
 use std::sync::{Arc, RwLock};
 
 #[test]

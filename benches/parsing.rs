@@ -4,7 +4,7 @@
 extern crate test;
 
 use rawr::package::Compiler;
-use rawr::{Engine, OptimizationLevel, Scope, INT};
+use rawr_runtime::{Engine, OptimizationLevel, Scope, INT};
 use test::Bencher;
 
 #[bench]

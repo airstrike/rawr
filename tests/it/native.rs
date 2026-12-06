@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Dynamic, Engine, EvalAltResult, INT, NativeCallContext};
+use rawr_runtime::{Dynamic, Engine, EvalAltResult, INT, NativeCallContext};
 use std::any::TypeId;
 
 #[test]

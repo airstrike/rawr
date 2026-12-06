@@ -1,5 +1,5 @@
 #![no_main]
-use rawr::{Engine, OptimizationLevel};
+use rawr_runtime::{Engine, OptimizationLevel};
 
 use anyhow::Result;
 use arbitrary::Arbitrary;

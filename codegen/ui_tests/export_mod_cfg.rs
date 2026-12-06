@@ -1,4 +1,4 @@
-use rawr::plugin::*;
+use rawr_runtime::plugin::*;
 
 #[derive(Clone)]
 pub struct Point {
@@ -8,18 +8,15 @@ pub struct Point {
 
 #[export_module]
 pub mod test_mod {
-#[cfg(not(feature = "foo"))]
-#[rawr_fn]
-pub fn test_fn(input: Point) -> bool {
-    input.x > input.y
-}
+    #[cfg(not(feature = "foo"))]
+    #[rawr_fn]
+    pub fn test_fn(input: Point) -> bool {
+        input.x > input.y
+    }
 }
 
 fn main() {
-    let n = Point {
-        x: 0.0,
-        y: 10.0,
-    };
+    let n = Point { x: 0.0, y: 10.0 };
     if test_mod::test_fn(n) {
         println!("yes");
     } else {

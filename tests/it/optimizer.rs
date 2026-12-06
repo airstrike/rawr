@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::{Engine, FuncRegistration, INT, OptimizationLevel, Scope};
+use rawr_runtime::{Engine, FuncRegistration, INT, OptimizationLevel, Scope};
 
 #[test]
 fn test_optimizer() {

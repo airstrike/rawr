@@ -30,7 +30,7 @@ pub fn child() -> Option<ExitCode> {
     let path = PathBuf::from(std::env::var_os(PROGRAM)?);
     // What the program prints reaches the run's session too (#2288).
     #[cfg(unix)]
-    rawr::teller::open(rawr::teller::Streams::Both);
+    rawr_runtime::teller::open(rawr_runtime::teller::Streams::Both);
     let code = match base::load(
         Some(&path),
         base::Build::Program,
@@ -40,7 +40,7 @@ pub fn child() -> Option<ExitCode> {
         Err(report) => crate::failure(&report),
     };
     #[cfg(unix)]
-    rawr::teller::finish();
+    rawr_runtime::teller::finish();
     Some(code)
 }
 
@@ -283,7 +283,7 @@ fn start(location: &Path, name: &OsStr, arguments: &[OsString]) -> std::io::Resu
     }
     #[cfg(not(unix))]
     let _ = name;
-    rawr::features::Selection::selected().hand(&mut command);
+    rawr_runtime::features::Selection::selected().hand(&mut command);
     crate::color::hand(&mut command);
     #[cfg(unix)]
     crate::events::session::prepare(&mut command);
@@ -315,7 +315,7 @@ fn copy_stderr(mut pipe: impl std::io::Read) {
         if read == 0 {
             return;
         }
-        if !crate::events::session::output(rawr::Output::Stderr, &buffer[..read]) {
+        if !crate::events::session::output(rawr_runtime::Output::Stderr, &buffer[..read]) {
             let _ = std::io::stderr().lock().write_all(&buffer[..read]);
         }
     }

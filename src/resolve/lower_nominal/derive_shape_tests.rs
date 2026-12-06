@@ -3,7 +3,7 @@
 //! the same program gives.
 
 use crate::package::Compiler;
-use crate::Engine;
+use rawr_runtime::Engine;
 
 fn run_string(source: &str) -> String {
     Compiler::new(&Engine::new())
