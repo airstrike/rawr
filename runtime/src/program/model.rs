@@ -622,6 +622,14 @@ impl Model {
         if let Some(text) = value.read_lock::<ImmutableString>() {
             return format!("{:?}", text.as_str());
         }
+        // A native vector a runner's factory built for a sequence literal
+        // writes its own `Debug`, as the script's `{:?}` of it does.
+        if let Some(place) = crate::place::get(value)
+            && let Ok(text) = place.invoke(crate::place::Operation::Debug, &mut [])
+            && let Some(text) = text.read_lock::<ImmutableString>()
+        {
+            return text.to_string();
+        }
         if let Some(array) = value.read_lock::<crate::Array>() {
             return format!(
                 "[{}]",

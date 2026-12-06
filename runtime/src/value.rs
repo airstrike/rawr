@@ -66,7 +66,8 @@ impl std::fmt::Debug for Value {
     /// The script type's derived `Debug` text, through the program the
     /// value belongs to, and else the value's own (review 8): an `Option`,
     /// a `Result` or an array as std writes one, each value in it by this
-    /// `Debug`, as a `&dyn Debug` of `Some(message)` is written.
+    /// `Debug`, as a `&dyn Debug` of `Some(message)` is written, and a
+    /// native vector by its own `Debug`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(text) = crate::future::debug(&self.0) {
             return f.write_str(&text);
@@ -83,6 +84,12 @@ impl std::fmt::Debug for Value {
                 Err(value) => ("Err", value),
             };
             return f.debug_tuple(variant).field(&Self(value.clone())).finish();
+        }
+        if let Some(place) = crate::place::get(&self.0)
+            && let Ok(text) = place.invoke(crate::place::Operation::Debug, &mut [])
+            && let Some(text) = text.read_lock::<crate::ImmutableString>()
+        {
+            return f.write_str(&text);
         }
         if let Ok(values) = self.0.as_array_ref() {
             return f

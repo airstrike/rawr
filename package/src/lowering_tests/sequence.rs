@@ -500,3 +500,36 @@ fn copy_elements_are_read_by_copy_and_written_in_place() {
     assert_eq!(result.as_int(), Ok(6), "{result:?}");
     assert_eq!(values, [12, 2]);
 }
+
+/// A script value holding a native vector its runner's factory built prints
+/// the vector by its own `Debug` to native code, not by the place's type.
+#[test]
+fn a_native_vector_field_prints_its_elements_to_native_code() {
+    register_strings();
+    let engine = Shared::new(Engine::new());
+    let authority = crate::program::compile::authority(
+        &engine,
+        r#"
+        #[derive(Debug)]
+        struct Job { tags: Vec<String> }
+        pub fn job() -> Job { Job { tags: vec!["a".to_string()] } }
+    "#,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let runtime = Shared::new(Registry::new());
+    let job = authority
+        .items()
+        .find(|item| item.key().name() == "job")
+        .unwrap()
+        .clone();
+    let job = authority
+        .invoke_bound(&job, &mut [], runtime.clone())
+        .unwrap_or_else(|error| panic!("{error}"));
+    rawr_runtime::island::publish(Shared::new(crate::reload::BoundCatalog::new(
+        authority, runtime,
+    )));
+    assert_eq!(
+        format!("{:?}", rawr_runtime::Value::from(job)),
+        r#"Job { tags: ["a"] }"#
+    );
+}
