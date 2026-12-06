@@ -2637,8 +2637,8 @@ impl<'a> Parser<'a> {
                 let mut value = argument.rendered_source();
                 if cast {
                     let code = match builtin {
-                        Ty::Int(_) => kind_code(builtin.clone()) + UNSIGNED_SOURCE,
-                        _ => 11,
+                        Ty::Int(_) => kind_code(builtin.clone()) + int::UNSIGNED_SOURCE,
+                        _ => int::F64,
                     };
                     value = self.prelude_op(PreludeOp::Cast, [value, code.to_string().into()]);
                 }

@@ -217,8 +217,8 @@ impl<'a> Parser<'a> {
 }
 
 /// A numeric kind as the runtime's `Narrow` and `Cast` take it: an integer
-/// kind's index in `Int::KINDS`, `10` for `f32`, `11` for `f64`, `12` for
-/// `char`.
+/// kind's code (`int::Kind::code`), or `int::F32`, `int::F64` or
+/// `int::CHAR`.
 /// `std::num::ParseIntError` and its kin, the errors of `str::parse`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]

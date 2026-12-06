@@ -8,6 +8,7 @@ use super::{
     Nominal, ParseError, PreludeOp,
 };
 use crate::resolved;
+use crate::std_value::int::Kind;
 use crate::types::nominal;
 use crate::{type_def, Dynamic, ImmutableString, INT};
 use std::any::TypeId;
@@ -218,74 +219,83 @@ pub(super) fn literal_fallback(ty: &Ty) -> Option<Ty> {
     }
 }
 
-/// The `kind_code`s of `i128` and `u128`, past the other kinds' and the
-/// floats' and casts' codes.
-pub(super) const WIDE_I128: INT = 17;
-pub(super) const WIDE_U128: INT = 18;
-
-/// Added to a `Cast`'s `i128` or `u128` code: the operand is a `u64`'s or a
-/// `usize`'s bits.
-pub(super) const UNSIGNED_SOURCE: INT = 32;
+impl From<Kind> for Int {
+    fn from(kind: Kind) -> Self {
+        Self::of_kind(kind)
+    }
+}
 
 impl Int {
-    /// Each kind by name. A kind's index is its `kind_code`, but for
-    /// `i128` and `u128` (`WIDE_I128`, `WIDE_U128`).
-    pub(super) const KINDS: [(&'static str, Self); 12] = [
-        ("i8", Self::I8),
-        ("i16", Self::I16),
-        ("i32", Self::I32),
-        ("i64", Self::I64),
-        ("isize", Self::Isize),
-        ("u8", Self::U8),
-        ("u16", Self::U16),
-        ("u32", Self::U32),
-        ("u64", Self::U64),
-        ("usize", Self::Usize),
-        ("i128", Self::I128),
-        ("u128", Self::U128),
-    ];
-
-    /// The kind a `kind_code` names.
-    pub(super) fn from_code(code: INT) -> Option<Self> {
-        match code {
-            WIDE_I128 => Some(Self::I128),
-            WIDE_U128 => Some(Self::U128),
-            0..10 => Some(Self::KINDS[code as usize].1),
-            _ => None,
+    /// The type of a concrete kind.
+    pub(super) const fn of_kind(kind: Kind) -> Self {
+        match kind {
+            Kind::I8 => Self::I8,
+            Kind::I16 => Self::I16,
+            Kind::I32 => Self::I32,
+            Kind::I64 => Self::I64,
+            Kind::Isize => Self::Isize,
+            Kind::U8 => Self::U8,
+            Kind::U16 => Self::U16,
+            Kind::U32 => Self::U32,
+            Kind::U64 => Self::U64,
+            Kind::Usize => Self::Usize,
+            Kind::I128 => Self::I128,
+            Kind::U128 => Self::U128,
         }
+    }
+
+    /// The runtime's kind of a value of this type. A literal's
+    /// `{integer}` that inference has not bound is the runtime's own
+    /// integer, an `i64`.
+    pub(super) const fn kind(self) -> Kind {
+        match self {
+            Self::I8 => Kind::I8,
+            Self::I16 => Kind::I16,
+            Self::I32 => Kind::I32,
+            Self::I64 | Self::Var(_) => Kind::I64,
+            Self::Isize => Kind::Isize,
+            Self::U8 => Kind::U8,
+            Self::U16 => Kind::U16,
+            Self::U32 => Kind::U32,
+            Self::U64 => Kind::U64,
+            Self::Usize => Kind::Usize,
+            Self::I128 => Kind::I128,
+            Self::U128 => Kind::U128,
+        }
+    }
+
+    /// Each concrete kind.
+    pub(super) fn kinds() -> impl Iterator<Item = Self> {
+        Kind::KINDS.into_iter().map(|(_, kind)| Self::of_kind(kind))
+    }
+
+    /// The kind a kind code (`int::Kind::code`) names.
+    pub(super) fn from_code(code: INT) -> Option<Self> {
+        Kind::from_code(code).map(Self::of_kind)
     }
 
     /// `i128` or `u128`, boxed at runtime past `i64` (`wide_value`).
     pub(super) const fn wide(self) -> bool {
-        matches!(self, Self::I128 | Self::U128)
+        self.kind().wide()
     }
 
     pub(super) fn named(name: &str) -> Option<Self> {
-        Self::KINDS
+        Kind::KINDS
             .iter()
             .find(|(kind, _)| *kind == name)
-            .map(|(_, kind)| *kind)
+            .map(|(_, kind)| Self::of_kind(*kind))
     }
 
-    pub(super) fn name(self) -> &'static str {
-        Self::KINDS
-            .iter()
-            .find(|(_, kind)| *kind == self)
-            .map_or("{integer}", |(name, _)| name)
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Var(_) => "{integer}",
+            kind => kind.kind().name(),
+        }
     }
 
     /// The values the kind holds at runtime.
     pub(super) const fn range(self) -> (INT, INT) {
-        match self {
-            Self::I8 => (i8::MIN as INT, i8::MAX as INT),
-            Self::I16 => (i16::MIN as INT, i16::MAX as INT),
-            Self::I32 => (i32::MIN as INT, i32::MAX as INT),
-            Self::U8 => (0, u8::MAX as INT),
-            Self::U16 => (0, u16::MAX as INT),
-            Self::U32 => (0, u32::MAX as INT),
-            Self::U64 | Self::Usize | Self::U128 => (0, INT::MAX),
-            Self::I64 | Self::Isize | Self::I128 | Self::Var(_) => (INT::MIN, INT::MAX),
-        }
+        self.kind().range()
     }
 
     /// Whether an `i64` result needs a check against `range`: the `i64`
@@ -295,20 +305,11 @@ impl Int {
     }
 
     pub(super) const fn signed(self) -> bool {
-        matches!(
-            self,
-            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::Isize | Self::I128 | Self::Var(_)
-        )
+        self.kind().signed()
     }
 
     pub(super) const fn bits(self) -> u32 {
-        match self {
-            Self::I8 | Self::U8 => 8,
-            Self::I16 | Self::U16 => 16,
-            Self::I32 | Self::U32 => 32,
-            Self::I128 | Self::U128 => 128,
-            _ => 64,
-        }
+        self.kind().bits()
     }
 
     /// Rust's bounds of the kind; a `u128`'s stop at `i128::MAX`.
@@ -347,17 +348,12 @@ impl Int {
 
     /// A number in the kind's bounds as the runtime keeps it.
     pub(super) const fn store(self, value: i128) -> INT {
-        value as INT
+        self.kind().store(value)
     }
 
     /// A pattern of the kind's bits as its signed or unsigned number.
     pub(super) const fn sign(self, pattern: i128) -> i128 {
-        let bits = self.bits();
-        if self.signed() && pattern >> (bits - 1) & 1 == 1 {
-            pattern - (1 << bits)
-        } else {
-            pattern
-        }
+        self.kind().sign(pattern)
     }
 }
 

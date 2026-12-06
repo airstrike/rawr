@@ -22,6 +22,8 @@ use super::{
 use crate::func::{FnCallArgs, NativeCallContext, RawrFunc};
 use crate::resolve::{intrinsic, item};
 use crate::resolved;
+use crate::std_value::int;
+use crate::std_value::int::Kind;
 use crate::std_value::invariant;
 use crate::std_value::wide::{wide_value, Wide};
 use crate::types::dynamic::Union;
@@ -1305,13 +1307,13 @@ impl PreludeOp {
             Self::Cast => return cast_value(args[0], args[1].as_int().unwrap_or(3)),
             Self::WideLiteral => {
                 let text = args[0].clone_cast::<ImmutableString>();
-                let kind = Int::from_code(args[1].as_int().unwrap_or(3)).unwrap_or(Int::I64);
+                let kind = Kind::from_code(args[1].as_int().unwrap_or(3)).unwrap_or(Kind::I64);
                 return match integer_text(&text) {
                     Some(value) => Ok(super::wide::store(value, kind)),
                     None => Err(invariant("a wide literal is not a number")),
                 };
             }
-            Self::RoundF32 => return cast_value(args[0], 10),
+            Self::RoundF32 => return cast_value(args[0], int::F32),
             Self::Unsigned => return Ok(compare::tag_unsigned(args[0].take(), shape)),
             Self::WideStepBy => {
                 let [step, flags] = [2, 3].map(|index| args[index].as_int().unwrap_or_default());
@@ -2140,9 +2142,6 @@ pub(super) fn builtin_code(ty: &Ty) -> Option<crate::INT> {
 /// so a generic's witness names the kind.
 pub(super) const KIND_WITNESS: INT = -100;
 
-/// `f32`'s kind code (`kind_code`).
-const F32_KIND: INT = 10;
-
 /// The witness a generic's type argument `ty` passes: its builtin code
 /// (`builtin_code`), or for an integer kind or `f32`, that kind's own
 /// (`KIND_WITNESS`).
@@ -2157,7 +2156,7 @@ pub(super) fn witness_code(ty: &Ty) -> Option<INT> {
 /// The builtin code (`builtin_code`) a witness code stands for: an integer
 /// kind's or `f32`'s own (`witness_code`) is its runtime type's.
 pub(super) const fn witness_key(code: INT) -> INT {
-    if code == KIND_WITNESS - F32_KIND {
+    if code == KIND_WITNESS - int::F32 {
         -3
     } else if code <= KIND_WITNESS {
         -2
@@ -2173,7 +2172,7 @@ pub(super) fn witness_key_statement() -> String {
     format!(
         "if __rawr_witness == {} {{ __rawr_witness = -3; }} else if __rawr_witness <= \
          {KIND_WITNESS} {{ __rawr_witness = -2; }}\n",
-        KIND_WITNESS - F32_KIND
+        KIND_WITNESS - int::F32
     )
 }
 
@@ -3158,7 +3157,7 @@ pub(super) fn construction_invariant(
 /// `message`, or `value` cast to the kind (an `f32`'s rounding).
 pub(crate) fn narrow(value: &mut Dynamic, code: INT, message: &str) -> RawrResult {
     if let Ok(number) = value.as_int()
-        && let Some(kind) = Int::from_code(code)
+        && let Some(kind) = Kind::from_code(code)
     {
         let (low, high) = kind.range();
         if !(low..=high).contains(&number) {

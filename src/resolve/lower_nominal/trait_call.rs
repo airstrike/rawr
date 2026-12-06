@@ -2756,10 +2756,8 @@ fn scalar_name(ty: &Ty) -> Option<&'static str> {
         Ty::Char => Some("char"),
         Ty::Float(Float::F32) => Some("f32"),
         Ty::Float(Float::F64) => Some("f64"),
-        Ty::Int(kind) => Int::KINDS
-            .iter()
-            .find(|(_, known)| known == kind)
-            .map(|(name, _)| *name),
+        Ty::Int(Int::Var(_)) => None,
+        Ty::Int(kind) => Some(kind.name()),
         _ => None,
     }
 }

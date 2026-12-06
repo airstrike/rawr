@@ -465,10 +465,10 @@ impl<'a> Parser<'a> {
             let operand = value.rendered_source();
             value.prelude = origin::Fragment::default();
             let code = match (&source, &target) {
-                (Ty::Int(Int::U64 | Int::Usize), Ty::Float(Float::F32)) => 13,
-                (Ty::Int(Int::U64 | Int::Usize), Ty::Float(_)) => 14,
+                (Ty::Int(Int::U64 | Int::Usize), Ty::Float(Float::F32)) => int::F32_OF_BITS,
+                (Ty::Int(Int::U64 | Int::Usize), Ty::Float(_)) => int::F64_OF_BITS,
                 (Ty::Int(Int::U64 | Int::Usize), Ty::Int(to)) if to.wide() => {
-                    kind_code(target.clone()) + UNSIGNED_SOURCE
+                    kind_code(target.clone()) + int::UNSIGNED_SOURCE
                 }
                 _ => kind_code(target.clone()),
             };
@@ -1125,9 +1125,7 @@ impl<'a> Parser<'a> {
                 }) =>
             {
                 let kinds = match ty {
-                    Ty::Int(Int::Var(_)) => {
-                        Int::KINDS.iter().map(|(_, kind)| Ty::Int(*kind)).collect()
-                    }
+                    Ty::Int(Int::Var(_)) => Int::kinds().map(Ty::Int).collect(),
                     Ty::Float(Float::Var(_)) => vec![Ty::Float(Float::F64), Ty::Float(Float::F32)],
                     ty => vec![ty.clone()],
                 };
@@ -1525,17 +1523,12 @@ fn verb(symbol: &str) -> &'static str {
 
 pub(super) fn kind_code(ty: Ty) -> INT {
     match ty {
-        Ty::Int(Int::I128) => WIDE_I128,
-        Ty::Int(Int::U128) => WIDE_U128,
-        Ty::Int(kind) => Int::KINDS
-            .iter()
-            .position(|(_, candidate)| *candidate == kind)
-            .map_or(3, |index| index as INT),
-        Ty::Float(Float::F32) => 10,
-        Ty::Char => 12,
-        Ty::Bool => 15,
-        Ty::String | Ty::Str => 16,
-        _ => 11,
+        Ty::Int(kind) => kind.kind().code(),
+        Ty::Float(Float::F32) => int::F32,
+        Ty::Char => int::CHAR,
+        Ty::Bool => int::BOOL,
+        Ty::String | Ty::Str => int::STRING,
+        _ => int::F64,
     }
 }
 
@@ -1596,13 +1589,13 @@ pub(super) fn cast_value(value: &Dynamic, code: INT) -> RawrResult {
     // Into an `i128` or a `u128` (from a `u64`'s or a `usize`'s bits when
     // `UNSIGNED_SOURCE` is added), or out of a boxed one.
     let (code, source) = match code {
-        code if code >= UNSIGNED_SOURCE => (code - UNSIGNED_SOURCE, Int::U64),
-        code => (code, Int::I64),
+        code if code >= int::UNSIGNED_SOURCE => (code - int::UNSIGNED_SOURCE, Kind::U64),
+        code => (code, Kind::I64),
     };
-    let target = Int::from_code(code).filter(|kind| kind.wide());
+    let target = Kind::from_code(code).filter(|kind| kind.wide());
     if let (Some(target), Ok(float)) = (target, value.as_float()) {
         // Rust's `as` saturates, and `NaN` is `0`.
-        return Ok(if target == Int::I128 {
+        return Ok(if target == Kind::I128 {
             wide_i128(float as i128)
         } else {
             wide_u128(float as u128)
@@ -1611,13 +1604,13 @@ pub(super) fn cast_value(value: &Dynamic, code: INT) -> RawrResult {
     if (target.is_some() || matches!(value.0, Union::Variant(..)))
         && let Some(number) = wide_value(value).map(|_| kind_value(value, source))
     {
-        return Ok(match (code, Int::from_code(code)) {
+        return Ok(match (code, Kind::from_code(code)) {
             (_, Some(kind)) => wide::store(number, kind),
-            (10, _) => Dynamic::from_float(match number {
+            (int::F32, _) => Dynamic::from_float(match number {
                 Wide::Signed(value) => value as f32 as crate::FLOAT,
                 Wide::Unsigned(value) => value as f32 as crate::FLOAT,
             }),
-            (12, _) => Dynamic::from(char::from(number.unsigned() as u8)),
+            (int::CHAR, _) => Dynamic::from(char::from(number.unsigned() as u8)),
             _ => Dynamic::from_float(match number {
                 Wide::Signed(value) => value as crate::FLOAT,
                 Wide::Unsigned(value) => value as crate::FLOAT,
@@ -1626,13 +1619,13 @@ pub(super) fn cast_value(value: &Dynamic, code: INT) -> RawrResult {
     }
     if let Ok(float) = value.as_float() {
         return Ok(match code {
-            10 => Dynamic::from_float(float as f32 as crate::FLOAT),
-            11 => Dynamic::from_float(float),
-            _ if matches!(Int::KINDS[code as usize].1, Int::U64 | Int::Usize) => {
+            int::F32 => Dynamic::from_float(float as f32 as crate::FLOAT),
+            int::F64 => Dynamic::from_float(float),
+            _ if matches!(Kind::KINDS[code as usize].1, Kind::U64 | Kind::Usize) => {
                 (float as u64 as INT).into()
             }
             _ => {
-                let (low, high) = Int::KINDS[code as usize].1.range();
+                let (low, high) = Kind::KINDS[code as usize].1.range();
                 let saturated = if float.is_nan() {
                     0
                 } else if float <= low as crate::FLOAT {
@@ -1653,11 +1646,11 @@ pub(super) fn cast_value(value: &Dynamic, code: INT) -> RawrResult {
         _ => return fail("an `as` operand is not a number at runtime"),
     };
     Ok(match code {
-        10 => Dynamic::from_float(integer as f32 as crate::FLOAT),
-        11 => Dynamic::from_float(integer as crate::FLOAT),
-        12 => Dynamic::from(char::from(integer as u8)),
-        // A char range's item by its code point (`iterator::CHAR_OF_CODE`).
-        15 => {
+        int::F32 => Dynamic::from_float(integer as f32 as crate::FLOAT),
+        int::F64 => Dynamic::from_float(integer as crate::FLOAT),
+        int::CHAR => Dynamic::from(char::from(integer as u8)),
+        // A char range's item by its code point.
+        int::CHAR_OF_CODE => {
             match u32::try_from(integer).ok().and_then(char::from_u32) {
                 Some(c) => Dynamic::from(c),
                 None => return fail(
@@ -1667,19 +1660,19 @@ pub(super) fn cast_value(value: &Dynamic, code: INT) -> RawrResult {
             }
         }
         // A `u64`'s or a `usize`'s bits as an `f32` or an `f64`.
-        13 => Dynamic::from_float(integer as u64 as f32 as crate::FLOAT),
-        14 => Dynamic::from_float(integer as u64 as crate::FLOAT),
+        int::F32_OF_BITS => Dynamic::from_float(integer as u64 as f32 as crate::FLOAT),
+        int::F64_OF_BITS => Dynamic::from_float(integer as u64 as crate::FLOAT),
         // A `char` or a `bool` into an `i128` or a `u128`.
         _ if target.is_some() => integer.into(),
         _ => {
-            let kind = Int::KINDS[code as usize].1;
+            let kind = Kind::KINDS[code as usize].1;
             let wrapped = match kind {
-                Int::I8 => integer as i8 as INT,
-                Int::I16 => integer as i16 as INT,
-                Int::I32 => integer as i32 as INT,
-                Int::U8 => integer as u8 as INT,
-                Int::U16 => integer as u16 as INT,
-                Int::U32 => integer as u32 as INT,
+                Kind::I8 => integer as i8 as INT,
+                Kind::I16 => integer as i16 as INT,
+                Kind::I32 => integer as i32 as INT,
+                Kind::U8 => integer as u8 as INT,
+                Kind::U16 => integer as u16 as INT,
+                Kind::U32 => integer as u32 as INT,
                 _ => integer,
             };
             wrapped.into()

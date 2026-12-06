@@ -5,6 +5,7 @@ pub(crate) mod cell;
 pub(crate) mod compare;
 pub(crate) mod counted;
 pub(crate) mod cow;
+pub(crate) mod int;
 pub(crate) mod lazy;
 pub(crate) mod range;
 pub(crate) mod slice;

@@ -1382,7 +1382,7 @@ impl<'a> Parser<'a> {
             return false;
         }
         let kinds: Vec<Ty> = match source {
-            Ty::Int(Int::Var(_)) => Int::KINDS.iter().map(|(_, kind)| Ty::Int(*kind)).collect(),
+            Ty::Int(Int::Var(_)) => Int::kinds().map(Ty::Int).collect(),
             Ty::Float(Float::Var(_)) => vec![Ty::Float(Float::F32), Ty::Float(Float::F64)],
             _ => return false,
         };

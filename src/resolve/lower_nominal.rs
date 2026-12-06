@@ -178,6 +178,8 @@ use crate::ast::{NominalPattern, NominalPayloadType, NOMINAL_MATCH_SENTINEL};
 use crate::func::{FnCallArgs, NativeCallContext};
 use crate::resolved;
 use crate::std_value::compare::equal_value;
+use crate::std_value::int;
+use crate::std_value::int::Kind;
 use crate::std_value::invariant;
 use crate::std_value::slice::slice_window;
 use crate::tokenizer::rust::{lex_rust, token_text};
@@ -354,7 +356,7 @@ use ty::{host_ty_proof_allocations, reset_host_ty_proof_allocations};
 use ty::{
     host_type_name, literal_fallback, numeric_type, same_head, same_host_definition, same_inferred,
     CellKind, Counter, Float, FnCandidate, HostTyProof, Int, Keyed, Parameter, PartialEqImpl,
-    Pointer, Spelling, Time, Ty, Unassignable, Unplaced, UNSIGNED_SOURCE, WIDE_I128, WIDE_U128,
+    Pointer, Spelling, Time, Ty, Unassignable, Unplaced,
 };
 use unmovable::Unmovable;
 use wide::{kind_value, wide_method, PendingFloat, PendingFloatKind, PendingWide};

@@ -102,7 +102,7 @@ pub(super) enum Source {
     },
     /// `low..high`, `low..=high`, `low..`: of integers, or of chars
     /// (`char`), whose bounds are their code points and whose items the
-    /// chain turns back into chars (`CHAR_OF_CODE`).
+    /// chain turns back into chars (`int::CHAR_OF_CODE`).
     Range {
         low: origin::Fragment,
         high: Option<origin::Fragment>,
@@ -145,10 +145,6 @@ impl Constructor {
     }
 }
 
-/// The `Cast` code of a code point to its `char`, which a char range's
-/// items are made by; one between the surrogates fails.
-pub(super) const CHAR_OF_CODE: &str = "15";
-
 /// std's iterator of a string's chars, which `str::chars` gives.
 pub(super) const CHARS: &str = "core::str::iter::Chars";
 
@@ -158,7 +154,7 @@ impl Parser<'_> {
     fn range_item(&mut self, char: bool, at: &str) -> String {
         if char {
             let helper = self.push_op(super::Op::Prelude(super::PreludeOp::Cast));
-            format!("{helper}({at}, {CHAR_OF_CODE})")
+            format!("{helper}({at}, {})", int::CHAR_OF_CODE)
         } else {
             at.to_string()
         }

@@ -3353,7 +3353,7 @@ pub(super) fn drain_window(
 /// The bytes of `value` of `kind` in the order `name` asks for:
 /// `to_le_bytes`, `to_be_bytes`, or `to_ne_bytes` in the target's.
 fn int_bytes(kind: Int, value: &Dynamic, name: &str) -> Dynamic {
-    let bits = match kind_value(value, kind) {
+    let bits = match kind_value(value, kind.kind()) {
         Wide::Unsigned(bits) => bits,
         // A narrower kind's value sign-extends, and its bytes are the low
         // ones.
@@ -3377,8 +3377,8 @@ fn int_bytes(kind: Int, value: &Dynamic, name: &str) -> Dynamic {
     )
 }
 
-/// `INT_METHODS[code]` on `value` of the kind `kinds[0]` (`Int::KINDS`
-/// index), its operand of the kind `kinds[1]`, as debug Rust computes it:
+/// `INT_METHODS[code]` on `value` of the kind `kinds[0]` (a kind code),
+/// its operand of the kind `kinds[1]`, as debug Rust computes it:
 /// in `i128`, a `u64`/`usize` read from its bits, the result truncated to
 /// the kind; `try_from` converts from `kinds[1]` to `kinds[0]`.
 pub(super) fn int_method(kinds: [INT; 2], args: &mut FnCallArgs) -> RawrResult {

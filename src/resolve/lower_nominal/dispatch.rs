@@ -935,7 +935,7 @@ pub(super) fn write_static_dispatcher(
 /// std implements it for, each by its kind's witness (`witness_code`): the
 /// parse `s.parse::<T>()` runs for that type, `"300"` failing for `u8`.
 fn write_builtin_parses(text: &mut String, ops: &mut Vec<ExecutableOp>) {
-    let builtins = Int::KINDS.iter().map(|(_, kind)| Ty::Int(*kind)).chain([
+    let builtins = Int::kinds().map(Ty::Int).chain([
         Ty::Float(Float::F32),
         Ty::Float(Float::F64),
         Ty::Bool,
