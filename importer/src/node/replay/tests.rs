@@ -189,7 +189,7 @@ impl Value for Owned {
     const KIND: Kind = Kind::Api;
     // The current API schema: an action with another is one an older rawr
     // wrote, which the store evicts (#630).
-    const SCHEMA: u32 = crate::api::SCHEMA;
+    const SCHEMA: u32 = crate::api::schema::SCHEMA;
 
     fn encode(&self) -> Result<Box<[u8]>, Error> {
         Ok(Box::from(&b"owned"[..]))

@@ -131,8 +131,10 @@ impl Demand {
         Ok(canonical.into_boxed_slice())
     }
 
-    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
-    pub(super) fn decode<C: super::Checked>(
+    /// The demand `bytes` encode under `contract` and the checked program
+    /// `checked`.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn decode<C: super::Checked>(
         bytes: &[u8],
         contract: &Contract,
         checked: &C,

@@ -5,16 +5,17 @@ use sha2::{Digest as _, Sha256};
 
 use crate::classify::representability::{self, Representability};
 
-// Only a classification writes or reads a kept facade layer.
-#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-pub(crate) mod bodies;
+mod bodies;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cached;
-pub(crate) mod contribution;
+mod contribution;
 mod headers;
 pub mod image;
 mod reexport;
 mod sites;
+
+pub use bodies::Bodies;
+pub use contribution::{unnamed, Contributions, Owner};
 
 /// The bindings plan's version: which classified paths the facade plan
 /// selects and how it encodes them. Bump it when a change alters a plan

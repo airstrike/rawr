@@ -48,7 +48,6 @@ struct Site {
     target: rawr_identity::Definition,
     /// Whether the plan that gave it wrote it.
     #[serde(skip)]
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
     fresh: bool,
 }
 
@@ -190,7 +189,6 @@ fn insert<T: Clone>(
     Ok(())
 }
 
-#[cfg(feature = "rustc-driver")]
 impl Kept {
     /// The sites the plan that gave these wrote, by the owner `owner`
     /// gives the definition each path names.
@@ -229,7 +227,6 @@ impl Kept {
 }
 
 /// The most sites an entry keeps of one definition's paths.
-#[cfg(feature = "rustc-driver")]
 const CANDIDATES: usize = 4;
 
 /// A map written as a sequence of its entries, as JSON keys are strings.

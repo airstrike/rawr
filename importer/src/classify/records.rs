@@ -32,6 +32,9 @@
 //! is best effort. A part that could not be published, as when a reader
 //! held its entry, is published with the next one of that entry.
 
+// A classification keeps its records only where it reads rustc's sidecars.
+#![cfg(feature = "rustc-driver")]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,12 +46,11 @@ use serde::de::{self, DeserializeOwned, DeserializeSeed};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-use super::items::Items;
-use super::wanted::{self, Wanted};
+use super::Items;
+use super::Wanted;
 use super::{api, Policy};
 use crate::extract::home;
-use crate::surface::facade::bodies::{self, Bodies};
-use crate::surface::facade::contribution::{Contributions, Owner};
+use crate::surface::facade::{Bodies, Contributions, Owner};
 
 /// The format of a records entry's file: bump it when what a record holds
 /// changes. 2: an entry is a stack of layers (#2224). 3: a record keeps
@@ -164,7 +166,7 @@ impl Layer for Items {
         deserializer: D,
         wanted: &Wanted,
     ) -> Result<Self, D::Error> {
-        wanted::Read(wanted).deserialize(deserializer)
+        wanted.read().deserialize(deserializer)
     }
 }
 
@@ -179,7 +181,7 @@ impl Layer for Contributions {
         deserializer: D,
         wanted: &Wanted,
     ) -> Result<Self, D::Error> {
-        crate::surface::facade::contribution::Read(
+        Contributions::read(
             |target: Option<&rawr_identity::Definition>, unnamed: Option<&str>| {
                 wanted.holds_contribution(target, unnamed)
             },
@@ -258,7 +260,7 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
                     };
                     let bodies = bodies.take().unwrap_or_default();
                     read = Some(api::units::read(units, || {
-                        bodies::read(bodies, || map.next_value_seed(contents))
+                        bodies.read(|| map.next_value_seed(contents))
                     })?);
                 }
                 _ => {
@@ -628,7 +630,7 @@ impl Sources {
         let owners = Owners::of(self, items, graph);
         let fresh = items.fresh_owners(
             |id| owners.definition(id),
-            |export, record| owners.export(export.root_alias(), record.target()),
+            |export, target| owners.export(export.root_alias(), target),
         );
         if crate::progress::verbose() {
             let crates = fresh.keys().filter(|entry| **entry != Entry::Project);
@@ -904,7 +906,7 @@ fn encode<T: Serialize>(kind: Kind, contents: &T) -> io::Result<Vec<u8>> {
     // parsed again. The bodies are written inside the units' table, as
     // their units take places there too.
     let (encoded, units) = api::units::write(|| {
-        let (contents, bodies) = bodies::write(|| serde_json::value::to_raw_value(contents));
+        let (contents, bodies) = Bodies::write(|| serde_json::value::to_raw_value(contents));
         let bodies = if bodies.is_empty() {
             None
         } else {
@@ -1053,7 +1055,7 @@ mod tests {
             assert_eq!(kept.fresh(), 0);
             assert_eq!(
                 kept.written(),
-                crate::surface::facade::contribution::Written::default(),
+                Default::default(),
                 "a plan of kept header units and sites writes none of them"
             );
         }

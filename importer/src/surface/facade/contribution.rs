@@ -29,7 +29,7 @@ pub(crate) struct Contribution {
 /// headers under what it read (`headers`), and each path's sites by what
 /// it read (`sites`).
 #[derive(Default, Deserialize, Serialize)]
-pub(crate) struct Contributions {
+pub struct Contributions {
     #[serde(serialize_with = "entries", deserialize_with = "from_entries")]
     by_digest: BTreeMap<Digest, Kept>,
     headers: super::headers::Kept,
@@ -65,7 +65,6 @@ pub(crate) struct Kept {
     unnamed: Option<Box<str>>,
     /// Whether the plan that gave it generated it.
     #[serde(skip)]
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
     fresh: bool,
 }
 
@@ -144,8 +143,7 @@ impl Contributions {
     /// generated or wrote, not yet kept, by their owners: `owner` gives a
     /// contribution's or a site's by what its path belongs to, and
     /// `item_owner` a header unit's by the item whose crate keeps it.
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn fresh_parts<O: Ord>(
+    pub fn fresh_parts<O: Ord>(
         &self,
         mut owner: impl FnMut(Owner<'_>) -> O,
         mut item_owner: impl FnMut(&crate::api::identity::Definition) -> O,
@@ -174,8 +172,7 @@ impl Contributions {
     /// definition's paths, and of each path that names none, `later`'s,
     /// then up to [`CANDIDATES`] in all, as another plan may read an
     /// outcome as an earlier one did.
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn with(self, later: Self) -> Self {
+    pub fn with(self, later: Self) -> Self {
         let Self {
             by_digest: earlier,
             headers,
@@ -202,14 +199,21 @@ impl Contributions {
             written: Written::default(),
         }
     }
+
+    /// The reader of a layer's contributions that keeps those `keep`
+    /// takes ([`Read`]).
+    pub fn read<F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool>(
+        keep: F,
+    ) -> Read<F> {
+        Read(keep)
+    }
 }
 
 /// [`Contributions`] as their layer writes them, with only the
 /// contributions `keep` takes by what each belongs to, its target or its
 /// unnamed path: another's is parsed and dropped at once, never kept, as a
 /// layer of a crate's facade holds every graph's that reached it (#2698).
-#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-pub(crate) struct Read<F>(pub(crate) F);
+pub struct Read<F>(F);
 
 impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool>
     serde::de::DeserializeSeed<'de> for Read<F>
@@ -252,7 +256,6 @@ impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool> serde
 }
 
 /// The entries of a layer's `by_digest` that the filter takes.
-#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 struct Selected<'f, F>(&'f F);
 
 impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool>
@@ -290,17 +293,15 @@ impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool> serde
 
 /// What a kept contribution belongs to: the definition its path names, or
 /// the path, its root alias first, when it names none.
-#[cfg(feature = "rustc-driver")]
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Owner<'k> {
+pub enum Owner<'k> {
     Definition(&'k rawr_identity::Definition),
     Unnamed(&'k str),
 }
 
-#[cfg(feature = "rustc-driver")]
 impl<'k> Owner<'k> {
     /// The root alias an unnamed path starts at.
-    pub(crate) fn root(self) -> Option<&'k str> {
+    pub fn root(self) -> Option<&'k str> {
         match self {
             Self::Definition(_) => None,
             Self::Unnamed(path) => path.split("::").next(),
@@ -310,14 +311,12 @@ impl<'k> Owner<'k> {
 
 /// What a kept contribution belongs to, owned, so earlier layers' entries
 /// can move into the joined one while it is counted.
-#[cfg(feature = "rustc-driver")]
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 enum OwnerKey {
     Definition(rawr_identity::Definition),
     Unnamed(Box<str>),
 }
 
-#[cfg(feature = "rustc-driver")]
 impl Kept {
     fn owner_key(&self) -> OwnerKey {
         match &self.target {
@@ -335,9 +334,7 @@ impl Kept {
 }
 
 /// `export`'s path as a kept contribution names it, its root alias first.
-pub(crate) fn unnamed(
-    export: &crate::api::identity::Export,
-) -> Result<Box<str>, crate::surface::Error> {
+pub fn unnamed(export: &crate::api::identity::Export) -> Result<Box<str>, crate::surface::Error> {
     let mut path = String::new();
     let length = export
         .path()
@@ -374,7 +371,6 @@ where
 }
 
 /// The most contributions an entry keeps of one definition's paths.
-#[cfg(feature = "rustc-driver")]
 const CANDIDATES: usize = 4;
 
 /// One addition to a root's facade.
@@ -961,7 +957,6 @@ mod tests {
             read.by_digest.keys().copied().collect::<Vec<_>>(),
             [super::Digest([1; 32]), super::Digest([3; 32])]
         );
-        #[cfg(feature = "rustc-driver")]
         {
             let mut later = super::Contributions::default();
             later

@@ -12,7 +12,7 @@ use crate::contract::{self, Classified, Contract};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cached;
-#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod flags;
 pub mod instrumentation;
 mod items;
@@ -20,17 +20,18 @@ mod items;
 pub mod kept;
 mod layout;
 mod premise;
-#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod records;
 pub mod representability;
 mod resolved;
 mod sets;
 mod slice;
 pub mod std_binding;
-#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
 mod wanted;
 
+pub use items::{Anew, Items};
 use std_binding::Std;
+pub use wanted::Wanted;
 
 const CONTRACT_SCHEMA: u32 = 8;
 /// The classification's version: what this module decides about each path

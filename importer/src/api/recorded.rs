@@ -63,7 +63,6 @@ impl<U: Ord + Clone, K: Ord + Clone, V: Clone> Table<U, K, V> {
     /// The records of the units the work that gave these ran, with the
     /// keys they read, by the owner `owner` gives each unit: what a later
     /// one has not yet kept of each owner's.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
     pub(crate) fn fresh_parts<O: Ord>(&self, mut owner: impl FnMut(&U) -> O) -> BTreeMap<O, Self> {
         let mut parts = BTreeMap::<O, Gathered<U, K, V>>::new();
         for (unit, records) in &self.units {
@@ -83,7 +82,6 @@ impl<U: Ord + Clone, K: Ord + Clone, V: Clone> Table<U, K, V> {
     /// These records with those of `later` first: of each unit, `later`'s,
     /// then up to [`CANDIDATES`] in all, as another run may read a unit
     /// as an earlier one did.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
     pub(crate) fn with(&self, later: &Self) -> Self {
         let mut gathered = Gathered::default();
         for table in [later, self] {

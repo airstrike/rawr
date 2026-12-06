@@ -1,6 +1,9 @@
 //! What a project's units compile with that their compiler units don't
 //! name, which keys a crate's classification records (D1153.7).
 
+// A classification keeps its records only where it reads rustc's sidecars.
+#![cfg(feature = "rustc-driver")]
+
 use std::path::PathBuf;
 
 use crate::api::identity::Package;

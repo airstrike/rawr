@@ -10,6 +10,10 @@
 //! content is read from the store and checked against it, so a missing,
 //! evicted or altered entry is a miss.
 
+// The API's store lives behind the driver: a build without it reads no
+// API entries.
+#![cfg(feature = "rustc-driver")]
+
 use std::path::PathBuf;
 
 use sha2::{Digest as _, Sha256};

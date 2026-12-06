@@ -37,7 +37,7 @@ use super::{
 /// Written with the implementation sets its export records name, each
 /// once, after them (`sets`).
 #[derive(Default)]
-pub(crate) struct Items {
+pub struct Items {
     /// Every key an item read, with its digest in the classified graph.
     pub(super) keys: Box<[(Key, Digested)]>,
     pub(super) definitions: BTreeMap<api::identity::Definition, Vec<Definition>>,
@@ -191,9 +191,12 @@ pub(super) struct Export {
     pub(super) fresh: bool,
 }
 
-/// A record classified anew, borrowed from its items (`Items::fresh_owners`).
-#[cfg(feature = "rustc-driver")]
-pub(super) enum Anew<'a> {
+/// A record classified anew, borrowed from its items
+/// (`Items::fresh_owners`): what [`Items::part`] makes an owner's part of.
+pub struct Anew<'a>(Record<'a>);
+
+/// The record an [`Anew`] borrows.
+enum Record<'a> {
     Definition(&'a api::identity::Definition, &'a Definition),
     Export(&'a api::identity::Export, &'a Export),
 }
@@ -217,11 +220,12 @@ impl Items {
     /// export: what a later one has not yet kept of each owner's. Each is
     /// borrowed, so an owner's part is made only when it is published
     /// ([`Self::part`]) and no copy of every record is held at once.
-    #[cfg(feature = "rustc-driver")]
-    pub(super) fn fresh_owners<O: Ord>(
+    /// `export` is given each export with the definition its path names,
+    /// for an imported path.
+    pub fn fresh_owners<O: Ord>(
         &self,
         mut definition: impl FnMut(&api::identity::Definition) -> O,
-        mut export: impl FnMut(&api::identity::Export, &Export) -> O,
+        mut export: impl FnMut(&api::identity::Export, Option<&rawr_identity::Definition>) -> O,
     ) -> BTreeMap<O, Vec<Anew<'_>>> {
         let mut owners = BTreeMap::<O, Vec<Anew<'_>>>::new();
         for (id, records) in &self.definitions {
@@ -229,15 +233,15 @@ impl Items {
                 owners
                     .entry(definition(id))
                     .or_default()
-                    .push(Anew::Definition(id, record));
+                    .push(Anew(Record::Definition(id, record)));
             }
         }
         for (key, records) in &self.exports {
             for record in records.iter().filter(|record| record.fresh) {
                 owners
-                    .entry(export(key, record))
+                    .entry(export(key, record.target()))
                     .or_default()
-                    .push(Anew::Export(key, record));
+                    .push(Anew(Record::Export(key, record)));
             }
         }
         owners
@@ -245,13 +249,12 @@ impl Items {
 
     /// The part of these items that holds `fresh`, records of one owner
     /// ([`Self::fresh_owners`]), with the keys they read.
-    #[cfg(feature = "rustc-driver")]
-    pub(super) fn part(&self, fresh: &[Anew<'_>]) -> Self {
+    pub fn part(&self, fresh: &[Anew<'_>]) -> Self {
         let mut gathered = Gathered::default();
-        for record in fresh {
+        for Anew(record) in fresh {
             match record {
-                Anew::Definition(id, record) => gathered.carry_definition(id, self, record),
-                Anew::Export(key, record) => gathered.carry_export(key, self, record),
+                Record::Definition(id, record) => gathered.carry_definition(id, self, record),
+                Record::Export(key, record) => gathered.carry_export(key, self, record),
             }
         }
         gathered.carried()
@@ -263,8 +266,7 @@ impl Items {
     /// may read the same as it did, up to [`CANDIDATES`] of them.
     /// Each record is moved in, never copied: a crate's entry joins its
     /// layers as they are read (#2698).
-    #[cfg(feature = "rustc-driver")]
-    pub(super) fn with(self, later: Self) -> Self {
+    pub fn with(self, later: Self) -> Self {
         let mut gathered = Gathered::default();
         for items in [later, self] {
             let Self {
@@ -612,7 +614,6 @@ impl Gathered {
     }
 
     /// The items, every record carried with its digests.
-    #[cfg(feature = "rustc-driver")]
     fn carried(self) -> Items {
         Items {
             keys: self
@@ -712,8 +713,7 @@ impl Export {
     }
 
     /// The definition the export's path names, for an imported path.
-    #[cfg(feature = "rustc-driver")]
-    pub(super) fn target(&self) -> Option<&rawr_identity::Definition> {
+    fn target(&self) -> Option<&rawr_identity::Definition> {
         match &self.outcome.evidence {
             OutcomeEvidence::Plan { definition, .. } => Some(definition),
             OutcomeEvidence::Inline(_) => None,

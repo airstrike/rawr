@@ -27,23 +27,18 @@ pub(crate) mod selected;
 pub(crate) mod semantic;
 pub(crate) mod units;
 
-#[cfg(feature = "rustc-driver")]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cached;
-#[cfg(feature = "rustc-driver")]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod memo;
-#[cfg(feature = "rustc-driver")]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod retained;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod schema;
 
-const CANONICALIZER_VERSION: u32 = 26;
-
-/// The stored API product's schema: its codec with the versions the action
-/// key carries, so an entry an older canonicalizer or extraction protocol
-/// wrote has another schema and the store evicts it (#630).
-#[cfg(any(test, feature = "rustc-driver"))]
-pub(crate) const SCHEMA: u32 = crate::node::reader_schema(
-    4,
-    &[CANONICALIZER_VERSION, crate::extract::protocol::SCHEMA],
-);
+/// The canonicalizer's version: what the canonical encoding of a graph
+/// writes. A stored API's schema folds it in (`schema`).
+pub const CANONICALIZER_VERSION: u32 = 26;
 
 /// Uninhabited marker proving compiler sidecars were captured and canonicalized.
 pub enum Captured {}
@@ -648,8 +643,7 @@ impl std::io::Write for ExactCanonical<'_> {
 
 /// Charge a full intrinsic fact copy through the model's existing recursive
 /// retention authority before cloning the ordinary candidate's facts.
-#[cfg(feature = "rustc-driver")]
-pub(crate) fn intrinsic_usage<'a>(
+pub fn intrinsic_usage<'a>(
     definitions: impl ExactSizeIterator<Item = &'a model::Definition>,
     implementations: &[model::Implementation],
 ) -> Option<(usize, usize)> {
@@ -787,32 +781,6 @@ impl<P: Phase> Graph<P> {
 
     pub(crate) const fn transaction(&self) -> Usage {
         self.transaction
-    }
-
-    /// Inspect the sealed Phase 1 allocation seed at the driver audit boundary.
-    #[cfg(feature = "rustc-driver")]
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn driver_retained_usage(&self) -> (usize, usize) {
-        (self.retained.items, self.retained.bytes)
-    }
-
-    /// Inspect the distinct cumulative canonical transaction proof.
-    #[cfg(feature = "rustc-driver")]
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn driver_transaction_usage(&self) -> (usize, usize) {
-        let usage = self.transaction();
-        (usage.items, usage.bytes)
-    }
-
-    /// Independently recount the recursively retained immutable Graph.
-    #[cfg(feature = "rustc-driver")]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn driver_recount_retained_usage(&self) -> Option<(usize, usize)> {
-        let usage = self.recount_retained()?.usage();
-        Some((usage.items, usage.bytes))
     }
 
     #[cfg(any(test, feature = "test-fixtures"))]
@@ -1000,11 +968,6 @@ impl Graph<Captured> {
             })?
             .usage();
         Ok(stored)
-    }
-
-    #[cfg(all(test, feature = "rustc-driver"))]
-    pub(crate) fn into_stored(mut self) -> Result<StoredGraph> {
-        self.take_stored()
     }
 
     #[cfg(feature = "rustc-driver")]
@@ -1633,8 +1596,7 @@ impl<P: Phase> Graph<P> {
     /// Each selected root alias with the crate it selects: its crate name
     /// and stable crate id, as its invocation records them. Where work on
     /// the graph is kept, not a read of it.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-    pub(crate) fn root_crates(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+    pub fn root_crates(&self) -> impl Iterator<Item = (&str, &str, &str)> {
         self.invocations.iter().flat_map(|invocation| {
             invocation.root_aliases.iter().map(|alias| {
                 (
@@ -1648,8 +1610,7 @@ impl<P: Phase> Graph<P> {
 
     /// The unit of each definition, once each. Where work on the graph is
     /// kept, not a read of it.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-    pub(crate) fn definition_units(&self) -> Vec<&Arc<identity::Unit>> {
+    pub fn definition_units(&self) -> Vec<&Arc<identity::Unit>> {
         let mut seen = std::collections::HashSet::<*const identity::Unit>::new();
         self.definitions
             .iter()
@@ -1660,23 +1621,20 @@ impl<P: Phase> Graph<P> {
 
     /// Each definition's identity. Where work on the graph is kept, not a
     /// read of it.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-    pub(crate) fn definition_ids(&self) -> impl Iterator<Item = &identity::Definition> {
+    pub fn definition_ids(&self) -> impl Iterator<Item = &identity::Definition> {
         self.definitions.iter().map(model::Definition::id)
     }
 
     /// Each export's path. Where work on the graph is kept, not a read of
     /// it.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-    pub(crate) fn export_keys(&self) -> impl Iterator<Item = &identity::Export> {
+    pub fn export_keys(&self) -> impl Iterator<Item = &identity::Export> {
         self.exports.iter().map(ledger::Path::key)
     }
 
     /// Each export's path with the definition it reaches, none for a path
     /// policy excluded or the compiler rejected. Where work on the graph is
     /// kept, not a read of it.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-    pub(crate) fn export_targets(
+    pub fn export_targets(
         &self,
     ) -> impl Iterator<Item = (&identity::Export, Option<&identity::Definition>)> {
         self.exports.iter().map(|path| match path {
@@ -2043,8 +2001,7 @@ impl Context {
     /// was resolved from, without the paths Cargo's metadata names, which
     /// move with each Rawr build's host directory. So the API read from
     /// shared tables names what the extraction that made them named.
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn locked(mut self, universe: &[u8; 32], lock: &[u8]) -> Self {
+    pub fn locked(mut self, universe: &[u8; 32], lock: &[u8]) -> Self {
         self.resolution_universe = *universe;
         self.final_lock = Some(Sha256::digest(lock).into());
         self
@@ -2315,7 +2272,6 @@ mod tests {
         assert_ne!(first.transaction.bytes, second.transaction.bytes);
     }
 
-    #[cfg(feature = "rustc-driver")]
     #[test]
     fn retained_graph_categories_are_scalar_exact_and_allocation_free() {
         let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);

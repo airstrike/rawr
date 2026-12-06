@@ -1,5 +1,9 @@
 //! Capability-free stored API graph replay.
 
+// The API's store lives behind the driver: a build without it reads no
+// API entries.
+#![cfg(feature = "rustc-driver")]
+
 use std::path::{Path, PathBuf};
 
 use crate::cargo::resolution::BuildProduct;
@@ -251,10 +255,10 @@ fn recipe(
 
 impl Product {
     #[cfg(test)]
-    pub(crate) fn capture(graph: Graph<Captured>) -> crate::Result<Self> {
+    pub(crate) fn capture(mut graph: Graph<Captured>) -> crate::Result<Self> {
         Ok(Self {
             form: Form::Captured {
-                stored: graph.into_stored()?,
+                stored: graph.take_stored()?,
             },
         })
     }
@@ -306,7 +310,7 @@ impl Product {
 
 impl node::Value for Product {
     const KIND: node::Kind = node::Kind::Api;
-    const SCHEMA: u32 = super::SCHEMA;
+    const SCHEMA: u32 = super::schema::SCHEMA;
     const PARTS: bool = true;
 
     /// The graph's bytes: the header, the semantic canonical, the selected
@@ -875,7 +879,8 @@ mod tests {
             .expect("semantic graph rebinds to the current exact context");
         assert_eq!(restored.canonical_bytes(), expected_exact);
         assert_eq!(restored.fingerprint(), expected_fingerprint);
-        assert_eq!(restored.driver_transaction_usage(), allocation.usage());
+        let transaction = restored.transaction();
+        assert_eq!((transaction.items, transaction.bytes), allocation.usage());
         let plain = first
             .replay(
                 &current_context,

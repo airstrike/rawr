@@ -21,7 +21,7 @@ use super::items::Items;
 /// The definitions and exports of a graph: the items whose records a
 /// classification of it may take.
 #[derive(Default)]
-pub(crate) struct Wanted {
+pub struct Wanted {
     definitions: BTreeSet<api::identity::Definition>,
     exports: BTreeSet<api::identity::Export>,
     /// The definitions as a facade's kept contribution names the one its
@@ -33,7 +33,7 @@ pub(crate) struct Wanted {
 
 impl Wanted {
     /// The items of `graph` these lack.
-    pub(crate) fn missing(&self, graph: &api::Graph<impl api::Phase>) -> Self {
+    pub fn missing(&self, graph: &api::Graph<impl api::Phase>) -> Self {
         let definitions = graph
             .definition_ids()
             .filter(|id| !self.definitions.contains(*id))
@@ -49,7 +49,7 @@ impl Wanted {
                 .collect(),
             unnamed: exports
                 .iter()
-                .filter_map(|export| crate::surface::facade::contribution::unnamed(export).ok())
+                .filter_map(|export| crate::surface::facade::unnamed(export).ok())
                 .collect(),
             definitions: definitions.into_iter().cloned().collect(),
             exports: exports.into_iter().cloned().collect(),
@@ -58,7 +58,7 @@ impl Wanted {
 
     /// Whether a contribution kept for the definition `target`, or for the
     /// path `unnamed` that reaches none, is of one of these items.
-    pub(crate) fn holds_contribution(
+    pub fn holds_contribution(
         &self,
         target: Option<&rawr_identity::Definition>,
         unnamed: Option<&str>,
@@ -70,22 +70,28 @@ impl Wanted {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.definitions.is_empty() && self.exports.is_empty()
     }
 
     /// The definitions these hold.
-    pub(crate) fn definitions(&self) -> impl Iterator<Item = &api::identity::Definition> {
+    pub fn definitions(&self) -> impl Iterator<Item = &api::identity::Definition> {
         self.definitions.iter()
     }
 
     /// Whether these hold the export `export`.
-    pub(crate) fn holds_export(&self, export: &api::identity::Export) -> bool {
+    pub fn holds_export(&self, export: &api::identity::Export) -> bool {
         self.exports.contains(export)
     }
 
+    /// The reader of a records layer that keeps the records of these
+    /// items alone.
+    pub const fn read(&self) -> Read<'_> {
+        Read(self)
+    }
+
     /// Add `other`'s items to these.
-    pub(crate) fn extend(&mut self, other: Self) {
+    pub fn extend(&mut self, other: Self) {
         self.definitions.extend(other.definitions);
         self.exports.extend(other.exports);
         self.targets.extend(other.targets);
@@ -95,7 +101,7 @@ impl Wanted {
 
 /// [`Items`] as their layer writes them, with the records of `wanted`'s
 /// items alone. Every key stays: a record's premises are places in them.
-pub(crate) struct Read<'w>(pub(crate) &'w Wanted);
+pub struct Read<'w>(&'w Wanted);
 
 impl<'de> DeserializeSeed<'de> for Read<'_> {
     type Value = Items;

@@ -23,7 +23,7 @@ pub struct Kept {
     held: Option<Held>,
     items: Option<std::sync::Arc<super::items::Items>>,
     /// Each path's facade contribution of the last plan this owner made.
-    contributions: Option<std::sync::Arc<crate::surface::facade::contribution::Contributions>>,
+    contributions: Option<std::sync::Arc<crate::surface::facade::Contributions>>,
     /// Where each crate's records are kept, and what was read of them, once
     /// a classification needs them.
     #[cfg(feature = "rustc-driver")]
@@ -158,7 +158,7 @@ impl Kept {
     pub(crate) fn earlier_contributions(
         &mut self,
         graph: &api::Graph<impl api::Phase>,
-    ) -> Vec<&crate::surface::facade::contribution::Contributions> {
+    ) -> Vec<&crate::surface::facade::Contributions> {
         self.load(graph);
         let kept = self.contributions.as_deref().into_iter();
         #[cfg(feature = "rustc-driver")]
@@ -177,7 +177,7 @@ impl Kept {
     #[cfg_attr(not(feature = "rustc-driver"), allow(unused_variables))]
     pub(crate) fn keep_contributions(
         &mut self,
-        contributions: crate::surface::facade::contribution::Contributions,
+        contributions: crate::surface::facade::Contributions,
         graph: &api::Graph<impl api::Phase>,
     ) {
         #[cfg(feature = "rustc-driver")]

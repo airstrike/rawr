@@ -5,9 +5,9 @@
 //! re-exports reach at many paths, as iced's widgets are, is one body
 //! written at each of them. In a classified layer those copies were nearly
 //! all of its bytes (iced_core's facade entry: 76 MB of ops, 1.4 MB of
-//! them distinct). Inside [`write`], an item or type writes its path and
-//! its body's place in a table the caller writes once beside the layer;
-//! inside [`read`], it reads that place, and every path of one body shares
+//! them distinct). Inside [`Bodies::write`], an item or type writes its
+//! path and its body's place in a table the caller writes once beside the
+//! layer; inside [`Bodies::read`], it reads that place, and every path of one body shares
 //! one allocation. Outside both, each is written and read whole, as a
 //! plan's table writes them (`facade::table`).
 
@@ -80,21 +80,21 @@ impl<B: Serialize> Places<B> {
 
 /// Every body a layer's items and types name, each once, by place.
 #[derive(Default, Deserialize)]
-pub(crate) struct Bodies {
+pub struct Bodies {
     items: Box<[Arc<ItemBody>]>,
     types: Box<[Arc<TypeBody>]>,
 }
 
-/// The bodies an encoding wrote, as [`write`] gives them.
+/// The bodies an encoding wrote, as [`Bodies::write`] gives them.
 #[derive(Serialize)]
-pub(crate) struct Written {
+pub struct Written {
     items: Box<[Box<RawValue>]>,
     types: Box<[Box<RawValue>]>,
 }
 
 impl Written {
     /// Whether the encoding named no body.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.items.is_empty() && self.types.is_empty()
     }
 }
@@ -132,35 +132,37 @@ impl Drop for Scope {
     }
 }
 
-/// Run `encode`, which serializes, with each item's and type's body
-/// written as its place in a table. Returns what it returned and the
-/// bodies, by place.
-pub(crate) fn write<T>(encode: impl FnOnce() -> T) -> (T, Written) {
-    let scope = Scope::enter(Table::Writing {
-        items: Box::new(Places::new()),
-        types: Box::new(Places::new()),
-    });
-    let encoded = encode();
-    let written = match scope.finish() {
-        Some(Table::Writing { items, types }) => Written {
-            items: items.written.into_boxed_slice(),
-            types: types.written.into_boxed_slice(),
-        },
-        _ => Written {
-            items: Box::default(),
-            types: Box::default(),
-        },
-    };
-    (encoded, written)
-}
+impl Bodies {
+    /// Run `encode`, which serializes, with each item's and type's body
+    /// written as its place in a table. Returns what it returned and the
+    /// bodies, by place.
+    pub fn write<T>(encode: impl FnOnce() -> T) -> (T, Written) {
+        let scope = Scope::enter(Table::Writing {
+            items: Box::new(Places::new()),
+            types: Box::new(Places::new()),
+        });
+        let encoded = encode();
+        let written = match scope.finish() {
+            Some(Table::Writing { items, types }) => Written {
+                items: items.written.into_boxed_slice(),
+                types: types.written.into_boxed_slice(),
+            },
+            _ => Written {
+                items: Box::default(),
+                types: Box::default(),
+            },
+        };
+        (encoded, written)
+    }
 
-/// Run `decode`, which deserializes an encoding [`write`] made, with each
-/// body read as its place in `bodies`.
-pub(crate) fn read<T>(bodies: Bodies, decode: impl FnOnce() -> T) -> T {
-    let scope = Scope::enter(Table::Reading(bodies));
-    let decoded = decode();
-    drop(scope);
-    decoded
+    /// Run `decode`, which deserializes an encoding [`Self::write`] made,
+    /// with each body read as its place in these bodies.
+    pub fn read<T>(self, decode: impl FnOnce() -> T) -> T {
+        let scope = Scope::enter(Table::Reading(self));
+        let decoded = decode();
+        drop(scope);
+        decoded
+    }
 }
 
 /// An item or a type as a table writes it: its path, and its body's place.

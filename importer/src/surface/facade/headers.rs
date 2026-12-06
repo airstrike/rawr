@@ -47,7 +47,6 @@ pub(crate) type Kept = recorded::Table<Unit, Key, Arc<Headed>>;
 
 impl Unit {
     /// The item whose crate keeps the unit's headers.
-    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
     pub(crate) const fn owner(&self) -> &api::identity::Definition {
         match self {
             Self::Trait { trait_id, .. } => trait_id,

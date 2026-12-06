@@ -1,5 +1,9 @@
 //! Owned API capture awaiting the connected source-consumer union.
 
+// The API's store lives behind the driver: a build without it reads no
+// API entries.
+#![cfg(feature = "rustc-driver")]
+
 use crate::node;
 
 /// Build the captured graph from what `Basis` names, only when asked.

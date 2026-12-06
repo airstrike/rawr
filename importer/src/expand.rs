@@ -267,7 +267,7 @@ impl Basis {
     /// snapshot holds while the project keeps no expansion: a project's
     /// first check, which may take the `use` resolutions another project
     /// shares (`call::Call::adopt_shared`), loads no file it didn't read.
-    pub(crate) fn keep_alone(&self, directory: &Path) -> std::io::Result<()> {
+    pub fn keep_alone(&self, directory: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(directory)?;
         let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
         let staged = directory.join(format!(".{BASIS}.{}", std::process::id()));
