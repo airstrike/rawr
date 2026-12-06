@@ -218,7 +218,7 @@ mod tests {
                 crate::cargo::toolchain::HOST,
                 &mut Allocation::refused(),
             ),
-            Err(Error::Api(crate::api::Error::Refused { operation }))
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         // Error ownership charges the original account: a missing compiler
@@ -249,7 +249,7 @@ mod tests {
                 crate::cargo::toolchain::HOST,
                 &mut Allocation::refused(),
             ),
-            Err(Error::Api(crate::api::Error::Refused { operation }))
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         fs::remove_dir_all(root).unwrap();

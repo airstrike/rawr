@@ -21,17 +21,17 @@ pub enum Error {
     /// The API graph's own transformations failed: sealing, framing or
     /// encoding a graph, or the account they charge refusing work.
     #[error(transparent)]
-    Api(#[from] crate::api::Error),
+    Api(#[from] rawr_import_model::api::Error),
 
     /// Generic classification failed under its node.
     #[cfg(not(target_arch = "wasm32"))]
     #[error(transparent)]
-    Classify(#[from] crate::classify::Error),
+    Classify(#[from] rawr_import_model::classify::Error),
 
     /// A framework profile failed under its node.
     #[cfg(not(target_arch = "wasm32"))]
     #[error(transparent)]
-    Profile(#[from] crate::profile::Error),
+    Profile(#[from] rawr_import_model::profile::Error),
 
     /// Something in the user's Cargo setup or environment that rawr can't
     /// build with, said as Cargo or rustc would say it. A condition only a

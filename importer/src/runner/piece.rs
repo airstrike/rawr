@@ -38,10 +38,10 @@ use std::process::Command;
 use sha2::{Digest as _, Sha256};
 
 use super::build::floor::{DIGEST_FILE, UNITS_FILE};
-use super::manifest::File;
 use crate::runner::workspace::item;
 use crate::runner::workspace::member::DIRECTORY;
 use crate::runner::workspace::{DIGESTS_EXTENSION, TABLES_PATH, TABLE_DIGESTS_PATH};
+use rawr_import_model::runner::manifest::File;
 
 /// The runner binary's module, whose items under `#[cfg(test)]` no runner
 /// builds.

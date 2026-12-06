@@ -1,6 +1,6 @@
 //! The instances native code calls marked generic functions at (D866,
 //! D869), as the last check of the generated crate recorded them
-//! (`rawr_import::record`). `rawr check` keeps the record beside the
+//! (`rawr_import_model::record`). `rawr check` keeps the record beside the
 //! project's other rawr files ([`store`]), where the shadow crate's support
 //! table ([`super::island::support`]) and the resolver, which compiles each
 //! instance, both read it, so they never disagree. The record names the
@@ -11,7 +11,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rawr_import::record::{Instance, Record};
+use rawr_import_model::record::{Instance, Record};
 
 use super::graph::Graph;
 
@@ -41,13 +41,13 @@ fn location_in(rawr: &Path) -> PathBuf {
 }
 
 /// The build of rawr that keeps a record: the digest of its sources
-/// ([`rawr_import::host::digest`]), in hex. The record came from the shadow
+/// ([`rawr_import_model::host::digest`]), in hex. The record came from the shadow
 /// crate this build generated, so another build reads it as none and
 /// records its own, as a fresh project does (#1601). The runner this build
 /// makes names the same digest at its start ([`identify`]), so it reads the
 /// record its check kept (#1606).
 fn build() -> String {
-    rawr_import::host::digest()
+    rawr_import_model::host::digest()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
@@ -59,7 +59,7 @@ fn build() -> String {
 /// own (#1983), so the generated runner names its build here before it runs.
 #[doc(hidden)]
 pub fn identify(build: [u8; 32]) {
-    rawr_import::host::identify(build);
+    rawr_import_model::host::identify(build);
 }
 
 /// A kept record's bytes: the build's line, then the record.
@@ -143,7 +143,7 @@ pub fn adopt_in(rawr: &Path) -> io::Result<()> {
     let layout = serde_json::from_slice::<serde_json::Value>(record)
         .ok()
         .and_then(|record| record.get("schema")?.as_u64());
-    if layout != Some(u64::from(rawr_import::record::SCHEMA)) {
+    if layout != Some(u64::from(rawr_import_model::record::SCHEMA)) {
         return Ok(());
     }
     match serde_json::from_slice::<Record>(record) {
@@ -217,7 +217,7 @@ impl Graph {
 
 #[cfg(test)]
 mod tests {
-    use rawr_import::record::{Instance, Record};
+    use rawr_import_model::record::{Instance, Record};
 
     #[test]
     fn a_record_another_build_kept_is_read_as_none() {

@@ -181,7 +181,7 @@ fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
     {
         let graph = Graph::load(&engine, &target, &mut answers).unwrap();
         let seed = graph.rust_demand_seed();
-        assert!(seed.contains(&rawr_import::crate_demand::Demanded::selected("poly_app::model::answer")), "{seed:?}");
+        assert!(seed.contains(&rawr_import_model::crate_demand::Demanded::selected("poly_app::model::answer")), "{seed:?}");
     }
 }
 
@@ -260,7 +260,7 @@ fn a_use_bound_rust_module_names_the_app_crate() {
     {
         let seed = Graph::load(&engine, &target, &mut answers).unwrap().rust_demand_seed();
         for path in ["poly_app::model::BONUS", "poly_app::model::answer", "poly_app::model::inner::deep", "poly_app::model::Thing"] {
-            assert!(seed.contains(&rawr_import::crate_demand::Demanded::selected(path)), "{path} in {seed:?}");
+            assert!(seed.contains(&rawr_import_model::crate_demand::Demanded::selected(path)), "{path} in {seed:?}");
         }
     }
 }
@@ -316,7 +316,7 @@ fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
     {
         let seed = Graph::load(&engine, &target, &mut answers).unwrap().rust_demand_seed();
         for path in ["poly_app::Thing", "poly_app::helper", "poly_app::make", "poly_app::SCALE", "poly_app::units::BONUS"] {
-            assert!(seed.contains(&rawr_import::crate_demand::Demanded::selected(path)), "{path} in {seed:?}");
+            assert!(seed.contains(&rawr_import_model::crate_demand::Demanded::selected(path)), "{path} in {seed:?}");
         }
         assert!(!seed.iter().any(|demanded| demanded.path.starts_with("poly_app::badge")), "{seed:?}");
     }
@@ -337,7 +337,7 @@ fn the_app_crate_is_laid_out_without_its_marked_modules() {
     let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     assert!(graph.declares_rust_import(), "a Cargo package with .rs modules declares a Rust import");
-    assert_eq!(graph.rust_demand_seed(), [rawr_import::crate_demand::Demanded::selected("polyglot::model::Thing::new")]);
+    assert_eq!(graph.rust_demand_seed(), [rawr_import_model::crate_demand::Demanded::selected("polyglot::model::Thing::new")]);
 
     graph
         .rust_layout(rawr_package::rust::Scope::Declared, &mut rawr_package::Copies::default())

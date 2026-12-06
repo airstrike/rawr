@@ -4,11 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rawr_import::cargo::config::{Dependency, Environment};
-use rawr_import::classify::Policy;
 use rawr_import::extract;
 use rawr_import::process::Native;
-use rawr_import::profile;
-use rawr_import::surface::{Origin, Snapshot};
+use rawr_import_model::classify::Policy;
+use rawr_import_model::profile;
+use rawr_import_model::surface::{Origin, Snapshot};
 use rawr_import_vocabulary::classify::representability::Representability;
 
 const ENTRY: &str = "application.rs";
@@ -111,7 +111,7 @@ impl profile::Definition<Checked> for Definition {
 
     fn classify(
         &self,
-        graph: &rawr_import::api::Graph,
+        graph: &rawr_import_model::api::Graph,
         output: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         let anchor = graph
@@ -189,10 +189,10 @@ pub fn generated(
     mode: Mode,
     lease: Option<PathBuf>,
     source: &[u8],
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
 ) -> (
     rawr_import::runner::Manifest<rawr_import::runner::Generated, ()>,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
     let (request, snapshot) = generation_request(lane, project, mode, lease, source, revision);
     let manifest = request
@@ -207,10 +207,10 @@ pub fn generation_request(
     mode: Mode,
     lease: Option<PathBuf>,
     source: &[u8],
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
 ) -> (
     rawr_import::bridge::GenerationRequestKey<()>,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
     let limits = rawr_import::cargo::Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
@@ -287,8 +287,8 @@ pub fn generation_request(
 }
 
 fn require_outcome<'contract, B>(
-    compiler: &mut rawr_import::surface::Compiler<'contract, B>,
-    outcome: rawr_import::classify::Outcome<'contract>,
+    compiler: &mut rawr_import_model::surface::Compiler<'contract, B>,
+    outcome: rawr_import_model::classify::Outcome<'contract>,
     entry: &str,
     position: &mut u32,
 ) {
@@ -324,9 +324,9 @@ fn snapshot_transport(
     limits: &rawr_import::cargo::Limits,
     entry: &str,
     source: &[u8],
-) -> rawr_import::supervisor::snapshot::Bytes {
+) -> rawr_import_model::supervisor::snapshot::Bytes {
     let expected = snapshot(limits, entry, source);
-    let mut capture = rawr_import::supervisor::snapshot::Bytes::capture(limits);
+    let mut capture = rawr_import_model::supervisor::snapshot::Bytes::capture(limits);
     capture
         .entry(entry)
         .expect("the transport entry is bounded");

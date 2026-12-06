@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::profile::{self, Definition as _};
+use rawr_import_model::profile;
+use rawr_import_model::profile::Definition as _;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -64,7 +65,7 @@ impl profile::Definition<Checked> for Definition {
     }
     fn classify(
         &self,
-        _: &crate::api::Graph,
+        _: &rawr_import_model::api::Graph,
         _: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         self.0.fetch_add(1, Ordering::Relaxed);
@@ -89,7 +90,7 @@ impl profile::Definition<Checked> for Definition {
 impl profile::trusted::Operations for &Definition {
     fn classify(
         &self,
-        graph: &crate::api::Graph,
+        graph: &rawr_import_model::api::Graph,
         output: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         let _ = (graph, output);
@@ -167,21 +168,21 @@ pub(super) fn graph_with_change(
         crate::node::read_set::Retention::from_validated(&api, None).expect("API retention");
     let chain = crate::node::Chain::validated_retained(context, &api, retained)
         .expect("retained API chain");
-    crate::api::fresh::Fresh::fixture(crate::test_fixture::graph(), Some(chain))
+    crate::api::fresh::Fresh::fixture(rawr_import_model::test_fixture::graph(), Some(chain))
 }
 
-pub(super) fn snapshot(limits: &crate::cargo::Limits) -> crate::surface::Snapshot {
-    let mut builder = crate::surface::Snapshot::builder(limits);
+pub(super) fn snapshot(limits: &crate::cargo::Limits) -> rawr_import_model::surface::Snapshot {
+    let mut builder = rawr_import_model::surface::Snapshot::builder(limits);
     builder.entry("/fixture/Cargo.toml").expect("entry");
     builder.file("/fixture/main.rs", b"Pair").expect("source");
     builder.seal().expect("snapshot")
 }
 
 pub(super) fn demand(
-    contract: &crate::Contract<crate::Classified>,
-    source: crate::surface::Snapshot,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+    source: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
-) -> crate::Demand<crate::Sealed, ()> {
+) -> rawr_import_model::Demand<rawr_import_model::Sealed, ()> {
     let identity = contract
         .outcomes()
         .find(|outcome| outcome.representability().is_demandable())
@@ -192,7 +193,7 @@ pub(super) fn demand(
     compiler
         .require(
             contract.outcome(&identity).unwrap(),
-            crate::surface::Origin::checked("/fixture/main.rs", 0, 4).expect("origin"),
+            rawr_import_model::surface::Origin::checked("/fixture/main.rs", 0, 4).expect("origin"),
         )
         .expect("require");
     compiler.seal().expect("demand")
@@ -215,10 +216,10 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
         let witnesses = Arc::new(AtomicUsize::new(0));
         let profile_calls = Arc::new(AtomicUsize::new(0));
         let definition = Definition(Arc::clone(&profile_calls));
-        let policy = crate::classify::Policy::standard();
+        let policy = rawr_import_model::classify::Policy::standard();
         let seed = graph(&root.0, &witnesses, &limits);
         if has_profile {
-            profile::cached::classify(&definition, &seed).expect("seed profile");
+            crate::profile::cached::classify(&definition, &seed).expect("seed profile");
         }
         if has_generic {
             let contract = seed
@@ -301,7 +302,7 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
         warm.checked
             .replay_demand((), warm.contract.value().value(), source, &limits)
             .expect("warm symbolic demand replays");
-        let mut edit = crate::surface::Snapshot::builder(&limits);
+        let mut edit = rawr_import_model::surface::Snapshot::builder(&limits);
         edit.entry("/fixture/Cargo.toml").expect("edited entry");
         edit.file("/fixture/main.rs", b"Pair // edited")
             .expect("edited source");

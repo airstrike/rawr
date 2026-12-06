@@ -1,7 +1,7 @@
 //! What a piece holds of a new build, and when it holds none.
 
 use super::{adapter_module, Changed, Error, Units};
-use crate::runner::manifest::File;
+use rawr_import_model::runner::manifest::File;
 
 fn file(path: &str, text: &str) -> File {
     let digest = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()).into();

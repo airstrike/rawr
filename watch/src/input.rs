@@ -217,7 +217,7 @@ mod tests {
         let root = fs::canonicalize(&project.root).unwrap();
         let missing = root.join("absent/config.toml");
         let inputs = rawr_package::reload::source::Inputs::from_graph(&source)
-            .with_imported([rawr_import::input::proof::Watch::Exact(missing)]);
+            .with_imported([rawr_import_model::input::proof::Watch::Exact(missing)]);
 
         let created = Change::from_event(
             &Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.join("absent")),

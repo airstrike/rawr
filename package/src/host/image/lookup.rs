@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use super::Held;
-use rawr_import::surface::facade::image::Kind;
+use rawr_import_model::surface::facade::image::Kind;
 use rawr_runtime::{host, ImmutableString};
 
 /// The order of `written`, an image's path below its root, against

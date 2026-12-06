@@ -1,6 +1,6 @@
 use crate::p2;
 
-use rawr_import::classify::Policy;
+use rawr_import_model::classify::Policy;
 
 /// Two extractions in one project give the same raw and classified evidence.
 /// (An extraction's fingerprint names its project, so the shared contract,

@@ -89,7 +89,7 @@ pub(super) fn attempt(
     watch_request: &rawr::reload::scheduler::Request,
     native_baseline: &rawr_watch::native::Baseline,
     started: rawr_import::process::hot::Started,
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
     watched: &mut Watched,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
     diagnostic: &rawr_runtime::diagnostic::Source,

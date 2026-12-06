@@ -10,7 +10,8 @@ pub(crate) mod native_tests;
 
 use super::Reuse;
 use crate::reload;
-use rawr_import::runner::manifest::{self, coverage};
+use rawr_import_model::runner::manifest;
+use rawr_import_model::runner::manifest::coverage;
 use rawr_import_vocabulary::classify::representability::convert;
 use rawr_runtime::{diagnostic, host, Scope, Span};
 use sha2::{Digest as _, Sha256};
@@ -56,7 +57,7 @@ pub(crate) enum Error {
     #[error("{error}")]
     ResidentMiss { error: crate::Error, what: String },
     #[error(transparent)]
-    Resource(#[from] rawr_import::surface::Error),
+    Resource(#[from] rawr_import_model::surface::Error),
     /// A failure in a from-source body the check settles grew what runs
     /// from source in a runner's round (D1140.2): the records file, at the
     /// path the snapshot holds it by, with the records kept there now,
@@ -329,7 +330,7 @@ fn lower<A: host::ImportAllocation, T>(
     let bindings = graph.entry_package().crate_source_bindings(graph.sources());
     let native = graph
         .native_capture(allocation)
-        .map_err(rawr_import::surface::Error::from)?;
+        .map_err(rawr_import_model::surface::Error::from)?;
     rawr_resolve::steps::next("resolve");
     let program = expanded
         .and_then(|()| {
@@ -771,7 +772,7 @@ pub(crate) fn positioned(
 
 /// A use of a crate this compiler has no binding for: a lookup with native
 /// provenance that missed, or a use at types the carrier doesn't cover.
-/// A universe runner (`rawr_import::universe`), which binds what its own
+/// A universe runner (`rawr_import_vocabulary::universe`), which binds what its own
 /// program uses and prepares nothing more, reports it as the program's
 /// error where the program makes the use ([`Self::error`]). So does code
 /// a debugger evaluates in a paused run, whose process gains no native

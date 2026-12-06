@@ -12,7 +12,7 @@
 //! the new impl where it selected another. A `Drop` impl and a stand-in
 //! reach it unnamed, through a held type or a held trait object.
 
-use rawr_import::uses::Uses;
+use rawr_import_model::uses::Uses;
 
 use super::{listed, member, Entry, Kind, Shape};
 

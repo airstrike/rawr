@@ -21,7 +21,7 @@
 //! of the same image (#1755). A body is read as it lies: each string it
 //! holds, borrowed, never a tree of values.
 
-use rawr_import::surface::facade::image::Facade;
+use rawr_import_model::surface::facade::image::Facade;
 use rawr_runtime::host::outline::{Entry, Key, Outline, Reached};
 use serde::de::{self, DeserializeSeed as _, IgnoredAny};
 use sha2::{Digest as _, Sha256};
@@ -493,13 +493,13 @@ fn framed(digest: &mut Sha256, bytes: &[u8]) {
 mod tests {
     use super::{key, outline, Named, Outline};
     use crate::host::image::Plan;
-    use rawr_import::surface::facade::image::Facade;
+    use rawr_import_model::surface::facade::image::Facade;
     use std::collections::BTreeSet;
 
     /// The facades of a runner's image with crate types, items and
     /// headers.
     fn image() -> Vec<Facade<'static>> {
-        let image = Box::leak(rawr_import::test_fixture::runner_foreign_facade_plan());
+        let image = Box::leak(rawr_import_model::test_fixture::runner_foreign_facade_plan());
         let plan = Plan::read(image, &[]).unwrap();
         Plan::held(&plan).map(|held| held.view()).collect()
     }

@@ -44,7 +44,7 @@ pub trait Profile {
         &self,
         target: &rawr_resolve::project::Target,
         graph: Option<rawr_package::Graph>,
-        revision: rawr_import::supervisor::Revision,
+        revision: rawr_import_model::supervisor::Revision,
         scope: &rawr_import::supervisor::snapshot::attempt::Scope,
         cargo: &mut rawr_import::cargo::Lane,
         kept: Option<&mut crate::Kept>,
@@ -94,7 +94,7 @@ pub struct Kept {
     /// or took one: a save's check asks it whether it holds each crate
     /// generic use (D1120.2). A start has none, so what it runs depends on
     /// the program alone.
-    runner: Option<std::sync::Arc<rawr_import::surface::Kept>>,
+    runner: Option<std::sync::Arc<rawr_import_model::surface::Kept>>,
 }
 
 impl Kept {
@@ -136,12 +136,12 @@ impl Kept {
 
     /// Run the session on the runner whose native items are `runner`.
     pub(crate) fn run_on(&mut self, runner: &[u8]) {
-        self.runner = rawr_import::surface::Kept::decode(runner).map(std::sync::Arc::new);
+        self.runner = rawr_import_model::surface::Kept::decode(runner).map(std::sync::Arc::new);
     }
 
     /// The native items of the runner the session runs on, if it runs on
     /// one.
-    pub(crate) fn runner(&self) -> Option<std::sync::Arc<rawr_import::surface::Kept>> {
+    pub(crate) fn runner(&self) -> Option<std::sync::Arc<rawr_import_model::surface::Kept>> {
         self.runner.clone()
     }
 
@@ -221,14 +221,14 @@ impl Kept {
 /// One runner request paired with its exact source snapshot.
 pub struct Prepared {
     request: rawr_import::bridge::GenerationRequestKey<rawr_package::import::Brand>,
-    snapshot: rawr_import::supervisor::snapshot::Bytes,
+    snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     project: PathBuf,
     inputs: rawr_package::reload::source::Inputs,
     manifests: owner::resident::Manifests,
     limits: rawr_import::cargo::Limits,
     settlement: rawr_import::bindings::Settlement,
     /// The Rust paths its crates' API was resolved for.
-    demand: Box<[rawr_import::crate_demand::Demanded]>,
+    demand: Box<[rawr_import_model::crate_demand::Demanded]>,
     /// The program it read, which the first save after its runner runs
     /// starts from (D1152.1).
     base: Option<owner::resident::Base>,
@@ -241,7 +241,7 @@ impl Prepared {
     #[must_use]
     pub fn new(
         request: rawr_import::bridge::GenerationRequestKey<rawr_package::import::Brand>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         project: PathBuf,
         inputs: rawr_package::reload::source::Inputs,
         graph: &rawr_package::Graph,
@@ -285,7 +285,7 @@ impl Prepared {
     /// This preparation, whose native build's check recorded `uses` of the
     /// marked modules (D935.3).
     #[must_use]
-    pub fn with_uses(mut self, uses: Option<rawr_import::uses::Uses>) -> Self {
+    pub fn with_uses(mut self, uses: Option<rawr_import_model::uses::Uses>) -> Self {
         self.manifests = self.manifests.with_uses(uses);
         self
     }
@@ -293,14 +293,14 @@ impl Prepared {
     /// This preparation, whose crates' API was resolved for `demand`, the
     /// Rust paths its runner keeps (#1743).
     #[must_use]
-    pub fn with_demand(mut self, demand: Box<[rawr_import::crate_demand::Demanded]>) -> Self {
+    pub fn with_demand(mut self, demand: Box<[rawr_import_model::crate_demand::Demanded]>) -> Self {
         self.demand = demand;
         self
     }
 
     /// The Rust paths this preparation's crates' API was resolved for.
     #[must_use]
-    pub fn demand(&self) -> &[rawr_import::crate_demand::Demanded] {
+    pub fn demand(&self) -> &[rawr_import_model::crate_demand::Demanded] {
         &self.demand
     }
 
@@ -327,7 +327,7 @@ impl Prepared {
         self,
     ) -> (
         rawr_import::bridge::GenerationRequestKey<rawr_package::import::Brand>,
-        rawr_import::supervisor::snapshot::Bytes,
+        rawr_import_model::supervisor::snapshot::Bytes,
         PathBuf,
         rawr_package::reload::source::Inputs,
     ) {
@@ -437,7 +437,7 @@ stale!(
     rawr_import::bindings::Error,
     rawr_import::checked::Error,
     rawr_import::node::Error,
-    rawr_import::profile::Error,
+    rawr_import_model::profile::Error,
     rawr_import::bridge::request::Error,
     rawr_import::runner::BuildError,
 );
@@ -477,7 +477,7 @@ mod stale {
     /// of times, and any other failure is reported at once (#613).
     #[test]
     fn stale_entries_prepare_again() {
-        let stale = || Error::cache(rawr_import::profile::Error::Stale);
+        let stale = || Error::cache(rawr_import_model::profile::Error::Stale);
         let mut attempts = 0;
         let rebuilt = again_while_stale(|| {
             attempts += 1;
@@ -554,8 +554,8 @@ mod stale {
 #[must_use]
 pub fn new_demand<'error>(
     error: &'error rawr_package::Error,
-    demand: &[rawr_import::crate_demand::Demanded],
-    level: rawr_import::crate_demand::Level,
+    demand: &[rawr_import_model::crate_demand::Demanded],
+    level: rawr_import_model::crate_demand::Level,
     graph: &rawr_package::Graph,
 ) -> Option<&'error str> {
     error
@@ -569,8 +569,8 @@ pub fn new_demand<'error>(
 pub(crate) fn demandable<'path>(
     path: &'path str,
     through_alias: bool,
-    demand: &[rawr_import::crate_demand::Demanded],
-    level: rawr_import::crate_demand::Level,
+    demand: &[rawr_import_model::crate_demand::Demanded],
+    level: rawr_import_model::crate_demand::Level,
     graph: &rawr_package::Graph,
 ) -> Option<&'path str> {
     (from_demand(path, through_alias, demand, graph)
@@ -586,7 +586,7 @@ pub(crate) fn demandable<'path>(
 pub(crate) fn from_demand(
     path: &str,
     through_alias: bool,
-    demand: &[rawr_import::crate_demand::Demanded],
+    demand: &[rawr_import_model::crate_demand::Demanded],
     graph: &rawr_package::Graph,
 ) -> bool {
     through_alias

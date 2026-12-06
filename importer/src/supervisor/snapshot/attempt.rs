@@ -36,7 +36,10 @@ impl Scope {
 
     /// Bind exact snapshot frames and check every retained source/manifest now.
     /// Later post-compile and final checks use the returned proof's account.
-    pub fn observe(&self, bytes: &super::Bytes) -> Result<Freshness, node::Error> {
+    pub fn observe(
+        &self,
+        bytes: &rawr_import_model::supervisor::snapshot::Bytes,
+    ) -> Result<Freshness, node::Error> {
         let snapshot = super::freshness::Freshness::of(bytes)?;
         snapshot.revalidate()?;
         Ok(Freshness { snapshot })
@@ -52,7 +55,7 @@ impl Scope {
 impl Freshness {
     /// Compare with the exact bound transport; this does not replace revalidation.
     #[must_use]
-    pub fn matches(&self, snapshot: &super::Bytes) -> bool {
+    pub fn matches(&self, snapshot: &rawr_import_model::supervisor::snapshot::Bytes) -> bool {
         self.snapshot.matches(snapshot)
     }
 

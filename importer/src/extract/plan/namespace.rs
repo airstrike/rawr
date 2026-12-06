@@ -933,7 +933,7 @@ mod tests {
         let error = metadata(absent, &mut Allocation::refused()).unwrap_err();
         assert!(matches!(
             error,
-            Error::Api(crate::api::Error::Refused { operation })
+            Error::Api(rawr_import_model::api::Error::Refused { operation })
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
     }
@@ -984,7 +984,7 @@ mod tests {
                 &mut Allocation::refused(),
                 &GraphBudget::new(),
             ),
-            Err(Error::Api(crate::api::Error::Refused { operation }))
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         let snapshot = Snapshot::capture(&fixture.roots(), &[], &mut allocation, &graph).unwrap();

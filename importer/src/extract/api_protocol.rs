@@ -66,7 +66,7 @@ fn an_unsized_struct_is_refused() {
     )]);
     let contract = graph(std::slice::from_ref(&root), Policy::empty())
         .classify(
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             &cargo::Limits::standard(),
         )
         .expect("the unsized fixture classifies");
@@ -118,7 +118,7 @@ fn a_static_slice_of_values_is_refused() {
         )]);
         let contract = graph(std::slice::from_ref(&root), Policy::empty())
             .classify(
-                &crate::classify::Policy::standard(),
+                &rawr_import_model::classify::Policy::standard(),
                 &cargo::Limits::standard(),
             )
             .expect("the slice fixture classifies");
@@ -211,14 +211,14 @@ fn a_member_of_an_opaque_std_traits_impl_is_called_through_its_std_path() {
     )]);
     let contract = graph(std::slice::from_ref(&root), Policy::empty())
         .classify(
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             &cargo::Limits::standard(),
         )
         .expect("the std trait fixture classifies");
     let through = contract
         .outcomes()
-        .flat_map(crate::classify::Outcome::implementations)
-        .flat_map(crate::classify::ImplementationOutcome::associated)
+        .flat_map(rawr_import_model::classify::Outcome::implementations)
+        .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         .filter_map(|outcome| match outcome.representability() {
             rawr_import_vocabulary::classify::representability::Representability::Function(
                 plan,
@@ -259,7 +259,7 @@ fn canonical_evidence_returns_only_scalars_without_cache_publication() {
     let mut invocations = Invocations::seal_document_with_allocation(&document, allocation)
         .expect("fixture capture seals");
     invocations.allocation.moved_document();
-    let session = crate::classify::instrumentation::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
 
     crate::cache::reset_publications();
     let evidence = canonicalize_evidence_document(
@@ -1542,7 +1542,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
     assert_eq!(excluded.fingerprint(), changed.fingerprint());
     let standard_contract = excluded
         .classify(
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             &cargo::Limits::standard(),
         )
         .expect("the first exclusion policy classifies");
@@ -1555,7 +1555,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
     ));
     let changed_contract = changed
         .classify(
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             &cargo::Limits::standard(),
         )
         .expect("the changed exclusion policy classifies");
@@ -2781,7 +2781,7 @@ fn evidence(fragments: &[Value]) -> CanonicalizationEvidence {
     let mut invocations = Invocations::seal_document_with_allocation(&document, allocation)
         .expect("the evidence fixture handshakes seal");
     invocations.allocation.moved_document();
-    let session = crate::classify::instrumentation::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
     let evidence = canonicalize_evidence_document(
         document,
         invocations,

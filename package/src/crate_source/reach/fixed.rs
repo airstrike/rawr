@@ -153,7 +153,7 @@ pub(crate) fn opaque_receivers(text: &str, opaques: &mut Opaques) {
 fn calls(text: &str) -> impl Iterator<Item = &str> {
     text.lines().filter(|line| {
         !line
-            .strip_prefix(rawr_import::record::TOUCH)
+            .strip_prefix(rawr_import_model::record::TOUCH)
             .is_some_and(|rest| rest.starts_with('\t'))
     })
 }
@@ -181,7 +181,7 @@ pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
         let [marker, _, kind, ty, arguments, member] = fields[..] else {
             continue;
         };
-        if marker != rawr_import::record::TOUCH {
+        if marker != rawr_import_model::record::TOUCH {
             continue;
         }
         touched.insert(Touch {

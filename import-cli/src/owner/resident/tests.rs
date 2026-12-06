@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rawr::reload::scheduler;
-use rawr_import::input::proof::Watch;
+use rawr_import_model::input::proof::Watch;
 use rawr_package::reload::source;
 
 use super::{Attempt, Manifests, Reason};
@@ -322,7 +322,7 @@ fn resident_obsolete_completed_failures_do_not_publish_fresh_diagnostics() {
     let source = rawr_runtime::diagnostic::Source::new("main.rs", "pub fn main() {}").unwrap();
     let drift = || {
         Error::Process(RunnerError::Snapshot(
-            rawr_import::supervisor::snapshot::Error::Mismatch,
+            rawr_import_model::supervisor::snapshot::Error::Mismatch,
         ))
     };
     assert!(super::failed(drift(), &mut adapter, &request, &source).is_err());
@@ -342,7 +342,7 @@ fn resident_obsolete_completed_failures_do_not_publish_fresh_diagnostics() {
         },
         RunnerError::HotCleanup {
             failure: Box::new(RunnerError::Snapshot(
-                rawr_import::supervisor::snapshot::Error::Mismatch,
+                rawr_import_model::supervisor::snapshot::Error::Mismatch,
             )),
             cleanup: Box::new(RunnerError::Stale),
         },

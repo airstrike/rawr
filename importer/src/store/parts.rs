@@ -86,8 +86,8 @@ pub(crate) fn write(directory: &Path, bytes: &[u8]) -> Result<Box<[u8]>, node::E
         cuts.push(part);
         rest = after;
     }
-    let (digests, _) = crate::parallel::try_map_with_on(
-        crate::parallel::workers(),
+    let (digests, _) = rawr_import_model::parallel::try_map_with_on(
+        rawr_import_model::parallel::workers(),
         &cuts,
         || (),
         |(), part| keep(directory, part),

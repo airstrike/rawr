@@ -7,7 +7,7 @@ use rawr_cli::color;
 fn main() -> ExitCode {
     // The sources this binary carries, before anything reads the host, so
     // it never builds against a development checkout.
-    rawr_import::host::Embedded::new(
+    rawr_import_model::host::Embedded::new(
         rawr_host_sources::DIGEST,
         rawr_host_sources::FILES,
         rawr_host_sources::DRIVER,

@@ -18,6 +18,7 @@ use super::walk::{self, Ancestors};
 use super::Allocation;
 use crate::cargo;
 use crate::{Error, Result};
+use rawr_import_model::input::proof::Watch;
 
 pub(in crate::input) mod protected;
 
@@ -33,15 +34,6 @@ pub struct Proof {
     // historical codec deliberately retain their existing representation.
     #[serde(skip)]
     native: Option<super::native::Inputs>,
-}
-
-/// One filesystem identity whose changes can invalidate a native proof.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Watch {
-    /// Observe one exact file or currently absent path through its parent.
-    Exact(PathBuf),
-    /// Observe a recursively captured package or declared-input tree.
-    Tree(PathBuf),
 }
 
 /// Exact final-form harness bytes transformed into a generated runner crate.
@@ -2936,8 +2928,8 @@ mod tests {
         assert!(
             watched
                 == [
-                    super::Watch::Exact(spelled.clone()),
-                    super::Watch::Exact(root.join("shared/config.toml")),
+                    rawr_import_model::input::proof::Watch::Exact(spelled.clone()),
+                    rawr_import_model::input::proof::Watch::Exact(root.join("shared/config.toml")),
                 ]
         );
         let recipe = Recipe::path(Role::DeclaredInput, &spelled, &mut allocation).unwrap();
@@ -2984,8 +2976,8 @@ mod tests {
         assert!(
             watched
                 == [
-                    super::Watch::Exact(target),
-                    super::Watch::Exact(link.clone())
+                    rawr_import_model::input::proof::Watch::Exact(target),
+                    rawr_import_model::input::proof::Watch::Exact(link.clone())
                 ],
             "{watched:?}"
         );

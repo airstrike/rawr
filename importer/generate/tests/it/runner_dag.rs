@@ -16,7 +16,7 @@ const WORKER_START: &str = "RAWR_RUNNER_DAG_WORKER_START";
 #[derive(Clone, Copy)]
 struct LifecycleBrand;
 
-impl rawr_import::surface::Runner for LifecycleBrand {
+impl rawr_import_model::surface::Runner for LifecycleBrand {
     fn compile_snapshot(&self) -> bool {
         true
     }
@@ -246,7 +246,7 @@ fn execute_runner(project: &std::path::Path, snapshot: u8, start: bool) -> Count
     let cache = rawr_import::cache::Writer::new(project).expect("the runner cache binds");
     // The worker is a process of its own, so its own run owner and lane.
     let mut lane = rawr_import::cargo::Lane::new();
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let counts = Arc::new(Counts::default());
     let scope = rawr_import::metrics::Scope::transform_at(
         Arc::clone(&counts) as Arc<dyn rawr_import::metrics::Sink>,
@@ -299,13 +299,13 @@ fn execute_runner(project: &std::path::Path, snapshot: u8, start: bool) -> Count
     Arc::into_inner(counts).expect("the runner count scope retires")
 }
 
-fn execute_request<B: rawr_import::surface::Runner>(
+fn execute_request<B: rawr_import_model::surface::Runner>(
     request: rawr_import::bridge::GenerationRequestKey<B>,
-    transport: rawr_import::supervisor::snapshot::Bytes,
+    transport: rawr_import_model::supervisor::snapshot::Bytes,
     project: &std::path::Path,
     lane: &mut rawr_import::cargo::Lane,
     cache: &rawr_import::cache::Writer,
-    supervisor: &mut rawr_import::supervisor::Owner,
+    supervisor: &mut rawr_import_model::supervisor::Owner,
     start: bool,
 ) {
     let manifest = request
@@ -356,13 +356,13 @@ fn runner_snapshot(
     project: &std::path::Path,
     value: u8,
 ) -> (
-    rawr_import::surface::Snapshot,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::surface::Snapshot,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
     let source = [value];
     let entry = snapshot_file(project, &source);
     let limits = rawr_import::cargo::Limits::standard();
-    let mut snapshot = rawr_import::surface::Snapshot::builder(&limits);
+    let mut snapshot = rawr_import_model::surface::Snapshot::builder(&limits);
     snapshot
         .entry(&entry)
         .expect("the runner snapshot entry is bounded");
@@ -371,7 +371,7 @@ fn runner_snapshot(
         .expect("the runner snapshot source is bounded");
     let snapshot = snapshot.seal().expect("the runner snapshot seals");
 
-    let mut transport = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut transport = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     transport
         .entry(&entry)
         .expect("the runner transport entry is bounded");
@@ -387,13 +387,13 @@ fn runner_snapshot(
 fn lifecycle_snapshot(
     project: &std::path::Path,
 ) -> (
-    rawr_import::surface::Snapshot,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::surface::Snapshot,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
     const SOURCE: &[u8] = b"40 + 2";
     let entry = snapshot_file(project, SOURCE);
     let limits = rawr_import::cargo::Limits::standard();
-    let mut snapshot = rawr_import::surface::Snapshot::builder(&limits);
+    let mut snapshot = rawr_import_model::surface::Snapshot::builder(&limits);
     snapshot
         .entry(&entry)
         .expect("the lifecycle snapshot entry is bounded");
@@ -401,7 +401,7 @@ fn lifecycle_snapshot(
         .file(&entry, SOURCE)
         .expect("the lifecycle source is bounded");
     let snapshot = snapshot.seal().expect("the lifecycle snapshot seals");
-    let mut transport = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut transport = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     transport
         .entry(&entry)
         .expect("the lifecycle transport entry is bounded");
@@ -684,7 +684,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
     let chain =
         rawr_import::node::Chain::fixture(context).expect("the hot-edit fixture parent validates");
     let cache = rawr_import::cache::Writer::new(&project).expect("the runner cache binds");
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let counts = Arc::new(Counts::default());
     let scope = rawr_import::metrics::Scope::transform_at(
         Arc::clone(&counts) as Arc<dyn rawr_import::metrics::Sink>,
@@ -825,7 +825,7 @@ fn identical_runner_restores_from_shared_node_without_cargo() {
     let chain = rawr_import::node::Chain::fixture(context)
         .expect("the runner DAG fixture parent validates");
     let cache = rawr_import::cache::Writer::new(&project).expect("the runner cache binds");
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
 
     let cold_counts = Arc::new(Counts::default());
     let cold_scope = rawr_import::metrics::Scope::transform_at(

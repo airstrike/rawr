@@ -23,21 +23,21 @@ use crate::node::{self, Value as _};
 
 /// The memo key for one capture, or `None` when it cannot be formed.
 pub(crate) fn key(
-    context: &super::Context,
+    context: &rawr_import_model::api::Context,
     sidecars: &[(Vec<u8>, [u8; 32])],
     request: &[u8; 32],
     policy: &[u8; 32],
     store_context: &[u8; 32],
     limits: &rawr_import_vocabulary::limits::Limits,
 ) -> Option<[u8; 32]> {
-    let semantic = serde_json::to_vec(&super::semantic::Context(context)).ok()?;
+    let semantic = serde_json::to_vec(&rawr_import_model::api::semantic::Context(context)).ok()?;
     let mut digest = Sha256::new();
     let mut field = |bytes: &[u8]| {
         digest.update((bytes.len() as u64).to_le_bytes());
         digest.update(bytes);
     };
     field(b"rawr.api.memo/v1");
-    field(&super::CANONICALIZER_VERSION.to_le_bytes());
+    field(&rawr_import_model::api::CANONICALIZER_VERSION.to_le_bytes());
     field(&crate::extract::protocol::SCHEMA.to_le_bytes());
     field(&Product::SCHEMA.to_le_bytes());
     field(request);
@@ -71,7 +71,7 @@ pub(crate) fn shared_key(
         digest.update(bytes);
     };
     field(b"rawr.api.memo.shared/v1");
-    field(&super::CANONICALIZER_VERSION.to_le_bytes());
+    field(&rawr_import_model::api::CANONICALIZER_VERSION.to_le_bytes());
     field(&crate::extract::protocol::SCHEMA.to_le_bytes());
     field(&Product::SCHEMA.to_le_bytes());
     field(request);

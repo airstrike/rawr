@@ -119,7 +119,7 @@ fn fields(id: &env::Id, keys: Option<&env::Keys>, graph: &Graph, package: usize)
         fields.insert(kind.as_str(), key);
     }
     let formats = [
-        ("protocol", rawr_import::extract::PROTOCOL),
+        ("protocol", rawr_import_model::extract::PROTOCOL),
         ("cell", super::reach::cell::FORMAT),
         ("index", super::index::store::FORMAT),
         ("canonical", super::canonical::FORMAT),
@@ -341,7 +341,7 @@ mod tests {
         // name its cells, and its table under each protocol they cover.
         let entries = fields.entries(&home);
         assert_eq!(entries.len(), 4, "{entries:#?}");
-        let protocol = rawr_import::extract::PROTOCOL;
+        let protocol = rawr_import_model::extract::PROTOCOL;
         for path in [
             format!("edges/shared-{}.edges", a[0]),
             format!("calls/shared-{}.calls", a[0]),

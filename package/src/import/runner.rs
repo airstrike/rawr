@@ -4,7 +4,8 @@ pub mod account;
 #[cfg(test)]
 mod tests;
 
-use rawr_import::surface::facade::{self, ItemKind};
+use rawr_import_model::surface::facade;
+use rawr_import_model::surface::facade::ItemKind;
 use rawr_runtime::{host, receiver, ImmutableString};
 
 /// One generated runtime's metadata binding scope in its engine's native account.
@@ -82,7 +83,7 @@ impl<'engine> Runtime<'engine> {
 fn runtime_error(error: Error) -> host::runtime::Error {
     match error {
         Error::Allocation
-        | Error::Surface(rawr_import::surface::Error::Allocation)
+        | Error::Surface(rawr_import_model::surface::Error::Allocation)
         | Error::Host(host::Error::Allocation) => host::runtime::Error::ImportedAllocation,
         error => host::runtime::Error::profile(error),
     }
@@ -369,7 +370,7 @@ pub fn admit_generated_applications(
             .iter()
             .any(|application| !adapters.contains(application.identity()))
     {
-        return Err(Error::Surface(rawr_import::surface::Error::Canonical));
+        return Err(Error::Surface(rawr_import_model::surface::Error::Canonical));
     }
     super::admit_applications(engine.host_registry_mut(), &applications).unwrap_or_else(|error| {
         panic!("each generated application admits into the runner's bindings: {error}")
@@ -402,7 +403,7 @@ pub fn authenticate_generated_structural(
     manifest: &[u8],
     rows: &[host::structural::Row],
 ) -> Result<Box<[host::runtime::StructuralAdapter]>, Error> {
-    let carrier = rawr_import::runner::manifest::Carrier::transform(manifest)?;
+    let carrier = rawr_import_model::runner::manifest::Carrier::transform(manifest)?;
     let mut allocation = account::Attempt::fresh();
     authenticate_structural(definitions, &carrier, rows, &mut allocation)
 }
@@ -424,7 +425,7 @@ pub fn authenticate_generated_structural_retained(
 
 fn authenticate_structural(
     definitions: &[host::facade::Definition],
-    carrier: &rawr_import::runner::manifest::Carrier,
+    carrier: &rawr_import_model::runner::manifest::Carrier,
     rows: &[host::structural::Row],
     allocation: &mut account::Attempt,
 ) -> Result<Box<[host::runtime::StructuralAdapter]>, Error> {
@@ -1659,10 +1660,10 @@ pub(crate) fn stand_in(
 pub enum Error {
     /// Importer plan decoding or semantic allocation failed.
     #[error(transparent)]
-    Surface(#[from] rawr_import::surface::Error),
+    Surface(#[from] rawr_import_model::surface::Error),
     /// Embedded generated-manifest authentication failed.
     #[error(transparent)]
-    Manifest(#[from] rawr_import::runner::manifest::Error),
+    Manifest(#[from] rawr_import_model::runner::manifest::Error),
     /// Validating a generated declaration failed.
     #[error(transparent)]
     Host(#[from] host::Error),

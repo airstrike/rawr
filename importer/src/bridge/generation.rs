@@ -3,7 +3,8 @@
 
 use super::request;
 use crate::node;
-use crate::runner::{manifest, overlay};
+use crate::runner::overlay;
+use rawr_import_model::runner::manifest;
 
 // v3: the generated source never reads the Rawr snapshot, so a Rawr-only edit
 // reuses the overlay instead of regenerating identical source.
@@ -11,7 +12,7 @@ use crate::runner::{manifest, overlay};
 // path packages, so a native edit that leaves them reuses it too (#1821).
 const DOMAIN: &[u8] = b"rawr.generated.overlay/v4";
 
-impl<B: crate::surface::Runner> super::GenerationRequestKey<B> {
+impl<B: rawr_import_model::surface::Runner> super::GenerationRequestKey<B> {
     /// Generate this request's runner with `generator` and seal its
     /// manifest: the overlay its profile kept, or else `generator`'s
     /// rendering, whose paths are checked against the runner's workspace
@@ -90,7 +91,7 @@ impl<B: crate::surface::Runner> super::GenerationRequestKey<B> {
 
 /// `key`'s runner with no profile node: `generator`'s rendering, sealed
 /// with no overlay.
-fn uncached<B: crate::surface::Runner>(
+fn uncached<B: rawr_import_model::surface::Runner>(
     key: super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
@@ -101,10 +102,10 @@ fn uncached<B: crate::surface::Runner>(
 
 /// The runner table's rows `generator` gives `key`, whose first carry its
 /// plans' identities in the plans' order.
-fn table<B: crate::surface::Runner>(
+fn table<B: rawr_import_model::surface::Runner>(
     key: &super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
-) -> Result<Box<[crate::runner::manifest::Entry]>, request::Error> {
+) -> Result<Box<[rawr_import_model::runner::manifest::Entry]>, request::Error> {
     let rows = generator.entries(&key.request)?;
     let plans = key.request.plans();
     if rows.len() < plans.len()
@@ -120,14 +121,14 @@ fn table<B: crate::surface::Runner>(
 
 /// `generator`'s rendering of `key`, sealed into an overlay's product with
 /// `rows`: the harness it renders from is read and checked here.
-fn rendered<B: crate::surface::Runner>(
+fn rendered<B: rawr_import_model::surface::Runner>(
     key: &super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
-    rows: &[crate::runner::manifest::Entry],
+    rows: &[rawr_import_model::runner::manifest::Entry],
 ) -> Result<overlay::Product, request::Error> {
     let harness = key
         .native
-        .runner_harness(key.request.allocation.limits().1)?;
+        .runner_harness(key.request.allocation().limits().1)?;
     let paths = key.native.runner_path_packages();
     let rendering = super::Rendering::new(&key.request, &harness, &paths, key.profile.value());
     overlay::Product::seal(generator.render(&rendering)?, rows)
@@ -135,10 +136,10 @@ fn rendered<B: crate::surface::Runner>(
 
 /// The generated manifest of the runner `product` holds for `key`, with
 /// `rows`, under `chain`, the profile node the overlay was found under.
-fn assemble<B: crate::surface::Runner>(
+fn assemble<B: rawr_import_model::surface::Runner>(
     mut key: super::GenerationRequestKey<B>,
     product: &overlay::Product,
-    rows: Box<[crate::runner::manifest::Entry]>,
+    rows: Box<[rawr_import_model::runner::manifest::Entry]>,
     chain: Option<crate::node::Chain>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
     // The inventory receives the whole JSON target rather than the remainder
@@ -146,7 +147,7 @@ fn assemble<B: crate::surface::Runner>(
     // already past its target must not turn the inventory's own comparison
     // into a refusal. It pairs the plans' rows with the plans one to one.
     let plans = key.request.plans().len();
-    let coverage = crate::runner::manifest::coverage::Inventory::project(
+    let coverage = rawr_import_model::runner::manifest::coverage::Inventory::project(
         &mut key.request,
         &rows[..plans],
         key.profile.value(),
@@ -167,7 +168,7 @@ fn assemble<B: crate::surface::Runner>(
 
 /// `key`'s runner under its current profile node: the overlay kept there,
 /// or else `generator`'s rendering, which the node keeps.
-fn cached<B: crate::surface::Runner>(
+fn cached<B: rawr_import_model::surface::Runner>(
     key: super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
@@ -178,7 +179,7 @@ fn cached<B: crate::surface::Runner>(
     })?;
     let authority = authority(&key)?;
     let rows = table(&key, generator)?;
-    let retained = key.request.runner.is_some() && chain.retention().is_some();
+    let retained = key.request.owns_runner() && chain.retention().is_some();
     let (product, overlay) = if retained {
         overlay::evaluate_retained(&chain, &authority, || render(&key, generator, &rows))
             .map_err(|error| request::Error::Node(Box::new(error)))?
@@ -203,7 +204,7 @@ fn cached<B: crate::surface::Runner>(
 }
 
 /// Carry owned profile generation to the fresh harness-render consumer.
-fn historical<B: crate::surface::Runner>(
+fn historical<B: rawr_import_model::surface::Runner>(
     key: super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
@@ -268,7 +269,7 @@ fn node_error(error: node::Error) -> request::Error {
 
 /// The product of `generator`'s rendering of `key` with `rows`, for the
 /// overlay node a miss runs.
-fn render<B: crate::surface::Runner>(
+fn render<B: rawr_import_model::surface::Runner>(
     key: &super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
     rows: &[manifest::Entry],
@@ -290,7 +291,7 @@ fn render<B: crate::surface::Runner>(
 /// edit that leaves what rendering reads as it was, as a private field's
 /// does, finds the overlay its last rendering kept and renders and stores
 /// nothing (#1821).
-fn authority<B: crate::surface::Runner>(
+fn authority<B: rawr_import_model::surface::Runner>(
     key: &super::GenerationRequestKey<B>,
 ) -> Result<Box<[u8]>, request::Error> {
     let rendering = key.rendering_key();
@@ -357,7 +358,8 @@ mod tests {
 
     /// The generator the reuse test's requests are for, whose runner the
     /// pipeline's fixture renders.
-    const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
+    const GENERATOR: rawr_import_model::generator::Version =
+        rawr_import_model::generator::Version::new(1);
 
     #[test]
     fn identical_overlay_and_runner_reuse_zero_transform_and_cargo_children() {
@@ -392,8 +394,8 @@ mod tests {
         let chain = crate::node::Chain::fixture(context)
             .expect("the overlay-runner fixture parent validates");
         let cache = crate::cache::Writer::new(root).expect("the runner cache binds");
-        let mut supervisor = crate::supervisor::Owner::new();
-        let snapshot = crate::surface::Snapshot::from_rawr_digest([0x53; 32]);
+        let mut supervisor = rawr_import_model::supervisor::Owner::new();
+        let snapshot = rawr_import_model::surface::Snapshot::from_rawr_digest([0x53; 32]);
         let request = |revision| {
             crate::bridge::fixture_generation(
                 chain.clone(),

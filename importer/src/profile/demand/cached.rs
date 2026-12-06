@@ -4,7 +4,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::node;
 
-use super::{Contract, Demand, Error};
+use rawr_import_model::profile::{Contract, Demand, Error};
 
 const DOMAIN: &[u8] = b"rawr.profile.demand/v2";
 const PROOF_DOMAIN: &[u8] = b"rawr.profile.generated/v1";
@@ -12,7 +12,10 @@ const PROOF_DOMAIN: &[u8] = b"rawr.profile.generated/v1";
 /// Demand hooks of `contract` under the checked program's node, `checked`
 /// when it has one, else the contract's node: the demand beside its node.
 #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
-pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition<C>>(
+pub(crate) fn evaluate<
+    C: rawr_import_model::profile::Checked,
+    D: rawr_import_model::profile::Definition<C>,
+>(
     definition: &D,
     evaluated: &node::Evaluated<Contract>,
     checked: &C,
@@ -36,7 +39,7 @@ pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition
     )?;
     let product = parent
         .direct::<Product>(&authority, || {
-            let demand = crate::profile::demand(definition, contract, checked)
+            let demand = rawr_import_model::profile::demand(definition, contract, checked)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             Product::capture(&demand)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
@@ -55,10 +58,13 @@ pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition
 /// Generate the profile proof of `demand` under its node: the proof beside
 /// its node.
 #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
-pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition<C>>(
+pub(crate) fn generate<
+    C: rawr_import_model::profile::Checked,
+    D: rawr_import_model::profile::Definition<C>,
+>(
     definition: &D,
     evaluated: &node::Evaluated<Demand>,
-) -> crate::Result<node::Evaluated<crate::profile::Proof>> {
+) -> crate::Result<node::Evaluated<rawr_import_model::profile::Proof>> {
     let demand = evaluated.value();
     let parent = evaluated.chain();
     assert!(
@@ -76,7 +82,7 @@ pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition
     )?;
     let product = parent
         .direct::<GeneratedProduct>(&authority, || {
-            let proof = crate::profile::Proof::generate(definition, demand)
+            let proof = rawr_import_model::profile::Proof::generate(definition, demand)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             GeneratedProduct::capture(&proof)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
@@ -94,12 +100,12 @@ pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition
 
 /// Encode the existing demand identity from captured, immutable inputs.
 pub(crate) fn demand_authority(
-    identity: crate::profile::Identity,
-    version: crate::profile::Version,
+    identity: rawr_import_model::profile::Identity,
+    version: rawr_import_model::profile::Version,
     rules_digest: &[u8; 32],
     checked_fingerprint: &[u8; 32],
     payload: &[u8],
-    exact_graph: Option<&crate::api::Fingerprint>,
+    exact_graph: Option<&rawr_import_model::api::Fingerprint>,
 ) -> Result<Vec<u8>, Error> {
     let mut authority = Vec::new();
     authority
@@ -110,7 +116,7 @@ pub(crate) fn demand_authority(
         )
         .map_err(|_| Error::Allocation)?;
     authority.extend_from_slice(DOMAIN);
-    authority.extend_from_slice(&crate::profile::version().to_le_bytes());
+    authority.extend_from_slice(&rawr_import_model::profile::version().to_le_bytes());
     authority.extend_from_slice(identity.as_bytes());
     authority.extend_from_slice(&version.get().to_le_bytes());
     authority.extend_from_slice(rules_digest);
@@ -130,8 +136,8 @@ pub(crate) fn demand_authority(
 
 /// Encode the existing generated identity without invoking profile callbacks.
 pub(crate) fn generated_authority(
-    identity: crate::profile::Identity,
-    version: crate::profile::Version,
+    identity: rawr_import_model::profile::Identity,
+    version: rawr_import_model::profile::Version,
     rules_digest: &[u8; 32],
     checked_fingerprint: &[u8; 32],
     demand_digest: &[u8; 32],
@@ -142,7 +148,7 @@ pub(crate) fn generated_authority(
         .try_reserve_exact(PROOF_DOMAIN.len().saturating_add(105))
         .map_err(|_| Error::Allocation)?;
     authority.extend_from_slice(PROOF_DOMAIN);
-    authority.extend_from_slice(&crate::profile::version().to_le_bytes());
+    authority.extend_from_slice(&rawr_import_model::profile::version().to_le_bytes());
     authority.extend_from_slice(identity.as_bytes());
     authority.extend_from_slice(&version.get().to_le_bytes());
     authority.extend_from_slice(rules_digest);
@@ -168,7 +174,7 @@ impl Product {
         contract: &Contract,
         checked_fingerprint: [u8; 32],
         checked_payload: &[u8],
-    ) -> Result<super::Parts, Error> {
+    ) -> Result<rawr_import_model::profile::demand::Parts, Error> {
         Demand::decode_owned(
             &self.canonical,
             contract,
@@ -178,7 +184,7 @@ impl Product {
     }
 
     #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
-    fn replay<C: crate::profile::Checked>(
+    fn replay<C: rawr_import_model::profile::Checked>(
         &self,
         contract: &Contract,
         checked: &C,
@@ -210,7 +216,7 @@ pub(crate) struct GeneratedProduct {
 }
 
 impl GeneratedProduct {
-    pub(crate) fn capture(proof: &crate::profile::Proof) -> Result<Self, Error> {
+    pub(crate) fn capture(proof: &rawr_import_model::profile::Proof) -> Result<Self, Error> {
         Ok(Self {
             canonical: proof.encode_owner()?,
         })
@@ -220,8 +226,8 @@ impl GeneratedProduct {
         &self,
         demand: &Demand,
         product_lifecycle: bool,
-    ) -> Result<crate::profile::Parts, Error> {
-        crate::profile::Proof::decode_owned(&self.canonical, demand, product_lifecycle)
+    ) -> Result<rawr_import_model::profile::Parts, Error> {
+        rawr_import_model::profile::Proof::decode_owned(&self.canonical, demand, product_lifecycle)
     }
 
     #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
@@ -229,9 +235,9 @@ impl GeneratedProduct {
         &self,
         demand: &Demand,
         product_lifecycle: bool,
-    ) -> Result<crate::profile::Proof, Error> {
-        crate::profile::Proof::decode_owned(&self.canonical, demand, product_lifecycle)
-            .map(crate::profile::Parts::into_proof)
+    ) -> Result<rawr_import_model::profile::Proof, Error> {
+        rawr_import_model::profile::Proof::decode_owned(&self.canonical, demand, product_lifecycle)
+            .map(rawr_import_model::profile::Parts::into_proof)
     }
 }
 
@@ -273,8 +279,8 @@ mod tests {
     fn captured_authorities_separate_semantic_and_exact_graph_inputs() {
         use sha2::{Digest as _, Sha256};
 
-        let identity = crate::profile::Identity([1; 32]);
-        let version = crate::profile::Version::new(7);
+        let identity = rawr_import_model::profile::Identity::new("fixture");
+        let version = rawr_import_model::profile::Version::new(7);
         let demand = super::demand_authority(identity, version, &[2; 32], &[3; 32], b"abc", None)
             .expect("bounded demand authority");
         assert_eq!(demand.len(), 167);
@@ -282,7 +288,7 @@ mod tests {
             format!("{:x}", Sha256::digest(&demand)),
             "887525e1ec00cc72a58391c0983e3fc89b44f9ea7dd4d52f00b4d27280b3ef7d",
         );
-        let exact = crate::api::Fingerprint::from_bytes([5; 32]);
+        let exact = rawr_import_model::api::Fingerprint::from_bytes([5; 32]);
         let conservative =
             super::demand_authority(identity, version, &[2; 32], &[3; 32], b"abc", Some(&exact))
                 .unwrap();
@@ -295,7 +301,7 @@ mod tests {
                 &[2; 32],
                 &[3; 32],
                 b"abc",
-                Some(&crate::api::Fingerprint::from_bytes([6; 32])),
+                Some(&rawr_import_model::api::Fingerprint::from_bytes([6; 32])),
             )
             .unwrap()
         );

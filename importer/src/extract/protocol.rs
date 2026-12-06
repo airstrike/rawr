@@ -12,8 +12,8 @@ std::thread_local! {
     static ACCOUNTED_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The extraction protocol a probe document names ([`super::PROTOCOL`]).
-pub(crate) const SCHEMA: u32 = super::PROTOCOL;
+/// The extraction protocol a probe document names ([`rawr_import_model::extract::PROTOCOL`]).
+pub(crate) const SCHEMA: u32 = rawr_import_model::extract::PROTOCOL;
 
 #[cfg(all(test, feature = "rustc-driver"))]
 #[test]
@@ -1194,7 +1194,7 @@ struct Scanned {
 /// The fixed-stack scan.
 fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned> {
     let mut stack = [Frame::Object { width: 0 }; 256];
-    let mut shape = crate::api::decode::Shape::default();
+    let mut shape = rawr_import_model::api::decode::Shape::default();
     let mut depth = 0_usize;
     let mut containers = 0_usize;
     let mut items = 0_usize;
@@ -1212,7 +1212,7 @@ fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned>
                     return Err(schema("sidecar fixed-depth preflight exceeded"));
                 }
                 stack[depth] = Frame::Object {
-                    width: crate::api::decode::Shape::widest(),
+                    width: rawr_import_model::api::decode::Shape::widest(),
                 };
                 depth += 1;
                 if selected {
@@ -1226,7 +1226,9 @@ fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned>
                 containers = containers.saturating_add(1);
                 let width = match stack[..depth].last() {
                     Some(Frame::Object { width }) => *width,
-                    Some(Frame::Array { .. }) | None => crate::api::decode::Shape::widest(),
+                    Some(Frame::Array { .. }) | None => {
+                        rawr_import_model::api::decode::Shape::widest()
+                    }
                 };
                 limited("sidecar depth", limits.depth, depth.saturating_add(1))?;
                 if depth == stack.len() {
@@ -1273,7 +1275,7 @@ fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned>
                             return Err(schema("escaped JSON object keys are not canonical"));
                         }
                         if selected {
-                            *width = crate::api::decode::Shape::array_width(key, depth);
+                            *width = rawr_import_model::api::decode::Shape::array_width(key, depth);
                             shape.key(key);
                         }
                     } else if value_pending {

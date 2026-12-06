@@ -416,7 +416,7 @@ impl<'build> Capture<'build> {
                     // but no compiled API reads them. A generated crate's
                     // table is bound by its files, and a crate's whose calls
                     // rawr records is shared as any other's.
-                    if generated || crate::record::is_tracked_by_wrapper(key) {
+                    if generated || rawr_import_model::record::is_tracked_by_wrapper(key) {
                         continue;
                     }
                     if current.environment.get(key.as_ref()).map(String::as_str) != value.as_deref()
@@ -915,15 +915,19 @@ mod tests {
         recipes.push(proof::Recipe::Environment {
             package_id: PACKAGE.into(),
             execution: "library.d".into(),
-            key: crate::record::ROOTS.into(),
+            key: rawr_import_model::record::ROOTS.into(),
             value: Some(root.join("project").to_str().unwrap().into()),
         });
         baseline.recipes = recipes.into_boxed_slice();
-        assert!(!current.environment.contains_key(crate::record::ROOTS));
+        assert!(!current
+            .environment
+            .contains_key(rawr_import_model::record::ROOTS));
         let staged = Capture::new(&baseline, &build, &current)
             .staged(&[PACKAGE.to_owned()])
             .unwrap();
-        assert!(!staged.environment.contains_key(crate::record::ROOTS));
+        assert!(!staged
+            .environment
+            .contains_key(rawr_import_model::record::ROOTS));
         assert!(staged.validate(&current).is_some());
         fs::remove_dir_all(root).unwrap();
     }
@@ -933,7 +937,7 @@ mod tests {
     #[test]
     fn a_calls_entry_rawr_sets_is_no_input_of_a_shared_table() {
         let (root, mut baseline, build, current) = fixture();
-        let entry = crate::record::calls_entry(&root);
+        let entry = rawr_import_model::record::calls_entry(&root);
         let mut recipes = std::mem::take(&mut baseline.recipes).into_vec();
         recipes.push(proof::Recipe::Environment {
             package_id: PACKAGE.into(),
@@ -1017,11 +1021,12 @@ mod tests {
             .into_filesystem();
         let shared = proof::Proof::shared(Box::default(), [9; 32], [&filesystem]);
         let watches = shared.watch().collect::<Vec<_>>();
-        assert!(watches.contains(&proof::Watch::Exact(file)));
-        assert!(watches.contains(&proof::Watch::Exact(missing)));
-        assert!(watches.contains(&proof::Watch::Tree(tree)));
+        assert!(watches.contains(&rawr_import_model::input::proof::Watch::Exact(file)));
+        assert!(watches.contains(&rawr_import_model::input::proof::Watch::Exact(missing)));
+        assert!(watches.contains(&rawr_import_model::input::proof::Watch::Tree(tree)));
         assert!(!watches.iter().any(|watch| match watch {
-            proof::Watch::Exact(path) | proof::Watch::Tree(path) =>
+            rawr_import_model::input::proof::Watch::Exact(path)
+            | rawr_import_model::input::proof::Watch::Tree(path) =>
                 path.starts_with(&current.project),
         }));
         fs::remove_dir_all(root).unwrap();

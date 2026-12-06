@@ -44,7 +44,7 @@ fn real_symbolic_selectors_are_exact_and_never_create_authority() {
     for outcome in contract.outcomes() {
         for associated in outcome
             .implementations()
-            .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+            .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
             .filter(|associated| associated.representability().is_demandable())
         {
             assert_eq!(

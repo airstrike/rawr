@@ -220,7 +220,8 @@ fn manifest_cannot_claim_the_reserved_internal_alias() {
 /// defined in `model.rs`, through the real importer.
 #[test]
 fn the_app_crate_is_imported_and_a_rawr_module_uses_its_rust_module() {
-    use rawr_import::{classify, extract};
+    use rawr_import::extract;
+    use rawr_import_model::classify;
 
     crate::support::driver();
     let mut lane = rawr_import::store::test_lane();

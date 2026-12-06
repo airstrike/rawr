@@ -12,8 +12,10 @@
 //! classification takes an item from either where the item reads the same
 //! (#1618, #271).
 
-use super::{api, cached, ClassifiedParts, Error, Policy};
+use super::cached;
 use crate::node;
+use rawr_import_model::api;
+use rawr_import_model::classify::{ClassifiedParts, Error, Policy};
 
 /// The last classification an owner replayed, for the next save, and the
 /// last one it classified item by item, for the next classification of a
@@ -21,9 +23,9 @@ use crate::node;
 #[derive(Default)]
 pub struct Kept {
     held: Option<Held>,
-    items: Option<std::sync::Arc<super::items::Items>>,
+    items: Option<std::sync::Arc<rawr_import_model::classify::Items>>,
     /// Each path's facade contribution of the last plan this owner made.
-    contributions: Option<std::sync::Arc<crate::surface::facade::Contributions>>,
+    contributions: Option<std::sync::Arc<rawr_import_model::surface::facade::Contributions>>,
     /// Where each crate's records are kept, and what was read of them, once
     /// a classification needs them.
     #[cfg(feature = "rustc-driver")]
@@ -158,7 +160,7 @@ impl Kept {
     pub(crate) fn earlier_contributions(
         &mut self,
         graph: &api::Graph,
-    ) -> Vec<&crate::surface::facade::Contributions> {
+    ) -> Vec<&rawr_import_model::surface::facade::Contributions> {
         self.load(graph);
         let kept = self.contributions.as_deref().into_iter();
         #[cfg(feature = "rustc-driver")]
@@ -177,7 +179,7 @@ impl Kept {
     #[cfg_attr(not(feature = "rustc-driver"), allow(unused_variables))]
     pub(crate) fn keep_contributions(
         &mut self,
-        contributions: crate::surface::facade::Contributions,
+        contributions: rawr_import_model::surface::facade::Contributions,
         graph: &api::Graph,
     ) {
         #[cfg(feature = "rustc-driver")]
@@ -198,7 +200,10 @@ impl Kept {
     /// classification is stored nowhere, so the parts the last replay kept
     /// are another classification's: they are dropped first, and a round
     /// never holds the last round's parts beside its own (#2698).
-    pub(crate) fn earlier(&mut self, graph: &api::Graph) -> Vec<&super::items::Items> {
+    pub(crate) fn earlier(
+        &mut self,
+        graph: &api::Graph,
+    ) -> Vec<&rawr_import_model::classify::Items> {
         self.held = None;
         self.load(graph);
         let kept = self.items.as_deref().into_iter();

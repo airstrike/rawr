@@ -2,8 +2,8 @@
 //! value, whose files the pipeline hashes, binds and seals.
 
 use super::request;
-use crate::runner::manifest::Entry;
-use crate::surface;
+use rawr_import_model::runner::manifest::Entry;
+use rawr_import_model::surface;
 
 /// A generator's function from a request to its runner table's rows.
 type Entries<B> = fn(&surface::Request<B>) -> Result<Box<[Entry]>, request::Error>;
@@ -22,7 +22,7 @@ type File = (Box<str>, Vec<u8>);
 /// its generator's version, so what one generator wrote is never found for
 /// another's request.
 pub struct Generator<B> {
-    version: crate::generator::Version,
+    version: rawr_import_model::generator::Version,
     entries: Entries<B>,
     render: Render<B>,
 }
@@ -42,7 +42,7 @@ impl<B> Generator<B> {
     /// `render` writes a request's runner files.
     #[must_use]
     pub const fn new(
-        version: crate::generator::Version,
+        version: rawr_import_model::generator::Version,
         entries: Entries<B>,
         render: Render<B>,
     ) -> Self {
@@ -55,7 +55,7 @@ impl<B> Generator<B> {
 
     /// The version the requests this generator serves are keyed for.
     #[must_use]
-    pub const fn version(&self) -> crate::generator::Version {
+    pub const fn version(&self) -> rawr_import_model::generator::Version {
         self.version
     }
 
@@ -81,7 +81,7 @@ pub struct Rendering<'a, B> {
     manifest: &'a [u8],
     lock: &'a [u8],
     path_packages: &'a [(String, String)],
-    profile: &'a crate::profile::Proof,
+    profile: &'a rawr_import_model::profile::Proof,
 }
 
 impl<'a, B> Rendering<'a, B> {
@@ -89,7 +89,7 @@ impl<'a, B> Rendering<'a, B> {
         request: &'a surface::Request<B>,
         harness: &'a crate::input::proof::Harness,
         path_packages: &'a [(String, String)],
-        profile: &'a crate::profile::Proof,
+        profile: &'a rawr_import_model::profile::Proof,
     ) -> Self {
         Self {
             request,
@@ -127,7 +127,7 @@ impl<'a, B> Rendering<'a, B> {
 
     /// The profile proof the runner serves.
     #[must_use]
-    pub const fn profile(&self) -> &'a crate::profile::Proof {
+    pub const fn profile(&self) -> &'a rawr_import_model::profile::Proof {
         self.profile
     }
 }
@@ -161,8 +161,8 @@ impl Rendered {
 /// facade plan's digest. It renders nothing of the generator's.
 #[cfg(feature = "test-fixtures")]
 #[must_use]
-pub const fn fixture_generator<B: crate::surface::Runner>(
-    version: crate::generator::Version,
+pub const fn fixture_generator<B: rawr_import_model::surface::Runner>(
+    version: rawr_import_model::generator::Version,
 ) -> Generator<B> {
     Generator::new(version, fixture_entries::<B>, fixture_render::<B>)
 }
@@ -171,18 +171,20 @@ pub const fn fixture_generator<B: crate::surface::Runner>(
 /// arguments.
 #[cfg(feature = "test-fixtures")]
 fn fixture_entries<B>(
-    request: &crate::surface::Request<B>,
-) -> Result<Box<[crate::runner::manifest::Entry]>, request::Error> {
+    request: &rawr_import_model::surface::Request<B>,
+) -> Result<Box<[rawr_import_model::runner::manifest::Entry]>, request::Error> {
     Ok(request
         .plans()
         .iter()
-        .map(|plan| crate::runner::manifest::Entry::new(*plan.identity().as_bytes(), [0; 32], 0))
+        .map(|plan| {
+            rawr_import_model::runner::manifest::Entry::new(*plan.identity().as_bytes(), [0; 32], 0)
+        })
         .collect())
 }
 
 /// [`fixture_generator`]'s workspace for `rendering`.
 #[cfg(feature = "test-fixtures")]
-fn fixture_render<B: crate::surface::Runner>(
+fn fixture_render<B: rawr_import_model::surface::Runner>(
     rendering: &Rendering<'_, B>,
 ) -> Result<Rendered, request::Error> {
     use crate::runner::workspace::{BUILD_PATH, LOCK_PATH, MANIFEST_PATH, SOURCE_PATH};

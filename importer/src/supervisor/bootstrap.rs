@@ -7,8 +7,8 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
     /// admission.
     pub fn bootstrap(
         self,
-        owner: &mut super::Owner,
-        snapshot: super::snapshot::Bytes,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
     ) -> Result<crate::process::Candidate<crate::process::Admitted, B>, Error> {
         self.bootstrap_checked(owner, snapshot, process, Check::BeforeAdmission)
@@ -23,8 +23,8 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
     /// With [`Current::Watched`], nothing walks it (#1755).
     pub fn bootstrap_observed(
         self,
-        owner: &mut super::Owner,
-        snapshot: super::snapshot::Bytes,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
         observation: &[u8],
         current: Current,
@@ -45,13 +45,15 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
 
     fn bootstrap_checked(
         mut self,
-        owner: &mut super::Owner,
-        snapshot: super::snapshot::Bytes,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
         check: Check,
     ) -> Result<crate::process::Candidate<crate::process::Admitted, B>, Error> {
-        if !snapshot.matches(self.request.snapshot) {
-            return Err(Error::Snapshot(super::snapshot::Error::Mismatch));
+        if !snapshot.matches(self.request.snapshot()) {
+            return Err(Error::Snapshot(
+                rawr_import_model::supervisor::snapshot::Error::Mismatch,
+            ));
         }
         self.bind_startup_snapshot(&snapshot).map_err(Error::Node)?;
         let read_set = self.take_prepared_read_set();
@@ -78,8 +80,8 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
 
     fn bootstrap_current(
         self,
-        owner: &mut super::Owner,
-        snapshot: super::snapshot::Bytes,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
         read_set: Option<&crate::node::read_set::Prepared>,
     ) -> Result<crate::process::Candidate<crate::process::Admitted, B>, Error> {
@@ -141,9 +143,9 @@ pub enum Error {
         cleanup: Box<crate::process::RunnerError>,
     },
     #[error(transparent)]
-    Supervisor(#[from] super::Error),
+    Supervisor(#[from] rawr_import_model::supervisor::Error),
     #[error(transparent)]
     Process(#[from] crate::process::RunnerError),
     #[error(transparent)]
-    Snapshot(#[from] super::snapshot::Error),
+    Snapshot(#[from] rawr_import_model::supervisor::snapshot::Error),
 }

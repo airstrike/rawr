@@ -9,7 +9,7 @@ use rawr_import::runner::{Built, Generated, Manifest};
 /// with the run's native Cargo lane, which it lends to each preparation
 /// and runner build.
 pub struct Lane<B> {
-    supervisor: rawr_import::supervisor::Owner,
+    supervisor: rawr_import_model::supervisor::Owner,
     cargo: rawr_import::cargo::Lane,
     cache: rawr_import::cache::Writer,
     process: rawr_import::process::Owner,
@@ -44,7 +44,7 @@ impl<B> Lane<B> {
 
     pub(crate) fn native_watch(
         &self,
-    ) -> Result<impl Iterator<Item = rawr_import::input::proof::Watch> + '_, Error> {
+    ) -> Result<impl Iterator<Item = rawr_import_model::input::proof::Watch> + '_, Error> {
         self.slot.native_watch().map_err(Error::Process)
     }
 
@@ -68,8 +68,8 @@ impl<B> Lane<B> {
     pub(crate) fn prepare_resident(
         &mut self,
         started: hot::Started,
-        revision: rawr_import::supervisor::Revision,
-        snapshot: &rawr_import::supervisor::snapshot::Bytes,
+        revision: rawr_import_model::supervisor::Revision,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
         freshness: rawr_import::supervisor::snapshot::attempt::Freshness,
         observation: &[u8],
     ) -> Result<rawr_import::process::resident::Outcome, Error> {
@@ -81,7 +81,7 @@ impl<B> Lane<B> {
     pub(crate) fn commit_resident(
         &mut self,
         prepared: rawr_import::process::resident::Prepared,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         self.slot.commit_resident(prepared).map_err(Error::Process)
     }
 
@@ -118,7 +118,7 @@ impl<B> Lane<B> {
             process = process.with_program(program);
         }
         Ok(Self {
-            supervisor: rawr_import::supervisor::Owner::new(),
+            supervisor: rawr_import_model::supervisor::Owner::new(),
             cargo: rawr_import::cargo::Lane::new(),
             cache: rawr_import::cache::Writer::new(project)?,
             process,
@@ -149,7 +149,7 @@ impl<B> Lane<B> {
 
     /// Allocate the next exact compilation revision from this lane's sole
     /// supervisor authority.
-    pub fn revision(&mut self) -> Result<rawr_import::supervisor::Revision, Error> {
+    pub fn revision(&mut self) -> Result<rawr_import_model::supervisor::Revision, Error> {
         self.supervisor.revision().map_err(Error::Supervisor)
     }
 
@@ -158,8 +158,8 @@ impl<B> Lane<B> {
     pub fn replace(
         &mut self,
         generated: Manifest<Generated, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let built = self.build(generated)?;
         let admitted = self.admit_built(built, snapshot)?;
         self.install(admitted)
@@ -170,8 +170,8 @@ impl<B> Lane<B> {
     pub fn replace_started(
         &mut self,
         generated: Manifest<Generated, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let built = self.build(generated)?;
         self.replace_built_started(built, snapshot)
     }
@@ -179,8 +179,8 @@ impl<B> Lane<B> {
     pub(crate) fn replace_built_started(
         &mut self,
         built: Manifest<Built, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let mut admitted = self.admit_built(built, snapshot)?;
         if let Err(error) = admitted.start() {
             drop(admitted.shutdown());
@@ -192,8 +192,8 @@ impl<B> Lane<B> {
     pub(crate) fn replace_built(
         &mut self,
         built: Manifest<Built, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let admitted = self.admit_built(built, snapshot)?;
         self.install(admitted)
     }
@@ -212,7 +212,7 @@ impl<B> Lane<B> {
     fn admit_built(
         &mut self,
         built: Manifest<Built, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<rawr_import::process::Candidate<rawr_import::process::Admitted, B>, Error> {
         built
             .bootstrap(&mut self.supervisor, snapshot, &self.process)
@@ -222,7 +222,7 @@ impl<B> Lane<B> {
     fn admit_built_observed(
         &mut self,
         built: Manifest<Built, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: &[u8],
         current: rawr_import::supervisor::bootstrap::Current,
     ) -> Result<rawr_import::process::Candidate<rawr_import::process::Admitted, B>, Error> {
@@ -247,7 +247,7 @@ impl<B> Lane<B> {
     pub(crate) fn replace_built_started_watched(
         &mut self,
         built: Manifest<Built, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         adapter: &mut rawr_watch::Adapter,
         observation: &[u8],
         checkpoint: rawr::reload::scheduler::Checkpoint,
@@ -274,7 +274,7 @@ impl<B> Lane<B> {
     pub(crate) fn replace_built_started_request(
         &mut self,
         built: Manifest<Built, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         adapter: &mut rawr_watch::Adapter,
         observation: &[u8],
         request: rawr::reload::scheduler::Request,
@@ -311,10 +311,10 @@ impl<B> Lane<B> {
     /// its read set again (#1755).
     pub(crate) fn respawn(
         &mut self,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: &[u8],
         unchanged: Option<rawr_watch::native::Unchanged>,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let walk = match unchanged {
             Some(_) => rawr_import::supervisor::bootstrap::Current::Watched,
             None => rawr_import::supervisor::bootstrap::Current::Walked,
@@ -357,7 +357,7 @@ impl<B> Lane<B> {
         &mut self,
         installation: rawr_import::supervisor::slot::Installation<B>,
         handover: Handover,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let mut retired = match installation {
             rawr_import::supervisor::slot::Installation::Installed(retired) => retired,
             rawr_import::supervisor::slot::Installation::Obsolete(candidate) => {
@@ -394,7 +394,7 @@ impl<B> Lane<B> {
         &mut self,
         retired: Option<rawr_import::process::Candidate<rawr_import::process::Admitted, B>>,
         failure: Error,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let candidate = self
             .slot
             .take()
@@ -414,7 +414,7 @@ impl<B> Lane<B> {
     fn install(
         &mut self,
         admitted: rawr_import::process::Candidate<rawr_import::process::Admitted, B>,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let installation = self.slot.install_latest(admitted);
         self.finish_installation(installation)
     }
@@ -422,7 +422,7 @@ impl<B> Lane<B> {
     fn finish_installation(
         &mut self,
         installation: rawr_import::supervisor::slot::Installation<B>,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         match installation {
             rawr_import::supervisor::slot::Installation::Installed(retired) => {
                 let key = self
@@ -459,10 +459,10 @@ impl<B> Lane<B> {
     pub fn compile(
         &mut self,
         request: rawr_import::bridge::GenerationRequestKey<B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<hot::Outcome<B>, Error>
     where
-        B: rawr_import::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         self.slot
             .compile(request, snapshot, rawr_import_generate::generator())
@@ -471,7 +471,7 @@ impl<B> Lane<B> {
 
     /// The native build for `revision`'s miss failed: the running runner
     /// owes no replacement for it (#1892).
-    pub(crate) fn forget_miss(&mut self, revision: rawr_import::supervisor::Revision) {
+    pub(crate) fn forget_miss(&mut self, revision: rawr_import_model::supervisor::Revision) {
         self.slot.forget_miss(revision);
     }
 
@@ -500,11 +500,11 @@ impl<B> Lane<B> {
         &mut self,
         started: hot::Started,
         manifest: Manifest<Generated, B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: &[u8],
     ) -> Result<hot::Prepared<B>, hot::Ungrown<B>>
     where
-        B: rawr_import::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         self.slot
             .prepare_grown_compile(started, manifest, snapshot, Some(observation))
@@ -514,11 +514,11 @@ impl<B> Lane<B> {
         &mut self,
         started: Option<hot::Started>,
         request: rawr_import::bridge::GenerationRequestKey<B>,
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: &[u8],
     ) -> Result<hot::Preparation<B>, Error>
     where
-        B: rawr_import::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         self.slot
             .prepare_started_compile(
@@ -549,7 +549,7 @@ impl<B> Lane<B> {
     pub(crate) fn commit_compile(
         &mut self,
         prepared: hot::Prepared<B>,
-    ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         self.slot.commit_compile(prepared).map_err(Error::Process)
     }
 
@@ -560,22 +560,22 @@ impl<B> Lane<B> {
 
     /// Borrow the complete current native generation identity.
     #[must_use]
-    pub fn current_key(&self) -> Option<rawr_import::supervisor::GenerationKey> {
+    pub fn current_key(&self) -> Option<rawr_import_model::supervisor::GenerationKey> {
         self.slot.key()
     }
 
     /// Send one bounded message through the admitted profile route.
-    pub fn message<M: rawr_import::profile::message::Message>(
+    pub fn message<M: rawr_import_model::profile::message::Message>(
         &mut self,
         message: M,
-    ) -> Result<rawr_import::profile::message::Envelope<M>, Error> {
+    ) -> Result<rawr_import_model::profile::message::Envelope<M>, Error> {
         self.slot.message(message).map_err(Error::Process)
     }
 
     /// Validate queued profile work against the current exact route.
     pub fn validate_message<M>(
         &self,
-        envelope: &rawr_import::profile::message::Envelope<M>,
+        envelope: &rawr_import_model::profile::message::Envelope<M>,
     ) -> Result<(), Error> {
         self.slot.validate_message(envelope).map_err(Error::Process)
     }
@@ -624,7 +624,7 @@ pub enum Error {
     Deliver(rawr_import::universe::delivery::Error),
     Process(rawr_import::process::RunnerError),
     Bootstrap(rawr_import::supervisor::bootstrap::Error),
-    Supervisor(rawr_import::supervisor::Error),
+    Supervisor(rawr_import_model::supervisor::Error),
     Node(rawr_import::node::Error),
     PinCleanup {
         failure: rawr_import::node::Error,

@@ -4,10 +4,10 @@ use std::fs;
 use std::path::Path;
 
 use rawr_import::cargo::config::{Dependency, Environment};
-use rawr_import::classify::Policy;
 use rawr_import::extract;
 use rawr_import::process::Native;
-use rawr_import::surface::{Origin, Snapshot};
+use rawr_import_model::classify::Policy;
+use rawr_import_model::surface::{Origin, Snapshot};
 use rawr_import_vocabulary::classify::representability::Representability;
 
 const SNAPSHOT_ENTRY: &str = "application.rs";
@@ -49,7 +49,7 @@ pub enum Surface {
 
 pub struct Compiled;
 
-impl rawr_import::surface::Runner for Compiled {
+impl rawr_import_model::surface::Runner for Compiled {
     fn compile_snapshot(&self) -> bool {
         true
     }
@@ -61,9 +61,9 @@ pub fn request_at(
     surface: Surface,
 ) -> (
     rawr_import::bridge::GenerationRequestKey<()>,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
     request_at_revision(root, source, surface, revision)
 }
@@ -72,10 +72,10 @@ pub fn request_at_revision(
     root: &Path,
     source: &[u8],
     surface: Surface,
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
 ) -> (
     rawr_import::bridge::GenerationRequestKey<()>,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
     request_at_revision_with_brand(root, source, surface, revision, (), None)
 }
@@ -85,9 +85,9 @@ pub fn compiled_request_at(
     source: &[u8],
 ) -> (
     rawr_import::bridge::GenerationRequestKey<Compiled>,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
     request_at_revision_with_brand(root, source, Surface::Complete, revision, Compiled, None)
 }
@@ -101,9 +101,9 @@ pub fn dag_request_at(
     surface: Surface,
 ) -> (
     rawr_import::bridge::GenerationRequestKey<()>,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::supervisor::snapshot::Bytes,
 ) {
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
     request_at_revision_with_brand(root, source, surface, revision, (), Some(chain))
 }
@@ -132,15 +132,15 @@ fn request_at_revision_with_brand<B>(
     root: &Path,
     source: &[u8],
     surface: Surface,
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
     brand: B,
     dag: Option<&rawr_import::node::Chain>,
 ) -> (
     rawr_import::bridge::GenerationRequestKey<B>,
-    rawr_import::supervisor::snapshot::Bytes,
+    rawr_import_model::supervisor::snapshot::Bytes,
 )
 where
-    B: rawr_import::surface::Runner,
+    B: rawr_import_model::surface::Runner,
 {
     let limits = rawr_import::cargo::Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
@@ -255,7 +255,7 @@ where
     }
     let demand = compiler.seal().expect("the complete demand seals");
     let proof = fresh.into_native_proof();
-    let profile = rawr_import::profile::Proof::neutral();
+    let profile = rawr_import_model::profile::Proof::neutral();
     let request = match dag {
         Some(chain) => rawr_import::bridge::GenerationRequestKey::evaluated(
             demand,
@@ -276,10 +276,10 @@ where
     (request, snapshot_transport_with(&entry, source))
 }
 
-pub fn snapshot_transport() -> rawr_import::supervisor::snapshot::Bytes {
+pub fn snapshot_transport() -> rawr_import_model::supervisor::snapshot::Bytes {
     let limits = rawr_import::cargo::Limits::standard();
     let expected = snapshot(&limits);
-    let mut capture = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut capture = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     capture
         .entry(SNAPSHOT_ENTRY)
         .expect("the transport entry is bounded");
@@ -291,14 +291,17 @@ pub fn snapshot_transport() -> rawr_import::supervisor::snapshot::Bytes {
         .expect("the moved transport matches its sealed snapshot")
 }
 
-pub fn other_snapshot_transport() -> rawr_import::supervisor::snapshot::Bytes {
+pub fn other_snapshot_transport() -> rawr_import_model::supervisor::snapshot::Bytes {
     snapshot_transport_with(SNAPSHOT_ENTRY, b"other p3 surface")
 }
 
-fn snapshot_transport_with(entry: &str, source: &[u8]) -> rawr_import::supervisor::snapshot::Bytes {
+fn snapshot_transport_with(
+    entry: &str,
+    source: &[u8],
+) -> rawr_import_model::supervisor::snapshot::Bytes {
     let limits = rawr_import::cargo::Limits::standard();
     let expected = snapshot_with(&limits, entry, source);
-    let mut capture = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut capture = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     capture
         .entry(entry)
         .expect("the other transport entry is bounded");
@@ -324,8 +327,8 @@ fn snapshot_with(limits: &rawr_import::cargo::Limits, entry: &str, source: &[u8]
 }
 
 fn require_outcome<'contract, B>(
-    compiler: &mut rawr_import::surface::Compiler<'contract, B>,
-    outcome: rawr_import::classify::Outcome<'contract>,
+    compiler: &mut rawr_import_model::surface::Compiler<'contract, B>,
+    outcome: rawr_import_model::classify::Outcome<'contract>,
     entry: &str,
     position: &mut u32,
     skip: &mut Option<usize>,

@@ -9,7 +9,7 @@
 pub(crate) const SCHEMA: u32 = crate::node::reader_schema(
     4,
     &[
-        super::CANONICALIZER_VERSION,
+        rawr_import_model::api::CANONICALIZER_VERSION,
         crate::extract::protocol::SCHEMA,
     ],
 );

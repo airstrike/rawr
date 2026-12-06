@@ -2,14 +2,15 @@
 
 use super::{Candidate, Error, ProgressState, WorkOperation};
 use crate::process::{hot, resident};
-use crate::protocol::{self, Tag};
+use rawr_import_model::protocol;
+use rawr_import_model::protocol::Tag;
 
 impl<B> Candidate<super::Admitted, B> {
     /// Native watch obligations remain those of the owned artifact, even when
     /// its Rawr snapshot changes. The caller joins these with fresh Rawr inputs.
     pub fn native_watch(
         &self,
-    ) -> Result<impl Iterator<Item = crate::input::proof::Watch> + '_, Error> {
+    ) -> Result<impl Iterator<Item = rawr_import_model::input::proof::Watch> + '_, Error> {
         Ok(self
             .inner
             .as_ref()
@@ -48,8 +49,8 @@ impl<B> Candidate<super::Admitted, B> {
     pub fn prepare_resident(
         &mut self,
         started: hot::Started,
-        revision: crate::supervisor::Revision,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        revision: rawr_import_model::supervisor::Revision,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
         freshness: crate::supervisor::snapshot::attempt::Freshness,
         observation: &[u8],
     ) -> Result<resident::Outcome, Error> {
@@ -71,7 +72,7 @@ impl<B> Candidate<super::Admitted, B> {
             }
             if !freshness.matches(snapshot) {
                 return Err(Error::Snapshot(
-                    crate::supervisor::snapshot::Error::Mismatch,
+                    rawr_import_model::supervisor::snapshot::Error::Mismatch,
                 ));
             }
             let observation = super::observation_payload(&started.identity(), observation)?;
@@ -115,7 +116,7 @@ impl<B> Candidate<super::Admitted, B> {
             let evidence = attempt
                 .accept(response.payload(), &inner.resident_carrier)
                 .map_err(|error| super::terminal_owner_loss(inner, error.into()))?;
-            let next = crate::supervisor::GenerationKey::resident(&evidence);
+            let next = rawr_import_model::supervisor::GenerationKey::resident(&evidence);
             let route = route.advance(next);
             let prepared = resident::Prepared {
                 previous: inner.key,
@@ -155,7 +156,7 @@ impl<B> Candidate<super::Admitted, B> {
     pub fn commit_resident(
         &mut self,
         prepared: resident::Prepared,
-    ) -> Result<crate::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         if inner.key != prepared.previous {
             return Err(Error::Stale);
@@ -181,7 +182,7 @@ impl<B> Candidate<super::Admitted, B> {
         inner.child.wake();
         inner.key = prepared.next;
         inner.route = Some(prepared.route);
-        inner.sequence = crate::profile::message::Sequence::first();
+        inner.sequence = rawr_import_model::profile::message::Sequence::first();
         Ok(prepared.next)
     }
 

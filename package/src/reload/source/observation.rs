@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use super::Inputs;
 
 /// Maximum payload after the wire prefix and authenticated generation key.
-pub const MAX_BYTES: usize = rawr_import::protocol::FRAME_BYTES - 5 - 32;
+pub const MAX_BYTES: usize = rawr_import_model::protocol::FRAME_BYTES - 5 - 32;
 const VERSION: u8 = 2;
 const HEADER: usize = 13;
 

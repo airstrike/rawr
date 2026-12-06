@@ -7,12 +7,12 @@
     reason = "one per request and per manifest, moved whole; boxing would allocate per request"
 )]
 pub(crate) enum Current {
-    Plain(crate::profile::Proof),
-    Evaluated(crate::node::Evaluated<crate::profile::Proof>),
+    Plain(rawr_import_model::profile::Proof),
+    Evaluated(crate::node::Evaluated<rawr_import_model::profile::Proof>),
 }
 
 impl Current {
-    pub(crate) const fn value(&self) -> &crate::profile::Proof {
+    pub(crate) const fn value(&self) -> &rawr_import_model::profile::Proof {
         match self {
             Self::Plain(value) => value,
             Self::Evaluated(evaluated) => evaluated.value(),
@@ -36,20 +36,20 @@ pub(crate) enum Profile {
     Historical(Box<crate::composition::profile::Pair>),
 }
 
-impl From<crate::profile::Proof> for Profile {
-    fn from(value: crate::profile::Proof) -> Self {
+impl From<rawr_import_model::profile::Proof> for Profile {
+    fn from(value: rawr_import_model::profile::Proof) -> Self {
         Self::Current(Current::Plain(value))
     }
 }
 
-impl From<crate::node::Evaluated<crate::profile::Proof>> for Profile {
-    fn from(value: crate::node::Evaluated<crate::profile::Proof>) -> Self {
+impl From<crate::node::Evaluated<rawr_import_model::profile::Proof>> for Profile {
+    fn from(value: crate::node::Evaluated<rawr_import_model::profile::Proof>) -> Self {
         Self::Current(Current::Evaluated(value))
     }
 }
 
 impl Profile {
-    pub(crate) const fn value(&self) -> &crate::profile::Proof {
+    pub(crate) const fn value(&self) -> &rawr_import_model::profile::Proof {
         match self {
             Self::Current(current) => current.value(),
             Self::Historical(pair) => pair.proof.value(),

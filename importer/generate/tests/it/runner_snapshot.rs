@@ -6,7 +6,7 @@ fn admitted_generation_compiles_and_evaluates_the_exact_snapshot() {
     let root = project.path().to_path_buf();
     let cache = rawr_import::cache::Writer::new(&root).expect("the cache binds");
     let process = rawr_import::process::Owner::new(&root).expect("the process owner binds");
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
 
     let (request, snapshot) = p3::compiled_request_at(&root, b"let answer = 40 + 2; answer");
     let generated = request

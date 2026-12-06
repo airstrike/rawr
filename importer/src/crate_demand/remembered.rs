@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{join, line, parse, Demanded};
+use rawr_import_model::crate_demand::{join, line, parse, Demanded};
 
 fn file(rawr: &Path) -> PathBuf {
     rawr.join("cache/demand")

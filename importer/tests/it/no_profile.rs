@@ -1,4 +1,4 @@
-use rawr_import::profile::Proof;
+use rawr_import_model::profile::Proof;
 
 #[test]
 fn neutral_profile_is_the_default_and_emits_nothing() {

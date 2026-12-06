@@ -2,17 +2,17 @@
 
 use crate::node;
 
-use super::Error;
+use rawr_import_model::profile::Error;
 
 const DOMAIN: &[u8] = b"rawr.profile.classification/v2";
 
 /// The profile's version and every format schema its cached values' decoders
 /// compare: the contract's, the demand's and the generated owner's.
 const FORMATS: [u32; 4] = [
-    super::VERSION,
-    super::contract::SCHEMA,
-    super::demand::SCHEMA,
-    super::OWNER_SCHEMA,
+    rawr_import_model::profile::VERSION,
+    rawr_import_model::profile::contract::SCHEMA,
+    rawr_import_model::profile::demand::SCHEMA,
+    rawr_import_model::profile::OWNER_SCHEMA,
 ];
 
 /// A cached profile value's schema: its own revision with [`FORMATS`] folded
@@ -31,10 +31,13 @@ const fn schema_under(revision: u32, formats: [u32; 4]) -> u32 {
 /// Classify `graph` under its API node: the contract beside the profile node
 /// that classified it.
 #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
-pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
+pub(crate) fn classify<
+    C: rawr_import_model::profile::Checked,
+    D: rawr_import_model::profile::Definition<C>,
+>(
     definition: &D,
     fresh: &crate::api::fresh::Fresh,
-) -> crate::Result<node::Evaluated<super::Contract>> {
+) -> crate::Result<node::Evaluated<rawr_import_model::profile::Contract>> {
     let graph = fresh.value();
     let parent = fresh
         .api_chain()
@@ -45,7 +48,7 @@ pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
     let authority = authority(identity, version, Some(&observations))?;
     let product = parent
         .direct::<Product>(&authority, || {
-            let contract = super::classify(definition, graph)
+            let contract = rawr_import_model::profile::classify(definition, graph)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             Product::capture(&contract)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
@@ -62,8 +65,8 @@ pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
 }
 
 pub(crate) fn authority(
-    identity: super::Identity,
-    version: super::Version,
+    identity: rawr_import_model::profile::Identity,
+    version: rawr_import_model::profile::Version,
     exact: Option<&[u8; 96]>,
 ) -> Result<Vec<u8>, Error> {
     let mut authority = Vec::new();
@@ -75,7 +78,7 @@ pub(crate) fn authority(
         )
         .map_err(|_| Error::Allocation)?;
     authority.extend_from_slice(DOMAIN);
-    authority.extend_from_slice(&super::VERSION.to_le_bytes());
+    authority.extend_from_slice(&rawr_import_model::profile::VERSION.to_le_bytes());
     authority.extend_from_slice(identity.as_bytes());
     authority.extend_from_slice(&version.get().to_le_bytes());
     authority.push(u8::from(exact.is_some()));
@@ -91,13 +94,15 @@ pub(crate) struct Product {
 
 impl Product {
     #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
-    pub(crate) fn capture(contract: &super::Contract) -> Result<Self, Error> {
+    pub(crate) fn capture(contract: &rawr_import_model::profile::Contract) -> Result<Self, Error> {
         Ok(Self {
             canonical: contract.encode()?,
         })
     }
 
-    pub(crate) fn capture_parts(parts: &super::contract::Parts) -> Result<Self, Error> {
+    pub(crate) fn capture_parts(
+        parts: &rawr_import_model::profile::contract::Parts,
+    ) -> Result<Self, Error> {
         Ok(Self {
             canonical: parts.encode()?,
         })
@@ -105,32 +110,42 @@ impl Product {
 
     pub(crate) fn owned(
         &self,
-        identity: super::Identity,
-        version: super::Version,
-        graph: &crate::api::Graph,
-    ) -> Result<super::contract::Parts, Error> {
-        super::contract::Parts::decode(&self.canonical, identity, version, graph)
+        identity: rawr_import_model::profile::Identity,
+        version: rawr_import_model::profile::Version,
+        graph: &rawr_import_model::api::Graph,
+    ) -> Result<rawr_import_model::profile::contract::Parts, Error> {
+        rawr_import_model::profile::contract::Parts::decode(
+            &self.canonical,
+            identity,
+            version,
+            graph,
+        )
     }
 
     /// Decode under the API identities a resolution records (no graph).
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn owned_resolved(
         &self,
-        identity: super::Identity,
-        version: super::Version,
-        resolution: &crate::surface::Resolution,
-    ) -> Result<super::contract::Parts, Error> {
-        super::contract::Parts::decode_resolved(&self.canonical, identity, version, resolution)
+        identity: rawr_import_model::profile::Identity,
+        version: rawr_import_model::profile::Version,
+        resolution: &rawr_import_model::surface::Resolution,
+    ) -> Result<rawr_import_model::profile::contract::Parts, Error> {
+        rawr_import_model::profile::contract::Parts::decode_resolved(
+            &self.canonical,
+            identity,
+            version,
+            resolution,
+        )
     }
 
     #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     fn replay(
         &self,
-        identity: super::Identity,
-        version: super::Version,
-        graph: &crate::api::Graph,
-    ) -> Result<super::Contract, Error> {
-        super::Contract::decode(&self.canonical, identity, version, graph)
+        identity: rawr_import_model::profile::Identity,
+        version: rawr_import_model::profile::Version,
+        graph: &rawr_import_model::api::Graph,
+    ) -> Result<rawr_import_model::profile::Contract, Error> {
+        rawr_import_model::profile::Contract::decode(&self.canonical, identity, version, graph)
     }
 }
 
@@ -161,51 +176,51 @@ mod tests {
     struct Checked;
     struct Definition;
 
-    impl crate::profile::Checked for Checked {
+    impl rawr_import_model::profile::Checked for Checked {
         fn profile_fingerprint(&self) -> [u8; 32] {
             [3; 32]
         }
     }
 
-    impl crate::profile::Definition<Checked> for Definition {
-        fn identity(&self) -> crate::profile::Identity {
-            crate::profile::Identity::new("rawr.profile.cached-test")
+    impl rawr_import_model::profile::Definition<Checked> for Definition {
+        fn identity(&self) -> rawr_import_model::profile::Identity {
+            rawr_import_model::profile::Identity::new("rawr.profile.cached-test")
         }
 
-        fn version(&self) -> crate::profile::Version {
-            crate::profile::Version::new(1)
+        fn version(&self) -> rawr_import_model::profile::Version {
+            rawr_import_model::profile::Version::new(1)
         }
 
         fn classify(
             &self,
-            _graph: &crate::api::Graph,
-            _output: &mut crate::profile::contract::Builder<'_>,
-        ) -> Result<(), crate::profile::Error> {
+            _graph: &rawr_import_model::api::Graph,
+            _output: &mut rawr_import_model::profile::contract::Builder<'_>,
+        ) -> Result<(), rawr_import_model::profile::Error> {
             Ok(())
         }
 
         fn demand(
             &self,
-            _contract: &crate::profile::Contract,
+            _contract: &rawr_import_model::profile::Contract,
             _checked: &Checked,
-            _output: &mut crate::profile::demand::Builder<'_>,
-        ) -> Result<(), crate::profile::Error> {
+            _output: &mut rawr_import_model::profile::demand::Builder<'_>,
+        ) -> Result<(), rawr_import_model::profile::Error> {
             Ok(())
         }
 
         fn generate(
             &self,
-            _demand: &crate::profile::Demand,
-            _output: &mut crate::profile::demand::Generator<'_>,
-        ) -> Result<(), crate::profile::Error> {
+            _demand: &rawr_import_model::profile::Demand,
+            _output: &mut rawr_import_model::profile::demand::Generator<'_>,
+        ) -> Result<(), rawr_import_model::profile::Error> {
             Ok(())
         }
     }
 
     #[test]
     fn profile_product_roundtrips_and_rejects_empty_payload() {
-        let graph = crate::test_fixture::graph();
-        let contract = crate::profile::classify(&Definition, &graph)
+        let graph = rawr_import_model::test_fixture::graph();
+        let contract = rawr_import_model::profile::classify(&Definition, &graph)
             .expect("the empty profile contract seals");
         let product = Product::capture(&contract).expect("the profile product captures");
         let bytes = product.encode().expect("the profile product encodes");
@@ -220,15 +235,16 @@ mod tests {
 
     #[test]
     fn owned_profile_parts_preserve_canonical_contract_and_reject_drift() {
-        use crate::profile::Definition as _;
+        use rawr_import_model::profile::Definition as _;
 
-        let graph = crate::test_fixture::graph();
+        let graph = rawr_import_model::test_fixture::graph();
         let definition = Definition;
         let identity = definition.identity();
         let version = definition.version();
-        let direct = crate::profile::classify(&definition, &graph)
+        let direct = rawr_import_model::profile::classify(&definition, &graph)
             .expect("the conservative profile contract seals");
-        let mut builder = crate::profile::contract::Builder::new(identity, version, &graph);
+        let mut builder =
+            rawr_import_model::profile::contract::Builder::new(identity, version, &graph);
         definition
             .classify(&graph, &mut builder)
             .expect("classification succeeds");
@@ -243,14 +259,15 @@ mod tests {
         assert_eq!(replay.encode().expect("parts encode"), expected);
         // Read under other inputs, a stored contract is stale. Its key holds
         // every input, so a cached read that meets this panics (D1045).
-        let stale = |result: Result<crate::profile::contract::Parts, crate::profile::Error>| {
-            matches!(result, Err(crate::profile::Error::Stale))
-        };
-        let foreign = crate::profile::Identity::new("foreign.profile");
+        let stale = |result: Result<
+            rawr_import_model::profile::contract::Parts,
+            rawr_import_model::profile::Error,
+        >| { matches!(result, Err(rawr_import_model::profile::Error::Stale)) };
+        let foreign = rawr_import_model::profile::Identity::new("foreign.profile");
         assert!(stale(product.owned(foreign, version, &graph)));
         assert!(stale(product.owned(
             identity,
-            crate::profile::Version::new(2),
+            rawr_import_model::profile::Version::new(2),
             &graph
         )));
         let mut trailing = product.canonical.into_vec();
@@ -315,8 +332,11 @@ mod tests {
         expected = "a cached profile entry went stale under a key that holds all its inputs"
     )]
     fn a_keyed_profile_entry_that_does_not_decode_is_a_rawr_bug() {
-        let allocation = crate::profile::Error::Allocation.fresh();
-        assert!(matches!(allocation, crate::profile::Error::Allocation));
-        let _ = crate::profile::Error::Stale.fresh();
+        let allocation = rawr_import_model::profile::Error::Allocation.fresh();
+        assert!(matches!(
+            allocation,
+            rawr_import_model::profile::Error::Allocation
+        ));
+        let _ = rawr_import_model::profile::Error::Stale.fresh();
     }
 }

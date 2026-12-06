@@ -6,33 +6,17 @@
 #[cfg(test)]
 extern crate alloc;
 
-// The model: what a runner needs at run time, on any target, wasm included.
-// It names no store, cargo, process, node, context, host or extract module.
-//
-// Phase-1 proof/model internals have their production consumers behind the optional
-// compiler bridge; P2 will also consume these modules in the default configuration.
-// On wasm the host's store, cache and generator are absent, and so are the
-// parts of these modules only they reach.
+// The host's sides of the model's modules (`rawr_import_model`), whose
+// values they cache, store and build from.
 pub mod api;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod bridge;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod classify;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub mod contract;
 pub mod crate_demand;
 mod error;
 pub mod expand;
-pub mod generator;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod profile;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub mod protocol;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod runner;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod supervisor;
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod surface;
 pub mod universe;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -78,32 +62,17 @@ pub mod metrics;
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod node;
-#[cfg_attr(
-    any(not(feature = "rustc-driver"), target_arch = "wasm32"),
-    allow(dead_code)
-)]
-mod parallel;
 #[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
 pub mod prebuilt;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod progress;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod record;
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod uses;
 
-#[cfg(any(test, feature = "test-fixtures"))]
-#[doc(hidden)]
-pub mod test_fixture;
-
-pub use contract::{Classified, Contract};
 pub use error::{Bug, Error};
-pub use surface::{Demand, Sealed};
 
 /// The result type returned by importer transformations.
 pub type Result<T> = std::result::Result<T, Error>;

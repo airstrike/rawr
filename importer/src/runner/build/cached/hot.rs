@@ -12,7 +12,8 @@ mod outcome_tests;
 
 /// The generator the fixture's requests are for, whose runners the
 /// pipeline's fixture renders.
-const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
+const GENERATOR: rawr_import_model::generator::Version =
+    rawr_import_model::generator::Version::new(1);
 
 struct Value<const KIND: u8>(Box<[u8]>);
 
@@ -45,7 +46,7 @@ struct Fixture {
     retain: bool,
     root: PathBuf,
     context: crate::context::Context,
-    owner: crate::supervisor::Owner,
+    owner: rawr_import_model::supervisor::Owner,
     validations: Arc<AtomicUsize>,
     reject_at: Arc<AtomicUsize>,
     runtime_drift_at: Arc<AtomicUsize>,
@@ -68,7 +69,7 @@ impl Fixture {
             retain: false,
             root,
             context,
-            owner: crate::supervisor::Owner::new(),
+            owner: rawr_import_model::supervisor::Owner::new(),
             validations: Arc::new(AtomicUsize::new(0)),
             reject_at: Arc::new(AtomicUsize::new(usize::MAX)),
             runtime_drift_at: Arc::new(AtomicUsize::new(usize::MAX)),
@@ -80,7 +81,10 @@ impl Fixture {
     fn generation(
         &mut self,
         source: &[u8],
-    ) -> (Manifest<Generated, ()>, crate::supervisor::snapshot::Bytes) {
+    ) -> (
+        Manifest<Generated, ()>,
+        rawr_import_model::supervisor::snapshot::Bytes,
+    ) {
         self.generation_by(source, GENERATOR)
     }
 
@@ -88,8 +92,11 @@ impl Fixture {
     fn generation_by(
         &mut self,
         source: &[u8],
-        generator: crate::generator::Version,
-    ) -> (Manifest<Generated, ()>, crate::supervisor::snapshot::Bytes) {
+        generator: rawr_import_model::generator::Version,
+    ) -> (
+        Manifest<Generated, ()>,
+        rawr_import_model::supervisor::snapshot::Bytes,
+    ) {
         let context = context(&self.root);
         // Reacquire current lineage in the new graph instead of transplanting
         // the prior graph's receipt. This fixture may only reuse its toolchain.
@@ -171,7 +178,7 @@ impl Fixture {
         let path = self.root.join("main.rs");
         let path = path.to_str().unwrap();
         let limits = crate::cargo::Limits::standard();
-        let mut digest = crate::surface::Snapshot::builder(&limits);
+        let mut digest = rawr_import_model::surface::Snapshot::builder(&limits);
         digest.entry(path).unwrap();
         digest.file(path, source).unwrap();
         let snapshot = digest.seal().unwrap();
@@ -192,10 +199,10 @@ impl Fixture {
             profile.parent().action(),
             "Overlay must remain a separate application chain, not the Runner semantic parent"
         );
-        let mut transport = crate::supervisor::snapshot::Bytes::capture(&limits);
+        let mut transport = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
         transport.entry(path).unwrap();
         transport.file(path, source).unwrap();
-        let snapshot = transport.bind(manifest.request.snapshot).unwrap();
+        let snapshot = transport.bind(manifest.request.snapshot()).unwrap();
         (manifest, snapshot)
     }
 
@@ -232,10 +239,10 @@ impl Fixture {
         read_set.bind_snapshot(&snapshot).unwrap();
         read_set.pin_prepared().unwrap();
         let epoch = self.owner.epoch().unwrap();
-        let key = crate::supervisor::GenerationKey::seal(
+        let key = rawr_import_model::supervisor::GenerationKey::seal(
             manifest.generated.build_request_key(),
-            manifest.request.snapshot,
-            &manifest.request.canonical,
+            manifest.request.snapshot(),
+            manifest.request.canonical(),
             manifest.revision,
             epoch,
             &live.native_identity(),
@@ -805,10 +812,10 @@ fn hot_union_replays_the_same_runner_with_only_current_application_and_overlay()
     assert!(!proof.contains(old_profile));
     prepared.revalidate_prepared().unwrap();
     prepared.admit(|| Ok(())).unwrap();
-    let current_snapshot = prepared.manifest.request.snapshot;
+    let current_snapshot = prepared.manifest.request.snapshot();
     live.accept_hot(prepared.manifest, prepared.read_set);
     assert_eq!(
-        live.request.snapshot.as_bytes(),
+        live.request.snapshot().as_bytes(),
         current_snapshot.as_bytes()
     );
     assert_eq!(live.chain.as_ref().unwrap().parent().action(), runner);
@@ -883,7 +890,7 @@ fn hot_profile_rejection_restores_exact_pins_and_success_replaces_the_current_pr
 #[test]
 fn another_generators_runner_and_overlay_miss_and_go_at_the_next_bind() {
     let mut fixture = Fixture::new();
-    let next = crate::generator::Version::new(GENERATOR.get() + 1);
+    let next = rawr_import_model::generator::Version::new(GENERATOR.get() + 1);
     let store = fixture.context.open_store().unwrap();
     let held = |kind: node::Kind, action: node::ActionKey| {
         store

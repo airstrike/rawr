@@ -23,7 +23,7 @@ pub mod resident;
 
 struct Initial {
     built: Built,
-    snapshot: rawr_import::supervisor::snapshot::Bytes,
+    snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     inputs: rawr_package::reload::source::Inputs,
     manifests: resident::Manifests,
     /// The program the preparation read, which the first save starts from.
@@ -44,7 +44,7 @@ pub fn check(
     same_build(target, &mut crate::project::Versions::default())?;
     let source = target.source().path().to_path_buf();
     let fallback = fallback(target)?;
-    let revision = rawr_import::supervisor::Owner::new()
+    let revision = rawr_import_model::supervisor::Owner::new()
         .revision()
         .map_err(|error| framework(error, fallback.clone()))?;
     let mut prepared = profile
@@ -1260,14 +1260,14 @@ fn session(
 /// piece holds it, the piece doesn't build or load, or the save doesn't
 /// compile against it, for a new runner to build from, and `RAWR_VERBOSE`
 /// says why.
-fn grow<B: rawr_import::surface::Runner>(
+fn grow<B: rawr_import_model::surface::Runner>(
     lane: &mut crate::native::Lane<B>,
     generated: Manifest<Generated, B>,
-    snapshot: &rawr_import::supervisor::snapshot::Bytes,
+    snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     observation: &[u8],
     project: &Path,
 ) -> Result<
-    Result<rawr_import::supervisor::GenerationKey, crate::native::Error>,
+    Result<rawr_import_model::supervisor::GenerationKey, crate::native::Error>,
     Box<Manifest<Generated, B>>,
 > {
     let began = Instant::now();

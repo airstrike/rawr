@@ -20,7 +20,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use rawr_import::{runner::manifest::Carrier, surface::Error};
+use rawr_import_model::runner::manifest::Carrier;
+use rawr_import_model::surface::Error;
 use rawr_runtime::host::ImportAllocation;
 
 /// Decoded native metadata held with its compiler/runtime owner.
@@ -229,11 +230,11 @@ impl ImportAllocation for Attempt {
 /// [`ImportAllocation`]: a charge the contract refuses, over a limit or
 /// past what can be represented, is the runtime's allocation refusal,
 /// which keeps the limit's axis and amounts ([`refusal`]).
-pub(crate) struct Contract<'a>(&'a mut rawr_import::contract::Allocation);
+pub(crate) struct Contract<'a>(&'a mut rawr_import_model::contract::Allocation);
 
 impl<'a> Contract<'a> {
     /// `allocation`, charged as the runtime's [`ImportAllocation`].
-    pub(crate) fn new(allocation: &'a mut rawr_import::contract::Allocation) -> Self {
+    pub(crate) fn new(allocation: &'a mut rawr_import_model::contract::Allocation) -> Self {
         Self(allocation)
     }
 }

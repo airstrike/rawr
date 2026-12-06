@@ -76,6 +76,7 @@ fn parser_digest() {
 const BUILD_SOURCES: &[&str] = &[
     "src",
     "../importer/src",
+    "../importer/model/src",
     "../importer/vocabulary/src",
     "../codegen/src",
 ];

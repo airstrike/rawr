@@ -12,9 +12,9 @@
 
 use std::sync::Arc;
 
-use crate::api;
 use crate::cargo;
 use crate::Result;
+use rawr_import_model::api;
 use rawr_import_vocabulary::api::ledger;
 use rawr_import_vocabulary::api::model;
 
@@ -87,7 +87,7 @@ impl Settled {
             SealMode::Direct => seal_graph(),
             #[cfg(feature = "rustc-driver")]
             SealMode::Evidence(session) => session.observe_inline(
-                crate::classify::instrumentation::EvidenceInlineStage::GraphSealing,
+                rawr_import_model::classify::instrumentation::EvidenceInlineStage::GraphSealing,
                 seal_graph,
             ),
             #[cfg(not(feature = "rustc-driver"))]

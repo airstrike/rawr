@@ -261,7 +261,7 @@ struct Resolver<'a> {
     /// The instances native code calls marked generic functions at
     /// (`Graph::native_instances`, D869).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-    natives: Vec<rawr_import::record::Instance>,
+    natives: Vec<rawr_import_model::record::Instance>,
     /// The unit failures the pass goes on past, and where it keeps them
     /// ([`resolve_tolerating`]).
     tolerated: Option<Tolerated<'a>>,

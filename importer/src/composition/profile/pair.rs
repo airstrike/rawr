@@ -1,8 +1,9 @@
 //! Owned profile outputs awaiting the actual runner consumer.
 
+use crate::node;
 use crate::node::staging::Owned;
-use crate::{node, profile};
-use profile::demand::cached::{GeneratedProduct, Product};
+use crate::profile::demand::cached::{GeneratedProduct, Product};
+use rawr_import_model::profile;
 
 /// Audited generated profile data with historical ancestry, not current authority.
 pub struct Pair {

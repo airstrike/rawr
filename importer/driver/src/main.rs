@@ -49,7 +49,7 @@ mod compiler;
 
 /// The native instances a recorded unit writes (D866), which the library
 /// reads.
-#[path = "../../src/record.rs"]
+#[path = "../../model/src/record.rs"]
 #[allow(
     dead_code,
     reason = "shared with the library, which reads; this binary only writes"
@@ -58,7 +58,7 @@ mod record;
 
 /// What native code uses of the marked modules (D935.3), which the
 /// library reads.
-#[path = "../../src/uses.rs"]
+#[path = "../../model/src/uses.rs"]
 #[allow(
     dead_code,
     reason = "shared with the library, which reads; this binary only writes"

@@ -157,7 +157,7 @@ fn digest() -> Result<[u8; 32]> {
 /// or without them, the same files from the checkout this crate was built
 /// in.
 fn each_source(mut visit: impl FnMut(&str, &[u8]) -> Result<()>) -> Result<()> {
-    if let Some(files) = crate::host::driver_files() {
+    if let Some(files) = rawr_import_model::host::driver_files() {
         return files
             .iter()
             .try_for_each(|(relative, bytes)| visit(relative, bytes));

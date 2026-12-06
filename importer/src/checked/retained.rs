@@ -24,10 +24,10 @@ impl Retained {
     pub fn replay_demand<B>(
         &self,
         brand: B,
-        contract: &crate::Contract<crate::Classified>,
-        snapshot: crate::surface::Snapshot,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+        snapshot: rawr_import_model::surface::Snapshot,
         limits: &crate::cargo::Limits,
-    ) -> Result<crate::Demand<crate::Sealed, B>, super::Error> {
+    ) -> Result<rawr_import_model::Demand<rawr_import_model::Sealed, B>, super::Error> {
         self.product
             .value()
             .replay_demand(brand, contract, snapshot, limits)

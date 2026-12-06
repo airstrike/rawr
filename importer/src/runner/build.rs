@@ -260,7 +260,7 @@ impl<B> super::Manifest<super::Generated, B> {
 
 /// The runner's executable that Cargo's build of `entry` leaves, by the
 /// name its generated manifest in `files` gives it.
-fn executable(entry: &Path, files: &[super::manifest::File]) -> PathBuf {
+fn executable(entry: &Path, files: &[rawr_import_model::runner::manifest::File]) -> PathBuf {
     let manifest = files
         .iter()
         .find(|file| file.path() == "Cargo.toml")
@@ -368,7 +368,7 @@ pub enum Error {
     #[error("cargo could not settle the generated runner's lockfile: {0}")]
     Lock(Box<str>),
     #[error(transparent)]
-    Manifest(#[from] super::manifest::Error),
+    Manifest(#[from] rawr_import_model::runner::manifest::Error),
 }
 
 impl Error {
@@ -386,7 +386,7 @@ impl Error {
 
 fn validate_carrier(
     entry: &Path,
-    manifest: &super::manifest::GeneratedManifest,
+    manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
 ) -> Result<(), Error> {
     let path = entry.join("rawr-generated-manifest.carrier");
     let actual = fs::read(&path).map_err(|source| Error::Io {
@@ -395,7 +395,9 @@ fn validate_carrier(
         source,
     })?;
     if actual.as_slice() != manifest.carrier()?.as_ref() {
-        return Err(Error::Manifest(super::manifest::Error::Carrier));
+        return Err(Error::Manifest(
+            rawr_import_model::runner::manifest::Error::Carrier,
+        ));
     }
     Ok(())
 }

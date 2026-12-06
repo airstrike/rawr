@@ -17,6 +17,7 @@ rawr-cli = { path = "../cli" }
 rawr-import = { path = "../importer", features = ["rustc-driver"] }
 # The generator, which only this binary and the tests link.
 rawr-import-generate = { path = "../importer/generate" }
+rawr-import-model = { path = "../importer/model" }
 rawr-import-vocabulary = { path = "../importer/vocabulary" }
 # The sources this binary carries, which `main` hands to rawr-import.
 rawr-host-sources = { path = "../importer/embedded" }

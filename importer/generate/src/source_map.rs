@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeSeq as _;
 use serde::{Serialize, Serializer};
 
-use rawr_import::surface;
+use rawr_import_model::surface;
 
 #[derive(Serialize)]
 struct Record<'a> {

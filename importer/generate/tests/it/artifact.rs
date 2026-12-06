@@ -35,7 +35,7 @@ fn supervisor_artifact_proof_detects_post_link_tampering() {
     assert!(matches!(
         warm,
         Err(rawr_import::runner::BuildError::Manifest(
-            rawr_import::runner::manifest::Error::Carrier
+            rawr_import_model::runner::manifest::Error::Carrier
         ))
     ));
     fs::write(&carrier_path, &carrier).expect("the exact carrier is restored");
@@ -54,7 +54,7 @@ fn supervisor_artifact_proof_detects_post_link_tampering() {
     assert!(matches!(
         wrong_record.build(&mut lane, &cache),
         Err(rawr_import::runner::BuildError::Manifest(
-            rawr_import::runner::manifest::Error::Carrier
+            rawr_import_model::runner::manifest::Error::Carrier
         ))
     ));
     fs::write(&carrier_path, carrier).expect("the exact carrier is restored again");

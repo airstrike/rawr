@@ -13,7 +13,7 @@ fn cold_and_warm_epochs_swap_only_after_complete_staged_handshake() {
     drop(lane);
 
     let process = rawr_import::process::Owner::new(&root).expect("the socket owner seals");
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let mut slot = rawr_import::supervisor::slot::Slot::new();
     let first = built
         .bootstrap(&mut supervisor, p3::snapshot_transport(), &process)
@@ -49,7 +49,7 @@ fn cold_and_warm_epochs_swap_only_after_complete_staged_handshake() {
     assert!(matches!(
         rejected.bootstrap(&mut supervisor, p3::other_snapshot_transport(), &process),
         Err(rawr_import::supervisor::bootstrap::Error::Snapshot(
-            rawr_import::supervisor::snapshot::Error::Mismatch
+            rawr_import_model::supervisor::snapshot::Error::Mismatch
         ))
     ));
     assert_eq!(slot.key(), Some(second_key));

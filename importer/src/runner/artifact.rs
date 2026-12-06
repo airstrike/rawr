@@ -24,7 +24,7 @@ struct File {
 
 impl BuiltArtifactProof {
     pub(crate) fn seal(
-        manifest: &super::manifest::GeneratedManifest,
+        manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
         executable: &Path,
         out_dir: &Path,
         outputs: &[PathBuf],
@@ -33,7 +33,7 @@ impl BuiltArtifactProof {
     }
 
     pub(crate) fn seal_budgeted(
-        manifest: &super::manifest::GeneratedManifest,
+        manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
         executable: &Path,
         out_dir: &Path,
         outputs: &[PathBuf],
@@ -43,7 +43,7 @@ impl BuiltArtifactProof {
     }
 
     fn seal_with_budget(
-        manifest: &super::manifest::GeneratedManifest,
+        manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
         executable: &Path,
         out_dir: &Path,
         outputs: &[PathBuf],
@@ -343,8 +343,8 @@ mod tests {
             .unwrap()
             .set_len(length)
             .unwrap();
-        let manifest = crate::runner::manifest::GeneratedManifest::new(
-            crate::bridge::BuildRequestKey::new([1; 32]),
+        let manifest = rawr_import_model::runner::manifest::GeneratedManifest::new(
+            rawr_import_model::bridge::BuildRequestKey::new([1; 32]),
             Box::default(),
             Box::default(),
             Box::default(),

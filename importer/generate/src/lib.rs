@@ -14,7 +14,7 @@ use rawr_import::runner::workspace::{
     BINDINGS_PATH, BUILD_PATH, DIGESTS_EXTENSION, LIBRARY_PATH, LOCK_PATH, MANIFEST_PATH,
     PROGRAM_DIRECTORY, SOURCE_PATH, TABLES_PATH, TABLE_DIGESTS_PATH,
 };
-use rawr_import::surface::adapter::{EntryIdentity, Operation, Plan};
+use rawr_import_model::surface::adapter::{EntryIdentity, Operation, Plan};
 use rawr_import_vocabulary::classify::representability::convert;
 use rawr_import_vocabulary::classify::representability::signature::{Lifetime, Written};
 
@@ -40,7 +40,8 @@ mod source_map;
 /// key also carries the rawr sources' digest (#1712), so there this
 /// version matters for a development checkout. Only the generator and the
 /// binaries that generate name it: below them it is the request's value.
-pub const VERSION: rawr_import::generator::Version = rawr_import::generator::Version::new(542);
+pub const VERSION: rawr_import_model::generator::Version =
+    rawr_import_model::generator::Version::new(542);
 
 const TOP_LEVEL_SOURCE: &[u8] = include_bytes!("top_level.rs");
 /// The runner's build script. It names only itself as its input: the
@@ -8623,15 +8624,16 @@ pub(super) fn main() {
 /// This generator's handle: its version, the runner table's rows it gives
 /// a request and the runner it renders for one.
 #[must_use]
-pub const fn generator<B: rawr_import::surface::Runner>() -> rawr_import::bridge::Generator<B> {
+pub const fn generator<B: rawr_import_model::surface::Runner>() -> rawr_import::bridge::Generator<B>
+{
     rawr_import::bridge::Generator::new(VERSION, entries::<B>, render::<B>)
 }
 
 /// The runner table's rows for `request`: each plan's, in the plans'
 /// order, then each variant's matchers, each field's store and its lenders.
-fn entries<B: rawr_import::surface::Runner>(
-    request: &rawr_import::surface::Request<B>,
-) -> Result<Box<[rawr_import::runner::manifest::Entry]>, request::Error> {
+fn entries<B: rawr_import_model::surface::Runner>(
+    request: &rawr_import_model::surface::Request<B>,
+) -> Result<Box<[rawr_import_model::runner::manifest::Entry]>, request::Error> {
     let plans = request.plans();
     let signatures = Signatures::of(plans)?;
     // Which fields have a store reads their types' paths, as the source's
@@ -8640,7 +8642,7 @@ fn entries<B: rawr_import::surface::Runner>(
     let facade = request
         .facade_plan()
         .map(|bytes| {
-            rawr_import::surface::facade::Plan::decode(bytes)
+            rawr_import_model::surface::facade::Plan::decode(bytes)
                 .map_err(|_| request::drift("generated profile bindings plan"))
         })
         .transpose()?;
@@ -8650,7 +8652,7 @@ fn entries<B: rawr_import::surface::Runner>(
         .try_reserve_exact(plans.len())
         .map_err(|_| request::Error::Allocation)?;
     for (plan, signature) in plans.iter().zip(signatures.iter()) {
-        entries.push(rawr_import::runner::manifest::Entry::new(
+        entries.push(rawr_import_model::runner::manifest::Entry::new(
             *plan.identity().as_bytes(),
             *signature,
             arguments(plan)?,
@@ -8659,7 +8661,7 @@ fn entries<B: rawr_import::surface::Runner>(
     // Each variant's matchers, after the rows paired with plans one to one.
     for (plan, signature) in plans.iter().zip(signatures.iter()) {
         for matcher in matchers(plan) {
-            entries.push(rawr_import::runner::manifest::Entry::new(
+            entries.push(rawr_import_model::runner::manifest::Entry::new(
                 matcher.identity(plan),
                 *signature,
                 1,
@@ -8667,7 +8669,7 @@ fn entries<B: rawr_import::surface::Runner>(
         }
         // Each field's store, after them.
         if has_store(plan) {
-            entries.push(rawr_import::runner::manifest::Entry::new(
+            entries.push(rawr_import_model::runner::manifest::Entry::new(
                 store_identity(plan),
                 *signature,
                 2,
@@ -8675,14 +8677,14 @@ fn entries<B: rawr_import::surface::Runner>(
         }
         // And its lenders.
         if has_lender(plan) {
-            entries.push(rawr_import::runner::manifest::Entry::new(
+            entries.push(rawr_import_model::runner::manifest::Entry::new(
                 lender_identity(plan),
                 *signature,
                 1,
             ));
         }
         if has_lender(plan) {
-            entries.push(rawr_import::runner::manifest::Entry::new(
+            entries.push(rawr_import_model::runner::manifest::Entry::new(
                 mutable_lender_identity(plan),
                 *signature,
                 1,
@@ -8693,7 +8695,7 @@ fn entries<B: rawr_import::surface::Runner>(
 }
 
 /// The runner's files for `rendering`, in path order, and its source map.
-fn render<B: rawr_import::surface::Runner>(
+fn render<B: rawr_import_model::surface::Runner>(
     rendering: &rawr_import::bridge::Rendering<'_, B>,
 ) -> Result<rawr_import::bridge::Rendered, request::Error> {
     rawr_import::progress::rendered();
@@ -9223,8 +9225,8 @@ type Harness<'a> = (
 fn render_source(
     plans: &[Plan],
     signatures: &Signatures,
-    surface: rawr_import::surface::Fingerprint,
-    profile: &rawr_import::profile::Proof,
+    surface: rawr_import_model::surface::Fingerprint,
+    profile: &rawr_import_model::profile::Proof,
     compile_snapshot: bool,
     facade_plan: Option<&[u8]>,
     (manifest, lock, paths, hidden): Harness<'_>,
@@ -9238,7 +9240,7 @@ fn render_source(
     }
     let facade = facade_plan
         .map(|bytes| {
-            rawr_import::surface::facade::Plan::decode(bytes)
+            rawr_import_model::surface::facade::Plan::decode(bytes)
                 .map_err(|_| request::drift("generated profile bindings plan"))
         })
         .transpose()?;
@@ -10587,7 +10589,7 @@ fn root_main() -> String {
          #[cfg(not(target_arch = \"wasm32\"))]\n    \
          __rawr_package::instances::identify({:?});\n    \
          __rawr_main::main()\n}}\n",
-        rawr_import::host::carried_digest()
+        rawr_import_model::host::carried_digest()
     )
 }
 /// What the runner's module and each crate of adapters' module import from
@@ -10832,8 +10834,8 @@ fn render_native(
 const SURFACE_PATH: &str = "src/rawr_surface.rs";
 
 fn render_profile_projection_bindings(
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     output
@@ -11238,7 +11240,7 @@ fn variant_pattern(
     path: &str,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
 ) -> String {
     let bound = (0..fields.len()).map(|index| format!("field_{index}"));
     match form {
@@ -11270,7 +11272,7 @@ fn field_pattern(
     path: &str,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     index: usize,
 ) -> String {
     match (form, fields.get(index)) {
@@ -11300,11 +11302,11 @@ fn render_matcher(
     else {
         return Ok(());
     };
-    let lent = |field: &rawr_import::surface::adapter::Field| lendable(field.ty());
+    let lent = |field: &rawr_import_model::surface::adapter::Field| lendable(field.ty());
     // Through `&T`, a slice of crate values, as `children: &'static
     // [Block]`, is lent where it is too, and a `&str` beside it is copied
     // (#1291).
-    let shared = |field: &rawr_import::surface::adapter::Field| {
+    let shared = |field: &rawr_import_model::surface::adapter::Field| {
         lent(field) || lent_elements(field.ty()).is_some()
     };
     let path = rust_path(plan);
@@ -11567,7 +11569,7 @@ fn render_moved_fields(
     plan: &Plan,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let path = rust_path(plan);
@@ -11605,7 +11607,7 @@ fn render_lent_fields(
     plan: &Plan,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     mutable: bool,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -11685,7 +11687,7 @@ fn render_projected_fields(
     plan: &Plan,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let path = rust_path(plan);
@@ -11788,7 +11790,7 @@ fn lent_field_slice(
     plan: &Plan,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     index: usize,
     element: &convert::Type,
     witness: &str,
@@ -11821,7 +11823,7 @@ fn render_lent_field(
     matcher: Matcher,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     index: usize,
     element: &convert::Type,
     output: &mut Vec<u8>,
@@ -11847,7 +11849,7 @@ fn render_borrowed_field(
     plan: &Plan,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     field: u32,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -11878,7 +11880,7 @@ fn render_projection(
     plan: &Plan,
     name: &str,
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     index: usize,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -12195,7 +12197,7 @@ use __rawr_runtime::host::structural::{Kind as RawrKind, Row as RawrRow};\n";
 fn field_part(
     plan: &Plan,
     name: &str,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
 ) -> Option<Part> {
     let whole = structural_type(plan);
     if carries_lifetimes(&whole) {
@@ -12620,8 +12622,8 @@ fn within_lent(lent: &[(usize, bool, String)], body: String) -> String {
 fn lent_inputs_of(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
 ) -> Result<Vec<(usize, bool, String)>, request::Error> {
     if method_message(plan, cohort, profile, facade)?.is_none() && replay(plan, profile)?.is_none()
     {
@@ -12798,8 +12800,8 @@ fn region_operand(
 fn render_adapter(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let encoding = request::unwritable;
@@ -13985,8 +13987,8 @@ fn borrows_inputs(plan: &Plan) -> Result<bool, request::Error> {
 fn opaque_table_source(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
 ) -> Result<Option<String>, request::Error> {
     let returned = match plan.operation() {
         Operation::Function {
@@ -14288,8 +14290,8 @@ fn made_entry_body(
     plan: &Plan,
     kind: Made,
     cohort: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     returned: &convert::Type,
 ) -> Result<String, request::Error> {
     if let Made::Variant(Some(matcher)) = kind {
@@ -14571,8 +14573,8 @@ fn runtime_inputs(
 fn render_adapter_body(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let around = ReachedAround::enter();
@@ -14612,8 +14614,8 @@ fn operation_kind(plan: &Plan) -> &'static str {
 fn render_adapter_steps(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     REGIONAL_CLOSURES.with_borrow_mut(Vec::clear);
@@ -16063,8 +16065,8 @@ fn render_opening(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
-    functions: &[rawr_import::surface::adapter::FunctionItem],
-    mappers: &[rawr_import::surface::adapter::EventMapper],
+    functions: &[rawr_import_model::surface::adapter::FunctionItem],
+    mappers: &[rawr_import_model::surface::adapter::EventMapper],
     container_parameters: usize,
     associated: bool,
     output: &mut Vec<u8>,
@@ -16289,8 +16291,8 @@ fn render_anchored_opening(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
-    functions: &[rawr_import::surface::adapter::FunctionItem],
-    mappers: &[rawr_import::surface::adapter::EventMapper],
+    functions: &[rawr_import_model::surface::adapter::FunctionItem],
+    mappers: &[rawr_import_model::surface::adapter::EventMapper],
     container_parameters: usize,
     associated: bool,
     output: &mut Vec<u8>,
@@ -16521,7 +16523,7 @@ fn render_static_opening(
 /// crate implements for the type itself, where rustc proves it for that
 /// type (`DefaultProbe`).
 fn render_imported_defaults(
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let encoding = request::unwritable;
@@ -16533,7 +16535,7 @@ fn render_imported_defaults(
     let mut seen = std::collections::BTreeSet::new();
     for owner in facade
         .into_iter()
-        .flat_map(rawr_import::surface::facade::Plan::facades)
+        .flat_map(rawr_import_model::surface::facade::Plan::facades)
     {
         for ty in owner.types() {
             if !ty.default()
@@ -19784,9 +19786,9 @@ fn arguments(plan: &Plan) -> Result<u32, request::Error> {
 }
 
 fn render_builder(
-    steps: &[rawr_import::surface::adapter::BuilderStep],
+    steps: &[rawr_import_model::surface::adapter::BuilderStep],
     replay: bool,
-    profile: Option<&rawr_import::profile::Proof>,
+    profile: Option<&rawr_import_model::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for (index, step) in steps.iter().enumerate() {
@@ -19849,7 +19851,9 @@ fn render_builder(
                 }
             }
             Operation::StructConstructor { form, fields, .. } if step.is_construct() => {
-                let types = fields.iter().map(rawr_import::surface::adapter::Field::ty);
+                let types = fields
+                    .iter()
+                    .map(rawr_import_model::surface::adapter::Field::ty);
                 if !replay {
                     render_builder_field_arguments(types, step.arguments(), output)?;
                 }
@@ -19909,8 +19913,8 @@ fn render_builder_arguments(
 }
 
 fn render_builder_inputs(
-    steps: &[rawr_import::surface::adapter::BuilderStep],
-    profile: &rawr_import::profile::Proof,
+    steps: &[rawr_import_model::surface::adapter::BuilderStep],
+    profile: &rawr_import_model::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for step in steps {
@@ -19939,7 +19943,9 @@ fn render_builder_inputs(
             }
             Operation::StructConstructor { fields, .. } if step.is_construct() => {
                 render_builder_field_arguments(
-                    fields.iter().map(rawr_import::surface::adapter::Field::ty),
+                    fields
+                        .iter()
+                        .map(rawr_import_model::surface::adapter::Field::ty),
                     step.arguments(),
                     output,
                 )?;
@@ -19954,9 +19960,9 @@ fn render_builder_inputs(
 
 fn render_builder_function_arguments(
     inputs: &[convert::Type],
-    mappers: &[rawr_import::surface::adapter::EventMapper],
+    mappers: &[rawr_import_model::surface::adapter::EventMapper],
     arguments: &[u32],
-    profile: Option<&rawr_import::profile::Proof>,
+    profile: Option<&rawr_import_model::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let mut mappers = mappers.iter().peekable();
@@ -19992,10 +19998,10 @@ fn render_builder_function_arguments(
 
 fn builder_function_argument_list(
     inputs: &[convert::Type],
-    mappers: &[rawr_import::surface::adapter::EventMapper],
+    mappers: &[rawr_import_model::surface::adapter::EventMapper],
     arguments: &[u32],
     replay: bool,
-    profile: Option<&rawr_import::profile::Proof>,
+    profile: Option<&rawr_import_model::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let mut mappers = mappers.iter().peekable();
@@ -20104,7 +20110,7 @@ fn builder_typed_argument_list(
 
 fn render_builder_constructor(
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     arguments: &[u32],
     replay: bool,
     output: &mut Vec<u8>,
@@ -20195,7 +20201,7 @@ fn unraw_rust_path(plan: &Plan) -> String {
 /// E0423, since an alias names no constructor function or constant.
 fn render_constructor(
     form: rawr_import_vocabulary::api::model::FieldForm,
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match form {
@@ -20232,7 +20238,7 @@ fn render_constructor(
 /// Rawr, the field type's default, which `()` and `PhantomData` both have.
 fn render_field_value(
     index: usize,
-    field: &rawr_import::surface::adapter::Field,
+    field: &rawr_import_model::surface::adapter::Field,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     if matches!(field.ty(), convert::Type::Unit) {
@@ -20254,7 +20260,7 @@ enum Replay<'a> {
 
 fn replay<'a>(
     plan: &'a Plan,
-    profile: &rawr_import::profile::Proof,
+    profile: &rawr_import_model::profile::Proof,
 ) -> Result<Option<Replay<'a>>, request::Error> {
     let Some((output, signature, substitutions)) = projected_output(plan) else {
         return Ok(None);
@@ -20308,8 +20314,8 @@ fn replay<'a>(
 fn method_message<'a>(
     plan: &'a Plan,
     cohort: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
 ) -> Result<Option<&'a convert::Type>, request::Error> {
     let Operation::Method {
         receiver: Receiver::Owned,
@@ -20436,10 +20442,10 @@ fn projected_event_message<'a>(
 
 fn event_mapper(
     plan: &Plan,
-) -> Result<Option<&rawr_import::surface::adapter::EventMapper>, request::Error> {
+) -> Result<Option<&rawr_import_model::surface::adapter::EventMapper>, request::Error> {
     fn retain<'a>(
-        selected: &mut Option<&'a rawr_import::surface::adapter::EventMapper>,
-        mappers: &'a [rawr_import::surface::adapter::EventMapper],
+        selected: &mut Option<&'a rawr_import_model::surface::adapter::EventMapper>,
+        mappers: &'a [rawr_import_model::surface::adapter::EventMapper],
     ) -> Result<(), request::Error> {
         for mapper in mappers {
             if selected.replace(mapper).is_some() {
@@ -20520,7 +20526,7 @@ fn projected_output(
 
 fn render_replay_insert(
     replay: Replay<'_>,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match replay {
@@ -20557,7 +20563,7 @@ fn render_replay_insert(
 
 fn render_rust_type(
     ty: &convert::Type,
-    facade: &rawr_import::surface::facade::Plan,
+    facade: &rawr_import_model::surface::facade::Plan,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match ty {
@@ -20603,7 +20609,7 @@ fn render_rust_type(
         } => {
             let ty = facade
                 .facades()
-                .flat_map(rawr_import::surface::facade::Facade::types)
+                .flat_map(rawr_import_model::surface::facade::Facade::types)
                 .find(|ty| ty.identity() == definition.as_bytes())
                 .ok_or_else(|| request::drift("generated projection message type"))?;
             output
@@ -20689,7 +20695,7 @@ fn render_arguments_with_profile(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     offset: usize,
-    profile: &rawr_import::profile::Proof,
+    profile: &rawr_import_model::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for (index, ty) in signature.inputs().iter().enumerate() {
@@ -20706,8 +20712,8 @@ fn render_arguments_with_profile(
 
 fn dynamic_function_arity(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
-    functions: &[rawr_import::surface::adapter::FunctionItem],
-    mappers: &[rawr_import::surface::adapter::EventMapper],
+    functions: &[rawr_import_model::surface::adapter::FunctionItem],
+    mappers: &[rawr_import_model::surface::adapter::EventMapper],
 ) -> Result<usize, request::Error> {
     let mut dynamic = 0_usize;
     let mut selected = functions.iter().peekable();
@@ -21349,9 +21355,9 @@ fn render_slot(
 fn render_function_arguments(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    functions: &[rawr_import::surface::adapter::FunctionItem],
-    mappers: &[rawr_import::surface::adapter::EventMapper],
-    profile: Option<&rawr_import::profile::Proof>,
+    functions: &[rawr_import_model::surface::adapter::FunctionItem],
+    mappers: &[rawr_import_model::surface::adapter::EventMapper],
+    profile: Option<&rawr_import_model::profile::Proof>,
     call: Option<&rawr_import_vocabulary::classify::representability::callable::Call>,
     crossed: Crossed<'_>,
     offset: usize,
@@ -21499,9 +21505,9 @@ fn render_function_arguments(
 fn function_argument_list(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    functions: &[rawr_import::surface::adapter::FunctionItem],
-    mappers: &[rawr_import::surface::adapter::EventMapper],
-    profile: Option<&rawr_import::profile::Proof>,
+    functions: &[rawr_import_model::surface::adapter::FunctionItem],
+    mappers: &[rawr_import_model::surface::adapter::EventMapper],
+    profile: Option<&rawr_import_model::profile::Proof>,
     crossed: Crossed<'_>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -21633,8 +21639,8 @@ fn function_argument_list(
 }
 
 fn validate_event_projection(
-    mapper: &rawr_import::surface::adapter::EventMapper,
-    profile: &rawr_import::profile::Proof,
+    mapper: &rawr_import_model::surface::adapter::EventMapper,
+    profile: &rawr_import_model::profile::Proof,
 ) -> Result<(), request::Error> {
     let witness = mapper.projection();
     if witness.profile() != profile.identity().as_bytes()
@@ -21762,7 +21768,7 @@ fn render_take_profile(
     local: usize,
     index: usize,
     ty: &convert::Type,
-    profile: &rawr_import::profile::Proof,
+    profile: &rawr_import_model::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     if is_projection_target(ty, profile) {
@@ -21782,7 +21788,7 @@ fn render_take_profile(
     render_take(local, index, ty, output)
 }
 
-fn is_projection_target(ty: &convert::Type, profile: &rawr_import::profile::Proof) -> bool {
+fn is_projection_target(ty: &convert::Type, profile: &rawr_import_model::profile::Proof) -> bool {
     let convert::Type::Nominal { definition, .. } = ty else {
         return false;
     };
@@ -21795,7 +21801,7 @@ fn is_projection_target(ty: &convert::Type, profile: &rawr_import::profile::Proo
 fn replay_argument_list(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    profile: &rawr_import::profile::Proof,
+    profile: &rawr_import_model::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for (index, ty) in signature.inputs().iter().enumerate() {
@@ -21844,7 +21850,7 @@ fn render_take_input(
     ty: &convert::Type,
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    profile: Option<&rawr_import::profile::Proof>,
+    profile: Option<&rawr_import_model::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     // `fmt::Arguments`, as log's `__private_api::log` takes: Rawr's text of
@@ -23848,7 +23854,7 @@ fn deferred_closure_body(count: usize, witnessed: bool, rust: &str, body: &str) 
 }
 
 fn render_fields(
-    fields: &[rawr_import::surface::adapter::Field],
+    fields: &[rawr_import_model::surface::adapter::Field],
     offset: usize,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -28896,8 +28902,8 @@ fn names_parameter(ty: &convert::Type) -> bool {
 /// (D558.3), and a native value it owns through the arena.
 fn render_impls(
     plans: &[Plan],
-    profile: &rawr_import::profile::Proof,
-    facade: Option<&rawr_import::surface::facade::Plan>,
+    profile: &rawr_import_model::profile::Proof,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let impls = plans
@@ -28933,8 +28939,8 @@ fn render_impls(
 /// (`render_frame`): the runner's plans and what renders them.
 struct Cohort<'a> {
     plans: &'a [Plan],
-    profile: &'a rawr_import::profile::Proof,
-    facade: Option<&'a rawr_import::surface::facade::Plan>,
+    profile: &'a rawr_import_model::profile::Proof,
+    facade: Option<&'a rawr_import_model::surface::facade::Plan>,
 }
 
 /// A script impl's header as Rust writes it, each script type as the
@@ -28952,7 +28958,7 @@ struct Header<'a> {
 impl<'a> Header<'a> {
     fn of(
         script: &rawr_import_vocabulary::surface::instance::ScriptImpl,
-        facade: Option<&'a rawr_import::surface::facade::Plan>,
+        facade: Option<&'a rawr_import_model::surface::facade::Plan>,
     ) -> Result<Self, request::Error> {
         let drift = request::drift;
         let generics = script.generics();
@@ -29191,13 +29197,13 @@ impl Tagged {
 /// the facade's header of it has them (`signature::Outputs`).
 fn trait_outputs<'a>(
     path: &str,
-    facade: Option<&'a rawr_import::surface::facade::Plan>,
+    facade: Option<&'a rawr_import_model::surface::facade::Plan>,
 ) -> Option<&'a rawr_import_vocabulary::classify::representability::signature::Outputs> {
     let identity = PATH_IDENTITIES
         .with_borrow(|identities| identities.get(path.trim_start_matches("::")).copied())?;
     facade?
         .facades()
-        .flat_map(rawr_import::surface::facade::Facade::trait_headers)
+        .flat_map(rawr_import_model::surface::facade::Facade::trait_headers)
         .find(|header| *header.identity() == identity)?
         .outputs()
 }
@@ -30110,8 +30116,8 @@ fn render_families(output: &mut Vec<u8>) -> Result<(), request::Error> {
 
 /// The type `alias` names when it passes its own parameters on, all and
 /// in order, as `type Text<'a, Theme = ..> = core::Text<'a, Theme>` does.
-fn passed_on(alias: &rawr_import::surface::facade::TypeAlias) -> Option<[u8; 32]> {
-    let rawr_import::surface::facade::Type::Nominal {
+fn passed_on(alias: &rawr_import_model::surface::facade::TypeAlias) -> Option<[u8; 32]> {
+    let rawr_import_model::surface::facade::Type::Nominal {
         identity,
         arguments,
     } = alias.target()
@@ -30120,7 +30126,7 @@ fn passed_on(alias: &rawr_import::surface::facade::TypeAlias) -> Option<[u8; 32]
     };
     (arguments.len() == alias.parameters().len()
         && arguments.iter().zip(alias.parameters()).all(|(argument, parameter)| {
-            matches!(argument, rawr_import::surface::facade::Type::Parameter(name) if **name == *parameter)
+            matches!(argument, rawr_import_model::surface::facade::Type::Parameter(name) if **name == *parameter)
         }))
     .then_some(*identity)
 }
@@ -30130,7 +30136,7 @@ struct TypePaths;
 
 impl TypePaths {
     /// An imported type that renders is an ordinary scoped type (D594).
-    fn install(facade: Option<&rawr_import::surface::facade::Plan>) -> Self {
+    fn install(facade: Option<&rawr_import_model::surface::facade::Plan>) -> Self {
         place::clear();
         TRAIT_DEFAULTS.with_borrow_mut(std::collections::BTreeMap::clear);
         TYPE_PATHS.with_borrow_mut(|paths| {
@@ -30143,7 +30149,7 @@ impl TypePaths {
                     |path: &str| path.contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT);
                 let types = facade
                     .into_iter()
-                    .flat_map(rawr_import::surface::facade::Plan::facades)
+                    .flat_map(rawr_import_model::surface::facade::Plan::facades)
                     .flat_map(|owner| owner.types().map(move |ty| (owner, ty)));
                 let (plain, through): (Vec<_>, Vec<_>) =
                     types.partition(|(_, ty)| !through_crate(ty.path()));
@@ -30166,7 +30172,7 @@ impl TypePaths {
                 // spells it.
                 for owner in facade
                     .into_iter()
-                    .flat_map(rawr_import::surface::facade::Plan::facades)
+                    .flat_map(rawr_import_model::surface::facade::Plan::facades)
                 {
                     for alias in owner
                         .type_aliases()
@@ -30198,13 +30204,13 @@ impl TypePaths {
             paths.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(rawr_import::surface::facade::Plan::facades)
+                .flat_map(rawr_import_model::surface::facade::Plan::facades)
             {
                 for item in owner.items().filter(|item| {
                     matches!(
                         item.kind(),
-                        rawr_import::surface::facade::ItemKind::Function
-                            | rawr_import::surface::facade::ItemKind::Constant
+                        rawr_import_model::surface::facade::ItemKind::Function
+                            | rawr_import_model::surface::facade::ItemKind::Constant
                     ) && !item
                         .path()
                         .contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
@@ -30219,7 +30225,7 @@ impl TypePaths {
             opaque.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(rawr_import::surface::facade::Plan::facades)
+                .flat_map(rawr_import_model::surface::facade::Plan::facades)
             {
                 opaque.extend(owner.types().filter(|ty| ty.opaque()).map(|ty| {
                     let associated = ty.associated().map(|(_, _, position)| position).collect();
@@ -30232,7 +30238,7 @@ impl TypePaths {
             let callable = *rawr_import_vocabulary::surface::identity::callable().as_bytes();
             for owner in facade
                 .into_iter()
-                .flat_map(rawr_import::surface::facade::Plan::facades)
+                .flat_map(rawr_import_model::surface::facade::Plan::facades)
             {
                 callables.extend(owner.types().filter(|ty| ty.opaque()).filter_map(|ty| {
                     let marked = |name: &str| {
@@ -30253,7 +30259,7 @@ impl TypePaths {
             let future = *rawr_import_vocabulary::surface::identity::future().as_bytes();
             for owner in facade
                 .into_iter()
-                .flat_map(rawr_import::surface::facade::Plan::facades)
+                .flat_map(rawr_import_model::surface::facade::Plan::facades)
             {
                 futures.extend(owner.types().filter(|ty| ty.opaque()).filter_map(|ty| {
                     ty.associated()
@@ -30266,7 +30272,7 @@ impl TypePaths {
             futures.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(rawr_import::surface::facade::Plan::facades)
+                .flat_map(rawr_import_model::surface::facade::Plan::facades)
             {
                 futures.extend(owner.types().filter_map(|ty| {
                     ty.future_source()
@@ -30278,7 +30284,7 @@ impl TypePaths {
             copy.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(rawr_import::surface::facade::Plan::facades)
+                .flat_map(rawr_import_model::surface::facade::Plan::facades)
             {
                 copy.extend(
                     owner
@@ -30296,7 +30302,7 @@ impl TypePaths {
                     traits.clear();
                     for owner in facade
                         .into_iter()
-                        .flat_map(rawr_import::surface::facade::Plan::facades)
+                        .flat_map(rawr_import_model::surface::facade::Plan::facades)
                     {
                         for ty in owner.types() {
                             let lifetimes = Lifetimes {
@@ -30335,7 +30341,7 @@ impl TypePaths {
                     // reached through it finds the type's family.
                     for owner in facade
                         .into_iter()
-                        .flat_map(rawr_import::surface::facade::Plan::facades)
+                        .flat_map(rawr_import_model::surface::facade::Plan::facades)
                     {
                         for alias in owner.type_aliases() {
                             let Some(identity) = passed_on(alias) else {
@@ -30359,7 +30365,7 @@ impl TypePaths {
         let mut through = Vec::new();
         for owner in facade
             .into_iter()
-            .flat_map(rawr_import::surface::facade::Plan::facades)
+            .flat_map(rawr_import_model::surface::facade::Plan::facades)
         {
             for header in owner.trait_headers() {
                 TRAIT_DEFAULTS.with_borrow_mut(|defaults| {
@@ -31211,7 +31217,7 @@ fn render_generic_arguments(
 
 enum ProducerInputs<'a> {
     Types(&'a [convert::Type]),
-    Fields(&'a [rawr_import::surface::adapter::Field]),
+    Fields(&'a [rawr_import_model::surface::adapter::Field]),
     Empty,
 }
 
@@ -31222,9 +31228,11 @@ impl ProducerInputs<'_> {
             Self::Fields(_) | Self::Empty => None,
         };
         let fields = match self {
-            Self::Fields(fields) => {
-                Some(fields.iter().map(rawr_import::surface::adapter::Field::ty))
-            }
+            Self::Fields(fields) => Some(
+                fields
+                    .iter()
+                    .map(rawr_import_model::surface::adapter::Field::ty),
+            ),
             Self::Types(_) | Self::Empty => None,
         };
         types
@@ -33087,7 +33095,7 @@ mod tests {
             LIFECYCLE_PROFILE_RUNNER_MAIN,
         ];
         #[cfg(feature = "test-fixtures")]
-        sources.push(rawr_import::profile::FIXTURE_LIFECYCLE_SOURCE);
+        sources.push(rawr_import_model::profile::FIXTURE_LIFECYCLE_SOURCE);
         for source in sources {
             let source = std::str::from_utf8(source).expect("runner source is UTF-8");
             let bare = source

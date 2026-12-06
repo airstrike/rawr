@@ -24,7 +24,7 @@ unicode-hosts = ["dep:icu_collections", "dep:icu_normalizer", "dep:idna_adapter"
 # Unicode identifier classes for package, target and feature names (`xid`).
 # Every command that reads manifests has it; a project's runner does not.
 unicode-names = ["dep:unicode-ident"]
-test-fixtures = ["unicode-hosts", "unicode-names"]
+test-fixtures = ["unicode-hosts", "unicode-names", "rawr-import-model/test-fixtures"]
 
 [dependencies]
 anstream = { version = "1.0.0", default-features = false }
@@ -40,6 +40,7 @@ memchr = { version = "2", default-features = false, features = ["std"] }
 rawr-location = { path = "../location" }
 rawr-canonical = { path = "../canonical" }
 rawr-identity = { path = "../identity" }
+rawr-import-model = { path = "model" }
 rawr-import-vocabulary = { path = "vocabulary" }
 rawr-toml = { path = "../toml" }
 rawr-std-table = { path = "../std-table" }
@@ -75,6 +76,8 @@ sha2 = { version = "0.10", features = ["asm"] }
 # The crate's own tests read manifests as every command does, so a focused
 # `cargo test -p rawr-import` needs no flags.
 rawr-import = { path = ".", features = ["unicode-hosts", "unicode-names"] }
+# The model's fixtures (`test_fixture`, the carrier's and the profiles').
+rawr-import-model = { path = "model", features = ["test-fixtures"] }
 # The test store (`env::isolate_for_tests`), kept out of the real home.
 rawr-location = { path = "../location", features = ["test-fixtures"] }
 nix = { version = "0.27.1", features = ["fs", "poll", "process", "signal", "socket", "time", "user"] }

@@ -609,8 +609,8 @@ pub(crate) enum Resolved {
 /// code uses of the marked modules, whose new names need their bodies
 /// (#1807).
 pub(crate) struct Stopped {
-    pub(crate) instances: crate::record::Record,
-    pub(crate) uses: Option<crate::uses::Uses>,
+    pub(crate) instances: rawr_import_model::record::Record,
+    pub(crate) uses: Option<rawr_import_model::uses::Uses>,
     /// The rows of calls each unit's check wrote, by its package id, when
     /// the build stopped for the crates whose cells were missing
     /// (D1132.1).
@@ -1606,7 +1606,7 @@ pub(crate) struct Shared {
 struct Materials {
     document: Vec<u8>,
     external: Vec<crate::extract::ExternalBinding>,
-    context: crate::api::Context,
+    context: rawr_import_model::api::Context,
 }
 
 impl Evaluation {
@@ -1917,12 +1917,10 @@ impl SharedReady {
             Ok(materials) => &materials.context,
             Err(memo) => memo.context(),
         };
-        let semantic =
-            serde_json::to_vec(&crate::api::semantic::Context(context)).map_err(|error| {
-                crate::Error::Extraction {
-                    code: "semantic-api-context",
-                    reason: error.to_string().into_boxed_str(),
-                }
+        let semantic = serde_json::to_vec(&rawr_import_model::api::semantic::Context(context))
+            .map_err(|error| crate::Error::Extraction {
+                code: "semantic-api-context",
+                reason: error.to_string().into_boxed_str(),
             })?;
         let mut request = Sha256::new();
         request.update(b"rawr.bindings.api/v3");

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawr_import::crate_demand::{Demanded, Level};
+use rawr_import_model::crate_demand::{Demanded, Level};
 use rawr_import_vocabulary::limits::Limits;
 
 use super::graph::Graph;
@@ -597,8 +597,8 @@ impl Graph {
                 }
             }
         }
-        rawr_import::crate_demand::join(&mut paths);
-        rawr_import::crate_demand::drop_qualifiers(&paths)
+        rawr_import_model::crate_demand::join(&mut paths);
+        rawr_import_model::crate_demand::drop_qualifiers(&paths)
     }
 }
 
@@ -971,7 +971,7 @@ impl Copies {
     pub fn keep_calls(&self, rows: &[(Box<str>, String)]) -> std::io::Result<usize> {
         let mut kept = 0;
         for (package, text) in rows {
-            let Some(directory) = rawr_import::record::package_directory(package) else {
+            let Some(directory) = rawr_import_model::record::package_directory(package) else {
                 continue;
             };
             let Some((_, file)) = self

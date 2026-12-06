@@ -18,15 +18,15 @@ pub struct Kept {
     crate_indexes: Option<fn() -> Option<std::path::PathBuf>>,
     /// The native items of the runner the program last ran on, which a
     /// check asks whether it holds each crate generic use (D1120.2).
-    runner: Option<std::sync::Arc<rawr_import::surface::Kept>>,
+    runner: Option<std::sync::Arc<rawr_import_model::surface::Kept>>,
 }
 
 /// One registry with a contract's facades installed.
 struct Installed {
     /// The compiler's own registry it was installed over.
     host: Shared<host::Registry>,
-    contract: rawr_import::contract::fingerprint::Fingerprint,
-    api: rawr_import::api::Fingerprint,
+    contract: rawr_import_model::contract::fingerprint::Fingerprint,
+    api: rawr_import_model::api::Fingerprint,
     registry: Shared<host::Registry>,
     /// What installing it charged the check's allocation, in items and
     /// bytes, which each check that shares it charges again.
@@ -64,12 +64,15 @@ impl Kept {
     /// round. `None` on a start, which builds a runner from the program's
     /// own demand.
     #[doc(hidden)]
-    pub fn hold_runner(&mut self, runner: Option<std::sync::Arc<rawr_import::surface::Kept>>) {
+    pub fn hold_runner(
+        &mut self,
+        runner: Option<std::sync::Arc<rawr_import_model::surface::Kept>>,
+    ) {
         self.runner = runner;
     }
 
     /// The native items of the runner the session runs the program on.
-    pub(super) fn runner(&self) -> Option<&std::sync::Arc<rawr_import::surface::Kept>> {
+    pub(super) fn runner(&self) -> Option<&std::sync::Arc<rawr_import_model::surface::Kept>> {
         self.runner.as_ref()
     }
 
@@ -99,7 +102,7 @@ impl Kept {
     pub(super) fn registry(
         &self,
         host: &Shared<host::Registry>,
-        contract: &rawr_import::Contract<rawr_import::Classified>,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     ) -> Option<(&Shared<host::Registry>, (usize, usize))> {
         let installed = self.installed.as_ref()?;
         (Shared::ptr_eq(&installed.host, host)
@@ -113,7 +116,7 @@ impl Kept {
     pub(super) fn keep(
         &mut self,
         host: Shared<host::Registry>,
-        contract: &rawr_import::Contract<rawr_import::Classified>,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
         registry: Shared<host::Registry>,
         charged: (usize, usize),
     ) {

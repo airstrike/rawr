@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api;
 use crate::cargo;
 use crate::{Error, Result};
+use rawr_import_model::api;
 use rawr_import_vocabulary::api::{identity, ledger, model};
 
 const CANONICAL_EVIDENCE_ITEMS: usize = 25_000_000;
@@ -34,11 +34,6 @@ pub(crate) mod sidecar;
 
 pub(crate) use reads::Reading;
 
-/// The extraction protocol, which names the format directory under rawr's
-/// home that holds its stores (`bindings::format`). The driver's
-/// `PROTOCOL_SCHEMA` (`driver/src/{main, compiler}.rs`) and
-/// `cargo/toolchain.rs`'s `SUPPORTED_PROBE_PROTOCOL` are the same number.
-pub const PROTOCOL: u32 = 122;
 #[cfg(feature = "rustc-driver")]
 pub(crate) use reads::Reads;
 
@@ -60,7 +55,7 @@ pub(crate) enum Publication {
         graph: api::Graph,
         input: crate::input::Baseline,
         context: crate::context::Context,
-        api: crate::node::Validated<api::cached::Product>,
+        api: crate::node::Validated<crate::api::cached::Product>,
     },
 }
 
@@ -72,13 +67,13 @@ pub struct CanonicalizationEvidence {
     #[cfg(test)]
     counters: EvidenceCounters,
     #[cfg(all(test, feature = "rustc-driver"))]
-    stages: crate::classify::instrumentation::EvidenceStages,
+    stages: rawr_import_model::classify::instrumentation::EvidenceStages,
 }
 
 #[cfg(feature = "rustc-driver")]
 struct EvidenceCapability {
     publication: Publication,
-    session: crate::classify::instrumentation::EvidenceSession,
+    session: rawr_import_model::classify::instrumentation::EvidenceSession,
 }
 
 #[cfg(all(feature = "rustc-driver", feature = "test-fixtures"))]
@@ -156,7 +151,7 @@ pub fn from_resolution(
     lane: &mut cargo::Lane,
     native: &crate::process::Native,
     limits: &cargo::Limits,
-) -> Result<api::fresh::Fresh> {
+) -> Result<crate::api::fresh::Fresh> {
     resolution.publication(lane, native, limits, |resolution| {
         resolution.into_extraction(limits)?.publish(limits)
     })
@@ -185,9 +180,9 @@ pub(crate) fn from_owner_parts(
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::fresh::Fresh> {
+) -> Result<crate::api::fresh::Fresh> {
     let policy_identity = policy.cache_identity()?;
-    let (product, graph) = api::cached::evaluate_owner(
+    let (product, graph) = crate::api::cached::evaluate_owner(
         context,
         request,
         &policy_identity,
@@ -230,7 +225,7 @@ pub(crate) fn from_owner_parts(
             operation: "API successor retention",
             source: Box::new(source),
         })?;
-    api::fresh::Fresh::evaluated_retained(graph, proof, context.clone(), &product, successor)
+    crate::api::fresh::Fresh::evaluated_retained(graph, proof, context.clone(), &product, successor)
         .map_err(|source| Error::Node {
             operation: "API retained chain",
             source: Box::new(source),
@@ -245,7 +240,7 @@ pub(crate) fn from_owner_parts(
     reason = "materialization consumes the complete owner observations"
 )]
 pub(crate) fn materialize_owner(
-    basis: api::retained::Basis<'_>,
+    basis: crate::api::retained::Basis<'_>,
     metadata: &cargo::unit::Metadata,
     build_unit: &cargo::unit::BuildGraph,
     selected: &[cargo::Selection],
@@ -270,7 +265,7 @@ pub(crate) fn materialize_owner(
     )?;
     // A graph of the same content kept under another build needs only
     // this build's invocations, which the handshakes name.
-    if let api::retained::Basis::Kept { graph, .. } = basis {
+    if let crate::api::retained::Basis::Kept { graph, .. } = basis {
         let invocations = capture.invocations()?;
         let home = crate::store::api_home();
         if let Some(framed) = capture
@@ -304,10 +299,10 @@ pub(crate) fn retain_from_owner_parts(
     input: crate::input::stored::Completed,
     policy: &Policy,
     memo: impl FnOnce(&[u8; 32]) -> Option<[u8; 32]>,
-    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
-) -> Result<api::retained::Continuation> {
+    materialize: impl FnOnce(crate::api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
+) -> Result<crate::api::retained::Continuation> {
     let policy_identity = policy.cache_identity()?;
-    api::cached::retain_owner(
+    crate::api::cached::retain_owner(
         context,
         request,
         &policy_identity,
@@ -316,7 +311,9 @@ pub(crate) fn retain_from_owner_parts(
         || memo(&policy_identity),
         materialize,
         |owner, product, retained, graph| {
-            api::retained::Continuation::capture(context, owner, input, product, retained, graph)
+            crate::api::retained::Continuation::capture(
+                context, owner, input, product, retained, graph,
+            )
         },
     )
     .map_err(|source| Error::Node {
@@ -330,7 +327,7 @@ pub(crate) fn retain_from_owner_parts(
 /// project's unit graph instead of a build (`crate::bindings`).
 #[cfg(feature = "rustc-driver")]
 pub(crate) fn materialize_shared(
-    basis: api::retained::Basis<'_>,
+    basis: crate::api::retained::Basis<'_>,
     document: &[u8],
     external: Vec<ExternalBinding>,
     context: &api::Context,
@@ -395,8 +392,8 @@ pub(crate) fn retain_shared(
     proof: crate::input::proof::Proof,
     policy: &Policy,
     limits: &cargo::Limits,
-    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
-) -> Result<api::retained::Continuation> {
+    materialize: impl FnOnce(crate::api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
+) -> Result<crate::api::retained::Continuation> {
     let node_error = |operation: &'static str| {
         move |source| Error::Node {
             operation,
@@ -406,14 +403,14 @@ pub(crate) fn retain_shared(
     let policy_identity = policy.cache_identity()?;
     let retention = crate::node::read_set::Retention::from_validated(parent.as_ref(), None)
         .map_err(node_error("shared bindings retention"))?;
-    api::cached::retain_under(
+    crate::api::cached::retain_under(
         context,
         request,
         &policy_identity,
         crate::node::Parent::validated(parent.as_ref()),
         &retention,
         || {
-            Some(api::memo::shared_key(
+            Some(crate::api::memo::shared_key(
                 request,
                 &policy_identity,
                 &context.identity(),
@@ -422,7 +419,7 @@ pub(crate) fn retain_shared(
         },
         materialize,
         |product, retained, graph| {
-            api::retained::Continuation::capture_shared(
+            crate::api::retained::Continuation::capture_shared(
                 context, parent, proof, product, retained, graph,
             )
         },
@@ -438,7 +435,7 @@ pub fn measure_canonicalization(
     native: &crate::process::Native,
     limits: &cargo::Limits,
 ) -> Result<CanonicalizationEvidence> {
-    let session = crate::classify::instrumentation::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
     let resolution = request.resolve_evidence(lane, native, limits, &session)?;
     resolution.publication(lane, native, limits, |resolution| {
         let publication = resolution.into_extraction_uncached(limits)?;
@@ -491,7 +488,7 @@ pub fn verify_facade_surface(
     expected_items: &[&str],
     rejected_paths: &[&str],
 ) -> Result<()> {
-    let session = crate::classify::instrumentation::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
     let resolution = request.resolve_evidence(lane, native, limits, &session)?;
     resolution.publication(lane, native, limits, |resolution| {
         let publication = resolution.into_extraction_uncached(limits)?;
@@ -526,11 +523,11 @@ impl FacadeSurfaceEvidenceCapability {
         let graph = canonicalize_document(document, invocations, policy, &context, limits)?;
         input.prove(limits)?;
         let contract = graph
-            .classify(&crate::classify::Policy::standard(), limits)
+            .classify(&rawr_import_model::classify::Policy::standard(), limits)
             .map_err(|error| extraction("bindings-surface-classification", &error.to_string()))?;
-        let bytes = crate::surface::facade::Plan::encode(&contract)
+        let bytes = rawr_import_model::surface::facade::Plan::encode(&contract)
             .map_err(|error| extraction("bindings-surface-encoding", &error.to_string()))?;
-        let plan = crate::surface::facade::Plan::decode(&bytes)
+        let plan = rawr_import_model::surface::facade::Plan::decode(&bytes)
             .map_err(|error| extraction("bindings-surface-decoding", &error.to_string()))?;
         let mut facades = plan.facades().filter(|facade| facade.root() == root);
         let facade = facades.next().ok_or_else(|| {
@@ -586,7 +583,7 @@ impl ClassificationEvidenceCapability {
         input.prove(limits)?;
         let evidence = graph
             .into_classification_evidence()
-            .measure(&crate::classify::Policy::standard())
+            .measure(&rawr_import_model::classify::Policy::standard())
             .map_err(|error| extraction("classification-evidence", &error.to_string()))?;
         let retained = evidence.graph_retained;
         eprintln!(
@@ -636,7 +633,7 @@ impl ClassificationEvidenceCapability {
             evidence.associated,
             evidence.classifier_new_items,
             evidence.final_items,
-            crate::classify::EVIDENCE_RETAINED_ITEMS,
+            rawr_import_model::classify::EVIDENCE_RETAINED_ITEMS,
             limits.item_limit(),
         );
         eprintln!(
@@ -649,7 +646,7 @@ impl ClassificationEvidenceCapability {
             evidence.bytes.canonical,
             evidence.final_bytes,
             evidence.scratch_high_water_bytes,
-            crate::classify::EVIDENCE_RETAINED_BYTES,
+            rawr_import_model::classify::EVIDENCE_RETAINED_BYTES,
             limits.byte_limit(),
         );
         eprintln!(
@@ -1000,7 +997,7 @@ impl Publication {
             input,
             policy,
         } = self.into_direct()?;
-        let (product, graph) = api::cached::evaluate(
+        let (product, graph) = crate::api::cached::evaluate(
             &dag.context,
             dag.request.as_bytes(),
             &policy.cache_identity()?,
@@ -1030,7 +1027,7 @@ impl Publication {
         })
     }
 
-    fn publish(self, limits: &cargo::Limits) -> Result<api::fresh::Fresh> {
+    fn publish(self, limits: &cargo::Limits) -> Result<crate::api::fresh::Fresh> {
         match self {
             Self::Direct(DirectPublication {
                 context,
@@ -1049,7 +1046,9 @@ impl Publication {
                 api,
             } => {
                 let proof = input.prove(limits)?;
-                Ok(api::fresh::Fresh::evaluated(graph, proof, context, &api))
+                Ok(crate::api::fresh::Fresh::evaluated(
+                    graph, proof, context, &api,
+                ))
             }
         }
     }
@@ -1331,7 +1330,7 @@ struct FixedClosure {
 enum SealMode<'evidence> {
     Direct,
     #[cfg(feature = "rustc-driver")]
-    Evidence(&'evidence crate::classify::instrumentation::EvidenceSession),
+    Evidence(&'evidence rawr_import_model::classify::instrumentation::EvidenceSession),
     #[cfg(not(feature = "rustc-driver"))]
     Marker(std::marker::PhantomData<&'evidence ()>),
 }
@@ -2015,7 +2014,10 @@ impl Allocation {
     }
 
     #[cfg(feature = "rustc-driver")]
-    fn report_evidence(&self, stages: crate::classify::instrumentation::EvidenceStages) {
+    fn report_evidence(
+        &self,
+        stages: rawr_import_model::classify::instrumentation::EvidenceStages,
+    ) {
         let Some(evidence) = self.evidence else {
             return;
         };
@@ -2707,7 +2709,7 @@ pub(crate) fn canonicalize(
 /// canonicalizations kept.
 #[cfg(feature = "rustc-driver")]
 fn materialize_document(
-    basis: api::retained::Basis<'_>,
+    basis: crate::api::retained::Basis<'_>,
     document: protocol::Document,
     invocations: Invocations,
     policy: &Policy,
@@ -2717,7 +2719,7 @@ fn materialize_document(
 ) -> Result<api::Graph> {
     let resolved;
     let stored = match basis {
-        api::retained::Basis::Sidecars => {
+        crate::api::retained::Basis::Sidecars => {
             return canonicalize_document_borrowed(
                 document,
                 invocations,
@@ -2727,8 +2729,8 @@ fn materialize_document(
                 reading,
             );
         }
-        api::retained::Basis::Stored(stored) => stored,
-        api::retained::Basis::Kept { product, .. } => {
+        crate::api::retained::Basis::Stored(stored) => stored,
+        crate::api::retained::Basis::Kept { product, .. } => {
             crate::progress::unframed_graph();
             resolved = product.resolve().map_err(|source| Error::Node {
                 operation: "read back the stored API",
@@ -2929,7 +2931,7 @@ fn canonicalize_evidence_document(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-    session: &crate::classify::instrumentation::EvidenceSession,
+    session: &rawr_import_model::classify::instrumentation::EvidenceSession,
 ) -> Result<CanonicalizationEvidence> {
     let Invocations {
         authority,
@@ -2939,7 +2941,7 @@ fn canonicalize_evidence_document(
     let mut allocation = allocation.into_evidence(limits, population)?;
     allocation.retain(policy.usage)?;
     let result = session.observe_inline(
-        crate::classify::instrumentation::EvidenceInlineStage::Canonicalization,
+        rawr_import_model::classify::instrumentation::EvidenceInlineStage::Canonicalization,
         || {
             canonicalize_fragments(
                 document.fragments,
@@ -3664,7 +3666,7 @@ impl Candidate {
         allocation: &mut Allocation,
     ) -> Result<Self> {
         Self::from_fragments_on(
-            crate::parallel::workers(),
+            rawr_import_model::parallel::workers(),
             fragments,
             catalog,
             limits,
@@ -3684,7 +3686,7 @@ impl Candidate {
         allocation: &mut Allocation,
     ) -> Result<Self> {
         let account = allocation.worker();
-        let (reads, accounts) = crate::parallel::map_owned_with_on(
+        let (reads, accounts) = rawr_import_model::parallel::map_owned_with_on(
             workers,
             fragments,
             || account.worker(),
@@ -3732,7 +3734,7 @@ impl Candidate {
         allocation: &mut Allocation,
         reading: &Reading,
     ) -> Result<(Vec<fragment::Read>, Vec<Allocation>, fragment::Kept, usize)> {
-        let workers = crate::parallel::workers();
+        let workers = rawr_import_model::parallel::workers();
         let kept = reading.bodies(catalog, limits);
         let fragments = keyed
             .into_iter()
@@ -3745,7 +3747,7 @@ impl Candidate {
             })
             .collect::<Vec<_>>();
         let account = allocation.worker();
-        let (reads, accounts) = crate::parallel::map_owned_with_on(
+        let (reads, accounts) = rawr_import_model::parallel::map_owned_with_on(
             workers,
             fragments,
             || account.worker(),
@@ -4775,7 +4777,7 @@ mod implementation_join_tests {
         ];
         assert!(matches!(
             reconcile_implementations(&mut rows, &mut Allocation::refused()),
-            Err(Error::Api(crate::api::Error::Refused { operation })) if operation == super::REFUSED_ACCOUNT_OPERATION
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation })) if operation == super::REFUSED_ACCOUNT_OPERATION
         ));
         assert_eq!(rows.len(), 2, "a refused account grows nothing");
     }
@@ -6970,8 +6972,8 @@ mod allocation {
     use serde::Serialize;
 
     use super::{enqueue_fixed, Allocation, PolicyUsage, RawBody, REFUSED_ACCOUNT_OPERATION};
-    use crate::api;
     use crate::Error;
+    use rawr_import_model::api;
 
     fn is_refused_account(error: &api::Error) -> bool {
         matches!(error, api::Error::Refused { operation } if *operation == REFUSED_ACCOUNT_OPERATION)
@@ -7340,7 +7342,7 @@ mod support_closure_tests {
         let before = allocation.usage();
         assert!(matches!(
             enqueue_fixed(&mut queue, 7, &mut allocation),
-            Err(crate::Error::Api(crate::api::Error::Refused { operation }))
+            Err(crate::Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == super::REFUSED_ACCOUNT_OPERATION
         ));
         assert!(queue.is_empty());

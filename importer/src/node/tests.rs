@@ -5898,7 +5898,8 @@ fn a_store_keeps_each_current_schema_of_a_kind_and_evicts_older_ones() {
 #[test]
 fn a_resolved_entry_of_an_older_surface_schema_evicts() {
     const RESOLVED: u32 = crate::composition::RESOLVED_SCHEMA;
-    const OLDER: u32 = crate::composition::resolved_schema(crate::surface::SURFACE_SCHEMA - 1);
+    const OLDER: u32 =
+        crate::composition::resolved_schema(rawr_import_model::surface::SURFACE_SCHEMA - 1);
     let root = temporary("store-older-surface");
     let context = prepare_fixture(&root);
     let store = context.open_store().expect("the store opens");

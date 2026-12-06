@@ -14,7 +14,7 @@ use rawr_import_vocabulary::api::identity::Definition as Id;
 use rawr_import_vocabulary::api::ledger::Lookup;
 use rawr_import_vocabulary::api::{ledger, model};
 
-type Graph = rawr_import::api::Graph;
+type Graph = rawr_import_model::api::Graph;
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -372,7 +372,7 @@ fn extract_selecting(project: &Project, selected: &[(&str, &str)], demand: &[&[&
     for path in demand {
         request = request.demand(
             path.iter().copied(),
-            rawr_import::crate_demand::Level::Selected,
+            rawr_import_model::crate_demand::Level::Selected,
         );
     }
     let mut lane = crate::shared::lane();

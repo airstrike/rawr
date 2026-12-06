@@ -1222,11 +1222,12 @@ mod tests {
         fs::write(&candidate_path, "candidate").expect("candidate source writes");
         let candidate_path =
             fs::canonicalize(candidate_path).expect("candidate source canonicalizes");
-        let candidate = current
-            .clone()
-            .with_imported([rawr_import::input::proof::Watch::Exact(
-                candidate_path.clone(),
-            )]);
+        let candidate =
+            current
+                .clone()
+                .with_imported([rawr_import_model::input::proof::Watch::Exact(
+                    candidate_path.clone(),
+                )]);
         let mut filter = Filter::direct(current);
         let change = super::input::Change::from_event(
             &Event::new(EventKind::Modify(ModifyKind::Any)).add_path(candidate_path.clone()),
@@ -1318,7 +1319,7 @@ mod tests {
         let inputs = fixture
             .inputs
             .clone()
-            .with_imported([rawr_import::input::proof::Watch::Exact(missing)]);
+            .with_imported([rawr_import_model::input::proof::Watch::Exact(missing)]);
 
         assert!(!root.join("absent").exists());
         let adapter = Adapter::open_inputs(inputs, Duration::ZERO)
@@ -1338,7 +1339,7 @@ mod tests {
         let candidate = |path: std::path::PathBuf| {
             current
                 .clone()
-                .with_imported([rawr_import::input::proof::Watch::Tree(path)])
+                .with_imported([rawr_import_model::input::proof::Watch::Tree(path)])
         };
         let mut adapter = direct(current.clone());
         let first_stage = adapter.prepare_inputs(candidate(first.clone())).unwrap();
@@ -1394,7 +1395,7 @@ mod tests {
     /// nothing under `target` reaches it.
     #[test]
     fn a_package_s_watched_set_names_its_inputs_and_leaves_out_its_target() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("package-target");
         let root = fs::canonicalize(&fixture.root).unwrap();
         let target = root.join("target");
@@ -1536,7 +1537,7 @@ mod tests {
             written
                 .iter()
                 .cloned()
-                .map(rawr_import::input::proof::Watch::Exact),
+                .map(rawr_import_model::input::proof::Watch::Exact),
         )
         .outside(std::slice::from_ref(&target))
         .with_checkouts(&[root.join("home/registry/src")]);
@@ -1582,10 +1583,13 @@ mod tests {
         let fixture = Fixture::new("absent-config");
         let root = fs::canonicalize(&fixture.root).unwrap();
         let config = root.join(".cargo/nested/config.toml");
-        let inputs = fixture
-            .inputs
-            .clone()
-            .with_imported([rawr_import::input::proof::Watch::Exact(config.clone())]);
+        let inputs =
+            fixture
+                .inputs
+                .clone()
+                .with_imported([rawr_import_model::input::proof::Watch::Exact(
+                    config.clone(),
+                )]);
         assert!(inputs.contains(&config));
         assert!(!inputs.contains(&root.join(".cargo")));
         let mut adapter = direct(inputs.clone());
@@ -1642,7 +1646,7 @@ mod tests {
         let inputs = fixture
             .inputs
             .clone()
-            .with_imported([rawr_import::input::proof::Watch::Tree(tree.clone())]);
+            .with_imported([rawr_import_model::input::proof::Watch::Tree(tree.clone())]);
         let mut adapter = direct(inputs.clone());
         assert_eq!(adapter.watch.roots.get(&root), Some(&false));
         let now = Instant::now();
@@ -1673,7 +1677,7 @@ mod tests {
             fixture
                 .inputs
                 .clone()
-                .with_imported([rawr_import::input::proof::Watch::Exact(
+                .with_imported([rawr_import_model::input::proof::Watch::Exact(
                     parent.join("config.toml"),
                 )]);
         let mut adapter = transport(inputs, true);
@@ -1715,7 +1719,7 @@ mod tests {
 
     #[test]
     fn resident_native_invalidation_survives_notice_coalescing_and_input_commit() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-watermark");
         let native = fixture.source.with_file_name("native.rs");
         let inputs = fixture
@@ -1757,7 +1761,7 @@ mod tests {
     #[test]
     fn ancestor_attribute_change_keeps_resident_but_input_attribute_change_does_not() {
         use notify::event::MetadataKind;
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-ancestor-attribute");
         let cache = fixture.source.parent().unwrap().join("registry");
         let native = cache.join("src/crate/lib.rs");
@@ -1838,7 +1842,7 @@ mod tests {
 
     #[test]
     fn resident_staged_source_role_cannot_hide_current_or_staged_native_overlap() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-overlap");
         let source = fixture.inputs.clone();
         let native = source
@@ -1883,7 +1887,7 @@ mod tests {
 
     #[test]
     fn resident_rename_keeps_mixed_native_paths_dirty_in_both_filters() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-mixed-rename");
         let current = fixture.inputs.clone();
         let native = fixture.source.with_file_name("native");
@@ -1929,7 +1933,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resident_symlink_replacement_preserves_native_identity_in_both_filters() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::os::unix::fs::symlink;
 
         let fixture = Fixture::new("resident-native-symlink");
@@ -1977,7 +1981,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resident_symlink_ancestor_preserves_native_identity_through_event_aliases() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::os::unix::fs::symlink;
 
         let fixture = Fixture::new("resident-native-ancestor-symlink");
@@ -2030,7 +2034,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resident_symlink_directory_data_and_metadata_revoke_exact_descendants() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::os::unix::fs::symlink;
 
         let fixture = Fixture::new("resident-directory-identity");

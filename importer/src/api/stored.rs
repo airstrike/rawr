@@ -1,6 +1,6 @@
 //! A stored API's selected ledger read back: the scan that bounds the
 //! decoding, and the decoding, which a replay hands the model
-//! ([`super::Graph::replay`]).
+//! ([`rawr_import_model::api::Graph::replay`]).
 //!
 //! The selected ledger names the definitions and implementations it keeps
 //! as runs of their places in the canonical body, and each path as a run of
@@ -17,8 +17,8 @@ use std::ops::Range;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::{selected, semantic, Ledgers, StoredGraph};
 use crate::extract::{protocol, sidecar};
+use rawr_import_model::api::{selected, semantic, Ledgers, StoredGraph};
 use rawr_import_vocabulary::api::{keyed, ledger, model};
 
 /// The stored selected ledger, its ledgers read only once its unit table is.

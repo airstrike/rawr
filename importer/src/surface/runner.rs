@@ -1,9 +1,10 @@
 //! The runner a sealed demand's generation request renders from: its
 //! brand's callbacks, or inputs an audited compiled integration owns.
 
-use super::{facade, Demand, Error, Request, Sealed};
+use super::facade;
 use crate::bridge::request;
 use crate::node;
+use rawr_import_model::surface::{Demand, Error, Request, Sealed};
 
 /// A sealed demand with the runner it selects. Owned runner inputs come
 /// with the facade node they were taken from, which the generated profile
@@ -40,7 +41,7 @@ impl<B> Selection<B> {
         demand: Demand<Sealed, B>,
         compile_snapshot: bool,
         facade: &facade::cached::Cached,
-        contract: &node::Evaluated<crate::Contract<crate::Classified>>,
+        contract: &node::Evaluated<rawr_import_model::Contract<rawr_import_model::Classified>>,
     ) -> Result<Self, Error> {
         Self::trusted_parts(
             demand,
@@ -58,7 +59,7 @@ impl<B> Selection<B> {
         demand: Demand<Sealed, B>,
         compile_snapshot: bool,
         facade: &facade::cached::Cached,
-        contract: crate::contract::fingerprint::Fingerprint,
+        contract: rawr_import_model::contract::fingerprint::Fingerprint,
         supplied: &node::Chain,
     ) -> Result<Self, Error> {
         if demand.contract_fingerprint() != contract {
@@ -92,7 +93,7 @@ impl<B> Selection<B> {
     ) -> Result<Request<B>, request::Error> {
         let request = self.demand.into_request();
         match self.provenance {
-            None if request.runner.is_none() => Ok(request),
+            None if !request.owns_runner() => Ok(request),
             None => Err(ancestry()),
             Some(provenance) => {
                 let chain = profile.ok_or_else(ancestry)?;

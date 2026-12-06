@@ -21,7 +21,7 @@ fn admitted_runner_invokes_an_exact_compiled_adapter_and_rejects_wrong_arity() {
     drop(lane);
 
     let process = rawr_import::process::Owner::new(&root).expect("the process owner binds");
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let mut candidate = built
         .bootstrap(&mut supervisor, p3::snapshot_transport(), &process)
         .expect("the invocation runner admits");

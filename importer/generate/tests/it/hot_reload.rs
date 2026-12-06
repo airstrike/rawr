@@ -19,7 +19,7 @@ fn same_surface_hot_admits_and_changed_surface_returns_one_cold_continuation() {
     drop(lane);
 
     let process = rawr_import::process::Owner::new(&root).expect("the process owner binds");
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let mut current = built
         .bootstrap(&mut supervisor, initial_snapshot, &process)
         .expect("the initial runner admits");

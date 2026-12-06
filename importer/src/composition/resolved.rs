@@ -11,8 +11,9 @@
 //! else is a miss and the full path runs unchanged.
 
 use super::{Facade, Generic, Profile};
+use crate::checked;
 use crate::node::{self, staging::Outcome, staging::Owned, staging::Recipe};
-use crate::{checked, surface};
+use rawr_import_model::surface;
 
 const DOMAIN: &[u8] = b"rawr.surface.resolved/v1";
 
@@ -50,8 +51,11 @@ impl node::Value for Product {
 }
 
 fn authority(
-    policy: &crate::classify::Policy,
-    profile: (crate::profile::Identity, crate::profile::Version),
+    policy: &rawr_import_model::classify::Policy,
+    profile: (
+        rawr_import_model::profile::Identity,
+        rawr_import_model::profile::Version,
+    ),
     snapshot: surface::Snapshot,
 ) -> Result<Vec<u8>, node::Error> {
     let failure = |error: &dyn std::fmt::Display| node::Error::Transform(error.to_string().into());
@@ -88,11 +92,11 @@ impl Lookup<'_> {
 /// One resolved warm launch: the same values the full path hands its consumer.
 pub struct Warm<B> {
     /// Sealed demand with the trusted runner inputs selected.
-    pub demand: surface::runner::Selection<B>,
+    pub demand: crate::surface::runner::Selection<B>,
     /// Framework profile contract under its current node.
-    pub profile: node::Evaluated<crate::profile::Contract>,
+    pub profile: node::Evaluated<rawr_import_model::profile::Contract>,
     /// Canonical compiler facade.
-    pub facade: surface::facade::cached::Cached,
+    pub facade: crate::surface::facade::cached::Cached,
     /// Retained checked output for the profile continuation.
     pub checked: checked::Retained,
     /// Native-input proof published from the revalidated owner.
@@ -101,7 +105,7 @@ pub struct Warm<B> {
     /// the start's path ([`crate::api::retained::Kept::keep`]).
     pub graph: crate::api::retained::Deferred,
     /// Raw API identity recorded with the resolved product.
-    pub api: crate::api::Fingerprint,
+    pub api: rawr_import_model::api::Fingerprint,
 }
 
 /// Reuse the sealed resolved demand when every input is unchanged. A miss
@@ -109,14 +113,14 @@ pub struct Warm<B> {
 #[cfg(feature = "rustc-driver")]
 pub fn resolve_api_semantic<B, E, T>(
     api: crate::api::retained::Continuation,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
     snapshot: surface::Snapshot,
     limits: &crate::cargo::Limits,
-    brand: impl FnOnce(&surface::facade::cached::Cached) -> Result<B, E>,
+    brand: impl FnOnce(&crate::surface::facade::cached::Cached) -> Result<B, E>,
 ) -> Result<Result<Warm<B>, crate::api::retained::Continuation>, checked::Evaluation<E>>
 where
-    T: crate::profile::trusted::Operations,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     let cache =
         |error: node::Error| checked::Evaluation::Cache(checked::Error::Node(Box::new(error)));
@@ -174,7 +178,7 @@ where
         let Outcome::Hit(Owned::Current(generic)) = lookup.at::<Generic>(&input, &generic)? else {
             return Ok(None);
         };
-        let facade = surface::facade::cached::authority(resolution.contract().as_bytes())?;
+        let facade = crate::surface::facade::cached::authority(resolution.contract().as_bytes())?;
         let parent = node::Parent::validated(&generic);
         let Outcome::Hit(Owned::Current(facade)) =
             lookup.at::<Facade>(&[node::staging::Input::current(&parent)], &facade)?
@@ -188,7 +192,7 @@ where
         let profile_parts = profile
             .value()
             .owned_resolved(profile_identity.0, profile_identity.1, resolution)
-            .map_err(crate::profile::Error::fresh)
+            .map_err(rawr_import_model::profile::Error::fresh)
             .map_err(|error| failure(&error))?;
         let authority = checked::authority(
             resolution.contract(),
@@ -237,7 +241,7 @@ where
     let profile =
         node::Evaluated::validated(context.clone(), &profile, profile_parts.into_contract());
     let generic = node::Chain::validated(context.clone(), &generic);
-    let facade = surface::facade::cached::Cached::from_validated(context.clone(), facade);
+    let facade = crate::surface::facade::cached::Cached::from_validated(context.clone(), facade);
     let contract = resolution.contract();
     let demand = checked
         .value()
@@ -249,7 +253,7 @@ where
         )
         .map_err(checked::Evaluation::Cache)?;
     let demand =
-        surface::runner::Selection::trusted_parts(demand, true, &facade, contract, &generic)
+        crate::surface::runner::Selection::trusted_parts(demand, true, &facade, contract, &generic)
             .map_err(|error| checked::Evaluation::Cache(checked::Error::Surface(error)))?;
     let checked = <checked::Retained as checked::retained::Output>::complete(
         context,
@@ -274,13 +278,15 @@ where
 /// Seal the resolved demand after the full path, under the API node of the
 /// contract that resolved it. An existing product is kept as is.
 pub fn record<B, T>(
-    fresh: &crate::api::fresh::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
-    demand: &crate::Demand<crate::Sealed, B>,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
+    fresh: &crate::api::fresh::Fresh<
+        node::Evaluated<rawr_import_model::Contract<rawr_import_model::Classified>>,
+    >,
+    demand: &rawr_import_model::Demand<rawr_import_model::Sealed, B>,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
 ) -> Result<(), checked::Error>
 where
-    T: crate::profile::trusted::Operations,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     let Some(api) = fresh.api_chain() else {
         return Ok(());
@@ -322,14 +328,20 @@ mod tests {
         let root = Root::new();
         let limits = crate::cargo::Limits::standard();
         let contract = graph(&root.0, &Arc::new(AtomicUsize::new(0)), &limits)
-            .classify(&crate::classify::Policy::standard(), &limits)
+            .classify(&rawr_import_model::classify::Policy::standard(), &limits)
             .expect("fixture contract");
         let source = snapshot(&limits);
         let sealed = demand(contract.value(), source, &limits);
         let (bytes, retained) = (sealed.canonical_bytes(), sealed.cached_retained_usage());
-        let cached =
-            crate::Demand::replay_cached(bytes, retained, (), contract.value(), source, &limits)
-                .expect("contract replay");
+        let cached = rawr_import_model::Demand::replay_cached(
+            bytes,
+            retained,
+            (),
+            contract.value(),
+            source,
+            &limits,
+        )
+        .expect("contract replay");
         assert!(!cached.adapter_plans().is_empty());
         let product = Product::capture(
             sealed
@@ -343,10 +355,16 @@ mod tests {
             *resolution.demand(),
             <[u8; 32]>::from(sha2::Sha256::digest(bytes))
         );
-        let resolved =
-            crate::Demand::replay_resolved(bytes, retained, (), resolution, source, &limits)
-                .expect("resolved replay");
-        let plans = |demand: &crate::Demand<crate::Sealed, ()>| {
+        let resolved = rawr_import_model::Demand::replay_resolved(
+            bytes,
+            retained,
+            (),
+            resolution,
+            source,
+            &limits,
+        )
+        .expect("resolved replay");
+        let plans = |demand: &rawr_import_model::Demand<rawr_import_model::Sealed, ()>| {
             serde_json::to_vec(demand.adapter_plans()).expect("plans encode")
         };
         assert_eq!(plans(&resolved), plans(&cached));
@@ -361,7 +379,7 @@ mod tests {
         let mut other = bytes.to_vec();
         other.push(b' ');
         assert!(matches!(
-            crate::Demand::<crate::Sealed, ()>::replay_resolved(
+            rawr_import_model::Demand::<rawr_import_model::Sealed, ()>::replay_resolved(
                 &other,
                 retained,
                 (),
@@ -369,7 +387,7 @@ mod tests {
                 source,
                 &limits
             ),
-            Err(crate::surface::Error::Canonical)
+            Err(rawr_import_model::surface::Error::Canonical)
         ));
     }
 }

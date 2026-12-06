@@ -4,8 +4,9 @@
 //! calling its `main`.
 
 use rawr_import::cargo::config::Environment;
-use rawr_import::crate_demand::{Demanded, Level};
-use rawr_import::profile::{self, contract, demand, trusted};
+use rawr_import_model::crate_demand::{Demanded, Level};
+use rawr_import_model::profile;
+use rawr_import_model::profile::{contract, demand, trusted};
 
 /// Profile operations that select nothing: no evidence, demand or source.
 struct Operations;
@@ -13,7 +14,7 @@ struct Operations;
 impl trusted::Operations for Operations {
     fn classify(
         &self,
-        _graph: &rawr_import::api::Graph,
+        _graph: &rawr_import_model::api::Graph,
         _output: &mut contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         Ok(())
@@ -66,7 +67,7 @@ pub(crate) fn rounds() -> usize {
 /// The plain profile, under [`profile_identity`].
 fn adapter(
     facts: Option<&[u8; 32]>,
-    instances: &rawr_import::record::Record,
+    instances: &rawr_import_model::record::Record,
 ) -> trusted::Adapter<Operations> {
     let identity = profile_identity(facts, instances, rawr_package::import::BUILD);
     trusted::Adapter::trusted(
@@ -89,7 +90,7 @@ fn adapter(
 /// starts short of one of this build's uses.
 fn profile_identity(
     facts: Option<&[u8; 32]>,
-    instances: &rawr_import::record::Record,
+    instances: &rawr_import_model::record::Record,
     build: &str,
 ) -> String {
     let mut identity = match facts {
@@ -148,7 +149,7 @@ impl crate::Profile for Plain {
         &self,
         target: &rawr_resolve::project::Target,
         mut graph: Option<rawr_package::Graph>,
-        revision: rawr_import::supervisor::Revision,
+        revision: rawr_import_model::supervisor::Revision,
         scope: &rawr_import::supervisor::snapshot::attempt::Scope,
         cargo: &mut rawr_import::cargo::Lane,
         mut kept: Option<&mut crate::Kept>,
@@ -215,7 +216,7 @@ fn demand_more(
             );
         }
     }
-    rawr_import::crate_demand::join(crate_demand);
+    rawr_import_model::crate_demand::join(crate_demand);
 }
 
 /// Keep with the configuration each path of `demand` that `known`, the
@@ -229,7 +230,7 @@ fn keep_prepared_demand(file: Option<&std::path::Path>, known: &[Demanded], dema
     };
     let fresh = demand
         .iter()
-        .filter(|path| !rawr_import::crate_demand::covers(known, path))
+        .filter(|path| !rawr_import_model::crate_demand::covers(known, path))
         .cloned()
         .collect::<Vec<_>>();
     if fresh.is_empty() {
@@ -704,7 +705,7 @@ fn prepare(
     build: rawr_cli::base::Build,
     target: &rawr_resolve::project::Target,
     graph: Option<rawr_package::Graph>,
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
     cargo: &mut rawr_import::cargo::Lane,
     kept: Option<&mut crate::Kept>,
@@ -742,7 +743,7 @@ fn prepare_resolving(
     build: rawr_cli::base::Build,
     target: &rawr_resolve::project::Target,
     mut graph: Option<rawr_package::Graph>,
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
     mut resolve: Resolve,
     cargo: &mut rawr_import::cargo::Lane,
@@ -793,7 +794,7 @@ fn carried_paths(
     let covered = |paths: &[Demanded]| {
         paths
             .iter()
-            .all(|path| rawr_import::crate_demand::covers(&carried, path))
+            .all(|path| rawr_import_model::crate_demand::covers(&carried, path))
     };
     if resolve == Resolve::Own || !(covered(seed) && covered(demand)) {
         carried.clear();
@@ -818,7 +819,7 @@ fn prepare_round(
     build: rawr_cli::base::Build,
     target: &rawr_resolve::project::Target,
     graph: Option<rawr_package::Graph>,
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
     resolve: Resolve,
     cargo: &mut rawr_import::cargo::Lane,
@@ -908,7 +909,7 @@ fn prepare_round(
     let mut inventory = None;
     let mut keyed;
     let mut current_adapter = None;
-    let policy = rawr_import::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let mut crate_demand = rawr_import::crate_demand::load_in(&rawr);
     // What the configuration's prepared bindings demanded past the seed in
     // any project's start, which this one demands from its first round
@@ -916,14 +917,14 @@ fn prepare_round(
     let prepared_demand = graph.rust_prepared_demand_file();
     if let Some(file) = &prepared_demand {
         crate_demand.extend(rawr_import::crate_demand::load_file(file));
-        rawr_import::crate_demand::join(&mut crate_demand);
+        rawr_import_model::crate_demand::join(&mut crate_demand);
     }
     let mut remembered = !crate_demand.is_empty();
     let seed = graph.rust_demand_seed();
     if let Some(out) = std::env::var_os("RAWR_DEMAND_OUT") {
         let text = seed
             .iter()
-            .map(|path| rawr_import::crate_demand::line(path) + "\n")
+            .map(|path| rawr_import_model::crate_demand::line(path) + "\n")
             .collect::<String>();
         let _ = std::fs::write(out, text);
     }
@@ -991,7 +992,7 @@ fn prepare_round(
         if instances_retried {
             request_demand.extend(graph.rust_demand_seed());
         }
-        rawr_import::crate_demand::join(&mut request_demand);
+        rawr_import_model::crate_demand::join(&mut request_demand);
         resolved.clone_from(&request_demand);
         carried.clone_from(&request_demand);
         let environment = Environment::capture().map_err(Error::other)?;
@@ -1076,9 +1077,11 @@ fn prepare_round(
         } else {
             let named = rawr_package::called::kept_in(&rawr);
             let opaque = rawr_package::called::opaque_in(&rawr).unwrap_or_default();
-            request.kept_bodies(named.map_or(rawr_import::uses::Bodies::Every, |named| {
-                rawr_import::uses::Bodies::Named { named, opaque }
-            }))
+            request.kept_bodies(
+                named.map_or(rawr_import_model::uses::Bodies::Every, |named| {
+                    rawr_import_model::uses::Bodies::Named { named, opaque }
+                }),
+            )
         };
         // The shared tables' replays the owner kept: a table read for the
         // same demand last round is not read again (#1845).
@@ -1617,7 +1620,7 @@ mod tests {
     /// resolves its own.
     #[test]
     fn a_round_resolves_the_last_rounds_paths_while_they_cover_its_own() {
-        use rawr_import::crate_demand::{Demanded, Level};
+        use rawr_import_model::crate_demand::{Demanded, Level};
         let last = vec![
             Demanded::new("iced_core::Point", Level::Headers),
             Demanded::new("iced_core::Size", Level::Selected),
@@ -1639,7 +1642,7 @@ mod tests {
     /// chose started without it.
     #[test]
     fn a_check_is_keyed_by_the_build_of_rawr_that_made_it() {
-        let instances = rawr_import::record::Record::default();
+        let instances = rawr_import_model::record::Record::default();
         let this = super::profile_identity(None, &instances, rawr_package::import::BUILD);
         let other = super::profile_identity(None, &instances, "0000000000000000");
         assert_ne!(this, other);

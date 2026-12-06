@@ -11,7 +11,7 @@ mod source;
 /// The schema of a sealed resolved demand. Every build of rawr keeps it as
 /// current, with or without the warm launch that writes it, so a process
 /// that never resolves one never evicts one another process wrote.
-pub(crate) const RESOLVED_SCHEMA: u32 = resolved_schema(crate::surface::SURFACE_SCHEMA);
+pub(crate) const RESOLVED_SCHEMA: u32 = resolved_schema(rawr_import_model::surface::SURFACE_SCHEMA);
 
 /// The resolved value's schema. The plans it holds are decoded in the
 /// surface's format, so the surface schema is folded in: the schema is part
@@ -32,8 +32,10 @@ type Facade = crate::surface::facade::cached::Product;
 /// The contract, profile and facade a composition makes current, each
 /// beside its evidence.
 type Prefix = (
-    crate::api::fresh::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
-    node::Evaluated<crate::profile::Contract>,
+    crate::api::fresh::Fresh<
+        node::Evaluated<rawr_import_model::Contract<rawr_import_model::Classified>>,
+    >,
+    node::Evaluated<rawr_import_model::profile::Contract>,
     crate::surface::facade::cached::Cached,
 );
 
@@ -41,9 +43,11 @@ type Prefix = (
 pub struct Completed<C = checked::Cached> {
     /// Generic Rust contract used by the checked program, under its API's
     /// evidence.
-    pub contract: crate::api::fresh::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
+    pub contract: crate::api::fresh::Fresh<
+        node::Evaluated<rawr_import_model::Contract<rawr_import_model::Classified>>,
+    >,
     /// Framework profile selected for this graph, beside its node.
-    pub profile: node::Evaluated<crate::profile::Contract>,
+    pub profile: node::Evaluated<rawr_import_model::profile::Contract>,
     /// Canonical compiler facade.
     pub facade: crate::surface::facade::cached::Cached,
     /// Checked program and symbolic demand, current or historical as typed by `C`.
@@ -54,19 +58,19 @@ pub struct Completed<C = checked::Cached> {
 /// genuine checked-source consumer under one retained ownership lifetime.
 pub fn evaluate<B, C, E, T>(
     graph: crate::api::fresh::Fresh,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
-    snapshot: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
+    snapshot: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
     execute: impl FnOnce(
-        &crate::Contract<crate::Classified>,
-        &crate::profile::Contract,
+        &rawr_import_model::Contract<rawr_import_model::Classified>,
+        &rawr_import_model::profile::Contract,
         &crate::surface::facade::cached::Cached,
-    ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    ) -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Completed, checked::Evaluation<E>>
 where
-    C: crate::profile::Checked,
-    T: crate::profile::trusted::Operations,
+    C: rawr_import_model::profile::Checked,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     evaluate_with::<B, C, E, T, checked::Cached, _>(
         source::Current::capture(graph).map_err(cache)?,
@@ -83,19 +87,19 @@ where
 /// Carry checked output into audited profile generation without promoting it.
 pub fn evaluate_retained<B, C, E, T>(
     graph: crate::api::fresh::Fresh,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
-    snapshot: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
+    snapshot: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
     execute: impl FnOnce(
-        &crate::Contract<crate::Classified>,
-        &crate::profile::Contract,
+        &rawr_import_model::Contract<rawr_import_model::Classified>,
+        &rawr_import_model::profile::Contract,
         &crate::surface::facade::cached::Cached,
-    ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    ) -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
-    C: crate::profile::Checked,
-    T: crate::profile::trusted::Operations,
+    C: rawr_import_model::profile::Checked,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     evaluate_with::<B, C, E, T, checked::Retained, _>(
         source::Current::capture(graph).map_err(cache)?,
@@ -113,19 +117,19 @@ where
 #[cfg(feature = "rustc-driver")]
 pub fn evaluate_api<B, C, E, T>(
     graph: crate::api::retained::Continuation,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
-    snapshot: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
+    snapshot: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
     execute: impl FnOnce(
-        &crate::Contract<crate::Classified>,
-        &crate::profile::Contract,
+        &rawr_import_model::Contract<rawr_import_model::Classified>,
+        &rawr_import_model::profile::Contract,
         &crate::surface::facade::cached::Cached,
-    ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    ) -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
-    C: crate::profile::Checked,
-    T: crate::profile::trusted::Operations,
+    C: rawr_import_model::profile::Checked,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     evaluate_with::<B, C, E, T, checked::Retained, _>(
         graph.materialize().map_err(cache)?,
@@ -145,19 +149,19 @@ where
 /// `Adapter::semantic_api` selection; this does not opt arbitrary callbacks in.
 pub fn evaluate_semantic<B, C, E, T>(
     graph: crate::api::fresh::Fresh,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
-    snapshot: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
+    snapshot: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
     execute: impl FnOnce(
-        &crate::Contract<crate::Classified>,
-        &crate::profile::Contract,
+        &rawr_import_model::Contract<rawr_import_model::Classified>,
+        &rawr_import_model::profile::Contract,
         &crate::surface::facade::cached::Cached,
-    ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    ) -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Completed, checked::Evaluation<E>>
 where
-    C: crate::profile::Checked,
-    T: crate::profile::trusted::Operations,
+    C: rawr_import_model::profile::Checked,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     evaluate_with::<B, C, E, T, checked::Cached, _>(
         source::Current::capture(graph).map_err(cache)?,
@@ -177,19 +181,19 @@ where
 /// `Adapter::semantic_api` selection; this does not opt arbitrary callbacks in.
 pub fn evaluate_retained_semantic<B, C, E, T>(
     graph: crate::api::fresh::Fresh,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
-    snapshot: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
+    snapshot: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
     execute: impl FnOnce(
-        &crate::Contract<crate::Classified>,
-        &crate::profile::Contract,
+        &rawr_import_model::Contract<rawr_import_model::Classified>,
+        &rawr_import_model::profile::Contract,
         &crate::surface::facade::cached::Cached,
-    ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    ) -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
-    C: crate::profile::Checked,
-    T: crate::profile::trusted::Operations,
+    C: rawr_import_model::profile::Checked,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     evaluate_with::<B, C, E, T, checked::Retained, _>(
         source::Current::capture(graph).map_err(cache)?,
@@ -214,19 +218,19 @@ where
 pub fn evaluate_api_semantic<B, C, E, T>(
     graph: crate::api::retained::Continuation,
     classification: Option<&mut crate::classify::kept::Kept>,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
-    snapshot: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
+    snapshot: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
     execute: impl FnOnce(
-        &crate::Contract<crate::Classified>,
-        &crate::profile::Contract,
+        &rawr_import_model::Contract<rawr_import_model::Classified>,
+        &rawr_import_model::profile::Contract,
         &crate::surface::facade::cached::Cached,
-    ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    ) -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
-    C: crate::profile::Checked,
-    T: crate::profile::trusted::Operations,
+    C: rawr_import_model::profile::Checked,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     evaluate_with::<B, C, E, T, checked::Retained, _>(
         graph.materialize().map_err(cache)?,
@@ -246,21 +250,21 @@ where
 )]
 fn evaluate_with<B, C, E, T, O: checked::retained::Output, S: source::Source>(
     graph: S,
-    adapter: &crate::profile::trusted::Adapter<T>,
-    policy: &crate::classify::Policy,
-    snapshot: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    policy: &rawr_import_model::classify::Policy,
+    snapshot: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
     semantic_source: bool,
     mut classification: Option<&mut crate::classify::kept::Kept>,
     execute: impl FnOnce(
-        &crate::Contract<crate::Classified>,
-        &crate::profile::Contract,
+        &rawr_import_model::Contract<rawr_import_model::Classified>,
+        &rawr_import_model::profile::Contract,
         &crate::surface::facade::cached::Cached,
-    ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    ) -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Completed<O>, checked::Evaluation<E>>
 where
-    C: crate::profile::Checked,
-    T: crate::profile::trusted::Operations,
+    C: rawr_import_model::profile::Checked,
+    T: rawr_import_model::profile::trusted::Operations,
 {
     let owned_context = graph.context().clone();
     let context = &owned_context;
@@ -304,7 +308,7 @@ where
             let recipe = Recipe::<Facade>::from_inputs(
                 context,
                 &[generic.input()],
-                &crate::surface::facade::cached::authority(parts.fingerprint.as_bytes())
+                &crate::surface::facade::cached::authority(parts.fingerprint().as_bytes())
                     .map_err(cache)?,
             )
             .map_err(cache)?;
@@ -320,7 +324,7 @@ where
                 .owned(adapter.identity(), adapter.version(), graph.graph())
                 .map_err(|error| cache(failure(error.fresh())))?;
             let authority = checked::authority(
-                parts.fingerprint,
+                parts.fingerprint(),
                 graph.graph().fingerprint(),
                 profile_parts.identity(),
                 profile_parts.version(),
@@ -409,7 +413,7 @@ where
                             context,
                             &[generic.input()],
                             &crate::surface::facade::cached::authority(
-                                parts.fingerprint.as_bytes(),
+                                parts.fingerprint().as_bytes(),
                             )?,
                         )?;
                         let outcome = recipe.lookup_owned(&evaluator)?;
@@ -440,7 +444,7 @@ where
                             .owned(adapter.identity(), adapter.version(), graph.graph())
                             .map_err(|error| failure(error.fresh()))?;
                         let authority = checked::authority(
-                            parts.fingerprint,
+                            parts.fingerprint(),
                             graph.graph().fingerprint(),
                             profile_parts.identity(),
                             profile_parts.version(),
@@ -583,9 +587,9 @@ fn acquire<K: node::Value>(
 fn replay(
     kept: Option<&mut crate::classify::kept::Kept>,
     generic: &Owned<Generic>,
-    graph: &crate::api::Graph,
-    policy: &crate::classify::Policy,
-) -> Result<crate::classify::ClassifiedParts, crate::classify::Error> {
+    graph: &rawr_import_model::api::Graph,
+    policy: &rawr_import_model::classify::Policy,
+) -> Result<rawr_import_model::classify::ClassifiedParts, rawr_import_model::classify::Error> {
     match kept {
         Some(kept) => kept.replay(generic.value(), generic.identity().1, graph, policy),
         None => {
@@ -597,8 +601,8 @@ fn replay(
 
 fn current(
     graph: crate::api::fresh::Fresh,
-    profile_parts: crate::profile::contract::Parts,
-    generic_parts: crate::classify::ClassifiedParts,
+    profile_parts: rawr_import_model::profile::contract::Parts,
+    generic_parts: rawr_import_model::classify::ClassifiedParts,
     context: &crate::context::Context,
     profile: node::Validated<Profile>,
     generic: node::Validated<Generic>,

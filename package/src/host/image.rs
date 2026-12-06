@@ -9,7 +9,7 @@ mod outline;
 mod source;
 
 use once_cell::sync::OnceCell;
-use rawr_import::surface::facade::image::Image;
+use rawr_import_model::surface::facade::image::Image;
 use rawr_runtime::host::source::Group;
 use rawr_runtime::{host, Shared};
 
@@ -44,7 +44,7 @@ struct Facade {
     /// declares, in identity order: the identity, that facade's index, and
     /// that facade's export of it.
     foreign: Box<[Foreign]>,
-    macros: OnceCell<Box<[rawr_import::surface::facade::Macro]>>,
+    macros: OnceCell<Box<[rawr_import_model::surface::facade::Macro]>>,
 }
 
 struct Foreign {
@@ -87,8 +87,8 @@ impl Plan {
     pub(crate) fn read(
         bytes: &'static [u8],
         path_crates: &[&str],
-    ) -> Result<Shared<Self>, rawr_import::surface::Error> {
-        use rawr_import::surface::Error;
+    ) -> Result<Shared<Self>, rawr_import_model::surface::Error> {
+        use rawr_import_model::surface::Error;
         let image = Image::read(bytes)?;
         let abi = host::facade::Abi::new(1).map_err(|_| Error::Canonical)?;
         let mut facades = Vec::with_capacity(image.len());
@@ -154,7 +154,7 @@ impl Held {
         &self.plan.facades[self.index]
     }
 
-    fn view(&self) -> rawr_import::surface::facade::image::Facade<'static> {
+    fn view(&self) -> rawr_import_model::surface::facade::image::Facade<'static> {
         self.plan.image.facade(self.index)
     }
 

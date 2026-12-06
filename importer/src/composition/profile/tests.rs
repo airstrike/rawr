@@ -2,11 +2,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::composition::tests::{demand, graph, snapshot, Root};
-use crate::profile;
+use rawr_import_model::profile;
 
 /// The generator these tests' requests are for, whose runners the
 /// pipeline's fixture renders.
-const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
+const GENERATOR: rawr_import_model::generator::Version =
+    rawr_import_model::generator::Version::new(1);
 
 #[cfg(feature = "test-fixtures")]
 #[test]
@@ -25,13 +26,13 @@ fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
         b"version = 4\n\n[[package]]\nname = \"rawr-resolution-harness\"\nversion = \"0.0.0\"\n",
     )
     .expect("harness lock");
-    let mut owner = crate::supervisor::Owner::new();
+    let mut owner = rawr_import_model::supervisor::Owner::new();
     let mut previous = None;
     for warm in [false, true] {
         let prefix = crate::composition::evaluate_retained(
             graph(&root.0, &witnesses, &limits),
             &adapter,
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             source,
             &limits,
             |contract, _, _| Ok::<_, ()>((demand(contract, source, &limits), Checked)),
@@ -115,7 +116,7 @@ impl<C: profile::Checked> profile::Definition<C> for Definition {
     }
     fn classify(
         &self,
-        _: &crate::api::Graph,
+        _: &rawr_import_model::api::Graph,
         _: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         Ok(())
@@ -141,7 +142,7 @@ impl<C: profile::Checked> profile::Definition<C> for Definition {
 impl profile::trusted::Operations for &Definition {
     fn classify(
         &self,
-        _: &crate::api::Graph,
+        _: &rawr_import_model::api::Graph,
         _: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         Ok(())
@@ -182,7 +183,7 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
         let calls = Arc::new(Calls::default());
         let definition = Definition(Arc::clone(&calls));
         let adapter = profile::trusted::Adapter::trusted(&definition, identity(), version(), false);
-        let policy = crate::classify::Policy::standard();
+        let policy = rawr_import_model::classify::Policy::standard();
         let source = snapshot(&limits);
         let prefix = crate::composition::evaluate(
             graph(&root.0, &witnesses, &limits),
@@ -194,7 +195,7 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
         )
         .expect("checked prefix");
         if seed_demand {
-            let seeded = profile::demand::cached::evaluate(
+            let seeded = crate::profile::demand::cached::evaluate(
                 &definition,
                 &prefix.profile,
                 &CachedChecked(&prefix.checked),
@@ -202,8 +203,11 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
             )
             .expect("seed admitted demand");
             if seed_generated {
-                profile::demand::cached::generate::<CachedChecked<'_>, _>(&definition, &seeded)
-                    .expect("seed admitted generated proof");
+                crate::profile::demand::cached::generate::<CachedChecked<'_>, _>(
+                    &definition,
+                    &seeded,
+                )
+                .expect("seed admitted generated proof");
             }
         }
         witnesses.store(0, Ordering::Relaxed);
@@ -265,7 +269,7 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
             warm_generated.chain().parent().action()
         );
 
-        let mut edited = crate::surface::Snapshot::builder(&limits);
+        let mut edited = rawr_import_model::surface::Snapshot::builder(&limits);
         edited.entry("/fixture/Cargo.toml").expect("entry");
         edited
             .file("/fixture/main.rs", b"Pair // edited")
@@ -324,7 +328,7 @@ fn downstream_promotion_rejects_mutated_external_ancestor() {
     let calls = Arc::new(Calls::default());
     let definition = Definition(Arc::clone(&calls));
     let adapter = profile::trusted::Adapter::trusted(&definition, identity(), version(), false);
-    let policy = crate::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let source = snapshot(&limits);
     let prefix = crate::composition::evaluate(
         crate::composition::tests::graph_with_change(
@@ -361,7 +365,7 @@ fn downstream_rejects_foreign_profile_with_matching_semantics_before_callbacks()
     let calls = Arc::new(Calls::default());
     let definition = Definition(Arc::clone(&calls));
     let adapter = profile::trusted::Adapter::trusted(&definition, identity(), version(), false);
-    let policy = crate::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let source = snapshot(&limits);
     let build_prefix = |root: &Root| {
         crate::composition::evaluate(
@@ -435,7 +439,7 @@ fn downstream_rebuilds_evicted_demand_and_reuses_surviving_generated_output() {
     let calls = Arc::new(Calls::default());
     let definition = Definition(Arc::clone(&calls));
     let adapter = profile::trusted::Adapter::trusted(&definition, identity(), version(), false);
-    let policy = crate::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let source = snapshot(&limits);
     let prefix = crate::composition::evaluate(
         graph(&root.0, &witnesses, &limits),
@@ -454,16 +458,18 @@ fn downstream_rebuilds_evicted_demand_and_reuses_surviving_generated_output() {
     prepared
         .pin_prepared()
         .expect("protect only prefix allocations");
-    let seeded_demand = profile::demand::cached::evaluate(
+    let seeded_demand = crate::profile::demand::cached::evaluate(
         &definition,
         &prefix.profile,
         &CachedChecked(&prefix.checked),
         Some(prefix.checked.node_chain()),
     )
     .expect("seed admitted demand");
-    let seeded_generated =
-        profile::demand::cached::generate::<CachedChecked<'_>, _>(&definition, &seeded_demand)
-            .expect("seed newer admitted generated output");
+    let seeded_generated = crate::profile::demand::cached::generate::<CachedChecked<'_>, _>(
+        &definition,
+        &seeded_demand,
+    )
+    .expect("seed newer admitted generated output");
     let store = prefix
         .checked
         .node_chain()
@@ -555,7 +561,7 @@ fn historical_checked_continuation_saves_one_cold_replay_and_reuses_warm_outputs
             let prefix = crate::composition::evaluate(
                 api,
                 &adapter,
-                &crate::classify::Policy::standard(),
+                &rawr_import_model::classify::Policy::standard(),
                 source,
                 &limits,
                 |contract, _, _| Ok::<_, ()>((demand(contract, source, &limits), Checked)),
@@ -568,7 +574,7 @@ fn historical_checked_continuation_saves_one_cold_replay_and_reuses_warm_outputs
         let prefix = crate::composition::evaluate_retained(
             api,
             &adapter,
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             source,
             &limits,
             |contract, _, _| {
@@ -590,12 +596,19 @@ fn historical_checked_continuation_saves_one_cold_replay_and_reuses_warm_outputs
         let warm = crate::composition::evaluate_retained(
             warm_api,
             &adapter,
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             source,
             &limits,
-            |_, _, _| -> Result<(crate::Demand<crate::Sealed, ()>, Checked), ()> {
-                panic!("warm checked output skips source")
-            },
+            |_,
+             _,
+             _|
+             -> Result<
+                (
+                    rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                    Checked,
+                ),
+                (),
+            > { panic!("warm checked output skips source") },
         )
         .unwrap();
         let (warm_selected, warm_generated) =
@@ -629,7 +642,7 @@ fn historical_checked_mutation_rejects_at_profile_promotion() {
     let prefix = crate::composition::evaluate_retained(
         api,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
         |contract, _, _| {
@@ -659,12 +672,19 @@ fn historical_checked_still_rejects_changed_inputs_before_source() {
     assert!(crate::composition::evaluate_retained(
         api,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         snapshot(&limits),
         &limits,
-        |_, _, _| -> Result<(crate::Demand<crate::Sealed, ()>, Checked), ()> {
-            panic!("changed source inputs must reject before consumption")
-        }
+        |_,
+         _,
+         _|
+         -> Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                Checked
+            ),
+            (),
+        > { panic!("changed source inputs must reject before consumption") }
     )
     .is_err());
 }
@@ -693,7 +713,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
         let prefix = crate::composition::evaluate_retained(
             graph(&root.0, &witnesses, &limits),
             &adapter,
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             source,
             &limits,
             |contract, _, _| Ok::<_, ()>((demand(contract, source, &limits), Checked)),
@@ -711,7 +731,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
         )
         .unwrap();
         let native = crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap();
-        let mut owner = crate::supervisor::Owner::new();
+        let mut owner = rawr_import_model::supervisor::Owner::new();
         witnesses.store(0, Ordering::Relaxed);
         let request = if carry_pair {
             crate::bridge::GenerationRequestKey::retained(
@@ -749,7 +769,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
 #[test]
 fn pair_request_rejects_arbitrary_runner_before_callbacks() {
     struct Arbitrary;
-    impl crate::surface::Runner for Arbitrary {
+    impl rawr_import_model::surface::Runner for Arbitrary {
         fn compile_snapshot(&self) -> bool {
             panic!("retained entry must reject arbitrary callbacks")
         }
@@ -764,7 +784,7 @@ fn pair_request_rejects_arbitrary_runner_before_callbacks() {
     let prefix = crate::composition::evaluate_retained(
         graph(&root.0, &witnesses, &limits),
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
         |contract, _, _| Ok::<_, ()>((demand(contract, source, &limits), Checked)),
@@ -775,7 +795,7 @@ fn pair_request_rejects_arbitrary_runner_before_callbacks() {
         .checked
         .replay_demand(Arbitrary, prefix.contract.value().value(), source, &limits)
         .unwrap();
-    let mut owner = crate::supervisor::Owner::new();
+    let mut owner = rawr_import_model::supervisor::Owner::new();
     let native = crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap();
     let revision = owner.revision().unwrap();
     // A demand without the trusted runner never reaches a retained pair
@@ -815,14 +835,14 @@ fn stale_entries_after_the_check_report_stale() {
                 &limits,
             ),
             &adapter,
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             source,
             &limits,
             |contract, _, _| Ok::<_, ()>((demand(contract, source, &limits), Checked)),
         )
         .unwrap()
     };
-    let mut owner = crate::supervisor::Owner::new();
+    let mut owner = rawr_import_model::supervisor::Owner::new();
     let native = || crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap();
 
     // The profile and the request retain what the check read; the runner's
@@ -875,7 +895,7 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
             &limits,
         ),
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
         |contract, _, _| Ok::<_, ()>((demand(contract, source, &limits), Checked)),
@@ -893,7 +913,7 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
         prefix.contract.value(),
     )
     .unwrap();
-    let mut owner = crate::supervisor::Owner::new();
+    let mut owner = rawr_import_model::supervisor::Owner::new();
     let request = crate::bridge::GenerationRequestKey::retained(
         symbolic,
         crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap(),

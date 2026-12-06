@@ -734,7 +734,8 @@ pub(in crate::cargo) fn shared_build(
         .iter()
         .filter_map(|(key, value)| Some((key.to_str()?, value.to_str()?)))
         .filter(|(key, _)| {
-            crate::record::is_tracked_by_wrapper(key) && key.starts_with(crate::record::SCRIPT)
+            rawr_import_model::record::is_tracked_by_wrapper(key)
+                && key.starts_with(rawr_import_model::record::SCRIPT)
         })
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();

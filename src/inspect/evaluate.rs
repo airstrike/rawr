@@ -1132,7 +1132,8 @@ fn main() {
     /// a crate, `native::echo::<i64>`: its carrier covers that use alone.
     #[cfg(feature = "rust-import")]
     fn echo_native() -> rawr_package::import::runner::account::Native {
-        use rawr_import::runner::manifest::{self, coverage};
+        use rawr_import_model::runner::manifest;
+        use rawr_import_model::runner::manifest::coverage;
         use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let selector = echo();
         let used = coverage::Use {

@@ -1,7 +1,7 @@
 //! Content-addressed facade-plan selection.
 
-use super::Plan;
 use crate::node;
+use rawr_import_model::surface::facade::Plan;
 
 const DOMAIN: &[u8] = b"rawr.surface.facade/v1";
 
@@ -17,7 +17,7 @@ pub(crate) fn authority(fingerprint: &[u8; 32]) -> Result<Vec<u8>, node::Error> 
         .try_reserve_exact(DOMAIN.len().saturating_add(4).saturating_add(32))
         .map_err(|_| node::Error::Allocation)?;
     authority.extend_from_slice(DOMAIN);
-    authority.extend_from_slice(&super::SCHEMA.to_le_bytes());
+    authority.extend_from_slice(&rawr_import_model::surface::facade::SCHEMA.to_le_bytes());
     authority.extend_from_slice(fingerprint);
     Ok(authority)
 }
@@ -26,7 +26,7 @@ impl Cached {
     /// Reuse the exact facade selected from a current content-addressed
     /// API graph.
     pub fn encode(
-        evaluated: &node::Evaluated<crate::Contract<crate::Classified>>,
+        evaluated: &node::Evaluated<rawr_import_model::Contract<rawr_import_model::Classified>>,
     ) -> crate::Result<Self> {
         let contract = evaluated.value();
         let parent = evaluated.chain();
@@ -62,20 +62,21 @@ impl Cached {
     /// The same check from the contract identity and its generic node alone.
     pub(crate) fn require_contract_parts(
         &self,
-        contract: crate::contract::fingerprint::Fingerprint,
+        contract: rawr_import_model::contract::fingerprint::Fingerprint,
         parent: &node::Chain,
-    ) -> Result<(), crate::surface::Error> {
+    ) -> Result<(), rawr_import_model::surface::Error> {
         if parent.context().identity() != self.chain.context().identity()
             || !parent
                 .context()
                 .graph_budget()
                 .shares_with(self.chain.context().graph_budget())
         {
-            return Err(crate::surface::Error::ForeignRunner);
+            return Err(rawr_import_model::surface::Error::ForeignRunner);
         }
         let mut authority = [0; DOMAIN.len() + 4 + 32];
         authority[..DOMAIN.len()].copy_from_slice(DOMAIN);
-        authority[DOMAIN.len()..DOMAIN.len() + 4].copy_from_slice(&super::SCHEMA.to_le_bytes());
+        authority[DOMAIN.len()..DOMAIN.len() + 4]
+            .copy_from_slice(&rawr_import_model::surface::facade::SCHEMA.to_le_bytes());
         authority[DOMAIN.len() + 4..].copy_from_slice(contract.as_bytes());
         let action = node::ActionKey::derive(
             node::Kind::Facade,
@@ -85,7 +86,7 @@ impl Cached {
             std::slice::from_ref(parent.current_parent()),
         );
         if action != self.product.receipt().action() {
-            return Err(crate::surface::Error::ForeignRunner);
+            return Err(rawr_import_model::surface::Error::ForeignRunner);
         }
         Ok(())
     }
@@ -121,8 +122,8 @@ pub(crate) struct Product {
 
 impl Product {
     pub(crate) fn capture_parts(
-        graph: &crate::api::Graph,
-        parts: &crate::classify::ClassifiedParts,
+        graph: &rawr_import_model::api::Graph,
+        parts: &rawr_import_model::classify::ClassifiedParts,
     ) -> Result<Self, node::Error> {
         let bytes = Plan::encode_parts(graph, parts)
             .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
@@ -133,10 +134,16 @@ impl Product {
     /// contribution from `earlier` where one of the same outcome is kept,
     /// and giving each one the plan applied.
     pub(crate) fn capture_parts_from(
-        graph: &crate::api::Graph,
-        parts: &crate::classify::ClassifiedParts,
-        earlier: &[&super::contribution::Contributions],
-    ) -> Result<(Self, super::contribution::Contributions), node::Error> {
+        graph: &rawr_import_model::api::Graph,
+        parts: &rawr_import_model::classify::ClassifiedParts,
+        earlier: &[&rawr_import_model::surface::facade::contribution::Contributions],
+    ) -> Result<
+        (
+            Self,
+            rawr_import_model::surface::facade::contribution::Contributions,
+        ),
+        node::Error,
+    > {
         let (bytes, contributions) = Plan::encode_parts_from(graph, parts, earlier)
             .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
         Ok((Self::capture(bytes)?, contributions))
@@ -163,8 +170,15 @@ impl node::Value for Product {
     // fingerprint), so bindings an older rawr selected have another schema
     // and the store evicts them (#630).
     const SCHEMA: u32 = {
-        let contract = crate::classify::contract_versions();
-        node::reader_schema(1, &[super::SCHEMA, contract[0], contract[1]])
+        let contract = rawr_import_model::classify::contract_versions();
+        node::reader_schema(
+            1,
+            &[
+                rawr_import_model::surface::facade::SCHEMA,
+                contract[0],
+                contract[1],
+            ],
+        )
     };
     // The plan is the classified contract's alone (#1766).
     const CONTEXTUAL: bool = false;
@@ -201,8 +215,8 @@ mod tests {
     #[test]
     fn facade_product_roundtrips_its_bytes() {
         let limits = rawr_import_vocabulary::limits::Limits::standard();
-        let contract = crate::test_fixture::graph()
-            .classify(&crate::classify::Policy::standard(), &limits)
+        let contract = rawr_import_model::test_fixture::graph()
+            .classify(&rawr_import_model::classify::Policy::standard(), &limits)
             .expect("the fixture graph classifies");
         let bytes = Plan::encode(&contract).expect("the facade encodes");
         let product = Product::capture(bytes.clone()).expect("the facade product captures");

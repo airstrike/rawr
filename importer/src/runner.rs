@@ -16,7 +16,6 @@ pub(crate) use build::EXECUTION_SCHEMA;
 pub(crate) use build::fixture_build;
 #[cfg(not(target_arch = "wasm32"))]
 mod floors;
-pub mod manifest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mirror;
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,6 +35,8 @@ pub mod workspace;
 pub use build::share_build_directory;
 #[cfg(not(target_arch = "wasm32"))]
 pub use build::Error as BuildError;
+
+use rawr_import_model::runner::manifest;
 
 /// A manifest whose normalized source exists but has not been linked.
 #[cfg(not(target_arch = "wasm32"))]
@@ -99,10 +100,10 @@ impl Native {
 /// Phase-indexed ownership of one exact runner request and its generated files.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Manifest<P, B> {
-    pub(crate) request: crate::surface::Request<B>,
+    pub(crate) request: rawr_import_model::surface::Request<B>,
     pub(crate) native: crate::input::proof::Proof,
     pub(crate) profile: crate::bridge::profile::Current,
-    pub(crate) revision: crate::supervisor::Revision,
+    pub(crate) revision: rawr_import_model::supervisor::Revision,
     pub(crate) generated: manifest::GeneratedManifest,
     pub(crate) files: Box<[manifest::File]>,
     pub(crate) chain: Option<crate::node::Chain>,
@@ -141,9 +142,9 @@ impl<B> Manifest<Built, B> {
     /// This is ownership only; watcher and pre-spawn current checks still apply.
     pub fn retain_startup(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), crate::node::Error> {
-        if !snapshot.matches(self.request.snapshot) {
+        if !snapshot.matches(self.request.snapshot()) {
             return Err(crate::node::Error::State("runner snapshot binding changed"));
         }
         if let Some(read_set) = &mut self.phase.read_set {
@@ -162,20 +163,20 @@ impl<B> Manifest<Built, B> {
     /// share a key.
     pub fn rebind_startup(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), crate::node::Error> {
         if let Some(read_set) = &mut self.phase.read_set {
             read_set.rebind_snapshot(snapshot)?;
         }
-        self.request.snapshot = snapshot.snapshot();
+        self.request.rebind_snapshot(snapshot);
         Ok(())
     }
 
     pub(crate) fn bind_startup_snapshot(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), crate::node::Error> {
-        if !snapshot.matches(self.request.snapshot) {
+        if !snapshot.matches(self.request.snapshot()) {
             return Err(crate::node::Error::State("runner snapshot binding changed"));
         }
         if let Some(read_set) = &mut self.phase.read_set {
@@ -187,9 +188,9 @@ impl<B> Manifest<Built, B> {
     /// Bind current Rawr source freshness before obtaining any admission pin.
     pub fn bind_snapshot(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), crate::node::Error> {
-        if !snapshot.matches(self.request.snapshot) {
+        if !snapshot.matches(self.request.snapshot()) {
             return Err(crate::node::Error::State("runner snapshot binding changed"));
         }
         if let Some(read_set) = &mut self.phase.read_set {
@@ -308,7 +309,7 @@ impl<B> Manifest<Built, B> {
 #[doc(hidden)]
 pub fn fixture(
     chain: crate::node::Chain,
-    revision: crate::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
 ) -> Manifest<Generated, ()> {
     use sha2::{Digest as _, Sha256};
 
@@ -317,28 +318,20 @@ pub fn fixture(
         b"[package]\nname = \"rawr-generated-runner\"\nversion = \"0.0.0\"\nedition = \"2024\"\n";
     const SOURCE: &[u8] = b"fn main() {}\n";
 
-    let key = crate::bridge::BuildRequestKey::new([0x52; 32]);
+    let key = rawr_import_model::bridge::BuildRequestKey::new([0x52; 32]);
     let records: Box<[manifest::FileRecord]> = Box::from([
-        manifest::FileRecord {
-            path: "Cargo.lock".into(),
-            bytes: LOCK.len(),
-            digest: Sha256::digest(LOCK).into(),
-        },
-        manifest::FileRecord {
-            path: "Cargo.toml".into(),
-            bytes: MANIFEST.len(),
-            digest: Sha256::digest(MANIFEST).into(),
-        },
-        manifest::FileRecord {
-            path: "src/main.rs".into(),
-            bytes: SOURCE.len(),
-            digest: Sha256::digest(SOURCE).into(),
-        },
+        manifest::FileRecord::new("Cargo.lock", LOCK.len(), Sha256::digest(LOCK).into()),
+        manifest::FileRecord::new(
+            "Cargo.toml",
+            MANIFEST.len(),
+            Sha256::digest(MANIFEST).into(),
+        ),
+        manifest::FileRecord::new("src/main.rs", SOURCE.len(), Sha256::digest(SOURCE).into()),
     ]);
     let files = Box::from([
-        manifest::File::new("Cargo.lock", Box::from(LOCK), records[0].digest),
-        manifest::File::new("Cargo.toml", Box::from(MANIFEST), records[1].digest),
-        manifest::File::new("src/main.rs", Box::from(SOURCE), records[2].digest),
+        manifest::File::new("Cargo.lock", Box::from(LOCK), *records[0].digest()),
+        manifest::File::new("Cargo.toml", Box::from(MANIFEST), *records[1].digest()),
+        manifest::File::new("src/main.rs", Box::from(SOURCE), *records[2].digest()),
     ]);
     let generated = manifest::GeneratedManifest::new(
         key,
@@ -352,10 +345,10 @@ pub fn fixture(
         .expect("the minimal runner fixture manifest validates");
     let limits = crate::cargo::Limits::standard();
     Manifest {
-        request: crate::surface::Request::fixture((), &limits),
+        request: rawr_import_model::surface::Request::fixture((), &limits),
         native: crate::input::proof::Proof::fixture(),
         profile: crate::bridge::profile::Current::Evaluated(crate::node::Evaluated::fixture(
-            crate::profile::Proof::neutral(),
+            rawr_import_model::profile::Proof::neutral(),
             chain,
         )),
         revision,

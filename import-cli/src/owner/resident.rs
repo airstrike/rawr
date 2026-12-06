@@ -28,7 +28,7 @@ pub struct Manifests(
     Box<[(PathBuf, Box<str>)]>,
     Option<rawr_package::Shape>,
     Option<Box<str>>,
-    Option<Arc<rawr_import::uses::Uses>>,
+    Option<Arc<rawr_import_model::uses::Uses>>,
 );
 
 impl Manifests {
@@ -48,7 +48,7 @@ impl Manifests {
 
     /// These manifests, whose native build's check recorded `uses`.
     #[must_use]
-    pub fn with_uses(mut self, uses: Option<rawr_import::uses::Uses>) -> Self {
+    pub fn with_uses(mut self, uses: Option<rawr_import_model::uses::Uses>) -> Self {
         self.3 = uses.map(Arc::new);
         self
     }
@@ -196,7 +196,7 @@ impl Reason {
 /// unwatched. A change there is a build's own write, never a save.
 pub(crate) fn native_inputs(
     project: &std::path::Path,
-    watch: impl IntoIterator<Item = rawr_import::input::proof::Watch>,
+    watch: impl IntoIterator<Item = rawr_import_model::input::proof::Watch>,
 ) -> source::Inputs {
     source::Inputs::imported(watch)
         .outside(&rawr_location::outputs_here(project))
@@ -259,7 +259,7 @@ impl Watched {
         watch: impl FnOnce() -> Result<I, crate::native::Error>,
     ) -> Result<&mut Native, crate::native::Error>
     where
-        I: Iterator<Item = rawr_import::input::proof::Watch>,
+        I: Iterator<Item = rawr_import_model::input::proof::Watch>,
     {
         if !current
             || self
@@ -484,7 +484,7 @@ pub(super) enum Attempt {
 /// new process of that runner starts the program from when the program
 /// restarts, with no check and no native build (D553.6).
 pub(super) struct Respawn {
-    snapshot: rawr_import::supervisor::snapshot::Bytes,
+    snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     observation: Arc<[u8]>,
 }
 
@@ -493,7 +493,7 @@ impl Respawn {
     /// runner compiled against its own build in the full preparation's
     /// route (#1761).
     pub(super) const fn new(
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: Arc<[u8]>,
     ) -> Self {
         Self {
@@ -509,7 +509,7 @@ impl Respawn {
         self,
         lane: &mut super::Lane,
         unchanged: Option<rawr_watch::native::Unchanged>,
-    ) -> Result<rawr_import::supervisor::GenerationKey, crate::native::Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, crate::native::Error> {
         // The runner's rounds may have grown what runs from source as they
         // compiled the save: the new process reads those records.
         let snapshot = self
@@ -526,7 +526,7 @@ pub(super) fn attempt(
     adapter: &mut rawr_watch::Adapter,
     watch_request: &rawr::reload::scheduler::Request,
     started: Option<rawr_import::process::hot::Started>,
-    revision: rawr_import::supervisor::Revision,
+    revision: rawr_import_model::supervisor::Revision,
     target: &rawr_resolve::project::Target,
     baseline: &Manifests,
     native_baseline: &rawr_watch::native::Baseline,

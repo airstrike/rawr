@@ -4,7 +4,7 @@ use crate::p5;
 fn demanded_profile_projection_is_rooted_in_generated_runner_source() {
     let mut lane = crate::shared::lane();
     let project = p5::Project::new("profile-generation");
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
     let (manifest, _snapshot) = p5::generated(
         &mut lane,

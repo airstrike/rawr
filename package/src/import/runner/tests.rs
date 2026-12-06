@@ -186,16 +186,16 @@ fn both(plan: &[u8], image: &'static [u8]) -> (Engine, Engine) {
 fn a_held_facade_finds_what_a_built_one_does() {
     for (plan, image) in [
         (
-            rawr_import::test_fixture::runner_native_plan_json(),
-            rawr_import::test_fixture::runner_native_facade_plan(),
+            rawr_import_model::test_fixture::runner_native_plan_json(),
+            rawr_import_model::test_fixture::runner_native_facade_plan(),
         ),
         (
-            rawr_import::test_fixture::runner_reexported_plan_json(),
-            rawr_import::test_fixture::runner_reexported_facade_plan(),
+            rawr_import_model::test_fixture::runner_reexported_plan_json(),
+            rawr_import_model::test_fixture::runner_reexported_facade_plan(),
         ),
         (
-            rawr_import::test_fixture::runner_foreign_plan_json(),
-            rawr_import::test_fixture::runner_foreign_facade_plan(),
+            rawr_import_model::test_fixture::runner_foreign_plan_json(),
+            rawr_import_model::test_fixture::runner_foreign_facade_plan(),
         ),
     ] {
         let (built, held) = both(&plan, Box::leak(image));
@@ -208,7 +208,7 @@ fn a_held_facade_finds_what_a_built_one_does() {
 #[test]
 fn a_held_facade_builds_an_entry_when_a_lookup_reaches_it_and_once() {
     let mut engine = Engine::new();
-    let image = Box::leak(rawr_import::test_fixture::runner_native_facade_plan());
+    let image = Box::leak(rawr_import_model::test_fixture::runner_native_facade_plan());
     let definitions = runner::install(&mut engine, image).unwrap();
     let native = definitions
         .iter()

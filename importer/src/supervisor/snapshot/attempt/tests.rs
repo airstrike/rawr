@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::Scope;
-use crate::supervisor::snapshot::Bytes;
 use crate::{cargo, node};
+use rawr_import_model::supervisor::snapshot::Bytes;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const SOURCE: &[u8] = b"before";
@@ -41,7 +41,7 @@ fn snapshot(root: &std::path::Path, source: &[u8]) -> Bytes {
     let entry = root.join("main.rs");
     let manifest = root.join("Cargo.toml");
     let limits = cargo::Limits::standard();
-    let mut snapshot = crate::surface::Snapshot::builder(&limits);
+    let mut snapshot = rawr_import_model::surface::Snapshot::builder(&limits);
     snapshot.entry(entry.to_str().unwrap()).unwrap();
     snapshot.file(manifest.to_str().unwrap(), MANIFEST).unwrap();
     snapshot.file(entry.to_str().unwrap(), source).unwrap();

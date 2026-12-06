@@ -116,7 +116,7 @@ impl Held {
         )
     }
 
-    fn macros(&self) -> Result<&[rawr_import::surface::facade::Macro], runner::Error> {
+    fn macros(&self) -> Result<&[rawr_import_model::surface::facade::Macro], runner::Error> {
         Ok(self
             .facade()
             .macros
@@ -131,11 +131,11 @@ impl Held {
             let alias = self.view().alias(index);
             let pair = (|| -> Result<_, runner::Error> {
                 let target = match alias.kind {
-                    rawr_import::surface::facade::image::Kind::Variant => {
+                    rawr_import_model::surface::facade::image::Kind::Variant => {
                         self.qualified(alias.target)?
                     }
-                    rawr_import::surface::facade::image::Kind::Builtin
-                    | rawr_import::surface::facade::image::Kind::Std => {
+                    rawr_import_model::surface::facade::image::Kind::Builtin
+                    | rawr_import_model::surface::facade::image::Kind::Std => {
                         host::path::Path::parse(alias.target)?
                     }
                 };

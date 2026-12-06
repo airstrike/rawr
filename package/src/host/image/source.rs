@@ -1,7 +1,7 @@
 //! A held facade as the runtime reads it (`host::Source`).
 
 use super::{outline, Held, Plan};
-use rawr_import::surface::facade::image::Facade;
+use rawr_import_model::surface::facade::image::Facade;
 use rawr_runtime::host;
 use rawr_runtime::host::source::{Group, Inside, Kind};
 use rawr_runtime::Shared;

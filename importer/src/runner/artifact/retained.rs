@@ -1623,8 +1623,8 @@ mod tests {
     #[test]
     fn a_sealed_executable_and_its_retained_assets_revalidate() {
         let fixture = Fixture::new();
-        let manifest = crate::runner::manifest::GeneratedManifest::new(
-            crate::bridge::BuildRequestKey::new([1; 32]),
+        let manifest = rawr_import_model::runner::manifest::GeneratedManifest::new(
+            rawr_import_model::bridge::BuildRequestKey::new([1; 32]),
             Box::default(),
             Box::default(),
             Box::default(),

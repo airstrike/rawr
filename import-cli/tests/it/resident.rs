@@ -2,7 +2,7 @@
 //! checked: a save at the instance a generated runner covers compiles, and
 //! one at a type it lacks is a source error.
 
-use rawr_import::surface::facade;
+use rawr_import_model::surface::facade;
 use rawr_import_vocabulary::classify::representability::convert;
 use rawr_import_vocabulary::surface::instance;
 use rawr_package::compile::captured::fixtures::compiler;
@@ -56,8 +56,8 @@ impl Drop for GenerationRoot {
 #[test]
 fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_changed_type() {
     let limits = rawr_import::cargo::Limits::standard();
-    let contract = rawr_import::test_fixture::representability_generic()
-        .classify(&rawr_import::classify::Policy::standard(), &limits)
+    let contract = rawr_import_model::test_fixture::representability_generic()
+        .classify(&rawr_import_model::classify::Policy::standard(), &limits)
         .unwrap();
     let selected = contract
         .outcomes()
@@ -66,7 +66,7 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
     let original = "pub fn main() -> bool { fixture::family_2(7) }\n\
         #[preview] pub fn sample() -> iced::Element<()> { panic!(\"not invoked\") }";
     let path = "/resident-fixture/main.rs";
-    let mut inputs = rawr_import::surface::Snapshot::builder(&limits);
+    let mut inputs = rawr_import_model::surface::Snapshot::builder(&limits);
     inputs.entry(path).unwrap();
     inputs.file(path, original.as_bytes()).unwrap();
     let mut demand = contract
@@ -97,17 +97,17 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
         )
         .unwrap();
     let root = GenerationRoot::new();
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let request = rawr_import::bridge::fixture_generation_from_demand(
         demand.seal().unwrap(),
-        rawr_import::profile::Proof::neutral(),
+        rawr_import_model::profile::Proof::neutral(),
         &root.0,
         supervisor.revision().unwrap(),
         rawr_import_generate::VERSION,
     )
     .unwrap();
     let generated = request.generate(rawr_import_generate::generator()).unwrap();
-    let carrier = rawr_import::runner::manifest::Carrier::transform(
+    let carrier = rawr_import_model::runner::manifest::Carrier::transform(
         &generated.generated_manifest().carrier().unwrap(),
     )
     .unwrap();

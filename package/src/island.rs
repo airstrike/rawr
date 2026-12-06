@@ -8959,7 +8959,7 @@ mod tests {
                  pub fn fall(ball: &mut Ball) {{ ball.x -= 1.0; }}\n{more}"
             ))
         };
-        let mut recorder = rawr_import::uses::Recorder::default();
+        let mut recorder = rawr_import_model::uses::Recorder::default();
         recorder.name("physics::Ball".to_owned());
         recorder.hold("physics::Ball".to_owned());
         recorder.name("physics::fall".to_owned());

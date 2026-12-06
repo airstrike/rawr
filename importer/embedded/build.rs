@@ -16,7 +16,7 @@ const HOST_PACKAGES: [&str; 17] = [
     "codegen",
     "directory",
     "identity",
-    "importer",
+    "importer/model",
     "importer/vocabulary",
     "location",
     "lower",

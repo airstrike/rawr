@@ -52,7 +52,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
-pub mod hook;
+use rawr_import_model::progress::hook;
 
 const STAGES: [&str; 4] = [
     "resolving dependencies",

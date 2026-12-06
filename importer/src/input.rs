@@ -317,7 +317,7 @@ impl Evidence {
                     .is_some_and(|extension| extension == "rmeta")
             });
             for rmeta in rmetas {
-                match std::fs::read_to_string(crate::record::calls_beside(rmeta)) {
+                match std::fs::read_to_string(rawr_import_model::record::calls_beside(rmeta)) {
                     Ok(rows) => calls.push((artifact.package_id.clone(), rows)),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error),

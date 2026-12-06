@@ -1,5 +1,5 @@
 //! The marked items native code names, as the checks of the generated
-//! crates recorded them (D942, `rawr_import::uses`). rawr's copy of the
+//! crates recorded them (D942, `rawr_import_model::uses`). rawr's copy of the
 //! crate gives a trampoline its body only when native code names its
 //! function, and every other one its signature over a body that never runs
 //! (`island::shadow`, #1807), so the copy type-checks as little as native

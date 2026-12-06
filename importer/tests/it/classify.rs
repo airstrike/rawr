@@ -45,7 +45,7 @@ fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
     );
     let plan_ids = contract
         .definition_plans()
-        .map(rawr_import::classify::DefinitionPlan::definition)
+        .map(rawr_import_model::classify::DefinitionPlan::definition)
         .collect::<BTreeSet<_>>();
     assert_eq!(plan_ids.len(), contract.definition_plans().len());
     assert_eq!(contract.definition_plans().len(), definition_count);
@@ -87,13 +87,13 @@ fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
                 implementation_support += 1;
                 assert!(matches!(
                     support,
-                    rawr_import::classify::SupportOutcome::Complete {
+                    rawr_import_model::classify::SupportOutcome::Complete {
                         provenance:
-                            rawr_import::classify::SupportProvenance::Implementation(identity),
+                            rawr_import_model::classify::SupportProvenance::Implementation(identity),
                         ..
-                    } | rawr_import::classify::SupportOutcome::Rejected {
+                    } | rawr_import_model::classify::SupportOutcome::Rejected {
                         provenance:
-                            rawr_import::classify::SupportProvenance::Implementation(identity),
+                            rawr_import_model::classify::SupportProvenance::Implementation(identity),
                         ..
                     } if identity == implementation.identity()
                 ));
@@ -139,11 +139,11 @@ fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
             .expect("the definition key belongs to this contract")
             .all(|support| matches!(
                 support,
-                rawr_import::classify::SupportOutcome::Complete {
-                    provenance: rawr_import::classify::SupportProvenance::Definition(identity),
+                rawr_import_model::classify::SupportOutcome::Complete {
+                    provenance: rawr_import_model::classify::SupportProvenance::Definition(identity),
                     ..
-                } | rawr_import::classify::SupportOutcome::Rejected {
-                    provenance: rawr_import::classify::SupportProvenance::Definition(identity),
+                } | rawr_import_model::classify::SupportOutcome::Rejected {
+                    provenance: rawr_import_model::classify::SupportProvenance::Definition(identity),
                     ..
                 } if identity == plan.definition()
             )));

@@ -4505,6 +4505,7 @@ dependencies = [
  "js-sys",
  "rawr-identity",
  "rawr-import",
+ "rawr-import-model",
  "rawr-import-vocabulary",
  "rawr-location",
  "rawr-lower",
@@ -4606,6 +4607,7 @@ dependencies = [
  "rawr-directory",
  "rawr-identity",
  "rawr-import",
+ "rawr-import-model",
  "rawr-import-vocabulary",
  "rawr-location",
  "rawr-std-table",
@@ -4634,6 +4636,7 @@ dependencies = [
  "rawr-host-sources",
  "rawr-import",
  "rawr-import-generate",
+ "rawr-import-model",
  "rawr-import-vocabulary",
  "rawr-location",
  "rawr-package",
@@ -4662,6 +4665,7 @@ version = "0.5.24"
 dependencies = [
  "rawr-identity",
  "rawr-import",
+ "rawr-import-model",
  "rawr-import-vocabulary",
  "rawr-location",
  "rawr-std-table",
@@ -4669,6 +4673,20 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "rawr-import-model"
+version = "0.5.24"
+dependencies = [
+ "memchr",
+ "rawr-identity",
+ "rawr-import-vocabulary",
+ "rawr-std-table",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
 ]
 
 [[package]]
@@ -4697,7 +4715,7 @@ dependencies = [
 name = "rawr-lock-bench"
 version = "0.1.0"
 dependencies = [
- "rawr-import",
+ "rawr-import-model",
  "rawr-package",
  "rawr-runtime",
  "serde_json",
@@ -4756,7 +4774,7 @@ dependencies = [
  "futures-core",
  "once_cell",
  "rawr-identity",
- "rawr-import",
+ "rawr-import-model",
  "rawr-import-vocabulary",
  "rawr-location",
  "rawr-lower",
@@ -4890,7 +4908,7 @@ name = "rawr-watch"
 version = "0.5.24"
 dependencies = [
  "rawr",
- "rawr-import",
+ "rawr-import-model",
  "rawr-notify",
  "rawr-package",
  "rawr-resolve",

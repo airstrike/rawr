@@ -28,8 +28,8 @@ const RUNNER: &str = "rawr-generated-runner";
 /// another generator's runner is never found, and the bind, idle and size
 /// rules retire it (D1179).
 pub(crate) const EXECUTION_SCHEMA: u32 = {
-    let carrier = crate::runner::manifest::carrier_versions();
-    let contract = crate::classify::contract_versions();
+    let carrier = rawr_import_model::runner::manifest::carrier_versions();
+    let contract = rawr_import_model::classify::contract_versions();
     let toolchain = crate::cargo::toolchain::Schemas::execution_versions();
     node::reader_schema(
         SCHEMA,
@@ -960,7 +960,7 @@ fn work_directory(rawr: &Path) -> PathBuf {
 
 #[derive(Clone)]
 struct Inputs {
-    build: crate::bridge::BuildRequestKey,
+    build: rawr_import_model::bridge::BuildRequestKey,
     manifest: [u8; 32],
     /// The carrier, encoded once for every file and check that needs it.
     carrier: Box<[u8]>,
@@ -1219,7 +1219,7 @@ impl Product {
         &self,
         store: &crate::store::Store,
         inputs: &Inputs,
-        manifest: &super::super::manifest::GeneratedManifest,
+        manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
         pin: crate::store::bundle::Guard,
     ) -> Result<super::super::Native, super::Error> {
         self.revalidate(store, inputs, store.graph_budget())?;

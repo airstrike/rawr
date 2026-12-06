@@ -49,13 +49,13 @@ thread_local! {
 /// Read each implementor of each trait the facade's impls are of, once
 /// `TYPE_PATHS` names the facade's types, and each trait's vtable its
 /// header holds (`Outputs::object`).
-pub(super) fn install(facade: Option<&rawr_import::surface::facade::Plan>) {
+pub(super) fn install(facade: Option<&rawr_import_model::surface::facade::Plan>) {
     VTABLES.with_borrow_mut(|vtables| {
         vtables.clear();
         let headers = facade
             .into_iter()
-            .flat_map(rawr_import::surface::facade::Plan::facades)
-            .flat_map(rawr_import::surface::facade::Facade::trait_headers);
+            .flat_map(rawr_import_model::surface::facade::Plan::facades)
+            .flat_map(rawr_import_model::surface::facade::Facade::trait_headers);
         for header in headers {
             if let Some(outputs) = header
                 .outputs()
@@ -71,8 +71,8 @@ pub(super) fn install(facade: Option<&rawr_import::surface::facade::Plan>) {
         implementors.clear();
         let headers = facade
             .into_iter()
-            .flat_map(rawr_import::surface::facade::Plan::facades)
-            .flat_map(rawr_import::surface::facade::Facade::impls)
+            .flat_map(rawr_import_model::surface::facade::Plan::facades)
+            .flat_map(rawr_import_model::surface::facade::Facade::impls)
             .filter(|header| header.parameters().len() == 0 && header.arguments().is_empty());
         for header in headers {
             let Some(implementor) = implementor(header.self_type()) else {
@@ -380,8 +380,8 @@ fn program_arm(object: &Object, rust: &str) -> Result<Option<String>, request::E
 
 /// The implementor an impl's self type is, when the adapter coerces a
 /// program's value of it.
-fn implementor(ty: &rawr_import::surface::facade::Type) -> Option<Implementor> {
-    use rawr_import::surface::facade::Type;
+fn implementor(ty: &rawr_import_model::surface::facade::Type) -> Option<Implementor> {
+    use rawr_import_model::surface::facade::Type;
     let builtin = match ty {
         Type::Bool => Some(convert::Builtin::Bool),
         Type::Char => Some(convert::Builtin::Char),

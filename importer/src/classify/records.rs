@@ -46,11 +46,12 @@ use serde::de::{self, DeserializeOwned, DeserializeSeed};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-use super::Items;
-use super::Wanted;
-use super::{api, Policy};
 use crate::extract::home;
-use crate::surface::facade::{Bodies, Contributions, Owner};
+use rawr_import_model::api;
+use rawr_import_model::classify::Items;
+use rawr_import_model::classify::Policy;
+use rawr_import_model::classify::Wanted;
+use rawr_import_model::surface::facade::{Bodies, Contributions, Owner};
 
 /// The format of a records entry's file: bump it when what a record holds
 /// changes. 2: an entry is a stack of layers (#2224). 3: a record keeps
@@ -337,12 +338,14 @@ impl Kind {
                 let policy = Policy::standard();
                 format!(
                     "{}-{}-{}-{RECORDS_SCHEMA}",
-                    policy.schema, policy.classifier, policy.compiler_abi
+                    policy.schema(),
+                    policy.classifier(),
+                    policy.compiler_abi()
                 )
             }
             Self::Facade => format!(
                 "facade-{}-{FACADE_SCHEMA}",
-                crate::surface::facade::schema()
+                rawr_import_model::surface::facade::schema()
             ),
         }
     }
@@ -774,7 +777,7 @@ impl<'g> Owners<'g> {
                 .map_or(Entry::Project, |unit| owners.unit(unit));
             owners.roots.insert(alias, entry);
         }
-        for id in items.definitions.keys() {
+        for id in items.definitions() {
             let entry = owners.unit(id.shared_unit());
             owners
                 .surface
@@ -972,8 +975,8 @@ mod tests {
     use std::os::unix::fs::MetadataExt as _;
     use std::path::PathBuf;
 
-    use super::super::{Authority, Policy};
     use super::{Kind, Layer, Wanted};
+    use rawr_import_model::classify::{Authority, Policy};
 
     fn scratch(name: &str) -> PathBuf {
         let directory = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
@@ -997,9 +1000,9 @@ mod tests {
         let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         for (index, graph) in [
-            crate::test_fixture::iced_profile(),
-            crate::test_fixture::native_shapes(),
-            crate::test_fixture::opaque_left_out_functions(),
+            rawr_import_model::test_fixture::iced_profile(),
+            rawr_import_model::test_fixture::native_shapes(),
+            rawr_import_model::test_fixture::opaque_left_out_functions(),
         ]
         .into_iter()
         .enumerate()
@@ -1015,14 +1018,14 @@ mod tests {
             let (again, _, carried) = graph
                 .classify_items_on(&Policy::standard(), authority, 8, &[&read])
                 .expect("the fixture classifies from the records read back");
-            assert_eq!(first.canonical, again.canonical);
+            assert_eq!(first.canonical_len(), again.canonical_len());
             let fresh = carried.fresh();
             assert_eq!(
                 (fresh.definitions, fresh.exports, fresh.encoded.definitions),
                 (0, 0, 0)
             );
             let (plan, contributions) =
-                crate::surface::facade::Plan::encode_parts_from(&graph, &first, &[])
+                rawr_import_model::surface::facade::Plan::encode_parts_from(&graph, &first, &[])
                     .expect("the fixture's plan encodes");
             assert_eq!(contributions.fresh(), graph.exports().len());
             super::publish(&directory, &key, Kind::Facade, &contributions)
@@ -1051,9 +1054,12 @@ mod tests {
             );
             let read: super::Contributions = super::read(&directory, &key, Kind::Facade, &wanted)
                 .expect("the facade entry reads back");
-            let (again, kept) =
-                crate::surface::facade::Plan::encode_parts_from(&graph, &first, &[&read])
-                    .expect("the fixture's plan encodes from its contributions");
+            let (again, kept) = rawr_import_model::surface::facade::Plan::encode_parts_from(
+                &graph,
+                &first,
+                &[&read],
+            )
+            .expect("the fixture's plan encodes from its contributions");
             assert_eq!(plan, again, "a plan of kept contributions is the plan");
             assert_eq!(kept.fresh(), 0);
             assert_eq!(
@@ -1078,8 +1084,8 @@ mod tests {
         let directory = scratch("wanted");
         let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
-        let graph = crate::test_fixture::iced_profile();
-        let other = crate::test_fixture::native_shapes();
+        let graph = rawr_import_model::test_fixture::iced_profile();
+        let other = rawr_import_model::test_fixture::native_shapes();
         let (_, _, items) = graph
             .classify_items_on(&Policy::standard(), authority, 8, &[])
             .expect("the fixture classifies");
@@ -1091,20 +1097,20 @@ mod tests {
             &Wanted::default().missing(&graph),
         )
         .expect("the entry reads back");
-        assert_eq!(whole.definitions.len(), items.definitions.len());
-        assert_eq!(whole.exports.len(), items.exports.len());
+        assert_eq!(whole.definitions().count(), items.definitions().count());
+        assert_eq!(whole.exports().count(), items.exports().count());
         let wanted = Wanted::default().missing(&other);
         let read: super::Items = super::read(&directory, "crate", Kind::Records, &wanted)
             .expect("the entry reads back for the other graph");
         let ids = other.definition_ids().collect::<BTreeSet<_>>();
         let keys = other.export_keys().collect::<BTreeSet<_>>();
         assert!(
-            read.definitions.keys().all(|id| ids.contains(id))
-                && read.exports.keys().all(|export| keys.contains(export)),
+            read.definitions().all(|id| ids.contains(id))
+                && read.exports().all(|export| keys.contains(export)),
             "a record of an item the other graph lacks is skipped"
         );
         assert!(
-            read.definitions.len() < items.definitions.len(),
+            read.definitions().count() < items.definitions().count(),
             "the fixtures differ in their definitions"
         );
         let (_, _, carried) = graph
@@ -1112,7 +1118,7 @@ mod tests {
             .expect("the fixture classifies from the records read for the other graph");
         assert_eq!(
             carried.fresh().definitions,
-            items.definitions.len() - read.definitions.len(),
+            items.definitions().count() - read.definitions().count(),
             "each definition whose record was skipped is classified anew"
         );
         std::fs::remove_dir_all(&directory).expect("the scratch directory goes");

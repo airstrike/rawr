@@ -1,6 +1,7 @@
 use std::io::Cursor;
 
-use rawr_import::protocol::{self, Frame, Tag};
+use rawr_import_model::protocol;
+use rawr_import_model::protocol::{Frame, Tag};
 use sha2::{Digest as _, Sha256};
 
 #[test]
@@ -66,39 +67,39 @@ fn oversized_and_partial_frames_fail_before_partial_authority() {
 #[test]
 fn snapshot_transport_binds_exact_frames_and_rejects_drift_or_bad_shape() {
     let limits = rawr_import::cargo::Limits::standard();
-    let mut expected = rawr_import::surface::Snapshot::builder(&limits);
+    let mut expected = rawr_import_model::surface::Snapshot::builder(&limits);
     expected.entry("application.rs").expect("entry");
     expected.file("application.rs", b"exact").expect("file");
     let expected = expected.seal().expect("snapshot");
 
-    let mut capture = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut capture = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     capture.entry("application.rs").expect("entry frame");
     capture
         .file("application.rs", b"exact")
         .expect("file frame");
     capture.bind(expected).expect("exact digest binds");
 
-    let mut drifted = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut drifted = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     drifted.entry("application.rs").expect("entry frame");
     drifted
         .file("application.rs", b"drifted")
         .expect("file frame");
     assert!(matches!(
         drifted.bind(expected),
-        Err(rawr_import::supervisor::snapshot::Error::Mismatch)
+        Err(rawr_import_model::supervisor::snapshot::Error::Mismatch)
     ));
 
-    let mut entry_drift = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut entry_drift = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     entry_drift.entry("other.rs").expect("other entry frame");
     entry_drift
         .file("application.rs", b"exact")
         .expect("exact file frame");
     assert!(matches!(
         entry_drift.bind(expected),
-        Err(rawr_import::supervisor::snapshot::Error::Mismatch)
+        Err(rawr_import_model::supervisor::snapshot::Error::Mismatch)
     ));
 
-    let mut path_drift = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut path_drift = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     path_drift
         .entry("application.rs")
         .expect("exact entry frame");
@@ -107,41 +108,41 @@ fn snapshot_transport_binds_exact_frames_and_rejects_drift_or_bad_shape() {
         .expect("other file frame");
     assert!(matches!(
         path_drift.bind(expected),
-        Err(rawr_import::supervisor::snapshot::Error::Mismatch)
+        Err(rawr_import_model::supervisor::snapshot::Error::Mismatch)
     ));
 
-    let mut unordered = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut unordered = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     unordered.entry("application.rs").expect("entry frame");
     unordered.file("b.rs", b"b").expect("first file");
     assert!(matches!(
         unordered.file("a.rs", b"a"),
-        Err(rawr_import::supervisor::snapshot::Error::Order)
+        Err(rawr_import_model::supervisor::snapshot::Error::Order)
     ));
 
     let duplicate = snapshot_frames(&[("a.rs", b"a"), ("a.rs", b"b")]);
     let digest: [u8; 32] = Sha256::digest(&duplicate).into();
     assert!(matches!(
-        rawr_import::supervisor::snapshot::Bytes::decode(
-            rawr_import::surface::Snapshot::from_rawr_digest(digest),
+        rawr_import_model::supervisor::snapshot::Bytes::decode(
+            rawr_import_model::surface::Snapshot::from_rawr_digest(digest),
             duplicate.into_boxed_slice(),
         ),
-        Err(rawr_import::supervisor::snapshot::Error::Order)
+        Err(rawr_import_model::supervisor::snapshot::Error::Order)
     ));
     assert!(matches!(
-        rawr_import::supervisor::snapshot::Bytes::decode(
-            rawr_import::surface::Snapshot::from_rawr_digest([0; 32]),
+        rawr_import_model::supervisor::snapshot::Bytes::decode(
+            rawr_import_model::surface::Snapshot::from_rawr_digest([0; 32]),
             Box::from(*b"malformed"),
         ),
-        Err(rawr_import::supervisor::snapshot::Error::Malformed)
+        Err(rawr_import_model::supervisor::snapshot::Error::Malformed)
     ));
 
-    let mut oversized = rawr_import::supervisor::snapshot::Bytes::capture(&limits);
+    let mut oversized = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
     oversized
         .entry("application.rs")
         .expect("the bounded entry fits");
     assert!(matches!(
         oversized.file("application.rs", &vec![0; protocol::FRAME_BYTES]),
-        Err(rawr_import::supervisor::snapshot::Error::Oversized { .. })
+        Err(rawr_import_model::supervisor::snapshot::Error::Oversized { .. })
     ));
 }
 

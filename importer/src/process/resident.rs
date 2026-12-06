@@ -22,10 +22,10 @@ pub enum Outcome {
 /// Actual child compilation plus the exact current Rawr-file witness.
 #[must_use = "resident preparation must be committed or aborted"]
 pub struct Prepared {
-    pub(crate) previous: crate::supervisor::GenerationKey,
-    pub(crate) next: crate::supervisor::GenerationKey,
+    pub(crate) previous: rawr_import_model::supervisor::GenerationKey,
+    pub(crate) next: rawr_import_model::supervisor::GenerationKey,
     pub(crate) nonce: [u8; 16],
-    pub(crate) route: crate::profile::activation::Route,
+    pub(crate) route: rawr_import_model::profile::activation::Route,
     pub(crate) freshness: crate::supervisor::snapshot::attempt::Freshness,
 }
 

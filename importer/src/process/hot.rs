@@ -8,7 +8,7 @@ use crate::runner::{Generated, Manifest};
 #[allow(clippy::large_enum_variant)]
 pub enum Outcome<B> {
     /// The current epoch admitted the new snapshot without invoking Cargo.
-    Hit(crate::supervisor::GenerationKey),
+    Hit(rawr_import_model::supervisor::GenerationKey),
     /// The compiled surface differs and the complete cold continuation remains owned.
     Miss(Miss<B>),
 }
@@ -25,7 +25,7 @@ pub enum Preparation<B> {
 /// Dropping does not perform IPC; callers must cancel or finish preparation.
 #[must_use = "an early hot request must be prepared or explicitly cancelled"]
 pub struct Started {
-    pub(crate) previous: crate::supervisor::GenerationKey,
+    pub(crate) previous: rawr_import_model::supervisor::GenerationKey,
     pub(crate) nonce: [u8; 16],
     pub(crate) sequence: u64,
     pub(crate) live: bool,
@@ -45,10 +45,10 @@ impl Started {
 /// commit or explicit abort.
 #[must_use = "a prepared hot generation must be committed or aborted"]
 pub struct Prepared<B> {
-    pub(crate) previous: crate::supervisor::GenerationKey,
-    pub(crate) next: crate::supervisor::GenerationKey,
+    pub(crate) previous: rawr_import_model::supervisor::GenerationKey,
+    pub(crate) next: rawr_import_model::supervisor::GenerationKey,
     pub(crate) nonce: [u8; 16],
-    pub(crate) route: Option<crate::profile::activation::Route>,
+    pub(crate) route: Option<rawr_import_model::profile::activation::Route>,
     pub(crate) manifest: crate::runner::Manifest<crate::runner::Generated, B>,
     pub(crate) read_set: crate::node::read_set::Prepared,
 }
@@ -124,7 +124,7 @@ impl<B> Prepared<B> {
 /// Complete request and snapshot proof returned by a closed hot gate.
 pub struct Miss<B> {
     request: crate::bridge::GenerationRequestKey<B>,
-    snapshot: crate::supervisor::snapshot::Bytes,
+    snapshot: rawr_import_model::supervisor::snapshot::Bytes,
 }
 
 /// One-owner latest-wins miss slot; replacing a miss returns the obsolete
@@ -136,7 +136,7 @@ pub struct Latest<B> {
 impl<B> Miss<B> {
     pub(crate) const fn new(
         request: crate::bridge::GenerationRequestKey<B>,
-        snapshot: crate::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Self {
         Self { request, snapshot }
     }
@@ -151,12 +151,12 @@ impl<B> Miss<B> {
         self,
     ) -> (
         crate::bridge::GenerationRequestKey<B>,
-        crate::supervisor::snapshot::Bytes,
+        rawr_import_model::supervisor::snapshot::Bytes,
     ) {
         (self.request, self.snapshot)
     }
 
-    pub(crate) const fn revision(&self) -> crate::supervisor::Revision {
+    pub(crate) const fn revision(&self) -> rawr_import_model::supervisor::Revision {
         self.request.revision()
     }
 }

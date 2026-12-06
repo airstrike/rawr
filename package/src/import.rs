@@ -46,7 +46,7 @@ pub struct Brand {
 }
 
 struct CompiledImported {
-    demand: rawr_import::Demand<rawr_import::Sealed, Brand>,
+    demand: rawr_import_model::Demand<rawr_import_model::Sealed, Brand>,
 }
 
 impl Brand {
@@ -68,7 +68,7 @@ impl Brand {
     }
 }
 
-impl rawr_import::surface::Runner for Brand {
+impl rawr_import_model::surface::Runner for Brand {
     fn compile_snapshot(&self) -> bool {
         true
     }
@@ -92,10 +92,10 @@ pub enum Error {
     Snapshot(#[from] crate::reload::source::Error),
     /// The imported demand could not be bounded or sealed.
     #[error(transparent)]
-    Surface(#[from] rawr_import::surface::Error),
+    Surface(#[from] rawr_import_model::surface::Error),
     /// Semantic selector derivation could not preserve the classified contract.
     #[error(transparent)]
-    Classification(#[from] rawr_import::classify::Error),
+    Classification(#[from] rawr_import_model::classify::Error),
     /// A file of the program changed while it was built.
     #[error("`{}` changed during the build; run it again", .path.display())]
     SnapshotMismatch {
@@ -185,9 +185,9 @@ impl super::Compiler<'_> {
     /// only. It neither links nor invokes imported Rust code.
     pub fn compile_imported(
         &self,
-        contract: &rawr_import::Contract<rawr_import::Classified>,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
         snapshot: crate::reload::source::Snapshot,
-    ) -> Result<rawr_import::Demand<rawr_import::Sealed, Brand>, super::Error> {
+    ) -> Result<rawr_import_model::Demand<rawr_import_model::Sealed, Brand>, super::Error> {
         let limits = rawr_import_vocabulary::limits::Limits::standard();
         // A one-off compile keeps what Cargo answers for itself alone.
         let mut answers = rawr_resolve::project::cargo::Answers::new();
@@ -218,14 +218,14 @@ impl super::Compiler<'_> {
     #[allow(clippy::too_many_arguments)]
     pub fn compile_imported_with_applications(
         &self,
-        contract: &rawr_import::Contract<rawr_import::Classified>,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
         facade: &[u8],
         snapshot: crate::reload::source::Snapshot,
         applications: &[rawr_import_vocabulary::surface::application::Application],
         cells: &super::Cells,
         kept: &mut Kept,
         answers: &mut rawr_resolve::project::cargo::Answers,
-    ) -> Result<rawr_import::Demand<rawr_import::Sealed, Brand>, super::Error> {
+    ) -> Result<rawr_import_model::Demand<rawr_import_model::Sealed, Brand>, super::Error> {
         let limits = rawr_import_vocabulary::limits::Limits::standard();
         self.compile_imported_applied(
             contract,
@@ -243,7 +243,7 @@ impl super::Compiler<'_> {
     #[allow(clippy::too_many_arguments)]
     fn compile_imported_applied(
         &self,
-        contract: &rawr_import::Contract<rawr_import::Classified>,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
         snapshot: crate::reload::source::Snapshot,
         limits: &rawr_import_vocabulary::limits::Limits,
         applications: &[rawr_import_vocabulary::surface::application::Application],
@@ -308,7 +308,7 @@ impl super::Compiler<'_> {
                 retained.extend_from_slice(facade);
                 retained.into_boxed_slice()
             }
-            None => rawr_import::surface::facade::Plan::encode(contract)
+            None => rawr_import_model::surface::facade::Plan::encode(contract)
                 .map_err(Error::from)
                 .map_err(super::Error::import)?,
         };
@@ -1103,7 +1103,7 @@ impl super::Compiler<'_> {
         took("requiring");
         // The steps are said on the host, where `RAWR_VERBOSE` reaches.
         #[cfg(not(target_arch = "wasm32"))]
-        rawr_import::progress::hook::checked_steps(&steps);
+        rawr_import_model::progress::hook::checked_steps(&steps);
         Ok(CompiledImported { demand })
     }
 }
@@ -1113,7 +1113,7 @@ impl super::Compiler<'_> {
 /// build has none of.
 fn begin_step(step: &'static str) {
     #[cfg(not(target_arch = "wasm32"))]
-    rawr_import::progress::hook::phase(step);
+    rawr_import_model::progress::hook::phase(step);
     #[cfg(target_arch = "wasm32")]
     let _ = step;
 }
@@ -1148,13 +1148,13 @@ fn core_future_type(identity: &[u8; 32]) -> Option<&'static str> {
 /// Rust's terms (D664): the call and the item. Any other failure is the
 /// build's own.
 fn unsupported_use(
-    error: rawr_import::surface::Error,
+    error: rawr_import_model::surface::Error,
     path: &str,
     identity: &str,
     text: &str,
     span: rawr_runtime::Span,
 ) -> super::Error {
-    use rawr_import::surface::Error as Surface;
+    use rawr_import_model::surface::Error as Surface;
     let (message, label) = match error {
         Surface::UnconstrainedGeneric => (
             format!(
@@ -1628,7 +1628,7 @@ fn grown(
     if seeds.is_empty() || !super::crate_source::keep_in(&rawr, &records.items, cause, seeds) {
         return None;
     }
-    rawr_import::progress::hook::grew_from_source();
+    rawr_import_model::progress::hook::grew_from_source();
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
             "rawr: {} crate generic instances run from source next round, kept by {cause:?}",
@@ -2024,7 +2024,7 @@ fn written_line(
 /// The path `error` misses that a demand may give, as `rust_miss` reads it.
 #[cfg(not(target_arch = "wasm32"))]
 fn demanded_miss(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     error: &rawr_resolve::Error,
 ) -> Option<(String, bool, bool)> {
     match rust_miss(contract, error) {
@@ -2267,7 +2267,7 @@ fn refused_instances(
 /// rejects, a callable protocol it can't write, or a type no facade
 /// declares (`names_declared`). `None` when it takes it.
 fn refusal(
-    outcome: rawr_import::classify::Outcome<'_>,
+    outcome: rawr_import_model::classify::Outcome<'_>,
     paths: &ImportedPaths<'_>,
 ) -> Option<&'static str> {
     match outcome.representability() {
@@ -2479,7 +2479,7 @@ struct UnavailableEvidence<'a> {
 }
 
 fn unavailable_evidence<'contract>(
-    outcome: rawr_import::classify::Outcome<'contract>,
+    outcome: rawr_import_model::classify::Outcome<'contract>,
 ) -> Option<UnavailableEvidence<'contract>> {
     use rawr_import_vocabulary::classify::representability::Representability as R;
 
@@ -2610,7 +2610,7 @@ enum Miss {
 }
 
 fn rust_miss(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     error: &rawr_resolve::Error,
 ) -> Option<Miss> {
     use rawr_import_vocabulary::api::ledger::Lookup;
@@ -2689,7 +2689,7 @@ fn macro_miss(error: &rawr_resolve::Error) -> Option<Miss> {
 /// give the member by an impl for the type, and only that crate's table
 /// reaches the trait (#1450). Each path runs through a hidden crate segment.
 fn hidden_member_misses(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     error: &rawr_resolve::Error,
 ) -> Vec<(String, bool, bool)> {
     let rawr_resolve::Error::UnknownMember { owner, member, .. } = error else {
@@ -2833,7 +2833,7 @@ fn diagnostic_path(error: &rawr_resolve::Error) -> Option<(String, ImportedNames
 fn resolution_outcomes<'contract>(
     resolution: &rawr_resolve::Error,
     paths: &'contract ImportedPaths<'contract>,
-) -> Result<Vec<rawr_import::classify::Outcome<'contract>>, diagnostic::Error> {
+) -> Result<Vec<rawr_import_model::classify::Outcome<'contract>>, diagnostic::Error> {
     let mut outcomes = match diagnostic_path(resolution) {
         Some((path, namespace)) => diagnostic_outcomes(paths, &path, namespace)?,
         None => Vec::new(),
@@ -2855,7 +2855,7 @@ fn resolution_outcomes<'contract>(
 /// already has outcomes. A crate-source binding that misses one binds
 /// nothing (D1120.4). A crate macro's call is expanded, never refused.
 fn refuses(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     miss: &rawr_resolve::Error,
     paths: &ImportedPaths<'_>,
 ) -> bool {
@@ -2922,7 +2922,7 @@ fn imported_lowering_report(
 
 fn augment_external(
     report: diagnostic::Report,
-    outcomes: Vec<rawr_import::classify::Outcome<'_>>,
+    outcomes: Vec<rawr_import_model::classify::Outcome<'_>>,
     paths: &ImportedPaths<'_>,
     project: &std::path::Path,
 ) -> Result<Option<diagnostic::Report>, diagnostic::Error> {
@@ -2978,14 +2978,14 @@ fn augment_external(
 /// it, from the method's outcome in `outcomes`.
 fn moved_by_receiver(
     report: diagnostic::Report,
-    outcomes: &[rawr_import::classify::Outcome<'_>],
+    outcomes: &[rawr_import_model::classify::Outcome<'_>],
     method: &str,
     moved: &str,
     project: &std::path::Path,
 ) -> Result<Option<diagnostic::Report>, diagnostic::Error> {
     let Some(origin) = outcomes
         .iter()
-        .find_map(rawr_import::classify::Outcome::origin)
+        .find_map(rawr_import_model::classify::Outcome::origin)
     else {
         return Ok(None);
     };
@@ -3038,7 +3038,7 @@ fn diagnostic_outcomes<'contract>(
     paths: &'contract ImportedPaths<'contract>,
     path: &str,
     namespace: ImportedNamespace,
-) -> Result<Vec<rawr_import::classify::Outcome<'contract>>, diagnostic::Error> {
+) -> Result<Vec<rawr_import_model::classify::Outcome<'contract>>, diagnostic::Error> {
     let retained = paths.outcomes(path);
     let mut outcomes = Vec::new();
     outcomes
@@ -3054,14 +3054,14 @@ struct ImportedPaths<'contract> {
 
 struct ImportedPath<'contract> {
     path: Box<str>,
-    outcome: rawr_import::classify::Outcome<'contract>,
+    outcome: rawr_import_model::classify::Outcome<'contract>,
 }
 
 impl<'contract> ImportedPaths<'contract> {
     fn outcomes(
         &self,
         path: &str,
-    ) -> impl ExactSizeIterator<Item = rawr_import::classify::Outcome<'contract>> + '_ {
+    ) -> impl ExactSizeIterator<Item = rawr_import_model::classify::Outcome<'contract>> + '_ {
         let start = self
             .entries
             .partition_point(|entry| entry.path.as_ref() < path);
@@ -3090,8 +3090,8 @@ impl<'contract> ImportedPaths<'contract> {
 }
 
 fn imported_paths<'contract>(
-    contract: &'contract rawr_import::Contract<rawr_import::Classified>,
-    allocation: &mut rawr_import::contract::Allocation,
+    contract: &'contract rawr_import_model::Contract<rawr_import_model::Classified>,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<ImportedPaths<'contract>, Error> {
     let mut capacity = contract.outcomes().len();
     for outcome in contract.outcomes() {
@@ -3099,11 +3099,11 @@ fn imported_paths<'contract>(
         // trait's method over its `Self` gives (`surface::opaque`).
         let associated = outcome
             .implementations()
-            .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+            .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
             .map(|associated| {
                 associated
                     .implementations()
-                    .map(rawr_import::classify::ImplementationOutcome::associated)
+                    .map(rawr_import_model::classify::ImplementationOutcome::associated)
                     .map(|members| members.len())
                     .try_fold(1_usize, usize::checked_add)
             })
@@ -3156,7 +3156,7 @@ fn imported_paths<'contract>(
                 let owner = rawr_import_vocabulary::surface::opaque::path(&associated_path, 0);
                 for member in associated
                     .implementations()
-                    .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+                    .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
                 {
                     let member_path = format!("{owner}::{}", member.name());
                     allocation.retain(1, member_path.len())?;
@@ -3223,7 +3223,7 @@ fn imported_paths<'contract>(
             );
             for member in associated
                 .implementations()
-                .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+                .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
             {
                 let member_path = format!("{opaque}::{}", member.name());
                 allocation.retain(1, member_path.len())?;
@@ -3271,7 +3271,7 @@ fn imported_paths<'contract>(
 
 fn import_path(
     key: &rawr_import_vocabulary::api::identity::Export,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<String, Error> {
     let bytes = key
         .path()
@@ -3304,26 +3304,26 @@ struct Facade<'contract> {
     /// path, its enum and the variant's name.
     variants: Vec<(Box<str>, rawr_identity::Definition, &'contract str)>,
     /// The root's `macro_rules!` macros, as in the facade plan.
-    macros: Vec<&'contract rawr_import::surface::facade::Macro>,
+    macros: Vec<&'contract rawr_import_model::surface::facade::Macro>,
     /// The root's derive macros, as in the facade plan.
     derives: Vec<&'contract str>,
     /// The methods the traits the program names give Rawr's string through
     /// their impls for `&str`, each at its path (`surface::text`).
-    text_members: Vec<(String, rawr_import::classify::Outcome<'contract>)>,
+    text_members: Vec<(String, rawr_import_model::classify::Outcome<'contract>)>,
     /// The members the traits the program names give a number, `bool` or
     /// `char` through their impls for it, their methods on their objects,
     /// and the members their blanket impls give slices, each a function at
     /// its path (`surface::scalar`, `surface::object`, `surface::slice`).
-    scalar_members: Vec<(String, rawr_import::classify::Outcome<'contract>)>,
+    scalar_members: Vec<(String, rawr_import_model::classify::Outcome<'contract>)>,
     /// The methods of the traits the program names that take `self` by
     /// value, each a function generic over the trait's `Self` at its path,
     /// which a program's own type that implements the trait calls
     /// (`surface::member`).
-    self_members: Vec<(String, rawr_import::classify::Outcome<'contract>)>,
+    self_members: Vec<(String, rawr_import_model::classify::Outcome<'contract>)>,
     /// The members of the opaque type each of `self_members` gives, each at
     /// its path beside that type, as iced's `Widget::explain` gives one
     /// whose `boxed` a program calls (`surface::opaque`).
-    opaque_members: Vec<(String, rawr_import::classify::Outcome<'contract>)>,
+    opaque_members: Vec<(String, rawr_import_model::classify::Outcome<'contract>)>,
     /// The root's re-exports of std items, as iced's `time::Duration`:
     /// each path and the std path it names (`std::time::Duration`).
     std_reexports: Vec<(Box<str>, Box<str>)>,
@@ -3332,14 +3332,14 @@ struct Facade<'contract> {
 struct Entry<'contract> {
     relative: Box<str>,
     definition: rawr_identity::Definition,
-    outcome: rawr_import::classify::Outcome<'contract>,
+    outcome: rawr_import_model::classify::Outcome<'contract>,
 }
 
 struct Types;
 
 fn relative_path(
     key: &rawr_import_vocabulary::api::identity::Export,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<String, Error> {
     let mut segments = key.path();
     let bytes = segments.try_fold(0_usize, |bytes, segment| {
@@ -3439,9 +3439,9 @@ impl super::Compiler<'_> {
     /// applications; any other is installed, and kept (#1755).
     fn installed(
         &self,
-        contract: &rawr_import::Contract<rawr_import::Classified>,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
         applications: &[rawr_import_vocabulary::surface::application::Application],
-        allocation: &mut rawr_import::contract::Allocation,
+        allocation: &mut rawr_import_model::contract::Allocation,
         kept: Option<&mut Kept>,
     ) -> Result<rawr_runtime::Shared<host::Registry>, Error> {
         let own = self.engine().host_registry().share();
@@ -3483,9 +3483,9 @@ impl super::Compiler<'_> {
 }
 
 fn install(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     registry: &mut host::Registry,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<(), Error> {
     let retained = contract
         .outcomes()
@@ -3517,8 +3517,8 @@ fn install(
                 bytes.checked_add(facade_count.checked_mul(std::mem::size_of::<Facade<'_>>())?)
             }),
     )?;
-    let macros = rawr_import::surface::facade::macros(contract.raw_graph())?;
-    let derives = rawr_import::surface::facade::derives(contract.raw_graph())?;
+    let macros = rawr_import_model::surface::facade::macros(contract.raw_graph())?;
+    let derives = rawr_import_model::surface::facade::derives(contract.raw_graph())?;
     let mut facades = Vec::<Facade<'_>>::new();
     facades
         .try_reserve_exact(facade_count)
@@ -3550,7 +3550,7 @@ fn install(
         };
         facades[index].macros.push(rules);
     }
-    for rawr_import::surface::facade::Derive { root, path } in &derives {
+    for rawr_import_model::surface::facade::Derive { root, path } in &derives {
         let index = match facades.binary_search_by(|facade| facade.root.cmp(root)) {
             Ok(index) => index,
             Err(index) => {
@@ -3617,7 +3617,7 @@ fn install(
             }
             for associated in outcome
                 .implementations()
-                .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+                .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
                 .filter(|associated| {
                     rawr_import_vocabulary::surface::text::is_member(associated.representability())
                 })
@@ -3631,7 +3631,7 @@ fn install(
             }
             for associated in outcome
                 .implementations()
-                .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+                .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
             {
                 let representability = associated.representability();
                 let path = match rawr_import_vocabulary::surface::scalar::of(representability) {
@@ -3661,14 +3661,14 @@ fn install(
                             &definition,
                         )
                     })
-                    .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+                    .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
                 {
                     let path =
                         rawr_import_vocabulary::surface::member::path(&relative, associated.name());
                     let owner = rawr_import_vocabulary::surface::opaque::path(&path, 0);
                     for member in associated
                         .implementations()
-                        .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+                        .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
                     {
                         let members = &mut facades[index].opaque_members;
                         members.try_reserve(1).map_err(|_| Error::Allocation)?;
@@ -3768,11 +3768,11 @@ fn install(
     }
     // A crate's re-export of a std item is that item, so the program names
     // it by its std path (`iced::time::Duration` is `std::time::Duration`).
-    for rawr_import::surface::facade::StdReexport {
+    for rawr_import_model::surface::facade::StdReexport {
         root,
         path: relative,
         std,
-    } in rawr_import::surface::facade::std_reexports(contract.raw_graph())?
+    } in rawr_import_model::surface::facade::std_reexports(contract.raw_graph())?
     {
         allocation.retain(1, relative.len() + std.len())?;
         let index = match facades.binary_search_by(|facade| facade.root.cmp(&root)) {
@@ -3863,7 +3863,7 @@ fn install(
                 .collect::<std::collections::BTreeSet<_>>()
         })
         .collect::<Vec<_>>();
-    let resolution = rawr_import::surface::facade::Resolution::new(
+    let resolution = rawr_import_model::surface::facade::Resolution::new(
         &declared
             .iter()
             .map(|declared| {
@@ -3999,7 +3999,7 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
         }
     }
     fn outcome(
-        outcome: rawr_import::classify::Outcome<'_>,
+        outcome: rawr_import_model::classify::Outcome<'_>,
         named: &mut std::collections::BTreeSet<[u8; 32]>,
     ) {
         let (signature, call, crossings) = match outcome.representability() {
@@ -4029,7 +4029,7 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
         for associated in entry
             .outcome
             .implementations()
-            .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+            .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         {
             outcome(associated, &mut named);
         }
@@ -4046,7 +4046,7 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
 }
 
 fn build(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     mut facade: Facade<'_>,
     declared: &std::collections::BTreeSet<rawr_identity::Definition>,
     resolved: &std::collections::BTreeSet<rawr_identity::Definition>,
@@ -4055,7 +4055,7 @@ fn build(
         rawr_identity::Definition,
         rawr_runtime::Shared<host::type_def::Shape>,
     )>,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<(host::facade::Definition, Vec<host::family::Pending>), Error> {
     facade.entries.sort_unstable_by(|left, right| {
         left.relative
@@ -4109,7 +4109,7 @@ fn build(
             .find(|entry| entry.definition == *definition)
             .map(|entry| format!("{}::{}", facade.root, entry.relative))
     };
-    let left_out = |path: &str, outcome: rawr_import::classify::Outcome<'_>| {
+    let left_out = |path: &str, outcome: rawr_import_model::classify::Outcome<'_>| {
         let undeclared = undeclared(outcome);
         if let Some(undeclared) = &undeclared {
             report_undeclared(facade.root, path, undeclared, &type_paths);
@@ -4263,7 +4263,8 @@ fn build(
             // A type alias of a builtin, as iced's `markdown::Uri` is `String`.
             Representability::Value(plan) => {
                 if plan.parameters().is_empty()
-                    && let Some(builtin) = rawr_import::surface::facade::builtin_alias(plan.ty())
+                    && let Some(builtin) =
+                        rawr_import_model::surface::facade::builtin_alias(plan.ty())
                 {
                     builder.builtin_alias(entry.relative.as_ref(), builtin)?;
                 } else if ty_ok(plan.ty(), declared)
@@ -4475,7 +4476,7 @@ fn build(
         for associated in entry
             .outcome
             .implementations()
-            .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+            .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         {
             let sibling = seen
                 .iter()
@@ -4527,7 +4528,7 @@ fn build(
             );
             let members = associated
                 .implementations()
-                .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+                .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
                 .filter(|_| opaque_paths.contains(&opaque));
             for member in members {
                 let path = format!("{opaque}::{}", member.name());
@@ -4732,7 +4733,7 @@ fn build(
         .into_iter()
         .map(|(_, definition, parameters, _)| (*definition.as_bytes(), parameters.len()))
         .collect::<std::collections::BTreeMap<_, _>>();
-    let (trait_headers, impl_headers) = rawr_import::surface::headers::headers(
+    let (trait_headers, impl_headers) = rawr_import_model::surface::headers::headers(
         contract.raw_graph(),
         &declared_bytes,
         &opaque,
@@ -4959,8 +4960,8 @@ fn build(
 fn imported_item(
     types: &Types,
     path: &str,
-    outcome: rawr_import::classify::Outcome<'_>,
-    allocation: &mut rawr_import::contract::Allocation,
+    outcome: rawr_import_model::classify::Outcome<'_>,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<Option<host::item::Definition>, Error> {
     use rawr_identity::Selector;
 
@@ -5229,8 +5230,8 @@ fn lent_static(signature: &representability::signature::Signature) -> u32 {
 fn imported_values(
     types: &Types,
     path: &str,
-    outcome: rawr_import::classify::Outcome<'_>,
-    allocation: &mut rawr_import::contract::Allocation,
+    outcome: rawr_import_model::classify::Outcome<'_>,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<Option<host::item::Definition>, Error> {
     use rawr_identity::Selector;
 
@@ -5292,10 +5293,10 @@ fn imported_values(
 /// The paths among `members` that two functions of the same inputs share,
 /// which differ only in what they return.
 fn return_only_members<'a>(
-    members: &'a [(String, rawr_import::classify::Outcome<'_>)],
+    members: &'a [(String, rawr_import_model::classify::Outcome<'_>)],
 ) -> std::collections::BTreeSet<&'a str> {
     fn inputs<'o>(
-        member: &rawr_import::classify::Outcome<'o>,
+        member: &rawr_import_model::classify::Outcome<'o>,
     ) -> Option<&'o [rawr_import_vocabulary::classify::representability::convert::Type]> {
         match member.representability() {
             Representability::Function(plan) => Some(plan.signature().inputs()),
@@ -5321,7 +5322,7 @@ fn return_only_members<'a>(
 /// and every type parameter its binding names is one it declares, not
 /// another item's (#1278).
 fn names_declared(
-    outcome: rawr_import::classify::Outcome<'_>,
+    outcome: rawr_import_model::classify::Outcome<'_>,
     declared: &std::collections::BTreeSet<rawr_identity::Definition>,
 ) -> bool {
     if undeclared(outcome).is_some() {
@@ -5450,7 +5451,7 @@ impl<'a> Undeclared<'a> {
 /// parameter its declaration doesn't have: one its signature, its
 /// callables or its values form name, a constant's type, or a type's
 /// fields, target or parameters' defaults. The outcome is left out (#1278).
-fn undeclared(outcome: rawr_import::classify::Outcome<'_>) -> Option<Undeclared<'_>> {
+fn undeclared(outcome: rawr_import_model::classify::Outcome<'_>) -> Option<Undeclared<'_>> {
     use representability::signature::Parameter;
     fn defaults(
         parameters: &[Parameter],
@@ -5634,7 +5635,7 @@ type OpaqueType = (
 /// and its type parameters, named as the function's parameters its
 /// arguments are, so its members' signatures name them.
 fn opaque_types(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     facade: &Facade<'_>,
 ) -> Vec<OpaqueType> {
     fn walk<'t>(
@@ -5674,7 +5675,7 @@ fn opaque_types(
             _ => {}
         }
     }
-    let mut opaque = rawr_import::api::opaque::identities(contract.raw_graph());
+    let mut opaque = rawr_import_model::api::opaque::identities(contract.raw_graph());
     // So is the opaque type a trait method's type parameter is, which the
     // function beside the trait's methods over its `Self` gives
     // (`surface::opaque::parameter_name`).
@@ -5696,64 +5697,65 @@ fn opaque_types(
     // does; a type's method's output has members reached through each path
     // to the type, so only one declared beside the method over a trait's
     // `Self` does, as the runner's facade declares them.
-    let mut visit =
-        |path: &str, outcome: rawr_import::classify::Outcome<'_>, served: fn(&str) -> bool| {
-            let signature = match outcome.representability() {
-                Representability::Function(plan) => plan.signature(),
-                Representability::FunctionItem(plan) => plan.signature(),
-                Representability::Invocation(plan) => plan.signature(),
-                Representability::Method(plan) => plan.signature(),
-                _ => return,
-            };
-            let mut found = Vec::new();
-            walk(signature.output(), &opaque, &mut found);
-            // Declared beside each path to the function, which its members
-            // are reached through.
-            for (index, (definition, arguments)) in found.into_iter().enumerate() {
-                let path = rawr_import_vocabulary::surface::opaque::path(path, index);
-                if types.iter().any(|(known, declared, ..)| {
-                    *known == path || (*declared == definition && served(known))
-                }) {
-                    continue;
-                }
-                let names = arguments
-                    .iter()
-                    .enumerate()
-                    .map(|(position, argument)| match argument {
-                        representability::convert::Type::Parameter(index) => signature
-                            .parameters()
-                            .iter()
-                            .find(|parameter| parameter.index() == *index)
-                            .map_or_else(
-                                || format!("T{position}").into_boxed_str(),
-                                |parameter| parameter.name().into(),
-                            ),
-                        _ => format!("T{position}").into_boxed_str(),
-                    })
-                    .collect();
-                // The associated types it binds, each one of its arguments.
-                let bound = signature
-                    .opaques()
-                    .iter()
-                    .find(|opaque| opaque.definition() == definition.as_bytes())
-                    .map_or(&[][..], |opaque| opaque.associated());
-                let names = rawr_import_vocabulary::surface::opaque::parameters(names, bound)
-                    .iter()
-                    .map(|name| ImmutableString::from(&**name))
-                    .collect();
-                let associated = bound
-                    .iter()
-                    .map(|(associated, position)| {
-                        (
-                            associated.trait_identity(),
-                            ImmutableString::from(associated.name()),
-                            *position as usize,
-                        )
-                    })
-                    .collect();
-                types.push((path, definition, names, associated));
-            }
+    let mut visit = |path: &str,
+                     outcome: rawr_import_model::classify::Outcome<'_>,
+                     served: fn(&str) -> bool| {
+        let signature = match outcome.representability() {
+            Representability::Function(plan) => plan.signature(),
+            Representability::FunctionItem(plan) => plan.signature(),
+            Representability::Invocation(plan) => plan.signature(),
+            Representability::Method(plan) => plan.signature(),
+            _ => return,
         };
+        let mut found = Vec::new();
+        walk(signature.output(), &opaque, &mut found);
+        // Declared beside each path to the function, which its members
+        // are reached through.
+        for (index, (definition, arguments)) in found.into_iter().enumerate() {
+            let path = rawr_import_vocabulary::surface::opaque::path(path, index);
+            if types.iter().any(|(known, declared, ..)| {
+                *known == path || (*declared == definition && served(known))
+            }) {
+                continue;
+            }
+            let names = arguments
+                .iter()
+                .enumerate()
+                .map(|(position, argument)| match argument {
+                    representability::convert::Type::Parameter(index) => signature
+                        .parameters()
+                        .iter()
+                        .find(|parameter| parameter.index() == *index)
+                        .map_or_else(
+                            || format!("T{position}").into_boxed_str(),
+                            |parameter| parameter.name().into(),
+                        ),
+                    _ => format!("T{position}").into_boxed_str(),
+                })
+                .collect();
+            // The associated types it binds, each one of its arguments.
+            let bound = signature
+                .opaques()
+                .iter()
+                .find(|opaque| opaque.definition() == definition.as_bytes())
+                .map_or(&[][..], |opaque| opaque.associated());
+            let names = rawr_import_vocabulary::surface::opaque::parameters(names, bound)
+                .iter()
+                .map(|name| ImmutableString::from(&**name))
+                .collect();
+            let associated = bound
+                .iter()
+                .map(|(associated, position)| {
+                    (
+                        associated.trait_identity(),
+                        ImmutableString::from(associated.name()),
+                        *position as usize,
+                    )
+                })
+                .collect();
+            types.push((path, definition, names, associated));
+        }
+    };
     for entry in &facade.entries {
         visit(&entry.relative, entry.outcome, |_| false);
     }
@@ -5775,7 +5777,7 @@ fn opaque_types(
         for associated in entry
             .outcome
             .implementations()
-            .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+            .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         {
             let sibling = seen
                 .iter()
@@ -5990,7 +5992,7 @@ impl Types {
         &self,
         ty: &representability::convert::Type,
         parameters: &[representability::signature::Parameter],
-        allocation: &mut rawr_import::contract::Allocation,
+        allocation: &mut rawr_import_model::contract::Allocation,
     ) -> Result<host::type_ref::Type, Error> {
         let (items, bytes) = type_usage(ty, parameters)?;
         allocation.retain(items, bytes)?;
@@ -6004,7 +6006,7 @@ impl Types {
         &self,
         ty: &representability::convert::Type,
         parameters: &[representability::signature::Parameter],
-        allocation: &mut rawr_import::contract::Allocation,
+        allocation: &mut rawr_import_model::contract::Allocation,
     ) -> Result<host::type_ref::Type, Error> {
         let (items, bytes) = type_usage(ty, parameters)?;
         allocation.retain(items, bytes)?;
@@ -6336,7 +6338,7 @@ pub(crate) fn requirements(bounds: &[Box<str>]) -> Vec<capability::Kind> {
 fn signature(
     types: &Types,
     signature: &representability::signature::Signature,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<host::signature::Definition, Error> {
     signature_with(types, signature, None, allocation)
 }
@@ -6346,7 +6348,7 @@ fn signature_with(
     types: &Types,
     signature: &representability::signature::Signature,
     receiver: Option<host::type_ref::Type>,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<host::signature::Definition, Error> {
     let bytes = signature.parameters().iter().try_fold(
         std::mem::size_of::<host::signature::Definition>(),
@@ -6650,7 +6652,7 @@ fn names_impl_parameter(ty: &representability::convert::Type) -> bool {
 /// impl that fixes some is reached at its own instance, which names them.
 fn receiver_parameters(
     plan: &representability::callable::Invocation,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<Box<[ImmutableString]>, Error> {
     let signature = plan.signature();
     if signature.instance().is_some() {
@@ -6678,7 +6680,7 @@ fn callable_signature(
     signature: &representability::signature::Signature,
     call: Option<&representability::callable::Call>,
     crossings: &[representability::callable::Call],
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<host::signature::Definition, Error> {
     if call.is_none() && crossings.is_empty() {
         return self::signature(types, signature, allocation);
@@ -6700,11 +6702,11 @@ fn callable_signature(
         }
     }
     let convert = |ty: &representability::convert::Type,
-                   allocation: &mut rawr_import::contract::Allocation| {
+                   allocation: &mut rawr_import_model::contract::Allocation| {
         types.convert(ty, signature.parameters(), allocation)
     };
     let closure = |call: &representability::callable::Call,
-                   allocation: &mut rawr_import::contract::Allocation|
+                   allocation: &mut rawr_import_model::contract::Allocation|
      -> Result<host::type_ref::Type, Error> {
         let input = match call.inputs() {
             [] => host::type_ref::Type::unit(),
@@ -6783,7 +6785,7 @@ fn callable_signature(
 fn fixed_instance(
     types: &Types,
     signature: &representability::signature::Signature,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<Option<host::type_ref::Type>, Error> {
     use representability::convert::Type;
     fn names_parameter(ty: &Type, matching: &dyn Fn(u32) -> bool) -> bool {
@@ -6908,7 +6910,7 @@ fn type_usage(
 
 fn names(
     parameters: &[representability::signature::Parameter],
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<Box<[ImmutableString]>, Error> {
     let bytes = parameters.iter().try_fold(0_usize, |bytes, parameter| {
         bytes.checked_add(parameter.name().len())
@@ -6952,7 +6954,7 @@ pub(crate) fn implemented(traits: [bool; 11]) -> Vec<rawr_runtime::capability::K
 fn defaults(
     types: &Types,
     parameters: &[representability::signature::Parameter],
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<Box<[Option<host::type_ref::Type>]>, Error> {
     if parameters
         .iter()
@@ -7003,7 +7005,7 @@ fn collect_modules(
     entries: &[Entry<'_>],
     types: &[(rawr_identity::Definition, usize)],
     modules: &mut Vec<Box<str>>,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<(), Error> {
     for (separator, _) in path.match_indices("::") {
         let candidate = &path[..separator];
@@ -7086,7 +7088,7 @@ mod tests {
     /// instance" (#565).
     #[test]
     fn an_unsupported_crate_use_reports_at_its_span() {
-        use rawr_import::surface::Error as Surface;
+        use rawr_import_model::surface::Error as Surface;
         let text = "fn main() { modal(base, content, hide); }";
         let start = text.find("modal").unwrap();
         let span = rawr_runtime::Span::new(

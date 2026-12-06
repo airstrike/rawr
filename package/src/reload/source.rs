@@ -262,7 +262,7 @@ impl Inputs {
     #[must_use]
     pub fn with_imported(
         self,
-        imported: impl IntoIterator<Item = rawr_import::input::proof::Watch>,
+        imported: impl IntoIterator<Item = rawr_import_model::input::proof::Watch>,
     ) -> Self {
         self.with_native(&Self::imported(imported))
     }
@@ -277,14 +277,18 @@ impl Inputs {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[doc(hidden)]
     #[must_use]
-    pub fn imported(imported: impl IntoIterator<Item = rawr_import::input::proof::Watch>) -> Self {
+    pub fn imported(
+        imported: impl IntoIterator<Item = rawr_import_model::input::proof::Watch>,
+    ) -> Self {
         use rawr_location::resolved;
         let mut paths = BTreeSet::new();
         let mut trees = BTreeSet::new();
         for input in imported {
             match input {
-                rawr_import::input::proof::Watch::Exact(path) => paths.insert(resolved(&path)),
-                rawr_import::input::proof::Watch::Tree(path) => trees.insert(resolved(&path)),
+                rawr_import_model::input::proof::Watch::Exact(path) => {
+                    paths.insert(resolved(&path))
+                }
+                rawr_import_model::input::proof::Watch::Tree(path) => trees.insert(resolved(&path)),
             };
         }
         Self::from_paths(paths, trees)
@@ -641,30 +645,30 @@ impl Snapshot {
     pub fn imported(
         &self,
         limits: &rawr_import_vocabulary::limits::Limits,
-    ) -> Result<rawr_import::surface::Snapshot, rawr_import::surface::Error> {
-        let mut builder = rawr_import::surface::Snapshot::builder(limits);
+    ) -> Result<rawr_import_model::surface::Snapshot, rawr_import_model::surface::Error> {
+        let mut builder = rawr_import_model::surface::Snapshot::builder(limits);
         builder.entry(
             self.entry
                 .to_str()
-                .ok_or(rawr_import::surface::Error::NonUtf8Path)?,
+                .ok_or(rawr_import_model::surface::Error::NonUtf8Path)?,
         )?;
         let cfg = self.features.lines().collect::<Vec<_>>();
         builder.features(cfg.iter().map(String::as_str))?;
         builder.named(
             self.named()
-                .map(|named| named.ok_or(rawr_import::surface::Error::NonUtf8Path))
+                .map(|named| named.ok_or(rawr_import_model::surface::Error::NonUtf8Path))
                 .collect::<Result<Vec<_>, _>>()?,
         )?;
         builder.carried(
             self.carried()
-                .map(|carried| carried.ok_or(rawr_import::surface::Error::NonUtf8Path))
+                .map(|carried| carried.ok_or(rawr_import_model::surface::Error::NonUtf8Path))
                 .collect::<Result<Vec<_>, _>>()?,
         )?;
         for file in self.files.iter().filter(|file| file.held == Held::Read) {
             builder.file(
                 file.path
                     .to_str()
-                    .ok_or(rawr_import::surface::Error::NonUtf8Path)?,
+                    .ok_or(rawr_import_model::surface::Error::NonUtf8Path)?,
                 &file.contents,
             )?;
         }
@@ -676,33 +680,37 @@ impl Snapshot {
     #[doc(hidden)]
     pub fn imported_transport(
         &self,
-        expected: rawr_import::surface::Snapshot,
+        expected: rawr_import_model::surface::Snapshot,
         limits: &rawr_import_vocabulary::limits::Limits,
-    ) -> Result<rawr_import::supervisor::snapshot::Bytes, rawr_import::supervisor::snapshot::Error>
-    {
-        let mut capture = rawr_import::supervisor::snapshot::Bytes::capture(limits);
+    ) -> Result<
+        rawr_import_model::supervisor::snapshot::Bytes,
+        rawr_import_model::supervisor::snapshot::Error,
+    > {
+        let mut capture = rawr_import_model::supervisor::snapshot::Bytes::capture(limits);
         capture.entry(
             self.entry
                 .to_str()
-                .ok_or(rawr_import::supervisor::snapshot::Error::Malformed)?,
+                .ok_or(rawr_import_model::supervisor::snapshot::Error::Malformed)?,
         )?;
         let cfg = self.features.lines().collect::<Vec<_>>();
         capture.features(cfg.iter().map(String::as_str))?;
         capture.named(
             self.named()
-                .map(|named| named.ok_or(rawr_import::supervisor::snapshot::Error::Malformed))
+                .map(|named| named.ok_or(rawr_import_model::supervisor::snapshot::Error::Malformed))
                 .collect::<Result<Vec<_>, _>>()?,
         )?;
         capture.carried(
             self.carried()
-                .map(|carried| carried.ok_or(rawr_import::supervisor::snapshot::Error::Malformed))
+                .map(|carried| {
+                    carried.ok_or(rawr_import_model::supervisor::snapshot::Error::Malformed)
+                })
                 .collect::<Result<Vec<_>, _>>()?,
         )?;
         for file in self.files.iter().filter(|file| file.held == Held::Read) {
             capture.file(
                 file.path
                     .to_str()
-                    .ok_or(rawr_import::supervisor::snapshot::Error::Malformed)?,
+                    .ok_or(rawr_import_model::supervisor::snapshot::Error::Malformed)?,
                 &file.contents,
             )?;
         }
@@ -712,14 +720,18 @@ impl Snapshot {
     /// The files the snapshot names by digest, in path order, each `None`
     /// when its path isn't UTF-8.
     #[cfg(feature = "rust-import")]
-    fn named(&self) -> impl Iterator<Item = Option<rawr_import::surface::Named<'_>>> {
+    fn named(&self) -> impl Iterator<Item = Option<rawr_import_model::surface::Named<'_>>> {
         self.files.iter().filter_map(|file| {
             let digest = file.named()?;
-            Some(file.path.to_str().map(|path| rawr_import::surface::Named {
-                path,
-                length: file.contents.len(),
-                digest,
-            }))
+            Some(
+                file.path
+                    .to_str()
+                    .map(|path| rawr_import_model::surface::Named {
+                        path,
+                        length: file.contents.len(),
+                        digest,
+                    }),
+            )
         })
     }
 
@@ -884,7 +896,7 @@ mod tests {
 
     #[test]
     fn graph_source_roles_exclude_manifests_and_native_overlaps() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let root = std::env::temp_dir().join(format!(
             "rawr-source-roles-{}-{:?}",
             std::process::id(),
@@ -929,7 +941,7 @@ mod tests {
     /// `..`; the watcher gets the paths they reach and its encoder takes them.
     #[test]
     fn spelled_native_inputs_encode_where_they_reach_from_every_crate_location() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::path::Path;
         let root = fs::canonicalize(std::env::temp_dir())
             .unwrap()
@@ -1006,7 +1018,7 @@ mod tests {
 
     #[test]
     fn native_inputs_derived_once_merge_as_one_derivation_of_the_union() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::collections::BTreeSet;
         let root = fs::canonicalize(std::env::temp_dir())
             .unwrap()
@@ -1220,7 +1232,7 @@ mod tests {
 
         assert!(matches!(
             snapshot(invalid.clone(), Box::default()).imported(&limits),
-            Err(rawr_import::surface::Error::NonUtf8Path)
+            Err(rawr_import_model::surface::Error::NonUtf8Path)
         ));
         assert!(matches!(
             snapshot(
@@ -1232,7 +1244,7 @@ mod tests {
                 }]),
             )
             .imported(&limits),
-            Err(rawr_import::surface::Error::NonUtf8Path)
+            Err(rawr_import_model::surface::Error::NonUtf8Path)
         ));
     }
 
@@ -1253,7 +1265,9 @@ mod tests {
             sources: Box::default(),
             unwatched: Box::default(),
         }
-        .with_imported([rawr_import::input::proof::Watch::Exact(missing.clone())]);
+        .with_imported([rawr_import_model::input::proof::Watch::Exact(
+            missing.clone(),
+        )]);
 
         assert_eq!(inputs.paths(), &[missing]);
         assert_eq!(inputs.directories(), std::slice::from_ref(&root));

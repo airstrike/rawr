@@ -123,7 +123,7 @@ pub(super) struct Memo {
     /// The document's length and digest.
     document: (u64, String),
     external: Vec<crate::extract::ExternalBinding>,
-    context: crate::api::Context,
+    context: rawr_import_model::api::Context,
 }
 
 /// A `Memo` as a run writes it, borrowing what the API is built from.
@@ -139,7 +139,7 @@ struct Written<'a> {
     local_closures: &'a [Box<str>],
     document: (u64, String),
     external: &'a [crate::extract::ExternalBinding],
-    context: &'a crate::api::Context,
+    context: &'a rawr_import_model::api::Context,
 }
 
 impl Memo {
@@ -168,7 +168,7 @@ impl Memo {
     }
 
     /// The API context the resolution was read under.
-    pub(super) const fn context(&self) -> &crate::api::Context {
+    pub(super) const fn context(&self) -> &rawr_import_model::api::Context {
         &self.context
     }
 
@@ -509,7 +509,7 @@ mod tests {
                 materials: &super::super::Materials {
                     document: b"{\"schema\":1}".to_vec(),
                     external: Vec::new(),
-                    context: crate::api::Context::fixture(),
+                    context: rawr_import_model::api::Context::fixture(),
                 },
             },
         );
@@ -536,9 +536,17 @@ mod tests {
         assert_eq!(hits(), before + 1);
         let proof = memo.proof().unwrap();
         let watches = proof.watch().collect::<Vec<_>>();
-        assert!(watches.contains(&crate::input::proof::Watch::Exact(declared.clone())));
-        assert!(watches.contains(&crate::input::proof::Watch::Exact(missing.clone())));
-        assert!(watches.contains(&crate::input::proof::Watch::Tree(tree.clone())));
+        assert!(
+            watches.contains(&rawr_import_model::input::proof::Watch::Exact(
+                declared.clone()
+            ))
+        );
+        assert!(
+            watches.contains(&rawr_import_model::input::proof::Watch::Exact(
+                missing.clone()
+            ))
+        );
+        assert!(watches.contains(&rawr_import_model::input::proof::Watch::Tree(tree.clone())));
         assert_eq!(memo.settled().len(), 1);
         // What the API is built from comes back from disk alone. A document
         // that changed or went missing, and a memo that doesn't decode, are
@@ -596,7 +604,7 @@ mod tests {
                 materials: &super::super::Materials {
                     document: b"old document".to_vec(),
                     external: Vec::new(),
-                    context: crate::api::Context::fixture(),
+                    context: rawr_import_model::api::Context::fixture(),
                 },
             },
         );

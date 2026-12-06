@@ -22,9 +22,11 @@ struct Source {
 impl Freshness {
     /// The witness of the files `snapshot` takes from disk, each checked
     /// later against its framed length and digest.
-    pub(crate) fn of(snapshot: &super::Bytes) -> Result<Self, Error> {
+    pub(crate) fn of(
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
+    ) -> Result<Self, Error> {
         let sources = snapshot.sources().map_err(|error| match error {
-            super::Error::Allocation => Error::Allocation,
+            rawr_import_model::supervisor::snapshot::Error::Allocation => Error::Allocation,
             _ => Error::State("bound snapshot lost its canonical fields"),
         })?;
         let mut files = Vec::new();
@@ -42,7 +44,10 @@ impl Freshness {
         })
     }
 
-    pub(crate) fn matches(&self, snapshot: &super::Bytes) -> bool {
+    pub(crate) fn matches(
+        &self,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
+    ) -> bool {
         self.snapshot == *snapshot.digest()
     }
 
@@ -143,7 +148,7 @@ mod tests {
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-    fn fixture() -> (PathBuf, super::super::Bytes) {
+    fn fixture() -> (PathBuf, rawr_import_model::supervisor::snapshot::Bytes) {
         let root = std::env::temp_dir().join(format!(
             "rawr-snapshot-freshness-{}-{}",
             std::process::id(),
@@ -155,11 +160,11 @@ mod tests {
         fs::write(&path, b"before").unwrap();
         let limits = rawr_import_vocabulary::limits::Limits::standard();
         let path = path.to_str().unwrap();
-        let mut snapshot = crate::surface::Snapshot::builder(&limits);
+        let mut snapshot = rawr_import_model::surface::Snapshot::builder(&limits);
         snapshot.entry(path).unwrap();
         snapshot.file(path, b"before").unwrap();
         let snapshot = snapshot.seal().unwrap();
-        let mut bytes = super::super::Bytes::capture(&limits);
+        let mut bytes = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
         bytes.entry(path).unwrap();
         bytes.file(path, b"before").unwrap();
         (root, bytes.bind(snapshot).unwrap())
@@ -203,12 +208,12 @@ mod tests {
         fs::write(&records, b"read").unwrap();
         let limits = rawr_import_vocabulary::limits::Limits::standard();
         let (main_path, records_path) = (main.to_str().unwrap(), records.to_str().unwrap());
-        let mut snapshot = crate::surface::Snapshot::builder(&limits);
+        let mut snapshot = rawr_import_model::surface::Snapshot::builder(&limits);
         snapshot.entry(main_path).unwrap();
         snapshot.carried([(records_path, &b"read"[..])]).unwrap();
         snapshot.file(main_path, b"source").unwrap();
         let snapshot = snapshot.seal().unwrap();
-        let mut bytes = super::super::Bytes::capture(&limits);
+        let mut bytes = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
         bytes.entry(main_path).unwrap();
         bytes.carried([(records_path, &b"read"[..])]).unwrap();
         bytes.file(main_path, b"source").unwrap();
@@ -220,13 +225,13 @@ mod tests {
         // grew, with the sources as framed.
         let grown = bound.clone().carried_now().unwrap();
         assert_ne!(grown.digest(), bound.digest());
-        let mut expected = super::super::Bytes::capture(&limits);
+        let mut expected = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
         expected.entry(main_path).unwrap();
         expected
             .carried([(records_path, &b"grown since"[..])])
             .unwrap();
         expected.file(main_path, b"source").unwrap();
-        assert_eq!(grown.framed(), &*expected.framed);
+        assert_eq!(grown.framed(), expected.framed());
         super::Freshness::of(&grown).unwrap().revalidate().unwrap();
         fs::write(&main, b"edited").unwrap();
         assert!(matches!(

@@ -690,8 +690,8 @@ impl Plan {
         // replay here would answer.
         let entries = self.entries.iter().collect::<Vec<_>>();
         // Each worker observes a file many crates' inputs share once.
-        let (checked, _) = crate::parallel::try_map_with_on(
-            crate::parallel::workers(),
+        let (checked, _) = rawr_import_model::parallel::try_map_with_on(
+            rawr_import_model::parallel::workers(),
             &entries,
             crate::input::bindings::Observed::default,
             |observed, entry| Ok::<_, ()>(self.check_shared(entry, current, observed)),
@@ -725,7 +725,7 @@ impl Plan {
             .map(|output| (output.semantic_key(), output))
             .collect::<BTreeMap<_, _>>();
         let kept: &replayed::Tables = tables;
-        let replayed = crate::parallel::map(&held, |(index, held)| {
+        let replayed = rawr_import_model::parallel::map(&held, |(index, held)| {
             Some(self.replay_shared(*index, held, &artifacts, metadata, kept))
         })
         .ok_or(Unreplayed::Unanswered)?;
@@ -894,8 +894,8 @@ impl Plan {
             .map(|demanded| engine::Demanded {
                 path: demanded.path.iter().map(ToString::to_string).collect(),
                 level: match demanded.level {
-                    crate::crate_demand::Level::Headers => engine::Level::Headers,
-                    crate::crate_demand::Level::Selected => engine::Level::Selected,
+                    rawr_import_model::crate_demand::Level::Headers => engine::Level::Headers,
+                    rawr_import_model::crate_demand::Level::Selected => engine::Level::Selected,
                 },
             })
             .collect::<Vec<_>>();
@@ -1555,7 +1555,7 @@ impl Probe {
         graph: &unit::BuildGraph,
         metadata: &unit::Metadata,
         limits: &cargo::Limits,
-        evidence: Option<&crate::classify::instrumentation::EvidenceSession>,
+        evidence: Option<&rawr_import_model::classify::instrumentation::EvidenceSession>,
     ) -> Result<Capture> {
         self.validate_outputs_with_inventory(build, graph, metadata, limits, evidence, None)
     }
@@ -1566,7 +1566,7 @@ impl Probe {
         graph: &unit::BuildGraph,
         metadata: &unit::Metadata,
         limits: &cargo::Limits,
-        evidence: Option<&crate::classify::instrumentation::EvidenceSession>,
+        evidence: Option<&rawr_import_model::classify::instrumentation::EvidenceSession>,
         inventory: Option<(&Path, &resolution::bundle::Inventory<'_>)>,
     ) -> Result<Capture> {
         let expansion = Expansion::of(
@@ -1678,7 +1678,7 @@ impl Probe {
         let deferred = inventory.is_some() && evidence.is_none();
         let decoded = match evidence {
             Some(evidence) => evidence.observe_inline(
-                crate::classify::instrumentation::EvidenceInlineStage::Decode,
+                rawr_import_model::classify::instrumentation::EvidenceInlineStage::Decode,
                 || protocol::decode_accounted(&document, limits, &mut allocation),
             )?,
             None if deferred => protocol::decode_handshakes(&document)?,
@@ -2122,7 +2122,7 @@ impl Capture {
     /// The invocation each sidecar's handshake names, in canonical order:
     /// what a graph of this capture holds beside its API, read without
     /// decoding any sidecar's body (#1787).
-    pub(super) fn invocations(&mut self) -> Result<Vec<crate::api::Invocation>> {
+    pub(super) fn invocations(&mut self) -> Result<Vec<rawr_import_model::api::Invocation>> {
         let allocation = &mut self.invocations.allocation;
         let mut invocations = Vec::new();
         allocation.reserve(&mut invocations, self.document.fragments.len())?;
@@ -2415,12 +2415,12 @@ impl Sidecars {
     /// read on a core of its own. `None` when a sidecar changed since
     /// capture or is not a handshake followed by a body.
     pub(crate) fn semantic(&self) -> Option<Vec<(Vec<u8>, [u8; 32])>> {
-        self.semantic_on(crate::parallel::workers())
+        self.semantic_on(rawr_import_model::parallel::workers())
     }
 
     /// [`semantic`](Self::semantic) on at most `workers` threads.
     fn semantic_on(&self, workers: usize) -> Option<Vec<(Vec<u8>, [u8; 32])>> {
-        let (sidecars, _) = crate::parallel::try_map_with_on(
+        let (sidecars, _) = rawr_import_model::parallel::try_map_with_on(
             workers,
             &self.0,
             || (),
@@ -3326,7 +3326,7 @@ mod tests {
         // Terminal only through a genuine cause: a latched account owns no path.
         assert!(matches!(
             paths(&mut Allocation::refused()),
-            Err(Error::Api(crate::api::Error::Refused { operation }))
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
     }
@@ -3346,7 +3346,7 @@ mod tests {
         // Terminal only through a genuine cause: a latched account reads nothing.
         assert!(matches!(
             super::read_attempts(&path, &mut Allocation::refused()),
-            Err(Error::Api(crate::api::Error::Refused { operation }))
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         fs::remove_file(path).unwrap();

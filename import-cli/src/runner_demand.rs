@@ -3,20 +3,21 @@
 //! API was resolved for and its native items. The next preparation whose
 //! program names no path the runner's didn't resolves the same API, and a
 //! request whose native items that runner covers takes its demand
-//! (`rawr_import::surface::Kept`), so it names the same runner instead of
+//! (`rawr_import_model::surface::Kept`), so it names the same runner instead of
 //! one built for fewer items. It never changes what runs: a check asks
 //! only the runner a live session runs on whether it holds a crate generic
 //! use (D1120.2).
 
 use std::path::{Path, PathBuf};
 
-use rawr_import::crate_demand::{self, Demanded};
+use rawr_import_model::crate_demand;
+use rawr_import_model::crate_demand::Demanded;
 
 /// The last runner's demand.
 pub(crate) struct Last {
     /// The Rust paths its API was resolved for, joined.
     paths: Vec<Demanded>,
-    kept: rawr_import::surface::Kept,
+    kept: rawr_import_model::surface::Kept,
 }
 
 impl Last {
@@ -35,7 +36,7 @@ impl Last {
     }
 
     /// The runner's native items.
-    pub(crate) fn kept(&self) -> &rawr_import::surface::Kept {
+    pub(crate) fn kept(&self) -> &rawr_import_model::surface::Kept {
         &self.kept
     }
 }
@@ -89,7 +90,7 @@ pub(crate) fn store(project: &Path, kept: &[u8], paths: &[Demanded]) {
 /// keeps, or none.
 pub(crate) fn load_in(rawr: &Path) -> Option<Last> {
     let (items, resolved) = location_in(rawr);
-    let kept = rawr_import::surface::Kept::decode(&std::fs::read(items).ok()?)?;
+    let kept = rawr_import_model::surface::Kept::decode(&std::fs::read(items).ok()?)?;
     let mut paths = std::fs::read_to_string(resolved)
         .ok()?
         .lines()

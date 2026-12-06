@@ -214,7 +214,7 @@ pub struct Builder {
     dependencies: Vec<config::Dependency>,
     policy: Option<crate::extract::Policy>,
     universe: Option<universe::Catalog>,
-    demand: std::collections::BTreeMap<Box<[Box<str>]>, crate::crate_demand::Level>,
+    demand: std::collections::BTreeMap<Box<[Box<str>]>, rawr_import_model::crate_demand::Level>,
     recorded: Vec<PathBuf>,
     called: Vec<PathBuf>,
     /// Packages the request's `[patch]` names a path for.
@@ -235,7 +235,7 @@ struct Patch {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
 pub(crate) struct DemandPath {
     pub(crate) path: Box<[Box<str>]>,
-    pub(crate) level: crate::crate_demand::Level,
+    pub(crate) level: rawr_import_model::crate_demand::Level,
 }
 
 /// A canonical root/config/dependency/target/toolchain request proof.
@@ -274,12 +274,12 @@ pub struct Request {
     /// new one is to stop the build before its probe (D869). It is no
     /// input of the product: a build that records the same one goes on.
     #[cfg(feature = "rustc-driver")]
-    kept: Option<crate::record::Record>,
+    kept: Option<rawr_import_model::record::Record>,
     /// The bodies the generated crates' trampolines were written with,
     /// when a check that has them written again is to stop the build
     /// before its probe (#1807). It is no input of the product either.
     #[cfg(feature = "rustc-driver")]
-    bodies: Option<crate::uses::Bodies>,
+    bodies: Option<rawr_import_model::uses::Bodies>,
     /// Whether a crate `called` names had no cell when the program was
     /// loaded, so the build stops after its check, before the probe, and
     /// the prepared set is computed from the rows it wrote (D1132.1). It
@@ -349,7 +349,7 @@ impl Prepared {
     /// # Errors
     ///
     /// A record can't be read.
-    pub fn recorded_instances(&self) -> std::io::Result<Option<crate::record::Record>> {
+    pub fn recorded_instances(&self) -> std::io::Result<Option<rawr_import_model::record::Record>> {
         let owner = match &self.owner {
             resolution::owner::Resolved::Owner(owner) => owner,
             resolution::owner::Resolved::Shared(_) => return Ok(None),
@@ -360,11 +360,11 @@ impl Prepared {
         let basis = crate::expand::launch::basis(owner.expansion());
         let mut instances = Vec::new();
         for (_, artifact, _) in basis.externs.iter() {
-            if let Some(record) = crate::record::Record::read(Path::new(&**artifact))? {
+            if let Some(record) = rawr_import_model::record::Record::read(Path::new(&**artifact))? {
                 instances.extend_from_slice(record.instances());
             }
         }
-        Ok(Some(crate::record::Record::new(instances)))
+        Ok(Some(rawr_import_model::record::Record::new(instances)))
     }
 
     /// The rows of each call of the generic bodies of the crates whose
@@ -388,11 +388,11 @@ impl Prepared {
     /// # Errors
     ///
     /// A record can't be read.
-    pub fn recorded_uses(&self) -> std::io::Result<Option<crate::uses::Uses>> {
+    pub fn recorded_uses(&self) -> std::io::Result<Option<rawr_import_model::uses::Uses>> {
         match &self.owner {
             resolution::owner::Resolved::Owner(owner) => {
                 let basis = crate::expand::launch::basis(owner.expansion());
-                crate::uses::Uses::recorded(basis.artifacts())
+                rawr_import_model::uses::Uses::recorded(basis.artifacts())
             }
             resolution::owner::Resolved::Shared(_) => Ok(None),
             resolution::owner::Resolved::Recorded(stopped) => Ok(stopped.uses.clone()),
@@ -644,7 +644,10 @@ impl Built {
     fn recorded(
         &self,
         limits: &Limits,
-    ) -> Option<(crate::record::Record, Option<crate::uses::Uses>)> {
+    ) -> Option<(
+        rawr_import_model::record::Record,
+        Option<rawr_import_model::uses::Uses>,
+    )> {
         let mut allocation = crate::extract::Allocation::new(limits);
         let selected = self
             .build
@@ -652,14 +655,15 @@ impl Built {
             .ok()?;
         let mut instances = Vec::new();
         for artifact in &selected {
-            if let Some(record) = crate::record::Record::read(&artifact.rmeta).ok()? {
+            if let Some(record) = rawr_import_model::record::Record::read(&artifact.rmeta).ok()? {
                 instances.extend_from_slice(record.instances());
             }
         }
-        let uses =
-            crate::uses::Uses::recorded(selected.iter().map(|artifact| artifact.rmeta.as_path()))
-                .ok()?;
-        Some((crate::record::Record::new(instances), uses))
+        let uses = rawr_import_model::uses::Uses::recorded(
+            selected.iter().map(|artifact| artifact.rmeta.as_path()),
+        )
+        .ok()?;
+        Some((rawr_import_model::record::Record::new(instances), uses))
     }
 }
 
@@ -1084,7 +1088,7 @@ impl Request {
     /// resolution: a build that records the same instances goes on.
     #[cfg(feature = "rustc-driver")]
     #[must_use]
-    pub fn kept_instances(mut self, kept: crate::record::Record) -> Self {
+    pub fn kept_instances(mut self, kept: rawr_import_model::record::Record) -> Self {
         self.kept = Some(kept);
         self
     }
@@ -1095,7 +1099,7 @@ impl Request {
     /// ([`Prepared::recorded_uses`]).
     #[cfg(feature = "rustc-driver")]
     #[must_use]
-    pub fn kept_bodies(mut self, bodies: crate::uses::Bodies) -> Self {
+    pub fn kept_bodies(mut self, bodies: rawr_import_model::uses::Bodies) -> Self {
         self.bodies = Some(bodies);
         self
     }
@@ -1261,7 +1265,7 @@ impl Request {
         lane: &mut Lane,
         native: &Native,
         limits: &Limits,
-        evidence: &crate::classify::instrumentation::EvidenceSession,
+        evidence: &rawr_import_model::classify::instrumentation::EvidenceSession,
     ) -> Result<Resolution> {
         let native = native.evidence(evidence);
         let _lease_owner = acquire_lease(&self, "acquire resolution cache lease")?;
@@ -2608,7 +2612,7 @@ impl Builder {
     pub fn demand<'a>(
         mut self,
         path: impl IntoIterator<Item = &'a str>,
-        level: crate::crate_demand::Level,
+        level: rawr_import_model::crate_demand::Level,
     ) -> Self {
         let mut segments = Vec::new();
         for segment in path {
@@ -2633,7 +2637,7 @@ impl Builder {
     /// Record the native instances of marked generics when the generated
     /// crate at `manifest_directory`, a path dependency, is checked
     /// (D866): rawr's own driver is the check's rustc wrapper, and writes
-    /// the record beside the crate's artifact (`crate::record`).
+    /// the record beside the crate's artifact (`rawr_import_model::record`).
     pub fn record(mut self, manifest_directory: &Path) -> Self {
         self.recorded.push(manifest_directory.to_path_buf());
         self

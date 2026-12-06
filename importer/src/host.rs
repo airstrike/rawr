@@ -27,98 +27,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// The Rawr sources a binary carries, which it hands to this crate first
-/// thing in its `main` ([`Embedded::install`]). A process with none, such
-/// as a development checkout's tests or a build of a written host like the
-/// shared runtime, reads the checkout this crate was built in and has no
-/// digest of its own; a runner names the host it was generated against
-/// instead ([`identify`]).
-///
-/// The tables come from `rawr-host-sources`, which only binaries link: its
-/// build reads every Rawr package's sources, so linking it here would
-/// compile this crate again on each edit to them.
-#[derive(Clone, Copy)]
-pub struct Embedded {
-    digest: [u8; 32],
-    files: &'static [(&'static str, &'static [u8])],
-    driver: &'static [(&'static str, &'static [u8])],
-}
-
-impl Embedded {
-    /// The host sources `files` with their `digest`, and the files of
-    /// `rawr-import-driver`'s package, `driver`, as `rawr-host-sources`
-    /// builds them together.
-    #[must_use]
-    pub const fn new(
-        digest: [u8; 32],
-        files: &'static [(&'static str, &'static [u8])],
-        driver: &'static [(&'static str, &'static [u8])],
-    ) -> Self {
-        Self {
-            digest,
-            files,
-            driver,
-        }
-    }
-
-    /// Make these the sources this process runs against, before anything
-    /// reads the host. Only the first call counts.
-    pub fn install(self) {
-        let _ = EMBEDDED.set(self);
-    }
-}
-
-impl std::fmt::Debug for Embedded {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Embedded")
-            .field("digest", &hex(&self.digest))
-            .field("files", &self.files.len())
-            .field("driver", &self.driver.len())
-            .finish()
-    }
-}
-
-/// The sources [`Embedded::install`] installed.
-static EMBEDDED: std::sync::OnceLock<Embedded> = std::sync::OnceLock::new();
-
-/// The sources this process carries, when its binary installed them.
-fn embedded() -> Option<&'static Embedded> {
-    EMBEDDED.get()
-}
-
-/// The identity of the Rawr sources this process carries: the installed
-/// sources' digest, or zero when it carries none.
-#[must_use]
-pub fn carried_digest() -> [u8; 32] {
-    embedded().map_or([0; 32], |embedded| embedded.digest)
-}
-
-/// The files of `rawr-import-driver`'s package this process carries, or
-/// `None` when it carries none and reads them from the checkout.
-#[cfg(feature = "rustc-driver")]
-pub(crate) fn driver_files() -> Option<&'static [(&'static str, &'static [u8])]> {
-    embedded().map(|embedded| embedded.driver)
-}
-
-/// The identity of the Rawr sources this process runs against: the one a
-/// runner named at its start ([`identify`]), or the sources it carries
-/// ([`Embedded`]). A check keeps what it records under its own digest, and
-/// the runner it generates names that digest, so the runner reads what its
-/// check kept whichever host's build of the runtime it links (#1606).
-#[must_use]
-pub fn digest() -> [u8; 32] {
-    IDENTIFIED.get().copied().unwrap_or_else(carried_digest)
-}
-
-/// Name the Rawr sources a runner was generated against, before it reads
-/// anything a check of them kept. Only the first call counts.
-pub fn identify(digest: [u8; 32]) {
-    let _ = IDENTIFIED.set(digest);
-}
-
-/// The digest [`identify`] named.
-static IDENTIFIED: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+use rawr_import_model::host;
 
 /// The Rawr repository root holding `rawr` and `rawr-import`: the host
 /// written from the sources this process carries, found or written once
@@ -128,9 +37,9 @@ pub fn root() -> crate::Result<PathBuf> {
     // lease. The first caller takes it, a caller on another thread waits for
     // that, and every later call reads what it found.
     static ROOT: std::sync::OnceLock<Result<Lease, Box<str>>> = std::sync::OnceLock::new();
-    fn take(embedded: &Embedded) -> crate::Result<Lease> {
+    fn take(embedded: &host::Embedded) -> crate::Result<Lease> {
         let hosts = crate::store::runtime_home(&cargo_home()?).join("hosts");
-        let lease = Lease::take(&hosts, &embedded.digest, embedded.files).map_err(|source| {
+        let lease = Lease::take(&hosts, embedded.digest(), embedded.files()).map_err(|source| {
             crate::Error::Io {
                 operation: "write",
                 path: hosts.clone(),
@@ -140,7 +49,7 @@ pub fn root() -> crate::Result<PathBuf> {
         prune(&hosts, &[lease.root.as_path()], HOST_IDLE, HOSTS_KEPT);
         Ok(lease)
     }
-    let Some(embedded) = embedded() else {
+    let Some(embedded) = host::embedded() else {
         return Ok(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")));
     };
     let lease = ROOT.get_or_init(|| take(embedded).map_err(kept));
@@ -199,9 +108,9 @@ fn failed(reason: &str) -> crate::Error {
 /// The manifest of Rawr's own crate: the one this process carries, or the
 /// checkout's as it stands.
 fn host_manifest(host: &Path) -> crate::Result<std::borrow::Cow<'static, [u8]>> {
-    if let Some(embedded) = embedded() {
+    if let Some(embedded) = host::embedded() {
         return embedded
-            .files
+            .files()
             .iter()
             .find(|(path, _)| *path == "Cargo.toml")
             .map(|(_, bytes)| std::borrow::Cow::Borrowed(*bytes))
@@ -225,14 +134,14 @@ fn host_manifest(host: &Path) -> crate::Result<std::borrow::Cow<'static, [u8]>> 
 #[must_use]
 pub(crate) fn cargo_digest() -> [u8; 32] {
     static VIEW: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    let Some(embedded) = embedded() else {
-        return carried_digest();
+    let Some(embedded) = host::embedded() else {
+        return host::carried_digest();
     };
     *VIEW.get_or_init(|| {
         host_manifest(Path::new(""))
             .ok()
             .and_then(|manifest| View::of(&manifest))
-            .map_or(embedded.digest, |view| view.digest)
+            .map_or(*embedded.digest(), |view| view.digest)
     })
 }
 
@@ -638,13 +547,13 @@ mod tests {
     fn a_hosts_cargo_view_names_rawr_s_features_and_none_of_its_dependencies() {
         let manifest = |version: &str, floor: &str| {
             format!(
-                "[workspace]\nmembers = [\".\", \"importer\"]\n\n\
+                "[workspace]\nmembers = [\".\", \"importer/model\"]\n\n\
                  [package]\nname = \"rawr\"\nversion = \"{version}\"\nedition = \"2024\"\n\
                  description = \"rawr\"\n\n\
                  [dependencies]\ntoml_datetime = \"{floor}\"\n\
-                 rawr_import = {{ path = \"importer\", optional = true }}\n\n\
+                 rawr_import_model = {{ path = \"importer/model\", optional = true }}\n\n\
                  [features]\ndefault = [\"std\", \"ahash/runtime-rng\"]\nstd = []\n\
-                 rust-import = [\"dep:rawr_import\"]\n"
+                 rust-import = [\"dep:rawr_import_model\"]\n"
             )
         };
         let view = super::View::of(manifest("1.0.0", "1.1.1").as_bytes()).unwrap();

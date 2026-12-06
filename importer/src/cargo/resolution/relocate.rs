@@ -71,18 +71,18 @@ pub(in crate::cargo) fn relocate(
         if name.ends_with(".rmeta") {
             let records = [
                 (
-                    crate::record::Record::beside(Path::new(path)),
-                    crate::record::Record::beside(&destination),
+                    rawr_import_model::record::Record::beside(Path::new(path)),
+                    rawr_import_model::record::Record::beside(&destination),
                 ),
                 (
-                    crate::uses::Uses::beside(Path::new(path)),
-                    crate::uses::Uses::beside(&destination),
+                    rawr_import_model::uses::Uses::beside(Path::new(path)),
+                    rawr_import_model::uses::Uses::beside(&destination),
                 ),
                 // A linked crate's calls, which its cell is copied from
                 // (D1132.2).
                 (
-                    crate::record::calls_beside(Path::new(path)),
-                    crate::record::calls_beside(&destination),
+                    rawr_import_model::record::calls_beside(Path::new(path)),
+                    rawr_import_model::record::calls_beside(&destination),
                 ),
             ];
             for (record, beside) in records {
@@ -163,13 +163,13 @@ pub(in crate::cargo) fn relocate(
 /// The build-script output the wrapper noted that it compiled a unit with,
 /// beside the run whose `OUT_DIR` is `out_dir`: none when the unit took
 /// the run's own.
-fn replayed(out_dir: &Path) -> Option<crate::record::Script> {
-    let note = fs::read(crate::record::replayed_beside(out_dir)?).ok()?;
+fn replayed(out_dir: &Path) -> Option<rawr_import_model::record::Script> {
+    let note = fs::read(rawr_import_model::record::replayed_beside(out_dir)?).ok()?;
     serde_json::from_slice(&note).ok()
 }
 
 /// Remove the fingerprint of each library unit whose package a variable of
-/// `entries` gives its build script's output ([`crate::record::SCRIPT`]),
+/// `entries` gives its build script's output ([`rawr_import_model::record::SCRIPT`]),
 /// with that output, and whose run has no note beside it and gave another
 /// output, as this build's messages name them; say how many were removed.
 /// Such a unit was compiled before its entry was given, so Cargo keeps it
@@ -208,11 +208,13 @@ pub(in crate::cargo) fn invalidate_unnoted(
                     crate::bindings::script_entry_of(package, features)
                 })
                 .and_then(|entry| entries.get(&entry))
-                .and_then(|entry| serde_json::from_str::<crate::record::Script>(entry).ok())
+                .and_then(|entry| {
+                    serde_json::from_str::<rawr_import_model::record::Script>(entry).ok()
+                })
             else {
                 return false;
             };
-            crate::record::replayed_beside(out_dir).is_some_and(|note| !note.is_file())
+            rawr_import_model::record::replayed_beside(out_dir).is_some_and(|note| !note.is_file())
                 && !gave(message, &entry, out_dir)
         })
         .filter_map(package)
@@ -232,7 +234,7 @@ pub(in crate::cargo) fn invalidate_unnoted(
             .filter(|file| file.ends_with(".rmeta"))
             .map(Path::new)
         {
-            if crate::record::invalidate(rmeta).map_err(|source| Error::Io {
+            if rawr_import_model::record::invalidate(rmeta).map_err(|source| Error::Io {
                 operation: "invalidate a unit compiled without its build-script output",
                 path: rmeta.to_path_buf(),
                 source,
@@ -247,7 +249,7 @@ pub(in crate::cargo) fn invalidate_unnoted(
 /// Whether the build-script run Cargo's `message` names gave `entry`'s
 /// `cfg`s and values, in any order, each value under `$OUT_DIR` read as
 /// the run's `out_dir`.
-fn gave(message: &Value, entry: &crate::record::Script, out_dir: &Path) -> bool {
+fn gave(message: &Value, entry: &rawr_import_model::record::Script, out_dir: &Path) -> bool {
     let strings = |value: Option<&Value>| {
         value
             .and_then(Value::as_array)
@@ -317,7 +319,7 @@ pub(in crate::cargo) fn invalidate_without_calls(
         let named = message
             .get("package_id")
             .and_then(Value::as_str)
-            .and_then(crate::record::package_directory)
+            .and_then(rawr_import_model::record::package_directory)
             .is_some_and(|directory| called.contains(&directory));
         if !named {
             continue;
@@ -330,10 +332,10 @@ pub(in crate::cargo) fn invalidate_without_calls(
             .filter(|file| file.ends_with(".rmeta"))
             .map(Path::new)
         {
-            if crate::record::calls_beside(rmeta).is_file() {
+            if rawr_import_model::record::calls_beside(rmeta).is_file() {
                 continue;
             }
-            if crate::record::invalidate(rmeta).map_err(|source| Error::Io {
+            if rawr_import_model::record::invalidate(rmeta).map_err(|source| Error::Io {
                 operation: "invalidate a unit without calls",
                 path: rmeta.to_path_buf(),
                 source,

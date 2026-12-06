@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
-use rawr_import::classify;
 use rawr_import::extract;
 use rawr_import::process::Native;
+use rawr_import_model::classify;
 use rawr_package::reload;
 use rawr_resolve::project;
 use rawr_runtime::Engine;
@@ -28,7 +28,7 @@ fn real_extracted_contract_is_snapshot_bound_positioned_and_symbolic() {
         .expect("the selected facade retains Record");
     let record_associated = record
         .implementations()
-        .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+        .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         .map(|outcome| (outcome.name(), outcome.representability(), outcome.identity().selector()))
         .collect::<Vec<_>>();
     assert!(
@@ -230,9 +230,9 @@ fn a_remembered_crate_demand_resolves_on_the_first_attempt() {
     fs::write(source.root.join("target/rawr/cache/demand"), "outer\n").expect("a malformed demand file");
     assert!(rawr_import::crate_demand::load(&source.root).is_empty());
 
-    rawr_import::crate_demand::store(&source.root, &[rawr_import::crate_demand::Demanded::selected(path)]);
+    rawr_import::crate_demand::store(&source.root, &[rawr_import_model::crate_demand::Demanded::selected(path)]);
     let remembered = rawr_import::crate_demand::load(&source.root);
-    assert_eq!(remembered, [rawr_import::crate_demand::Demanded::selected(path)]);
+    assert_eq!(remembered, [rawr_import_model::crate_demand::Demanded::selected(path)]);
     let segments = remembered[0].path.split("::").collect::<Vec<_>>();
     let contract = reexport_contract(&mut lane, &source.root, &native, &limits, &segments);
     rawr_package::Compiler::new(&engine)
@@ -319,7 +319,7 @@ fn every_miss_is_demanded_at_once() {
         .expect("every demanded path resolves");
 }
 
-fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import::Contract<rawr_import::Classified> {
+fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import_model::Contract<rawr_import_model::Classified> {
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the fixture environment is sealable");
@@ -333,7 +333,7 @@ fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Na
                 .expect("the demand fixture selection is exact"),
         );
     for path in demand {
-        builder = builder.demand(path.split("::"), rawr_import::crate_demand::Level::Selected);
+        builder = builder.demand(path.split("::"), rawr_import_model::crate_demand::Level::Selected);
     }
     builder
         .build()
@@ -346,7 +346,7 @@ fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Na
         .into_value()
 }
 
-fn reexport_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import::Contract<rawr_import::Classified> {
+fn reexport_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import_model::Contract<rawr_import_model::Classified> {
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the fixture environment is sealable");
@@ -360,7 +360,7 @@ fn reexport_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &
                 .expect("the re-exporting fixture selection is exact"),
         );
     if !demand.is_empty() {
-        builder = builder.demand(demand.iter().copied(), rawr_import::crate_demand::Level::Selected);
+        builder = builder.demand(demand.iter().copied(), rawr_import_model::crate_demand::Level::Selected);
     }
     builder
         .build()
@@ -373,7 +373,7 @@ fn reexport_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &
         .into_value()
 }
 
-fn extracted_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits) -> Result<rawr_import::Contract<rawr_import::Classified>, String> {
+fn extracted_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits) -> Result<rawr_import_model::Contract<rawr_import_model::Classified>, String> {
     let extraction_limits = Limits::standard();
     request(root, &extraction_limits)
         .resolve(lane, native, &extraction_limits)

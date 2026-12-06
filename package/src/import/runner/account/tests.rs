@@ -118,7 +118,7 @@ fn native_account_simultaneous_scopes_share_one_latch() {
 }
 
 fn plan() -> &'static [u8] {
-    Box::leak(rawr_import::test_fixture::runner_native_facade_plan())
+    Box::leak(rawr_import_model::test_fixture::runner_native_facade_plan())
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn bind_runtime(
 #[test]
 fn a_path_through_a_reexported_module_finds_what_the_module_holds() {
     let mut engine = Engine::new();
-    let plan = Box::leak(rawr_import::test_fixture::runner_reexported_facade_plan());
+    let plan = Box::leak(rawr_import_model::test_fixture::runner_reexported_facade_plan());
     runner::install(&mut engine, plan).unwrap();
     let registry = engine.host_registry();
     let Some(host::Entry::Type(source)) = registry.entry("native::wgpu::Source") else {
@@ -241,7 +241,7 @@ fn a_path_through_a_reexported_module_finds_what_the_module_holds() {
 #[test]
 fn installed_definitions_come_after_the_facades_whose_types_they_name() {
     let mut engine = Engine::new();
-    let plan = Box::leak(rawr_import::test_fixture::runner_foreign_facade_plan());
+    let plan = Box::leak(rawr_import_model::test_fixture::runner_foreign_facade_plan());
     let definitions = runner::install(&mut engine, plan).unwrap();
     let mut registry = host::runtime::Registry::new();
     for definition in definitions.iter() {
@@ -338,12 +338,12 @@ fn arithmetic_refusal_suppresses_every_later_admission_and_keeps_the_first_cause
     // A fresh attempt and a reconstruction sharing the account are refused.
     assert!(matches!(
         native.attempt(),
-        Err(rawr_import::surface::Error::Allocation)
+        Err(rawr_import_model::surface::Error::Allocation)
     ));
     assert!(matches!(
         native.reconstruct(&carrier_bytes(&[])),
         Err(runner::Error::Surface(
-            rawr_import::surface::Error::Allocation
+            rawr_import_model::surface::Error::Allocation
         ))
     ));
     assert_eq!(native.first_refusal(), Some(cause), "the first cause stays");
@@ -381,7 +381,7 @@ fn native_account_runtime_scope_types_only_arithmetic_refusal() {
 /// the importer's limit back.
 #[test]
 fn a_refused_limit_keeps_its_axis_and_amounts_through_the_runtime() {
-    let limit = || rawr_import::surface::Error::Limit {
+    let limit = || rawr_import_model::surface::Error::Limit {
         resource: "P2 cumulative retained items",
         limit: 7,
         actual: usize::MAX,
@@ -412,7 +412,7 @@ fn a_refused_limit_keeps_its_axis_and_amounts_through_the_runtime() {
 fn a_facade_of_a_second_image_is_refused() {
     let mut engine = Engine::new();
     runner::install(&mut engine, plan()).unwrap();
-    let other = Box::leak(rawr_import::test_fixture::runner_reexported_facade_plan());
+    let other = Box::leak(rawr_import_model::test_fixture::runner_reexported_facade_plan());
     let Err(runner::Error::Registration { source, .. }) = runner::install(&mut engine, other)
     else {
         panic!("a second image's facade is refused");

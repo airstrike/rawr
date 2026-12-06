@@ -12,7 +12,7 @@ use crate::compile::captured;
 
 /// Shared bounded wire codec for generated owners; metadata is not admission.
 #[doc(hidden)]
-pub use rawr_import::protocol::resident as wire;
+pub use rawr_import_model::protocol::resident as wire;
 
 #[cfg(test)]
 mod tests;
@@ -80,7 +80,7 @@ pub enum Error {
     Source(#[from] crate::Error),
     /// The shared child metadata account refused this attempt.
     #[error(transparent)]
-    Resource(#[from] rawr_import::surface::Error),
+    Resource(#[from] rawr_import_model::surface::Error),
 }
 
 impl Owner {

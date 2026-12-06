@@ -74,7 +74,7 @@ fn unrepresentable_anonymous_constants_reject_only_their_own_paths() {
     }
 }
 
-fn definition<'a>(graph: &'a rawr_import::api::Graph, name: &str) -> &'a model::Definition {
+fn definition<'a>(graph: &'a rawr_import_model::api::Graph, name: &str) -> &'a model::Definition {
     let export = graph
         .exports()
         .find_map(|outcome| match outcome {

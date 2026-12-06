@@ -552,7 +552,7 @@ pub(super) fn named_lifetimes(
 
 /// The types a plan's call takes and gives, at its substitutions.
 fn plan_types(plan: &Plan) -> Result<Vec<convert::Type>, request::Error> {
-    use rawr_import::surface::adapter::Operation;
+    use rawr_import_model::surface::adapter::Operation;
     let (signature, substitutions) = match plan.operation() {
         Operation::Function {
             signature,

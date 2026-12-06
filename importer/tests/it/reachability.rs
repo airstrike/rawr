@@ -178,7 +178,7 @@ fn reexports_keep_alias_evidence_while_sysroot_support_stays_leaf_only() {
 }
 
 fn imported<'a>(
-    graph: &'a rawr_import::api::Graph,
+    graph: &'a rawr_import_model::api::Graph,
     root: &str,
     expected_path: &[&str],
 ) -> &'a ledger::Export {

@@ -1504,7 +1504,7 @@ fn kept_local(key: &str, crate_name: &str, why: &str) {
 
 /// The project build's output of each build script that ran once there, by
 /// the variable that gives it to the units of its package in the nightly's
-/// build ([`crate::record::script_entry`]), with the output as JSON. The
+/// build ([`rawr_import_model::record::script_entry`]), with the output as JSON. The
 /// nightly compiles each such unit with it in place of its own run's
 /// (D609.4), so a script that asks its toolchain what it supports gives
 /// the nightly's table the project's answer. A package the project's build
@@ -1555,7 +1555,7 @@ pub(crate) fn replays(
                 else {
                     continue;
                 };
-                let script = serde_json::to_string(&crate::record::Script {
+                let script = serde_json::to_string(&rawr_import_model::record::Script {
                     cfgs: run.cfgs.clone(),
                     env: run.env.clone(),
                 })
@@ -1600,9 +1600,9 @@ fn write_last(path: &Path, replays: &BTreeMap<String, String>) {
 
 /// The variable that gives the units of the Cargo package `package` (an
 /// id) built with `features` the project's output of its build script
-/// ([`crate::record::script_entry`]).
+/// ([`rawr_import_model::record::script_entry`]).
 pub(crate) fn script_entry_of(package: &str, features: &[String]) -> Option<String> {
-    Some(crate::record::script_entry(
+    Some(rawr_import_model::record::script_entry(
         package_name(package),
         package_version(package)?,
         features,
@@ -3264,7 +3264,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let replays = super::replays(&rawr, &nightly, &packages);
         drop(observer);
         let (_, given) = replays.iter().find(|(name, _)| *name == entry).unwrap();
-        let given: crate::record::Script = serde_json::from_str(given).unwrap();
+        let given: rawr_import_model::record::Script = serde_json::from_str(given).unwrap();
         assert_eq!(given.cfgs, ["project"]);
         // A package the check never gives waits only while it runs.
         let other = BTreeSet::from(["registry+https://index#other@1.0.0"]);
@@ -3384,7 +3384,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let [(_, given)] = replays.as_slice() else {
             panic!("{replays:?}");
         };
-        let given: crate::record::Script = serde_json::from_str(given).unwrap();
+        let given: rawr_import_model::record::Script = serde_json::from_str(given).unwrap();
         // The nightly compiled with what it was given, and its script left
         // the same file.
         let taken = Script::new(given.cfgs, given.env, &out_dir).unwrap();

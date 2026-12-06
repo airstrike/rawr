@@ -1,7 +1,7 @@
 //! A published API value beside what proves it current.
 
-use super::Graph;
 use crate::node;
+use rawr_import_model::api::Graph;
 
 /// A published API value beside what proves it current: the proof of the
 /// build inputs its graph was extracted from and, when the node store

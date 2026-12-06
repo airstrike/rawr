@@ -131,7 +131,7 @@ pub(crate) struct ProductionNative<'native> {
 #[cfg(feature = "rustc-driver")]
 pub(crate) struct EvidenceNative<'native, 'evidence> {
     native: &'native Native,
-    evidence: &'evidence crate::classify::instrumentation::EvidenceSession,
+    evidence: &'evidence rawr_import_model::classify::instrumentation::EvidenceSession,
 }
 
 /// Exact executable paths shared by the two statically separated launch modes.
@@ -169,7 +169,9 @@ pub(crate) trait ProductionReplay: ToolPaths + production_replay::Sealed {
     }
 
     #[cfg(feature = "rustc-driver")]
-    fn evidence_session(&self) -> Option<&crate::classify::instrumentation::EvidenceSession> {
+    fn evidence_session(
+        &self,
+    ) -> Option<&rawr_import_model::classify::instrumentation::EvidenceSession> {
         None
     }
 }
@@ -905,7 +907,7 @@ impl Native {
     #[cfg(feature = "rustc-driver")]
     pub(crate) const fn evidence<'native, 'evidence>(
         &'native self,
-        evidence: &'evidence crate::classify::instrumentation::EvidenceSession,
+        evidence: &'evidence rawr_import_model::classify::instrumentation::EvidenceSession,
     ) -> EvidenceNative<'native, 'evidence> {
         EvidenceNative {
             native: self,
@@ -952,7 +954,9 @@ impl ProductionReplay for ProductionNative<'_> {}
 impl production_replay::Sealed for EvidenceNative<'_, '_> {}
 #[cfg(feature = "rustc-driver")]
 impl ProductionReplay for EvidenceNative<'_, '_> {
-    fn evidence_session(&self) -> Option<&crate::classify::instrumentation::EvidenceSession> {
+    fn evidence_session(
+        &self,
+    ) -> Option<&rawr_import_model::classify::instrumentation::EvidenceSession> {
         Some(self.evidence)
     }
 }
@@ -1022,7 +1026,7 @@ impl Observation for ProductionObservation {
 }
 
 #[cfg(feature = "rustc-driver")]
-impl Observation for crate::classify::instrumentation::EvidenceSession {
+impl Observation for rawr_import_model::classify::instrumentation::EvidenceSession {
     fn record(&self, command: &Command, elapsed: Duration) -> Result<()> {
         match command.kind {
             CommandKind::Cargo(

@@ -80,8 +80,8 @@ pub(crate) const FIXED_DIRECTORIES: &[&str] = &[
 /// Rawr's home ([`rawr_location::env::home`]) of this process, as an
 /// API's meaning names a path under it (`api::Home`).
 #[must_use]
-pub(crate) fn api_home() -> crate::api::Home {
-    crate::api::Home::at(&rawr_location::env::home())
+pub(crate) fn api_home() -> rawr_import_model::api::Home {
+    rawr_import_model::api::Home::at(&rawr_location::env::home())
 }
 
 /// Where rawr keeps its host sources (`hosts`) and its compiled runtime

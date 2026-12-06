@@ -87,7 +87,7 @@ impl Writer {
     /// Delete one exact cache key if it is not pinned.
     pub fn delete(
         &self,
-        key: crate::bridge::BuildRequestKey,
+        key: rawr_import_model::bridge::BuildRequestKey,
     ) -> std::result::Result<bool, entry::Error> {
         let _guard = self.lease()?;
         let path = entry::path(&self.root, key);
@@ -156,7 +156,7 @@ pub fn undeclared_external(policy: Undeclared) -> Result<Decision> {
 }
 
 pub(crate) fn publish(
-    graph: api::Graph,
+    graph: rawr_import_model::api::Graph,
     baseline: input::Baseline,
     limits: &cargo::Limits,
 ) -> Result<api::fresh::Fresh> {

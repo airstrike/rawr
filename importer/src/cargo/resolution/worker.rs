@@ -186,53 +186,56 @@ impl metrics::Sink for Counts {
 struct CachedProfileChecked;
 struct CachedProfileDefinition;
 
-impl crate::profile::Checked for CachedProfileChecked {
+impl rawr_import_model::profile::Checked for CachedProfileChecked {
     fn profile_fingerprint(&self) -> [u8; 32] {
         [7; 32]
     }
 }
 
-impl crate::profile::Definition<CachedProfileChecked> for CachedProfileDefinition {
-    fn identity(&self) -> crate::profile::Identity {
-        crate::profile::Identity::new("rawr.profile.fresh-process")
+impl rawr_import_model::profile::Definition<CachedProfileChecked> for CachedProfileDefinition {
+    fn identity(&self) -> rawr_import_model::profile::Identity {
+        rawr_import_model::profile::Identity::new("rawr.profile.fresh-process")
     }
 
-    fn version(&self) -> crate::profile::Version {
-        crate::profile::Version::new(1)
+    fn version(&self) -> rawr_import_model::profile::Version {
+        rawr_import_model::profile::Version::new(1)
     }
 
     fn classify(
         &self,
-        _graph: &crate::api::Graph,
-        _output: &mut crate::profile::contract::Builder<'_>,
-    ) -> Result<(), crate::profile::Error> {
+        _graph: &rawr_import_model::api::Graph,
+        _output: &mut rawr_import_model::profile::contract::Builder<'_>,
+    ) -> Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
 
     fn demand(
         &self,
-        _contract: &crate::profile::Contract,
+        _contract: &rawr_import_model::profile::Contract,
         _checked: &CachedProfileChecked,
-        _output: &mut crate::profile::demand::Builder<'_>,
-    ) -> Result<(), crate::profile::Error> {
+        _output: &mut rawr_import_model::profile::demand::Builder<'_>,
+    ) -> Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
 
     fn generate(
         &self,
-        _demand: &crate::profile::Demand,
-        _output: &mut crate::profile::demand::Generator<'_>,
-    ) -> Result<(), crate::profile::Error> {
+        _demand: &rawr_import_model::profile::Demand,
+        _output: &mut rawr_import_model::profile::demand::Generator<'_>,
+    ) -> Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
 }
 
 fn runner_snapshot(
     limits: &super::super::Limits,
-) -> (crate::surface::Snapshot, crate::supervisor::snapshot::Bytes) {
+) -> (
+    rawr_import_model::surface::Snapshot,
+    rawr_import_model::supervisor::snapshot::Bytes,
+) {
     const ENTRY: &str = "application.rs";
     const SOURCE: &[u8] = b"full cached owner DAG";
-    let mut snapshot = crate::surface::Snapshot::builder(limits);
+    let mut snapshot = rawr_import_model::surface::Snapshot::builder(limits);
     snapshot
         .entry(ENTRY)
         .expect("the full-DAG snapshot entry is bounded");
@@ -241,7 +244,7 @@ fn runner_snapshot(
         .expect("the full-DAG snapshot source is bounded");
     let snapshot = snapshot.seal().expect("the full-DAG snapshot seals");
 
-    let mut transport = crate::supervisor::snapshot::Bytes::capture(limits);
+    let mut transport = rawr_import_model::supervisor::snapshot::Bytes::capture(limits);
     transport
         .entry(ENTRY)
         .expect("the full-DAG transport entry is bounded");
@@ -382,11 +385,11 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                     |stored| {
                         let limits = super::super::Limits::standard();
                         let mut allocation = crate::extract::Allocation::new(&limits);
-                        let context = crate::api::Context::fixture();
+                        let context = rawr_import_model::api::Context::fixture();
                         if let crate::api::retained::Basis::Stored(stored) = stored {
                             return stored.replay(&context, Vec::new(), &limits, &mut allocation);
                         }
-                        crate::api::Graph::seal(
+                        rawr_import_model::api::Graph::seal(
                             &context,
                             Vec::new(),
                             Vec::new(),
@@ -395,7 +398,7 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                             Vec::new(),
                             Vec::new(),
                             Vec::new(),
-                            &mut crate::api::Account::new(),
+                            &mut rawr_import_model::api::Account::new(),
                         )
                         .map_err(crate::Error::from)
                     },
@@ -411,7 +414,7 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                     );
                     let contract = graph
                         .classify_evaluated(
-                            &crate::classify::Policy::standard(),
+                            &rawr_import_model::classify::Policy::standard(),
                             &super::super::Limits::standard(),
                         )
                         .expect("the fixture API graph classifies");
@@ -456,7 +459,10 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                         crate::profile::cached::classify(&CachedProfileDefinition, &graph)
                             .expect("the full-DAG profile classification validates");
                     let contract = graph
-                        .classify_evaluated(&crate::classify::Policy::standard(), &limits)
+                        .classify_evaluated(
+                            &rawr_import_model::classify::Policy::standard(),
+                            &limits,
+                        )
                         .expect("the full-DAG generic classification validates");
                     let facade = crate::surface::facade::cached::Cached::encode(contract.value())
                         .expect("the full-DAG facade validates");
@@ -487,7 +493,7 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                         &profile_demand,
                     )
                     .expect("the full-DAG generated profile validates");
-                    let mut supervisor = crate::supervisor::Owner::new();
+                    let mut supervisor = rawr_import_model::supervisor::Owner::new();
                     let native =
                         crate::input::proof::Proof::fixture_runner_harness(context.project())
                             .expect("the full-DAG native proof reads its harness");

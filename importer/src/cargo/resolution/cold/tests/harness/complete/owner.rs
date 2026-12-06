@@ -22,7 +22,8 @@ thread_local! {
 
 /// The generator the owner fixture's request is for, whose runner the
 /// pipeline's fixture renders.
-const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
+const GENERATOR: rawr_import_model::generator::Version =
+    rawr_import_model::generator::Version::new(1);
 
 /// Gallery's prior harness lock holds 345 packages, 338 of them from crates.io,
 /// in 85,521 bytes; this many synthetic registry packages renders about that.
@@ -426,7 +427,7 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
     let completed = crate::composition::evaluate_retained_semantic(
         api,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
         |contract, _, _| {
@@ -505,12 +506,19 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
         repaired_api,
         None,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("protected rebuild must reuse the checked source")
-        },
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked,
+            ),
+            (),
+        > { panic!("protected rebuild must reuse the checked source") },
     )
     .unwrap();
     assert_eq!(
@@ -596,12 +604,19 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
     let completed = crate::composition::evaluate_retained_semantic(
         warm_api,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("warm current graph must reuse the checked source")
-        },
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked,
+            ),
+            (),
+        > { panic!("warm current graph must reuse the checked source") },
     )
     .unwrap();
     drop(scope);
@@ -1143,8 +1158,8 @@ struct Suffix {
 
 fn derived_suffix(
     completed: crate::composition::Completed<crate::checked::Retained>,
-    adapter: &crate::profile::trusted::Adapter<ApiProfile>,
-    source: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<ApiProfile>,
+    source: rawr_import_model::surface::Snapshot,
     limits: &Limits,
     expect: Expect,
     owner: node::ActionKey,
@@ -1221,7 +1236,9 @@ fn derived_suffix(
         symbolic,
         native,
         generated,
-        crate::supervisor::Owner::new().revision().unwrap(),
+        rawr_import_model::supervisor::Owner::new()
+            .revision()
+            .unwrap(),
         GENERATOR,
     )
     .unwrap();
@@ -1381,32 +1398,32 @@ fn assert_suffix_hits(recorder: crate::metrics::recorder::Recorder, runner_reuse
 }
 
 struct ApiProfile;
-impl crate::profile::trusted::Operations for ApiProfile {
+impl rawr_import_model::profile::trusted::Operations for ApiProfile {
     fn classify(
         &self,
-        _: &crate::api::Graph,
-        _: &mut crate::profile::contract::Builder<'_>,
-    ) -> std::result::Result<(), crate::profile::Error> {
+        _: &rawr_import_model::api::Graph,
+        _: &mut rawr_import_model::profile::contract::Builder<'_>,
+    ) -> std::result::Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
     fn demand(
         &self,
-        _: crate::profile::trusted::Contract<'_>,
-        _: crate::profile::trusted::Checked<'_>,
-        _: &mut crate::profile::demand::Builder<'_>,
-    ) -> std::result::Result<(), crate::profile::Error> {
+        _: rawr_import_model::profile::trusted::Contract<'_>,
+        _: rawr_import_model::profile::trusted::Checked<'_>,
+        _: &mut rawr_import_model::profile::demand::Builder<'_>,
+    ) -> std::result::Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
     fn generate(
         &self,
-        _: crate::profile::trusted::Demand<'_>,
-        _: &mut crate::profile::demand::Generator<'_>,
-    ) -> std::result::Result<(), crate::profile::Error> {
+        _: rawr_import_model::profile::trusted::Demand<'_>,
+        _: &mut rawr_import_model::profile::demand::Generator<'_>,
+    ) -> std::result::Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
 }
 struct RawChecked([u8; 32]);
-impl crate::profile::Checked for RawChecked {
+impl rawr_import_model::profile::Checked for RawChecked {
     fn profile_fingerprint(&self) -> [u8; 32] {
         self.0
     }
@@ -1416,7 +1433,7 @@ impl crate::profile::Checked for RawChecked {
 }
 
 struct ApiChecked;
-impl crate::profile::Checked for ApiChecked {
+impl rawr_import_model::profile::Checked for ApiChecked {
     fn profile_fingerprint(&self) -> [u8; 32] {
         [9; 32]
     }
@@ -1424,17 +1441,17 @@ impl crate::profile::Checked for ApiChecked {
         &[9; 32]
     }
 }
-fn api_adapter() -> crate::profile::trusted::Adapter<ApiProfile> {
-    crate::profile::trusted::Adapter::trusted(
+fn api_adapter() -> rawr_import_model::profile::trusted::Adapter<ApiProfile> {
+    rawr_import_model::profile::trusted::Adapter::trusted(
         ApiProfile,
-        crate::profile::Identity::new("api.continuation.fixture"),
-        crate::profile::Version::new(1),
+        rawr_import_model::profile::Identity::new("api.continuation.fixture"),
+        rawr_import_model::profile::Version::new(1),
         false,
     )
     .semantic_api()
 }
-fn api_source(limits: &Limits) -> crate::surface::Snapshot {
-    let mut source = crate::surface::Snapshot::builder(limits);
+fn api_source(limits: &Limits) -> rawr_import_model::surface::Snapshot {
+    let mut source = rawr_import_model::surface::Snapshot::builder(limits);
     source.entry("/fixture/Cargo.toml").unwrap();
     source.file("/fixture/main.rs", b"let value = 1;").unwrap();
     source.seal().unwrap()
@@ -1477,7 +1494,7 @@ fn retained_api_composes_actual_owner_then_reuses_without_children() {
         api,
         None,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
         |contract, _, _| {
@@ -1518,12 +1535,19 @@ fn retained_api_composes_actual_owner_then_reuses_without_children() {
             warm,
             None,
             &adapter,
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             source,
             &limits,
-            |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-                panic!("warm source must not run")
-            },
+            |_,
+             _,
+             _|
+             -> std::result::Result<
+                (
+                    rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                    ApiChecked,
+                ),
+                (),
+            > { panic!("warm source must not run") },
         )
         .unwrap();
         assert_eq!(
@@ -1557,12 +1581,12 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
         context: context.clone(),
         attestation: context.cached_toolchain().unwrap(),
     };
-    let policy = crate::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let adapter = api_adapter();
     let source = api_source(&limits);
     // This owner exposes no demandable item; plan round trips are covered
     // by the composition fixture (`resolved_plans_replay_like_the_contract`).
-    let seal = |contract: &crate::Contract<crate::Classified>, source| {
+    let seal = |contract: &rawr_import_model::Contract<rawr_import_model::Classified>, source| {
         contract
             .compiler((), source, &limits)
             .unwrap()
@@ -1687,7 +1711,7 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
             crate::bridge::semantic_digest(&cold).unwrap()
         );
         // A changed Rawr source (a new demand) misses and keeps the full path.
-        let mut edit = crate::surface::Snapshot::builder(&limits);
+        let mut edit = rawr_import_model::surface::Snapshot::builder(&limits);
         edit.entry("/fixture/Cargo.toml").unwrap();
         edit.file("/fixture/main.rs", b"let value = 2;").unwrap();
         assert!(resolve(retain(request(), no_cold), edit.seal().unwrap()).is_err());
@@ -1720,7 +1744,7 @@ fn a_forged_stale_profile_entry_panics_in_the_warm_launch() {
         context: context.clone(),
         attestation: context.cached_toolchain().unwrap(),
     };
-    let policy = crate::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let adapter = api_adapter();
     let source = api_source(&limits);
     let mut retain = |request, script| {
@@ -1745,7 +1769,7 @@ fn a_forged_stale_profile_entry_panics_in_the_warm_launch() {
             &policy,
             source,
             &limits,
-            |contract: &crate::Contract<crate::Classified>, _, _| {
+            |contract: &rawr_import_model::Contract<rawr_import_model::Classified>, _, _| {
                 Ok::<_, ()>((
                     contract
                         .compiler((), source, &limits)
@@ -1872,12 +1896,19 @@ fn retained_api_rejects_owner_drift_before_source_callback() {
     assert!(crate::composition::evaluate_api(
         api,
         &api_adapter(),
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         api_source(&limits),
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("owner drift must reject before whole source callback")
-        }
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked
+            ),
+            (),
+        > { panic!("owner drift must reject before whole source callback") }
     )
     .is_err());
     drop(context);
@@ -1916,12 +1947,19 @@ fn retained_api_rejects_foreign_composition_context() {
     assert!(crate::composition::evaluate_api(
         api,
         &api_adapter(),
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         api_source(&limits),
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("foreign account must reject before callback")
-        }
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked
+            ),
+            (),
+        > { panic!("foreign account must reject before callback") }
     )
     .is_err());
     drop(context);

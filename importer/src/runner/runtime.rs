@@ -269,7 +269,7 @@ fn shared(
     toolchain: &Toolchain,
     environment: &crate::cargo::config::Environment,
 ) -> Result<(Runtime, bool), node::Error> {
-    let host = crate::host::carried_digest();
+    let host = rawr_import_model::host::carried_digest();
     let build = build::Build::plan(root, dependency, toolchain, environment, &host)?;
     let key = build.entry_key(&host);
     let runtimes = runtimes()?;

@@ -5,7 +5,7 @@
 use sha2::{Digest as _, Sha256};
 
 use crate::node;
-use crate::runner::manifest;
+use rawr_import_model::runner::manifest;
 
 // 2: the product keeps each file's digest, so a hit hashes no file again
 // (#1831).
@@ -24,7 +24,7 @@ const HEADER_BYTES: usize = 104;
 /// it, so another generator's overlay is never found, and the settle, bind,
 /// idle and size rules retire it (D1179).
 pub(crate) const SCHEMA: u32 = {
-    let contract = crate::classify::contract_versions();
+    let contract = rawr_import_model::classify::contract_versions();
     // 4: the product keeps every rendered file whole (D1180).
     node::reader_schema(
         4,
@@ -145,10 +145,10 @@ impl Product {
     /// rendered again, and each file is copied once, into the manifest.
     pub(crate) fn manifest(
         &self,
-        build: crate::bridge::BuildRequestKey,
+        build: rawr_import_model::bridge::BuildRequestKey,
         rows: Box<[manifest::Entry]>,
         coverage: manifest::coverage::Inventory,
-        generator: crate::generator::Version,
+        generator: rawr_import_model::generator::Version,
     ) -> Result<(manifest::GeneratedManifest, Box<[manifest::File]>), crate::bridge::request::Error>
     {
         check_paths(self.files.iter().map(|(path, _)| &**path))?;
@@ -169,11 +169,11 @@ impl Product {
             .map_err(|_| crate::bridge::request::Error::Allocation)?;
         for ((path, bytes), digest) in self.files.iter().zip(digests) {
             files.push(manifest::File::new(path.clone(), bytes.clone(), *digest));
-            records.push(manifest::FileRecord {
-                path: path.clone(),
-                bytes: bytes.len(),
-                digest: *digest,
-            });
+            records.push(manifest::FileRecord::new(
+                path.clone(),
+                bytes.len(),
+                *digest,
+            ));
         }
         let source_map = digests
             .get(self.files.len())

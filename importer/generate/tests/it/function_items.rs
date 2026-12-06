@@ -77,12 +77,12 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
         .expect("the const-generic function is demanded");
     let demand = compiler.seal().expect("the concrete demand seals");
     let proof = fresh.into_native_proof();
-    let mut supervisor = rawr_import::supervisor::Owner::new();
+    let mut supervisor = rawr_import_model::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
     let request = rawr_import::bridge::GenerationRequestKey::new(
         demand,
         proof,
-        rawr_import::profile::Proof::neutral(),
+        rawr_import_model::profile::Proof::neutral(),
         revision,
         rawr_import_generate::VERSION,
     )

@@ -1,6 +1,6 @@
 use crate::p5;
 
-use rawr_import::profile;
+use rawr_import_model::profile;
 
 #[test]
 fn synthetic_profile_contract_retains_only_exact_graph_evidence() {

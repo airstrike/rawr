@@ -11,7 +11,7 @@ use crate::node::{self, Parent};
 use crate::{context::Context, metrics};
 
 use super::retained::Basis;
-use super::{Graph, StoredGraph, CANONICALIZER_VERSION};
+use rawr_import_model::api::{Graph, StoredGraph, CANONICALIZER_VERSION};
 
 /// One canonical captured API graph without a current input-proof capability.
 ///
@@ -285,8 +285,8 @@ impl Product {
 
     pub(crate) fn replay(
         &self,
-        context: &super::Context,
-        invocations: Vec<super::Invocation>,
+        context: &rawr_import_model::api::Context,
+        invocations: Vec<rawr_import_model::api::Invocation>,
         limits: &rawr_import_vocabulary::limits::Limits,
         allocation: &mut crate::extract::Allocation,
     ) -> crate::Result<Graph> {
@@ -395,11 +395,11 @@ mod tests {
     use crate::node::Value as _;
 
     use super::{Form, Product};
-    use crate::api::{Context, Graph};
     use crate::extract::Allocation;
+    use rawr_import_model::api::{Context, Graph};
     use rawr_import_vocabulary::limits::Limits;
 
-    fn graph(context: &Context, account: &mut crate::api::Account) -> Graph {
+    fn graph(context: &Context, account: &mut rawr_import_model::api::Account) -> Graph {
         Graph::seal(
             context,
             Vec::new(),
@@ -423,7 +423,10 @@ mod tests {
     }
 
     fn product() -> Product {
-        let graph = graph(&Context::fixture(), &mut crate::api::Account::new());
+        let graph = graph(
+            &Context::fixture(),
+            &mut rawr_import_model::api::Account::new(),
+        );
         capture(graph)
     }
 
@@ -458,7 +461,7 @@ mod tests {
         ] {
             let product = Product {
                 form: Form::Captured {
-                    stored: crate::api::StoredGraph::fixture(
+                    stored: rawr_import_model::api::StoredGraph::fixture(
                         Vec::new(),
                         selected.to_vec(),
                         rawr_import_vocabulary::api::Usage { items: 0, bytes: 0 },
@@ -515,7 +518,7 @@ mod tests {
         use rawr_import_vocabulary::api::{identity, model};
 
         let limits = Limits::standard();
-        let fixture = crate::test_fixture::captured_support_outcomes();
+        let fixture = rawr_import_model::test_fixture::captured_support_outcomes();
         let unit = fixture
             .definitions()
             .next()
@@ -548,7 +551,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            &mut crate::api::Account::new(),
+            &mut rawr_import_model::api::Account::new(),
         )
         .unwrap();
         let product = capture(graph);
@@ -587,7 +590,7 @@ mod tests {
         use rawr_import_vocabulary::api::{identity, ledger, model};
 
         let limits = Limits::standard();
-        let fixture = crate::test_fixture::captured_support_outcomes();
+        let fixture = rawr_import_model::test_fixture::captured_support_outcomes();
         let unit = fixture
             .definitions()
             .next()
@@ -645,7 +648,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            &mut crate::api::Account::new(),
+            &mut rawr_import_model::api::Account::new(),
         )
         .unwrap();
         let product = capture(graph);
@@ -716,18 +719,18 @@ mod tests {
 
         let mut magic = bytes.clone();
         magic[0] ^= 1;
-        assert!(crate::api::StoredGraph::decode(magic.into()).is_err());
+        assert!(rawr_import_model::api::StoredGraph::decode(magic.into()).is_err());
 
         let mut trailing = bytes.clone();
         trailing.push(0);
-        assert!(crate::api::StoredGraph::decode(trailing.into()).is_err());
+        assert!(rawr_import_model::api::StoredGraph::decode(trailing.into()).is_err());
 
         let mut canonical = bytes;
         let last = canonical.last_mut().expect("canonical bytes are present");
         *last = b' ';
         let decoded = Product {
             form: Form::Captured {
-                stored: crate::api::StoredGraph::decode(canonical.into())
+                stored: rawr_import_model::api::StoredGraph::decode(canonical.into())
                     .expect("the frame remains structurally complete"),
             },
         };
@@ -747,7 +750,7 @@ mod tests {
         let limits = Limits::standard();
         let universe = [7; 32];
         let context = Context::fixture_with_universe(Some(universe));
-        let mut allocation = crate::api::Account::new();
+        let mut allocation = rawr_import_model::api::Account::new();
         let mut source = graph(&context, &mut allocation);
         let stored = source.take_stored().expect("semantic source is present");
         // Retain a pre-policy rejection absent from the selected typed graph.
@@ -768,8 +771,8 @@ mod tests {
             .bytes(raw.len() + semantic.len())
             .expect("raw bytes fit");
         let graph = Graph::seal_with_raw(
-            crate::api::Raw::of(Vec::new(), raw.clone(), semantic, Some(universe)),
-            crate::api::Ledgers::default(),
+            rawr_import_model::api::Raw::of(Vec::new(), raw.clone(), semantic, Some(universe)),
+            rawr_import_model::api::Ledgers::default(),
             &crate::store::api_home(),
             &mut allocation,
         )
@@ -792,12 +795,13 @@ mod tests {
     fn physical_context_rebinds_exact_bytes_with_identical_stored_content() {
         let limits = Limits::standard();
         let first_context = Context::fixture_with_universe(Some([7; 32]));
-        let mut current_context = Context::fixture_with_universe(Some([7; 32]));
-        current_context.metadata = [21; 32];
-        current_context.build_unit = [22; 32];
-        current_context.resolution_proof = [23; 32];
-        let first = graph(&first_context, &mut crate::api::Account::new());
-        let mut current = graph(&current_context, &mut crate::api::Account::new());
+        let current_context = Context::fixture_with_universe(Some([7; 32]))
+            .with_physical([21; 32], [22; 32], [23; 32]);
+        let first = graph(&first_context, &mut rawr_import_model::api::Account::new());
+        let mut current = graph(
+            &current_context,
+            &mut rawr_import_model::api::Account::new(),
+        );
         assert_ne!(first.fingerprint(), current.fingerprint());
         let expected_exact = current.canonical_bytes().to_vec();
         let expected_fingerprint = current.fingerprint();
@@ -831,7 +835,7 @@ mod tests {
             .expect("same content with a different transaction history replays");
         assert_eq!(restored.transaction().items, plain.transaction().items + 17);
         assert_eq!(restored.transaction().bytes, plain.transaction().bytes + 19);
-        current_context.final_lock = Some([8; 32]);
+        let current_context = current_context.with_final_lock(Some([8; 32]));
         assert!(first
             .replay(
                 &current_context,
@@ -845,7 +849,7 @@ mod tests {
     #[test]
     fn replay_preflight_ignores_understated_ownership_and_honors_prior_spending() {
         let limits = Limits::standard();
-        let mut product = capture(crate::test_fixture::captured_support_outcomes());
+        let mut product = capture(rawr_import_model::test_fixture::captured_support_outcomes());
         let decode = crate::api::stored::preflight(product.stored().unwrap(), &limits).unwrap();
         assert!(decode.items >= product.stored().unwrap().usage().items);
         assert!(decode.bytes >= product.stored().unwrap().usage().bytes);
@@ -853,7 +857,7 @@ mod tests {
             product.stored().unwrap().usage().items, product.stored().unwrap().usage().bytes,
             decode.items, decode.bytes);
         let understated = product.stored().unwrap();
-        let understated = crate::api::StoredGraph::fixture(
+        let understated = rawr_import_model::api::StoredGraph::fixture(
             understated.canonical().to_vec(),
             understated.selected().to_vec(),
             rawr_import_vocabulary::api::Usage { items: 0, bytes: 0 },
@@ -870,7 +874,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             error,
-            crate::Error::Api(crate::api::Error::Extraction {
+            crate::Error::Api(rawr_import_model::api::Error::Extraction {
                 code: "stored-api-ownership",
                 ..
             })
@@ -883,7 +887,7 @@ mod tests {
         // the independent debit, irrespective of its zero ownership header.
         let malformed = Product {
             form: Form::Captured {
-                stored: crate::api::StoredGraph::fixture(
+                stored: rawr_import_model::api::StoredGraph::fixture(
                     stored.canonical().to_vec(),
                     br#"{"universe":null,"definitions":[false],"exports":[],"implementations":[],"scalar_predicate_proofs":[],"support":[],"anonymous":[]}"#.to_vec(),
                     rawr_import_vocabulary::api::Usage { items: 0, bytes: 0 },
@@ -911,7 +915,7 @@ mod tests {
         use rawr_import_vocabulary::api::model;
 
         let limits = Limits::standard();
-        let fixture = crate::test_fixture::captured_support_outcomes();
+        let fixture = rawr_import_model::test_fixture::captured_support_outcomes();
         let first = fixture.definitions().next().unwrap();
         let nested = model::Type::FunctionPointer(Box::new(model::Signature::new(
             model::Safety::Safe,
@@ -954,7 +958,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            &mut crate::api::Account::new(),
+            &mut rawr_import_model::api::Account::new(),
         )
         .unwrap();
         let product = capture(graph);
@@ -968,6 +972,6 @@ mod tests {
         let unknown =
             crate::extract::protocol::selected_preflight(br#"{"unclassified":[null]}"#, &limits)
                 .unwrap();
-        assert!(unknown.bytes >= crate::api::decode::Shape::widest());
+        assert!(unknown.bytes >= rawr_import_model::api::decode::Shape::widest());
     }
 }

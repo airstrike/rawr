@@ -171,15 +171,15 @@ pub struct Candidate<P, B> {
 struct Inner<B> {
     child: super::ownership::Child,
     stream: UnixStream,
-    key: crate::supervisor::GenerationKey,
-    epoch: crate::supervisor::Epoch,
+    key: rawr_import_model::supervisor::GenerationKey,
+    epoch: rawr_import_model::supervisor::Epoch,
     // `None` only once [`Candidate::retire_keeping_manifest`] took it, as
     // that consumes the candidate.
     manifest: Option<Manifest<Built, B>>,
     // The embedded carrier cannot change when ordinary hot metadata advances.
     resident_carrier: [u8; 32],
-    route: Option<crate::profile::activation::Route>,
-    sequence: crate::profile::message::Sequence,
+    route: Option<rawr_import_model::profile::activation::Route>,
+    sequence: rawr_import_model::profile::message::Sequence,
     stdout: Option<thread::JoinHandle<std::io::Result<Box<[u8]>>>>,
     stderr: Option<thread::JoinHandle<std::io::Result<Box<[u8]>>>>,
     reaped: bool,
@@ -194,7 +194,7 @@ struct Inner<B> {
     /// The files of the build the runner's floor was built from, once a
     /// grown piece (D1149) serves the builds it compiles: each piece grows
     /// the floor, whatever piece served the last build.
-    floor: Option<Box<[crate::runner::manifest::File]>>,
+    floor: Option<Box<[rawr_import_model::runner::manifest::File]>>,
 }
 
 impl Lifecycle {
@@ -332,15 +332,15 @@ impl<B> Manifest<Built, B> {
     #[cfg(unix)]
     pub fn spawn(
         mut self,
-        epoch: crate::supervisor::Epoch,
+        epoch: rawr_import_model::supervisor::Epoch,
         process: &Owner,
     ) -> Result<Candidate<Spawned, B>, Error> {
         self.revalidate_native()?;
         self.bind_target(process.target);
-        let key = crate::supervisor::GenerationKey::seal(
+        let key = rawr_import_model::supervisor::GenerationKey::seal(
             self.generated.build_request_key(),
-            self.request.snapshot,
-            &self.request.canonical,
+            self.request.snapshot(),
+            self.request.canonical(),
             self.revision,
             epoch,
             &self.native_identity(),
@@ -512,10 +512,10 @@ impl<B> Manifest<Built, B> {
             stream,
             key,
             epoch,
-            resident_carrier: crate::runner::manifest::carrier_identity(&compiled),
+            resident_carrier: rawr_import_model::runner::manifest::carrier_identity(&compiled),
             manifest: Some(self),
             route: None,
-            sequence: crate::profile::message::Sequence::first(),
+            sequence: rawr_import_model::profile::message::Sequence::first(),
             stdout,
             stderr,
             reaped: false,
@@ -528,20 +528,21 @@ impl<B> Manifest<Built, B> {
             floor: None,
         };
         let authentication = guarded(&mut inner, |inner| {
-            crate::protocol::receive(&mut inner.stream).map_err(Error::from)
+            rawr_import_model::protocol::receive(&mut inner.stream).map_err(Error::from)
         })?;
         if !authenticates(&authentication, &capability, &compiled) {
             return Err(Error::Authentication);
         }
         if let Some(grown) = &grown {
             let fingerprint = resident::offer_piece_to(&mut inner, &grown.piece)?;
-            if fingerprint != *inner.manifest().request.fingerprint.as_bytes() {
+            if fingerprint != *inner.manifest().request.fingerprint().as_bytes() {
                 return Err(Error::PieceRefused(
                     "the piece's surface is not the build's".into(),
                 ));
             }
             inner.floor = Some(inner.manifest().files.clone());
-            inner.resident_carrier = crate::runner::manifest::carrier_identity(&carrier);
+            inner.resident_carrier =
+                rawr_import_model::runner::manifest::carrier_identity(&carrier);
         }
         crate::metrics::record_runner_owned(&crate::metrics::runner::Owned {
             runner_pid,
@@ -571,7 +572,7 @@ impl<B> Manifest<Built, B> {
     #[cfg(not(unix))]
     pub fn spawn(
         self,
-        _epoch: crate::supervisor::Epoch,
+        _epoch: rawr_import_model::supervisor::Epoch,
         _process: &Owner,
     ) -> Result<Candidate<Spawned, B>, Error> {
         let _ = self;
@@ -583,7 +584,7 @@ impl<B> Candidate<Spawned, B> {
     /// Send exact snapshot bytes and require an equal-key preparation receipt.
     pub fn prepare(
         mut self,
-        snapshot: crate::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<Candidate<Prepared, B>, Error> {
         let expected = self
             .inner
@@ -591,10 +592,10 @@ impl<B> Candidate<Spawned, B> {
             .ok_or(Error::Consumed)?
             .manifest()
             .request
-            .snapshot;
+            .snapshot();
         if !snapshot.matches(expected) {
             return Err(Error::Snapshot(
-                crate::supervisor::snapshot::Error::Mismatch,
+                rawr_import_model::supervisor::snapshot::Error::Mismatch,
             ));
         }
         let mut inner = self.take()?;
@@ -608,9 +609,9 @@ impl<B> Candidate<Spawned, B> {
         expected.extend_from_slice(&nonce);
         work_exchange(
             &mut inner,
-            crate::protocol::Tag::Prepare,
+            rawr_import_model::protocol::Tag::Prepare,
             payload,
-            crate::protocol::Tag::Prepared,
+            rawr_import_model::protocol::Tag::Prepared,
             &expected,
             ProgressState::new(key, nonce, WorkOperation::Prepare),
         )?;
@@ -626,11 +627,11 @@ impl<B> Candidate<Prepared, B> {
     /// Consume a generation-bound capability and require its exact receipt.
     pub fn activate(
         mut self,
-        capability: crate::supervisor::activation::Capability,
+        capability: rawr_import_model::supervisor::activation::Capability,
     ) -> Result<Candidate<Activated, B>, Error> {
         let mut inner = self.take()?;
         let (capability, receipt) = capability.consume(inner.key)?;
-        let route = crate::profile::activation::Route::new(inner.key, receipt);
+        let route = rawr_import_model::profile::activation::Route::new(inner.key, receipt);
         let mut payload = Vec::from(inner.key.as_bytes().as_slice());
         payload.extend_from_slice(&capability);
         payload.extend_from_slice(receipt.as_bytes());
@@ -638,9 +639,9 @@ impl<B> Candidate<Prepared, B> {
         expected.extend_from_slice(receipt.as_bytes());
         exchange(
             &mut inner,
-            crate::protocol::Tag::Activate,
+            rawr_import_model::protocol::Tag::Activate,
             payload,
-            crate::protocol::Tag::Activated,
+            rawr_import_model::protocol::Tag::Activated,
             &expected,
         )?;
         crate::metrics::record_milestone(crate::metrics::Milestone::Activated);
@@ -668,9 +669,9 @@ impl<B> Candidate<Activated, B> {
         expected.extend_from_slice(&nonce);
         work_exchange(
             &mut inner,
-            crate::protocol::Tag::Admit,
+            rawr_import_model::protocol::Tag::Admit,
             payload,
-            crate::protocol::Tag::Admitted,
+            rawr_import_model::protocol::Tag::Admitted,
             &expected,
             ProgressState::new(key, nonce, WorkOperation::Admit),
         )?;
@@ -725,9 +726,9 @@ impl<B> Candidate<Admitted, B> {
         let payload = observation_payload(&key, bytes)?;
         exchange(
             inner,
-            crate::protocol::Tag::ObserveInitial,
+            rawr_import_model::protocol::Tag::ObserveInitial,
             payload,
-            crate::protocol::Tag::InitialObserved,
+            rawr_import_model::protocol::Tag::InitialObserved,
             &key,
         )?;
         inner.observed = true;
@@ -754,9 +755,9 @@ impl<B> Candidate<Admitted, B> {
         inner.child.claim_terminal();
         exchange(
             inner,
-            crate::protocol::Tag::Start,
+            rawr_import_model::protocol::Tag::Start,
             key.to_vec(),
-            crate::protocol::Tag::Started,
+            rawr_import_model::protocol::Tag::Started,
             &key,
         )?;
         inner.started = true;
@@ -782,7 +783,7 @@ impl<B> Candidate<Admitted, B> {
         payload.extend_from_slice(&nonce);
         let response = match work_request(
             inner,
-            crate::protocol::Tag::Snapshot,
+            rawr_import_model::protocol::Tag::Snapshot,
             payload,
             ProgressState::new(key, nonce, WorkOperation::Snapshot),
         ) {
@@ -803,9 +804,9 @@ impl<B> Candidate<Admitted, B> {
         let key = *inner.key.as_bytes();
         exchange(
             inner,
-            crate::protocol::Tag::Report,
+            rawr_import_model::protocol::Tag::Report,
             payload,
-            crate::protocol::Tag::Report,
+            rawr_import_model::protocol::Tag::Report,
             &key,
         )
     }
@@ -838,7 +839,7 @@ impl<B> Candidate<Admitted, B> {
     /// Invoke one exact compiled adapter with a closed move-only value payload.
     pub fn invoke(
         &mut self,
-        entry: crate::runner::manifest::Entry,
+        entry: rawr_import_model::runner::manifest::Entry,
         arguments: Box<[super::value::Value]>,
     ) -> Result<super::value::Value, Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
@@ -878,16 +879,19 @@ impl<B> Candidate<Admitted, B> {
         for argument in arguments {
             argument.encode(&mut payload)?;
         }
-        crate::protocol::send(
+        rawr_import_model::protocol::send(
             &mut inner.stream,
-            &crate::protocol::Frame::new(crate::protocol::Tag::Invoke, payload.into_boxed_slice())?,
+            &rawr_import_model::protocol::Frame::new(
+                rawr_import_model::protocol::Tag::Invoke,
+                payload.into_boxed_slice(),
+            )?,
         )?;
-        let response = crate::protocol::receive(&mut inner.stream)?;
+        let response = rawr_import_model::protocol::receive(&mut inner.stream)?;
         if response.payload().len() < 32 || &response.payload()[..32] != inner.key.as_bytes() {
             return Err(Error::Stale);
         }
         match response.tag() {
-            crate::protocol::Tag::Invoked => {
+            rawr_import_model::protocol::Tag::Invoked => {
                 let mut input = &response.payload()[32..];
                 let value = super::value::Value::decode(&mut input)?;
                 if !input.is_empty() {
@@ -895,65 +899,65 @@ impl<B> Candidate<Admitted, B> {
                 }
                 Ok(value)
             }
-            crate::protocol::Tag::InvokeRejected if response.payload().len() == 33 => {
+            rawr_import_model::protocol::Tag::InvokeRejected if response.payload().len() == 33 => {
                 let rejection = super::invoke::Rejection::decode(response.payload()[32])
                     .ok_or(Error::Invocation(super::invoke::Error::Malformed))?;
                 Err(Error::InvokeRejected(rejection))
             }
-            crate::protocol::Tag::Authenticate
-            | crate::protocol::Tag::Hello
-            | crate::protocol::Tag::Prepare
-            | crate::protocol::Tag::Prepared
-            | crate::protocol::Tag::Activate
-            | crate::protocol::Tag::Activated
-            | crate::protocol::Tag::Admit
-            | crate::protocol::Tag::Admitted
-            | crate::protocol::Tag::Compile
-            | crate::protocol::Tag::HotCommit
-            | crate::protocol::Tag::HotAbort
-            | crate::protocol::Tag::HotAborted
-            | crate::protocol::Tag::HotConsumedRejected
-            | crate::protocol::Tag::HotBegin
-            | crate::protocol::Tag::HotBegan
-            | crate::protocol::Tag::HotCancel
-            | crate::protocol::Tag::HotCancelled
-            | crate::protocol::Tag::HotObserve
-            | crate::protocol::Tag::HotObserved
-            | crate::protocol::Tag::ObserveInitial
-            | crate::protocol::Tag::InitialObserved
-            | crate::protocol::Tag::PieceOffer
-            | crate::protocol::Tag::PieceQueued
-            | crate::protocol::Tag::PieceRefused
-            | crate::protocol::Tag::ResidentCompile
-            | crate::protocol::Tag::ResidentPrepared
-            | crate::protocol::Tag::ResidentMiss
-            | crate::protocol::Tag::ResidentDiagnostic
-            | crate::protocol::Tag::ResidentObsolete
-            | crate::protocol::Tag::ResidentResource
-            | crate::protocol::Tag::ResidentRefused
-            | crate::protocol::Tag::RefreshPoll
-            | crate::protocol::Tag::RefreshStatus
-            | crate::protocol::Tag::SurfaceMiss
-            | crate::protocol::Tag::Report
-            | crate::protocol::Tag::Shutdown
-            | crate::protocol::Tag::Exited
-            | crate::protocol::Tag::ProfileMessage
-            | crate::protocol::Tag::ProfileReply
-            | crate::protocol::Tag::ProfileRejected
-            | crate::protocol::Tag::Invoke
-            | crate::protocol::Tag::InvokeRejected
-            | crate::protocol::Tag::Start
-            | crate::protocol::Tag::Started
-            | crate::protocol::Tag::Snapshot
-            | crate::protocol::Tag::SnapshotOutcome
-            | crate::protocol::Tag::WorkProgress => Err(Error::Stale),
+            rawr_import_model::protocol::Tag::Authenticate
+            | rawr_import_model::protocol::Tag::Hello
+            | rawr_import_model::protocol::Tag::Prepare
+            | rawr_import_model::protocol::Tag::Prepared
+            | rawr_import_model::protocol::Tag::Activate
+            | rawr_import_model::protocol::Tag::Activated
+            | rawr_import_model::protocol::Tag::Admit
+            | rawr_import_model::protocol::Tag::Admitted
+            | rawr_import_model::protocol::Tag::Compile
+            | rawr_import_model::protocol::Tag::HotCommit
+            | rawr_import_model::protocol::Tag::HotAbort
+            | rawr_import_model::protocol::Tag::HotAborted
+            | rawr_import_model::protocol::Tag::HotConsumedRejected
+            | rawr_import_model::protocol::Tag::HotBegin
+            | rawr_import_model::protocol::Tag::HotBegan
+            | rawr_import_model::protocol::Tag::HotCancel
+            | rawr_import_model::protocol::Tag::HotCancelled
+            | rawr_import_model::protocol::Tag::HotObserve
+            | rawr_import_model::protocol::Tag::HotObserved
+            | rawr_import_model::protocol::Tag::ObserveInitial
+            | rawr_import_model::protocol::Tag::InitialObserved
+            | rawr_import_model::protocol::Tag::PieceOffer
+            | rawr_import_model::protocol::Tag::PieceQueued
+            | rawr_import_model::protocol::Tag::PieceRefused
+            | rawr_import_model::protocol::Tag::ResidentCompile
+            | rawr_import_model::protocol::Tag::ResidentPrepared
+            | rawr_import_model::protocol::Tag::ResidentMiss
+            | rawr_import_model::protocol::Tag::ResidentDiagnostic
+            | rawr_import_model::protocol::Tag::ResidentObsolete
+            | rawr_import_model::protocol::Tag::ResidentResource
+            | rawr_import_model::protocol::Tag::ResidentRefused
+            | rawr_import_model::protocol::Tag::RefreshPoll
+            | rawr_import_model::protocol::Tag::RefreshStatus
+            | rawr_import_model::protocol::Tag::SurfaceMiss
+            | rawr_import_model::protocol::Tag::Report
+            | rawr_import_model::protocol::Tag::Shutdown
+            | rawr_import_model::protocol::Tag::Exited
+            | rawr_import_model::protocol::Tag::ProfileMessage
+            | rawr_import_model::protocol::Tag::ProfileReply
+            | rawr_import_model::protocol::Tag::ProfileRejected
+            | rawr_import_model::protocol::Tag::Invoke
+            | rawr_import_model::protocol::Tag::InvokeRejected
+            | rawr_import_model::protocol::Tag::Start
+            | rawr_import_model::protocol::Tag::Started
+            | rawr_import_model::protocol::Tag::Snapshot
+            | rawr_import_model::protocol::Tag::SnapshotOutcome
+            | rawr_import_model::protocol::Tag::WorkProgress => Err(Error::Stale),
         }
     }
 
     /// Validate a queued profile envelope against the current exact route.
     pub fn validate_message<M>(
         &self,
-        envelope: &crate::profile::message::Envelope<M>,
+        envelope: &rawr_import_model::profile::message::Envelope<M>,
     ) -> Result<(), Error> {
         let inner = self.inner.as_ref().ok_or(Error::Consumed)?;
         let route = inner.route.ok_or(Error::MissingRoute)?;
@@ -964,10 +968,10 @@ impl<B> Candidate<Admitted, B> {
     }
 
     /// Send one bounded authenticated profile message through the admitted route.
-    pub fn message<M: crate::profile::message::Message>(
+    pub fn message<M: rawr_import_model::profile::message::Message>(
         &mut self,
         message: M,
-    ) -> Result<crate::profile::message::Envelope<M>, Error> {
+    ) -> Result<rawr_import_model::profile::message::Envelope<M>, Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         if !inner.manifest().profile.value().has_generated_projections() {
             return Err(Error::NoProfile);
@@ -977,20 +981,27 @@ impl<B> Candidate<Admitted, B> {
             return Err(Error::Stale);
         }
         let sequence = inner.sequence;
-        let payload = crate::profile::message::Envelope::new(route, sequence, message).encode()?;
-        crate::protocol::send(
+        let payload = rawr_import_model::profile::message::Envelope::new(route, sequence, message)
+            .encode()?;
+        rawr_import_model::protocol::send(
             &mut inner.stream,
-            &crate::protocol::Frame::new(crate::protocol::Tag::ProfileMessage, payload)?,
+            &rawr_import_model::protocol::Frame::new(
+                rawr_import_model::protocol::Tag::ProfileMessage,
+                payload,
+            )?,
         )?;
-        let response = crate::protocol::receive(&mut inner.stream)?;
-        if response.tag() == crate::protocol::Tag::ProfileRejected {
+        let response = rawr_import_model::protocol::receive(&mut inner.stream)?;
+        if response.tag() == rawr_import_model::protocol::Tag::ProfileRejected {
             return Err(profile_rejected(response.payload()));
         }
-        if response.tag() != crate::protocol::Tag::ProfileReply {
+        if response.tag() != rawr_import_model::protocol::Tag::ProfileReply {
             return Err(Error::Stale);
         }
-        let envelope =
-            crate::profile::message::Envelope::decode(route, sequence, response.payload())?;
+        let envelope = rawr_import_model::profile::message::Envelope::decode(
+            route,
+            sequence,
+            response.payload(),
+        )?;
         inner.sequence = sequence.next()?;
         Ok(envelope)
     }
@@ -1001,11 +1012,11 @@ impl<B> Candidate<Admitted, B> {
     pub fn compile(
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
-        snapshot: crate::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Outcome<B>, Error>
     where
-        B: crate::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         match self.prepare_compile(request, snapshot, generator)? {
             hot::Preparation::Prepared(prepared) => {
@@ -1034,9 +1045,9 @@ impl<B> Candidate<Admitted, B> {
             let identity = started.identity();
             if let Err(error) = exchange(
                 inner,
-                crate::protocol::Tag::HotBegin,
+                rawr_import_model::protocol::Tag::HotBegin,
                 identity.to_vec(),
-                crate::protocol::Tag::HotBegan,
+                rawr_import_model::protocol::Tag::HotBegan,
                 &identity,
             ) {
                 return Err(terminal_owner_loss(inner, error));
@@ -1056,11 +1067,11 @@ impl<B> Candidate<Admitted, B> {
     pub fn prepare_compile(
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
-        snapshot: crate::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Preparation<B>, Error>
     where
-        B: crate::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         let started = self.begin_compile()?;
         self.prepare_started_compile(started, request, snapshot, None, generator)
@@ -1073,12 +1084,12 @@ impl<B> Candidate<Admitted, B> {
         &mut self,
         started: hot::Started,
         request: crate::bridge::GenerationRequestKey<B>,
-        snapshot: crate::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: Option<&[u8]>,
         generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Preparation<B>, Error>
     where
-        B: crate::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         if inner.key != started.previous || inner.hot_sequence != started.sequence {
@@ -1090,7 +1101,7 @@ impl<B> Candidate<Admitted, B> {
             }
             if !snapshot.matches(request.snapshot()) {
                 return Err(Error::Snapshot(
-                    crate::supervisor::snapshot::Error::Mismatch,
+                    rawr_import_model::supervisor::snapshot::Error::Mismatch,
                 ));
             }
             if started.live
@@ -1100,13 +1111,13 @@ impl<B> Candidate<Admitted, B> {
                 let payload = observation_payload(&identity, bytes)?;
                 exchange(
                     inner,
-                    crate::protocol::Tag::HotObserve,
+                    rawr_import_model::protocol::Tag::HotObserve,
                     payload,
-                    crate::protocol::Tag::HotObserved,
+                    rawr_import_model::protocol::Tag::HotObserved,
                     &identity,
                 )?;
             }
-            let next = crate::supervisor::GenerationKey::seal(
+            let next = rawr_import_model::supervisor::GenerationKey::seal(
                 request.build_request_key(),
                 request.snapshot(),
                 request.canonical_bytes(),
@@ -1139,19 +1150,21 @@ impl<B> Candidate<Admitted, B> {
             payload.extend_from_slice(&snapshot.into_inner());
             let response = match work_request(
                 inner,
-                crate::protocol::Tag::Compile,
+                rawr_import_model::protocol::Tag::Compile,
                 payload,
                 ProgressState::new(*next.as_bytes(), nonce, WorkOperation::Compile),
             ) {
                 Ok(response) => response,
                 Err(error) => return Err(terminal_owner_loss(inner, error)),
             };
-            if response.tag() == crate::protocol::Tag::ProfileRejected {
+            if response.tag() == rawr_import_model::protocol::Tag::ProfileRejected {
                 return Err(profile_rejected(response.payload()));
             }
             let mut expected = Vec::from(next.as_bytes().as_slice());
             expected.extend_from_slice(&nonce);
-            if response.tag() != crate::protocol::Tag::Prepared || response.payload() != expected {
+            if response.tag() != rawr_import_model::protocol::Tag::Prepared
+                || response.payload() != expected
+            {
                 return Err(terminal_owner_loss(inner, Error::Stale));
             }
             Ok(hot::Preparation::Prepared(hot::Prepared {
@@ -1241,7 +1254,7 @@ impl<B> Candidate<Admitted, B> {
                 .map_err(|error| Error::PieceRefused(error.to_string().into()))?,
         };
         let fingerprint = self.offer_piece(&piece)?;
-        if fingerprint != *next.request.fingerprint.as_bytes() {
+        if fingerprint != *next.request.fingerprint().as_bytes() {
             return Err(Error::PieceRefused(
                 "the piece's surface is not the build's".into(),
             ));
@@ -1260,11 +1273,11 @@ impl<B> Candidate<Admitted, B> {
         &mut self,
         started: hot::Started,
         mut manifest: Manifest<Generated, B>,
-        snapshot: crate::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: Option<&[u8]>,
     ) -> Result<hot::Prepared<B>, hot::Ungrown<B>>
     where
-        B: crate::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         let ungrown = |error, manifest| hot::Ungrown {
             error,
@@ -1280,9 +1293,9 @@ impl<B> Candidate<Admitted, B> {
         // must not inherit.
         let chain = manifest.chain.clone();
         let outcome = (|manifest: &mut Manifest<Generated, B>| {
-            if !snapshot.matches(manifest.request.snapshot) {
+            if !snapshot.matches(manifest.request.snapshot()) {
                 return Err(Error::Snapshot(
-                    crate::supervisor::snapshot::Error::Mismatch,
+                    rawr_import_model::supervisor::snapshot::Error::Mismatch,
                 ));
             }
             if started.live
@@ -1292,16 +1305,16 @@ impl<B> Candidate<Admitted, B> {
                 let payload = observation_payload(&identity, bytes)?;
                 exchange(
                     inner,
-                    crate::protocol::Tag::HotObserve,
+                    rawr_import_model::protocol::Tag::HotObserve,
                     payload,
-                    crate::protocol::Tag::HotObserved,
+                    rawr_import_model::protocol::Tag::HotObserved,
                     &identity,
                 )?;
             }
-            let next = crate::supervisor::GenerationKey::seal(
+            let next = rawr_import_model::supervisor::GenerationKey::seal(
                 manifest.generated.build_request_key(),
-                manifest.request.snapshot,
-                &manifest.request.canonical,
+                manifest.request.snapshot(),
+                manifest.request.canonical(),
                 manifest.revision,
                 inner.epoch,
                 &inner.manifest().native_identity(),
@@ -1309,7 +1322,7 @@ impl<B> Candidate<Admitted, B> {
             let next_route = inner.route.map(|route| route.advance(next));
             let nonce = started.nonce;
             let mut payload = Vec::from(next.as_bytes().as_slice());
-            payload.extend_from_slice(manifest.request.fingerprint.as_bytes());
+            payload.extend_from_slice(manifest.request.fingerprint().as_bytes());
             if inner.manifest().profile.value().has_generated_projections() {
                 let route = next_route.ok_or(Error::MissingRoute)?;
                 payload.extend_from_slice(route.receipt().as_bytes());
@@ -1325,19 +1338,21 @@ impl<B> Candidate<Admitted, B> {
             payload.extend_from_slice(&snapshot.into_inner());
             let response = match work_request(
                 inner,
-                crate::protocol::Tag::Compile,
+                rawr_import_model::protocol::Tag::Compile,
                 payload,
                 ProgressState::new(*next.as_bytes(), nonce, WorkOperation::Compile),
             ) {
                 Ok(response) => response,
                 Err(error) => return Err(terminal_owner_loss(inner, error)),
             };
-            if response.tag() == crate::protocol::Tag::ProfileRejected {
+            if response.tag() == rawr_import_model::protocol::Tag::ProfileRejected {
                 return Err(profile_rejected(response.payload()));
             }
             let mut expected = Vec::from(next.as_bytes().as_slice());
             expected.extend_from_slice(&nonce);
-            if response.tag() != crate::protocol::Tag::Prepared || response.payload() != expected {
+            if response.tag() != rawr_import_model::protocol::Tag::Prepared
+                || response.payload() != expected
+            {
                 return Err(terminal_owner_loss(inner, Error::Stale));
             }
             Ok((next, nonce, next_route, read_set))
@@ -1370,7 +1385,7 @@ impl<B> Candidate<Admitted, B> {
     pub fn commit_compile(
         &mut self,
         mut prepared: hot::Prepared<B>,
-    ) -> Result<crate::supervisor::GenerationKey, Error> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         if inner.key != prepared.previous {
             return Err(Error::Stale);
@@ -1387,9 +1402,9 @@ impl<B> Candidate<Admitted, B> {
                 }
                 hot::Transition::Abort => exchange(
                     inner,
-                    crate::protocol::Tag::HotAbort,
+                    rawr_import_model::protocol::Tag::HotAbort,
                     identity.to_vec(),
-                    crate::protocol::Tag::HotAborted,
+                    rawr_import_model::protocol::Tag::HotAborted,
                     &identity,
                 ),
             };
@@ -1405,14 +1420,15 @@ impl<B> Candidate<Admitted, B> {
         // carrier, which the runner's resident compiles carry from now on
         // (D1149).
         if let Ok(carrier) = prepared.manifest.generated.carrier() {
-            inner.resident_carrier = crate::runner::manifest::carrier_identity(&carrier);
+            inner.resident_carrier =
+                rawr_import_model::runner::manifest::carrier_identity(&carrier);
         }
         inner
             .manifest_mut()
             .accept_hot(prepared.manifest, prepared.read_set);
         inner.key = prepared.next;
         inner.route = prepared.route;
-        inner.sequence = crate::profile::message::Sequence::first();
+        inner.sequence = rawr_import_model::profile::message::Sequence::first();
         Ok(prepared.next)
     }
 
@@ -1469,9 +1485,9 @@ impl<B> Candidate<Admitted, B> {
             let key = *inner.key.as_bytes();
             exchange(
                 &mut inner,
-                crate::protocol::Tag::Shutdown,
+                rawr_import_model::protocol::Tag::Shutdown,
                 key.to_vec(),
-                crate::protocol::Tag::Exited,
+                rawr_import_model::protocol::Tag::Exited,
                 &key,
             )
         };
@@ -1496,14 +1512,14 @@ impl<B> Candidate<Admitted, B> {
 
 impl<P, B> Candidate<P, B> {
     #[must_use]
-    pub fn key(&self) -> crate::supervisor::GenerationKey {
+    pub fn key(&self) -> rawr_import_model::supervisor::GenerationKey {
         self.inner.as_ref().map_or_else(
             || unreachable!("candidate transition always retains inner ownership"),
             |inner| inner.key,
         )
     }
 
-    pub(crate) fn revision(&self) -> crate::supervisor::Revision {
+    pub(crate) fn revision(&self) -> rawr_import_model::supervisor::Revision {
         self.inner.as_ref().map_or_else(
             || unreachable!("candidate transition always retains inner ownership"),
             |inner| inner.manifest().revision,
@@ -1558,9 +1574,9 @@ impl<B> Inner<B> {
         let key = *self.key.as_bytes();
         if exchange(
             self,
-            crate::protocol::Tag::Shutdown,
+            rawr_import_model::protocol::Tag::Shutdown,
             payload.into_vec(),
-            crate::protocol::Tag::Exited,
+            rawr_import_model::protocol::Tag::Exited,
             &key,
         )
         .is_err()
@@ -1607,8 +1623,12 @@ fn accept(
     }
 }
 
-fn authenticates(frame: &crate::protocol::Frame, capability: &[u8; 32], carrier: &[u8]) -> bool {
-    frame.tag() == crate::protocol::Tag::Authenticate
+fn authenticates(
+    frame: &rawr_import_model::protocol::Frame,
+    capability: &[u8; 32],
+    carrier: &[u8],
+) -> bool {
+    frame.tag() == rawr_import_model::protocol::Tag::Authenticate
         && frame.payload().len() >= capability.len()
         && frame.payload()[..capability.len()] == *capability
         && frame.payload()[capability.len()..] == *carrier
@@ -1628,18 +1648,18 @@ fn socket_path(root: &Path) -> Result<PathBuf, Error> {
 
 fn exchange<B>(
     inner: &mut Inner<B>,
-    send: crate::protocol::Tag,
+    send: rawr_import_model::protocol::Tag,
     payload: Vec<u8>,
-    receive: crate::protocol::Tag,
+    receive: rawr_import_model::protocol::Tag,
     expected: &[u8],
 ) -> Result<(), Error> {
     guarded(inner, |inner| {
         send_guarded(
             inner,
-            &crate::protocol::Frame::new(send, payload.into_boxed_slice())?,
+            &rawr_import_model::protocol::Frame::new(send, payload.into_boxed_slice())?,
         )?;
         let response = receive_reply(inner, None)?;
-        if response.tag() == crate::protocol::Tag::ProfileRejected {
+        if response.tag() == rawr_import_model::protocol::Tag::ProfileRejected {
             return Err(profile_rejected(response.payload()));
         }
         if response.tag() != receive || response.payload() != expected {
@@ -1657,16 +1677,18 @@ fn observation_payload<const N: usize>(identity: &[u8; N], bytes: &[u8]) -> Resu
     if bytes.is_empty() {
         return Err(Error::Stale);
     }
-    if length > crate::protocol::FRAME_BYTES - 5 {
-        return Err(Error::Protocol(crate::protocol::Error::Oversized {
-            limit: crate::protocol::FRAME_BYTES - 5 - identity.len(),
-            actual: bytes.len(),
-        }));
+    if length > rawr_import_model::protocol::FRAME_BYTES - 5 {
+        return Err(Error::Protocol(
+            rawr_import_model::protocol::Error::Oversized {
+                limit: rawr_import_model::protocol::FRAME_BYTES - 5 - identity.len(),
+                actual: bytes.len(),
+            },
+        ));
     }
     let mut payload = Vec::new();
     payload
         .try_reserve_exact(length)
-        .map_err(|_| Error::Protocol(crate::protocol::Error::Allocation))?;
+        .map_err(|_| Error::Protocol(rawr_import_model::protocol::Error::Allocation))?;
     payload.extend_from_slice(identity);
     payload.extend_from_slice(bytes);
     Ok(payload)
@@ -1683,9 +1705,9 @@ fn cancel_started<B>(inner: &mut Inner<B>, started: &hot::Started) -> Result<(),
     let identity = started.identity();
     exchange(
         inner,
-        crate::protocol::Tag::HotCancel,
+        rawr_import_model::protocol::Tag::HotCancel,
         identity.to_vec(),
-        crate::protocol::Tag::HotCancelled,
+        rawr_import_model::protocol::Tag::HotCancelled,
         &identity,
     )
     .map_err(|error| terminal_owner_loss(inner, error))
@@ -1697,8 +1719,8 @@ fn hot_commit_exchange<B>(inner: &mut Inner<B>, identity: &[u8; 48]) -> Result<(
     guarded(inner, |inner| {
         send_guarded(
             inner,
-            &crate::protocol::Frame::new(
-                crate::protocol::Tag::HotCommit,
+            &rawr_import_model::protocol::Frame::new(
+                rawr_import_model::protocol::Tag::HotCommit,
                 Box::from(identity.as_slice()),
             )?,
         )?;
@@ -1706,10 +1728,13 @@ fn hot_commit_exchange<B>(inner: &mut Inner<B>, identity: &[u8; 48]) -> Result<(
     })
 }
 
-fn hot_commit_outcome(response: crate::protocol::Frame, identity: &[u8; 48]) -> Result<(), Error> {
+fn hot_commit_outcome(
+    response: rawr_import_model::protocol::Frame,
+    identity: &[u8; 48],
+) -> Result<(), Error> {
     match response.tag() {
-        crate::protocol::Tag::Admitted if response.payload() == identity => Ok(()),
-        crate::protocol::Tag::HotConsumedRejected => {
+        rawr_import_model::protocol::Tag::Admitted if response.payload() == identity => Ok(()),
+        rawr_import_model::protocol::Tag::HotConsumedRejected => {
             let reason = response
                 .payload()
                 .strip_prefix(identity.as_slice())
@@ -1729,14 +1754,14 @@ fn hot_commit_outcome(response: crate::protocol::Frame, identity: &[u8; 48]) -> 
 
 fn work_exchange<B>(
     inner: &mut Inner<B>,
-    send: crate::protocol::Tag,
+    send: rawr_import_model::protocol::Tag,
     payload: Vec<u8>,
-    receive: crate::protocol::Tag,
+    receive: rawr_import_model::protocol::Tag,
     expected: &[u8],
     progress: ProgressState,
 ) -> Result<(), Error> {
     let response = work_request(inner, send, payload, progress)?;
-    if response.tag() == crate::protocol::Tag::ProfileRejected {
+    if response.tag() == rawr_import_model::protocol::Tag::ProfileRejected {
         return Err(profile_rejected(response.payload()));
     }
     if response.tag() != receive || response.payload() != expected {
@@ -1747,14 +1772,14 @@ fn work_exchange<B>(
 
 fn work_request<B>(
     inner: &mut Inner<B>,
-    send: crate::protocol::Tag,
+    send: rawr_import_model::protocol::Tag,
     payload: Vec<u8>,
     mut progress: ProgressState,
-) -> Result<crate::protocol::Frame, Error> {
+) -> Result<rawr_import_model::protocol::Frame, Error> {
     guarded(inner, |inner| {
         send_guarded(
             inner,
-            &crate::protocol::Frame::new(send, payload.into_boxed_slice())?,
+            &rawr_import_model::protocol::Frame::new(send, payload.into_boxed_slice())?,
         )?;
         receive_reply(inner, Some(&mut progress))
     })
@@ -1769,11 +1794,11 @@ fn work_request<B>(
 fn receive_reply<B>(
     inner: &mut Inner<B>,
     mut progress: Option<&mut ProgressState>,
-) -> Result<crate::protocol::Frame, Error> {
+) -> Result<rawr_import_model::protocol::Frame, Error> {
     loop {
-        let frame = crate::protocol::receive(&mut inner.stream)
+        let frame = rawr_import_model::protocol::receive(&mut inner.stream)
             .map_err(|error| work_protocol_error(inner, error))?;
-        if frame.tag() == crate::protocol::Tag::WorkProgress
+        if frame.tag() == rawr_import_model::protocol::Tag::WorkProgress
             && let Some(progress) = progress.as_deref_mut()
         {
             progress.observe(frame.payload())?;
@@ -1801,8 +1826,11 @@ fn guarded<B, T>(
     }
 }
 
-fn send_guarded<B>(inner: &mut Inner<B>, frame: &crate::protocol::Frame) -> Result<(), Error> {
-    Ok(crate::protocol::send(&mut inner.stream, frame)?)
+fn send_guarded<B>(
+    inner: &mut Inner<B>,
+    frame: &rawr_import_model::protocol::Frame,
+) -> Result<(), Error> {
+    Ok(rawr_import_model::protocol::send(&mut inner.stream, frame)?)
 }
 
 fn resource_error(error: crate::Error) -> Error {
@@ -1834,7 +1862,10 @@ fn terminal_owner_loss<B>(inner: &mut Inner<B>, error: Error) -> Error {
     }
 }
 
-fn work_protocol_error<B>(inner: &mut Inner<B>, error: crate::protocol::Error) -> Error {
+fn work_protocol_error<B>(
+    inner: &mut Inner<B>,
+    error: rawr_import_model::protocol::Error,
+) -> Error {
     exited_peer(inner, &error).unwrap_or(Error::Protocol(error))
 }
 
@@ -1842,7 +1873,10 @@ fn work_protocol_error<B>(inner: &mut Inner<B>, error: crate::protocol::Error) -
 /// stderr instead of an opaque socket failure. A closed channel is a runner
 /// on its way out, so its exit is awaited; a runner that sent a bad frame is
 /// attributed only if it has already exited.
-fn exited_peer<B>(inner: &mut Inner<B>, failure: &crate::protocol::Error) -> Option<Error> {
+fn exited_peer<B>(
+    inner: &mut Inner<B>,
+    failure: &rawr_import_model::protocol::Error,
+) -> Option<Error> {
     if inner.reaped {
         return None;
     }
@@ -1895,9 +1929,9 @@ fn abort_hot<B>(inner: &mut Inner<B>, prepared: &hot::Prepared<B>) -> Result<(),
     payload.extend_from_slice(&prepared.nonce);
     exchange(
         inner,
-        crate::protocol::Tag::HotAbort,
+        rawr_import_model::protocol::Tag::HotAbort,
         payload.clone(),
-        crate::protocol::Tag::HotAborted,
+        rawr_import_model::protocol::Tag::HotAborted,
         &payload,
     )
     .map_err(|error| terminal_owner_loss(inner, error))
@@ -1912,14 +1946,14 @@ fn profile_rejected(payload: &[u8]) -> Error {
 }
 
 fn snapshot_outcome(
-    response: crate::protocol::Frame,
+    response: rawr_import_model::protocol::Frame,
     key: &[u8; 32],
     nonce: &[u8; 16],
 ) -> Result<Box<[u8]>, Error> {
-    if response.tag() == crate::protocol::Tag::ProfileRejected {
+    if response.tag() == rawr_import_model::protocol::Tag::ProfileRejected {
         return Err(profile_rejected(response.payload()));
     }
-    if response.tag() != crate::protocol::Tag::SnapshotOutcome
+    if response.tag() != rawr_import_model::protocol::Tag::SnapshotOutcome
         || response.payload().len() < key.len() + nonce.len()
         || response.payload()[..key.len()] != *key
         || response.payload()[key.len()..key.len() + nonce.len()] != *nonce
@@ -1993,8 +2027,8 @@ fn tail(mut reader: impl std::io::Read, forward: Option<Forward>) -> std::io::Re
             }
         }
         retained.extend_from_slice(&buffer[..count]);
-        if retained.len() > crate::protocol::STREAM_TAIL_BYTES {
-            let remove = retained.len() - crate::protocol::STREAM_TAIL_BYTES;
+        if retained.len() > rawr_import_model::protocol::STREAM_TAIL_BYTES {
+            let remove = retained.len() - rawr_import_model::protocol::STREAM_TAIL_BYTES;
             retained.drain(..remove);
         }
     }
@@ -2070,17 +2104,17 @@ pub enum Error {
     #[error("runner protocol I/O failed")]
     ProtocolIo(#[source] std::io::Error),
     #[error(transparent)]
-    Protocol(#[from] crate::protocol::Error),
+    Protocol(#[from] rawr_import_model::protocol::Error),
     #[error(transparent)]
-    Resident(#[from] crate::protocol::resident::Error),
+    Resident(#[from] rawr_import_model::protocol::resident::Error),
     #[error(transparent)]
     Artifact(#[from] crate::runner::artifact::Error),
     #[error(transparent)]
-    Manifest(#[from] crate::runner::manifest::Error),
+    Manifest(#[from] rawr_import_model::runner::manifest::Error),
     #[error(transparent)]
-    Activation(#[from] crate::supervisor::activation::Error),
+    Activation(#[from] rawr_import_model::supervisor::activation::Error),
     #[error(transparent)]
-    Snapshot(#[from] crate::supervisor::snapshot::Error),
+    Snapshot(#[from] rawr_import_model::supervisor::snapshot::Error),
     #[error("runner exited before connecting its protocol socket")]
     EarlyExit,
     #[error("runner authentication capability or compiled manifest mismatched")]
@@ -2122,7 +2156,7 @@ pub enum Error {
     #[error("generated adapter rejected invocation: {0}")]
     InvokeRejected(super::invoke::Rejection),
     #[error(transparent)]
-    Message(#[from] crate::profile::message::Error),
+    Message(#[from] rawr_import_model::profile::message::Error),
     #[error("runner candidate state was already consumed")]
     Consumed,
     #[error("runner {0} log pipe is absent")]
@@ -2192,8 +2226,8 @@ mod tests {
         let carrier = b"exact compiled manifest";
         let mut payload = Vec::from(capability);
         payload.extend_from_slice(carrier);
-        let frame = crate::protocol::Frame::new(
-            crate::protocol::Tag::Authenticate,
+        let frame = rawr_import_model::protocol::Frame::new(
+            rawr_import_model::protocol::Tag::Authenticate,
             payload.into_boxed_slice(),
         )
         .expect("the authentication frame is bounded");
@@ -2201,8 +2235,8 @@ mod tests {
         assert!(!authenticates(&frame, &next_capability, carrier));
         assert!(!authenticates(&frame, &capability, b"stale manifest"));
 
-        let missing = crate::protocol::Frame::new(
-            crate::protocol::Tag::Authenticate,
+        let missing = rawr_import_model::protocol::Frame::new(
+            rawr_import_model::protocol::Tag::Authenticate,
             Box::from(&capability[..31]),
         )
         .expect("the missing capability is still a bounded frame");
@@ -2213,8 +2247,8 @@ mod tests {
     fn snapshot_outcome_preserves_profile_rejection_and_exact_key() {
         let key = [9_u8; 32];
         let nonce = [7_u8; 16];
-        let rejection = crate::protocol::Frame::new(
-            crate::protocol::Tag::ProfileRejected,
+        let rejection = rawr_import_model::protocol::Frame::new(
+            rawr_import_model::protocol::Tag::ProfileRejected,
             Box::from(&b"snapshot failed"[..]),
         )
         .expect("the rejection is bounded");
@@ -2226,8 +2260,8 @@ mod tests {
         let mut payload = Vec::from(key);
         payload.extend_from_slice(&nonce);
         payload.extend_from_slice(b"outcome");
-        let outcome = crate::protocol::Frame::new(
-            crate::protocol::Tag::SnapshotOutcome,
+        let outcome = rawr_import_model::protocol::Frame::new(
+            rawr_import_model::protocol::Tag::SnapshotOutcome,
             payload.into_boxed_slice(),
         )
         .expect("the outcome is bounded");
@@ -2238,8 +2272,8 @@ mod tests {
             b"outcome"
         );
 
-        let stale = crate::protocol::Frame::new(
-            crate::protocol::Tag::SnapshotOutcome,
+        let stale = rawr_import_model::protocol::Frame::new(
+            rawr_import_model::protocol::Tag::SnapshotOutcome,
             Box::from(&[8_u8; 32][..]),
         )
         .expect("the stale outcome is bounded");
@@ -2338,7 +2372,7 @@ mod tests {
         let mut child = super::super::ownership::Child::spawn(&mut command)
             .expect("the runner stand-in starts");
         drop(command);
-        let Err(closed) = crate::protocol::receive(&mut parent) else {
+        let Err(closed) = rawr_import_model::protocol::receive(&mut parent) else {
             panic!("the runner sends nothing");
         };
         assert!(closed.is_closed());
@@ -2355,10 +2389,13 @@ mod tests {
 
     #[test]
     fn stdout_and_stderr_bytes_remain_bounded_non_protocol_logs() {
-        let mut bytes = vec![0x55; crate::protocol::STREAM_TAIL_BYTES + 37];
+        let mut bytes = vec![0x55; rawr_import_model::protocol::STREAM_TAIL_BYTES + 37];
         bytes[..9].copy_from_slice(&[0, 0, 0, 5, 0, 0, 0, 1, 12]);
         let retained = tail(Cursor::new(bytes), None).expect("the log stream drains");
-        assert_eq!(retained.len(), crate::protocol::STREAM_TAIL_BYTES);
+        assert_eq!(
+            retained.len(),
+            rawr_import_model::protocol::STREAM_TAIL_BYTES
+        );
         assert!(retained.iter().all(|byte| *byte == 0x55));
     }
 

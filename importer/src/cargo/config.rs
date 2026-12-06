@@ -315,7 +315,7 @@ impl Role {
     /// The stable canonical role spelling used by content identities.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Library => crate::api::LIBRARY,
+            Self::Library => rawr_import_model::api::LIBRARY,
             Self::Runtime => "runtime",
             Self::Compiler => "compiler",
         }
@@ -1212,7 +1212,7 @@ impl Provenance {
     /// native instances of marked generics of the generated crates
     /// `recorded` (D866) and the calls of the crates `called` (D1131.1),
     /// gives a unit each build-script output of `scripts` (a
-    /// [`crate::record::script_entry`] and its value) in place of the
+    /// [`rawr_import_model::record::script_entry`] and its value) in place of the
     /// nightly's (D609.4), and runs rustc itself for every other unit, so no
     /// other unit's fingerprint or output changes. Every unit goes through
     /// it, so the note of a replayed output is always its last compile's.
@@ -1251,20 +1251,20 @@ impl Provenance {
         }
         if !recorded.is_empty() {
             environment.push((
-                OsString::from(crate::record::ROOTS),
+                OsString::from(rawr_import_model::record::ROOTS),
                 OsString::from(joined(&roots(recorded))),
             ));
         }
         if !called.is_empty() {
             let called = roots(called);
             environment.push((
-                OsString::from(crate::record::CALLS),
+                OsString::from(rawr_import_model::record::CALLS),
                 OsString::from(joined(&called)),
             ));
             // Each unit's own entry, which its env dep-info tracks.
             for root in &called {
                 environment.push((
-                    OsString::from(crate::record::calls_entry(root)),
+                    OsString::from(rawr_import_model::record::calls_entry(root)),
                     OsString::from("1"),
                 ));
             }

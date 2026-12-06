@@ -12,7 +12,7 @@ pub enum Error {
     #[error("{0}")]
     Native(#[from] crate::Error),
     #[error(transparent)]
-    Surface(#[from] crate::surface::Error),
+    Surface(#[from] rawr_import_model::surface::Error),
     #[error("{resource} exceeded limit {limit} with observed size {actual}")]
     Limit {
         resource: &'static str,

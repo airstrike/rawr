@@ -1,0 +1,31 @@
+[package]
+name = "rawr-import-model"
+version = "0.5.24"
+rust-version = "1.91.0"
+edition = "2024"
+publish = false
+description = "The importer model runners and rawr-package read"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+
+[features]
+# The carrier, facade-plan, graph, profile, supervisor and activation
+# fixtures, as plain public items, for the tests of the crates above it.
+test-fixtures = []
+
+[dependencies]
+# No floor past what the code uses: rawr resolves its crates with a
+# project's, and a higher one would raise the memchr the project pins (#1912).
+memchr = { version = "2", default-features = false, features = ["std"] }
+rawr-identity = { path = "../../identity" }
+rawr-import-vocabulary = { path = "../vocabulary" }
+rawr-std-table = { path = "../../std-table" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+thiserror = "2"
+
+# Assembly SHA-256 needs an assembler the MSVC toolchain lacks, so Windows
+# hashes in Rust.
+[target.'cfg(not(windows))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
