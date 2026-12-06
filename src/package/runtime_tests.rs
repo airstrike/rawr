@@ -2,6 +2,12 @@
 //! run here, above the runtime, each in the module named for the runtime
 //! module it tests.
 
+#[cfg(feature = "rust-import")]
+mod family;
 mod future;
 #[cfg(feature = "rust-import")]
 mod island;
+mod limits;
+mod parser;
+mod site;
+mod slot;

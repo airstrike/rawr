@@ -8272,7 +8272,7 @@ fn after(mut position: Position, width: usize) -> Position {
 #[cfg(test)]
 mod tests {
     use crate::item::{type_ref, Parsed, Receiver, UseTree};
-    use crate::{Engine, ImmutableString, Position};
+    use crate::{Engine, Position};
 
     fn texts(attributes: &[crate::item::Attribute]) -> Vec<&str> {
         attributes
@@ -8560,34 +8560,6 @@ answer
     }
 
     #[test]
-    fn ordinary_scripts_and_new_function_remain_unchanged() {
-        let engine = Engine::new();
-        let ast = crate::package::Compiler::new(&engine)
-            .compile("fn new() -> i64 { 40 + 2 } new()")
-            .unwrap();
-
-        assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 42);
-        assert_eq!(
-            crate::package::Compiler::new(&engine)
-                .eval::<char>("'a'")
-                .unwrap(),
-            'a'
-        );
-    }
-
-    #[test]
-    fn backtick_strings_are_rusts_unknown_token() {
-        let source = "let y = 1;\nlet greeting = `hello ${y}`;\nstruct Marker {}\n";
-        let error = crate::package::Compiler::new(&Engine::new())
-            .compile(source)
-            .unwrap_err();
-        assert!(
-            error.to_string().contains("unknown start of token: `"),
-            "{error}"
-        );
-    }
-
-    #[test]
     fn item_syntax_inside_literals_and_comments_is_not_discovered() {
         let engine = Engine::new();
         let source = r##"
@@ -8606,13 +8578,5 @@ quoted
             panic!("expected the only real struct item");
         };
         assert_eq!(item.name.text, "Real");
-
-        let ast = crate::package::Compiler::new(&engine)
-            .compile(source)
-            .unwrap();
-        assert_eq!(
-            engine.eval_ast::<ImmutableString>(&ast).unwrap(),
-            "struct Fake {}"
-        );
     }
 }

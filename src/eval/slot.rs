@@ -16,6 +16,3 @@ mod run;
 mod step;
 
 pub(crate) use choice::Choice;
-
-#[cfg(test)]
-mod tests;

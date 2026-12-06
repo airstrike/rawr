@@ -1,3 +1,6 @@
+//! eval::slot's tests, which compile the programs whose functions they
+//! see the slot engine or the tree-walker run.
+
 use crate::package::Compiler;
 use crate::{Engine, Scope};
 
@@ -67,7 +70,11 @@ fn a_plain_body_runs_in_the_slot_engine() {
     );
     let total = [1, 3, 5, 5, 5].iter().map(|n| n + 1).sum::<i64>();
     assert_eq!(value, total * 1000 + 4 * 100 + 4 * 10 + 6 + 9 * 10000);
-    let expected = if super::choice::walk_forced() {
+    // `RAWR_TREE_WALK` set and not `0` runs every function in the
+    // tree-walker.
+    let walk_forced =
+        std::env::var_os("RAWR_TREE_WALK").is_some_and(|value| !value.is_empty() && value != "0");
+    let expected = if walk_forced {
         "Choice(tree-walker)"
     } else {
         "Choice(slot engine)"
