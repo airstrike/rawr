@@ -5,22 +5,6 @@ use crate::package::{eval, Compiler};
 use crate::{Engine, RawrResultOf, Scope, AST};
 
 impl Engine {
-    /// The body of [`Compiler::run`](crate::package::Compiler::run).
-    #[inline(always)]
-    pub(crate) fn run(&self, script: &str) -> Result<(), eval::Error> {
-        self.run_with_scope(&mut Scope::new(), script)
-    }
-    /// The body of [`Compiler::run_with_scope`](crate::package::Compiler::run_with_scope).
-    #[inline]
-    pub(crate) fn run_with_scope(
-        &self,
-        scope: &mut Scope,
-        script: &str,
-    ) -> Result<(), eval::Error> {
-        let ast =
-            self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())?;
-        Ok(self.run_ast_with_scope(scope, &ast)?)
-    }
     /// Evaluate an [`AST`].
     ///
     /// # Example

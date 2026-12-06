@@ -15,40 +15,6 @@ use std::{
 };
 
 impl Engine {
-    /// The body of [`Compiler::eval`](crate::package::Compiler::eval).
-    #[inline(always)]
-    pub(crate) fn eval<T: Variant + Clone>(&self, script: &str) -> Result<T, eval::Error> {
-        self.eval_with_scope(&mut Scope::new(), script)
-    }
-    /// The body of [`Compiler::eval_with_scope`](crate::package::Compiler::eval_with_scope).
-    #[inline]
-    pub(crate) fn eval_with_scope<T: Variant + Clone>(
-        &self,
-        scope: &mut Scope,
-        script: &str,
-    ) -> Result<T, eval::Error> {
-        let ast =
-            self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())?;
-        Ok(self.eval_ast_with_scope(scope, &ast)?)
-    }
-    /// The body of [`Compiler::eval_expression`](crate::package::Compiler::eval_expression).
-    #[inline(always)]
-    pub(crate) fn eval_expression<T: Variant + Clone>(
-        &self,
-        script: &str,
-    ) -> Result<T, eval::Error> {
-        self.eval_expression_with_scope(&mut Scope::new(), script)
-    }
-    /// The body of [`Compiler::eval_expression_with_scope`](crate::package::Compiler::eval_expression_with_scope).
-    #[inline]
-    pub(crate) fn eval_expression_with_scope<T: Variant + Clone>(
-        &self,
-        scope: &mut Scope,
-        script: &str,
-    ) -> Result<T, eval::Error> {
-        let ast = self.compile_expression_with_scope(scope, script)?;
-        Ok(self.eval_ast_with_scope(scope, &ast)?)
-    }
     /// Evaluate an [`AST`], returning the result value or an error.
     ///
     /// # Example
