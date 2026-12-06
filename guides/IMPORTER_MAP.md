@@ -22,8 +22,9 @@ its form.
   becomes `rawr_import_vocabulary::surface::identity`.
 - A module whose children land in several crates is declared in each of
   them, holding only the children that crate takes. The pipeline's `api`,
-  for one, declares only `cached`, `memo`, `retained`, `selected` and
-  `semantic`.
+  for one, declares only `cached`, `fresh`, `memo`, `retained`, `schema`
+  and `stored`. Until the crates exist, the shared parent is one file that
+  declares every crate's children, as `api.rs` and `bridge.rs` do.
 - An inherent impl stays with its type. A method that reads a higher crate
   becomes a free function or a method of a type in that higher crate.
 - A trait is defined only for generic code. An inversion is a trait object,
@@ -141,32 +142,51 @@ universe`, and `pub use error::Error;`. It builds for wasm32 with no
 
 **Modules, split.**
 
-- `api`, without what goes down to the vocabulary and up to the pipeline:
-  `Captured`, `Extracted`, `Phase` and its sealed `phase`, `Graph<P>` and
-  its readers, `Fingerprint`, `Context`, `Artifact`, `Invocation`,
-  `StoredGraph`, `Shared`, `header`, `MAGIC`, `HEADER_BYTES`,
-  `CANONICALIZER_VERSION`, `RetainedEvidence`, with the children `decode`,
-  `frame`, `layout`, `reads` and `recorded`. Up to the pipeline go
-  `SCHEMA` (it reads `node::reader_schema` and `extract::protocol::SCHEMA`),
-  the host-gated `Raw`, `Semantic` and `raw_pair`, the sidecar builders on
-  `Graph<Captured>` that take `cargo::Limits`, `unit::*` and
-  `cargo::toolchain::Proof`, `selected_preflight`, and the `retained`
-  re-exports `Continuation`, `Deferred` and `Kept` (Phase 8).
-  `FreshEvidence` and `Phase::Evidence` go with the evidence cut (Phase 7).
+- `api`, without what goes down to the vocabulary and up to the pipeline
+  (D1181): `Graph`, which takes no phase parameter and promises only what
+  its own transformations establish, with its readers, `seal`,
+  `seal_with_raw`, `replay`, `take_stored` and the classification methods;
+  `Raw`, made only by `Raw::encode`; `Ledgers`; `Fingerprint`; `Context`,
+  with `Context::new` from `context::Parts`; `Artifact`; `Invocation`;
+  `StoredGraph` with its codec (`encode`, `into_encoded`, an exact-form
+  `decode`, `canonical`, `selected`, `usage`); `Shared`; the stored
+  layout's `header`, `MAGIC` and `HEADER_BYTES`; `CANONICALIZER_VERSION`;
+  `RetainedEvidence`; `Account`, the accounting core (the refusal latch,
+  checked arithmetic, reservation and usage) its transformations charge;
+  and `Error` and `Malformed`. Its children are `account`, `context`,
+  `decode`, `error`, `frame`, `layout`, `reads`, `recorded`, `selected`
+  (the encoding half: `Places`) and `semantic` (`Home`, `Sections`). Up to
+  the pipeline go `schema` (`SCHEMA`, which reads `node::reader_schema` and
+  `extract::protocol::SCHEMA`), `stored` (the stored form's decoding: the
+  selected ledger's reader, the restore order and the bounding scan, which
+  the pipeline hands `Graph::replay` as a closure), `fresh` (`Fresh`, the
+  bundle that publishes a graph as current), `cached`, `memo` and
+  `retained`. The sidecar builders and `Context`'s resolution reader
+  become the pipeline's extraction functions and `extract::context`
+  (Phase 8). `Captured`, `Extracted`, `Phase`, `publish`, `raw_pair` and
+  `from_stored` go (D1181.4–6); `FreshEvidence` and `Phase::Evidence` went
+  with the evidence cut (Phase 7).
 - `classify`, the engine: the root (`Policy`, `Outcome`,
   `ImplementationOutcome`, `ClassifiedParts`, `Error`,
   `CLASSIFIER_VERSION`, `std_blanket_is_self`, the classification methods
   on `api::Graph`, and the evidence lane's `EvidenceCapability`,
   `ClassificationEvidence` and `EvidenceError`), with `items`, `layout`,
-  `premise`, `resolved`, `sets` and `slice`. `cached`, `kept`, `records`,
-  `flags` and `wanted` go up, with the root's `pub use kept::Kept`, `pub
-  use records::Sources` and `pub(crate) use flags::Flags` (Phase 8).
+  `premise`, `resolved`, `sets`, `slice` and `wanted`, re-exporting
+  `Items`, the opaque `Anew` and `Wanted`. `wanted` stays in the model: it
+  writes `Items`' fields and reads no pipeline item (D1181.9). `cached`,
+  `kept`, `records` and `flags` go up, with the root's `pub use
+  kept::Kept`, `pub use records::Sources` and `pub(crate) use flags::Flags`
+  (Phase 8).
 - `surface`, the demand: the root (`Sealed`, `Phase`, `Runner`,
   `Snapshot`, `SnapshotBuilder`, `Named`, `Fingerprint`, `Entry`,
   `Origin`, `Demand`, `Request`, `Compiler`, `Accepted`, `Error`), with
   `adapter`, `builder`, `facade` (with `bodies`, `contribution`, `headers`,
   `image` and its children, `reexport`, `sites`), `headers`, `joined`,
-  `kept` and `stand_in`. `runner` and `facade::cached` go up (Phase 8).
+  `kept`, `resolution` and `stand_in`. `resolution` holds `Resolution`,
+  the record a warm launch replays a demand against, minted only by
+  `Demand::<Sealed, B>::resolution`; `Demand::replay_resolved` and
+  `profile::contract::Parts::decode_resolved` take it (D1181.7, D1181.8).
+  `runner` and `facade::cached` go up (Phase 8).
 - `profile`, the proofs: the root, with `activation`, `contract`,
   `demand`, `error`, `identity`, `message`, `runtime` and `trusted`.
   `cached` and `demand::cached` go up (Phase 8).
@@ -180,17 +200,21 @@ universe`, and `pub use error::Error;`. It builds for wasm32 with no
   the pipeline with the runner's build.
 - `bridge`, declaring only the keys: `BuildRequestKey` and `Meaning`,
   which `runner::manifest`, `supervisor`, `surface` and `surface::kept`
-  read.
+  read. Each has `new` from its digest, which proves nothing, and
+  `as_bytes`; the pipeline's `GenerationRequestKey` computes both.
 - `generator`, holding `Version`, the generator version a request's keys
   and a runner's carrier hold (Phase 4, D1179).
 
 **Symbols moved in (Phase 8 unless marked).**
 
-- `extract::Allocation`, and `extract::PROTOCOL` as the constant itself,
-  in a module `extract`. The pipeline's `extract::protocol::SCHEMA` then
-  reads it, so the driver protocol's four homes stay four, with this one in
-  place of `importer/src/extract/protocol.rs` (Phase 12 edits AGENTS.md's
-  list).
+- `extract::PROTOCOL` as the constant itself, in a module `extract`. The
+  pipeline's `extract::protocol::SCHEMA` reads it, so the driver
+  protocol's four homes stay four, with this one in place of
+  `importer/src/extract/protocol.rs`. Until the model's crate exists the
+  number is in `importer/src/extract.rs`, the parent both crates declare
+  (Phase 8); Phase 12 moves it to the model's `extract.rs` and edits
+  AGENTS.md's list. `extract::Allocation` stays in the pipeline (D1181.3):
+  the model holds `api::Account`, which it wraps.
 - `input::proof::Watch`, as `input::proof::Watch`.
 - The host identity, as `host`: `Embedded` (with `new` and `install`), its
   static, `carried_digest`, `driver_files`, `digest`, `identify` and its
@@ -206,7 +230,8 @@ universe`, and `pub use error::Error;`. It builds for wasm32 with no
   installs at startup, as `host::Embedded` is installed.
 - `metrics`, if the root keeps D1172.1's placement (see "Choices for the
   root").
-- The model's `Error` (see "Errors").
+- No root `Error`: the model's errors are its modules' own, with
+  `api::Error` for the API graph (see "Errors").
 - `test_fixture`'s model half under `test-fixtures` (see "Tests").
 
 **Features.** `test-fixtures` (the carrier fixtures, the facade-plan and
@@ -220,14 +245,15 @@ modules.
 
 **Root file end state.** `importer/model/src/lib.rs` holds the crate docs,
 `#![forbid(unsafe_code)]`, the declarations `pub mod api`, `pub mod
-bridge`, `pub mod classify`, `pub mod contract`, `mod error`, `pub mod
-extract`, `pub mod host`, `pub mod input`, `mod parallel`, `pub mod
+bridge`, `pub mod classify`, `pub mod contract`, `pub mod extract`, `pub
+mod generator`, `pub mod host`, `pub mod input`, `mod parallel`, `pub mod
 profile`, `pub mod progress`, `pub mod protocol`, `pub mod record`, `pub
 mod runner`, `pub mod supervisor`, `pub mod surface`, `pub mod uses`, and
 `#[cfg(any(test, feature = "test-fixtures"))] pub mod test_fixture`, then
-`pub use contract::{Classified, Contract};`, `pub use error::Error;`, `pub
-use surface::{Demand, Sealed};` and `pub type Result<T>`. These are the
-crate's own items, not re-exports of another crate's. It builds for
+`pub use contract::{Classified, Contract};` and `pub use
+surface::{Demand, Sealed};`. These are the crate's own items, not
+re-exports of another crate's. It has no root `Error` or `Result`
+(D1181.1). It builds for
 wasm32; its `cfg(not(target_arch = "wasm32"))` gates stay where they gate
 host-only code.
 
@@ -244,8 +270,13 @@ test-only `membership`) without `proof::Watch`.
 
 **Modules, split.**
 
-- `extract`, without `Allocation` and `PROTOCOL`. It keeps `engine`,
-  `sidecar` and `protocol::attempt`, which the driver shares.
+- `extract`, without `PROTOCOL`. It keeps `Allocation`, which wraps the
+  model's `api::Account` with extraction's limits, document counts,
+  evidence counters and policy and lends it to a model transformation
+  (`Allocation::lend`, D1181.3); `context`, which reads Cargo's metadata,
+  unit graph, selections, toolchain proof and universe into
+  `api::context::Parts` (D1181.4); and `engine`, `sidecar` and
+  `protocol::attempt`, which the driver shares.
 - `process`, without `Limits` and the evidence instrumentation.
 - `progress`, without the hooks; it installs the model's sink.
 - `host`, without the identity.
@@ -253,31 +284,51 @@ test-only `membership`) without `proof::Watch`.
 - `universe`: delivery (see the vocabulary).
 - `expand`: the launchers (see the vocabulary).
 - The host-side children of model modules, at their landed paths:
-  `api::{cached, memo, retained, selected, semantic}` with api's host-gated
-  root items, `classify::{cached, kept, records, flags, wanted}`,
+  `api::{cached, fresh, memo, retained, schema, stored}`,
+  `classify::{cached, kept, records, flags}`,
   `surface::{runner, facade::cached}`, `profile::{cached,
   demand::cached}`, `supervisor::{bootstrap, slot, snapshot::attempt,
   snapshot::freshness}`.
-- `bridge`: `GenerationRequestKey` (its fields hold `input::proof::Proof`
-  and `bridge::profile::Profile`), its readers (`build_request_key`, `api`,
-  `meaning`, `watch`, `kept`, `keeping`, `change_from`,
-  `retire_superseded_rounds`), `build_request_key`, `rendering_key`,
-  `profile`, `request` (its `Error`, `drift`, `unwritable`), and, moved
-  down from the generator, `semantic_digest` and `facade_item_path`, which
-  the keys and `change_from` read (Phase 4).
+- `bridge`, as children of the parent the model declares (D1180):
+  - `key`: `GenerationRequestKey` (its fields hold `input::proof::Proof`
+    and `bridge::profile::Profile`), minted from a sealed `Demand` by
+    `GenerationRequestKey::{new, evaluated, retained}`, which consume it
+    (`transformation-method`; the model's `impl Demand` goes, Phase 8),
+    with `promote_profile`, its readers (`build_request_key`, `generator`,
+    `api`, `meaning`, `watch`, `kept`, `keeping`, `change_from`,
+    `retire_superseded_rounds`), `rendering_key`, `REQUEST_SCHEMA`, and,
+    moved down from the generator, `semantic_digest` and
+    `facade_item_path`, which the keys and `change_from` read (Phase 4).
+    The request fixtures (`fixture_runner_harness`, `fixture_generation`,
+    `fixture_lifecycle_generation`, `fixture_generation_from_demand`) stay
+    here under `test-fixtures`, since they mint the key.
+  - `generation`: `GenerationRequestKey::generate(self, Generator<B>)`,
+    the one maker of a generated manifest, with its uncached, cached and
+    historical branches, the table check, the harness read and the
+    assembly, moved down from the generator (D1180.2, D1180.3).
+  - `generator`: `Generator<B>` (the version and the `entries` and
+    `render` functions, proving nothing), `Rendering` and `Rendered`
+    (D1180.1), and the fixture renderer `fixture_generator(version)` under
+    `test-fixtures` that the pipeline's tests generate with (D1180.5).
+  - `profile`, and `request` (its `Error`, `drift`, `trial`, `misread`,
+    `unwritable`).
 - `runner`: the root (`Manifest<P, B>`, `Generated`, `Built`, `fixture`,
   `share_build_directory`) with `artifact`, `build`, `floors`, `mirror`,
   `overlay`, `patches`, `piece` and `runtime`, and a new child
   `runner::workspace` holding the generated workspace's conventions moved
   down from the generator (Phase 4; see "The generator's edges").
+  `runner::overlay::product` holds the overlay node's product, codec and
+  evaluation, moved down from the generator beside `SCHEMA` (D1180.3).
 - `test_fixture`'s pipeline half (see "Tests").
 
 **Symbols it gains.** The proof bundle of D1172.3, constructed only by node
 evaluation, which owns a model value with its `node::Chain` and
 `input::proof::Proof` and lends `&T` (Phase 7). The pipeline functions
 that replace inherent impls on model types (Phase 8; see "The model's
-edges"). The `rustc-driver`-gated readers that leave model modules
-(Phase 8).
+edges"). `api::Fresh`, the bundle that publishes a graph as current
+(D1181.6), and `store::api_home`, which hands the model's sealing and
+replay rawr's home as `&api::Home` (D1181.2). The `rustc-driver`-gated
+readers that leave model modules (Phase 8).
 
 **Features.** `rustc-driver`, `unicode-hosts`, `unicode-names`,
 `test-fixtures`, as today.
@@ -298,24 +349,25 @@ the vocabulary or the model. It never builds for wasm32, so its
 
 ### `rawr-import-generate`
 
-**Modules.** Today's `bridge::generate` and its children (`around`,
-`cached`, `family`, `frame`, `lends`, `live_protocol_fixture`, `locked`,
-`member`, `object`, `opaques`, `place`, `program`, `top_level`), and
-`bridge::source_map`, which only it reads. `item` and `member`'s
-workspace conventions move down to the pipeline's `runner::workspace`
-first (Phase 4). `generate::lends` renders lending calls; the lends
-policy it reads moves down to the vocabulary's `lends`.
+**Modules.** Landed in `6c9067595`: `lib.rs`, today's `bridge/generate.rs`,
+with the modules `around`, `family`, `frame`, `lends`, `locked`,
+`member`, `object`, `opaques`, `place`, `program` and `source_map`, which
+only it reads. `top_level.rs` and `live_protocol_fixture.rs` are template
+files it includes as bytes, not modules. `cached` (the overlay node) and
+`runner`, `materialize`, `assemble` and `expected_*` moved down to the
+pipeline first (D1180.3), and `item` and `member`'s workspace conventions
+to `runner::workspace` (Phase 4). `lends` renders lending calls; the lends
+policy it reads moved down to the vocabulary's `lends`.
 
 **Symbols it gains.** `VERSION`, the generator's `generator::Version`,
 which only it and import-cli name: import-cli passes it to
-`Demand::request_retained`, and `runner` refuses a request keyed for
-another (Phase 4, D1179).
-`GenerationRequestKey::generate`, as a free function (Phase 4). The
-generator's fixtures (`bridge::fixture_runner_harness`,
-`fixture_generation`, `fixture_lifecycle_generation`,
-`fixture_lifecycle_generation_application`,
-`fixture_generation_from_demand`), plain `pub` under `test-fixtures`
-(Phase 4).
+`GenerationRequestKey::retained`, and `generate` panics on a request keyed
+for another (Phase 4, D1179). `generator()`, the `pub const fn` that
+returns its `bridge::Generator<B>`, which import-cli hands to
+`GenerationRequestKey::generate` (D1180.1). Generation itself stays the
+pipeline's transformation, and the request fixtures stay in the
+pipeline's `bridge` (D1180.2, D1180.5); the generator's integration tests
+call them.
 
 **Features.** `test-fixtures`.
 
@@ -324,7 +376,7 @@ generator's fixtures (`bridge::fixture_runner_harness`,
 
 **Root file end state.** `importer/generate/src/lib.rs` is today's
 `bridge/generate.rs` with its children as the crate's modules, plus
-`VERSION` and the generation functions moved from `bridge.rs`.
+`VERSION` and `generator()`.
 It is a parent that holds logic, as `generate.rs` is today; Phase 6 splits
 it only if Phase 2's trigger fires. It does not join `HOST_PACKAGES`.
 
@@ -361,24 +413,24 @@ driver carries.
 
 | Module | Crate | Phase |
 |---|---|---|
-| `api` | vocabulary: `model`, `identity`, `ledger`, `units`, `keyed`, the retained-usage types; model: the root's graph, phases and context, `decode`, `frame`, `layout`, `reads`, `recorded`; pipeline: `cached`, `memo`, `retained`, `selected`, `semantic`, `SCHEMA`, the host-gated root items and the sidecar builders | 7, 8, 10 |
+| `api` | vocabulary: `model`, `identity`, `ledger`, `units`, `keyed`, the retained-usage types; model: the root's graph, `Raw`, `Ledgers`, context, stored graph and codec, `account`, `context`, `decode`, `error`, `frame`, `layout`, `reads`, `recorded`, `selected`'s encoding half, `semantic`; pipeline: `cached`, `fresh`, `memo`, `retained`, `schema`, `stored` and the sidecar builders | 7, 8, 10 |
 | `applicability` | pipeline | — |
 | `bindings` | pipeline | — |
 | `blocking` | pipeline | — |
-| `bridge` | model: `BuildRequestKey`, `Meaning`; pipeline: `GenerationRequestKey`, `request`, `profile`, the key functions; generator: `generate` (with `VERSION`), `source_map`; vocabulary: the lends policy and `CLASS_TRAITS` | 4, 5, 8 |
+| `bridge` | model: `BuildRequestKey`, `Meaning`; pipeline: `key` (`GenerationRequestKey` and the key functions), `generation`, `generator`, `profile`, `request`; generator: `generate` (with `VERSION`), `source_map`; vocabulary: the lends policy and `CLASS_TRAITS` | 4, 5, 8 |
 | `cache` | pipeline | — |
 | `cargo` | pipeline | — |
 | `checked` | pipeline | — |
-| `classify` | vocabulary: `representability`, `std_binding`; model: the engine and `items`, `layout`, `premise`, `resolved`, `sets`, `slice`; pipeline: `cached`, `kept`, `records`, `flags`, `wanted` | 8, 10 |
+| `classify` | vocabulary: `representability`, `std_binding`; model: the engine and `instrumentation`, `items`, `layout`, `premise`, `resolved`, `sets`, `slice`, `wanted`; pipeline: `cached`, `kept`, `records`, `flags` | 8, 10 |
 | `composition` | pipeline | — |
 | `context` | pipeline | — |
 | `contract` | model | 7 |
 | `crate_demand` | pipeline | — |
 | `deps` | pipeline | — |
 | `driver` (the binary) | `rawr-import-driver` | 3 |
-| `error` | model: the model's `Error`; pipeline: its `Error` and `Bug` | 7, 8 |
+| `error` | pipeline: its `Error` and `Bug`; the model has no root error (`api::Error`) | 7, 8 |
 | `expand` | vocabulary: the data, `call`, `kept`, `request`; pipeline: the launchers | 10 |
-| `extract` | model: `Allocation`, `PROTOCOL`; pipeline: the rest | 8 |
+| `extract` | model: `PROTOCOL`; pipeline: the rest, `Allocation` and `context` among it | 8 |
 | `file_digest` | pipeline | — |
 | `generator` | model: `Version` | — |
 | `hex` | vocabulary | 11 |
@@ -454,11 +506,11 @@ a free function, data at startup.
 |---|---|---|---|
 | `process::runner` (the hot swap) | `GenerationRequestKey::generate` | move up: import-cli generates and hands the hot swap the manifest, or a closure that makes it | 4 |
 | `runner::{build, build::cached, build::ahead, piece, mirror, runtime}`, `cargo` (`resident_optimized`), `deps::{project, named}`, `store::eviction` | `generate::member::{DIRECTORY, executable, is_runner_package, rebase, resident_optimized, fill_lock, exclusions}`, `generate::{sync_sources, item, TABLES_PATH, TABLE_DIGESTS_PATH, DIGESTS_EXTENSION, PROGRAM_DIRECTORY, is_member_manifest, is_build_script, is_crate_root}`, `generate::cached::SCHEMA` | move down into the pipeline's `runner::workspace` (`member` as its child); `generate::item` reads a generated source's items, which `runner::piece` reads, so it moves down too | 4 |
-| `runner::manifest` (the carrier's check), `bridge` (`build_key`, `rendering_key`, `keys`), `generate::cached`, the runner's and the overlay's store schemas | `GENERATOR_VERSION` through `bridge::generator_version` | a value in the request key (D1179): the model's `generator::Version`, which `Demand::request` and `request_retained` take; the keys, the overlay's authority and the manifest read the key's; the carrier writes its five words and its readers compare the model's four; the store schemas fold no generator word | 4 |
+| `runner::manifest` (the carrier's check), `bridge` (`build_key`, `rendering_key`, `keys`), `generate::cached`, the runner's and the overlay's store schemas | `GENERATOR_VERSION` through `bridge::generator_version` | a value in the request key (D1179): the model's `generator::Version`, which the request's constructors (`GenerationRequestKey::{new, evaluated, retained}`) take; the keys, the overlay's authority and the manifest read the key's; the carrier writes its five words and its readers compare the model's four; the store schemas fold no generator word | 4 |
 | `bridge` (`keys`, `change_from`) | `generate::{semantic_digest, facade_item_path}` | move down into the pipeline's `bridge` | 4 |
-| `bridge` (`GenerationRequestKey::generate`) | `generate::{materialize, cached::materialize, cached::materialize_historical}` | the method becomes a free function in the generator | 4 |
+| `bridge` (`GenerationRequestKey::generate`) | `generate::{materialize, cached::materialize, cached::materialize_historical}` | move down: `materialize`, `assemble` and the overlay node go to the pipeline's `bridge::generation` and `runner::overlay::product`, and the generator is handed in as `bridge::Generator<B>` (D1180) | 4, 5 |
 | rawr-lower (`collect`, `surface`), `surface::joined` | `bridge::{slot_lends, closure_lends, CLASS_TRAITS}`, `#[doc(hidden)]` re-exports of `generate`'s | move down to the vocabulary's `lends` and `class` as plain `pub`, with the predicates they reach | 4 |
-| `bridge`'s fixtures | `generate` | the fixtures go to the generator, plain `pub` under `test-fixtures` | 4 |
+| `bridge`'s fixtures | `generate` | the pipeline's tests generate with `bridge::fixture_generator`; the request fixtures stay in the pipeline under `test-fixtures` (D1180.5) | 4, 5 |
 | tests that generate code: `importer/tests/it`'s `runner_dag`, `p3`, `p5`, `generate`; `cargo::resolution`'s, `composition`'s and `runner::build::cached::hot`'s tests; rawr's `package/import/resident/tests.rs` | the generator's fixtures | move to the generator's tests or import-cli's, since the pipeline can't take the generator as a dev-dependency | 5 |
 
 ### The model's edges
@@ -472,14 +524,17 @@ a free function, data at startup.
 | `node_parts` | `node::{Chain, Error}` | goes | 7 |
 | `error::Error::Node`, `classify::Error::Node`, `profile::Error::Node` | `node_parts::Error` | the model's errors lose their node variants; the pipeline's wrap them | 7 |
 | `api` (`SCHEMA`) | `node::reader_schema`, `extract::protocol::SCHEMA` | move up | 8 |
-| `api` (`Graph<Captured>`'s builders, `Context`'s constructor, `selected_preflight`) | `cargo::{Limits, Selection, toolchain::Proof, universe::Proof}`, `unit::{Metadata, BuildGraph}`, `extract::protocol::{Preflight, selected_preflight_accounted}` | move up as pipeline functions | 8 |
-| `api`, `api::frame` | `extract::Allocation` | move down | 8 |
-| `api` (`Raw`, `Semantic`, `raw_pair`) | `api::{selected, semantic}` | move up with them | 8 |
+| `api` (`Graph<Captured>`'s builders, `Context`'s constructor, `selected_preflight`) | `cargo::{Limits, Selection, toolchain::Proof, universe::Proof}`, `unit::{Metadata, BuildGraph}`, `extract::protocol::{Preflight, selected_preflight_accounted}` | move up as pipeline functions: `extract::context` reads the resolution into `api::context::Parts` for `Context::new` (D1181.4) | 8 |
+| `api`, `api::frame` | `extract::Allocation` | the model's `api::Account`, which the pipeline's `Allocation` wraps and lends (D1181.3) | 8 |
+| `api` (`Raw`, `Semantic`, `raw_pair`, `from_stored`) | `api::{selected, semantic}`'s decoding | `selected`'s encoding half and `semantic` stay; `Raw::encode` and `Graph::seal_with_raw` derive the encodings; the decoding moves up to `api::stored`, handed to `Graph::replay` (D1181.4, D1181.5) | 8 |
+| `api` (`Context::fixture`) | `extract::protocol::SCHEMA` | `extract::PROTOCOL` moves down | 8 |
+| `api::cached` | `StoredGraph`'s private fields | the model's codec: `encode`, `into_encoded`, `decode`, `usage` | 8 |
+| `surface` (`Demand::replay_resolved`), `profile::contract` (`Parts::decode_resolved`) | parts the pipeline assembles under its node, `checked::Resolved` | the model's `surface::Resolution` record (D1181.7) | 8 |
 | `api::Graph::{classify, classify_with_facade}` | `classify::cached::{classify, classify_facade}` | the cached entry becomes a pipeline function its callers call; the model's methods keep the uncached path | 8 |
 | `profile` (`generate`, `classify`, `evaluate`) | `profile::{cached, demand::cached}` | the same | 8 |
 | `surface::facade` (`encode`) | `surface::facade::cached` | the same | 8 |
 | `surface` (`runner: Option<runner::Inputs>`), `surface::runner`'s `impl Demand<Sealed, B>` and `impl Request<B>` | the host-side runner inputs | the impls become pipeline functions; the field's type moves down if the model reads it, else the field moves to a pipeline holder | 8 |
-| `bridge`'s `impl Demand<Sealed, B>` (`request`, `request_retained`, `promote_profile`) | `GenerationRequestKey`, `composition::profile::Pair` | pipeline functions that make a `GenerationRequestKey` | 8 |
+| `bridge`'s `impl Demand<Sealed, B>` (`request`, `request_evaluated`, `request_retained`), and the key's struct, readers and digests in `bridge.rs` | `GenerationRequestKey`, `composition::profile::Pair`, `input::proof`, `node`, `store`, `host` | the pipeline's `bridge::key`, with `GenerationRequestKey::{new, evaluated, retained}` consuming the demand | 8 |
 | `classify::kept`'s `impl ClassifiedParts` | a model type | a pipeline function | 8 |
 | `supervisor::snapshot::freshness`'s `impl Bytes` | a model type | pipeline functions | 8 |
 | `supervisor::bootstrap`'s `impl Owner` | `runner::Manifest<Built, B>`, `process::{Owner, Candidate}`, `node::read_set::Prepared` | pipeline functions taking `&mut Owner`, or `Owner` moves up (see "Choices for the root") | 8 |
@@ -487,7 +542,7 @@ a free function, data at startup.
 | `classify`, `contract` | `process::{EvidenceStage, EvidenceSession, EvidenceInlineStage}` | move down | 8 |
 | `classify`, `surface`, `surface::facade`, `surface::joined` | `progress::{classified, joined, generated, headed, sited, generic_members}` | inversion (the model's `progress` sink) | 8 |
 | `classify` | `parallel::{try_map_with_on, workers}` | move down | 8 |
-| `classify`, `contract`, `api` | `crate::Error` | the model's `Error` | 7, 8 |
+| `classify`, `contract`, `api` | `crate::Error` | `api::Error`, with no root error in the model (D1181.1) | 7, 8 |
 | `runner::manifest`, `supervisor`, `surface`, `surface::kept` | `bridge::{BuildRequestKey, Meaning}` | none: they land in the model's `bridge` | — |
 | `profile::{activation, runtime}`, `protocol::resident` | `supervisor::{GenerationKey, Revision}` | none: model | — |
 | `surface::facade` (fixture) | `test_fixture::derive_exports` | `test_fixture` splits | 8 |
@@ -593,10 +648,11 @@ carries, and checks that the driver builds from its carried files.
   `surface::Error` and `classify::Error` convert from it. The lowering and
   the resolver name it where they name `surface::Error` today. `universe`'s
   delivery `Error` leaves with delivery.
-- **The model**: one `Error`, in `error`, with the variants model code
-  raises today through `crate::Error` (`Allocation`, `Limit`,
-  `Extraction`) and its readers (`is_stale`, `invariant`) as far as those
-  variants need them. It has no `Node` variant. The module errors stay in
+- **The model**: no root `Error` or `Result` (D1181.1). `api::Error`
+  (`Extraction`, `Allocation`, `Limit`, `Refused`, with `invariant`), in
+  api's child `error`, is what the API graph's transformations refuse;
+  `api::Malformed` is a stored graph's bytes that don't hold its form.
+  Neither has a `Node` variant. The module errors stay in
   their modules (`classify::Error`, `surface::Error`, `profile::Error`,
   `protocol::Error`, `protocol::resident`'s, `supervisor::Error`,
   `supervisor::snapshot::Error`, `supervisor::activation::Error`,
@@ -609,10 +665,11 @@ carries, and checks that the driver builds from its carried files.
   `Request`, `Path`, `Io`, `Allocation`, `Limit`, `NonSendFuture`,
   `ErasedBound`, `Process`, `Toolchain`, `Schema`, `Unanswered`,
   `Changed`, `ResolutionDrift`, `Invariant`, `Input`,
-  `InputAccountRefused`, `Extraction`) and `Model(#[from]
-  rawr_import_model::Error)`, whose `is_stale`, `invariant` and `drifted`
-  delegate to it. `node::Error::Importer` holds the pipeline's `Error`, so
-  the recursion stays inside one crate. `Bug` stays with it.
+  `InputAccountRefused`, `Extraction`) and `Api(#[from] api::Error)`,
+  whose `invariant` delegates to it; `node::terminal_replay_failure` takes
+  `Api(Extraction)` as a miss and every other `Api` variant as terminal.
+  `node::Error::Importer` holds the pipeline's `Error`, so the recursion
+  stays inside one crate. `Bug` stays with it.
   `bridge::request::Error` keeps `Node` and `Native`, which wraps the
   pipeline's `Error`.
 - **The generator**: none of its own. Generation returns the pipeline's
@@ -624,15 +681,16 @@ carries, and checks that the driver builds from its carried files.
 | Crate | `pub use` lines at the end |
 |---|---|
 | vocabulary | `pub use error::Error;` |
-| model | `pub use contract::{Classified, Contract};`, `pub use error::Error;`, `pub use surface::{Demand, Sealed};` |
+| model | `pub use contract::{Classified, Contract};`, `pub use surface::{Demand, Sealed};` |
 | `rawr-import` | `pub use error::{Bug, Error};` (today's `Classified`, `Contract`, `Demand` and `Sealed` lines go; callers name the model) |
 | generator | none |
-| `api` in the model | none: `retained`'s `Continuation`, `Deferred` and `Kept` leave with it |
-| `classify` in the model | none: `Flags`, `Kept` and `Sources` leave with their modules |
-| `bridge` in the pipeline | none: the `#[doc(hidden)]` `pub use generate::{closure_lends, slot_lends, sync_sources, CLASS_TRAITS}` goes |
+| `api` in the model | `pub use account::Account;`, `pub use error::{Error, Malformed};`, `pub use selected::Places;`, `pub use semantic::{Home, Sections};` (`retained`'s `Continuation`, `Deferred` and `Kept` left with it) |
+| `classify` in the model | `pub use items::{Anew, Items};`, `pub use wanted::Wanted;` (`Flags`, `Kept` and `Sources` left with their modules) |
+| `bridge` in the model | none |
+| `bridge` in the pipeline | `pub use generator::{Generator, Rendered, Rendering};`, `pub use key::{facade_item_path, GenerationRequestKey};`, and under `test-fixtures` `fixture_generator` and the request fixtures (the `#[doc(hidden)]` `pub use generate::{closure_lends, slot_lends, sync_sources, CLASS_TRAITS}` went) |
 
-Each crate also keeps `pub type Result<T>` over its own `Error` where its
-code uses it (the model and the pipeline).
+The pipeline keeps `pub type Result<T>` over its own `Error`; the model's
+`api` keeps `api::Result` over `api::Error`.
 
 ## `#[doc(hidden)]` items
 
@@ -689,13 +747,18 @@ for its own line.
 
 ## Tests
 
-- `test_fixture` splits at Phase 8. Its graph fixtures build
-  `api::Graph<Extracted>` through `input::proof` and `extract::Allocation`.
-  After the evidence cut and `Allocation`'s move they need neither, and go
-  to the model under `test-fixtures` with the facade-plan fixtures
+- `test_fixture` splits at Phase 8. Its graph fixtures seal an
+  `api::Graph` on a model `api::Account` and name only model items, so
+  they go to the model under `test-fixtures` with the facade-plan fixtures
   (`runner_*_facade_plan`, `runner_*_plan_json`, `iced_*_facade_plan`).
-  What still reads a pipeline type (`cargo::universe`) stays in the
-  pipeline's `test_fixture`.
+  The iced fixtures take a fixed universe, so no fixture reads
+  `cargo::universe` and the pipeline needs no `test_fixture` half
+  (D1181).
+- A unit test that uses a `test-fixtures` item (`bridge::fixture_generator`,
+  the request fixtures, the hot-union fixtures) is gated on
+  `test-fixtures` as the item is, and so is a test-only item only such
+  tests read, so `cargo check -p rawr-import --tests` builds with no
+  features.
 - The in-crate tests follow their module. A test that reaches a private
   item of a module in another crate moves to that crate or to the reader's
   integration tests.
@@ -732,6 +795,25 @@ The map's four open placements were decided by an Oracle and recorded as D1177:
 2. The model and the vocabulary get no feature of their own; each `rustc-driver` gate moves up, goes under the model's `test-fixtures` (the evidence lane), or is dropped.
 3. `metrics` stays in the pipeline, whole.
 4. `supervisor::Owner` stays in the model; `bootstrap` becomes methods of the pipeline's `runner::Manifest<runner::Built, B>`.
+
+Later Oracles placed what Phases 4–8 met, recorded as D1179–D1181:
+
+- **D1179.** The generator's version is a value, `generator::Version`, in
+  the request key; the store's schemas fold only formats.
+- **D1180.** Generation is the pipeline's transformation
+  (`GenerationRequestKey::generate(self, Generator<B>)`), and the
+  generator is a renderer handed in as a value. The overlay node,
+  `materialize` and `assemble` moved down; the pipeline's tests run on
+  `bridge::fixture_generator`.
+- **D1181.** The model derives the API graph's encodings in one
+  transformation (`Raw::encode`, `Graph::seal_with_raw`) and owns the
+  stored form's writing and framing (`StoredGraph`'s codec); the pipeline
+  decodes the stored body (`api::stored`), handed to `Graph::replay`.
+  `api::Error` replaces a model root error; `extract::Allocation` stays up
+  around the model's `api::Account`; freshness is the pipeline's
+  `api::Fresh`; replays check against the model's `surface::Resolution`;
+  `classify::wanted` stays in the model; and gated model items become
+  reachable instead of gated.
 
 ## Baseline and results
 
