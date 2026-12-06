@@ -8,6 +8,16 @@ use std::fmt;
 pub enum Error {
     /// Compiler host metadata could not reserve its exact retained capacity.
     Allocation,
+    /// An importer's allocation account refused a charge: the amount it
+    /// observed on one retained axis exceeded that axis's limit.
+    Limit {
+        /// The retained axis the account charges, such as its items.
+        resource: &'static str,
+        /// The axis's limit.
+        limit: usize,
+        /// The amount observed on the axis.
+        actual: usize,
+    },
     /// A generated structural definition was admitted twice.
     DuplicateStructural,
     /// A type path is empty or contains an invalid identifier segment.
@@ -187,6 +197,14 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Allocation => formatter.write_str("cannot allocate compiler host metadata"),
+            Self::Limit {
+                resource,
+                limit,
+                actual,
+            } => write!(
+                formatter,
+                "{resource} exceeded limit {limit} with observed size {actual}"
+            ),
             Self::DuplicateStructural => {
                 formatter.write_str("a generated structural definition is admitted twice")
             }

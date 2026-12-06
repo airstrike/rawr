@@ -387,3 +387,33 @@ fn native_account_runtime_scope_types_only_arithmetic_refusal() {
     assert_eq!(native.owners(), before);
     assert_eq!(native.first_refusal(), Some(Refusal { axis: Axis::Bytes }));
 }
+
+/// A limit the importer's contract allocation refuses reaches the runtime
+/// with its axis and amounts and the importer's text, and the lowering gets
+/// the importer's limit back.
+#[test]
+fn a_refused_limit_keeps_its_axis_and_amounts_through_the_runtime() {
+    let limit = || rawr_import::surface::Error::Limit {
+        resource: "P2 cumulative retained items",
+        limit: 7,
+        actual: usize::MAX,
+    };
+    let refused = super::refusal(limit());
+    assert_eq!(
+        refused,
+        host::Error::Limit {
+            resource: "P2 cumulative retained items",
+            limit: 7,
+            actual: usize::MAX,
+        }
+    );
+    assert_eq!(refused.to_string(), limit().to_string());
+    assert!(matches!(
+        crate::resolve::imported_refusal(refused),
+        rawr_import::surface::Error::Limit {
+            resource: "P2 cumulative retained items",
+            limit: 7,
+            actual: usize::MAX,
+        }
+    ));
+}

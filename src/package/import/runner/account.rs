@@ -224,7 +224,8 @@ impl ImportAllocation for Attempt {
 
 /// The importer's contract allocation, charged as the runtime's
 /// [`ImportAllocation`]: a charge the contract refuses, over a limit or
-/// past what can be represented, is the runtime's allocation refusal.
+/// past what can be represented, is the runtime's allocation refusal,
+/// which keeps the limit's axis and amounts ([`refusal`]).
 pub(crate) struct Contract<'a>(&'a mut rawr_import::contract::Allocation);
 
 impl<'a> Contract<'a> {
@@ -240,9 +241,24 @@ impl ImportAllocation for Contract<'_> {
         items: Option<usize>,
         bytes: Option<usize>,
     ) -> Result<(), crate::host::Error> {
-        self.0
-            .retain_checked(items, bytes)
-            .map_err(|_| crate::host::Error::Allocation)
+        self.0.retain_checked(items, bytes).map_err(refusal)
+    }
+}
+
+/// The runtime's refusal for the importer's `error`: a limit keeps its axis
+/// and amounts, and any other refusal is the runtime's allocation refusal.
+pub(crate) fn refusal(error: Error) -> crate::host::Error {
+    match error {
+        Error::Limit {
+            resource,
+            limit,
+            actual,
+        } => crate::host::Error::Limit {
+            resource,
+            limit,
+            actual,
+        },
+        _ => crate::host::Error::Allocation,
     }
 }
 

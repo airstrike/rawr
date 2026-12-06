@@ -692,6 +692,25 @@ impl ImportedFailure {
     }
 }
 
+/// The importer's refusal for a charge the runtime's [`host::ImportAllocation`]
+/// refused: a limit keeps its axis and amounts, and any other refusal is the
+/// importer's allocation refusal.
+#[cfg(feature = "rust-import")]
+pub(crate) fn imported_refusal(error: host::Error) -> rawr_import::surface::Error {
+    match error {
+        host::Error::Limit {
+            resource,
+            limit,
+            actual,
+        } => rawr_import::surface::Error::Limit {
+            resource,
+            limit,
+            actual,
+        },
+        _ => rawr_import::surface::Error::Allocation,
+    }
+}
+
 #[cfg(feature = "rust-import")]
 pub(crate) fn lower_imported<A: host::ImportAllocation>(
     engine: &crate::Engine,

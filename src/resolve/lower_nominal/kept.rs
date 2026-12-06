@@ -351,7 +351,7 @@ impl Outside {
         self.charges.iter().try_for_each(|&(items, bytes)| {
             allocation
                 .retain_checked(items, bytes)
-                .map_err(|_| rawr_import::surface::Error::Allocation)
+                .map_err(crate::resolve::imported_refusal)
         })
     }
 }

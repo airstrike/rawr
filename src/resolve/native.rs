@@ -62,7 +62,7 @@ impl Capture {
             });
         allocation
             .retain_checked(dependencies.len().checked_add(1), bytes)
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(crate::resolve::imported_refusal)?;
         let mut aliases = Vec::new();
         aliases
             .try_reserve_exact(dependencies.len())
