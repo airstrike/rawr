@@ -182,6 +182,12 @@ pub enum Error {
         /// Required target type.
         target: ImmutableString,
     },
+    /// A facade is of another runner image than the facades the registry
+    /// holds, which all come from one.
+    ForeignImage {
+        /// The incoming facade's root.
+        root: ImmutableString,
+    },
     /// A finished facade conflicts with compiler metadata already installed.
     RegistryConflict {
         /// Conflicting qualified path.
@@ -334,6 +340,10 @@ impl fmt::Display for Error {
             Self::FacadeDependencyMismatch { source, target } => write!(
                 formatter,
                 "`{source}` requires the exact exported contract for `{target}`"
+            ),
+            Self::ForeignImage { root } => write!(
+                formatter,
+                "cannot install `{root}` from another runner image than the installed facades'"
             ),
             Self::RegistryConflict {
                 path,

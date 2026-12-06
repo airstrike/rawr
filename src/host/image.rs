@@ -61,6 +61,15 @@ pub(crate) struct Held {
     index: usize,
 }
 
+impl std::fmt::Debug for Plan {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Plan")
+            .field("facades", &self.facades.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for Held {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter

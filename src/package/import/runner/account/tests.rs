@@ -417,3 +417,20 @@ fn a_refused_limit_keeps_its_axis_and_amounts_through_the_runtime() {
         }
     ));
 }
+
+/// A registry's held facades are of one runner image: a facade of a second
+/// image is refused rather than held beside them.
+#[test]
+fn a_facade_of_a_second_image_is_refused() {
+    let mut engine = Engine::new();
+    runner::install(&mut engine, plan()).unwrap();
+    let other = Box::leak(rawr_import::test_fixture::runner_reexported_facade_plan());
+    let Err(runner::Error::Registration { source, .. }) = runner::install(&mut engine, other)
+    else {
+        panic!("a second image's facade is refused");
+    };
+    assert!(matches!(
+        *source,
+        runner::Error::Host(host::Error::ForeignImage { .. })
+    ));
+}

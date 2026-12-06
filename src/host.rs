@@ -190,6 +190,10 @@ pub struct Registry {
     /// how many held facades were installed before it.
     #[cfg(feature = "rust-import")]
     held: Vec<(crate::Shared<dyn Source>, (usize, usize))>,
+    /// The runner image every held facade is of, once one is installed: a
+    /// facade of another image is refused (`Error::ForeignImage`).
+    #[cfg(feature = "rust-import")]
+    image: Option<crate::Shared<dyn source::Image>>,
     /// What it declares: a digest of each declaration in the order it
     /// came, each facade installed by its proof, each Rust type
     /// registered, each family deferred and each root marked exported. An
@@ -345,6 +349,8 @@ impl Registry {
             exported: Vec::new(),
             #[cfg(feature = "rust-import")]
             held: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            image: None,
             declared: [0; 32],
         }
     }
@@ -396,6 +402,12 @@ impl Registry {
     #[cfg(feature = "rust-import")]
     pub(crate) fn held_facades(&self) -> impl Iterator<Item = &dyn Source> {
         self.held.iter().map(|(held, _)| &**held)
+    }
+
+    /// The runner image every held facade is of, when one is held.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn held_image(&self) -> Option<&dyn source::Image> {
+        self.image.as_deref()
     }
 
     /// The Rust types its facades link, by their `TypeId`s.
@@ -607,6 +619,7 @@ impl Registry {
         clone.declared = self.declared;
         // A held facade's entries are built once and shared by every copy.
         clone.held.clone_from(&self.held);
+        clone.image.clone_from(&self.image);
         Ok(clone)
     }
 
@@ -797,6 +810,7 @@ impl Registry {
                 .binary_search_by(|(candidate, _)| candidate.root().cmp(held.root()))
                 .expect_err("registration preflight rejects occupied roots");
             let installed = (self.impl_headers.len(), self.held.len());
+            self.image.get_or_insert_with(|| held.image());
             self.held.insert(index, (held, installed));
         }
         #[cfg(feature = "rust-import")]
@@ -1610,6 +1624,17 @@ impl Registry {
 
     fn preflight(&self, definition: &facade::Definition) -> Result<(), Error> {
         let root = definition.root_path();
+        #[cfg(feature = "rust-import")]
+        if let (Some(image), Some(held)) = (&self.image, definition.held())
+            && !std::ptr::addr_eq(
+                crate::Shared::as_ptr(image),
+                crate::Shared::as_ptr(&held.image()),
+            )
+        {
+            return Err(Error::ForeignImage {
+                root: root.to_string().into(),
+            });
+        }
         if self
             .facades
             .binary_search_by(|facade| facade.root().cmp(root.name()))

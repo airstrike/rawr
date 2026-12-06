@@ -1786,8 +1786,8 @@ fn interface(
         .filter(|(at, native)| *at == registered && native.is_of(&program.own));
     let native = kept.map_or_else(
         || {
-            crate::Shared::new(Native::outlined(program, &models.host, |held| {
-                outline(engine, lowerings.disk.as_mut(), held)
+            crate::Shared::new(Native::outlined(program, &models.host, |image, held| {
+                outline(engine, lowerings.disk.as_mut(), image, held)
             }))
         },
         |(_, native)| native,
@@ -1805,17 +1805,16 @@ fn interface(
     interface
 }
 
-/// The outline of `held`: the one an earlier runner of the same image
-/// kept in `disk` at its key, or one made and kept there (#1755).
+/// The outline of `image`'s facades at `held`: the one an earlier runner
+/// of the same image kept in `disk` at its key, or one made and kept there
+/// (#1755).
 fn outline(
     engine: &Engine,
     mut disk: Option<&mut Disk>,
-    held: &[&dyn host::Source],
+    image: &dyn host::source::Image,
+    held: &[usize],
 ) -> host::outline::Outline {
-    let first = held
-        .first()
-        .expect("a program's own facades are outlined when it has some");
-    let key = first.outline_key(held);
+    let key = image.outline_key(held);
     let entry = disk::Entry {
         identity: "",
         kind: disk::Kind::Outline,
@@ -1825,7 +1824,7 @@ fn outline(
         .as_deref_mut()
         .and_then(|disk| disk.read::<host::outline::Outline>(engine, entry));
     kept.unwrap_or_else(|| {
-        let outline = first.outline(held);
+        let outline = image.outline(held);
         if let Some(disk) = disk {
             disk.write(engine, entry, &outline);
         }

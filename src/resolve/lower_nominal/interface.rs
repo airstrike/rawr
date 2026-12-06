@@ -611,7 +611,7 @@ impl Native {
     /// fresh.
     #[cfg(test)]
     pub(super) fn new(program: &Program, registry: &crate::host::Registry) -> Self {
-        Self::outlined(program, registry, |held| held[0].outline(held))
+        Self::outlined(program, registry, |image, held| image.outline(held))
     }
 
     /// What `program`'s lowering reads of `registry`'s facades, the
@@ -620,7 +620,7 @@ impl Native {
     pub(super) fn outlined(
         program: &Program,
         registry: &crate::host::Registry,
-        outline: impl FnOnce(&[&dyn crate::host::Source]) -> outline::Outline,
+        outline: impl FnOnce(&dyn crate::host::source::Image, &[usize]) -> outline::Outline,
     ) -> Self {
         let held = registry
             .held_facades()
@@ -638,7 +638,13 @@ impl Native {
                 .iter()
                 .map(|held| held.root().to_string().into())
                 .collect(),
-            outline: (!held.is_empty()).then(|| outline(&held)),
+            outline: registry
+                .held_image()
+                .filter(|_| !held.is_empty())
+                .map(|image| {
+                    let indices = held.iter().map(|held| held.index()).collect::<Vec<_>>();
+                    outline(image, &indices)
+                }),
         }
     }
 

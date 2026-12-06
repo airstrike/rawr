@@ -21,29 +21,28 @@
 //! of the same image (#1755). A body is read as it lies: each string it
 //! holds, borrowed, never a tree of values.
 
-use super::Held;
 use crate::host::outline::{Entry, Key, Outline, Reached};
+use rawr_import::surface::facade::image::Facade;
 use serde::de::{self, DeserializeSeed as _, IgnoredAny};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The outline of `facades`, a program's own.
-pub(super) fn outline(facades: &[&Held]) -> Outline {
+pub(super) fn outline(facades: &[Facade<'static>]) -> Outline {
     let named = Named::new(facades);
     let mut entries = Vec::new();
     let mut everywhere = Sha256::new();
-    for held in facades {
-        held.outline(&named, &mut entries, &mut everywhere);
+    for &view in facades {
+        facade(view, &named, &mut entries, &mut everywhere);
     }
     Outline::new(entries.into_boxed_slice(), everywhere.finalize().into())
 }
 
 /// The key of the outline of `facades`.
-pub(super) fn key(facades: &[&Held]) -> Key {
+pub(super) fn key(facades: &[Facade<'static>]) -> Key {
     let mut digest = Sha256::new();
     digest.update(b"rawr.image.outline/v1");
-    for held in facades {
-        let view = held.view();
+    for view in facades {
         framed(&mut digest, view.root().as_bytes());
         digest.update(view.digest());
     }
@@ -60,11 +59,10 @@ struct Named {
 }
 
 impl Named {
-    fn new(facades: &[&Held]) -> Self {
+    fn new(facades: &[Facade<'static>]) -> Self {
         let mut named = BTreeMap::<String, BTreeSet<Box<str>>>::new();
         let mut owners = BTreeSet::new();
-        for held in facades {
-            let view = held.view();
+        for view in facades {
             owners.extend((0..view.types()).map(|ty| view.type_path(ty)));
             owners.extend((0..view.trait_headers()).map(|index| view.trait_header_path(index)));
             for index in 0..view.identities() {
@@ -136,92 +134,89 @@ impl Named {
     }
 }
 
-impl Held {
-    /// Each entry of this facade into `entries`, and what no name reaches
-    /// into `everywhere`.
-    fn outline(&self, named: &Named, entries: &mut Vec<Entry>, everywhere: &mut Sha256) {
-        let view = self.view();
-        let image = view.image();
-        framed(everywhere, view.root().as_bytes());
-        for index in 0..view.modules() {
-            framed(everywhere, view.module(index).as_bytes());
-        }
-        for index in 0..view.derives() {
-            framed(everywhere, view.derive(index).as_bytes());
-        }
-        for table in view.tables_bytes() {
-            framed(everywhere, table);
-        }
-        let mut made = Made::default();
-        let first = entries.len();
-        // Each crate type identity, with each of its paths.
-        let mut covered = BTreeSet::new();
-        for index in 0..view.identities() {
-            let identities = view.identity_at(index);
-            made.begin();
-            made.digest.update(identities.identity());
-            made.digest.update(identities.parameters().to_le_bytes());
-            for ty in identities.types() {
-                covered.insert(ty);
-                made.at(named, view.type_path(ty));
-                made.body(named, image.type_body_bytes(view.type_body(ty)));
-            }
-            entries.push(made.finish(Reached::Declared));
-        }
-        for ty in (0..view.types()).filter(|ty| !covered.contains(ty)) {
-            made.begin();
+/// Each entry of the facade `view` into `entries`, and what no name
+/// reaches into `everywhere`.
+fn facade(view: Facade<'static>, named: &Named, entries: &mut Vec<Entry>, everywhere: &mut Sha256) {
+    let image = view.image();
+    framed(everywhere, view.root().as_bytes());
+    for index in 0..view.modules() {
+        framed(everywhere, view.module(index).as_bytes());
+    }
+    for index in 0..view.derives() {
+        framed(everywhere, view.derive(index).as_bytes());
+    }
+    for table in view.tables_bytes() {
+        framed(everywhere, table);
+    }
+    let mut made = Made::default();
+    let first = entries.len();
+    // Each crate type identity, with each of its paths.
+    let mut covered = BTreeSet::new();
+    for index in 0..view.identities() {
+        let identities = view.identity_at(index);
+        made.begin();
+        made.digest.update(identities.identity());
+        made.digest.update(identities.parameters().to_le_bytes());
+        for ty in identities.types() {
+            covered.insert(ty);
             made.at(named, view.type_path(ty));
             made.body(named, image.type_body_bytes(view.type_body(ty)));
-            entries.push(made.finish(Reached::Declared));
         }
-        for index in 0..view.groups() {
-            let group = view.group(index);
-            made.begin();
-            made.at(named, group.path());
-            made.owned(named, group.path());
-            for body in group.bodies() {
-                made.body(named, image.item_body_bytes(body));
-            }
-            for macro_index in group.macros() {
-                made.digest.update(macro_index.to_le_bytes());
-            }
-            entries.push(made.finish(Reached::Declared));
+        entries.push(made.finish(Reached::Declared));
+    }
+    for ty in (0..view.types()).filter(|ty| !covered.contains(ty)) {
+        made.begin();
+        made.at(named, view.type_path(ty));
+        made.body(named, image.type_body_bytes(view.type_body(ty)));
+        entries.push(made.finish(Reached::Declared));
+    }
+    for index in 0..view.groups() {
+        let group = view.group(index);
+        made.begin();
+        made.at(named, group.path());
+        made.owned(named, group.path());
+        for body in group.bodies() {
+            made.body(named, image.item_body_bytes(body));
         }
-        for index in 0..view.aliases() {
-            let alias = view.alias(index);
-            made.begin();
-            made.at(named, alias.path);
-            made.refers(named, alias.target);
-            made.digest.update([alias.kind as u8]);
-            entries.push(made.finish(Reached::Declared));
+        for macro_index in group.macros() {
+            made.digest.update(macro_index.to_le_bytes());
         }
-        for index in 0..view.trait_headers() {
-            made.begin();
-            made.at(named, view.trait_header_path(index));
-            made.body(named, view.trait_header_bytes(index));
-            entries.push(made.finish(Reached::Declared));
+        entries.push(made.finish(Reached::Declared));
+    }
+    for index in 0..view.aliases() {
+        let alias = view.alias(index);
+        made.begin();
+        made.at(named, alias.path);
+        made.refers(named, alias.target);
+        made.digest.update([alias.kind as u8]);
+        entries.push(made.finish(Reached::Declared));
+    }
+    for index in 0..view.trait_headers() {
+        made.begin();
+        made.at(named, view.trait_header_path(index));
+        made.body(named, view.trait_header_bytes(index));
+        entries.push(made.finish(Reached::Declared));
+    }
+    // An impl is reached by each name it writes: its type's and its
+    // trait's. An impl of a type parameter is every source's.
+    for index in 0..view.impls() {
+        let bytes = view.impl_bytes(index);
+        let blanket =
+            serde_json::from_slice::<Impl>(bytes).map_or(true, |header| header.self_type.blanket());
+        if blanket {
+            framed(everywhere, bytes);
+            continue;
         }
-        // An impl is reached by each name it writes: its type's and its
-        // trait's. An impl of a type parameter is every source's.
-        for index in 0..view.impls() {
-            let bytes = view.impl_bytes(index);
-            let blanket = serde_json::from_slice::<Impl>(bytes)
-                .map_or(true, |header| header.self_type.blanket());
-            if blanket {
-                framed(everywhere, bytes);
-                continue;
-            }
-            made.begin();
-            made.body(named, bytes);
-            entries.push(made.finish(Reached::Written));
-        }
-        // An entry no name reaches is every source's.
-        for entry in entries[first..]
-            .iter()
-            .filter(|entry| entry.names().next().is_none())
-        {
-            everywhere.update(entry.digest());
-        }
+        made.begin();
+        made.body(named, bytes);
+        entries.push(made.finish(Reached::Written));
+    }
+    // An entry no name reaches is every source's.
+    for entry in entries[first..]
+        .iter()
+        .filter(|entry| entry.names().next().is_none())
+    {
+        everywhere.update(entry.digest());
     }
 }
 
@@ -497,15 +492,16 @@ fn framed(digest: &mut Sha256, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::{key, outline, Named, Outline};
-    use crate::host::image::{Held, Plan};
+    use crate::host::image::Plan;
+    use rawr_import::surface::facade::image::Facade;
     use std::collections::BTreeSet;
 
     /// The facades of a runner's image with crate types, items and
     /// headers.
-    fn image() -> Vec<Held> {
+    fn image() -> Vec<Facade<'static>> {
         let image = Box::leak(rawr_import::test_fixture::runner_foreign_facade_plan());
         let plan = Plan::read(image, &[]).unwrap();
-        Plan::held(&plan).collect()
+        Plan::held(&plan).map(|held| held.view()).collect()
     }
 
     /// What a body writes, read as a tree of values: what `Named::written`
@@ -532,12 +528,10 @@ mod tests {
     /// values, and a body that isn't JSON writes nothing (#1755).
     #[test]
     fn a_body_read_as_it_lies_writes_what_its_values_write() {
-        let held = image();
-        let facades = held.iter().collect::<Vec<_>>();
+        let facades = image();
         let named = Named::new(&facades);
         let mut bodies = Vec::new();
-        for held in &held {
-            let view = held.view();
+        for view in facades {
             let image = view.image();
             bodies.extend((0..view.types()).map(|ty| image.type_body_bytes(view.type_body(ty))));
             for index in 0..view.groups() {
@@ -569,13 +563,11 @@ mod tests {
     /// it, is the one made fresh of the same facades, at the same key.
     #[test]
     fn a_kept_outline_is_the_one_made_fresh() {
-        let held = image();
-        let facades = held.iter().collect::<Vec<_>>();
+        let facades = image();
         let made = outline(&facades);
         assert!(!made.entries().is_empty());
         let kept = rmp_serde::from_slice::<Outline>(&rmp_serde::to_vec(&made).unwrap()).unwrap();
-        let again = image();
-        let fresh = again.iter().collect::<Vec<_>>();
+        let fresh = image();
         assert_eq!(kept, outline(&fresh));
         assert!(key(&facades) == key(&fresh));
         assert!(key(&facades) != key(&facades[1..]));

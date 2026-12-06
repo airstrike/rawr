@@ -1,9 +1,10 @@
 //! A held facade as the runtime reads it (`host::Source`).
 
-use super::{outline, Held};
+use super::{outline, Held, Plan};
 use crate::host;
 use crate::host::source::{Group, Inside, Kind};
 use crate::Shared;
+use rawr_import::surface::facade::image::Facade;
 use std::collections::BTreeSet;
 
 impl host::Source for Held {
@@ -134,14 +135,12 @@ impl host::Source for Held {
         Held::export(self, identity)
     }
 
-    fn outline(&self, facades: &[&dyn host::Source]) -> host::outline::Outline {
-        let held = self.siblings(facades);
-        outline::outline(&held.iter().collect::<Vec<_>>())
+    fn image(&self) -> Shared<dyn host::source::Image> {
+        Shared::clone(&self.plan) as Shared<dyn host::source::Image>
     }
 
-    fn outline_key(&self, facades: &[&dyn host::Source]) -> host::outline::Key {
-        let held = self.siblings(facades);
-        outline::key(&held.iter().collect::<Vec<_>>())
+    fn index(&self) -> usize {
+        self.index
     }
 
     #[cfg(test)]
@@ -150,29 +149,22 @@ impl host::Source for Held {
     }
 }
 
-impl Held {
-    /// The facades of this one's image at the roots of `facades`, in
-    /// their order.
-    ///
-    /// # Panics
-    ///
-    /// Panics if this image holds no facade at one of their roots: a
-    /// registry's held facades come from one runner image.
-    fn siblings(&self, facades: &[&dyn host::Source]) -> Vec<Held> {
+impl host::source::Image for Plan {
+    fn outline(&self, facades: &[usize]) -> host::outline::Outline {
+        outline::outline(&self.views(facades))
+    }
+
+    fn outline_key(&self, facades: &[usize]) -> host::outline::Key {
+        outline::key(&self.views(facades))
+    }
+}
+
+impl Plan {
+    /// The image's facades at `facades`, each its index, in their order.
+    fn views(&self, facades: &[usize]) -> Vec<Facade<'static>> {
         facades
             .iter()
-            .map(|facade| {
-                let index = self
-                    .plan
-                    .facades
-                    .iter()
-                    .position(|held| held.root == *facade.root())
-                    .expect("a registry's held facades come from one runner image");
-                Held {
-                    plan: Shared::clone(&self.plan),
-                    index,
-                }
-            })
+            .map(|&index| self.image.facade(index))
             .collect()
     }
 }

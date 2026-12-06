@@ -124,17 +124,27 @@ pub(crate) trait Source: fmt::Debug + SendSync {
     fn export(&self, identity: &host::type_def::import::Identity)
         -> Option<host::type_def::Export>;
 
-    /// The outline of `facades`, a program's own, this one among them and
-    /// all held in this facade's image.
-    fn outline(&self, facades: &[&dyn Source]) -> outline::Outline;
+    /// The runner image that holds the facade.
+    fn image(&self) -> crate::Shared<dyn Image>;
 
-    /// The key of the outline of `facades`, as [`Source::outline`] takes
-    /// them.
-    fn outline_key(&self, facades: &[&dyn Source]) -> outline::Key;
+    /// The facade's index in its image, as [`Image::outline`] takes it.
+    fn index(&self) -> usize;
 
     /// How many of the facade's entries have been built.
     #[cfg(test)]
     fn built(&self) -> usize;
+}
+
+/// A runner's image, which holds every facade a registry holds: a
+/// registry refuses a facade of another image (`host::Error::ForeignImage`).
+pub(crate) trait Image: fmt::Debug + SendSync {
+    /// The outline of the image's facades at `facades`, a program's own,
+    /// each its [`Source::index`].
+    fn outline(&self, facades: &[usize]) -> outline::Outline;
+
+    /// The key of the outline of `facades`, as [`Image::outline`] takes
+    /// them.
+    fn outline_key(&self, facades: &[usize]) -> outline::Key;
 }
 
 /// What a facade re-exports at a path that is no module of its own.
