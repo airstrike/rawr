@@ -1,10 +1,8 @@
 //! Bounded provenance for a terminal miss against retained native metadata.
 
 use super::Error;
-use crate::package;
 use rawr_runtime::{host, program, ImmutableString, Span};
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::mem::{discriminant, size_of, Discriminant};
 use std::rc::Rc;
 
@@ -39,42 +37,36 @@ pub(crate) struct Miss {
 pub(crate) struct Site<'a> {
     capture: &'a Capture,
     source: program::source::Id,
-    shadowed: Option<&'a BTreeMap<ImmutableString, (package::source::Id, Span)>>,
+    /// Whether the scope it is in binds a name of its own over a crate's,
+    /// which a path starting at that name then names.
+    shadowed: Option<&'a dyn Fn(&str) -> bool>,
 }
 
 impl Capture {
-    pub(crate) fn from_graph(
-        graph: &package::Graph,
+    /// The capture of a compile whose entry package's manifest names the
+    /// crates `aliases`, charged to `allocation`.
+    pub(crate) fn new<'a>(
+        aliases: impl ExactSizeIterator<Item = &'a ImmutableString> + Clone,
         allocation: &mut impl host::ImportAllocation,
     ) -> Result<Rc<Self>, rawr_import::surface::Error> {
-        let dependencies = graph
-            .entry_package()
-            .rust
-            .as_ref()
-            .map_or(&[][..], |config| config.dependencies.as_ref());
-        let bytes = dependencies
+        let bytes = aliases
             .len()
             .checked_mul(size_of::<ImmutableString>())
             .and_then(|bytes| bytes.checked_add(size_of::<Self>() + 2 * size_of::<usize>()))
             .and_then(|bytes| {
-                dependencies.iter().try_fold(bytes, |bytes, dependency| {
-                    bytes.checked_add(dependency.alias.len())
-                })
+                aliases
+                    .clone()
+                    .try_fold(bytes, |bytes, alias| bytes.checked_add(alias.len()))
             });
         allocation
-            .retain_checked(dependencies.len().checked_add(1), bytes)
+            .retain_checked(aliases.len().checked_add(1), bytes)
             .map_err(crate::resolve::imported_refusal)?;
-        let mut aliases = Vec::new();
-        aliases
-            .try_reserve_exact(dependencies.len())
+        let mut kept = Vec::new();
+        kept.try_reserve_exact(aliases.len())
             .map_err(|_| rawr_import::surface::Error::Allocation)?;
-        aliases.extend(
-            dependencies
-                .iter()
-                .map(|dependency| dependency.alias.clone()),
-        );
+        kept.extend(aliases.cloned());
         Ok(Rc::new(Self {
-            aliases: aliases.into_boxed_slice(),
+            aliases: kept.into_boxed_slice(),
             terminal: Cell::new(Terminal::default()),
         }))
     }
@@ -165,15 +157,14 @@ impl Miss {
 }
 
 impl<'a> Site<'a> {
-    pub(crate) fn with_names(
-        mut self,
-        names: &'a BTreeMap<ImmutableString, (package::source::Id, Span)>,
-    ) -> Self {
-        self.shadowed = Some(names);
+    /// This site in a scope whose own names `shadowed` holds.
+    pub(crate) fn with_shadowed(mut self, shadowed: &'a dyn Fn(&str) -> bool) -> Self {
+        self.shadowed = Some(shadowed);
         self
     }
+
     pub(crate) fn declared_root(&self, root: &str) -> bool {
-        !self.shadowed.is_some_and(|names| names.contains_key(root))
+        !self.shadowed.is_some_and(|shadowed| shadowed(root))
             && self.capture.aliases.iter().any(|alias| alias == root)
     }
 

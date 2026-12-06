@@ -1760,6 +1760,8 @@ impl<'a> Resolver<'a> {
             // miss is asked for, as any signature's is.
             #[cfg(feature = "rust-import")]
             let unbound = binding_of(slot, &parsed).map(unbound);
+            #[cfg(feature = "rust-import")]
+            let shadowed = |root: &str| _occupied.contains_key(root);
             let resolve = |parsed| {
                 super::resolve_item(
                     slot.id,
@@ -1773,7 +1775,7 @@ impl<'a> Resolver<'a> {
                     self.native.as_deref().map(|capture| {
                         capture
                             .at(program::source::Id::from_index(context.source.index()))
-                            .with_names(&_occupied)
+                            .with_shadowed(&shadowed)
                     }),
                 )
             };

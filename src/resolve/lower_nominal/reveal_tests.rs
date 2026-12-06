@@ -63,7 +63,7 @@ fn revealed(
     let graph =
         package::Graph::load_snapshot(engine, snapshot, &mut crate::project::cargo::Answers::new())
             .unwrap();
-    let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
     let mut program =
         resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
     let host = engine.host_registry().share();
@@ -112,7 +112,7 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
         &mut crate::project::cargo::Answers::new(),
     )
     .unwrap();
-    let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
     let program =
         resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
     let runtime =
@@ -241,7 +241,7 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
         &mut crate::project::cargo::Answers::new(),
     )
     .unwrap();
-    let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
     let mut program =
         resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
     let mut held = None;
@@ -385,7 +385,7 @@ fn instances(
     let graph =
         package::Graph::load_snapshot(engine, snapshot, &mut crate::project::cargo::Answers::new())
             .unwrap();
-    let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
     let mut program =
         resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
     let host = engine.host_registry().share();

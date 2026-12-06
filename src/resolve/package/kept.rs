@@ -729,8 +729,7 @@ pub fn outline(circle: &Circle) -> f64 {
             let target = crate::project::Target::discover(&root, &mut answers).unwrap();
             let graph = crate::package::Graph::load(&engine, &target, &mut answers).unwrap();
             let mut allocation = rawr_runtime::host::TestImportAllocation::default();
-            let native =
-                crate::resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+            let native = graph.native_capture(&mut allocation).unwrap();
             package::resolve_kept(graph, engine.host_registry(), Some(native), kept)
                 .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
         };

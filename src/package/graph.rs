@@ -1312,6 +1312,25 @@ impl Graph {
         &self.sources[self.entry_source.index()]
     }
 
+    /// The capture of a compile of this graph's misses against native
+    /// code, which names the crates its entry package's manifest names,
+    /// charged to `allocation`.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn native_capture(
+        &self,
+        allocation: &mut impl rawr_runtime::host::ImportAllocation,
+    ) -> Result<std::rc::Rc<crate::resolve::native::Capture>, rawr_import::surface::Error> {
+        let dependencies = self
+            .entry_package()
+            .rust
+            .as_ref()
+            .map_or(&[][..], |config| config.dependencies.as_ref());
+        crate::resolve::native::Capture::new(
+            dependencies.iter().map(|dependency| &dependency.alias),
+            allocation,
+        )
+    }
+
     /// Return whether the application package declares native Rust imports.
     #[must_use]
     pub fn declares_rust_import(&self) -> bool {

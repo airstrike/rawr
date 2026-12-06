@@ -325,7 +325,7 @@ fn lower<A: host::ImportAllocation, T>(
     // check's refusal settles (D1120.4).
     #[cfg(not(target_arch = "wasm32"))]
     let bindings = graph.entry_package().crate_source_bindings(graph.sources());
-    let native = resolve::native::Capture::from_graph(&graph, allocation)?;
+    let native = graph.native_capture(allocation)?;
     crate::resolve::steps::next("resolve");
     let program = expanded
         .and_then(|()| {

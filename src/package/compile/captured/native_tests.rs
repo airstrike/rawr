@@ -331,9 +331,9 @@ fn an_unheld_crate_import_reported_anywhere_requests_preparation() {
         &mut crate::project::cargo::Answers::new(),
     )
     .unwrap();
-    let native =
-        resolve::native::Capture::from_graph(&graph, &mut host::TestImportAllocation::default())
-            .unwrap();
+    let native = graph
+        .native_capture(&mut host::TestImportAllocation::default())
+        .unwrap();
     let source = rawr_runtime::program::source::Id::from_index(0);
     let import = |path: &str| resolve::Error::UnknownImport {
         path: path.into(),
