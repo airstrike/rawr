@@ -725,26 +725,17 @@ The map's four open placements were decided by an Oracle and recorded as D1177:
 
 ## Baseline and results
 
-Phase 2 fills the "Before" columns at one commit, on a quiet machine,
-after a warm build, with one literal edited at each site. Each figure is
-wall time with CPU time (user plus system) in brackets. "Unit" is the
-rawr-import unit's time from `--timings` in loop 1. Loop 1 is the local
-install, loop 2 the runner's runtime rebuild (`rawr-import cache warm`),
-loop 3 the commit hook's Clippy. Phase 14 fills the "After" columns and
-judges them against the 30 s bar.
+Measured on 2026-12-06 at `b7f45af09` (the rawr split through its Phase 11, the importer split through its Phase 1), in a quiet window another session held free, after a warm build. Each edit appends one character to a string literal in a function body. Loop 1 is the local install's two builds (`-p rawr-cli -p rawr-gui -p rawr-import-cli`, then the driver); loop 2 is `rawr-import cache warm` from that build with `RAWR_HOME` on a scratch home whose runtime was already built; loop 3 is the commit hook's Clippy over the packages it selects for the edited file. Wall time, CPU (user plus system) in brackets.
 
-Commit: 
+| Edit site | Loop 1 | Loop 2 | Loop 3 | After |
+|---|---|---|---|---|
+| `bridge/generate.rs` | 52 s (33 + 20; 184 s CPU) | 121 s (720 s CPU) | 16 s (34 s CPU) | |
+| `parallel.rs` (small) | 59 s (36 + 23; 364 s CPU) | 123 s (723 s CPU) | 16 s (34 s CPU) | |
+| `classify.rs` | 59 s (35 + 24; 322 s CPU) | 122 s (717 s CPU) | 16 s (34 s CPU) | |
+| `cargo.rs` | 51 s (32 + 19; 213 s CPU) | 120 s (716 s CPU) | 16 s (34 s CPU) | |
+| `surface.rs` | 51 s (32 + 19; 234 s CPU) | 121 s (716 s CPU) | 16 s (34 s CPU) | |
+| `runner.rs` | 43 s (31 + 13; 109 s CPU) | 120 s (715 s CPU) | 16 s (33 s CPU) | |
+| `extract.rs` | 52 s (32 + 20; 205 s CPU) | 119 s (715 s CPU) | 16 s (33 s CPU) | |
+| `driver/compiler.rs` | 51 s (31 + 20; 205 s CPU) | 119 s (714 s CPU) | 16 s (34 s CPU) | |
 
-| Edit site | File | Loop 1 before | Loop 2 before | Loop 3 before | Unit before | Loop 1 after | Loop 2 after | Loop 3 after |
-|---|---|---|---|---|---|---|---|---|
-| inside `bridge/generate.rs` | | | | | | | | |
-| a small module of the same crate | | | | | | | | |
-| `classify` | | | | | | | | |
-| `cargo` | | | | | | | | |
-| `surface` | | | | | | | | |
-| `runner` | | | | | | | | |
-| `extract` | | | | | | | | |
-| a file under `driver/` the library doesn't share | | | | | | | | |
-
-Phase 6's trigger: the `generate.rs` edit's unit costs more than twice the
-small module's.
+The `generate.rs` edit's loop 1 is no more than the small module's, so Phase 6's trigger (a large module's codegen unit dominating) did not fire. Loop 2 is about 120 s for every site because the host digest covers the whole importer directory, so any importer edit is a new host; Phase 12's `HOST_PACKAGES` change addresses it.
