@@ -24,6 +24,7 @@ pub(crate) mod package;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod record;
 pub mod report;
+pub(crate) mod signature_path;
 pub(crate) mod similar;
 mod std_hash;
 pub(crate) mod std_path;
@@ -916,7 +917,7 @@ fn resolve_with_evidence_and_namespace(
         if matches!(parsed, rawr_runtime::item::Parsed::TypeAlias(_)) {
             continue;
         }
-        package::write_renamed_modules(&mut parsed, &modules);
+        signature_path::write_renamed_modules(&mut parsed, &modules);
         let types = symbols.types_at(parsed.scope());
         items.push(resolve_item(
             symbols.item_id(source_index),
@@ -1854,7 +1855,7 @@ fn resolve_imports(
             _ => prefix.join("::"),
         };
         std_ordering(&prefix).then(|| {
-            package::ORDERING_VARIANTS
+            ORDERING_VARIANTS
                 .iter()
                 .map(|name| ImmutableString::from(*name))
                 .collect()
@@ -2131,7 +2132,7 @@ fn module_header_types<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
 ) {
     let mut paths = Vec::new();
     for parsed in parsed_items {
-        package::collect_item_type_paths(parsed.borrow(), &mut paths);
+        signature_path::collect_item_type_paths(parsed.borrow(), &mut paths);
     }
     for path in paths {
         let [first, ..] = &*path.segments else {
@@ -2605,6 +2606,9 @@ pub(crate) fn std_phantom(path: &str) -> bool {
         "std::marker::PhantomData" | "core::marker::PhantomData"
     )
 }
+
+/// The variants of `std::cmp::Ordering`, which `use` may import by name.
+pub(crate) const ORDERING_VARIANTS: [&str; 3] = ["Less", "Equal", "Greater"];
 
 /// `std::cmp::Ordering`.
 pub(crate) fn std_ordering(path: &str) -> bool {
