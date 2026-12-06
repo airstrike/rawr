@@ -325,8 +325,7 @@ mod tests {
         let program =
             crate::resolve::resolve(engine.parse_unit(&text).unwrap(), engine.host_registry())
                 .unwrap();
-        let runtime =
-            crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+        let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
         let models = Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let provided = models
             .provided

@@ -674,8 +674,7 @@ fn collector_capacity_failures_remain_surface_allocation_errors() {
     let engine = Engine::new();
     let program = program(&engine, "");
     for kind in 0..3 {
-        let runtime =
-            crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+        let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
         let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let mut allocation = host::TestImportAllocation::default();
         let mut failure = None;
@@ -781,8 +780,7 @@ fn native_evidence_buffers_require_budget_before_reserving_selected_entries() {
 fn empty_models() -> super::Models {
     let engine = Engine::new();
     let program = program(&engine, "");
-    let runtime =
-        crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+    let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
     super::Models::new(&program, runtime, engine.host_registry().share(), &engine)
 }
 

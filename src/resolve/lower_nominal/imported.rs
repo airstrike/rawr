@@ -38,8 +38,11 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     mut kept: Option<&mut kept::Lowerings>,
     refused: &dyn Fn(&Error) -> bool,
 ) -> Result<ImportedOutput, crate::resolve::ImportedFailure> {
-    let runtime = crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
-        .mirroring(program, host);
+    let runtime = crate::program::model::mirroring(
+        crate::program::model::new(crate::program::GenerationId::issue(), program),
+        program,
+        host,
+    );
     let models = Models::new(program, runtime, Shared::clone(host), engine);
     let mut uses = Vec::new();
     let mut dependencies = BTreeSet::new();
@@ -570,9 +573,11 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
             continue;
         }
         crate::package::compile::steps::next("reveal › opaque outputs");
-        let runtime =
-            crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
-                .mirroring(program, host);
+        let runtime = crate::program::model::mirroring(
+            crate::program::model::new(crate::program::GenerationId::issue(), program),
+            program,
+            host,
+        );
         let models = Models::new(program, runtime, Shared::clone(host), engine);
         let mut revealed = Vec::new();
         let mut waiting = Vec::new();
@@ -1512,9 +1517,11 @@ pub(super) fn body_templates<A: crate::host::ImportAllocation>(
             break;
         }
         crate::package::compile::steps::next("reveal › erased bodies round");
-        let runtime =
-            crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
-                .mirroring(program, host);
+        let runtime = crate::program::model::mirroring(
+            crate::program::model::new(crate::program::GenerationId::issue(), program),
+            program,
+            host,
+        );
         let models = Models::new(program, runtime, Shared::clone(host), engine);
         if let Some(readings) = readings.as_deref_mut() {
             readings.begin(program, &models);
@@ -2131,9 +2138,11 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         .collect::<BTreeSet<_>>();
     {
         crate::package::compile::steps::next("reveal › instance round: models and interface");
-        let runtime =
-            crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
-                .mirroring(program, host);
+        let runtime = crate::program::model::mirroring(
+            crate::program::model::new(crate::program::GenerationId::issue(), program),
+            program,
+            host,
+        );
         let models = Models::new(program, runtime, Shared::clone(host), engine);
         if let Some(readings) = readings.as_deref_mut() {
             readings.begin(program, &models);

@@ -77,14 +77,53 @@ pub(crate) struct Model {
 /// A script type as a universe runner names it.
 #[derive(Clone)]
 #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-struct Crossed {
+pub(crate) struct Crossed {
     /// Its path below its crate (`State`, `app::State`).
-    path: String,
+    pub(crate) path: String,
     /// [`crossing_name`] of its index among the types of its program: the
     /// crate, or the module with its own `main` it is in.
-    name: String,
+    pub(crate) name: String,
     /// Whether its program is the crate.
-    root: bool,
+    pub(crate) root: bool,
+}
+
+/// A script struct or enum as its program declares it, which a model is
+/// built of ([`Model::new`]).
+pub(crate) struct Declared<'program> {
+    /// Its definition among the program's types.
+    pub(crate) definition: &'program type_def::Definition,
+    pub(crate) name: ImmutableString,
+    /// Its generic type parameters, in order.
+    pub(crate) generics: Box<[ImmutableString]>,
+    pub(crate) layout: Layout,
+}
+
+/// A declared type's members.
+pub(crate) enum Layout {
+    /// A struct's fields, `named` or a tuple's.
+    Struct { named: bool, fields: Box<[Field]> },
+    /// An enum's variants, in declaration order.
+    Enum(Box<[Variant]>),
+}
+
+/// A declared struct's field.
+pub(crate) struct Field {
+    pub(crate) name: ImmutableString,
+    pub(crate) ty: resolved::Type,
+    /// Its attributes as written, one per line, without the inert ones,
+    /// which a save's migration compares to keep a renamed field's value
+    /// (D1164).
+    pub(crate) attributes: ImmutableString,
+}
+
+/// A declared enum's variant.
+pub(crate) struct Variant {
+    pub(crate) id: nominal::variant::Id,
+    /// A struct variant's fields' names.
+    pub(crate) fields: Option<Box<[ImmutableString]>>,
+    pub(crate) payload: Box<[resolved::Type]>,
+    /// Whether it is the enum's `#[default]` variant.
+    pub(crate) default: bool,
 }
 
 /// The name a runner gives the script type at `index` in its program's
@@ -167,112 +206,67 @@ enum Target {
 }
 
 impl Model {
-    pub(crate) fn new(generation: GenerationId, program: &Program) -> Self {
-        let definitions: BTreeMap<_, _> = program
-            .types()
-            .iter()
-            .map(|definition| (definition.id(), definition))
-            .collect();
+    /// The model of `generation`'s script types `declared`, which a
+    /// universe runner names as `crossing` gives (empty elsewhere). The
+    /// types of its members, inputs and associated types are read from it
+    /// as it is, and given to it after (`with_associated`, `with_members`,
+    /// `with_inputs`).
+    pub(crate) fn new<'program>(
+        generation: GenerationId,
+        declared: impl IntoIterator<Item = Declared<'program>>,
+        crossing: Box<[Crossed]>,
+    ) -> Self {
         let mut runtime = Definitions::default();
         let mut by_schema = BySchema::default();
         let mut by_id = ById::default();
-
-        for shell in program.items() {
-            let names = match &shell.kind {
-                item::Kind::Struct(item) => Names {
-                    name: item.name.text.clone(),
-                    fields: matches!(item.form, crate::item::StructForm::Named).then(|| {
-                        item.fields
+        for Declared {
+            definition,
+            name,
+            generics,
+            layout,
+        } in declared
+        {
+            let (names, shape, default_variant) = match layout {
+                Layout::Struct { named, fields } => (
+                    Names {
+                        name,
+                        fields: named
+                            .then(|| fields.iter().map(|field| field.name.clone()).collect()),
+                        variants: BTreeMap::new(),
+                        order: Box::default(),
+                        attributes: fields
                             .iter()
-                            .map(|field| field.name.text.clone())
-                            .collect()
-                    }),
-                    variants: BTreeMap::new(),
-                    order: Box::default(),
-                    attributes: item
-                        .fields
+                            .map(|field| field.attributes.clone())
+                            .collect(),
+                    },
+                    Shape::Struct(fields.into_iter().map(|field| field.ty).collect()),
+                    None,
+                ),
+                Layout::Enum(variants) => {
+                    let names = Names {
+                        name,
+                        fields: None,
+                        variants: variants
+                            .iter()
+                            .filter_map(|variant| {
+                                Some((variant.id.clone(), variant.fields.clone()?))
+                            })
+                            .collect(),
+                        order: variants.iter().map(|variant| variant.id.clone()).collect(),
+                        attributes: Box::default(),
+                    };
+                    let default_variant = variants
                         .iter()
-                        .map(|field| {
-                            field
-                                .attributes
-                                .iter()
-                                .filter(|attribute| {
-                                    attribute.path.global
-                                        || !crate::item::inert(
-                                            attribute
-                                                .path
-                                                .segments
-                                                .iter()
-                                                .map(|segment| segment.name.text.as_str()),
-                                        )
-                                })
-                                .map(|attribute| attribute.text.as_str())
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                                .into()
-                        })
-                        .collect(),
-                },
-                item::Kind::Enum(item) => Names {
-                    name: item.name.text.clone(),
-                    fields: None,
-                    variants: item
-                        .variants
-                        .iter()
-                        .filter_map(|variant| {
-                            let fields = variant.fields.as_ref()?;
-                            Some((
-                                nominal::variant::Id::from_name(&variant.name),
-                                fields.iter().map(|field| field.text.clone()).collect(),
-                            ))
-                        })
-                        .collect(),
-                    order: item
-                        .variants
-                        .iter()
-                        .map(|variant| nominal::variant::Id::from_name(&variant.name))
-                        .collect(),
-                    attributes: Box::default(),
-                },
-                _ => continue,
-            };
-            let generics = match &shell.kind {
-                item::Kind::Struct(item) => &item.generics,
-                item::Kind::Enum(item) => &item.generics,
-                _ => continue,
-            }
-            .iter()
-            .map(|generic| generic.name.text.clone())
-            .collect();
-            let (definition, shape, default_variant) = match &shell.kind {
-                item::Kind::Struct(item) => {
-                    let definition = definitions[&item.definition];
-                    let fields = item.fields.iter().map(|field| field.ty.clone()).collect();
-                    (definition, Shape::Struct(fields), None)
+                        .find(|variant| variant.default)
+                        .map(|variant| variant.id.clone());
+                    let shape = Shape::Enum(
+                        variants
+                            .into_iter()
+                            .map(|variant| (variant.id, variant.payload))
+                            .collect(),
+                    );
+                    (names, shape, default_variant)
                 }
-                item::Kind::Enum(item) => {
-                    let definition = definitions[&item.definition];
-                    let variants = item
-                        .variants
-                        .iter()
-                        .map(|variant| {
-                            (
-                                nominal::variant::Id::from_name(&variant.name),
-                                variant.payload.clone(),
-                            )
-                        })
-                        .collect();
-                    let default_variant = item
-                        .variants
-                        .iter()
-                        .find(|variant| variant.default.is_some())
-                        .map(|variant| nominal::variant::Id::from_name(&variant.name));
-                    (definition, Shape::Enum(variants), default_variant)
-                }
-                item::Kind::Use(_)
-                | item::Kind::Impl(_)
-                | item::Kind::Trait(_)
-                | item::Kind::Function(_) => continue,
             };
             let identity = type_def::Identity::Script(definition.key().clone());
             let census = nominal::census::Entry::of(&identity);
@@ -291,124 +285,59 @@ impl Model {
             by_id.insert(definition.id(), entry.clone());
             runtime.insert(identity, entry);
         }
-
-        // The script types in definition order, which names no type, for a
-        // universe runner (`rawr_import::universe`). A project's runner
-        // names them as the program does.
-        #[cfg(feature = "rust-import")]
-        let universe = rawr_import::universe::enabled();
-        #[cfg(not(feature = "rust-import"))]
-        let universe = false;
-        // A module with its own `main` is a program of its own, as ?play's
-        // universe holds iced's examples (#1000): its types are counted
-        // from zero, as they are when it is the crate.
-        let programs = program
-            .items()
-            .iter()
-            .filter(|_| universe)
-            .filter(|shell| matches!(shell.kind, item::Kind::Function(_)))
-            .filter_map(|shell| shell.key.as_ref())
-            .filter(|key| key.owner().is_none() && key.name() == "main")
-            .map(|key| key.modules().to_vec())
-            .collect::<BTreeSet<_>>();
-        let mut counted = BTreeMap::<&[ImmutableString], usize>::new();
-        let crossing = program
-            .types()
-            .iter()
-            .filter(|_| universe)
-            .filter(|definition| {
-                runtime.contains_key(&type_def::Identity::Script(definition.key().clone()))
-            })
-            .map(|definition| {
-                let key = definition.key();
-                let modules = key.modules();
-                let space = (0..=modules.len())
-                    .rev()
-                    .map(|length| &modules[..length])
-                    .find(|space| space.is_empty() || programs.contains(*space))
-                    .unwrap_or_default();
-                let index = counted.entry(space).or_default();
-                let crossed = Crossed {
-                    path: modules
-                        .iter()
-                        .map(ImmutableString::as_str)
-                        .chain([key.name()])
-                        .collect::<Vec<_>>()
-                        .join("::"),
-                    name: crossing_name(*index),
-                    root: space.is_empty(),
-                };
-                *index += 1;
-                crossed
-            })
-            .collect::<Box<[_]>>();
-        let crossed = |path: &str| match crossing.iter().find(|known| known.path == path) {
-            Some(known) => known.name.clone(),
-            None => path.to_owned(),
-        };
-
-        let mut associated = BTreeMap::new();
-        for shell in program.items() {
-            let crate::resolve::item::Kind::Impl(implementation) = &shell.kind else {
-                continue;
-            };
-            if implementation.trait_.is_none() {
-                continue;
-            }
-            let resolved::Type::Path(resolved::Path {
-                target: resolved::Target::Script { identity, .. },
-                ..
-            }) = &implementation.owner
-            else {
-                continue;
-            };
-            let type_def::Identity::Script(owner) = identity else {
-                continue;
-            };
-            let owner = owner
-                .modules()
-                .iter()
-                .map(ImmutableString::as_str)
-                .chain([owner.name()])
-                .collect::<Vec<_>>()
-                .join("::");
-            for (name, ty) in implementation.associated.iter() {
-                associated.insert(associated_path(&crossed(&owner), &name.text), ty.clone());
-            }
-        }
-        let mut model = Self {
+        Self {
             generation,
             definitions: runtime,
             by_schema,
             by_id,
             members: BTreeMap::new(),
             inputs: BTreeMap::new(),
-            associated,
-            crossing: crossing.clone(),
+            associated: BTreeMap::new(),
+            crossing,
             #[cfg(feature = "rust-import")]
             mirrored: BTreeMap::new(),
-        };
-        model.members = members(program, &model);
-        model.inputs = inputs(program);
-        model
+        }
     }
 
-    /// This model with each marked type `host` has a mirror of named by
-    /// that mirror's identity (`resolve::Program::mirrored`).
+    /// This model with `associated`, each associated type of a script's
+    /// impl of a crate trait by the path a runner names it by
+    /// ([`associated_path`]).
+    #[must_use]
+    pub(crate) fn with_associated(self, associated: BTreeMap<String, resolved::Type>) -> Self {
+        Self { associated, ..self }
+    }
+
+    /// This model with `members`, the type of each parameter of each
+    /// function of a script's trait impls by its owner's path and member
+    /// (D594), each read from this model.
+    #[must_use]
+    pub(crate) fn with_members(
+        self,
+        members: BTreeMap<String, Box<[Option<crate::host::runtime::type_ref::Type>]>>,
+    ) -> Self {
+        Self { members, ..self }
+    }
+
+    /// This model with `inputs`, the types of the by-value parameters of
+    /// public functions that hold native values, by whether each function
+    /// belongs to a type and its path (#1139, #1224).
+    #[must_use]
+    pub(crate) fn with_inputs(
+        self,
+        inputs: BTreeMap<(bool, String), Box<[Option<resolved::Type>]>>,
+    ) -> Self {
+        Self { inputs, ..self }
+    }
+
+    /// This model with each marked type named by the identity of its
+    /// mirror in rawr's copy of a native root's crate (`mirrored`).
     #[cfg(feature = "rust-import")]
     #[must_use]
-    pub(crate) fn mirroring(mut self, program: &Program, host: &crate::host::Registry) -> Self {
-        self.mirrored = program
-            .mirrored(host)
-            .map(|(identity, definition)| {
-                (
-                    identity,
-                    type_def::Identity::Script(definition.key().clone()),
-                )
-            })
-            .collect();
-        self.members = members(program, &self);
-        self
+    pub(crate) fn with_mirrored(
+        self,
+        mirrored: BTreeMap<crate::host::type_def::import::Identity, type_def::Identity>,
+    ) -> Self {
+        Self { mirrored, ..self }
     }
 
     /// The marked type whose mirror `definition` is.
@@ -1547,6 +1476,213 @@ fn identity_name(identity: &type_def::Identity) -> ImmutableString {
     }
 }
 
+/// The model of `program`'s script types for `generation`.
+pub(crate) fn new(generation: GenerationId, program: &Program) -> Model {
+    let definitions: BTreeMap<_, _> = program
+        .types()
+        .iter()
+        .map(|definition| (definition.id(), definition))
+        .collect();
+    let declared = program
+        .items()
+        .iter()
+        .filter_map(|shell| declared(&shell.kind, &definitions))
+        .collect::<Vec<_>>();
+    let ids = declared
+        .iter()
+        .map(|declared| declared.definition.id())
+        .collect::<BTreeSet<_>>();
+    let model = Model::new(generation, declared, crossing(program, &ids));
+    let associated = associated(program, &model);
+    let model = model.with_associated(associated);
+    let members = members(program, &model);
+    model.with_members(members).with_inputs(inputs(program))
+}
+
+/// The struct or enum `kind` declares, with its definition among
+/// `definitions`; `None` for another item.
+fn declared<'program>(
+    kind: &'program item::Kind,
+    definitions: &BTreeMap<type_def::Id, &'program type_def::Definition>,
+) -> Option<Declared<'program>> {
+    let generics = |generics: &[item::Generic]| {
+        generics
+            .iter()
+            .map(|generic| generic.name.text.clone())
+            .collect()
+    };
+    Some(match kind {
+        item::Kind::Struct(item) => Declared {
+            definition: definitions[&item.definition],
+            name: item.name.text.clone(),
+            generics: generics(&item.generics),
+            layout: Layout::Struct {
+                named: matches!(item.form, crate::item::StructForm::Named),
+                fields: item
+                    .fields
+                    .iter()
+                    .map(|field| Field {
+                        name: field.name.text.clone(),
+                        ty: field.ty.clone(),
+                        attributes: field
+                            .attributes
+                            .iter()
+                            .filter(|attribute| {
+                                attribute.path.global
+                                    || !crate::item::inert(
+                                        attribute
+                                            .path
+                                            .segments
+                                            .iter()
+                                            .map(|segment| segment.name.text.as_str()),
+                                    )
+                            })
+                            .map(|attribute| attribute.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                            .into(),
+                    })
+                    .collect(),
+            },
+        },
+        item::Kind::Enum(item) => Declared {
+            definition: definitions[&item.definition],
+            name: item.name.text.clone(),
+            generics: generics(&item.generics),
+            layout: Layout::Enum(
+                item.variants
+                    .iter()
+                    .map(|variant| Variant {
+                        id: nominal::variant::Id::from_name(&variant.name),
+                        fields: variant
+                            .fields
+                            .as_ref()
+                            .map(|fields| fields.iter().map(|field| field.text.clone()).collect()),
+                        payload: variant.payload.clone(),
+                        default: variant.default.is_some(),
+                    })
+                    .collect(),
+            ),
+        },
+        item::Kind::Use(_)
+        | item::Kind::Impl(_)
+        | item::Kind::Trait(_)
+        | item::Kind::Function(_) => {
+            return None;
+        }
+    })
+}
+
+/// Each script type of `program` among `declared`, in the order the
+/// program defines them, as a universe runner (`rawr_import::universe`)
+/// names it; none elsewhere.
+fn crossing(program: &Program, declared: &BTreeSet<type_def::Id>) -> Box<[Crossed]> {
+    // A project's runner names them as the program does.
+    #[cfg(feature = "rust-import")]
+    let universe = rawr_import::universe::enabled();
+    #[cfg(not(feature = "rust-import"))]
+    let universe = false;
+    // A module with its own `main` is a program of its own, as ?play's
+    // universe holds iced's examples (#1000): its types are counted
+    // from zero, as they are when it is the crate.
+    let programs = program
+        .items()
+        .iter()
+        .filter(|_| universe)
+        .filter(|shell| matches!(shell.kind, item::Kind::Function(_)))
+        .filter_map(|shell| shell.key.as_ref())
+        .filter(|key| key.owner().is_none() && key.name() == "main")
+        .map(|key| key.modules().to_vec())
+        .collect::<BTreeSet<_>>();
+    let mut counted = BTreeMap::<&[ImmutableString], usize>::new();
+    program
+        .types()
+        .iter()
+        .filter(|_| universe)
+        .filter(|definition| declared.contains(&definition.id()))
+        .map(|definition| {
+            let key = definition.key();
+            let modules = key.modules();
+            let space = (0..=modules.len())
+                .rev()
+                .map(|length| &modules[..length])
+                .find(|space| space.is_empty() || programs.contains(*space))
+                .unwrap_or_default();
+            let index = counted.entry(space).or_default();
+            let crossed = Crossed {
+                path: modules
+                    .iter()
+                    .map(ImmutableString::as_str)
+                    .chain([key.name()])
+                    .collect::<Vec<_>>()
+                    .join("::"),
+                name: crossing_name(*index),
+                root: space.is_empty(),
+            };
+            *index += 1;
+            crossed
+        })
+        .collect::<Box<[_]>>()
+}
+
+/// Each associated type of a script's impl of a crate trait in `program`,
+/// by the path `model`'s runner names it by ([`associated_path`]).
+fn associated(program: &Program, model: &Model) -> BTreeMap<String, resolved::Type> {
+    let mut associated = BTreeMap::new();
+    for shell in program.items() {
+        let crate::resolve::item::Kind::Impl(implementation) = &shell.kind else {
+            continue;
+        };
+        if implementation.trait_.is_none() {
+            continue;
+        }
+        let resolved::Type::Path(resolved::Path {
+            target: resolved::Target::Script { identity, .. },
+            ..
+        }) = &implementation.owner
+        else {
+            continue;
+        };
+        let type_def::Identity::Script(owner) = identity else {
+            continue;
+        };
+        let owner = owner
+            .modules()
+            .iter()
+            .map(ImmutableString::as_str)
+            .chain([owner.name()])
+            .collect::<Vec<_>>()
+            .join("::");
+        for (name, ty) in implementation.associated.iter() {
+            associated.insert(
+                associated_path(&model.crossing_path(&owner), &name.text),
+                ty.clone(),
+            );
+        }
+    }
+    associated
+}
+
+/// `model` with each marked type `host` has a mirror of named by that
+/// mirror's identity (`resolve::Program::mirrored`), and its members'
+/// types read again with them.
+#[cfg(feature = "rust-import")]
+pub(crate) fn mirroring(model: Model, program: &Program, host: &crate::host::Registry) -> Model {
+    let model = model.with_mirrored(
+        program
+            .mirrored(host)
+            .map(|(identity, definition)| {
+                (
+                    identity,
+                    type_def::Identity::Script(definition.key().clone()),
+                )
+            })
+            .collect(),
+    );
+    let members = members(program, &model);
+    model.with_members(members)
+}
+
 /// [`Model::members`] of `program`, each type as `model` reads it.
 fn members(
     program: &Program,
@@ -1685,7 +1821,6 @@ fn holds_native(ty: &resolved::Type) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Model;
     use crate::program::{construction, GenerationId};
     use crate::resolve::{self, item};
     use crate::types::nominal::{self, variant};
@@ -1694,7 +1829,7 @@ mod tests {
     #[test]
     fn proof_owns_the_exact_values_that_were_validated() {
         let program = resolve("enum Message { Add(i64) }");
-        let model = Model::new(GenerationId::issue(), &program);
+        let model = super::new(GenerationId::issue(), &program);
         let (definition, item) = enum_definition(&program, "Message");
         let identity = identity(definition);
         let variant = variant::Id::from_name(&item.variants[0].name);
@@ -1720,8 +1855,8 @@ mod tests {
     #[test]
     fn proof_rejects_an_equivalent_but_distinct_generation() {
         let program = resolve("struct Counter { value: i64 }");
-        let issued = Model::new(GenerationId::issue(), &program);
-        let current = Model::new(GenerationId::issue(), &program);
+        let issued = super::new(GenerationId::issue(), &program);
+        let current = super::new(GenerationId::issue(), &program);
         let definition = struct_definition(&program, "Counter").0;
         let identity = identity(definition);
         let proof = issued
@@ -1744,7 +1879,7 @@ mod tests {
             "struct A { value: i64 } struct B { value: i64 } enum Choice { A(i64), B(i64) }";
         let program = resolve(source);
         let generation = GenerationId::issue();
-        let model = Model::new(generation, &program);
+        let model = super::new(generation, &program);
         let a = struct_definition(&program, "A").0;
         let b = struct_definition(&program, "B").0;
         let a_identity = identity(a);
@@ -1798,7 +1933,7 @@ mod tests {
         ));
 
         let changed = resolve("struct A { value: bool }");
-        let changed_model = Model::new(generation, &changed);
+        let changed_model = super::new(generation, &changed);
         let changed_a = struct_definition(&changed, "A").0;
         let schema_proof = model
             .prove_struct(
@@ -1821,7 +1956,7 @@ mod tests {
     #[test]
     fn validator_rejects_wrong_arity_and_stale_nested_schema() {
         let program = resolve("struct Inner { value: i64 } struct Outer { inner: Inner } enum Event { Move(i64, bool) }");
-        let model = Model::new(GenerationId::issue(), &program);
+        let model = super::new(GenerationId::issue(), &program);
         let (event, event_item) = enum_definition(&program, "Event");
         let event_identity = identity(event);
         let move_variant = variant::Id::from_name(&event_item.variants[0].name);
@@ -1854,7 +1989,7 @@ mod tests {
                 .into();
 
         let changed = resolve("struct Inner { value: bool } struct Outer { inner: Inner }");
-        let changed_model = Model::new(GenerationId::issue(), &changed);
+        let changed_model = super::new(GenerationId::issue(), &changed);
         let outer = struct_definition(&changed, "Outer").0;
         let outer_identity = identity(outer);
         assert!(matches!(
@@ -1874,7 +2009,7 @@ mod tests {
     #[test]
     fn construction_checks_each_field_s_own_schema_and_not_its_subtree() {
         let program = resolve("struct Inner { value: i64 } struct Outer { items: Vec<Inner> }");
-        let model = Model::new(GenerationId::issue(), &program);
+        let model = super::new(GenerationId::issue(), &program);
         let inner = struct_definition(&program, "Inner").0;
         let inner_identity = identity(inner);
         let proof = model
@@ -1890,7 +2025,7 @@ mod tests {
                 .into();
 
         let changed = resolve("struct Inner { value: bool } struct Outer { items: Vec<Inner> }");
-        let changed_model = Model::new(GenerationId::issue(), &changed);
+        let changed_model = super::new(GenerationId::issue(), &changed);
         let outer = struct_definition(&changed, "Outer").0;
         let outer_identity = identity(outer);
         let items = Dynamic::from_array(vec![old]);
@@ -1914,7 +2049,7 @@ mod tests {
     #[test]
     fn a_saved_struct_is_checked_against_its_new_schema() {
         let program = resolve("struct State { value: i64 }");
-        let model = Model::new(GenerationId::issue(), &program);
+        let model = super::new(GenerationId::issue(), &program);
         let state = struct_definition(&program, "State").0;
         let state_identity = identity(state);
         let fields = || smallvec::smallvec![Dynamic::from(1_i64)];
@@ -1930,7 +2065,7 @@ mod tests {
             .is_ok());
 
         let saved = resolve("struct State { value: i64, ready: bool }");
-        let saved_model = Model::new(GenerationId::issue(), &saved);
+        let saved_model = super::new(GenerationId::issue(), &saved);
         let new_state = struct_definition(&saved, "State").0;
         assert!(matches!(
             saved_model.prove_struct(&state_identity, state.schema(), fields()),
@@ -1961,7 +2096,7 @@ mod tests {
 
         // A save that keeps the fields keeps the old value valid (D553.6).
         let kept = resolve("#[derive(Clone)] struct State { value: i64 }");
-        let kept_model = Model::new(GenerationId::issue(), &kept);
+        let kept_model = super::new(GenerationId::issue(), &kept);
         let kept_state = struct_definition(&kept, "State").0;
         assert!(kept_model
             .validate_entry(&old, &state_identity, kept_state.schema())
@@ -1973,7 +2108,7 @@ mod tests {
     #[test]
     fn a_scalar_field_is_checked_by_its_values_kind() {
         let program = resolve("struct Sample { width: f32, count: u8, on: bool, name: String }");
-        let model = Model::new(GenerationId::issue(), &program);
+        let model = super::new(GenerationId::issue(), &program);
         let sample = struct_definition(&program, "Sample").0;
         let sample_identity = identity(sample);
         let prove = |fields: Vec<Dynamic>| {
@@ -2025,7 +2160,7 @@ mod tests {
         let program = resolve(
             "#[derive(Default)] struct Inner { enabled: bool } #[derive(Default)] struct Outer { count: i64, inner: Inner }",
         );
-        let model = Model::new(GenerationId::issue(), &program);
+        let model = super::new(GenerationId::issue(), &program);
         let outer = struct_definition(&program, "Outer").0;
         let value = model
             .materialize_default(&identity(outer), outer.schema())
@@ -2044,7 +2179,7 @@ mod tests {
     #[test]
     fn default_materialization_rejects_types_without_the_capability() {
         let program = resolve("struct State { value: i64 }");
-        let model = Model::new(GenerationId::issue(), &program);
+        let model = super::new(GenerationId::issue(), &program);
         let state = struct_definition(&program, "State").0;
 
         assert!(matches!(

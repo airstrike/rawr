@@ -902,6 +902,6 @@ mod tests {
         let engine = Engine::new();
         let program =
             resolve::resolve(engine.parse_unit("").unwrap(), &host::Registry::new()).unwrap();
-        Model::new(GenerationId::issue(), &program)
+        crate::program::model::new(GenerationId::issue(), &program)
     }
 }

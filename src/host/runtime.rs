@@ -2221,7 +2221,7 @@ mod tests {
     #[test]
     fn nominal_validation_rejects_the_same_identity_with_a_stale_schema() {
         let old = resolved("struct State { value: i64 }");
-        let old_model = Model::new(GenerationId::issue(), &old);
+        let old_model = crate::program::model::new(GenerationId::issue(), &old);
         let old_definition = definition(&old, "State");
         let identity = type_def::Identity::Script(old_definition.key().clone());
         let proof = old_model
@@ -2237,7 +2237,7 @@ mod tests {
                 .into();
 
         let current = resolved("struct State { value: bool }");
-        let current_model = Model::new(GenerationId::issue(), &current);
+        let current_model = crate::program::model::new(GenerationId::issue(), &current);
         let current_definition = definition(&current, "State");
         let expected = type_ref::Type::script(
             identity,
@@ -2360,7 +2360,7 @@ mod tests {
 
     fn empty_model() -> Model {
         let program = resolved("");
-        Model::new(GenerationId::issue(), &program)
+        crate::program::model::new(GenerationId::issue(), &program)
     }
 
     fn resolved(source: &str) -> resolve::Program {

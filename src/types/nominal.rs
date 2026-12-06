@@ -754,8 +754,7 @@ mod tests {
         let engine = Engine::new();
         let program =
             resolve::resolve(engine.parse_unit(source).unwrap(), &host::Registry::new()).unwrap();
-        let model =
-            crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+        let model = crate::program::model::new(crate::program::GenerationId::issue(), &program);
         let definition = program
             .types()
             .iter()
