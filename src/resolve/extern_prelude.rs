@@ -8,7 +8,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::package::graph::Package;
 use rawr_runtime::{ImmutableString, Span};
 
 use super::Error;
@@ -27,21 +26,17 @@ pub(crate) struct Prelude {
 }
 
 impl Prelude {
-    /// The extern prelude of `package`: its Rust dependencies, by the names
-    /// its code spells them (`async-std` is `async_std`), in the project at
-    /// `project`.
-    pub(crate) fn of(package: &Package, project: &Path) -> Self {
-        let dependencies = package
-            .rust
-            .as_ref()
-            .map(|config| {
-                config
-                    .dependencies
-                    .iter()
-                    .map(|dependency| dependency.alias.replace('-', "_").into())
-                    .collect()
-            })
-            .unwrap_or_default();
+    /// The extern prelude of a package whose manifest names its Rust
+    /// dependencies `aliases`, by the names its code spells them
+    /// (`async-std` is `async_std`), in the project at `project`.
+    pub(crate) fn new<'a>(
+        aliases: impl IntoIterator<Item = &'a ImmutableString>,
+        project: &Path,
+    ) -> Self {
+        let dependencies = aliases
+            .into_iter()
+            .map(|alias| alias.replace('-', "_").into())
+            .collect();
         Self {
             dependencies,
             project: project.to_path_buf(),

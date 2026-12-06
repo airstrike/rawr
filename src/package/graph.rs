@@ -417,6 +417,17 @@ impl Package {
         self.script
     }
 
+    /// The names its manifest gives its Rust dependencies, as written.
+    pub(crate) fn dependency_aliases(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &ImmutableString> + Clone {
+        self.rust
+            .as_ref()
+            .map_or(&[][..], |config| config.dependencies.as_ref())
+            .iter()
+            .map(|dependency| &dependency.alias)
+    }
+
     /// Return the crate root source (`src/main.rs`, `src/lib.rs` or the
     /// explicit file).
     #[must_use]
@@ -1320,15 +1331,7 @@ impl Graph {
         &self,
         allocation: &mut impl rawr_runtime::host::ImportAllocation,
     ) -> Result<std::rc::Rc<crate::resolve::native::Capture>, rawr_import::surface::Error> {
-        let dependencies = self
-            .entry_package()
-            .rust
-            .as_ref()
-            .map_or(&[][..], |config| config.dependencies.as_ref());
-        crate::resolve::native::Capture::new(
-            dependencies.iter().map(|dependency| &dependency.alias),
-            allocation,
-        )
+        crate::resolve::native::Capture::new(self.entry_package().dependency_aliases(), allocation)
     }
 
     /// Return whether the application package declares native Rust imports.

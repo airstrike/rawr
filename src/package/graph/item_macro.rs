@@ -54,7 +54,10 @@ impl super::Graph {
                 index += 1;
                 continue;
             };
-            let prelude = crate::resolve::extern_prelude::Prelude::of(package, &project);
+            let prelude = crate::resolve::extern_prelude::Prelude::new(
+                package.dependency_aliases(),
+                &project,
+            );
             let features = package.features().clone();
             let parsed = &mut self.units[index].parsed;
             let mut calls = parsed.take_calls();

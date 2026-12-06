@@ -546,7 +546,9 @@ impl<'a> Resolver<'a> {
             .iter()
             .filter(|_| !hosted)
             .find(|candidate| candidate.name() == package.as_str())
-            .map(|package| super::extern_prelude::Prelude::of(package, project));
+            .map(|package| {
+                super::extern_prelude::Prelude::new(package.dependency_aliases(), project)
+            });
         let mut resolver = Self {
             #[cfg(feature = "rust-import")]
             native: None,
