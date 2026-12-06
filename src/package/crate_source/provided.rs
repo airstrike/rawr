@@ -8,7 +8,7 @@
 //! own parameters, so its calls go through the trait's bound as the
 //! body's own calls through `Self` do.
 
-use super::super::polyglot::{module_items, ModuleItem, Token};
+use crate::project::polyglot::{module_items, ModuleItem, Token};
 use rawr_runtime::naming::SELF_TYPE;
 
 /// The name of the receiver parameter that stands for `self`.
@@ -194,7 +194,7 @@ fn written_receiver(receiver: &str) -> Option<String> {
 /// `text` with each word `self` and `Self` replaced, as [`rewritten`]
 /// does, for a text with no tokens of its own.
 fn replaced_words(text: &str) -> String {
-    let tokens = super::super::polyglot::placed(text);
+    let tokens = crate::project::polyglot::placed(text);
     rewritten(text, &tokens, 0..text.len())
 }
 
@@ -301,7 +301,7 @@ fn offset_in(text: &str, part: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::polyglot::{module_items, placed};
+    use crate::project::polyglot::{module_items, placed};
 
     fn templates(text: &str) -> String {
         let tokens = placed(text);

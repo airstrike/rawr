@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::package::polyglot::{self, ModuleItem, Token};
+use crate::project::polyglot::{self, ModuleItem, Token};
 use rawr_runtime::naming::BINDING;
 use rawr_runtime::ImmutableString;
 
@@ -3220,7 +3220,7 @@ mod tests {
                     known!(const N: usize, T => [T; N]);\n\
                     #[test]\n\
                     fn checked() {}\n";
-        let forwarders = super::forwarders(text, &crate::package::polyglot::placed(text));
+        let forwarders = super::forwarders(text, &crate::project::polyglot::placed(text));
         assert!(
             forwarders.contains("Class__variable<'__rawr_self>(__a0: &'__rawr_self Class, __a1: &str) -> Option<&'__rawr_self u8>"),
             "{forwarders}"

@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::{attribute_close, first, ident, public, raw, split, top_colon, Bound, Owner};
-use crate::package::polyglot::{self, ModuleItem, Token};
+use crate::project::polyglot::{self, ModuleItem, Token};
 
 /// The private types of a module that a forwarder may take or give as
 /// their wrappers, and those the forwarders written so far do.

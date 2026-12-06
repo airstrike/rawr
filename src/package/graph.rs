@@ -1962,7 +1962,7 @@ impl<'a> Builder<'a> {
             let uses = self
                 .engine
                 .parse_unit_with(
-                    &super::polyglot::uses_text(&text),
+                    &crate::project::polyglot::uses_text(&text),
                     &self.packages[package.0].features,
                 )
                 .map(|unit| unit.items().into())
@@ -2950,7 +2950,7 @@ impl<'a> Builder<'a> {
         let mut seen = std::collections::BTreeSet::new();
         while let Some((modules, text)) = pending.pop() {
             for declaration in
-                super::polyglot::declarations(&text, &self.packages[package.0].features)
+                crate::project::polyglot::declarations(&text, &self.packages[package.0].features)
             {
                 if declaration.explicit_path || declaration.disabled {
                     continue;
@@ -3382,7 +3382,7 @@ impl<'a> Builder<'a> {
             .filter(|source| source.package() == name.as_str())
             .map(|source| Marked {
                 modules: source.modules().to_vec(),
-                bindings: super::polyglot::bindings(source.text(), features),
+                bindings: crate::project::polyglot::bindings(source.text(), features),
             })
             .collect::<Vec<_>>();
         let native = self.packages[package.0]
@@ -3412,7 +3412,7 @@ impl<'a> Builder<'a> {
         let mut re_exports = Vec::new();
         let mut below = super::island::Below::new();
         for module in &self.packages[package.0].rust_modules {
-            for reference in super::polyglot::references(&module.text, features) {
+            for reference in crate::project::polyglot::references(&module.text, features) {
                 if reference.disabled {
                     continue;
                 }
@@ -3766,7 +3766,8 @@ impl<'a> Builder<'a> {
         text: &str,
         declared: Declared,
     ) -> Result<(), Error> {
-        let declarations = super::polyglot::declarations(text, &self.packages[package.0].features);
+        let declarations =
+            crate::project::polyglot::declarations(text, &self.packages[package.0].features);
         let mut evidence = None;
         for child in declarations {
             // `#[path]` is Rust's choice; a `#[cfg]`-disabled one is
@@ -4229,7 +4230,7 @@ fn keep_span(text: &str, span: Span) -> String {
 /// `use` declarations bind.
 struct Marked {
     modules: Vec<ImmutableString>,
-    bindings: Vec<super::polyglot::Binding>,
+    bindings: Vec<crate::project::polyglot::Binding>,
 }
 
 /// A marked root's module tree as native paths see it: where a path from

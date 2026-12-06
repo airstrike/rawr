@@ -5,7 +5,7 @@
 //! makes `bf16`. A binding's signature then names the type, never a
 //! projection rawr's check would have to read through the crate.
 
-use crate::package::polyglot::{ModuleItem, Token};
+use crate::project::polyglot::{ModuleItem, Token};
 
 /// How many projections deep a value is normalized: each step replaces a
 /// projection with an impl's value, which may be a projection again.

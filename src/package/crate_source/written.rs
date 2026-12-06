@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::package::polyglot::Token;
+use crate::project::polyglot::Token;
 
 mod receiver;
 
@@ -330,7 +330,7 @@ mod tests {
     use super::{Use, Written};
 
     fn written(text: &str, parameters: &[&str]) -> Written {
-        let tokens = crate::package::polyglot::placed(text);
+        let tokens = crate::project::polyglot::placed(text);
         let parameters = parameters
             .iter()
             .map(|name| (*name).to_owned())

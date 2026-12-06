@@ -1762,10 +1762,10 @@ fn failed_natives(
     let written = if span.is_none() {
         Default::default()
     } else {
-        crate::package::polyglot::placed(span.text(text))
+        crate::project::polyglot::placed(span.text(text))
             .into_iter()
             .filter_map(|(token, _)| match token {
-                crate::package::polyglot::Token::Ident(word, _) => Some(word.to_owned()),
+                crate::project::polyglot::Token::Ident(word, _) => Some(word.to_owned()),
                 _ => None,
             })
             .collect::<std::collections::BTreeSet<_>>()

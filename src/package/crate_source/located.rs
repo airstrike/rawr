@@ -20,7 +20,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::package::manifest::rust::{Dependency, GitReference, Source};
-use crate::package::polyglot::{self, Token};
+use crate::project::polyglot::{self, Token};
 use rawr_runtime::features::Enabled;
 use rawr_runtime::ImmutableString;
 

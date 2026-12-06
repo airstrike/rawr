@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::KEYWORDS;
-use crate::package::polyglot::Token;
+use crate::project::polyglot::Token;
 
 /// A method call's receiver, as its tokens write it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,7 +249,7 @@ impl<'t> Bindings<'t> {
 /// The type path the function whose signature is `signature` returns,
 /// as [`type_path`] reads it: `None` for a function that returns `()`.
 pub(crate) fn returned(signature: &str) -> Option<Vec<String>> {
-    let tokens = crate::package::polyglot::placed(signature);
+    let tokens = crate::project::polyglot::placed(signature);
     let at = tokens
         .iter()
         .position(|(token, _)| matches!(token, Token::Ident("fn", _)))?;

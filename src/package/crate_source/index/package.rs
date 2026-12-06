@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::package::polyglot::{self, Token};
+use crate::project::polyglot::{self, Token};
 
 /// One package's modules, its root first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

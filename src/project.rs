@@ -3,6 +3,7 @@
 pub mod cargo;
 mod error;
 pub mod marker;
+pub(crate) mod polyglot;
 pub mod root;
 pub mod source;
 
@@ -444,7 +445,7 @@ fn reaches_marked(
             });
         }
         let enabled = features.clone().unwrap_or_default();
-        for declaration in crate::package::polyglot::declarations(&text, &enabled) {
+        for declaration in crate::project::polyglot::declarations(&text, &enabled) {
             if declaration.explicit_path || declaration.disabled {
                 continue;
             }

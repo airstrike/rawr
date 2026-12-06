@@ -266,8 +266,8 @@ pub(crate) fn by_signature(
 /// parameters, in its generics or its `where` clause, by a trait
 /// `asks_beyond_class` names.
 fn bounds_beyond_class(text: &str) -> bool {
-    use crate::package::polyglot::Token;
-    let tokens = crate::package::polyglot::placed(text);
+    use crate::project::polyglot::Token;
+    let tokens = crate::project::polyglot::placed(text);
     let Some(at) = tokens
         .iter()
         .position(|(token, _)| matches!(token, Token::Ident("fn", _)))

@@ -1324,13 +1324,17 @@ fn app_crate(
             continue;
         };
         let declared_by_rawr = !declared_by_rust(entry, module.modules());
-        let widened =
-            super::polyglot::widened(module.text(), declared_by_rawr, module.path(), package);
+        let widened = crate::project::polyglot::widened(
+            module.text(),
+            declared_by_rawr,
+            module.path(),
+            package,
+        );
         // A native module on the way to a marked one is the marked one's
         // ancestor, whose every item rustc lets it name, as the root's
         // (#1467).
         let copy = if entry.is_bridge(module.modules()) {
-            super::polyglot::root_items_public(&widened)
+            crate::project::polyglot::root_items_public(&widened)
         } else if let Some(names) = named.get(
             &module
                 .modules()
@@ -1338,14 +1342,14 @@ fn app_crate(
                 .map(ToString::to_string)
                 .collect::<Vec<_>>(),
         ) {
-            super::polyglot::named_items_public(&widened, names)
+            crate::project::polyglot::named_items_public(&widened, names)
         } else {
             widened
         };
         // Under a marked root, a native type is named by its path whatever
         // module declares it (#1932).
         let copy = if entry.native_root().is_none() {
-            super::polyglot::modules_public(&copy)
+            crate::project::polyglot::modules_public(&copy)
         } else {
             copy
         };
@@ -1446,7 +1450,7 @@ fn bin_crate(
         };
         files.push((
             copies.join(relative),
-            super::polyglot::widened(module.text(), false, module.path(), package),
+            crate::project::polyglot::widened(module.text(), false, module.path(), package),
         ));
     }
     files.extend(build_script(cargo, &directory, features)?);
@@ -1529,8 +1533,8 @@ fn build_script(
         })
     };
     let original = read(script)?;
-    let text = super::polyglot::widened(&original, false, script, package);
-    let text = match super::polyglot::main_renamed(&text, "__rawr_package_main") {
+    let text = crate::project::polyglot::widened(&original, false, script, package);
+    let text = match crate::project::polyglot::main_renamed(&text, "__rawr_package_main") {
         Some(renamed) => format!(
             "{renamed}\n{}",
             BUILD_SCRIPT.replace(
@@ -1545,7 +1549,7 @@ fn build_script(
     let there = directory.join(BUILD_DIRECTORY);
     let mut pending = vec![(Vec::<String>::new(), original)];
     while let Some((modules, text)) = pending.pop() {
-        for declaration in super::polyglot::declarations(&text, features) {
+        for declaration in crate::project::polyglot::declarations(&text, features) {
             if declaration.explicit_path || declaration.disabled {
                 continue;
             }
@@ -1564,7 +1568,7 @@ fn build_script(
             let text = read(&path)?;
             files.push((
                 there.join(file),
-                super::polyglot::widened(&text, false, &path, package),
+                crate::project::polyglot::widened(&text, false, &path, package),
             ));
             let mut child = modules.clone();
             child.extend(declaration.path);
@@ -1783,8 +1787,8 @@ fn native_root(
     shadow: Option<&super::island::Shadow>,
     instances: &[super::instances::Entry],
 ) -> String {
-    let text = super::polyglot::widened(root.text(), false, root.path(), package);
-    let public = super::polyglot::root_items_public(&text);
+    let text = crate::project::polyglot::widened(root.text(), false, root.path(), package);
+    let public = crate::project::polyglot::root_items_public(&text);
     let public = public.replace("#![forbid(unsafe_code)]", "#![deny(unsafe_code)]");
     let (objects, handles) = shadow.map_or((&[][..], &[][..]), |shadow| {
         (&shadow.objects[..], &shadow.handles[..])

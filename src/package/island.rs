@@ -88,7 +88,7 @@ pub(crate) fn root_text(
 /// kept, so positions stay the file's).
 pub(crate) fn module_text(text: &str, features: &rawr_runtime::features::Enabled) -> String {
     let mut kept: Vec<std::ops::Range<usize>> = Vec::new();
-    for declaration in super::polyglot::declarations(text, features) {
+    for declaration in crate::project::polyglot::declarations(text, features) {
         if declaration.explicit_path || declaration.disabled || declaration.path.len() != 1 {
             continue;
         }

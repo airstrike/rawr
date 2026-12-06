@@ -16,7 +16,6 @@ pub mod import;
 pub mod instances;
 pub(crate) mod island;
 mod manifest;
-pub(crate) mod polyglot;
 #[cfg(test)]
 mod runtime_tests;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::Walk;
 use crate::package::crate_source::index::package::{Kind, Namespace};
 use crate::package::crate_source::index::scope::{Canonical, ItemId, Resolved};
-use crate::package::polyglot::{self, Token};
+use crate::project::polyglot::{self, Token};
 
 /// One type of the shape closure and the entries of its surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
