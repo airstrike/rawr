@@ -696,9 +696,11 @@ pub(crate) fn lower_imported(
     program: &mut Program,
     host: &crate::Shared<host::Registry>,
     allocation: &mut rawr_import::contract::Allocation,
-    mut kept: Option<&mut lower_nominal::Lowerings>,
+    kept: Option<&mut lower_nominal::Lowerings>,
+    carrier: Option<[u8; 32]>,
     refused: &dyn Fn(&Error) -> bool,
 ) -> Result<lower_nominal::ImportedOutput, ImportedFailure> {
+    let mut kept = kept.map(|kept| kept.lend(carrier));
     lower_nominal::reveal(engine, program, host, allocation, kept.as_deref_mut())?;
     lower_nominal::imported(engine, program, host, allocation, kept, refused)
 }
@@ -1101,11 +1103,13 @@ pub(crate) fn lower_package_with_engine(
 
 /// Consume a resolved package into its executable and same-pass
 /// imported-use evidence, reusing and keeping lowerings in `kept` when the
-/// compile is lent a runner's.
+/// compile is lent a runner's. `carrier` is the identity of the native
+/// carrier the compile is against, if any.
 #[cfg(feature = "rust-import")]
 pub(crate) fn lower_package_with_uses<A: host::ImportAllocation>(
     engine: &crate::Engine,
     kept: Option<&mut lower_nominal::Lowerings>,
+    carrier: Option<[u8; 32]>,
     program: Program,
     allocation: &mut A,
     scope: Option<&crate::Scope>,
@@ -1114,6 +1118,7 @@ pub(crate) fn lower_package_with_uses<A: host::ImportAllocation>(
     program::Executable::from_package_with_uses(
         engine,
         kept,
+        carrier,
         program,
         allocation,
         scope,

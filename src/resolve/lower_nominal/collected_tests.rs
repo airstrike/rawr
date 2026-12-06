@@ -104,6 +104,7 @@ fn lower(
     resolve::lower_package_with_uses(
         engine,
         None,
+        None,
         program,
         allocation,
         None,

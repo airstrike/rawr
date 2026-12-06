@@ -376,6 +376,7 @@ fn fully_qualified_nested_imported_type_owner_remains_symbolic() {
     let (executable, collected) = resolve::lower_package_with_uses(
         &engine,
         None,
+        None,
         program,
         &mut host::TestImportAllocation::default(),
         None,

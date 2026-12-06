@@ -153,7 +153,8 @@ impl Interface {
     /// interface, and `disk`, a runner's, for the next runner's. A
     /// facade's proof is what every source reads of another crate's
     /// facade, and of the program's own, its entries a name reaches: each
-    /// is written as its root.
+    /// is written as its root. `carrier` is the identity of the native
+    /// carrier the program compiles against, `None` for a check's.
     pub(super) fn new(
         engine: &Engine,
         program: &Program,
@@ -161,9 +162,10 @@ impl Interface {
         remembered: &mut Remembered,
         disk: Option<&mut Disk>,
         native: &Native,
+        carrier: Option<[u8; 32]>,
     ) -> Option<Self> {
         crate::host::facade::Fingerprint::rooted(|| {
-            Self::rooted(engine, program, models, remembered, disk, native)
+            Self::rooted(engine, program, models, remembered, disk, native, carrier)
         })
     }
 
@@ -175,6 +177,7 @@ impl Interface {
         remembered: &mut Remembered,
         mut disk: Option<&mut Disk>,
         native: &Native,
+        carrier: Option<[u8; 32]>,
     ) -> Option<Self> {
         let outlines = outlines(
             engine,
@@ -200,10 +203,7 @@ impl Interface {
         // as its image holds them; a check reads its own registry's alone,
         // which the facades below write whole, so another engine's
         // registration keeps every source's key (#1850).
-        let registered = engine
-            .imported_native()
-            .is_some()
-            .then(Engine::registered_facades);
+        let registered = carrier.is_some().then(Engine::registered_facades);
         let compiler = every(
             program,
             registered,
@@ -2797,7 +2797,7 @@ mod tests {
             crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
         let models = Models::new(&program, runtime, engine.host_registry().share(), engine);
         let native = Native::new(&program, &models.host);
-        Interface::new(engine, &program, &models, remembered, disk, &native).unwrap()
+        Interface::new(engine, &program, &models, remembered, disk, &native, None).unwrap()
     }
 
     /// A key that misses names the first of its inputs that differs: a

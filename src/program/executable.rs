@@ -249,16 +249,19 @@ impl Executable {
 
     /// Consume one resolved program into executable support and its
     /// native-use evidence. A compile lent `kept`, a runner's lowerings,
-    /// reuses what they hold and keeps what it lowers in them.
+    /// reuses what they hold and keeps what it lowers in them, lent to a
+    /// compile against `carrier`, its native carrier's identity.
     #[cfg(feature = "rust-import")]
     pub(crate) fn from_package_with_uses<A: host::ImportAllocation>(
         engine: &Engine,
-        mut kept: Option<&mut resolve::lower_nominal::Lowerings>,
+        kept: Option<&mut resolve::lower_nominal::Lowerings>,
+        carrier: Option<[u8; 32]>,
         program: resolve::Program,
         allocation: &mut A,
         scope: Option<&Scope>,
         optimization_level: crate::OptimizationLevel,
     ) -> Result<(Self, resolve::lower_nominal::ImportedOutput), resolve::ImportedFailure> {
+        let mut kept = kept.map(|kept| kept.lend(carrier));
         let mut program = program;
         crate::package::compile::steps::next("lower › reveal");
         resolve::lower_nominal::reveal(

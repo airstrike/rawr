@@ -126,6 +126,7 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
         &mut super::interface::Remembered::new(),
         None,
         &native,
+        None,
     )
     .unwrap();
     let source = (0..program.source.texts().count())
@@ -265,6 +266,7 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
         &mut super::interface::Remembered::new(),
         None,
         &native,
+        None,
     )
     .unwrap();
     Reads {

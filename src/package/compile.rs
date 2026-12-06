@@ -187,6 +187,7 @@ fn snapshot_executable(
         let (mut executable, _uses) = resolve::lower_package_with_uses(
             engine,
             kept,
+            Some(*native.carrier().identity()),
             program,
             &mut attempt,
             Some(&Scope::new()),

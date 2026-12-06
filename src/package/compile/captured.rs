@@ -401,6 +401,9 @@ fn lower<A: host::ImportAllocation, T>(
     let (executable, imported) = resolve::lower_package_with_uses(
         engine,
         cache.map(package::import::resident::Cache::lowerings),
+        engine
+            .imported_native()
+            .map(|native| *native.carrier().identity()),
         program,
         allocation,
         Some(&Scope::new()),

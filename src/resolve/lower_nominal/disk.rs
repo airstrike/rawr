@@ -39,6 +39,9 @@ pub(crate) struct Disk {
     /// The types and facades a file may name, by how many facades were
     /// registered when they were found.
     known: Option<(usize, Known)>,
+    /// The identity of the native carrier of the compile these files
+    /// serve, `None` for a compile with no carrier: a file may name it.
+    carrier: Option<[u8; 32]>,
 }
 
 /// What one file holds of a source.
@@ -87,6 +90,16 @@ impl Disk {
             directory,
             stamp: stamp.finalize().into(),
             known: None,
+            carrier: None,
+        }
+    }
+
+    /// Serve a compile against `carrier`, its compiler's native carrier's
+    /// identity: what a file may name holds it from now on.
+    pub(super) fn serve(&mut self, carrier: Option<[u8; 32]>) {
+        if self.carrier != carrier {
+            self.carrier = carrier;
+            self.known = None;
         }
     }
 
@@ -136,8 +149,8 @@ impl Disk {
     }
 
     /// What a file may name: the runtime's own value types and those the
-    /// engine's facades link, the engine's facades and its runner's carrier,
-    /// found again when a facade was registered since.
+    /// engine's facades link, the engine's facades and the carrier of the
+    /// compile it serves, found again when a facade was registered since.
     fn known(&mut self, engine: &Engine) -> Known {
         let registered = Engine::registered_facades();
         if let Some((found, known)) = &self.known
@@ -148,9 +161,7 @@ impl Disk {
         let known = Known::new(
             super::ty::Ty::native_type_ids().chain(engine.host_registry().linked()),
             engine.host_registry().facades(),
-            engine
-                .imported_native()
-                .map(|native| *native.carrier().identity()),
+            self.carrier,
         );
         self.known = Some((registered, known.clone()));
         known

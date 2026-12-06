@@ -431,6 +431,9 @@ pub(crate) struct Lowerings {
     /// facades were registered when it was read: a runner's image doesn't
     /// change while it runs (#1725).
     native: Option<(usize, crate::Shared<Native>)>,
+    /// The identity of the native carrier of the compile they are lent
+    /// to, `None` for a compile with no carrier, as a check's.
+    carrier: Option<[u8; 32]>,
     /// How many sources this compiler's compiles lowered rather than
     /// reusing what an earlier compile lowered.
     lowered: usize,
@@ -495,6 +498,7 @@ impl Lowerings {
             scanned: BTreeMap::new(),
             remembered: Remembered::new(),
             native: None,
+            carrier: None,
             lowered: 0,
             bodies: BTreeMap::new(),
             body_parts: BTreeMap::new(),
@@ -534,6 +538,18 @@ impl Lowerings {
                 self.carried.push(demand);
             }
         }
+    }
+
+    /// These lowerings, lent to a compile against `carrier`, its
+    /// compiler's native carrier's identity, or `None` for a compile with
+    /// no carrier: what each source reads and each file may name holds it.
+    pub(crate) fn lend(&mut self, carrier: Option<[u8; 32]>) -> &mut Self {
+        self.carrier = carrier;
+        let disks = [self.disk.as_mut(), self.checks_disk.as_mut()];
+        for disk in disks.into_iter().flatten() {
+            disk.serve(carrier);
+        }
+        self
     }
 
     /// Keep each lowering and reading in `disk` as well, where this
@@ -1781,6 +1797,7 @@ fn interface(
         &mut lowerings.remembered,
         lowerings.disk.as_mut(),
         &native,
+        lowerings.carrier,
     );
     lowerings.native = Some((registered, native));
     interface

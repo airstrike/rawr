@@ -538,6 +538,8 @@ impl crate::Engine {
             &registry,
             &mut allocation,
             kept.map(Kept::lowerings),
+            self.imported_native()
+                .map(|native| *native.carrier().identity()),
             &|miss| refuses(contract, miss, &paths),
         ) {
             Ok(uses) => match unresolved_uses(&sources, &unresolved) {
