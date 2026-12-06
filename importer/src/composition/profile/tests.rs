@@ -48,9 +48,14 @@ fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
         let symbolic = prefix
             .checked
             .replay_demand((), prefix.contract.value().value(), source, &limits)
-            .expect("symbolic demand")
-            .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
-            .expect("owned Runner inputs");
+            .expect("symbolic demand");
+        let symbolic = crate::surface::runner::Selection::trusted(
+            symbolic,
+            false,
+            &prefix.facade,
+            prefix.contract.value(),
+        )
+        .expect("owned Runner inputs");
         let request = crate::bridge::GenerationRequestKey::retained(
             symbolic,
             crate::input::proof::Proof::fixture_runner_harness(&root.0).expect("harness"),
@@ -697,9 +702,14 @@ fn pair_continuation_combines_promotion_with_render_check() {
         let symbolic = prefix
             .checked
             .replay_demand((), prefix.contract.value().value(), source, &limits)
-            .unwrap()
-            .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
             .unwrap();
+        let symbolic = crate::surface::runner::Selection::trusted(
+            symbolic,
+            false,
+            &prefix.facade,
+            prefix.contract.value(),
+        )
+        .unwrap();
         let native = crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap();
         let mut owner = crate::supervisor::Owner::new();
         witnesses.store(0, Ordering::Relaxed);
@@ -822,9 +832,14 @@ fn stale_entries_after_the_check_report_stale() {
     let demand = checked
         .checked
         .replay_demand((), checked.contract.value().value(), source, &limits)
-        .unwrap()
-        .with_trusted_runner(false, &checked.facade, checked.contract.value())
         .unwrap();
+    let demand = crate::surface::runner::Selection::trusted(
+        demand,
+        false,
+        &checked.facade,
+        checked.contract.value(),
+    )
+    .unwrap();
     let request = crate::bridge::GenerationRequestKey::retained(
         demand,
         native(),
@@ -870,9 +885,14 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
     let symbolic = prefix
         .checked
         .replay_demand((), prefix.contract.value().value(), source, &limits)
-        .unwrap()
-        .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
         .unwrap();
+    let symbolic = crate::surface::runner::Selection::trusted(
+        symbolic,
+        false,
+        &prefix.facade,
+        prefix.contract.value(),
+    )
+    .unwrap();
     let mut owner = crate::supervisor::Owner::new();
     let request = crate::bridge::GenerationRequestKey::retained(
         symbolic,

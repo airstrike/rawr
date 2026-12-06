@@ -24,7 +24,8 @@ pub mod object;
 pub mod opaque;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;
-mod runner;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runner;
 pub mod scalar;
 pub mod slice;
 mod stand_in;
@@ -225,8 +226,7 @@ fn unique_applications(applied: &[Applied]) -> Vec<&application::Invocation> {
 /// ```
 pub struct Demand<P: Phase, B> {
     _brand: B,
-    #[cfg(not(target_arch = "wasm32"))]
-    runner: Option<runner::Inputs>,
+    runner: Option<Inputs>,
     contract: crate::contract::fingerprint::Fingerprint,
     /// What the API the contract classified means (`api::semantic::Home`).
     api: crate::api::Fingerprint,
@@ -244,8 +244,7 @@ pub struct Demand<P: Phase, B> {
 /// readers below and holds nothing else of it.
 pub struct Request<B> {
     pub(crate) _brand: B,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) runner: Option<runner::Inputs>,
+    pub(crate) runner: Option<Inputs>,
     pub(crate) contract: crate::contract::fingerprint::Fingerprint,
     /// What the classified API means: a runner built for it serves any
     /// request over the same meaning and program (`bridge::Meaning`).
@@ -278,13 +277,40 @@ impl<B> Request<B> {
     }
 }
 
+impl<B: Runner> Request<B> {
+    /// Whether the runner compiles the program's snapshot: the owned
+    /// inputs' choice, or else the runner's callback.
+    pub fn compile_snapshot(&self) -> bool {
+        match &self.runner {
+            Some(inputs) => inputs.compile_snapshot,
+            None => self._brand.compile_snapshot(),
+        }
+    }
+
+    /// The facade's bindings plan the runner renders: the owned inputs'
+    /// copy, or else the runner's callback's.
+    pub fn facade_plan(&self) -> Option<&[u8]> {
+        match &self.runner {
+            Some(inputs) => Some(&inputs.facade),
+            None => self._brand.facade_plan(),
+        }
+    }
+}
+
+/// The runner inputs a sealed demand owns in place of its runner's
+/// callbacks: whether the runner compiles the program's snapshot, and its
+/// own copy of the facade's bindings plan.
+pub(crate) struct Inputs {
+    compile_snapshot: bool,
+    facade: Box<[u8]>,
+}
+
 #[cfg(feature = "test-fixtures")]
 impl<B> Request<B> {
     pub(crate) fn fixture(brand: B, limits: &crate::limits::Limits) -> Self {
         let contract = crate::contract::fingerprint::Fingerprint([0x43; 32]);
         Self {
             _brand: brand,
-            #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract,
             api: crate::api::Fingerprint::from_bytes([0x41; 32]),
@@ -1284,7 +1310,6 @@ impl<'contract, B> Compiler<'contract, B> {
         let fingerprint = Fingerprint(surface.digest.finalize().into());
         Ok(Demand {
             _brand: self.brand,
-            #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract,
             api: self.contract.raw_graph().semantic_fingerprint(),
@@ -2091,7 +2116,6 @@ impl<B> Demand<Sealed, B> {
         result.map_err(|_| Error::Encoding)?;
         Ok(Self {
             _brand: brand,
-            #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract: fingerprint,
             api,
@@ -2136,10 +2160,35 @@ impl<B> Demand<Sealed, B> {
         &self.plans
     }
 
+    /// This demand owning its runner's inputs, which replace the runner's
+    /// callbacks for identity and rendering: `compile_snapshot` and a copy
+    /// of `facade`, precharged to this demand's account. The inputs are
+    /// not checked against the facade they name; a generation request
+    /// takes them only with the facade node they came from.
+    pub(crate) fn own_runner(
+        mut self,
+        compile_snapshot: bool,
+        facade: &[u8],
+    ) -> Result<Self, Error> {
+        if self.runner.is_some() {
+            return Err(Error::ForeignRunner);
+        }
+        self._allocation.retain(1, facade.len())?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(facade.len())
+            .map_err(|_| Error::Allocation)?;
+        bytes.extend_from_slice(facade);
+        self.runner = Some(Inputs {
+            compile_snapshot,
+            facade: bytes.into_boxed_slice(),
+        });
+        Ok(self)
+    }
+
     pub(crate) fn into_request(self) -> Request<B> {
         Request {
             _brand: self._brand,
-            #[cfg(not(target_arch = "wasm32"))]
             runner: self.runner,
             contract: self.contract,
             api: self.api,

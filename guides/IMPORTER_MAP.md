@@ -533,7 +533,7 @@ a free function, data at startup.
 | `api::Graph::{classify, classify_with_facade}` | `classify::cached::{classify, classify_facade}` | the cached entry becomes a pipeline function its callers call; the model's methods keep the uncached path | 8 |
 | `profile` (`generate`, `classify`, `evaluate`) | `profile::{cached, demand::cached}` | the same | 8 |
 | `surface::facade` (`encode`) | `surface::facade::cached` | the same | 8 |
-| `surface` (`runner: Option<runner::Inputs>`), `surface::runner`'s `impl Demand<Sealed, B>` and `impl Request<B>` | the host-side runner inputs | the impls become pipeline functions; the field's type moves down if the model reads it, else the field moves to a pipeline holder | 8 |
+| `surface` (`runner: Option<runner::Inputs>`), `surface::runner`'s `impl Demand<Sealed, B>` and `impl Request<B>` | the host-side runner inputs | split: the owned inputs the model reads (`compile_snapshot` and the facade plan's copy, with `Request::{compile_snapshot, facade_plan}`) move down as `surface::Inputs`, set by `Demand::own_runner`; the facade node they came from stays up in the pipeline holder `surface::runner::Selection`, minted by `Selection::{callbacks, trusted}`, whose `into_request` and `into_retained_request` check the profile's ancestry for `GenerationRequestKey::{new, evaluated, retained}` | 8 |
 | `bridge`'s `impl Demand<Sealed, B>` (`request`, `request_evaluated`, `request_retained`), and the key's struct, readers and digests in `bridge.rs` | `GenerationRequestKey`, `composition::profile::Pair`, `input::proof`, `node`, `store`, `host` | the pipeline's `bridge::key`, with `GenerationRequestKey::{new, evaluated, retained}` consuming the demand | 8 |
 | `classify::kept`'s `impl ClassifiedParts` | a model type | a pipeline function | 8 |
 | `supervisor::snapshot::freshness`'s `impl Bytes` | a model type | pipeline functions | 8 |
@@ -738,7 +738,7 @@ is the check.
 | `surface/identity.rs` | `driver_retained_bytes` | private | 11 |
 | `surface/instance.rs` | `with_impls`, `with_slots`, `with_function_items`, `with_event_mappers`, `borrowed`, `shared`, `mutable`, `once`, `selected` (2), `instantiated`, `normalized` | plain `pub` (rawr-package builds instances; the model's `surface` calls them) | 11 |
 | `surface/application.rs` | `encode_all`, `decode_all` | plain `pub` (the generator, rawr-package) | 5 |
-| `surface/runner.rs` | `with_trusted_runner` | plain `pub` in the pipeline (import-cli, the generator) | 5 |
+| `surface/runner.rs` | `with_trusted_runner` | went: `surface::runner::Selection::trusted`, plain `pub` in the pipeline (import-cli) | 5, 8 |
 | `test_fixture.rs` | `interleaved_support_outcomes`, `iced_profile_with_universe`, `projected_implementations` | plain `pub` under `test-fixtures` | 8 |
 
 The census behind these rows was a text search, and names like `entry`,

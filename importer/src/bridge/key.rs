@@ -4,7 +4,7 @@
 use sha2::{Digest as _, Sha256};
 
 use super::{profile, request, BuildRequestKey, Meaning};
-use crate::surface::{Demand, Sealed};
+use crate::surface::runner::Selection;
 
 const REQUEST_SCHEMA: u32 = 12;
 
@@ -27,7 +27,7 @@ impl<B: crate::surface::Runner> GenerationRequestKey<B> {
     /// demand, and complete normal-build evidence make. No executable
     /// authority exists at this stage.
     pub fn new(
-        demand: Demand<Sealed, B>,
+        demand: impl Into<Selection<B>>,
         native: crate::input::proof::Proof,
         profile: crate::profile::Proof,
         revision: crate::supervisor::Revision,
@@ -39,7 +39,7 @@ impl<B: crate::surface::Runner> GenerationRequestKey<B> {
     /// [`new`](Self::new), under a profile proof beside its
     /// generated-profile node, whose joins the runner's build reads.
     pub fn evaluated(
-        demand: Demand<Sealed, B>,
+        demand: impl Into<Selection<B>>,
         native: crate::input::proof::Proof,
         profile: crate::node::Evaluated<crate::profile::Proof>,
         revision: crate::supervisor::Revision,
@@ -51,14 +51,13 @@ impl<B: crate::surface::Runner> GenerationRequestKey<B> {
     /// [`new`](Self::new), continuing explicitly owned runner inputs with
     /// historical generated profile data.
     pub fn retained(
-        demand: Demand<Sealed, B>,
+        demand: impl Into<Selection<B>>,
         native: crate::input::proof::Proof,
         pair: crate::composition::profile::Pair,
         revision: crate::supervisor::Revision,
         generator: crate::generator::Version,
     ) -> Result<Self, request::Error> {
-        let request = demand.into_request();
-        request.require_retained_runner_profile(&pair)?;
+        let request = demand.into().into_retained_request(&pair)?;
         let (build, semantic) = keys(&request, &native, pair.proof.value(), generator)?;
         let profile = if matches!(&pair.demand, crate::node::staging::Owned::Current(_))
             && matches!(&pair.generated, crate::node::staging::Owned::Current(_))
@@ -82,14 +81,13 @@ impl<B: crate::surface::Runner> GenerationRequestKey<B> {
     }
 
     fn of_profile(
-        demand: Demand<Sealed, B>,
+        demand: impl Into<Selection<B>>,
         native: crate::input::proof::Proof,
         profile: profile::Profile,
         revision: crate::supervisor::Revision,
         generator: crate::generator::Version,
     ) -> Result<Self, request::Error> {
-        let request = demand.into_request();
-        request.require_runner_profile(profile.node_chain())?;
+        let request = demand.into().into_request(profile.node_chain())?;
         let (build, semantic) = keys(&request, &native, profile.value(), generator)?;
         Ok(Self {
             request,
@@ -536,7 +534,7 @@ fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
 /// runner harness used by the fresh-process full-DAG integration fixture.
 #[cfg(feature = "test-fixtures")]
 pub fn fixture_generation_from_demand<B: crate::surface::Runner>(
-    demand: Demand<Sealed, B>,
+    demand: crate::Demand<crate::Sealed, B>,
     profile: crate::profile::Proof,
     project: &std::path::Path,
     revision: crate::supervisor::Revision,
@@ -721,16 +719,20 @@ mod tests {
                 .seal()
                 .expect("fixture demand")
         };
+        let select = |compile_snapshot, facade, contract| {
+            crate::surface::runner::Selection::trusted(demand(), compile_snapshot, facade, contract)
+        };
         let ordinary = demand().into_request();
         let before = demand().cached_retained_usage();
-        let trusted = demand()
-            .with_trusted_runner(true, &facade, contract.value())
-            .expect("explicit trusted selection");
+        let trusted_demand =
+            select(true, &facade, contract.value()).expect("explicit trusted selection");
         assert_eq!(
-            trusted.cached_retained_usage(),
+            trusted_demand.demand().cached_retained_usage(),
             (before.0 + 1, before.1 + facade.bytes().len())
         );
-        let trusted = trusted.into_request();
+        let trusted = trusted_demand
+            .into_request(Some(facade.node_chain()))
+            .expect("exact facade in profile closure");
         let harness = crate::input::proof::Proof::fixture_runner_harness_manifest(&root)
             .expect("fixture harness manifest");
         std::fs::write(
@@ -741,9 +743,6 @@ mod tests {
         let native = crate::input::proof::Proof::fixture_runner_harness(&root)
             .expect("real fixture harness");
         let profile = crate::profile::Proof::neutral();
-        trusted
-            .require_runner_profile(Some(facade.node_chain()))
-            .expect("exact facade in profile closure");
         let trusted_digest = super::semantic_digest(&trusted).expect("owned digest");
         let harness = native
             .runner_harness(trusted.allocation.limits().1)
@@ -785,10 +784,10 @@ mod tests {
             build_request_key(&ordinary, &native, &profile, GENERATOR).expect("ordinary build key"),
         );
 
-        let alternate_mode = demand()
-            .with_trusted_runner(false, &facade, contract.value())
+        let alternate_mode = select(false, &facade, contract.value())
             .expect("owned noncompiling mode")
-            .into_request();
+            .into_request(Some(facade.node_chain()))
+            .expect("exact facade in profile closure");
         assert_ne!(
             trusted_digest,
             super::semantic_digest(&alternate_mode).expect("mode identity")
@@ -796,11 +795,26 @@ mod tests {
         assert!(trusted_render != render(&alternate_mode).expect("mode rendering"));
         assert!(matches!(
             demand()
-                .with_trusted_runner(true, &facade, contract.value())
+                .own_runner(true, facade.bytes())
                 .expect("first selection")
-                .with_trusted_runner(true, &facade, contract.value()),
+                .own_runner(true, facade.bytes()),
             Err(crate::surface::Error::ForeignRunner)
         ));
+        // Owned inputs without the facade node they came from make no request.
+        let unproven = crate::surface::runner::Selection::callbacks(
+            demand()
+                .own_runner(true, facade.bytes())
+                .expect("owned inputs"),
+        );
+        assert_eq!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                unproven.into_request(None).map(drop).map_err(drop)
+            }))
+            .expect_err("owned inputs without their facade node panic")
+            .downcast_ref::<String>()
+            .map(String::as_str),
+            Some("the generated Rust disagrees with the crates on owned runner bindings ancestry")
+        );
         // A distinct admitted parent in the same account prevents the two
         // different fixture graphs from aliasing the original cache recipe.
         let other_parent = facade.node_chain().clone();
@@ -813,7 +827,7 @@ mod tests {
         let other_facade = crate::surface::facade::cached::Cached::encode(other_contract.value())
             .expect("same account alternate facade");
         assert!(matches!(
-            demand().with_trusted_runner(true, &other_facade, contract.value()),
+            select(true, &other_facade, contract.value()),
             Err(crate::surface::Error::ForeignRunner)
         ));
 
@@ -825,18 +839,21 @@ mod tests {
         let foreign_facade = crate::surface::facade::cached::Cached::encode(foreign.value())
             .expect("foreign facade");
         assert!(matches!(
-            demand().with_trusted_runner(true, &foreign_facade, contract.value()),
+            select(true, &foreign_facade, contract.value()),
             Err(crate::surface::Error::ForeignRunner)
         ));
         assert!(matches!(
-            demand().with_trusted_runner(true, &facade, foreign.value()),
+            select(true, &facade, foreign.value()),
             Err(crate::surface::Error::ForeignRunner)
         ));
         let ancestry = |profile: &crate::node::Chain| {
+            let selection =
+                select(true, &facade, contract.value()).expect("explicit trusted selection");
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                trusted
-                    .require_runner_profile(Some(profile))
-                    .map_err(|_| ())
+                selection
+                    .into_request(Some(profile))
+                    .map(drop)
+                    .map_err(drop)
             }))
             .expect_err("a profile from another build panics")
             .downcast_ref::<String>()

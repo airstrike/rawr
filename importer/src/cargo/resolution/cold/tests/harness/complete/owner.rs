@@ -1164,11 +1164,15 @@ fn derived_suffix(
     );
     let generated =
         crate::composition::profile::prepare_retained(adapter, &profile, &checked).unwrap();
-    let symbolic = checked
-        .replay_demand((), contract.value().value(), source, limits)
-        .unwrap()
-        .with_trusted_runner(false, &facade, contract.value())
-        .unwrap();
+    let symbolic = crate::surface::runner::Selection::trusted(
+        checked
+            .replay_demand((), contract.value().value(), source, limits)
+            .unwrap(),
+        false,
+        &facade,
+        contract.value(),
+    )
+    .unwrap();
     let contents = [
         contract.value().chain().parent().content(),
         profile.chain().parent().content(),
@@ -1606,13 +1610,17 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
         |contract, _, _| Ok::<_, ()>((seal(contract, source), ApiChecked)),
     )
     .unwrap();
-    let cold = checked
-        .replay_demand((), contract.value().value(), source, &limits)
-        .unwrap()
-        .with_trusted_runner(true, &facade, contract.value())
-        .unwrap();
-    crate::composition::record_resolved(&contract, &cold, &adapter, &policy).unwrap();
-    let plans = serde_json::to_vec(cold.adapter_plans()).unwrap();
+    let cold = crate::surface::runner::Selection::trusted(
+        checked
+            .replay_demand((), contract.value().value(), source, &limits)
+            .unwrap(),
+        true,
+        &facade,
+        contract.value(),
+    )
+    .unwrap();
+    crate::composition::record_resolved(&contract, cold.demand(), &adapter, &policy).unwrap();
+    let plans = serde_json::to_vec(cold.demand().adapter_plans()).unwrap();
     let native = contract.into_native_proof();
     let request = || {
         let mut request = Fixture::request(&root, context.environment().clone());
@@ -1637,18 +1645,24 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
             panic!("unchanged inputs reuse the resolved demand");
         };
         eprintln!("resolved warm hit: {:?}", started.elapsed());
-        assert_eq!(warm.demand.canonical_bytes(), cold.canonical_bytes());
-        assert_eq!(warm.demand.fingerprint(), cold.fingerprint());
         assert_eq!(
-            warm.demand.contract_fingerprint(),
-            cold.contract_fingerprint()
+            warm.demand.demand().canonical_bytes(),
+            cold.demand().canonical_bytes()
         );
         assert_eq!(
-            warm.demand.cached_retained_usage(),
-            cold.cached_retained_usage()
+            warm.demand.demand().fingerprint(),
+            cold.demand().fingerprint()
         );
         assert_eq!(
-            serde_json::to_vec(warm.demand.adapter_plans()).unwrap(),
+            warm.demand.demand().contract_fingerprint(),
+            cold.demand().contract_fingerprint()
+        );
+        assert_eq!(
+            warm.demand.demand().cached_retained_usage(),
+            cold.demand().cached_retained_usage()
+        );
+        assert_eq!(
+            serde_json::to_vec(warm.demand.demand().adapter_plans()).unwrap(),
             plans
         );
         assert_eq!(
@@ -1663,7 +1677,11 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
             native.native().unwrap().as_bytes()
         );
         assert!(warm.native.watch().eq(native.watch()));
-        let (warm, cold) = (warm.demand.into_request(), cold.into_request());
+        let warm = warm
+            .demand
+            .into_request(Some(warm.facade.node_chain()))
+            .unwrap();
+        let cold = cold.into_request(Some(facade.node_chain())).unwrap();
         assert_eq!(
             crate::bridge::semantic_digest(&warm).unwrap(),
             crate::bridge::semantic_digest(&cold).unwrap()
@@ -1741,13 +1759,18 @@ fn a_forged_stale_profile_entry_panics_in_the_warm_launch() {
         .unwrap()
     };
     let completed = complete(retain(request, script));
-    let cold = completed
-        .checked
-        .replay_demand((), completed.contract.value().value(), source, &limits)
-        .unwrap()
-        .with_trusted_runner(true, &completed.facade, completed.contract.value())
+    let cold = crate::surface::runner::Selection::trusted(
+        completed
+            .checked
+            .replay_demand((), completed.contract.value().value(), source, &limits)
+            .unwrap(),
+        true,
+        &completed.facade,
+        completed.contract.value(),
+    )
+    .unwrap();
+    crate::composition::record_resolved(&completed.contract, cold.demand(), &adapter, &policy)
         .unwrap();
-    crate::composition::record_resolved(&completed.contract, &cold, &adapter, &policy).unwrap();
     drop((completed, cold));
     let request = || {
         let mut request = Fixture::request(&root, context.environment().clone());

@@ -88,7 +88,7 @@ impl Lookup<'_> {
 /// One resolved warm launch: the same values the full path hands its consumer.
 pub struct Warm<B> {
     /// Sealed demand with the trusted runner inputs selected.
-    pub demand: crate::Demand<crate::Sealed, B>,
+    pub demand: surface::runner::Selection<B>,
     /// Framework profile contract under its current node.
     pub profile: node::Evaluated<crate::profile::Contract>,
     /// Canonical compiler facade.
@@ -247,9 +247,10 @@ where
             snapshot,
             limits,
         )
-        .map_err(checked::Evaluation::Cache)?
-        .with_trusted_runner_parts(true, &facade, contract, &generic)
-        .map_err(|error| checked::Evaluation::Cache(checked::Error::Surface(error)))?;
+        .map_err(checked::Evaluation::Cache)?;
+    let demand =
+        surface::runner::Selection::trusted_parts(demand, true, &facade, contract, &generic)
+            .map_err(|error| checked::Evaluation::Cache(checked::Error::Surface(error)))?;
     let checked = <checked::Retained as checked::retained::Output>::complete(
         context,
         Owned::Current(checked),

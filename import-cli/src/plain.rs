@@ -1511,11 +1511,21 @@ fn prepare_round(
                 let brand = rawr_package::import::Brand::replay(&facade).map_err(Error::other)?;
                 let demand = cached
                     .replay_demand(brand, contract.value().value(), expected, &limits)
-                    .map_err(Error::cache)?
-                    .with_trusted_runner(true, &facade, contract.value())
-                    .map_err(Error::other)?;
-                rawr_import::composition::record_resolved(&contract, &demand, adapter, &policy)
-                    .map_err(Error::other)?;
+                    .map_err(Error::cache)?;
+                let demand = rawr_import::surface::runner::Selection::trusted(
+                    demand,
+                    true,
+                    &facade,
+                    contract.value(),
+                )
+                .map_err(Error::other)?;
+                rawr_import::composition::record_resolved(
+                    &contract,
+                    demand.demand(),
+                    adapter,
+                    &policy,
+                )
+                .map_err(Error::other)?;
                 (
                     demand,
                     profile_contract,
@@ -1527,7 +1537,7 @@ fn prepare_round(
     };
     // Remember whether this program's check depends on proved applications,
     // so its next run keys the check by the facts it then has.
-    if demand.application_catalogs().is_empty() {
+    if demand.demand().application_catalogs().is_empty() {
         let _ = std::fs::remove_file(&applied);
     } else if keyed.is_none() {
         mark(&applied);
