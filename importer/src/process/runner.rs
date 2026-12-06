@@ -261,7 +261,7 @@ impl Owner {
         }
         Ok(Self {
             root,
-            rawr: crate::location::rawr_directory_here(&runtime_root),
+            rawr: rawr_location::rawr_directory_here(&runtime_root),
             project: runtime_root,
             lifecycle,
             program: None,

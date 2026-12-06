@@ -598,7 +598,7 @@ impl Entry {
     /// each of its paths is.
     fn written(&self, outputs: &[PathBuf]) -> bool {
         let under = |path: &str| {
-            let path = crate::location::resolved(Path::new(path));
+            let path = rawr_location::resolved(Path::new(path));
             outputs.iter().any(|output| path.starts_with(output))
         };
         match self {
@@ -988,7 +988,7 @@ impl Proof {
     /// changed or gone. `None` when every entry is the same.
     ///
     /// What a build wrote is never named: an entry under `outputs`, the
-    /// directories builds write ([`crate::location::outputs_here`]), and
+    /// directories builds write ([`rawr_location::outputs_here`]), and
     /// the generated runner's own files, which each build places in an
     /// execution of its own under Rawr's store (#1890). Their place moves
     /// with every build, and what they hold follows from the inputs named.

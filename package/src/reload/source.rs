@@ -273,12 +273,12 @@ impl Inputs {
     /// A proof keeps each path as Cargo spelled it, which may hold `..`
     /// (a relative target directory, a `package.workspace` redirect). Each
     /// is watched where that spelling reaches, the one identity a change to
-    /// it has ([`rawr_import::location::resolved`]).
+    /// it has ([`rawr_location::resolved`]).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[doc(hidden)]
     #[must_use]
     pub fn imported(imported: impl IntoIterator<Item = rawr_import::input::proof::Watch>) -> Self {
-        use rawr_import::location::resolved;
+        use rawr_location::resolved;
         let mut paths = BTreeSet::new();
         let mut trees = BTreeSet::new();
         for input in imported {
@@ -291,7 +291,7 @@ impl Inputs {
     }
 
     /// These inputs less what lies under `outputs`, the directories builds
-    /// write ([`rawr_import::location::outputs_here`]): a change there is a
+    /// write ([`rawr_location::outputs_here`]): a change there is a
     /// build's own write, rawr's copies of the marked files among them,
     /// never a save. A tree that holds an output is watched as its entries
     /// beside the path down to it, so the watcher never covers the output.
@@ -344,7 +344,7 @@ impl Inputs {
     }
 
     /// These inputs with Cargo's registry and git `checkouts`
-    /// ([`rawr_import::location::checkouts_here`]) left unwatched. Their
+    /// ([`rawr_location::checkouts_here`]) left unwatched. Their
     /// sources never change while a program runs: a changed dependency is
     /// a new checkout, which a changed `Cargo.lock` names. The files under
     /// them stay inputs.

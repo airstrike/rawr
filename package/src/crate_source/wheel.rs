@@ -39,7 +39,7 @@ fn record_in(
     directory: &Path,
     prepared: &str,
 ) -> env::Registration {
-    let rawr = rawr_import::location::rawr_directory_here(directory);
+    let rawr = rawr_location::rawr_directory_here(directory);
     let keys = env::Keys::read(&rawr).ok().flatten();
     let mut cells = super::reach::cell::Cells::new(linked.clone(), directory, home.join("edges"));
     let wheels = reached(graph, root)
@@ -189,7 +189,7 @@ mod tests {
     /// The wheels `project` reaches, recorded in `home` after the importer
     /// left `keys` for its dependency `shared`.
     fn recorded(home: &Path, project: &Path, shared: &str) -> Vec<String> {
-        let rawr = rawr_import::location::rawr_directory_here(project);
+        let rawr = rawr_location::rawr_directory_here(project);
         let mut keys = env::Keys::default();
         keys.set_format("protocol", "1");
         keys.insert(shared, env::Kind::Extraction, "table");

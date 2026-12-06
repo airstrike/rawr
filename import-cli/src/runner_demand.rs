@@ -51,7 +51,7 @@ pub(crate) fn own(remembered: &[Demanded], seed: &[Demanded]) -> Vec<Demanded> {
 /// Where the project at `project` keeps its last runner's native items,
 /// and the paths beside them.
 fn location(project: &Path) -> (PathBuf, PathBuf) {
-    location_in(&rawr_import::location::rawr_directory_here(project))
+    location_in(&rawr_location::rawr_directory_here(project))
 }
 
 /// [`location`] for the project whose Rawr directory is `directory`.

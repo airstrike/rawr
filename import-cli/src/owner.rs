@@ -1023,7 +1023,7 @@ fn session(
                             Some(manifests.restart_line(&next_manifests))
                         } else if announced.as_ref() != Some(&next_manifests) {
                             manifests.restart_reason(&next_manifests, || {
-                                let outputs = rawr_import::location::outputs_here(&project);
+                                let outputs = rawr_location::outputs_here(&project);
                                 lane.native_change(&miss, &outputs)
                             })
                         } else {
@@ -1271,10 +1271,7 @@ fn grow<B: rawr_import::surface::Runner>(
     Box<Manifest<Generated, B>>,
 > {
     let began = Instant::now();
-    let Some(outputs) = rawr_import::location::outputs_here(project)
-        .first()
-        .cloned()
-    else {
+    let Some(outputs) = rawr_location::outputs_here(project).first().cloned() else {
         return Err(Box::new(generated));
     };
     let grown = lane

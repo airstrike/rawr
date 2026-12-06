@@ -252,7 +252,7 @@ fn a_change_under_target_rawr_triggers_nothing() {
     let fixture = Fixture::new();
     let native = fixture.root.join("native.rs");
     fs::write(&native, "pub fn value() -> i64 { 1 }\n").unwrap();
-    let target = rawr_import::location::outputs_here(&fixture.root)[0].clone();
+    let target = rawr_location::outputs_here(&fixture.root)[0].clone();
     let generated = target.join("rawr/store/executions/0a1b/generated/final");
     let lock = generated.join("Cargo.lock");
     let kept = target.join("rawr/crate/src/main.rs");

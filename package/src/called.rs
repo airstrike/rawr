@@ -49,7 +49,7 @@ pub struct Used<'u> {
 
 /// Where the project at `root` keeps its record.
 fn location(root: &Path) -> PathBuf {
-    location_in(&rawr_import::location::rawr_directory_here(root))
+    location_in(&rawr_location::rawr_directory_here(root))
 }
 
 /// Where the project whose Rawr directory is `rawr` keeps its record.
@@ -188,7 +188,7 @@ mod tests {
         // The types native code holds but never opens are the last
         // check's: a check that finds them changed, more or fewer, writes
         // them and says the copy is written again.
-        let rawr = rawr_import::location::rawr_directory_here(&root);
+        let rawr = rawr_location::rawr_directory_here(&root);
         let opaque: BTreeSet<String> = named(&["home::State"]);
         let found = Used {
             named: &view,

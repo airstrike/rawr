@@ -1527,7 +1527,7 @@ impl Rounds {
     /// with the records kept there now: a round that grew them reads them
     /// next (D1140.2), where the snapshot holds those its check read.
     pub(crate) fn kept(&self) -> (std::path::PathBuf, String) {
-        let rawr = rawr_import::location::rawr_directory_here(&self.project);
+        let rawr = rawr_location::rawr_directory_here(&self.project);
         (
             super::crate_source::records_path(&rawr),
             super::crate_source::records_kept(&rawr),
@@ -1607,7 +1607,7 @@ fn grown(
     cause: &super::crate_source::Cause,
     seeds: &[(Box<[ImmutableString]>, String)],
 ) -> Option<super::Error> {
-    let rawr = rawr_import::location::rawr_directory_here(project);
+    let rawr = rawr_location::rawr_directory_here(project);
     if seeds.is_empty() || !super::crate_source::keep_in(&rawr, &records.items, cause, seeds) {
         return None;
     }

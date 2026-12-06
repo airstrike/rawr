@@ -199,8 +199,8 @@ pub(crate) fn native_inputs(
     watch: impl IntoIterator<Item = rawr_import::input::proof::Watch>,
 ) -> source::Inputs {
     source::Inputs::imported(watch)
-        .outside(&rawr_import::location::outputs_here(project))
-        .with_checkouts(&rawr_import::location::checkouts_here())
+        .outside(&rawr_location::outputs_here(project))
+        .with_checkouts(&rawr_location::checkouts_here())
 }
 
 /// What a resident save watches: the running native build's inputs,
@@ -425,7 +425,7 @@ impl Work {
             roots: rawr_watch::derived_roots(),
             compared: rawr_package::compare_reads(),
             loads: rawr_package::Graph::loads(),
-            resolved: rawr_import::location::resolutions(),
+            resolved: rawr_location::resolutions(),
         }
     }
 
@@ -440,7 +440,7 @@ impl Work {
             "rawr-import: a save compare-read {} copies, loaded the program {} times, resolved the Rawr directory {} times",
             rawr_package::compare_reads() - self.compared,
             rawr_package::Graph::loads() - self.loads,
-            rawr_import::location::resolutions() - self.resolved,
+            rawr_location::resolutions() - self.resolved,
         ));
     }
 

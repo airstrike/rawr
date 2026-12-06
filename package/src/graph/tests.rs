@@ -338,7 +338,7 @@ fn a_body_edit_makes_no_crate_modules_text_again() {
     let root = fs::canonicalize(root).unwrap();
     let entry = root.join("src/main.rs");
     // A check found that `helper`'s call runs `twice` from source.
-    let rawr = rawr_import::location::rawr_directory_here(&root);
+    let rawr = rawr_location::rawr_directory_here(&root);
     let helper = program_item(&entry, main, main.find("twice").unwrap()).unwrap();
     let shapes = ["parts", "shapes"].map(ImmutableString::from);
     assert!(keep_in(

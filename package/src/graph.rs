@@ -1171,9 +1171,9 @@ impl Graph {
     /// The project's Rawr directory: the one kept, or resolved now.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn rawr_directory(&self) -> PathBuf {
-        self.rawr.clone().unwrap_or_else(|| {
-            rawr_import::location::rawr_directory_here(self.entry_package().root())
-        })
+        self.rawr
+            .clone()
+            .unwrap_or_else(|| rawr_location::rawr_directory_here(self.entry_package().root()))
     }
 
     /// The root of the package `target` selects: the project's root, or for
@@ -2122,8 +2122,7 @@ impl<'a> Builder<'a> {
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         let (modules, prepared, included, copies) = match &self.packages[package.0].cargo {
             Some(cargo) => {
-                let rawr =
-                    rawr_import::location::rawr_directory_here(&self.packages[package.0].root);
+                let rawr = rawr_location::rawr_directory_here(&self.packages[package.0].root);
                 let name = &self.packages[package.0].name;
                 let key = program_key(&self.sources, name);
                 // The concrete items the linked crates' generic bodies

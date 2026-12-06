@@ -667,7 +667,7 @@ pub fn outline(circle: &Circle) -> f64 {
         let root = std::fs::canonicalize(root).unwrap();
         let entry = root.join("src/main.rs");
         // A check found that `helper`'s call runs `twice` from source.
-        let rawr = rawr_import::location::rawr_directory_here(&root);
+        let rawr = rawr_location::rawr_directory_here(&root);
         let helper = program_item(&entry, main, main.find("twice").unwrap()).unwrap();
         let shapes = ["parts", "shapes"].map(ImmutableString::from);
         assert!(keep_in(

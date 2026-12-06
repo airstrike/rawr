@@ -427,7 +427,7 @@ fn write_here(line: &str) {
 /// Start showing progress for one launch of the project at `project`, to
 /// its [`finish`], with `step`, the work the launch begins with.
 pub fn begin(project: &Path, step: &'static str) {
-    let file = crate::location::rawr_directory_here(project).join("cache/progress");
+    let file = rawr_location::rawr_directory_here(project).join("cache/progress");
     let previous = std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| parse(&text));

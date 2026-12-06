@@ -10,11 +10,14 @@
 
 pub mod copy;
 pub mod env;
+mod here;
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use toml_edit::DocumentMut;
+
+pub use here::{checkouts_here, outputs_here, rawr_directory_here, resolutions};
 
 /// The project's Cargo target directory: `CARGO_TARGET_DIR`, then
 /// `CARGO_BUILD_TARGET_DIR`, then `build.target-dir` from the Cargo config files
@@ -223,12 +226,14 @@ fn configured(path: &Path, key: &str) -> Option<String> {
 /// `<target>/rawr/members/<path>` for a member elsewhere in a workspace,
 /// `<path>` being the member's directory under the workspace root. Members
 /// share the workspace's target directory, as under Cargo, and each keeps
-/// its own runner, crate and store.
+/// its own runner, crate and store. Each call counts toward
+/// [`resolutions`].
 pub fn rawr_directory<'a>(
     project: &Path,
     environment: impl Fn(&str) -> Option<&'a str>,
     cargo_home: Option<&Path>,
 ) -> PathBuf {
+    here::resolved_one();
     rawr_directory_in(&target_directory(project, environment, cargo_home), project)
 }
 

@@ -40,7 +40,7 @@ impl Writer {
             path: project.to_path_buf(),
             source,
         })?;
-        let root = crate::location::rawr_directory_here(&project).join("cache/runners");
+        let root = rawr_location::rawr_directory_here(&project).join("cache/runners");
         std::fs::create_dir_all(&root).map_err(|source| entry::Error::Io {
             operation: "create runner cache",
             path: root.clone(),

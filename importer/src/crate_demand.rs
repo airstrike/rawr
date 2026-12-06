@@ -121,7 +121,7 @@ fn file(rawr: &Path) -> PathBuf {
 /// The remembered demand, joined; empty when the file is missing or malformed.
 #[must_use]
 pub fn load(project: &Path) -> Vec<Demanded> {
-    load_in(&crate::location::rawr_directory_here(project))
+    load_in(&rawr_location::rawr_directory_here(project))
 }
 
 /// [`load`] for the project whose Rawr directory is `rawr`.
@@ -172,7 +172,7 @@ pub fn line(demanded: &Demanded) -> String {
 /// Replace the remembered demand with `paths`, joined, written atomically.
 /// A write failure only costs the next preparation one rediscovery.
 pub fn store(project: &Path, paths: &[Demanded]) {
-    store_in(&crate::location::rawr_directory_here(project), paths);
+    store_in(&rawr_location::rawr_directory_here(project), paths);
 }
 
 /// [`store`] for the project whose Rawr directory is `rawr`.

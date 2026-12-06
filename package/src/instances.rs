@@ -85,7 +85,7 @@ fn decode(build: &str, bytes: &[u8]) -> Record {
 ///
 /// The record can't be written.
 pub fn store(root: &Path, record: &Record) -> io::Result<bool> {
-    store_in(&rawr_import::location::rawr_directory_here(root), record)
+    store_in(&rawr_location::rawr_directory_here(root), record)
 }
 
 /// [`store`] for the project whose Rawr directory is `rawr`.
@@ -118,7 +118,7 @@ pub fn store_in(rawr: &Path, record: &Record) -> io::Result<bool> {
 ///
 /// The record can't be written.
 pub fn adopt(root: &Path) -> io::Result<()> {
-    adopt_in(&rawr_import::location::rawr_directory_here(root))
+    adopt_in(&rawr_location::rawr_directory_here(root))
 }
 
 /// [`adopt`] for the project whose Rawr directory is `rawr`.
@@ -155,7 +155,7 @@ pub fn adopt_in(rawr: &Path) -> io::Result<()> {
 /// The record the project at `root` keeps, or none.
 #[must_use]
 pub fn kept(root: &Path) -> Record {
-    kept_in(&rawr_import::location::rawr_directory_here(root))
+    kept_in(&rawr_location::rawr_directory_here(root))
 }
 
 /// [`kept`] for the project whose Rawr directory is `rawr`.
@@ -247,7 +247,7 @@ mod tests {
             name: "(app::Message,)".into(),
             types: vec!["crate::Message".into()],
         }]);
-        let location = super::location_in(&rawr_import::location::rawr_directory_here(&root));
+        let location = super::location_in(&rawr_location::rawr_directory_here(&root));
         std::fs::create_dir_all(location.parent().expect("the record has a directory"))
             .expect("the directory is written");
         let other = "f".repeat(64);

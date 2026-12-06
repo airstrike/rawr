@@ -872,7 +872,7 @@ impl Copies {
         match &self.directory {
             Some((kept, directory)) if kept == root => directory.clone(),
             _ => {
-                let directory = rawr_import::location::rawr_directory_here(root);
+                let directory = rawr_location::rawr_directory_here(root);
                 self.directory = Some((root.to_path_buf(), directory.clone()));
                 directory
             }
