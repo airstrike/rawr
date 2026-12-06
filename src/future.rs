@@ -24,6 +24,3 @@ mod items;
 pub use items::Items;
 mod runtime;
 pub use runtime::*;
-
-#[cfg(test)]
-mod tests;

@@ -11,15 +11,15 @@ struct Program {
     runtime: Shared<host::runtime::Registry>,
 }
 
-impl super::Host for Program {
+impl crate::future::Host for Program {
     fn invoke(&self, function: &item::Value, arguments: &mut [Dynamic]) -> RawrResultOf<Dynamic> {
         self.authority
             .invoke_bound(function, arguments, self.runtime.clone())
-            .map_err(|error| super::error(error.to_string()))
+            .map_err(|error| crate::future::error(error.to_string()))
     }
 
     #[cfg(feature = "rust-import")]
-    fn share(&self) -> Option<super::Program> {
+    fn share(&self) -> Option<crate::future::Program> {
         Some(crate::island::shared(Shared::new(
             crate::reload::BoundCatalog::new(self.authority.clone(), self.runtime.clone()),
         )))
@@ -30,13 +30,15 @@ impl super::Host for Program {
 fn main_of(source: &str) -> Dynamic {
     let mut engine = Engine::new();
     engine
-        .register_host_facade(super::facade::definition().unwrap())
+        .register_host_facade(crate::future::facade::definition().unwrap())
         .unwrap();
     let engine = Shared::new(engine);
     let authority = crate::program::compile::authority(&engine, source)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut registry = host::runtime::Registry::new();
-    registry.install(super::facade::runtime().unwrap()).unwrap();
+    registry
+        .install(crate::future::facade::runtime().unwrap())
+        .unwrap();
     let program = Program {
         authority,
         runtime: Shared::new(registry),
@@ -51,12 +53,12 @@ fn main_of(source: &str) -> Dynamic {
         .authority
         .invoke_bound(&main, &mut [], program.runtime.clone())
         .unwrap_or_else(|error| panic!("{error}"));
-    super::serve(Rc::new(program));
+    crate::future::serve(Rc::new(program));
     future
 }
 
 fn block_on(future: Dynamic) -> RawrResultOf<Dynamic> {
-    let mut script = future.cast::<super::Future>().into_script();
+    let mut script = future.cast::<crate::future::Future>().into_script();
     let mut cx = Context::from_waker(Waker::noop());
     match script.poll_output(&mut cx) {
         Poll::Ready(output) => output,
@@ -91,7 +93,10 @@ fn a_step_that_fails_ends_the_future_with_its_message() {
         "#,
     );
     let error = block_on(future).unwrap_err();
-    assert!(super::message(&error).contains("no luck"), "{error}");
+    assert!(
+        crate::future::message(&error).contains("no luck"),
+        "{error}"
+    );
 }
 
 /// A `move` closure `poll_fn` calls keeps what each call changed in what
@@ -115,7 +120,7 @@ fn poll_fn_keeps_what_its_move_closure_changed() {
         }
         "#,
     );
-    let mut script = future.cast::<super::Future>().into_script();
+    let mut script = future.cast::<crate::future::Future>().into_script();
     let mut cx = Context::from_waker(Waker::noop());
     for _ in 0..5 {
         if let Poll::Ready(output) = script.poll_output(&mut cx) {
@@ -131,14 +136,16 @@ fn poll_fn_keeps_what_its_move_closure_changed() {
 fn served_main(source: &str) -> Dynamic {
     let mut engine = Engine::new();
     engine
-        .register_host_facade(super::facade::definition().unwrap())
+        .register_host_facade(crate::future::facade::definition().unwrap())
         .unwrap();
     let authority = crate::program::compile::authority(&Shared::new(engine), source)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut registry = host::runtime::Registry::new();
-    registry.install(super::facade::runtime().unwrap()).unwrap();
+    registry
+        .install(crate::future::facade::runtime().unwrap())
+        .unwrap();
     let runtime = Shared::new(registry);
-    super::serve(Rc::new(Program {
+    crate::future::serve(Rc::new(Program {
         authority: authority.clone(),
         runtime: runtime.clone(),
     }));
@@ -331,7 +338,7 @@ fn awaiting_a_future_bound_parameter_gives_its_output() {
 fn try_join_is_not_yet_in_a_program_without_iced() {
     let mut engine = Engine::new();
     engine
-        .register_host_facade(super::facade::definition().unwrap())
+        .register_host_facade(crate::future::facade::definition().unwrap())
         .unwrap();
     let error = crate::program::compile::authority(
         &Shared::new(engine),
@@ -345,7 +352,7 @@ fn try_join_is_not_yet_in_a_program_without_iced() {
 
 /// Poll `script` to its end on this thread, parking between wakes.
 #[cfg(feature = "rust-import")]
-fn block_on_here(script: super::Script) -> crate::Value {
+fn block_on_here(script: crate::future::Script) -> crate::Value {
     struct Unpark(std::thread::Thread);
     impl std::task::Wake for Unpark {
         fn wake(self: std::sync::Arc<Self>) {
@@ -401,7 +408,7 @@ impl Drop for Token {
 #[cfg(feature = "rust-import")]
 fn testing() -> (host::facade::Definition, host::runtime::Facade) {
     use host::{facade, item, signature, type_ref};
-    let core = super::facade::definition().unwrap();
+    let core = crate::future::facade::definition().unwrap();
     let future = core.export_type("future::Future").unwrap();
     let mut builder = facade::Builder::new("testing", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<Token>("Token", &[], &[]).unwrap();
@@ -437,8 +444,8 @@ fn testing() -> (host::facade::Definition, host::runtime::Facade) {
         .unwrap();
     runtime
         .bind_with_context("testing::pending", |_, _| {
-            Ok(Dynamic::from(super::Future::native(|| {
-                Box::pin(std::future::pending::<super::Finish>())
+            Ok(Dynamic::from(crate::future::Future::native(|| {
+                Box::pin(std::future::pending::<crate::future::Finish>())
             })))
         })
         .unwrap();
@@ -451,21 +458,23 @@ fn testing() -> (host::facade::Definition, host::runtime::Facade) {
 /// The futures of `functions` in `source`, compiled with the core future and
 /// the testing host, whose program this thread then owns.
 #[cfg(feature = "rust-import")]
-fn futures_with_testing(source: &str, functions: &[&str]) -> Vec<super::Future> {
+fn futures_with_testing(source: &str, functions: &[&str]) -> Vec<crate::future::Future> {
     let (definition, runtime) = testing();
     let mut engine = Engine::new();
     engine
-        .register_host_facade(super::facade::definition().unwrap())
+        .register_host_facade(crate::future::facade::definition().unwrap())
         .unwrap();
     engine.register_host_facade(definition).unwrap();
     let engine = Shared::new(engine);
     let mut registry = host::runtime::Registry::new();
-    registry.install(super::facade::runtime().unwrap()).unwrap();
+    registry
+        .install(crate::future::facade::runtime().unwrap())
+        .unwrap();
     registry.install(runtime).unwrap();
     let registry = Shared::new(registry);
     let authority = crate::program::compile::authority(&engine, source)
         .unwrap_or_else(|error| panic!("{error}"));
-    super::serve(Rc::new(Program {
+    crate::future::serve(Rc::new(Program {
         authority: authority.clone(),
         runtime: registry.clone(),
     }));
@@ -480,7 +489,7 @@ fn futures_with_testing(source: &str, functions: &[&str]) -> Vec<super::Future> 
             authority
                 .invoke_bound(&function, &mut [], registry.clone())
                 .unwrap_or_else(|error| panic!("{error}"))
-                .cast::<super::Future>()
+                .cast::<crate::future::Future>()
         })
         .collect()
 }
@@ -522,10 +531,10 @@ fn steps_polled_elsewhere_queue_for_the_owner_which_drains_them() {
     let script = alone.into_script();
     let alone = std::thread::spawn(move || block_on_here(script)).join();
     assert_eq!(alone.unwrap().into_inner().as_int().unwrap(), 10);
-    super::drive(Waker::noop());
-    let off_owner = |future: super::Future, polls: usize| {
+    crate::future::drive(Waker::noop());
+    let off_owner = |future: crate::future::Future, polls: usize| {
         std::thread::spawn(move || {
-            assert!(!super::owns());
+            assert!(!crate::future::owns());
             let mut script = future.into_script();
             let mut cx = Context::from_waker(Waker::noop());
             for _ in 0..polls {
@@ -538,12 +547,12 @@ fn steps_polled_elsewhere_queue_for_the_owner_which_drains_them() {
 
     // Polled once elsewhere, then dropped there: its queued step never runs.
     drop(off_owner(cancelled, 1).unwrap());
-    super::drain();
+    crate::future::drain();
     assert_eq!(STEPS.load(SeqCst), 0);
 
     // A step that panics on the owner panics its poller with the payload.
     let script = off_owner(panicking, 1).unwrap();
-    super::drain();
+    crate::future::drain();
     let panicked = std::thread::spawn(move || {
         let mut script = script;
         let mut cx = Context::from_waker(Waker::noop());
@@ -556,7 +565,7 @@ fn steps_polled_elsewhere_queue_for_the_owner_which_drains_them() {
     // Suspended in a `for` loop, then dropped on another thread: its
     // iterator, and the token left in it, drop on the owner.
     let script = off_owner(held, 1).unwrap();
-    super::drain();
+    crate::future::drain();
     let script = std::thread::spawn(move || {
         let mut script = script;
         let mut cx = Context::from_waker(Waker::noop());
@@ -567,17 +576,17 @@ fn steps_polled_elsewhere_queue_for_the_owner_which_drains_them() {
     .unwrap();
     assert_eq!(LIVE.load(SeqCst), 2);
     std::thread::spawn(move || drop(script)).join().unwrap();
-    super::drain();
+    crate::future::drain();
     assert_eq!(LIVE.load(SeqCst), 0);
 
     // A whole program polled elsewhere runs each step on the owner.
     let script = joined.into_script();
     let poller = std::thread::spawn(move || block_on_here(script));
     while !poller.is_finished() {
-        super::drain();
+        crate::future::drain();
         std::thread::yield_now();
     }
-    super::drain();
+    crate::future::drain();
     assert_eq!(poller.join().unwrap().into_inner().as_int().unwrap(), 10);
 }
 
@@ -698,7 +707,7 @@ fn a_use_of_a_place_a_live_future_borrows_is_rustcs_error() {
     let compiled = |body: &str| {
         let mut engine = Engine::new();
         engine
-            .register_host_facade(super::facade::definition().unwrap())
+            .register_host_facade(crate::future::facade::definition().unwrap())
             .unwrap();
         let source = format!(
             "async fn push(items: &mut Vec<i64>) {{ items.push(4); }}
@@ -750,7 +759,7 @@ fn a_use_of_a_place_a_live_future_borrows_is_rustcs_error() {
 #[test]
 fn a_write_or_a_move_of_a_place_a_live_future_leases_is_rustcs_error() {
     use host::{facade, item, signature, type_ref};
-    let core = super::facade::definition().unwrap();
+    let core = crate::future::facade::definition().unwrap();
     let future = core.export_type("future::Future").unwrap();
     let mut builder = facade::Builder::new("leasing", facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<Token>("Token", &[], &[]).unwrap();
@@ -775,7 +784,7 @@ fn a_write_or_a_move_of_a_place_a_live_future_leases_is_rustcs_error() {
     let compiled = |body: &str| {
         let mut engine = Engine::new();
         engine
-            .register_host_facade(super::facade::definition().unwrap())
+            .register_host_facade(crate::future::facade::definition().unwrap())
             .unwrap();
         engine.register_host_facade(definition.clone()).unwrap();
         let source = format!(
