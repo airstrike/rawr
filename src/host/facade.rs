@@ -221,29 +221,6 @@ pub(crate) struct TraitHeader {
 /// identity (`TraitHeader::object`).
 pub(crate) type Supertraits = Box<[(ImmutableString, [u8; 32])]>;
 
-/// What a trait's header says of the runner's one stand-in for it
-/// (`TraitHeader::object`): the path and identity of each of its
-/// supertraits, when its classified `outputs` hold the trait's vtable.
-#[cfg(feature = "rust-import")]
-pub(crate) fn stand_in(
-    outputs: Option<&rawr_import::classify::representability::signature::Outputs>,
-) -> Option<Supertraits> {
-    let outputs = outputs?;
-    outputs.object()?;
-    Some(
-        outputs
-            .supertraits()
-            .iter()
-            .map(|supertrait| {
-                (
-                    ImmutableString::from(supertrait.path()),
-                    *supertrait.identity(),
-                )
-            })
-            .collect(),
-    )
-}
-
 /// One impl of a crate trait (D604): its own type parameters, the trait's
 /// identity and type arguments other than `Self`, the self type, its
 /// where-clause bounds as (type, trait identity, trait arguments), and

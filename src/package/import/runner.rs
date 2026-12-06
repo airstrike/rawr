@@ -876,7 +876,7 @@ fn build(
                 header.parameters().map(ImmutableString::from).collect(),
                 defaults,
                 header.call().and_then(|call| self::ty(call).ok()),
-                host::facade::stand_in(header.outputs()),
+                stand_in(header.outputs()),
                 header.associated().map(ImmutableString::from).collect(),
                 header.supertraits().map(ImmutableString::from).collect(),
             )
@@ -1197,7 +1197,7 @@ pub(crate) fn shape(
 ) -> Result<host::type_def::Shape, Error> {
     if let Some((form, constructor, fields, constructible)) = shape.struct_parts() {
         return Ok(host::type_def::Shape::Struct {
-            form: form.into(),
+            form: self::form(form),
             constructor: constructor
                 .map(rawr_identity::Selector::try_clone)
                 .transpose()?,
@@ -1611,14 +1611,35 @@ fn collect_modules(path: &str, types: &[&str], modules: &mut Vec<Box<str>>) -> R
     Ok(())
 }
 
-impl From<facade::Form> for host::type_def::Form {
-    fn from(form: facade::Form) -> Self {
-        match form {
-            facade::Form::Unit => Self::Unit,
-            facade::Form::Tuple => Self::Tuple,
-            facade::Form::Record => Self::Record,
-        }
+/// The runtime's constructor grammar of a facade's `form`.
+pub(crate) fn form(form: facade::Form) -> host::type_def::Form {
+    match form {
+        facade::Form::Unit => host::type_def::Form::Unit,
+        facade::Form::Tuple => host::type_def::Form::Tuple,
+        facade::Form::Record => host::type_def::Form::Record,
     }
+}
+
+/// What a trait's header says of the runner's one stand-in for it
+/// (`TraitHeader::object`): the path and identity of each of its
+/// supertraits, when its classified `outputs` hold the trait's vtable.
+pub(crate) fn stand_in(
+    outputs: Option<&rawr_import::classify::representability::signature::Outputs>,
+) -> Option<host::facade::Supertraits> {
+    let outputs = outputs?;
+    outputs.object()?;
+    Some(
+        outputs
+            .supertraits()
+            .iter()
+            .map(|supertrait| {
+                (
+                    ImmutableString::from(supertrait.path()),
+                    *supertrait.identity(),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// Invalid generated bindings or their registration: a rawr bug, never the

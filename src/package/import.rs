@@ -4715,7 +4715,7 @@ fn build(
         .filter_map(|outcome| {
             Some((
                 *outcome.identity().definition()?.as_bytes(),
-                host::facade::stand_in(outcome.outputs())?,
+                runner::stand_in(outcome.outputs())?,
             ))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
