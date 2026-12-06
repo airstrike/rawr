@@ -559,8 +559,8 @@ paths against the split tree when it starts.
 |---|---|---|---|
 | rawr-package (`package::rust`) | `cargo::{Request, config, unit::PIN_FILE, universe::Catalog}`, `crate_demand::{join, drop_qualifiers}`, `extract::Policy`, `location::rawr_directory`, `rawr_import::{Error, Result}` | move up: the request half goes to import-cli, its only caller (`plain`) | 9 |
 | rawr-package (`package::import`'s `compile_imported_with_applications`, `Brand::replay`) | `surface::facade::cached::Cached` | take the plan's bytes | 9 |
-| rawr-package (`manifest::script`), and rawr-resolve's `expand::call::Call::adopt_shared` | `store::home`, `host::cargo_home` | see "Choices for the root" | 9, 10 |
-| rawr-package (`called`, `graph`, `import`, `instances`, `crate_source::wheel`, `resolve::package::kept`), rawr's `reload::source` | `location::{rawr_directory_here, outputs_here, checkouts_here, resolved, copy::program}` | see "Choices for the root" | 9 |
+| rawr-package (`manifest::script`), and rawr-resolve's `expand::call::Call::adopt_shared` | `store::home`, `host::cargo_home` | rawr-location's home; `Call::adopt_shared` takes it as a parameter rawr-package passes through rawr-resolve (D1177.1) | 9, 10 |
+| rawr-package (`called`, `graph`, `import`, `instances`, `crate_source::wheel`, `resolve::package::kept`), rawr's `reload::source` | `location::{rawr_directory_here, outputs_here, checkouts_here, resolved, copy::program}` | rawr-location (D1177.1) | 9 |
 | rawr-package (`instances`) | `host::{digest, identify}` | none after the model takes the identity | 8 |
 | rawr-package (`import`) | `progress::{phase, grew_from_source, checked_steps}` | none after the hooks move down | 8 |
 | rawr-package (`crate_source::wheel`) | `extract::PROTOCOL` | none after it moves down | 8 |
@@ -582,12 +582,12 @@ paths against the split tree when it starts.
 | `surface::identity` (constructors) | `classify::Error` (`Allocation`, `IndexOverflow`) | the vocabulary's `Error`; `classify::Error` converts from it | 10 |
 | `classify::representability::convert`, `surface::{callable, instance, application}` | `surface::Error` (`Allocation`, `InstanceMismatch`, `Consumed`, `Limit`, `UnconstrainedGeneric`, `Encoding`) | the vocabulary's `Error`; `surface::Error` converts from it | 10 |
 | `surface::opaque` (`identities`) | `api::Graph` | move up to the model's `api::opaque` | 10 |
-| `surface::instance` (`Binder::selected`, `instantiated`) | `surface::Accepted` | the constructors take what they read of `Accepted`, or become model functions | 10 |
+| `surface::instance` (`FunctionItem::selected`, `instantiated`) | `surface::Accepted` | model functions: the model's `Accepted::into_function_item(position, Option<Arguments>)` seals the accepted selector into the vocabulary's `FunctionItem::new(position, Identity)`, which proves nothing | 10 |
 | `api::identity` (`retain`) | `api::Retained` | move down | 10 |
 | `api::keyed` (`Keyed::of`) | `extract::sidecar::read` | move up as a pipeline function | 10 |
 | `limits` | `process::Limits` | move down | 10 |
 | `expand` (`Basis::of`, `Basis::capture`, `expand`, `run`, `drive`), `expand::call` (`expand`) | `extract::plan::Expansion`, `cargo::{Request, Lane}`, `process::Native`, `crate::Error` | move up as pipeline functions | 10 |
-| `expand::call` (`Call::shared_path`) | `store::home`, `host::cargo_home` | see "Choices for the root" | 10 |
+| `expand::call` (`Call::shared_path`, `Call::adopt_shared`) | `store::home`, `host::cargo_home` | take rawr's home as `home: &Path`; rawr-resolve's `resolved_macro_use` and `Program::unresolved_crate_macros` pass rawr-package's through, and the pipeline's `expand::launch` computes its own (D1177.1) | 10 |
 | `universe` (`deliver`) | `runner::{Manifest, Built}` | move up with delivery | 10 |
 | `classify::representability::structure` | `crate::Renderer` | none: a doc comment | — |
 
