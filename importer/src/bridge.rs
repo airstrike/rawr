@@ -19,7 +19,7 @@ pub use generator::fixture_generator;
 pub use generator::{Generator, Rendered, Rendering};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use key::request_schema;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "rustc-driver"))]
 pub(crate) use key::semantic_digest;
 #[cfg(not(target_arch = "wasm32"))]
 pub use key::{facade_item_path, GenerationRequestKey};

@@ -142,8 +142,8 @@ fn keys<B: crate::surface::Runner>(
     ))
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) fn build_request_key<B: crate::surface::Runner>(
+#[cfg(all(test, feature = "test-fixtures"))]
+fn build_request_key<B: crate::surface::Runner>(
     request: &crate::surface::Request<B>,
     native: &crate::input::proof::Proof,
     profile: &crate::profile::Proof,
@@ -744,7 +744,7 @@ mod tests {
         trusted
             .require_runner_profile(Some(facade.node_chain()))
             .expect("exact facade in profile closure");
-        let trusted_digest = crate::bridge::semantic_digest(&trusted).expect("owned digest");
+        let trusted_digest = super::semantic_digest(&trusted).expect("owned digest");
         let harness = native
             .runner_harness(trusted.allocation.limits().1)
             .expect("fixture harness reads");
@@ -764,7 +764,7 @@ mod tests {
         );
         assert_eq!(
             trusted_digest,
-            crate::bridge::semantic_digest(&ordinary).expect("ordinary digest")
+            super::semantic_digest(&ordinary).expect("ordinary digest")
         );
         let ordinary_render = render(&ordinary).expect("ordinary render");
         assert_eq!(
@@ -773,7 +773,7 @@ mod tests {
             "ordinary digest and rendering each retain both callbacks"
         );
         assert!(trusted_render == ordinary_render);
-        crate::bridge::semantic_digest(&ordinary).expect("repeated ordinary digest");
+        super::semantic_digest(&ordinary).expect("repeated ordinary digest");
         render(&ordinary).expect("repeated ordinary rendering");
         assert_eq!(
             calls.get(),
@@ -791,7 +791,7 @@ mod tests {
             .into_request();
         assert_ne!(
             trusted_digest,
-            crate::bridge::semantic_digest(&alternate_mode).expect("mode identity")
+            super::semantic_digest(&alternate_mode).expect("mode identity")
         );
         assert!(trusted_render != render(&alternate_mode).expect("mode rendering"));
         assert!(matches!(

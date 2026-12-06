@@ -7,7 +7,7 @@ pub(crate) struct Overlay {
     context: crate::context::Context,
     fragment: node::Fragment,
     retention: Option<node::read_set::Retention>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "test-fixtures"))]
     action: node::ActionKey,
 }
 
@@ -20,7 +20,7 @@ impl Overlay {
                 .retention()
                 .map(|value| value.try_clone())
                 .transpose()?,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "test-fixtures"))]
             action: chain.parent().action(),
         })
     }
@@ -48,7 +48,7 @@ impl Overlay {
             context: chain.context().clone(),
             fragment: fragment.clone(),
             retention: Some(retention),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "test-fixtures"))]
             action: _action,
         })
     }
@@ -65,7 +65,7 @@ impl Overlay {
         self.retention.as_ref()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "test-fixtures"))]
     pub(crate) fn action(&self) -> node::ActionKey {
         self.action
     }

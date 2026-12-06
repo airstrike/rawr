@@ -8,6 +8,7 @@ use crate::profile;
 /// pipeline's fixture renders.
 const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
 
+#[cfg(feature = "test-fixtures")]
 #[test]
 fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
     let root = Root::new();
@@ -672,6 +673,7 @@ fn write_retained_runner_harness(root: &Root) {
     .unwrap();
 }
 
+#[cfg(feature = "test-fixtures")]
 #[test]
 fn pair_continuation_combines_promotion_with_render_check() {
     let limits = crate::cargo::Limits::standard();
@@ -783,6 +785,7 @@ fn pair_request_rejects_arbitrary_runner_before_callbacks() {
 /// An entry the check read that goes stale before the profile, the request
 /// or the runner's source uses it is reported stale at each of them, so
 /// the run prepares again instead of failing (#613).
+#[cfg(feature = "test-fixtures")]
 #[test]
 fn stale_entries_after_the_check_report_stale() {
     let root = Root::new();
@@ -838,6 +841,7 @@ fn stale_entries_after_the_check_report_stale() {
     assert!(error.is_stale(), "{error:?}");
 }
 
+#[cfg(feature = "test-fixtures")]
 #[test]
 fn historical_pair_rejects_drift_at_actual_render_boundary() {
     let root = Root::new();

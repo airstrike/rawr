@@ -1,7 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use super::{fixture_context, prepare_fixture, temporary, Artifact, Counts};
@@ -91,6 +91,7 @@ fn native_waits_for_heavy_before_action_and_releases_publication_during_executio
 fn retained_bundle_rejects_parent_drift_after_execution_wait() {
     use crate::node::{read_set::Retention, Parent, Value as _};
     use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
 
     let root = temporary("retained-execution-wait");
     let context = prepare_fixture(&root);
