@@ -57,10 +57,9 @@ pub struct Program {
     /// Read for each file the code isn't written into, which then isn't
     /// parsed again; nothing an evaluation does is kept in them.
     parses: Option<crate::package::Parses>,
-    /// The native metadata the program compiled against, when its
-    /// compiler lent one.
-    #[cfg(feature = "rust-import")]
-    native: Option<crate::package::import::runner::account::Native>,
+    /// The compile that placed the program, when one did: code evaluated
+    /// in it compiles against the native metadata that compile lent.
+    located: Option<Arc<crate::inspect::Located>>,
 }
 
 impl Program {
@@ -77,9 +76,29 @@ impl Program {
             entry,
             positions,
             parses: None,
-            #[cfg(feature = "rust-import")]
-            native: None,
+            located: None,
         }
+    }
+
+    /// The program `located` places, when it kept the files it compiled
+    /// from (#490).
+    #[must_use]
+    pub fn of(located: &Arc<crate::inspect::Located>) -> Option<Self> {
+        let program = Self::from_located(located, located.snapshot()?.clone());
+        Some(program.reading(located.parses().cloned()))
+    }
+
+    /// The program `located` places, which compiled from `snapshot`: the
+    /// files of a generation compiled before a debugger was registered,
+    /// which the host kept beside it (#2308).
+    #[must_use]
+    pub fn from_located(located: &Arc<crate::inspect::Located>, snapshot: Snapshot) -> Self {
+        Self::new(
+            snapshot,
+            located.entry().clone(),
+            Arc::clone(located.positions()),
+        )
+        .with_located(Arc::clone(located))
     }
 
     /// The text of `file`, one of the program's files, as it compiled it.
@@ -93,25 +112,23 @@ impl Program {
         Self { parses, ..self }
     }
 
-    /// The program, which compiled against `native`, its compiler's
-    /// native metadata.
-    #[cfg(feature = "rust-import")]
+    /// The program, which `located` placed.
     #[must_use]
-    pub(crate) fn with_native(
-        self,
-        native: Option<crate::package::import::runner::account::Native>,
-    ) -> Self {
-        Self { native, ..self }
+    pub(crate) fn with_located(self, located: Arc<crate::inspect::Located>) -> Self {
+        Self {
+            located: Some(located),
+            ..self
+        }
     }
 
     /// The compiler code evaluated in the program compiles with: `engine`,
     /// the engine it runs on, lending the native metadata the program
     /// compiled against.
     fn compiler<'a>(&'a self, engine: &'a rawr_runtime::Engine) -> crate::package::Compiler<'a> {
-        let compiler = crate::package::Compiler::new(engine);
-        #[cfg(feature = "rust-import")]
-        let compiler = compiler.lending(self.native.as_ref());
-        compiler
+        match &self.located {
+            Some(located) => located.compiler(engine),
+            None => crate::package::Compiler::new(engine),
+        }
     }
 }
 
@@ -675,11 +692,12 @@ mod tests {
         let (candidate, _) = compiler
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
-        let entry = candidate
-            .located()
-            .expect("a run compiled under a debugger is located")
-            .entry
-            .clone();
+        let placed = Arc::clone(
+            candidate
+                .located()
+                .expect("a run compiled under a debugger is located"),
+        );
+        let entry = placed.entry().clone();
         let positions = Arc::new(positions);
         let located = Arc::clone(&positions);
         let located_entry = entry.clone();
@@ -687,9 +705,7 @@ mod tests {
             let (file, span) = located.locate_position(&located_entry, position)?;
             Some((file.identity().to_owned(), span.start().line()?))
         });
-        let program = Program::new(snapshot, entry, positions);
-        #[cfg(feature = "rust-import")]
-        let program = program.with_native(compiler.native().cloned());
+        let program = Program::new(snapshot, entry, positions).with_located(placed);
         *probe.shared.lock().unwrap() = Some((program, stops));
         let mut scope = rawr_runtime::Scope::new();
         let _ = engine
@@ -1161,7 +1177,7 @@ fn main() {
         );
         let lines = Arc::clone(&located);
         let stops = Stops::of(&ast, &move |position| lines.line(position));
-        let program = located.program().expect("a debugger's run keeps its files");
+        let program = Program::of(&located).expect("a debugger's run keeps its files");
         *probe.shared.lock().unwrap() = Some((program, stops));
         let mut runtime = rawr_runtime::host::runtime::Builder::new(native_facade());
         let instance = rawr_import::surface::instance::key_with_items(

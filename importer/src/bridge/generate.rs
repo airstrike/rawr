@@ -5844,7 +5844,13 @@ fn locate(program: &Program) {
     inspector.next(
         ast,
         // One compiled on an engine with the debugger kept its files.
-        move || Some(evaluated.program().unwrap_or_else(|| evaluated.program_from(source.snapshot.clone()))),
+        move || {
+            Some(
+                __rawr_internal::inspect::Program::of(&evaluated).unwrap_or_else(|| {
+                    __rawr_internal::inspect::Program::from_located(&evaluated, source.snapshot.clone())
+                }),
+            )
+        },
         move |position| lines.line(position),
     );
 }

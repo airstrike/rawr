@@ -403,7 +403,7 @@ fn main() {
         let entry = candidate
             .located()
             .expect("a run compiled under a debugger is located")
-            .entry
+            .entry()
             .clone();
         let positions = Arc::new(positions);
         let (located, located_entry) = (Arc::clone(&positions), entry.clone());

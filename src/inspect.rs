@@ -731,23 +731,44 @@ impl Located {
         }
     }
 
-    /// What evaluating code in this program takes, when it kept the files
-    /// it compiled from (#490).
+    /// The program's entry source.
     #[must_use]
-    pub fn program(&self) -> Option<Program> {
-        let program = self.program_from(self.snapshot.clone()?);
-        Some(program.reading(self.parses.clone()))
+    pub const fn entry(&self) -> &rawr_runtime::diagnostic::Source {
+        &self.entry
     }
 
-    /// What evaluating code in this program takes, which compiled from
-    /// `snapshot`: the files of a generation compiled before a debugger
-    /// was registered, which the host kept beside it (#2308).
+    /// The compiler's positions, which place a step of the lowered
+    /// program in its files.
     #[must_use]
-    pub fn program_from(&self, snapshot: crate::package::snapshot::Snapshot) -> Program {
-        let program = Program::new(snapshot, self.entry.clone(), Arc::clone(&self.positions));
+    pub const fn positions(&self) -> &Arc<crate::program::Positions> {
+        &self.positions
+    }
+
+    /// The files it was compiled from, when a debugger was registered.
+    #[must_use]
+    pub const fn snapshot(&self) -> Option<&crate::package::snapshot::Snapshot> {
+        self.snapshot.as_ref()
+    }
+
+    /// The parses it compiled from, when its compiler kept them and a
+    /// debugger was registered.
+    #[must_use]
+    pub const fn parses(&self) -> Option<&crate::package::Parses> {
+        self.parses.as_ref()
+    }
+
+    /// The compiler code evaluated in this program compiles with: `engine`,
+    /// the engine a pause runs on, lending the native metadata the compile
+    /// that placed it lowered against (D1174.2).
+    #[must_use]
+    pub fn compiler<'engine>(
+        &'engine self,
+        engine: &'engine rawr_runtime::Engine,
+    ) -> crate::package::Compiler<'engine> {
+        let compiler = crate::package::Compiler::new(engine);
         #[cfg(feature = "rust-import")]
-        let program = program.with_native(self.native.clone());
-        program
+        let compiler = compiler.lending(self.native.as_ref());
+        compiler
     }
 
     /// The file and line of the program's statement at `position` in the
@@ -1347,8 +1368,8 @@ impl Inspector {
         self.generation(
             Placed {
                 locate: Box::new(move |position| lines.line(position)),
-                program: located.program(),
-                snapshot: located.snapshot.clone(),
+                program: Program::of(located),
+                snapshot: located.snapshot().cloned(),
             },
             ast,
         );
