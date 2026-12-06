@@ -11,14 +11,11 @@ pub struct Cached {
     chain: node::Chain,
 }
 
-pub(super) fn encode(contract: &crate::Contract<crate::Classified>) -> crate::Result<Cached> {
-    let parent = contract
-        .node_chain()
-        .cloned()
-        .ok_or_else(|| crate::Error::Input {
-            code: "missing-generic-node-parent",
-            reason: "cached bindings selection requires a current generic-contract receipt".into(),
-        })?;
+pub(super) fn encode(
+    evaluated: &node::Evaluated<crate::Contract<crate::Classified>>,
+) -> crate::Result<Cached> {
+    let contract = evaluated.value();
+    let parent = evaluated.chain();
     let authority =
         authority(contract.fingerprint().as_bytes()).map_err(|source| crate::Error::Node {
             operation: "capture bindings node authority",

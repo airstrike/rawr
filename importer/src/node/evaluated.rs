@@ -40,7 +40,6 @@ impl<T> Evaluated<T> {
     }
 
     /// `value`, read from `node`, which was evaluated under `parent`.
-    #[cfg(test)]
     pub(crate) fn child<K: Value>(parent: &Chain, node: &Validated<K>, value: T) -> Self {
         Self {
             value,

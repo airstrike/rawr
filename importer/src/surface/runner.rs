@@ -22,13 +22,19 @@ impl<B> Demand<Sealed, B> {
         self,
         compile_snapshot: bool,
         facade: &facade::Cached,
-        contract: &crate::Contract<crate::Classified>,
+        contract: &crate::node::Evaluated<crate::Contract<crate::Classified>>,
     ) -> Result<Self, Error> {
-        let supplied = contract.node_chain().ok_or(Error::ForeignRunner)?;
-        self.with_trusted_runner_parts(compile_snapshot, facade, contract.fingerprint(), supplied)
+        self.with_trusted_runner_parts(
+            compile_snapshot,
+            facade,
+            contract.value().fingerprint(),
+            contract.chain(),
+        )
     }
 
-    /// The same selection from the contract identity and its generic node alone.
+    /// The same selection from the contract identity and its generic node
+    /// alone. The demand names its contract by identity, and the facade must
+    /// be the one selected under that contract's node.
     pub(crate) fn with_trusted_runner_parts(
         mut self,
         compile_snapshot: bool,
@@ -36,8 +42,7 @@ impl<B> Demand<Sealed, B> {
         contract: crate::contract::fingerprint::Fingerprint,
         supplied: &crate::node::Chain,
     ) -> Result<Self, Error> {
-        let original = self.contract_chain.as_ref().ok_or(Error::ForeignRunner)?;
-        if self.runner.is_some() || self.contract != contract || !original.matches(supplied) {
+        if self.runner.is_some() || self.contract != contract {
             return Err(Error::ForeignRunner);
         }
         facade.require_contract_parts(contract, supplied)?;
@@ -78,8 +83,6 @@ impl<B: Runner> Request<B> {
 pub(super) struct Binding {
     context: [u8; 32],
     graph: crate::node::GraphBudget,
-    action: crate::node::ActionKey,
-    content: crate::node::Digest,
 }
 
 impl Binding {
@@ -87,16 +90,7 @@ impl Binding {
         Self {
             context: chain.context().identity(),
             graph: chain.context().graph_budget().clone(),
-            action: chain.current_parent().action(),
-            content: chain.current_parent().content(),
         }
-    }
-
-    fn matches(&self, chain: &crate::node::Chain) -> bool {
-        self.context == chain.context().identity()
-            && self.graph.shares_with(chain.context().graph_budget())
-            && self.action == chain.current_parent().action()
-            && self.content == chain.current_parent().content()
     }
 }
 

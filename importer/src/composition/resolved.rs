@@ -304,7 +304,6 @@ where
             brand(&facade).map_err(checked::Evaluation::Transform)?,
             checked::Resolved {
                 fingerprint: contract,
-                chain: &generic,
                 api: crate::api::Fingerprint::from_bytes(header.semantic),
             },
             allocation,
@@ -338,7 +337,7 @@ where
 /// Seal the resolved demand after the full path, under the API node of the
 /// contract that resolved it. An existing product is kept as is.
 pub fn record<B, T>(
-    fresh: &crate::api::Fresh<crate::Contract<crate::Classified>>,
+    fresh: &crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     demand: &crate::Demand<crate::Sealed, B>,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
@@ -349,7 +348,7 @@ where
     let Some(api) = fresh.api_chain() else {
         return Ok(());
     };
-    let contract = fresh.value();
+    let contract = fresh.value().value();
     if !adapter.uses_semantic_api() {
         return Ok(());
     }
@@ -416,10 +415,7 @@ mod tests {
             bytes,
             retained,
             (),
-            (
-                contract.value().fingerprint(),
-                contract.value().node_chain().expect("generic node"),
-            ),
+            contract.value().fingerprint(),
             contract.value().raw_graph().semantic_fingerprint(),
             contract.value().allocation(&limits).expect("allocation"),
             source,

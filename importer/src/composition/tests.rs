@@ -221,7 +221,9 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             profile::cached::classify(&definition, &seed).expect("seed profile");
         }
         if has_generic {
-            let contract = seed.classify(&policy, &limits).expect("seed generic");
+            let contract = seed
+                .classify_evaluated(&policy, &limits)
+                .expect("seed generic");
             if has_facade {
                 crate::surface::facade::Plan::encode_cached(contract.value()).expect("seed facade");
             }
@@ -280,8 +282,8 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             "warm checked hit does not compile source"
         );
         assert_eq!(
-            cold.contract.value().fingerprint(),
-            warm.contract.value().fingerprint()
+            cold.contract.value().value().fingerprint(),
+            warm.contract.value().value().fingerprint()
         );
         assert_eq!(
             cold.profile.value().rules_digest(),
@@ -296,7 +298,7 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             warm.checked.checked_payload()
         );
         warm.checked
-            .replay_demand((), warm.contract.value(), source, &limits)
+            .replay_demand((), warm.contract.value().value(), source, &limits)
             .expect("warm symbolic demand replays");
         let mut edit = crate::surface::Snapshot::builder(&limits);
         edit.entry("/fixture/Cargo.toml").expect("edited entry");
@@ -332,8 +334,8 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             "actual source miss preserves mutable parent validation"
         );
         assert_eq!(
-            edited.contract.value().fingerprint(),
-            warm.contract.value().fingerprint()
+            edited.contract.value().value().fingerprint(),
+            warm.contract.value().value().fingerprint()
         );
         assert_eq!(
             edited.profile.value().rules_digest(),
@@ -341,7 +343,7 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
         );
         edited
             .checked
-            .replay_demand((), edited.contract.value(), edited_source, &limits)
+            .replay_demand((), edited.contract.value().value(), edited_source, &limits)
             .expect("edited symbolic demand replays");
     }
 }

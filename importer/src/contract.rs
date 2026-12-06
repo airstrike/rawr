@@ -41,7 +41,6 @@ pub struct Contract<P: Phase> {
     canonical: usize,
     fingerprint: fingerprint::Fingerprint,
     allocation: Usage,
-    chain: Option<crate::node_parts::Chain>,
     /// Each binding an outcome or one of its associated outcomes has, with
     /// the outcomes it is under, built once on the first lookup
     /// ([`Contract::outcome`]).
@@ -148,7 +147,6 @@ impl Contract<Classified> {
         canonical: usize,
         fingerprint: fingerprint::Fingerprint,
         allocation: Usage,
-        chain: Option<crate::node_parts::Chain>,
     ) -> Self {
         Self {
             graph,
@@ -158,20 +156,12 @@ impl Contract<Classified> {
             canonical,
             fingerprint,
             allocation,
-            chain,
             bindings: std::sync::OnceLock::new(),
             trait_impls: std::sync::OnceLock::new(),
             reaches: std::sync::Mutex::default(),
             segments: std::sync::OnceLock::new(),
             phase: std::marker::PhantomData,
         }
-    }
-
-    /// Borrow the current generic-classification node for downstream joins.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn node_chain(&self) -> Option<&crate::node_parts::Chain> {
-        self.chain.as_ref()
     }
 
     /// Borrow the authoritative raw graph consumed by classification.

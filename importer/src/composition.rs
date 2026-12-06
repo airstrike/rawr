@@ -32,7 +32,7 @@ type Facade = crate::surface::facade::cached::Product;
 /// The contract, profile and facade a composition makes current, each
 /// beside its evidence.
 type Prefix = (
-    crate::api::Fresh<crate::Contract<crate::Classified>>,
+    crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     node::Evaluated<crate::profile::Contract>,
     crate::surface::facade::Cached,
 );
@@ -41,7 +41,7 @@ type Prefix = (
 pub struct Completed<C = checked::Cached> {
     /// Generic Rust contract used by the checked program, under its API's
     /// evidence.
-    pub contract: crate::api::Fresh<crate::Contract<crate::Classified>>,
+    pub contract: crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     /// Framework profile selected for this graph, beside its node.
     pub profile: node::Evaluated<crate::profile::Contract>,
     /// Canonical compiler facade.
@@ -508,10 +508,11 @@ where
                             )?;
                             crate::progress::phase("checking");
                             let checking = std::time::Instant::now();
-                            let product =
-                                transform.capture(contract.value().fingerprint(), snapshot, || {
-                                    execute(contract.value(), profile.value(), &facade)
-                                });
+                            let product = transform.capture(
+                                contract.value().value().fingerprint(),
+                                snapshot,
+                                || execute(contract.value().value(), profile.value(), &facade),
+                            );
                             crate::progress::timed("the program was checked", checking.elapsed());
                             consumed = Some((contract, profile, facade));
                             product
@@ -606,9 +607,10 @@ fn current(
     let profile =
         node::Evaluated::validated(context.clone(), &profile, profile_parts.into_contract());
     let contract = graph.transform(|graph, _| {
-        Ok::<_, node::Error>(generic_parts.into_contract(
-            graph,
-            Some(node::Chain::validated(context.clone(), &generic)),
+        Ok::<_, node::Error>(node::Evaluated::validated(
+            context.clone(),
+            &generic,
+            generic_parts.into_contract(graph),
         ))
     })?;
     let facade = crate::surface::facade::Cached::from_validated(context.clone(), facade);

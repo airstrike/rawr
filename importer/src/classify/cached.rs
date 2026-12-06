@@ -6,17 +6,34 @@ use super::{api, Authority, Classified, ClassifiedParts, Contract, Error, Policy
 
 const DOMAIN: &[u8] = b"rawr.generic.classification/v2";
 
+/// A contract under its API's evidence, beside its classification node, with
+/// the facade selected from it.
+type Selection = (
+    api::Fresh<node::Evaluated<Contract<Classified>>>,
+    crate::surface::facade::Cached,
+);
+
 impl api::Fresh {
-    /// Classify the graph, under its API node when the node store evaluated
-    /// it: the contract under the graph's evidence.
+    /// Classify the graph outside the node store: the contract under the
+    /// graph's evidence.
     pub fn classify(
         self,
         policy: &Policy,
         limits: &crate::limits::Limits,
     ) -> Result<api::Fresh<Contract<Classified>>, Error> {
-        self.transform(|graph, api| match api {
-            Some(parent) => classify(graph, parent, policy, limits),
-            None => graph.classify(policy, limits),
+        self.transform(|graph, _| graph.classify(policy, limits))
+    }
+
+    /// Classify the graph under its API node: the contract beside its
+    /// classification node, under the graph's evidence.
+    pub fn classify_evaluated(
+        self,
+        policy: &Policy,
+        limits: &crate::limits::Limits,
+    ) -> Result<api::Fresh<node::Evaluated<Contract<Classified>>>, Error> {
+        self.transform(|graph, api| {
+            let parent = api.ok_or(Error::Canonical)?;
+            classify(graph, parent, policy, limits)
         })
     }
 
@@ -26,13 +43,7 @@ impl api::Fresh {
         self,
         policy: &Policy,
         limits: &crate::limits::Limits,
-    ) -> Result<
-        (
-            api::Fresh<Contract<Classified>>,
-            crate::surface::facade::Cached,
-        ),
-        Error,
-    > {
+    ) -> Result<Selection, Error> {
         let mut facade = None;
         let contract = self.transform(|graph, api| {
             let parent = api.ok_or(Error::Canonical)?;
@@ -51,7 +62,13 @@ fn classify_facade(
     parent: &node::Chain,
     policy: &Policy,
     limits: &crate::limits::Limits,
-) -> Result<(Contract<Classified>, crate::surface::facade::Cached), Error> {
+) -> Result<
+    (
+        node::Evaluated<Contract<Classified>>,
+        crate::surface::facade::Cached,
+    ),
+    Error,
+> {
     let Some(retention) = parent.retention() else {
         // Existing callers without carried historical bundle commitments keep
         // their current-validation path; no staged retention is inferred.
@@ -89,8 +106,8 @@ fn classify_facade(
                 crate::surface::facade::cached::Product::capture_parts(&graph, &parts)
             })?;
             let (generic, facade) = node::staging::promote_pair(generic, facade, &store)?;
-            let chain = node::Chain::validated(context.clone(), &generic);
-            let contract = parts.into_contract(graph, Some(chain));
+            let contract =
+                node::Evaluated::validated(context.clone(), &generic, parts.into_contract(graph));
             let facade = crate::surface::facade::Cached::from_validated(context.clone(), facade);
             Ok((contract, facade))
         })
@@ -102,7 +119,7 @@ fn classify(
     parent: &node::Chain,
     policy: &Policy,
     limits: &crate::limits::Limits,
-) -> Result<Contract<Classified>, Error> {
+) -> Result<node::Evaluated<Contract<Classified>>, Error> {
     let authority = authority(policy)?;
     let product = parent
         .direct_artifact::<Product>(&authority, || {
@@ -110,9 +127,12 @@ fn classify(
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
         .map_err(|error| Error::Node(Box::new(error)))?;
-    let chain = parent.child(&product);
     let parts = product.value().replay(&graph, policy)?;
-    Ok(parts.into_contract(graph, Some(chain)))
+    Ok(node::Evaluated::child(
+        parent,
+        &product,
+        parts.into_contract(graph),
+    ))
 }
 
 pub(crate) fn authority(policy: &Policy) -> Result<Vec<u8>, Error> {
@@ -355,13 +375,14 @@ mod tests {
             crate::api::Fresh::fixture(crate::test_fixture::support_outcomes(), Some(chain))
                 .classify_with_facade(&policy, &limits)
                 .unwrap();
-        assert_eq!(cold.value().fingerprint(), warm.value().fingerprint());
+        assert_eq!(
+            cold.value().value().fingerprint(),
+            warm.value().value().fingerprint()
+        );
         assert_eq!(cold_facade.bytes(), warm_facade.bytes());
-        assert!(cold.value().node_chain().is_some());
-        assert!(warm.value().node_chain().is_some());
         assert!(
             warm_facade.node_chain().parent().read_set().len()
-                > warm.value().node_chain().unwrap().parent().read_set().len()
+                > warm.value().chain().parent().read_set().len()
         );
         drop(scope);
         assert_eq!(counts.misses.load(Ordering::Relaxed), 1);
@@ -401,11 +422,10 @@ mod tests {
             .expect("replay owned classification");
         let staged_bytes = crate::surface::facade::Plan::encode_parts(&graph, &parts)
             .expect("generate facade without a current contract");
-        let contract = parts.into_contract(graph, None);
+        let contract = parts.into_contract(graph);
         let current_bytes = crate::surface::facade::Plan::encode(&contract)
             .expect("generate facade from the public contract");
         assert_eq!(staged_bytes, current_bytes);
-        assert!(contract.node_chain().is_none());
     }
 
     #[derive(Default)]
@@ -453,7 +473,7 @@ mod tests {
         let decoded = Product::decode(&bytes).expect("the generic product decodes");
         let replayed = ClassifiedParts::decode(&decoded.encode().unwrap(), &graph, &policy)
             .expect("the generic product replays");
-        let contract = replayed.into_contract(graph, None);
+        let contract = replayed.into_contract(graph);
         let expected_fingerprint: [u8; 32] = sha2::Sha256::digest(expected).into();
         assert_eq!(contract.fingerprint().as_bytes(), &expected_fingerprint);
 
@@ -570,17 +590,15 @@ mod tests {
             crate::test_fixture::support_outcomes(),
             Some(parent.clone()),
         )
-        .classify(&Policy::standard(), &limits)
+        .classify_evaluated(&Policy::standard(), &limits)
         .expect("the first generic node publishes");
-        let expected = first.value().fingerprint();
-        assert!(first.value().node_chain().is_some());
+        let expected = first.value().value().fingerprint();
         drop(first);
         let second =
             crate::api::Fresh::fixture(crate::test_fixture::support_outcomes(), Some(parent))
-                .classify(&Policy::standard(), &limits)
+                .classify_evaluated(&Policy::standard(), &limits)
                 .expect("the second generic node replays");
-        assert_eq!(second.value().fingerprint(), expected);
-        assert!(second.value().node_chain().is_some());
+        assert_eq!(second.value().value().fingerprint(), expected);
         drop(second);
         drop(scope);
 
@@ -631,7 +649,7 @@ mod tests {
         assert_ne!(provenances[0], provenances[1]);
 
         crate::api::Fresh::fixture(graph, Some(parent))
-            .classify(&Policy::standard(), &limits)
+            .classify_evaluated(&Policy::standard(), &limits)
             .expect("canonical interleaved support replays through the generic node");
         fs::remove_dir_all(root).expect("the interleaved fixture retires");
     }

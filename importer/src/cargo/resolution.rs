@@ -1593,7 +1593,7 @@ mod tests {
                             &api,
                         );
                         let contract = graph
-                            .classify(
+                            .classify_evaluated(
                                 &crate::classify::Policy::standard(),
                                 &super::super::Limits::standard(),
                             )
@@ -1636,7 +1636,7 @@ mod tests {
                             crate::profile::cached::classify(&CachedProfileDefinition, &graph)
                                 .expect("the full-DAG profile classification validates");
                         let contract = graph
-                            .classify(&crate::classify::Policy::standard(), &limits)
+                            .classify_evaluated(&crate::classify::Policy::standard(), &limits)
                             .expect("the full-DAG generic classification validates");
                         let facade = crate::surface::facade::Plan::encode_cached(contract.value())
                             .expect("the full-DAG facade validates");
@@ -1649,6 +1649,7 @@ mod tests {
                             || {
                                 let compiler = contract
                                     .value()
+                                    .value()
                                     .compiler((), snapshot, &limits)
                                     .map_err(|_| ())?;
                                 let demand = compiler.seal().map_err(|_| ())?;
@@ -1657,7 +1658,7 @@ mod tests {
                         )
                         .unwrap_or_else(|_| panic!("the full-DAG checked node validates"));
                         let demand = checked
-                            .replay_demand((), contract.value(), snapshot, &limits)
+                            .replay_demand((), contract.value().value(), snapshot, &limits)
                             .expect("the full-DAG checked demand replays");
                         let profile_demand = crate::profile::demand::cached::evaluate(
                             &CachedProfileDefinition,

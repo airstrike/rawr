@@ -26,7 +26,7 @@ pub enum Evaluation<E> {
 
 /// Evaluate or replay one exact checked-application node.
 pub fn evaluate<B, C, E>(
-    fresh: &crate::api::Fresh<crate::Contract<crate::Classified>>,
+    fresh: &crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     evaluated: &node::Evaluated<crate::profile::Contract>,
     facade: &crate::surface::facade::Cached,
     snapshot: crate::surface::Snapshot,
@@ -35,7 +35,7 @@ pub fn evaluate<B, C, E>(
 where
     C: crate::profile::Checked,
 {
-    let contract = fresh.value();
+    let contract = fresh.value().value();
     let profile = evaluated.value();
     let profile_parent = evaluated.chain();
     let observations = contract
@@ -248,7 +248,7 @@ impl Product {
     pub(crate) fn replay_resolved<B>(
         &self,
         brand: B,
-        contract: Resolved<'_>,
+        contract: Resolved,
         allocation: crate::contract::Allocation,
         snapshot: crate::surface::Snapshot,
         limits: &crate::cargo::Limits,
@@ -258,7 +258,7 @@ impl Product {
             &self.demand,
             (self.retained_items, self.retained_bytes),
             brand,
-            (contract.fingerprint, contract.chain),
+            contract.fingerprint,
             contract.api,
             allocation,
             snapshot,
@@ -434,9 +434,8 @@ impl Error {
 /// The contract a resolved demand replays under: its identity, its generic
 /// node, and what the API it classified means (`api::semantic::Home`).
 #[cfg(feature = "rustc-driver")]
-pub(crate) struct Resolved<'chain> {
+pub(crate) struct Resolved {
     pub(crate) fingerprint: crate::contract::fingerprint::Fingerprint,
-    pub(crate) chain: &'chain node::Chain,
     pub(crate) api: crate::api::Fingerprint,
 }
 
@@ -716,7 +715,7 @@ mod tests {
         let profile = crate::profile::cached::classify(&Definition, &graph)
             .expect("the checked profile classifies");
         let contract = graph
-            .classify(&crate::classify::Policy::standard(), &limits)
+            .classify_evaluated(&crate::classify::Policy::standard(), &limits)
             .expect("the checked generic contract classifies");
         let facade = crate::surface::facade::Plan::encode_cached(contract.value())
             .expect("the checked facade seals");
@@ -725,13 +724,13 @@ mod tests {
 
         let evaluate = || {
             executions.fetch_add(1, Ordering::Relaxed);
-            Ok::<_, ()>((demand(contract.value(), source, &limits), Checked))
+            Ok::<_, ()>((demand(contract.value().value(), source, &limits), Checked))
         };
         let cold_started = Instant::now();
         let cold: Cached = super::evaluate(&contract, &profile, &facade, source, evaluate)
             .expect("the cold checked node publishes");
         let cold_demand = cold
-            .replay_demand((), contract.value(), source, &limits)
+            .replay_demand((), contract.value().value(), source, &limits)
             .expect("the cold checked demand replays");
         let cold_elapsed = cold_started.elapsed();
         assert_eq!(cold.checked_fingerprint(), [0x63; 32]);
@@ -740,11 +739,11 @@ mod tests {
         let warm_started = Instant::now();
         let warm: Cached = super::evaluate(&contract, &profile, &facade, source, || {
             executions.fetch_add(1, Ordering::Relaxed);
-            Ok::<_, ()>((demand(contract.value(), source, &limits), Checked))
+            Ok::<_, ()>((demand(contract.value().value(), source, &limits), Checked))
         })
         .expect("the warm checked node validates");
         let warm_demand = warm
-            .replay_demand((), contract.value(), source, &limits)
+            .replay_demand((), contract.value().value(), source, &limits)
             .expect("the warm checked demand replays");
         let warm_elapsed = warm_started.elapsed();
         assert_eq!(executions.load(Ordering::Relaxed), 1);

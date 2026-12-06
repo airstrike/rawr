@@ -1364,7 +1364,9 @@ impl Type {
 impl Plan {
     /// Reuse the exact facade selected from a current content-addressed API graph.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn encode_cached(contract: &crate::Contract<crate::Classified>) -> crate::Result<Cached> {
+    pub fn encode_cached(
+        contract: &crate::node::Evaluated<crate::Contract<crate::Classified>>,
+    ) -> crate::Result<Cached> {
         cached::encode(contract)
     }
 

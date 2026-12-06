@@ -5270,7 +5270,7 @@ impl api::Graph<api::Extracted> {
         authority: Authority,
     ) -> Result<(Contract<Classified>, usize), Error> {
         let (parts, scratch_bytes) = self.classify_parts(policy, authority)?;
-        Ok((parts.into_contract(self, None), scratch_bytes))
+        Ok((parts.into_contract(self), scratch_bytes))
     }
 }
 
@@ -5628,11 +5628,7 @@ impl ClassifiedParts {
         }
     }
 
-    pub(crate) fn into_contract(
-        self,
-        graph: api::Graph<api::Extracted>,
-        chain: Option<crate::node_parts::Chain>,
-    ) -> Contract<Classified> {
+    pub(crate) fn into_contract(self, graph: api::Graph<api::Extracted>) -> Contract<Classified> {
         Contract::seal(
             graph,
             self.definitions,
@@ -5641,7 +5637,6 @@ impl ClassifiedParts {
             self.canonical,
             self.fingerprint,
             self.allocation,
-            chain,
         )
     }
 

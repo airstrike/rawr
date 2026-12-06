@@ -33441,7 +33441,7 @@ mod tests {
         let classify = |context| {
             let parent = crate::node::Chain::fixture(context).expect("fixture parent");
             crate::api::Fresh::fixture(crate::test_fixture::graph(), Some(parent))
-                .classify(&crate::classify::Policy::standard(), &limits)
+                .classify_evaluated(&crate::classify::Policy::standard(), &limits)
                 .expect("fixture contract")
         };
         let contract = classify(context());
@@ -33450,6 +33450,7 @@ mod tests {
         let calls = Cell::new(0);
         let demand = || {
             contract
+                .value()
                 .value()
                 .compiler(
                     Effectful {
@@ -33569,7 +33570,7 @@ mod tests {
         let other_parent = facade.node_chain().clone();
         let other_contract =
             crate::api::Fresh::fixture(crate::test_fixture::support_outcomes(), Some(other_parent))
-                .classify(&crate::classify::Policy::standard(), &limits)
+                .classify_evaluated(&crate::classify::Policy::standard(), &limits)
                 .expect("same account alternate contract");
         let other_facade = crate::surface::facade::Plan::encode_cached(other_contract.value())
             .expect("same account alternate facade");
@@ -33580,8 +33581,8 @@ mod tests {
 
         let foreign = classify(context());
         assert_eq!(
-            foreign.value().fingerprint(),
-            contract.value().fingerprint()
+            foreign.value().value().fingerprint(),
+            contract.value().value().fingerprint()
         );
         let foreign_facade =
             crate::surface::facade::Plan::encode_cached(foreign.value()).expect("foreign facade");
@@ -33609,7 +33610,7 @@ mod tests {
             ancestry(foreign_facade.node_chain()).as_deref(),
             Some(expected)
         );
-        let missing_facade = contract.value().node_chain().expect("contract chain");
+        let missing_facade = contract.value().chain();
         assert_eq!(ancestry(missing_facade).as_deref(), Some(expected));
 
         std::fs::remove_dir_all(root).expect("remove fixture");

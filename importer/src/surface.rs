@@ -225,8 +225,6 @@ fn unique_applications(applied: &[Applied]) -> Vec<&application::Invocation> {
 pub struct Demand<P: Phase, B> {
     _brand: B,
     #[cfg(not(target_arch = "wasm32"))]
-    contract_chain: Option<runner::Binding>,
-    #[cfg(not(target_arch = "wasm32"))]
     runner: Option<runner::Inputs>,
     contract: crate::contract::fingerprint::Fingerprint,
     /// What the API the contract classified means (`api::semantic::Home`).
@@ -1265,8 +1263,6 @@ impl<'contract, B> Compiler<'contract, B> {
         Ok(Demand {
             _brand: self.brand,
             #[cfg(not(target_arch = "wasm32"))]
-            contract_chain: self.contract.node_chain().map(runner::Binding::capture),
-            #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract,
             api: self.contract.raw_graph().semantic_fingerprint(),
@@ -1899,7 +1895,7 @@ impl<B> Demand<Sealed, B> {
             bytes,
             retained,
             brand,
-            (contract.fingerprint(), contract.node_chain()),
+            contract.fingerprint(),
             contract.raw_graph().semantic_fingerprint(),
             contract.allocation(limits)?,
             snapshot,
@@ -1932,7 +1928,7 @@ impl<B> Demand<Sealed, B> {
     }
 
     /// Reconstruct the same sealed demand from plans already resolved under
-    /// this exact contract identity and generic node (no contract replay).
+    /// this exact contract identity (no contract replay).
     #[allow(
         clippy::too_many_arguments,
         reason = "the resolved contract parts replace one borrowed contract"
@@ -1942,10 +1938,7 @@ impl<B> Demand<Sealed, B> {
         bytes: &[u8],
         retained: (usize, usize),
         brand: B,
-        contract: (
-            crate::contract::fingerprint::Fingerprint,
-            &crate::node_parts::Chain,
-        ),
+        contract: crate::contract::fingerprint::Fingerprint,
         api: crate::api::Fingerprint,
         allocation: crate::contract::Allocation,
         snapshot: Snapshot,
@@ -1956,7 +1949,7 @@ impl<B> Demand<Sealed, B> {
             bytes,
             retained,
             brand,
-            (contract.0, Some(contract.1)),
+            contract,
             api,
             allocation,
             snapshot,
@@ -1976,19 +1969,13 @@ impl<B> Demand<Sealed, B> {
         bytes: &[u8],
         retained: (usize, usize),
         brand: B,
-        contract: (
-            crate::contract::fingerprint::Fingerprint,
-            Option<&crate::node_parts::Chain>,
-        ),
+        fingerprint: crate::contract::fingerprint::Fingerprint,
         api: crate::api::Fingerprint,
         mut allocation: crate::contract::Allocation,
         snapshot: Snapshot,
         limits: &crate::limits::Limits,
         resolve: impl FnOnce(&StoredCanonical, &mut Vec<adapter::Plan>) -> Result<(), Error>,
     ) -> Result<Self, Error> {
-        // A runner on wasm has no node chain to bind.
-        #[cfg_attr(target_arch = "wasm32", expect(unused_variables))]
-        let (fingerprint, chain) = contract;
         let stored: StoredCanonical =
             serde_json::from_slice(bytes).map_err(|_| Error::Canonical)?;
         let exact = serde_json::to_vec(&stored).map_err(|_| Error::Encoding)?;
@@ -2058,8 +2045,6 @@ impl<B> Demand<Sealed, B> {
         result.map_err(|_| Error::Encoding)?;
         Ok(Self {
             _brand: brand,
-            #[cfg(not(target_arch = "wasm32"))]
-            contract_chain: chain.map(runner::Binding::capture),
             #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract: fingerprint,
