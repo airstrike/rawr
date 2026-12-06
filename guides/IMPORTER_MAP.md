@@ -251,8 +251,8 @@ modules.
 
 **Root file end state.** `importer/model/src/lib.rs` holds the crate docs,
 `#![forbid(unsafe_code)]`, the declarations `pub mod api`, `pub mod
-bridge`, `pub mod classify`, `pub mod contract`, `pub mod extract`, `pub
-mod generator`, `pub mod host`, `pub mod input`, `mod parallel`, `pub mod
+bridge`, `pub mod classify`, `pub mod contract`, `pub mod crate_demand`,
+`pub mod extract`, `pub mod generator`, `pub mod host`, `pub mod input`, `mod parallel`, `pub mod
 profile`, `pub mod progress`, `pub mod protocol`, `pub mod record`, `pub
 mod runner`, `pub mod supervisor`, `pub mod surface`, `pub mod uses`, and
 `#[cfg(any(test, feature = "test-fixtures"))] pub mod test_fixture`, then
