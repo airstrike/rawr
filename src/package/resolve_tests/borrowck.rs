@@ -226,9 +226,10 @@ fn borrowck_differential() {
             continue;
         }
         let file = corpus().join(&path);
-        super::UNMODELED.with(|notes| notes.borrow_mut().clear());
+        crate::resolve::borrowck::UNMODELED.with(|notes| notes.borrow_mut().clear());
         let rawr = frontend(&file);
-        let unmodeled = super::UNMODELED.with(|notes| !notes.borrow().is_empty());
+        let unmodeled =
+            crate::resolve::borrowck::UNMODELED.with(|notes| !notes.borrow().is_empty());
         let outcome = match (&rawr, &rustc) {
             (Verdict::Other { .. }, _) => "not lowered by rawr",
             (Verdict::Borrow { code, line }, Recorded::Rejected(errors)) => {
@@ -316,13 +317,13 @@ fn borrowck_probe() {
     files.sort();
     let mut lines = String::new();
     for path in files {
-        super::UNMODELED.with(|notes| notes.borrow_mut().clear());
+        crate::resolve::borrowck::UNMODELED.with(|notes| notes.borrow_mut().clear());
         let verdict = std::panic::catch_unwind(|| frontend(&path)).unwrap_or(Verdict::Other {
             code: "panic".into(),
             line: 0,
             message: String::new(),
         });
-        let unmodeled = super::UNMODELED.with(|notes| {
+        let unmodeled = crate::resolve::borrowck::UNMODELED.with(|notes| {
             notes
                 .borrow()
                 .iter()

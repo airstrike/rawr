@@ -20,6 +20,8 @@ mod lowering_tests;
 mod manifest;
 pub(crate) mod resolution;
 #[cfg(test)]
+mod resolve_tests;
+#[cfg(test)]
 mod runtime_tests;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 mod rust;

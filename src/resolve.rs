@@ -1156,7 +1156,7 @@ fn invocation_path(ty: &resolved::Type) -> Option<String> {
 }
 
 #[cfg(test)]
-fn resolve_with(
+pub(crate) fn resolve_with(
     unit: parse::Unit,
     host: &host::Registry,
     namespace: &Namespace,
@@ -1468,7 +1468,7 @@ fn bind_scope(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AllocationOrder {
+pub(crate) enum AllocationOrder {
     Source,
     Reverse,
 }
@@ -1506,7 +1506,7 @@ impl Namespace {
     }
 
     #[cfg(test)]
-    fn new(package: &str, modules: &[&str]) -> Self {
+    pub(crate) fn new(package: &str, modules: &[&str]) -> Self {
         Self {
             package: package.into(),
             modules: modules.iter().copied().map(Into::into).collect(),
@@ -8606,71 +8606,6 @@ mod tests {
             source_order.methods()[0].owner(),
             reverse_order.methods()[0].owner()
         );
-    }
-
-    #[test]
-    fn executable_item_values_ignore_reversed_dense_allocation() {
-        let engine = Engine::new();
-        let host = host::Registry::new();
-        let namespace = Namespace::new("counter", &["model"]);
-        let source = r#"
-            pub fn free(value: i64) -> i64 { value }
-            struct Counter { value: i64 }
-            enum Message { Tick, Add(i64) }
-            impl Counter {
-                fn reset() {}
-                fn value(&self) -> i64 { self.value }
-            }
-        "#;
-        let source_order = resolve_with(
-            engine.parse_unit(source).unwrap(),
-            &host,
-            &namespace,
-            AllocationOrder::Source,
-        )
-        .unwrap();
-        let reverse_order = resolve_with(
-            engine.parse_unit(source).unwrap(),
-            &host,
-            &namespace,
-            AllocationOrder::Reverse,
-        )
-        .unwrap();
-        let Ok(source_order) = crate::program::Executable::from_package_resolved(
-            &engine,
-            source_order,
-            None,
-            engine.optimization_level(),
-        ) else {
-            panic!("the program lowers");
-        };
-        let Ok(reverse_order) = crate::program::Executable::from_package_resolved(
-            &engine,
-            reverse_order,
-            None,
-            engine.optimization_level(),
-        ) else {
-            panic!("the program lowers");
-        };
-
-        let source_values: Vec<_> = source_order.items().cloned().collect();
-        let reverse_values: Vec<_> = reverse_order.items().cloned().collect();
-
-        assert_eq!(source_values, reverse_values);
-        assert!(source_values.iter().any(|value| {
-            value.kind() == rawr_runtime::item::Kind::Function && value.key().name() == "free"
-        }));
-        assert!(source_values.iter().any(|value| {
-            value.kind() == rawr_runtime::item::Kind::AssociatedFunction
-                && value.key().name() == "reset"
-        }));
-        assert!(source_values.iter().any(|value| {
-            value.kind() == rawr_runtime::item::Kind::Method && value.key().name() == "value"
-        }));
-        assert!(source_values.iter().any(|value| {
-            value.kind() == rawr_runtime::item::Kind::VariantConstructor
-                && value.key().name() == "Add"
-        }));
     }
 
     fn assert_distinct_schemas(name: &str, cases: &[&str]) {
