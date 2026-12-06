@@ -8,7 +8,7 @@ pub mod coverage;
 
 const SCHEMA: u32 = 7;
 const WIRE_VERSION: u32 = 2;
-const RUNTIME_VERSION: u32 = 9;
+const RUNTIME_VERSION: u32 = 10;
 /// The generator's word among the five that end a carrier.
 const GENERATOR_WORD: usize = 2;
 /// The generator a fixture's manifest and carrier name: a carrier is read

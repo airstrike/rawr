@@ -7,6 +7,9 @@ publish = false
 description = "The importer model runners and rawr-package read"
 repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
+# Only one rawr-import-model is ever in a build, and its build script hands
+# its digest to rawr-package's (`DEP_RAWR_IMPORT_MODEL_DIGEST`).
+links = "rawr_import_model"
 
 [features]
 # The carrier, facade-plan, graph, profile, supervisor and activation

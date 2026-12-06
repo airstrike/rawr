@@ -29,6 +29,29 @@ fn lower() -> String {
         .expect("rawr-lower's build script gives its digest to its dependents")
 }
 
+/// The digest of the std tables rawr-std-table's build script hands
+/// rawr-package's (its `links` metadata, D1173.5).
+fn std_table() -> String {
+    env::var("DEP_RAWR_STD_TABLE_DIGEST")
+        .expect("rawr-std-table's build script gives its digest to its dependents")
+}
+
+/// The digests the importer crates rawr-package links hand its build script
+/// (their `links` metadata): the vocabulary's and the model's, in that
+/// order (D1172.6). A build without `rust-import` links no importer.
+fn importer() -> Vec<String> {
+    if env::var_os("CARGO_FEATURE_RUST_IMPORT").is_none() {
+        return Vec::new();
+    }
+    ["VOCABULARY", "MODEL"]
+        .into_iter()
+        .map(|crate_name| {
+            env::var(format!("DEP_RAWR_IMPORT_{crate_name}_DIGEST"))
+                .expect("each importer crate's build script gives its digest to its dependents")
+        })
+        .collect()
+}
+
 /// The sources of a parse's cell encoding, beside the runtime's parser
 /// sources. A parse cell carries their digest, so a `rawr-package` built
 /// from other sources never decodes it (`src/cell.rs`).
@@ -68,23 +91,19 @@ fn parser_digest() {
 }
 
 /// The sources of the build a lowering a runner keeps comes from:
-/// rawr-package's own, and those of the crates of rawr's workspace it links
-/// when they are there. The runtime's, the resolver's and the lowering's
-/// come in as their own builds' digests. A kept lowering carries their
-/// digest, so a runner linking a rawr built from other sources never decodes
-/// it (`lower/src/disk.rs`, #1725).
-const BUILD_SOURCES: &[&str] = &[
-    "src",
-    "../importer/src",
-    "../importer/model/src",
-    "../importer/vocabulary/src",
-    "../codegen/src",
-];
+/// rawr-package's own, and codegen's when they are there. The runtime's,
+/// the resolver's, the lowering's, the std tables' and the importer
+/// crates' come in as their own builds' digests. A kept lowering carries
+/// their digest, so a runner linking a rawr built from other sources never
+/// decodes it (`lower/src/disk.rs`, #1725).
+const BUILD_SOURCES: &[&str] = &["src", "../codegen/src"];
 
 /// A digest of the build a kept lowering comes from: the runtime's, the
-/// resolver's and the lowering's build digests, rawr-package's sources and
-/// those it links, in path order, its enabled features, its target and
-/// profile, and the compiler that builds it.
+/// resolver's, the lowering's, the std tables' and the linked importer
+/// crates' build digests (D1171 condition 4, D1172.6), rawr-package's
+/// sources and codegen's, in path order, its enabled features, its target
+/// and profile, and the compiler that builds it. The importer's pipeline
+/// and generator are in no rawr build, so their edits keep it.
 fn build_digest() {
     let mut files = Vec::new();
     for source in BUILD_SOURCES {
@@ -107,6 +126,10 @@ fn build_digest() {
     mix(runtime("DIGEST").as_bytes());
     mix(resolve().as_bytes());
     mix(lower().as_bytes());
+    mix(std_table().as_bytes());
+    for linked in importer() {
+        mix(linked.as_bytes());
+    }
     for file in files {
         mix(file.to_string_lossy().as_bytes());
         mix(&std::fs::read(&file).expect("cannot read a rawr source"));

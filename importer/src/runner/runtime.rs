@@ -57,7 +57,7 @@ mod source;
 pub(crate) mod users;
 
 /// What an entry's key covers: its build's base key and the host's digest.
-const DOMAIN: &[u8] = b"rawr.runtime/v6";
+const DOMAIN: &[u8] = b"rawr.runtime/v7";
 /// The shared runtime's wrapper package, which only depends on `rawr`.
 const PACKAGE: &str = "rawr-shared-runtime";
 /// The generated runner's package in its lockfile.

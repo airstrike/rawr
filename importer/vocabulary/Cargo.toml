@@ -7,6 +7,9 @@ publish = false
 description = "The importer vocabulary rawr's lowering and resolver read"
 repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
+# Only one rawr-import-vocabulary is ever in a build, and its build script
+# hands its digest to rawr-package's (`DEP_RAWR_IMPORT_VOCABULARY_DIGEST`).
+links = "rawr_import_vocabulary"
 
 [dependencies]
 rawr-identity = { path = "../../identity" }

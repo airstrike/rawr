@@ -6,3 +6,6 @@ edition = "2024"
 publish = false
 description = "std's paths, items and impls for the pinned toolchain, as rawr's runtime and rawr-import read them"
 license = "MIT OR Apache-2.0"
+# Only one rawr-std-table is ever in a build, and its build script hands the
+# digest of its tables to rawr-package's (`DEP_RAWR_STD_TABLE_DIGEST`).
+links = "rawr_std_table"

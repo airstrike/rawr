@@ -415,10 +415,14 @@ and `ahash`, `once_cell`, `futures-core`, `sha2`, `rawr-toml-edit` and
 
 **Extracted (Phase 14).** The crate is `package/`, package `rawr-package`,
 with `package/src/lib.rs` as its root. Its build script is rawr's former
-one: it digests its own sources, the importer's and codegen's, with the
-runtime's, the resolver's and the lowering's digests, into
-`RAWR_BUILD_DIGEST` (D1168.4, D1171 condition 4), and its cell encoding
-into `RAWR_PARSER_DIGEST`. It has no `links` key: no crate above reads its
+one: it digests its own sources and codegen's, with the runtime's, the
+resolver's and the lowering's digests, into `RAWR_BUILD_DIGEST` (D1168.4),
+and its cell encoding into `RAWR_PARSER_DIGEST`. Since the importer split's
+Phase 13 it reads no importer source: the digests of `rawr-std-table`
+(`DEP_RAWR_STD_TABLE_DIGEST`, D1173.5) and, under `rust-import`, of the
+importer vocabulary and model (`DEP_RAWR_IMPORT_VOCABULARY_DIGEST`,
+`DEP_RAWR_IMPORT_MODEL_DIGEST`) join it (D1171 condition 4, D1172.6), so a
+pipeline or generator edit keeps it. It has no `links` key: no crate above reads its
 digest, and `rawr` has no build script. `missing_docs` is allowed, as in
 the crates below. The embedding API's root items (`eval`, `run`,
 `eval_file`, `run_file`, `Func`, `Parameters`, `Script`) are its root
@@ -849,7 +853,10 @@ The wasm32 command passed at Phase 10 with `-p rawr-runtime`, at
 Phase 12 with `-p rawr-runtime -p rawr-resolve`, at Phase 13 with
 `-p rawr-runtime -p rawr-resolve -p rawr-lower`, and at Phase 14 with
 `-p rawr-package` too, building no rawr-import. After Phase 14 all three
-commands pass. rawr's grain targets (`tests/grain`,
+commands pass. The importer split's Phase 13 ran it with
+`-p rawr-import-vocabulary -p rawr-import-model` too, which passed: the
+crates a runner and the browser universe link build for wasm32, and their
+build scripts, which digest their sources, run on the host. rawr's grain targets (`tests/grain`,
 `tests/it/nominal_match.rs`'s grain tests) and the fuzz targets compile
 through `rawr_package::Compiler`, since `Engine::compile`,
 `eval_with_scope` and `run_with_scope` left `Engine` at Phase 7 (D1169.7).
@@ -858,7 +865,8 @@ through `rawr_package::Compiler`, since `Engine::compile`,
   `RUSTFLAGS='--cfg getrandom_backend="wasm_js"' cargo check -p rawr-web --target wasm32-unknown-unknown`
   with its own `CARGO_TARGET_DIR`. From Phase 10, add `-p rawr-runtime`,
   from Phase 12, `-p rawr-resolve`, from Phase 13, `-p rawr-lower`, and
-  from Phase 14, `-p rawr-package`.
+  from Phase 14, `-p rawr-package`. From the importer split's Phase 13,
+  `-p rawr-import-vocabulary -p rawr-import-model`.
 - **grain.** `cargo check -p rawr --features grain --all-targets`. From
   Phase 10, `cargo check -p rawr-runtime --features grain --all-targets`.
 - **fuzz.** `cargo check --manifest-path fuzz/Cargo.toml` with its own

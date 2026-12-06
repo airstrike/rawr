@@ -4780,6 +4780,7 @@ dependencies = [
  "rawr-lower",
  "rawr-resolve",
  "rawr-runtime",
+ "rawr-std-table",
  "rawr-toml-edit",
  "rmp-serde",
  "serde",
