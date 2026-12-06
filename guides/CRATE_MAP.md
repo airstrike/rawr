@@ -464,7 +464,7 @@ accessor.
 | `parser`, `parser::item` | `project::cargo::features` | move down (`features`) | 5 |
 | `tokenizer` | `project::frontmatter::read` | move down (`frontmatter`) | 5 |
 | `parser`, `parser::item` | `parse::Unit` | none: runtime | — |
-| `parse` | `resolve::resolve` | move up: the caller resolves the unit | 8 |
+| `parse` | `resolve::resolve` | done: it was a doc link; `Unit`'s doc says the compiler resolves it | 8 |
 | `host::item` | `resolve::macro_rules::Rules` | move down | 5 |
 | `host::runtime::type_ref`, `program::model`, `program::model::island`, `program::signatures` | `resolve::type_ref::{Type, Target, Argument, is_native_trait, substitute_parameters}` | move down (`resolved`) | 5 |
 | `program::model` | `resolve::{Program, item::Kind}` (`Model::new`, `Model::mirroring`) | move up: both become free functions in `resolve::model`, which builds a `Model` from the parts it read (D1170.2) | 8 |

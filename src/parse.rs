@@ -4,8 +4,8 @@ use crate::{item, source, Position, Span};
 
 /// Parsed source items and the statements they surround.
 ///
-/// A unit is not runnable on its own; it moves through
-/// [`crate::resolve::resolve`].
+/// A unit is not runnable on its own: the compiler resolves it into a
+/// program first.
 ///
 /// ```compile_fail
 /// let engine = rawr::Engine::new();
