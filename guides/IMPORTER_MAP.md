@@ -206,6 +206,10 @@ universe`, and `pub use error::Error;`. It builds for wasm32 with no
   `as_bytes`; the pipeline's `GenerationRequestKey` computes both.
 - `generator`, holding `Version`, the generator version a request's keys
   and a runner's carrier hold (Phase 4, D1179).
+- `crate_demand`, the demand's value and algebra (D1182.3): the root
+  re-exports `demanded` (`Level`, `Demanded`, `join`, `covers`,
+  `drop_qualifiers`, `parse`, `line`), which builds for wasm32. The
+  demand file's child `remembered` goes up with the pipeline.
 
 **Symbols moved in (Phase 8 unless marked).**
 
@@ -265,13 +269,17 @@ The pipeline keeps the package name, the directory `importer/` and the lib
 name `rawr_import`.
 
 **Modules, whole.** `applicability`, `bindings`, `blocking`, `cache`,
-`cargo`, `checked`, `composition`, `context`, `crate_demand`, `deps`,
-`file_digest`, `node`, `prebuilt`, `store`, `xid`, `location` (unless the
-root moves it; see "Choices for the root"), and `input` (including the
-test-only `membership`) without `proof::Watch`.
+`cargo`, `checked`, `composition`, `context`, `deps`, `file_digest`,
+`node`, `prebuilt`, `store`, `xid`, `location` (the `&Environment`
+adapters and `copy`'s failure rendering; the home, the `_here` helpers
+and `copy::program` went to `rawr-location`, D1177.1), and `input`
+(including the test-only `membership`) without `proof::Watch`.
 
 **Modules, split.**
 
+- `crate_demand`, declaring only `remembered`, the demand file's `load`,
+  `load_in`, `load_file`, `store`, `store_in` and `store_file`
+  (D1182.3).
 - `extract`, without `PROTOCOL`. It keeps `Allocation`, which wraps the
   model's `api::Account` with extraction's limits, document counts,
   evidence counters and policy and lends it to a model transformation
@@ -427,7 +435,7 @@ driver carries.
 | `composition` | pipeline | — |
 | `context` | pipeline | — |
 | `contract` | model | 7 |
-| `crate_demand` | pipeline | — |
+| `crate_demand` | model: the value and algebra (`demanded`); pipeline: the demand file (`remembered`) | 9 |
 | `deps` | pipeline | — |
 | `driver` (the binary) | `rawr-import-driver` | 3 |
 | `error` | pipeline: its `Error` and `Bug`; the model has no root error (`api::Error`) | 7, 8 |
@@ -439,7 +447,7 @@ driver carries.
 | `host` | model: the identity; pipeline: the rest | 8 |
 | `input` | model: `proof::Watch`; pipeline: the rest | 8 |
 | `limits` | vocabulary, with `process::Limits` | 10 |
-| `location` | pipeline, unless the root moves it (Phase 9) | 9 |
+| `location` | pipeline; the home, the `_here` helpers and `copy::program` went to `rawr-location` (D1177.1) | 9 |
 | `metrics` | model per D1172.1, or pipeline (see "Choices for the root") | 8 |
 | `node` | pipeline | — |
 | `node_parts` | goes | 7 |
@@ -474,13 +482,15 @@ driver carries.
 | The generator | vocabulary, model, pipeline | none |
 | `watch` | dev: model (`input::proof::Watch`) | none |
 | `benches/locks` | model (`runner::manifest::carrier_fixture`) | `test-fixtures` |
-| rawr's `tests/` | dev: pipeline with `rustc-driver` (`symbolic_contract`, `polyglot`, `main`'s gated tests), model with `test-fixtures` | — |
+| rawr's `tests/` | dev: pipeline with `rustc-driver` (`symbolic_contract`, `main`'s gated tests), model with `test-fixtures` | — |
 
 rawr's `rust-import` turns on the vocabulary and the model (D1171 read per
 importer crate). Generated runner manifests keep `debugging`,
 `rust-import` and `std` on rawr (`cargo::config`), so they don't change.
 rawr's `rust-import-driver` and `rust-import-driver-tests` name
-`rawr_import/rustc-driver` today and gate only tests; once rawr links no
+`rawr_import/rustc-driver` today and gate only tests; `rust-import-driver`
+gates none since `tests/it/rust_import.rs` and polyglot's import test
+moved to import-cli's tests (D1182.5). Once rawr links no
 pipeline, the tests they gate take the pipeline as a dev-dependency, and
 the two features go or name that dev-dependency, as Cargo allows
 (Phase 12).
@@ -557,7 +567,7 @@ paths against the split tree when it starts.
 
 | From (rawr crate) | To | Cut | Phase |
 |---|---|---|---|
-| rawr-package (`package::rust`) | `cargo::{Request, config, unit::PIN_FILE, universe::Catalog}`, `crate_demand::{join, drop_qualifiers}`, `extract::Policy`, `location::rawr_directory`, `rawr_import::{Error, Result}` | move up: the request half goes to import-cli, its only caller (`plain`) | 9 |
+| rawr-package (`package::rust`) | `cargo::{Request, config, unit::PIN_FILE, universe::Catalog}`, `crate_demand::{join, drop_qualifiers}`, `extract::Policy`, `location::rawr_directory`, `rawr_import::{Error, Result}` | D1182: rawr-package keeps the seed and the shadow writer and hands import-cli a `rust::Layout` (`Graph::rust_layout`), failing with `rust::Error`; the request half is import-cli's `request` (`runner`, `inventory`); `crate_demand`'s value is the model's; `PIN_FILE` is `rawr_location::canonical::PIN_FILE` | 9 |
 | rawr-package (`package::import`'s `compile_imported_with_applications`, `Brand::replay`) | `surface::facade::cached::Cached` | take the plan's bytes | 9 |
 | rawr-package (`manifest::script`), and rawr-resolve's `expand::call::Call::adopt_shared` | `store::home`, `host::cargo_home` | rawr-location's home; `Call::adopt_shared` takes it as a parameter rawr-package passes through rawr-resolve (D1177.1) | 9, 10 |
 | rawr-package (`called`, `graph`, `import`, `instances`, `crate_source::wheel`, `resolve::package::kept`), rawr's `reload::source` | `location::{rawr_directory_here, outputs_here, checkouts_here, resolved, copy::program}` | rawr-location (D1177.1) | 9 |
@@ -716,8 +726,8 @@ is the check.
 | `bridge.rs` | `pub use generate::sync_sources` | plain `pub` in `runner::workspace` (`importer/tests/it/generate.rs` calls it) | 4 |
 | `bridge.rs` | `fixture_runner_harness`, `fixture_generation`, `fixture_lifecycle_generation`, `fixture_generation_from_demand` | plain `pub` under the generator's `test-fixtures` | 4 |
 | `bridge.rs` | `fixture_lifecycle_generation_application` | private or goes: nothing outside its file calls it | 4 |
-| `cargo.rs`, `cargo/universe.rs` | `pub mod universe`, `Request::resolution_universe`, `Catalog::plain` | plain `pub`: import-cli calls them once `package::rust` moves there | 9 |
-| `cargo.rs` | `replay_native` | private or goes | 9 |
+| `cargo.rs`, `cargo/universe.rs` | `pub mod universe`, `Request::resolution_universe`, `Catalog::plain` | plain `pub`: import-cli's `request` and `plain` call them (done) | 9 |
+| `cargo.rs` | `replay_native` | went: nothing called it | 9 |
 | `classify/representability/convert.rs` | `Constant::checked` | plain `pub` (rawr-lower) | 11 |
 | `contract.rs` | `Allocation` and its `allocation`, `select`, `accepts`, `retain`, `retain_checked`, `retained_usage`, `driver_usage`, `driver_retained_usage` | plain `pub` (rawr-package's allocation newtype and account) | 12 |
 | `contract.rs` | `node_chain`, `into_native_proof` | go with the evidence cut | 7 |
@@ -799,7 +809,7 @@ The map's four open placements were decided by an Oracle and recorded as D1177:
 3. `metrics` stays in the pipeline, whole.
 4. `supervisor::Owner` stays in the model; `bootstrap` becomes methods of the pipeline's `runner::Manifest<runner::Built, B>`.
 
-Later Oracles placed what Phases 4–8 met, recorded as D1179–D1181:
+Later Oracles placed what Phases 4–9 met, recorded as D1179–D1182:
 
 - **D1179.** The generator's version is a value, `generator::Version`, in
   the request key; the store's schemas fold only formats.
@@ -817,6 +827,11 @@ Later Oracles placed what Phases 4–8 met, recorded as D1179–D1181:
   `api::Fresh`; replays check against the model's `surface::Resolution`;
   `classify::wanted` stays in the model; and gated model items become
   reachable instead of gated.
+- **D1182.** rawr-package keeps the shadow-crate writer and the demand
+  seed and hands import-cli a read-only `rust::Layout`, from which
+  import-cli's `request` builds the cargo request; `crate_demand`'s value
+  and algebra are the model's and its file half the pipeline's;
+  `PIN_FILE` is `rawr-location`'s.
 
 ## Baseline and results
 
