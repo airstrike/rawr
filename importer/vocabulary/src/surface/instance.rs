@@ -795,10 +795,6 @@ impl Arguments {
         &self.mappers
     }
 
-    pub fn event_mappers_mut(&mut self) -> &mut [EventMapper] {
-        &mut self.mappers
-    }
-
     pub(crate) const fn predicate_proofs(&self) -> &[super::identity::Implementation] {
         &self.predicates
     }
@@ -904,48 +900,9 @@ impl EventMapper {
     pub const fn projection(&self) -> Option<&EventProjection> {
         self.projection.as_ref()
     }
-
-    pub fn seal_projection(&mut self, projection: EventProjection) -> Result<(), crate::Error> {
-        if self.projection.replace(projection).is_some() {
-            return Err(crate::Error::InstanceMismatch);
-        }
-        Ok(())
-    }
 }
 
 impl EventProjection {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the proof bundle seals every joined authority"
-    )]
-    pub const fn sealed(
-        profile: [u8; 32],
-        profile_version: u32,
-        profile_rules: [u8; 32],
-        profile_source: [u8; 32],
-        profile_projection: [u8; 32],
-        source: rawr_identity::Definition,
-        target: rawr_identity::Definition,
-        widget: super::identity::Implementation,
-        message: [u8; 32],
-        invocation: [u8; 32],
-        selector: [u8; 32],
-    ) -> Self {
-        Self {
-            profile,
-            profile_version,
-            profile_rules,
-            profile_source,
-            profile_projection,
-            source,
-            target,
-            widget,
-            message,
-            invocation,
-            selector,
-        }
-    }
-
     pub const fn profile(&self) -> &[u8; 32] {
         &self.profile
     }

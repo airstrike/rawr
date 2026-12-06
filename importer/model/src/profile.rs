@@ -9,7 +9,6 @@ pub mod demand;
 mod error;
 pub mod identity;
 pub mod message;
-pub mod runtime;
 pub mod trusted;
 
 pub use contract::Contract;

@@ -371,7 +371,6 @@ pub struct Compiler<'contract, B> {
     builders: Vec<builder::Plan>,
     applications: Vec<Applied>,
     allocation: crate::contract::Allocation,
-    event_projection: Option<crate::profile::contract::EventProjectionRules>,
     item_limit: usize,
     byte_limit: usize,
     /// The contract's [`self_members`], found once, at the first identity
@@ -888,7 +887,6 @@ impl Contract<Classified> {
             builders: Vec::new(),
             applications: Vec::new(),
             allocation,
-            event_projection: None,
             item_limit: limits.items,
             byte_limit: limits.json_bytes,
             self_members: std::cell::OnceCell::new(),
@@ -1040,12 +1038,7 @@ impl<'contract, B> Compiler<'contract, B> {
         }
         instance.matches(outcome.representability())?;
         if !structure {
-            validate_function_items(
-                self.contract,
-                outcome,
-                &mut instance,
-                self.event_projection.as_ref(),
-            )?;
+            validate_function_items(self.contract, outcome, &instance)?;
         }
         let predicates = predicate_proofs(self.contract, outcome, &instance)?;
         instance.seal_predicates(predicates);
@@ -1366,8 +1359,7 @@ fn demanded_signature<'plan>(
 fn validate_function_items(
     contract: &Contract<Classified>,
     outcome: crate::classify::Outcome<'_>,
-    instance: &mut instance::Arguments,
-    event_rules: Option<&crate::profile::contract::EventProjectionRules>,
+    instance: &instance::Arguments,
 ) -> Result<(), Error> {
     use rawr_import_vocabulary::classify::representability::{convert, Representability};
     let signature =
@@ -1450,78 +1442,29 @@ fn validate_function_items(
             return Err(Error::InstanceMismatch);
         }
     }
+    // No profile binds event projection rules, so an event mapper has no
+    // projection to prove and its invocation is a mismatch.
+    if !instance.event_mappers().is_empty() {
+        return Err(Error::InstanceMismatch);
+    }
     let statics = instance
         .function_items()
         .iter()
         .filter(|selected| !callable_at(selected.position()));
-    if expected.len()
-        != statics
-            .clone()
-            .count()
-            .checked_add(instance.event_mappers().len())
-            .ok_or(Error::InstanceMismatch)?
-    {
+    if expected.len() != statics.clone().count() {
         return Err(Error::InstanceMismatch);
     }
     let mut functions = statics.peekable();
-    let mut mappers = instance.event_mappers().iter().peekable();
-    let mut projections = Vec::new();
-    projections
-        .try_reserve_exact(instance.event_mappers().len())
-        .map_err(|_| Error::Allocation)?;
     for (position, expected) in expected {
         let function_here = functions
             .peek()
             .is_some_and(|selected| usize::try_from(selected.position()).ok() == Some(position));
-        let mapper_here = mappers
-            .peek()
-            .is_some_and(|selected| usize::try_from(selected.position()).ok() == Some(position));
-        if function_here == mapper_here {
+        if !function_here {
             return Err(Error::InstanceMismatch);
         }
         let convert::Type::FunctionItem { input, output } = expected else {
             unreachable!("filter retains only static function-item formals")
         };
-        if mapper_here {
-            let mapper = mappers.next().ok_or(Error::InstanceMismatch)?;
-            let Representability::Invocation(plan) = outcome.representability() else {
-                return Err(Error::InstanceMismatch);
-            };
-            let convert::Type::Parameter(parameter) = output.as_ref() else {
-                return Err(Error::InstanceMismatch);
-            };
-            let type_position = plan
-                .signature()
-                .parameters()
-                .iter()
-                .filter(|formal| {
-                    formal.kind()
-                        == rawr_import_vocabulary::classify::representability::signature::Kind::Type
-                })
-                .position(|formal| formal.index() == *parameter)
-                .ok_or(Error::InstanceMismatch)?;
-            let Some(convert::Type::ProfileMessage {
-                mapper: seal,
-                payload,
-            }) = instance.types().get(type_position)
-            else {
-                return Err(Error::InstanceMismatch);
-            };
-            if mapper.seal() != seal || payload.as_ref() != input.as_ref() {
-                return Err(Error::InstanceMismatch);
-            }
-            let rules = event_rules.ok_or(Error::InstanceMismatch)?;
-            projections.push(event_projection(
-                contract,
-                outcome,
-                plan,
-                mapper,
-                rules,
-                *parameter,
-                concrete_message(instance, type_position)?,
-            )?);
-            continue;
-        }
         let selected = functions.next().ok_or(Error::InstanceMismatch)?;
         let selected_outcome = contract.admitted(selected.identity());
         let selected_signature = match selected_outcome.representability() {
@@ -1542,255 +1485,10 @@ fn validate_function_items(
             return Err(Error::InstanceMismatch);
         }
     }
-    if functions.next().is_some() || mappers.next().is_some() {
+    if functions.next().is_some() {
         return Err(Error::InstanceMismatch);
-    }
-    for (mapper, projection) in instance.event_mappers_mut().iter_mut().zip(projections) {
-        mapper.seal_projection(projection)?;
     }
     Ok(())
-}
-
-fn concrete_message(
-    instance: &instance::Arguments,
-    position: usize,
-) -> Result<&rawr_import_vocabulary::classify::representability::convert::Type, Error> {
-    instance
-        .types()
-        .get(position)
-        .ok_or(Error::InstanceMismatch)
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the private projection witness joins every exact compiler/profile proof"
-)]
-fn event_projection(
-    contract: &Contract<Classified>,
-    outcome: crate::classify::Outcome<'_>,
-    plan: &rawr_import_vocabulary::classify::representability::callable::Invocation,
-    mapper: &instance::EventMapper,
-    rules: &crate::profile::contract::EventProjectionRules,
-    message_parameter: u32,
-    message: &rawr_import_vocabulary::classify::representability::convert::Type,
-) -> Result<instance::EventProjection, Error> {
-    use rawr_import_vocabulary::api::model;
-    use rawr_import_vocabulary::classify::representability::convert::Type;
-
-    let Type::ProfileMessage { mapper: seal, .. } = message else {
-        return Err(Error::InstanceMismatch);
-    };
-    if seal != mapper.seal() {
-        return Err(Error::InstanceMismatch);
-    }
-    let Type::Nominal {
-        definition: source,
-        arguments,
-    } = plan.signature().output()
-    else {
-        return Err(Error::InstanceMismatch);
-    };
-    if outcome.identity().definition() != Some(*source) {
-        return Err(Error::InstanceMismatch);
-    }
-    let mut message_arguments = arguments
-        .iter()
-        .enumerate()
-        .filter_map(|(position, argument)| {
-            matches!(argument, Type::Parameter(parameter) if *parameter == message_parameter)
-                .then_some(position)
-        });
-    let source_message_position = message_arguments.next().ok_or(Error::InstanceMismatch)?;
-    if message_arguments.next().is_some() {
-        return Err(Error::InstanceMismatch);
-    }
-
-    let graph = contract.raw_graph();
-    let source_definition = exact_model_definition(graph, source)?;
-    let target_identity = rawr_identity::Definition::authenticated(*rules.target());
-    exact_model_definition(graph, &target_identity)?;
-    let widget_trait_identity = rawr_identity::Definition::authenticated(*rules.widget_trait());
-    let widget_trait = exact_model_definition(graph, &widget_trait_identity)?;
-    let source_message = type_parameter(source_definition, source_message_position)?;
-    let widget_message = first_type_parameter(widget_trait)?;
-
-    // The Widget implementation is the whole projection proof; the
-    // generated runner boxes it through the trait's own `_boxed`.
-
-    let mut widget = None;
-    for implementation in graph.implementations() {
-        if implementation.polarity() != model::Polarity::Positive {
-            continue;
-        }
-        let model::Trait::Trait {
-            id: trait_id,
-            arguments: trait_arguments,
-        } = implementation.trait_ref()
-        else {
-            continue;
-        };
-        let trait_identity = identity::of(trait_id);
-        if trait_identity == widget_trait_identity
-            && definition_type(implementation.self_type(), source_definition)
-            && trait_arguments
-                .first()
-                .is_some_and(|argument| matches!(argument, model::Argument::Type(ty) if ty == implementation.self_type()))
-        {
-            let self_message = definition_argument(
-                implementation.self_type(),
-                source_definition,
-                source_message,
-            );
-            let trait_message = trait_argument(trait_arguments, widget_trait, widget_message);
-            if self_message.is_some() && self_message == trait_message {
-                let proof = identity::Implementation::of(implementation);
-                if widget.replace(proof).is_some() {
-                    return Err(Error::InstanceMismatch);
-                }
-            }
-        }
-    }
-    let widget = widget.ok_or(Error::InstanceMismatch)?;
-    let message = identity::converted_type_fingerprint(message);
-    let invocation = outcome.identity().selector().fingerprint();
-    let mut digest = Sha256::new();
-    digest.update(b"rawr.import.surface.event-projection/v3");
-    digest.update(rules.profile());
-    digest.update(rules.version().to_le_bytes());
-    digest.update(rules.rules());
-    digest.update(rules.source());
-    digest.update(rules.projection());
-    digest.update(source.as_bytes());
-    digest.update(target_identity.as_bytes());
-    digest.update(widget.as_bytes());
-    digest.update(message);
-    digest.update(invocation);
-    digest.update(mapper.position().to_le_bytes());
-    digest.update(mapper.seal());
-    let selector = digest.finalize().into();
-    Ok(instance::EventProjection::sealed(
-        *rules.profile(),
-        rules.version(),
-        *rules.rules(),
-        *rules.source(),
-        *rules.projection(),
-        *source,
-        target_identity,
-        widget,
-        message,
-        invocation,
-        selector,
-    ))
-}
-
-fn exact_model_definition<'graph>(
-    graph: &'graph crate::api::Graph,
-    identity: &rawr_identity::Definition,
-) -> Result<&'graph rawr_import_vocabulary::api::model::Definition, Error> {
-    let mut candidates = graph
-        .definitions()
-        .filter(|definition| identity::of(definition.id()) == *identity);
-    let definition = candidates.next().ok_or(Error::InstanceMismatch)?;
-    if candidates.next().is_some() {
-        return Err(Error::InstanceMismatch);
-    }
-    Ok(definition)
-}
-
-fn definition_type(
-    ty: &rawr_import_vocabulary::api::model::Type,
-    definition: &rawr_import_vocabulary::api::model::Definition,
-) -> bool {
-    matches!(ty, rawr_import_vocabulary::api::model::Type::Definition { id, .. } if id == definition.id())
-}
-
-fn definition_generics(
-    definition: &rawr_import_vocabulary::api::model::Definition,
-) -> Option<&rawr_import_vocabulary::api::model::Generics> {
-    use rawr_import_vocabulary::api::model::Kind;
-    match definition.kind() {
-        Kind::Struct { generics, .. }
-        | Kind::Union { generics, .. }
-        | Kind::Enum { generics, .. }
-        | Kind::TypeAlias { generics, .. }
-        | Kind::Function { generics, .. }
-        | Kind::Trait { generics, .. }
-        | Kind::AssociatedType { generics, .. } => Some(generics),
-        Kind::Rejected { .. }
-        | Kind::Module
-        | Kind::Const { .. }
-        | Kind::TypeConst { .. }
-        | Kind::Static { .. }
-        | Kind::Sysroot { .. }
-        | Kind::MacroRules { .. } => None,
-    }
-}
-
-fn type_parameter(
-    definition: &rawr_import_vocabulary::api::model::Definition,
-    position: usize,
-) -> Result<&rawr_import_vocabulary::api::model::Parameter, Error> {
-    definition_generics(definition)
-        .into_iter()
-        .flat_map(rawr_import_vocabulary::api::model::Generics::parameters)
-        .filter(|parameter| {
-            matches!(
-                parameter.kind(),
-                rawr_import_vocabulary::api::model::ParameterKind::Type { .. }
-            )
-        })
-        .nth(position)
-        .ok_or(Error::InstanceMismatch)
-}
-
-fn first_type_parameter(
-    definition: &rawr_import_vocabulary::api::model::Definition,
-) -> Result<&rawr_import_vocabulary::api::model::Parameter, Error> {
-    type_parameter(definition, 0)
-}
-
-fn definition_argument<'value>(
-    ty: &'value rawr_import_vocabulary::api::model::Type,
-    definition: &rawr_import_vocabulary::api::model::Definition,
-    parameter: &rawr_import_vocabulary::api::model::Parameter,
-) -> Option<&'value rawr_import_vocabulary::api::model::Type> {
-    let rawr_import_vocabulary::api::model::Type::Definition { id, arguments } = ty else {
-        return None;
-    };
-    if id != definition.id() {
-        return None;
-    }
-    definition_generics(definition)?
-        .parameters()
-        .zip(arguments)
-        .find_map(|(candidate, argument)| {
-            (candidate.owner() == parameter.owner() && candidate.index() == parameter.index())
-                .then_some(argument)
-        })
-        .and_then(|argument| match argument {
-            rawr_import_vocabulary::api::model::Argument::Type(ty) => Some(ty),
-            rawr_import_vocabulary::api::model::Argument::Lifetime(_)
-            | rawr_import_vocabulary::api::model::Argument::Const(_) => None,
-        })
-}
-
-fn trait_argument<'value>(
-    arguments: &'value [rawr_import_vocabulary::api::model::Argument],
-    definition: &rawr_import_vocabulary::api::model::Definition,
-    parameter: &rawr_import_vocabulary::api::model::Parameter,
-) -> Option<&'value rawr_import_vocabulary::api::model::Type> {
-    definition_generics(definition)?
-        .parameters()
-        .zip(arguments.iter().skip(1))
-        .find_map(|(candidate, argument)| {
-            (candidate.owner() == parameter.owner() && candidate.index() == parameter.index())
-                .then_some(argument)
-        })
-        .and_then(|argument| match argument {
-            rawr_import_vocabulary::api::model::Argument::Type(ty) => Some(ty),
-            rawr_import_vocabulary::api::model::Argument::Lifetime(_)
-            | rawr_import_vocabulary::api::model::Argument::Const(_) => None,
-        })
 }
 
 fn predicate_proofs(

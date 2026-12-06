@@ -135,19 +135,6 @@ pub struct Projection {
     selector: [u8; 32],
 }
 
-/// Closed profile evidence from which one private mapped invocation may prove
-/// its exact Widget-to-Element projectability.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
-pub struct EventProjectionRules {
-    profile: [u8; 32],
-    version: u32,
-    rules: [u8; 32],
-    source: [u8; 32],
-    projection: [u8; 32],
-    target: [u8; 32],
-    widget_trait: [u8; 32],
-}
-
 /// Immutable profile contract bound to one extracted graph.
 pub struct Contract {
     identity: Identity,
@@ -473,36 +460,6 @@ fn canonical_equal<T: Serialize>(left: &T, right: &T) -> bool {
         .ok()
         .zip(serde_json::to_vec(right).ok())
         .is_some_and(|(left, right)| left == right)
-}
-
-impl EventProjectionRules {
-    pub(crate) const fn profile(&self) -> &[u8; 32] {
-        &self.profile
-    }
-
-    pub(crate) const fn version(&self) -> u32 {
-        self.version
-    }
-
-    pub(crate) const fn rules(&self) -> &[u8; 32] {
-        &self.rules
-    }
-
-    pub(crate) const fn source(&self) -> &[u8; 32] {
-        &self.source
-    }
-
-    pub(crate) const fn projection(&self) -> &[u8; 32] {
-        &self.projection
-    }
-
-    pub(crate) const fn target(&self) -> &[u8; 32] {
-        &self.target
-    }
-
-    pub(crate) const fn widget_trait(&self) -> &[u8; 32] {
-        &self.widget_trait
-    }
 }
 
 impl Evidence {
