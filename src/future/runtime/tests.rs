@@ -32,7 +32,7 @@ fn a_native_future_runs_where_it_is_polled_and_its_output_is_made_on_the_owner()
 mod checked_places {
     use super::super::{Callable, Host, Program, Remote, HOST};
     use crate::host::runtime::{type_ref::Type, Registry, Witness};
-    use crate::{Dynamic, Engine, ImmutableString, Shared};
+    use crate::{Dynamic, ImmutableString};
     use std::any::TypeId;
     use std::rc::Rc;
     use std::sync::{
@@ -97,17 +97,19 @@ mod checked_places {
 
     #[test]
     fn checked_places_validate_and_invoke_one_generation_without_restoring_native_storage() {
-        let engine = Shared::new(Engine::new());
-        let authority = crate::program::compile::authority(
-            &engine,
-            "pub fn callback(a: &mut String, b: &mut String, value: i64) {}",
-        )
-        .unwrap();
-        let function = authority
-            .items()
-            .find(|item| item.key().name() == "callback")
-            .unwrap()
-            .clone();
+        let function = crate::item::Value::new(
+            crate::item::Key::new(
+                "app".into(),
+                Box::default(),
+                "callback".into(),
+                crate::item::Kind::Function,
+            ),
+            crate::item::Kind::Function,
+            None,
+            None,
+            crate::signature::Fingerprint::function(false, None, [].iter(), None),
+            crate::capability::Fingerprint::default(),
+        );
         let invoked = Arc::new(AtomicUsize::new(0));
         let other_invoked = Arc::new(AtomicUsize::new(0));
         let other: Program = Arc::new(Selected {
