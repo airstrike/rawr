@@ -938,18 +938,22 @@ system) in brackets.
 
 | Loop | Edit site | Before | After |
 |---|---|---|---|
-| 1 | `lower_nominal` | 82 s (329 s CPU) | |
-| 1 | `package` | 62 s (322 s CPU) | |
-| 1 | `resolve` | 74 s (330 s CPU) | |
-| 1 | `host` | 60 s (329 s CPU) | |
-| 1 | `eval` | 65 s (351 s CPU) | |
-| 2 | `lower_nominal` | 126 s (619 s CPU) | |
-| 2 | `package` | 115 s (607 s CPU) | |
-| 2 | `resolve` | 118 s (608 s CPU) | |
-| 2 | `host` | 120 s (616 s CPU) | |
-| 2 | `eval` | 120 s (610 s CPU) | |
-| 3 | `lower_nominal` | 20 s (46 s CPU) | |
-| 3 | `package` | 20 s (45 s CPU) | |
-| 3 | `resolve` | 18 s (46 s CPU) | |
-| 3 | `host` | 18 s (47 s CPU) | |
-| 3 | `eval` | 19 s (48 s CPU) | |
+| 1 | `lower_nominal` | 82 s (329 s CPU) | 44–49 s (117–222 s CPU) |
+| 1 | `package` | 62 s (322 s CPU) | not re-measured |
+| 1 | `resolve` | 74 s (330 s CPU) | not re-measured |
+| 1 | `host` | 60 s (329 s CPU) | not re-measured |
+| 1 | `eval` | 65 s (351 s CPU) | not re-measured |
+| 2 | `lower_nominal` | 126 s (619 s CPU) | 45 s (98–204 s CPU) |
+| 2 | `package` | 115 s (607 s CPU) | not re-measured |
+| 2 | `resolve` | 118 s (608 s CPU) | not re-measured |
+| 2 | `host` | 120 s (616 s CPU) | not re-measured |
+| 2 | `eval` | 120 s (610 s CPU) | not re-measured |
+| 3 | `lower_nominal` | 20 s (46 s CPU) | 9 s (14 s CPU) |
+| 3 | `package` | 20 s (45 s CPU) | not re-measured |
+| 3 | `resolve` | 18 s (46 s CPU) | not re-measured |
+| 3 | `host` | 18 s (47 s CPU) | not re-measured |
+| 3 | `eval` | 19 s (48 s CPU) | not re-measured |
+
+The After column was measured on 2026-12-06 in two short quiet windows another session held free (load 7–15, Spotlight indexing during the first). Andy asked for one or two sites, not all five, so the others are not re-measured. The `lower_nominal` site is now `lower/src` (rawr-lower). Its loop 1 spans an edit in `postfix`, converted to free functions (44 s, 222 s CPU), and one in `branch.rs` (49 s, 117 s CPU). Its loop 2 runs on the incremental runtime build (D1184.1).
+
+Loop 3 meets the 30 s bar. Loop 2 fell from about 120 s to 45 s. Loop 1 for a rawr-lower edit stays at 44–49 s. The measured cause: `[profile.local]`'s thin-local LTO keys each codegen unit's ThinLTO cache on the units it imports from, and almost every unit imports the shared `Vec` and iterator units, so a rawr-lower edit re-optimizes up to 192 of 256 units, and `Parser`'s methods share one 3 MB unit. `lto = "off"` brings the edit to 12–31 s but makes the installed rawr lower 37–49% slower and evaluate 13% slower, and Andy chose the installed speed (D1185). Importer edits are measured in `guides/IMPORTER_MAP.md`.

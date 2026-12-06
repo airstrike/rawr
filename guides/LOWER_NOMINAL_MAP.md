@@ -29,6 +29,8 @@ the start.
 
 ## Converting `Parser`'s methods to free functions
 
+The conversion stopped after `postfix` (D1185). Under `[profile.local]`'s thin-local LTO an edit in a converted module still re-optimizes most of the crate's codegen units, and turning LTO off cost the installed rawr 37–49% of its lowering speed. The table stays as the order to follow if that changes.
+
 rustc places a method's code by its self type's module, so every `Parser`
 method lands in one codegen unit, whichever module holds it. LLVM
 re-optimizes that unit whole after any rawr-lower edit, which keeps the edit

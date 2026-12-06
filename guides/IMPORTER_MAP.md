@@ -870,13 +870,15 @@ Measured on 2026-12-06 at `b7f45af09` (the rawr split through its Phase 11, the 
 
 | Edit site | Loop 1 | Loop 2 | Loop 3 | After |
 |---|---|---|---|---|
-| `bridge/generate.rs` | 52 s (33 + 20; 184 s CPU) | 121 s (720 s CPU) | 16 s (34 s CPU) | |
-| `parallel.rs` (small) | 59 s (36 + 23; 364 s CPU) | 123 s (723 s CPU) | 16 s (34 s CPU) | |
-| `classify.rs` | 59 s (35 + 24; 322 s CPU) | 122 s (717 s CPU) | 16 s (34 s CPU) | |
-| `cargo.rs` | 51 s (32 + 19; 213 s CPU) | 120 s (716 s CPU) | 16 s (34 s CPU) | |
-| `surface.rs` | 51 s (32 + 19; 234 s CPU) | 121 s (716 s CPU) | 16 s (34 s CPU) | |
-| `runner.rs` | 43 s (31 + 13; 109 s CPU) | 120 s (715 s CPU) | 16 s (33 s CPU) | |
-| `extract.rs` | 52 s (32 + 20; 205 s CPU) | 119 s (715 s CPU) | 16 s (33 s CPU) | |
-| `driver/compiler.rs` | 51 s (31 + 20; 205 s CPU) | 119 s (714 s CPU) | 16 s (34 s CPU) | |
+| `bridge/generate.rs` | 52 s (33 + 20; 184 s CPU) | 121 s (720 s CPU) | 16 s (34 s CPU) | loop 1 about 10 s (generator and import-cli only) |
+| `parallel.rs` (small) | 59 s (36 + 23; 364 s CPU) | 123 s (723 s CPU) | 16 s (34 s CPU) | not re-measured |
+| `classify.rs` | 59 s (35 + 24; 322 s CPU) | 122 s (717 s CPU) | 16 s (34 s CPU) | not re-measured |
+| `cargo.rs` | 51 s (32 + 19; 213 s CPU) | 120 s (716 s CPU) | 16 s (34 s CPU) | loop 1 12.5 s; loop 2 0.13 s (a hit); loop 3 14 s |
+| `surface.rs` | 51 s (32 + 19; 234 s CPU) | 121 s (716 s CPU) | 16 s (34 s CPU) | not re-measured |
+| `runner.rs` | 43 s (31 + 13; 109 s CPU) | 120 s (715 s CPU) | 16 s (33 s CPU) | not re-measured |
+| `extract.rs` | 52 s (32 + 20; 205 s CPU) | 119 s (715 s CPU) | 16 s (33 s CPU) | not re-measured |
+| `driver/compiler.rs` | 51 s (31 + 20; 205 s CPU) | 119 s (714 s CPU) | 16 s (34 s CPU) | not re-measured |
 
 The `generate.rs` edit's loop 1 is no more than the small module's, so Phase 6's trigger (a large module's codegen unit dominating) did not fire. Loop 2 is about 120 s for every site because the host digest covers the whole importer directory, so any importer edit is a new host; Phase 12's `HOST_PACKAGES` change addresses it.
+
+The After column was measured on 2026-12-06 after Phase 13, in a quiet window another session held free. Andy asked for one or two sites, so the pipeline's `cargo.rs` and the generator stand for the rest. A pipeline edit now rebuilds only rawr-import, rawr-import-cli's library and its link (12.5 s). It changes neither `host::DIGEST` nor `RAWR_BUILD_DIGEST`, so loop 2 is a 0.13 s hit. A generator edit rebuilds the generator and import-cli in about 10 s (Phase 5's check) and, under D1183, changes the generator's version value. The driver is its own package. Every importer edit measured meets the 30 s bar.
