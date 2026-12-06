@@ -452,8 +452,10 @@ console_log = "1.0"
                 .collect::<Vec<_>>()
         };
         assert_eq!(aliases(&cargo), ["iced"]);
-        let unit =
-            rawr_resolve::project::cargo::Unit::linking(&["iced", "open", "tracing_subscriber"]);
+        let unit = rawr_resolve::project::cargo::Unit::linking_for(
+            &["iced", "open", "tracing_subscriber"],
+            &["target_arch=\"aarch64\"", "unix"],
+        );
         assert_eq!(
             aliases(&cargo.clone().on_host(super::Host::Built(&unit))),
             ["iced", "tracing_subscriber", "open"]
