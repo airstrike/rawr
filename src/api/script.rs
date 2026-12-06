@@ -179,23 +179,23 @@ arity!(A a, B b, C c, D d, E e, F f);
 arity!(A a, B b, C c, D d, E e, F f, G g);
 arity!(A a, B b, C c, D d, E e, F f, G g, H h);
 
-impl Engine {
-    /// Call a function a handle resolved, without the script's top-level
-    /// statements.
-    fn call_resolved(
+impl Program {
+    /// Call a function of this program that a handle resolved, on
+    /// `engine`, without the program's top-level statements.
+    fn call(
         &self,
-        ast: &AST,
+        engine: &Engine,
         function: &ScriptFuncDef,
         arguments: &mut [Dynamic],
     ) -> RawrResult {
-        self.call_fn_in(
+        engine.call_fn_in(
             CallFnOptions::new().eval_ast(false),
             &mut Scope::new(),
-            ast,
+            &self.ast,
             &function.name,
             Some(function),
             arguments,
-            &mut self.new_global_runtime_state(),
+            &mut engine.new_global_runtime_state(),
             &mut Caches::new(),
         )
     }
@@ -445,9 +445,9 @@ impl<A, R> Func<A, R> {
         let function = generation.functions[self.want.index]
             .as_ref()
             .expect("a live handle has a function in every generation");
-        self.inner
-            .engine
-            .call_resolved(&generation.program.ast, function, arguments)
+        generation
+            .program
+            .call(&self.inner.engine, function, arguments)
     }
 }
 
