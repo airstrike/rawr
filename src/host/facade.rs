@@ -219,6 +219,36 @@ pub(crate) struct TraitHeader {
 
 #[cfg(feature = "rust-import")]
 impl TraitHeader {
+    /// A crate trait's header, as the package tier converts it from a facade plan.
+    pub(crate) fn new(
+        path: host::path::Path,
+        identity: [u8; 32],
+        parameters: Box<[ImmutableString]>,
+        defaults: Box<[Option<host::type_ref::Type>]>,
+        call: Option<host::type_ref::Type>,
+        object: Option<Supertraits>,
+        associated: Box<[ImmutableString]>,
+        associated_bounds: Box<[(ImmutableString, Box<[ImmutableString]>)]>,
+        supertraits: Box<[ImmutableString]>,
+        reference_forwards: Box<[bool]>,
+    ) -> Self {
+        Self {
+            path,
+            identity,
+            parameters,
+            defaults,
+            call,
+            object,
+            associated,
+            associated_bounds,
+            supertraits,
+            reference_forwards,
+        }
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl TraitHeader {
     /// The trait's path.
     pub(crate) fn path(&self) -> &host::path::Path {
         &self.path
@@ -296,6 +326,32 @@ pub(crate) struct ImplHeader {
 
 #[cfg(feature = "rust-import")]
 impl ImplHeader {
+    /// An impl of a crate trait, as the package tier converts it from a facade plan.
+    pub(crate) fn new(
+        parameters: Box<[ImmutableString]>,
+        trait_identity: [u8; 32],
+        arguments: Box<[host::type_ref::Type]>,
+        self_type: host::type_ref::Type,
+        bounds: Box<[ImplBound]>,
+        projections: Box<[ImplProjection]>,
+        associated: Box<[(ImmutableString, host::type_ref::Type)]>,
+        defaulted: Box<[ImmutableString]>,
+    ) -> Self {
+        Self {
+            parameters,
+            trait_identity,
+            arguments,
+            self_type,
+            bounds,
+            projections,
+            associated,
+            defaulted,
+        }
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl ImplHeader {
     /// The impl's own type parameters' names.
     pub(crate) fn parameters(&self) -> &[ImmutableString] {
         &self.parameters
@@ -350,6 +406,18 @@ pub(crate) struct ImplProjection {
 
 #[cfg(feature = "rust-import")]
 impl ImplProjection {
+    /// A where-clause bound of an impl that fixes an associated type.
+    pub(crate) fn new(
+        ty: host::type_ref::Type,
+        value: host::type_ref::Type,
+        cases: Box<[(host::type_ref::Type, host::type_ref::Type)]>,
+    ) -> Self {
+        Self { ty, value, cases }
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl ImplProjection {
     /// The type whose associated type the bound fixes.
     pub(crate) fn ty(&self) -> &host::type_ref::Type {
         &self.ty
@@ -372,6 +440,22 @@ pub(crate) struct ImplBound {
     pub(crate) ty: host::type_ref::Type,
     pub(crate) trait_identity: [u8; 32],
     pub(crate) arguments: Box<[host::type_ref::Type]>,
+}
+
+#[cfg(feature = "rust-import")]
+impl ImplBound {
+    /// A where-clause bound of an impl.
+    pub(crate) fn new(
+        ty: host::type_ref::Type,
+        trait_identity: [u8; 32],
+        arguments: Box<[host::type_ref::Type]>,
+    ) -> Self {
+        Self {
+            ty,
+            trait_identity,
+            arguments,
+        }
+    }
 }
 
 #[cfg(feature = "rust-import")]

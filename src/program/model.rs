@@ -86,6 +86,13 @@ pub(crate) struct Crossed {
     pub(crate) root: bool,
 }
 
+impl Crossed {
+    /// A program type that crosses to native code, by its path and name.
+    pub(crate) fn new(path: String, name: String, root: bool) -> Self {
+        Self { path, name, root }
+    }
+}
+
 /// A script struct or enum as its program declares it, which a model is
 /// built of ([`Model::new`]).
 pub(crate) struct Declared<'program> {
@@ -95,6 +102,23 @@ pub(crate) struct Declared<'program> {
     /// Its generic type parameters, in order.
     pub(crate) generics: Box<[ImmutableString]>,
     pub(crate) layout: Layout,
+}
+
+impl<'program> Declared<'program> {
+    /// A program type the runtime model declares.
+    pub(crate) fn new(
+        definition: &'program type_def::Definition,
+        name: ImmutableString,
+        generics: Box<[ImmutableString]>,
+        layout: Layout,
+    ) -> Self {
+        Self {
+            definition,
+            name,
+            generics,
+            layout,
+        }
+    }
 }
 
 impl<'program> Declared<'program> {
@@ -122,6 +146,21 @@ pub(crate) struct Field {
     pub(crate) attributes: ImmutableString,
 }
 
+impl Field {
+    /// A declared struct's field.
+    pub(crate) fn new(
+        name: ImmutableString,
+        ty: resolved::Type,
+        attributes: ImmutableString,
+    ) -> Self {
+        Self {
+            name,
+            ty,
+            attributes,
+        }
+    }
+}
+
 /// A declared enum's variant.
 pub(crate) struct Variant {
     pub(crate) id: nominal::variant::Id,
@@ -130,6 +169,23 @@ pub(crate) struct Variant {
     pub(crate) payload: Box<[resolved::Type]>,
     /// Whether it is the enum's `#[default]` variant.
     pub(crate) default: bool,
+}
+
+impl Variant {
+    /// A declared enum's variant.
+    pub(crate) fn new(
+        id: nominal::variant::Id,
+        fields: Option<Box<[ImmutableString]>>,
+        payload: Box<[resolved::Type]>,
+        default: bool,
+    ) -> Self {
+        Self {
+            id,
+            fields,
+            payload,
+            default,
+        }
+    }
 }
 
 /// The name a runner gives the script type at `index` in its program's

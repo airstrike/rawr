@@ -1069,48 +1069,48 @@ pub(crate) fn impl_header(header: &facade::ImplHeader) -> Option<host::facade::I
         .bounds()
         .iter()
         .filter_map(|bound| {
-            Some(host::facade::ImplBound {
-                ty: self::ty(bound.ty()).ok()?,
-                trait_identity: *bound.trait_identity(),
-                arguments: types(bound.arguments())?,
-            })
+            Some(host::facade::ImplBound::new(
+                self::ty(bound.ty()).ok()?,
+                *bound.trait_identity(),
+                types(bound.arguments())?,
+            ))
         })
         .collect();
     let projections = header
         .projections()
         .iter()
         .filter_map(|projection| {
-            Some(host::facade::ImplProjection {
-                ty: self::ty(projection.ty()).ok()?,
-                value: self::ty(projection.value()).ok()?,
-                cases: projection
+            Some(host::facade::ImplProjection::new(
+                self::ty(projection.ty()).ok()?,
+                self::ty(projection.value()).ok()?,
+                projection
                     .cases()
                     .iter()
                     .map(|(this, value)| Some((self::ty(this).ok()?, self::ty(value).ok()?)))
                     .collect::<Option<_>>()?,
-            })
+            ))
         })
         .collect();
-    Some(host::facade::ImplHeader {
-        parameters: header.parameters().map(ImmutableString::from).collect(),
-        trait_identity: *header.trait_identity(),
+    Some(host::facade::ImplHeader::new(
+        header.parameters().map(ImmutableString::from).collect(),
+        *header.trait_identity(),
         arguments,
         self_type,
         bounds,
         projections,
-        associated: header
+        header
             .associated()
             .iter()
             .filter_map(|(name, value)| {
                 Some((ImmutableString::from(&**name), self::ty(value).ok()?))
             })
             .collect(),
-        defaulted: header
+        header
             .defaulted()
             .iter()
             .map(|name| ImmutableString::from(&**name))
             .collect(),
-    })
+    ))
 }
 
 /// The crate type `ty` at `path`, qualified from its root, with `shape`,

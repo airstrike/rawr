@@ -27,6 +27,14 @@ pub(crate) struct Origin {
     pub(crate) name: ImmutableString,
 }
 
+#[cfg(feature = "rust-import")]
+impl Origin {
+    /// Where a derive's output is reported: the derive's source, span and name.
+    pub(crate) fn new(source: Source, span: crate::Span, name: ImmutableString) -> Self {
+        Self { source, span, name }
+    }
+}
+
 impl Origin {
     /// The source the derive's output is reported in.
     pub(crate) fn source(&self) -> &Source {

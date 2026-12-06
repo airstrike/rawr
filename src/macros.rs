@@ -71,6 +71,29 @@ pub(crate) struct Module<'a> {
     pub(crate) expansions: &'a [Expansion],
 }
 
+impl<'a> Module<'a> {
+    /// One module whose macros expand: its items, macros and attributes.
+    pub(crate) fn new(
+        source: source::Id,
+        package: &'a str,
+        path: &'a [ImmutableString],
+        items: &'a [item::Parsed],
+        macros: &'a [item::MacroRules],
+        inner_attributes: &'a [item::Attribute],
+        expansions: &'a [Expansion],
+    ) -> Self {
+        Self {
+            source,
+            package,
+            path,
+            items,
+            macros,
+            inner_attributes,
+            expansions,
+        }
+    }
+}
+
 /// `at`, then, while it is on the lines of one of `expansions`, the call
 /// that expansion is of, where it is written: a name the program reads in
 /// an expansion is in the scope of each, as rustc resolves an item's name

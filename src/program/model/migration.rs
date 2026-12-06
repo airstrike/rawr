@@ -188,6 +188,14 @@ pub(crate) struct Rewritten {
     pub(crate) dropped: Vec<Dynamic>,
 }
 
+#[cfg(test)]
+impl Rewritten {
+    /// The line that says what the rewrite did.
+    pub(crate) fn report(&self) -> &str {
+        &self.report
+    }
+}
+
 impl Model {
     /// How this model's types replace the live values of `changed`: each
     /// script type a save changed the fields or variants of, with its

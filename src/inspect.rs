@@ -276,12 +276,12 @@ fn scope_of(
     }
     let index = *frames.get(frame)?;
     let call = stack.get(index + 1)?;
-    match call.caller.as_ref()?.scope {
+    match call.caller.as_ref()?.scope() {
         Some(scope) => Some((scope, usize::MAX)),
         // The call extended this frame's scope: it is the next frame in,
         // whose entries start where this frame's end.
         None if frames.get(frame - 1) == Some(&(index + 1)) => {
-            let end = call.bindings.as_ref()?.start;
+            let end = call.bindings.as_ref()?.start();
             scope_of(base, stack, frames, frame - 1).map(|(scope, _)| (scope, end))
         }
         None => None,
@@ -325,7 +325,7 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
                 .iter_rev_inner()
                 .map(|(name, _, value)| (name.as_str(), Ok(value))),
         );
-        if let Some(name) = own(0).and_then(|bindings| bindings.this_name.as_ref()) {
+        if let Some(name) = own(0).and_then(|bindings| bindings.this_name()) {
             found.push((
                 name.as_str(),
                 context.this_ptr().or(this).ok_or_else(|| {
@@ -359,10 +359,10 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
     let places: Vec<(&'c str, *const Dynamic)> = scope
         .places()
         .enumerate()
-        .filter(|(index, _)| (bindings.start..end).contains(index))
+        .filter(|(index, _)| (bindings.start()..end).contains(index))
         .map(|(_, (name, place))| (name.as_str(), place))
         .collect();
-    let held = match lent.held {
+    let held = match lent.held() {
         Some(crate::eval::Held::Local(place)) => Some(place),
         _ => None,
     };
@@ -378,10 +378,10 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
             found.push((name, Ok(unsafe { &*place })));
         }
     }
-    if let Some(name) = bindings.this_name.as_ref() {
-        if all_held || lent.held == Some(crate::eval::Held::This) {
+    if let Some(name) = bindings.this_name().as_ref() {
+        if all_held || lent.held() == Some(crate::eval::Held::This) {
             found.push((name.as_str(), Err(borrowed(name))));
-        } else if let Some(this) = lent.this {
+        } else if let Some(this) = lent.this() {
             // SAFETY: as for the scope in `scope_of`.
             found.push((name.as_str(), Ok(unsafe { this.as_ref() })));
         } else {
@@ -2558,7 +2558,7 @@ mod tests {
         #[allow(deprecated)]
         engine.register_debugger(
             |_, mut debugger| {
-                debugger.status = crate::eval::DebuggerStatus::STEP;
+                debugger.set_status(crate::eval::DebuggerStatus::STEP);
                 debugger
             },
             move |mut context, event, _, _, _| {

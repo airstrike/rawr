@@ -95,58 +95,61 @@ fn declared<'program>(
             .collect()
     };
     Some(match kind {
-        item::Kind::Struct(item) => Declared {
-            definition: definitions[&item.definition],
-            name: item.name.text.clone(),
-            generics: generics(&item.generics),
-            layout: Layout::Struct {
+        item::Kind::Struct(item) => Declared::new(
+            definitions[&item.definition],
+            item.name.text.clone(),
+            generics(&item.generics),
+            Layout::Struct {
                 named: matches!(item.form, crate::item::StructForm::Named),
                 fields: item
                     .fields
                     .iter()
-                    .map(|field| Field {
-                        name: field.name.text.clone(),
-                        ty: field.ty.clone(),
-                        attributes: field
-                            .attributes
-                            .iter()
-                            .filter(|attribute| {
-                                attribute.path.global
-                                    || !crate::item::inert(
-                                        attribute
-                                            .path
-                                            .segments
-                                            .iter()
-                                            .map(|segment| segment.name.text.as_str()),
-                                    )
-                            })
-                            .map(|attribute| attribute.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                            .into(),
+                    .map(|field| {
+                        Field::new(
+                            field.name.text.clone(),
+                            field.ty.clone(),
+                            field
+                                .attributes
+                                .iter()
+                                .filter(|attribute| {
+                                    attribute.path.global
+                                        || !crate::item::inert(
+                                            attribute
+                                                .path
+                                                .segments
+                                                .iter()
+                                                .map(|segment| segment.name.text.as_str()),
+                                        )
+                                })
+                                .map(|attribute| attribute.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                                .into(),
+                        )
                     })
                     .collect(),
             },
-        },
-        item::Kind::Enum(item) => Declared {
-            definition: definitions[&item.definition],
-            name: item.name.text.clone(),
-            generics: generics(&item.generics),
-            layout: Layout::Enum(
+        ),
+        item::Kind::Enum(item) => Declared::new(
+            definitions[&item.definition],
+            item.name.text.clone(),
+            generics(&item.generics),
+            Layout::Enum(
                 item.variants
                     .iter()
-                    .map(|variant| Variant {
-                        id: nominal::variant::Id::from_name(&variant.name),
-                        fields: variant
-                            .fields
-                            .as_ref()
-                            .map(|fields| fields.iter().map(|field| field.text.clone()).collect()),
-                        payload: variant.payload.clone(),
-                        default: variant.default.is_some(),
+                    .map(|variant| {
+                        Variant::new(
+                            nominal::variant::Id::from_name(&variant.name),
+                            variant.fields.as_ref().map(|fields| {
+                                fields.iter().map(|field| field.text.clone()).collect()
+                            }),
+                            variant.payload.clone(),
+                            variant.default.is_some(),
+                        )
                     })
                     .collect(),
             ),
-        },
+        ),
         item::Kind::Use(_)
         | item::Kind::Impl(_)
         | item::Kind::Trait(_)
@@ -192,16 +195,16 @@ fn crossing(program: &Program, declared: &BTreeSet<type_def::Id>) -> Box<[Crosse
                 .find(|space| space.is_empty() || programs.contains(*space))
                 .unwrap_or_default();
             let index = counted.entry(space).or_default();
-            let crossed = Crossed {
-                path: modules
+            let crossed = Crossed::new(
+                modules
                     .iter()
                     .map(ImmutableString::as_str)
                     .chain([key.name()])
                     .collect::<Vec<_>>()
                     .join("::"),
-                name: crossing_name(*index),
-                root: space.is_empty(),
-            };
+                crossing_name(*index),
+                space.is_empty(),
+            );
             *index += 1;
             crossed
         })

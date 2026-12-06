@@ -864,15 +864,15 @@ fn resolve_with_evidence_and_namespace(
         .map(|at| (program::source::Id::ROOT, at))
         .into_iter()
         .collect();
-    let macros = macros::Table::new([macros::Module {
-        source: program::source::Id::ROOT,
-        package: &namespace.package,
-        path: &[],
-        items: unit.items(),
-        macros: unit.macros(),
-        inner_attributes: unit.inner_attributes(),
-        expansions: unit.expansions(),
-    }]);
+    let macros = macros::Table::new([macros::Module::new(
+        program::source::Id::ROOT,
+        &namespace.package,
+        &[],
+        unit.items(),
+        unit.macros(),
+        unit.inner_attributes(),
+        unit.expansions(),
+    )]);
     let (source, parsed_items, _, statement_source) = unit.into_parts();
     if let Some(module) = parsed_items.iter().find_map(|item| match item {
         crate::item::Parsed::Module(module) => Some(module),

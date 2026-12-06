@@ -280,6 +280,37 @@ pub(crate) struct Lent {
     pub(crate) held: Option<Held>,
 }
 
+#[cfg(feature = "debugging")]
+impl FrameBindings {
+    /// Where the function's bindings start in its scope.
+    pub(crate) const fn start(&self) -> usize {
+        self.start
+    }
+
+    /// The name the program gave the function's receiver, if it has one.
+    pub(crate) const fn this_name(&self) -> Option<&ImmutableString> {
+        self.this_name.as_ref()
+    }
+}
+
+#[cfg(feature = "debugging")]
+impl Lent {
+    /// The caller's scope, or `None` when the call extends it.
+    pub(crate) const fn scope(&self) -> Option<std::ptr::NonNull<Scope<'static>>> {
+        self.scope
+    }
+
+    /// The caller's receiver, when the call doesn't hold it.
+    pub(crate) const fn this(&self) -> Option<std::ptr::NonNull<Dynamic>> {
+        self.this
+    }
+
+    /// The caller's binding the call holds by reference.
+    pub(crate) const fn held(&self) -> Option<Held> {
+        self.held
+    }
+}
+
 /// A caller's binding a call holds by reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Held {
@@ -505,6 +536,11 @@ impl Debugger {
         } else {
             None
         }
+    }
+    /// Set the status of this [`Debugger`].
+    #[cfg(all(test, feature = "debugging"))]
+    pub(crate) fn set_status(&mut self, status: DebuggerStatus) {
+        self.status = status;
     }
     /// Override the status of this [`Debugger`] if the current status is
     /// [`CONTINUE`][DebuggerStatus::CONTINUE].

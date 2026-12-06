@@ -2563,13 +2563,12 @@ impl<'a> Parser<'a> {
             // positional binding, as a program's `dyn Convert<i64>` has.
             #[cfg(feature = "rust-import")]
             Shape::Object(object) => {
-                let crate::host::type_ref::Object {
-                    pointer,
-                    identity,
-                    arguments,
-                    bound,
-                    auto,
-                } = &**object;
+                let object: &crate::host::type_ref::Object = object;
+                let pointer = &object.pointer();
+                let identity = object.identity();
+                let arguments = object.arguments();
+                let bound = object.bound();
+                let auto = object.auto();
                 let name = self.models.host.trait_name(identity).ok_or_else(|| {
                     unnamed_signature_type(operation, span, Some("a trait object's trait"))
                 })?;

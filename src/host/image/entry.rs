@@ -160,15 +160,15 @@ impl Held {
                     .map(|default| default.as_ref().map(runner::ty).transpose())
                     .collect::<Result<Box<[_]>, _>>()
                     .ok()?;
-                host::facade::TraitHeader {
-                    path: built(self.root(), path, self.qualified(path).map_err(Into::into)),
-                    identity: *header.identity(),
-                    parameters: header.parameters().map(ImmutableString::from).collect(),
+                host::facade::TraitHeader::new(
+                    built(self.root(), path, self.qualified(path).map_err(Into::into)),
+                    *header.identity(),
+                    header.parameters().map(ImmutableString::from).collect(),
                     defaults,
-                    call: header.call().and_then(|call| runner::ty(call).ok()),
-                    object: runner::stand_in(header.outputs()),
-                    associated: header.associated().map(ImmutableString::from).collect(),
-                    associated_bounds: header
+                    header.call().and_then(|call| runner::ty(call).ok()),
+                    runner::stand_in(header.outputs()),
+                    header.associated().map(ImmutableString::from).collect(),
+                    header
                         .associated_bounds()
                         .map(|(name, traits)| {
                             (
@@ -180,9 +180,9 @@ impl Held {
                             )
                         })
                         .collect(),
-                    supertraits: header.supertraits().map(ImmutableString::from).collect(),
-                    reference_forwards: header.reference_forwards().into(),
-                }
+                    header.supertraits().map(ImmutableString::from).collect(),
+                    header.reference_forwards().into(),
+                )
                 .resolve(self.root(), self)
             })
             .as_ref()

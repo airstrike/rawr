@@ -218,11 +218,11 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
     let this_name = function
         .bindings
         .as_ref()
-        .and_then(|bindings| bindings.this_name.clone());
+        .and_then(|bindings| bindings.this_name().cloned());
     let borrowed = |held: &str| {
         format!("error: `{held}` is borrowed by the call to `{callee}`, which is still running")
     };
-    let held = match lent.held {
+    let held = match lent.held() {
         Some(crate::eval::Held::Local(place)) => {
             // SAFETY: as for `super::entries`, a shared reference inside
             // this step's callback; only the entries' addresses are read.
@@ -254,7 +254,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
         None => None,
     };
     let unkept = this_name
-        .filter(|_| lent.this.is_none() && held.as_ref().is_none_or(|held| held.index.is_some()))
+        .filter(|_| lent.this().is_none() && held.as_ref().is_none_or(|held| held.index.is_some()))
         .map(|this| {
             let why = format!(
                 "error: `{this}` can't be reached while `{callee}` runs: rawr doesn't keep it \
@@ -267,7 +267,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
         caller: Some(Caller {
             scope,
             end,
-            this: lent.this,
+            this: lent.this(),
             held,
             unkept,
         }),
@@ -738,7 +738,7 @@ mod tests {
             #[allow(deprecated)]
             engine.register_debugger(
                 |_, mut debugger| {
-                    debugger.status = crate::eval::DebuggerStatus::STEP;
+                    debugger.set_status(crate::eval::DebuggerStatus::STEP);
                     debugger
                 },
                 move |mut context, event, node, _, position| {

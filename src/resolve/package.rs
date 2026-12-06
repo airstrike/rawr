@@ -1346,14 +1346,16 @@ impl<'a> Resolver<'a> {
                         .iter()
                         .filter(|unit| unit.context.source != entry),
                 )
-                .map(|unit| crate::macros::Module {
-                    source: program::source::Id::from_index(unit.context.source.index()),
-                    package: &unit.context.namespace.package,
-                    path: &unit.context.namespace.modules,
-                    items: unit.parsed.items(),
-                    macros: unit.parsed.macros(),
-                    inner_attributes: unit.parsed.inner_attributes(),
-                    expansions: unit.parsed.expansions(),
+                .map(|unit| {
+                    crate::macros::Module::new(
+                        program::source::Id::from_index(unit.context.source.index()),
+                        &unit.context.namespace.package,
+                        &unit.context.namespace.modules,
+                        unit.parsed.items(),
+                        unit.parsed.macros(),
+                        unit.parsed.inner_attributes(),
+                        unit.parsed.expansions(),
+                    )
                 }),
         );
 

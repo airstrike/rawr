@@ -41,7 +41,7 @@ fn used_family_is_explicitly_unsupported_without_selecting_by_output() {
     let (ordinary, families) = fixture();
     let mut engine = crate::Engine::new();
     engine.register_host_facade(ordinary).unwrap();
-    engine.host_registry.defer_imported(families).unwrap();
+    engine.host_registry_mut().defer_imported(families).unwrap();
     crate::package::Compiler::new(&engine)
         .compile_executable("fn unused(value: fixture::Marker) { 1; }")
         .unwrap();
@@ -94,7 +94,7 @@ fn a_family_of_associated_functions_is_reported_only_where_it_is_called() {
     assert_eq!(families[0].len(), 2);
     let mut engine = crate::Engine::new();
     engine.register_host_facade(ordinary).unwrap();
-    engine.host_registry.defer_imported(families).unwrap();
+    engine.host_registry_mut().defer_imported(families).unwrap();
     crate::package::Compiler::new(&engine)
         .compile_executable("fn unused(value: fixture::Marker) { 1; }")
         .unwrap();

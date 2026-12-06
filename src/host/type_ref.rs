@@ -250,9 +250,25 @@ impl Object {
         self.pointer
     }
 
+    /// The trait's definition identity.
+    pub(crate) const fn identity(&self) -> &[u8; 32] {
+        &self.identity
+    }
+
     /// The trait's type arguments.
     pub(crate) fn arguments(&self) -> &[Type] {
         &self.arguments
+    }
+
+    /// The associated types the arguments past the positional ones bind,
+    /// by name.
+    pub(crate) fn bound(&self) -> &[crate::ImmutableString] {
+        &self.bound
+    }
+
+    /// The auto traits the object adds.
+    pub(crate) fn auto(&self) -> &[rawr_identity::object::Auto] {
+        &self.auto
     }
 }
 

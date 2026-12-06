@@ -359,7 +359,7 @@ fn main() {
         #[allow(deprecated)]
         engine.register_debugger(
             |_, mut debugger| {
-                debugger.status = crate::eval::DebuggerStatus::STEP;
+                debugger.set_status(crate::eval::DebuggerStatus::STEP);
                 debugger
             },
             move |mut context, event, node, _, position| {

@@ -3332,11 +3332,7 @@ impl<'a> Builder<'a> {
             package_name.into(),
             modules.iter().cloned().chain([block]).collect(),
             text,
-            diagnostic::source::Origin {
-                source: item_evidence.clone(),
-                span: derived.attribute,
-                name,
-            },
+            diagnostic::source::Origin::new(item_evidence.clone(), derived.attribute, name),
         )
         .map_err(Error::diagnostic)?;
         let evidence = self.push_evidence(source.diagnostic().clone());

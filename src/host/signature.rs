@@ -89,6 +89,24 @@ pub struct Projection {
 
 #[cfg(feature = "rust-import")]
 impl Projection {
+    /// A bound that fixes an associated type of a signature's type.
+    pub(crate) fn new(
+        ty: Pattern,
+        value: Pattern,
+        cases: Box<[(Pattern, Pattern)]>,
+        associated: Option<([u8; 32], ImmutableString)>,
+    ) -> Self {
+        Self {
+            ty,
+            value,
+            cases,
+            associated,
+        }
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl Projection {
     /// The type whose associated type the bound fixes.
     pub(crate) fn ty(&self) -> &Pattern {
         &self.ty

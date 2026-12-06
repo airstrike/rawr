@@ -4839,54 +4839,54 @@ fn build(
             .bounds
             .iter()
             .filter_map(|bound| {
-                Some(host::facade::ImplBound {
-                    ty: convert(&bound.ty)?,
-                    trait_identity: bound.trait_identity,
-                    arguments: bound
+                Some(host::facade::ImplBound::new(
+                    convert(&bound.ty)?,
+                    bound.trait_identity,
+                    bound
                         .arguments
                         .iter()
                         .map(&mut convert)
                         .collect::<Option<Box<[_]>>>()?,
-                })
+                ))
             })
             .collect();
         let projections = header
             .projections
             .iter()
             .filter_map(|projection| {
-                Some(host::facade::ImplProjection {
-                    ty: convert(&projection.ty)?,
-                    value: convert(&projection.value)?,
-                    cases: projection
+                Some(host::facade::ImplProjection::new(
+                    convert(&projection.ty)?,
+                    convert(&projection.value)?,
+                    projection
                         .cases
                         .iter()
                         .map(|(this, value)| Some((convert(this)?, convert(value)?)))
                         .collect::<Option<_>>()?,
-                })
+                ))
             })
             .collect();
-        builder.impl_header(host::facade::ImplHeader {
-            parameters: header
+        builder.impl_header(host::facade::ImplHeader::new(
+            header
                 .parameters
                 .iter()
                 .map(|parameter| ImmutableString::from(parameter.name()))
                 .collect(),
-            trait_identity: header.trait_identity,
+            header.trait_identity,
             arguments,
             self_type,
             bounds,
             projections,
-            associated: header
+            header
                 .associated
                 .iter()
                 .filter_map(|(name, value)| Some((ImmutableString::from(&**name), convert(value)?)))
                 .collect(),
-            defaulted: header
+            header
                 .defaulted
                 .iter()
                 .map(|name| ImmutableString::from(&**name))
                 .collect(),
-        })?;
+        ))?;
     }
     // A re-exported variant names its enum's variant, through a path the
     // facade declares the enum at. One of an enum it does not declare is
@@ -6462,15 +6462,15 @@ pub(crate) fn relation<'a, T: 'a>(
             let projections = projections
                 .into_iter()
                 .filter_map(|(ty, value, cases, associated)| {
-                    Some(host::signature::Projection {
-                        ty: pattern(ty)?,
-                        value: pattern(value)?,
-                        cases: cases
+                    Some(host::signature::Projection::new(
+                        pattern(ty)?,
+                        pattern(value)?,
+                        cases
                             .into_iter()
                             .map(|(this, at)| Some((pattern(this)?, pattern(at)?)))
                             .collect::<Option<_>>()?,
-                        associated: associated.map(|(identity, name)| (identity, name.into())),
-                    })
+                        associated.map(|(identity, name)| (identity, name.into())),
+                    ))
                 })
                 .collect();
             let case = (|| {
