@@ -30,18 +30,22 @@ mod place;
 mod program;
 mod source_map;
 
-/// The generated runner's version: the source this module writes (the
+/// The generated runner's version: the source this crate writes (the
 /// runner's templates, its adapters and the bindings it emits for each
 /// root), which each request's keys and its runner manifest's carrier hold.
-/// Bump it when a change alters any file the generated runner holds. A bump
-/// rebuilds runners and nothing upstream of them: classification
-/// (`CLASSIFIER_VERSION`) and the bindings plan (the facade's `SCHEMA`)
-/// keep their own versions and stay (#1766). An installed rawr's request
-/// key also carries the rawr sources' digest (#1712), so there this
-/// version matters for a development checkout. Only the generator and the
-/// binaries that generate name it: below them it is the request's value.
+/// Its number is bumped when a change alters any file the generated runner
+/// holds, and the carrier writes it; the keys also hold the digest of this
+/// crate's sources, which its build script takes, so an edit that misses a
+/// bump still gets runners of its own. A new version rebuilds runners and
+/// nothing upstream of them: classification (`CLASSIFIER_VERSION`) and the
+/// bindings plan (the facade's `SCHEMA`) keep their own versions and stay
+/// (#1766). Only the generator and the binaries that generate name it:
+/// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
-    rawr_import_model::generator::Version::new(542);
+    rawr_import_model::generator::Version::new(
+        542,
+        include!(concat!(env!("OUT_DIR"), "/sources.rs")),
+    );
 
 const TOP_LEVEL_SOURCE: &[u8] = include_bytes!("top_level.rs");
 /// The runner's build script. It names only itself as its input: the

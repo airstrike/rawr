@@ -13,7 +13,7 @@ mod outcome_tests;
 /// The generator the fixture's requests are for, whose runners the
 /// pipeline's fixture renders.
 const GENERATOR: rawr_import_model::generator::Version =
-    rawr_import_model::generator::Version::new(1);
+    rawr_import_model::generator::Version::new(1, 0);
 
 struct Value<const KIND: u8>(Box<[u8]>);
 
@@ -890,7 +890,7 @@ fn hot_profile_rejection_restores_exact_pins_and_success_replaces_the_current_pr
 #[test]
 fn another_generators_runner_and_overlay_miss_and_go_at_the_next_bind() {
     let mut fixture = Fixture::new();
-    let next = rawr_import_model::generator::Version::new(GENERATOR.get() + 1);
+    let next = rawr_import_model::generator::Version::new(GENERATOR.get() + 1, 0);
     let store = fixture.context.open_store().unwrap();
     let held = |kind: node::Kind, action: node::ActionKey| {
         store

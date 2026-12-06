@@ -1200,7 +1200,7 @@ mod tests {
             inventory,
             Box::default(),
             sha2::Sha256::digest([]).into(),
-            crate::generator::Version::new(0),
+            crate::generator::Version::new(0, 0),
         );
         generated.validate(&[]).unwrap();
         manifest::Carrier::transform(&generated.carrier().unwrap()).unwrap()

@@ -14,7 +14,7 @@ const GENERATOR_WORD: usize = 2;
 /// The generator a fixture's manifest and carrier name: a carrier is read
 /// whatever generator wrote it.
 #[cfg(any(test, feature = "test-fixtures"))]
-const FIXTURE_GENERATOR: crate::generator::Version = crate::generator::Version::new(0);
+const FIXTURE_GENERATOR: crate::generator::Version = crate::generator::Version::new(0, 0);
 
 /// One normalized generated file.
 #[derive(Clone)]

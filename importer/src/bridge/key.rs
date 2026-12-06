@@ -221,7 +221,7 @@ fn build_key<B: rawr_import_model::surface::Runner>(
     let mut digest = Sha256::new();
     digest.update(b"rawr.import.build-request/v2");
     digest.update(REQUEST_SCHEMA.to_le_bytes());
-    digest.update(generator.get().to_le_bytes());
+    digest.update(generator.to_le_bytes());
     // The sources of the rawr the runner compiles: a runner is generated
     // and built again for another build of rawr, not kept from it, even
     // when its generated files and the Cargo view naming rawr are the same
@@ -280,7 +280,7 @@ impl<B> GenerationRequestKey<B> {
         let mut digest = Sha256::new();
         digest.update(b"rawr.import.rendering/v1");
         digest.update(REQUEST_SCHEMA.to_le_bytes());
-        digest.update(self.generator.get().to_le_bytes());
+        digest.update(self.generator.to_le_bytes());
         digest.update(rawr_import_model::host::carried_digest());
         digest.update(request.contract().as_bytes());
         digest.update(request.fingerprint().as_bytes());
@@ -317,7 +317,7 @@ impl<B> GenerationRequestKey<B> {
     pub fn meaning(&self) -> Meaning {
         let mut digest = Sha256::new();
         digest.update(b"rawr.import.runner-meaning/v1");
-        digest.update(self.generator.get().to_le_bytes());
+        digest.update(self.generator.to_le_bytes());
         digest.update(rawr_import_model::host::carried_digest());
         digest.update(self.request.api().as_bytes());
         digest.update(self.request.snapshot().as_bytes());
@@ -566,7 +566,7 @@ mod tests {
 
     /// A generator these tests key requests for: they generate nothing.
     const GENERATOR: rawr_import_model::generator::Version =
-        rawr_import_model::generator::Version::new(7);
+        rawr_import_model::generator::Version::new(7, 0);
 
     struct Brand(&'static [u8]);
 
@@ -625,9 +625,9 @@ mod tests {
         );
     }
 
-    /// Two requests that differ only in their generator share no key: a
-    /// runner, an overlay or a kept demand one generator wrote is never
-    /// found for the other's request (D1179).
+    /// Two requests that differ only in their generator, by its number or by
+    /// its sources, share no key: a runner, an overlay or a kept demand one
+    /// generator wrote is never found for the other's request (D1179).
     #[test]
     fn requests_for_another_generator_have_other_keys_and_meaning() {
         let limits = rawr_import_vocabulary::limits::Limits::standard();
@@ -649,13 +649,16 @@ mod tests {
                 generator,
             }
         };
-        let next = rawr_import_model::generator::Version::new(GENERATOR.get() + 1);
-        let (current, other) = (key(GENERATOR), key(next));
+        let current = key(GENERATOR);
         assert_eq!(current.generator(), GENERATOR);
-        assert_eq!(current.semantic, other.semantic);
-        assert_ne!(current.build_request_key(), other.build_request_key());
-        assert_ne!(current.rendering_key(), other.rendering_key());
-        assert_ne!(current.meaning(), other.meaning());
+        let bumped = rawr_import_model::generator::Version::new(GENERATOR.get() + 1, 0);
+        let edited = rawr_import_model::generator::Version::new(GENERATOR.get(), 1);
+        for other in [key(bumped), key(edited)] {
+            assert_eq!(current.semantic, other.semantic);
+            assert_ne!(current.build_request_key(), other.build_request_key());
+            assert_ne!(current.rendering_key(), other.rendering_key());
+            assert_ne!(current.meaning(), other.meaning());
+        }
         assert_eq!(key(GENERATOR).meaning(), current.meaning());
     }
 

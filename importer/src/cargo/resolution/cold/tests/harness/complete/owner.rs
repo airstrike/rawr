@@ -23,7 +23,7 @@ thread_local! {
 /// The generator the owner fixture's request is for, whose runner the
 /// pipeline's fixture renders.
 const GENERATOR: rawr_import_model::generator::Version =
-    rawr_import_model::generator::Version::new(1);
+    rawr_import_model::generator::Version::new(1, 0);
 
 /// Gallery's prior harness lock holds 345 packages, 338 of them from crates.io,
 /// in 85,521 bytes; this many synthetic registry packages renders about that.

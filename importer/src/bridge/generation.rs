@@ -297,10 +297,10 @@ fn authority<B: rawr_import_model::surface::Runner>(
     let rendering = key.rendering_key();
     let mut authority = Vec::new();
     authority
-        .try_reserve_exact(DOMAIN.len().saturating_add(4 + rendering.len()))
+        .try_reserve_exact(DOMAIN.len().saturating_add(12 + rendering.len()))
         .map_err(|_| request::Error::Allocation)?;
     authority.extend_from_slice(DOMAIN);
-    authority.extend_from_slice(&key.generator().get().to_le_bytes());
+    authority.extend_from_slice(&key.generator().to_le_bytes());
     authority.extend_from_slice(&rendering);
     Ok(authority.into_boxed_slice())
 }
@@ -359,7 +359,7 @@ mod tests {
     /// The generator the reuse test's requests are for, whose runner the
     /// pipeline's fixture renders.
     const GENERATOR: rawr_import_model::generator::Version =
-        rawr_import_model::generator::Version::new(1);
+        rawr_import_model::generator::Version::new(1, 0);
 
     #[test]
     fn identical_overlay_and_runner_reuse_zero_transform_and_cargo_children() {
