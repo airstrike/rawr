@@ -344,7 +344,7 @@ impl Engine {
                 }
                 Op::Narrow(narrow) => {
                     let top = frame.values.last_mut().expect("a value the lowering left");
-                    *top = crate::resolve::lower_nominal::narrow(top, narrow.code, &narrow.message)
+                    *top = crate::std_value::narrow::narrow(top, narrow.code, &narrow.message)
                         .map_err(|error| error.fill_position(narrow.pos))?;
                 }
                 Op::Not(operator) => {

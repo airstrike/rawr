@@ -1,5 +1,6 @@
 //! 128-bit integers, and numeric literals whose type is not known yet.
 
+use super::int::Kind;
 use super::invariant;
 use crate::func::FnCallArgs;
 use crate::{Dynamic, EvalAltResult, Position, RawrResult, INT};
@@ -59,6 +60,29 @@ pub(crate) fn wide_value(value: &Dynamic) -> Option<Wide> {
     value
         .read_lock::<u128>()
         .map(|value| Wide::Unsigned(*value))
+}
+
+/// `value` as the runtime keeps a value of `kind`, wrapped to it: an
+/// `i128` or a `u128` an `i64` when it fits one, else boxed.
+pub(crate) fn store(value: Wide, kind: Kind) -> Dynamic {
+    match kind {
+        Kind::I128 => wide_i128(value.signed()),
+        Kind::U128 => wide_u128(value.unsigned()),
+        kind => {
+            let bits = kind.bits();
+            let pattern = value.unsigned() & (u128::MAX >> (128 - bits));
+            Dynamic::from_int(kind.store(kind.sign(pattern as i128)))
+        }
+    }
+}
+
+/// A runtime value of `kind` as the number it is: a `u64`'s or a `usize`'s
+/// bits read unsigned.
+pub(crate) fn kind_value(value: &Dynamic, kind: Kind) -> Wide {
+    match (kind, value.as_int()) {
+        (Kind::U64 | Kind::Usize, Ok(bits)) => Wide::Unsigned(u128::from(bits as u64)),
+        _ => wide_value(value).unwrap_or(Wide::Signed(0)),
+    }
 }
 
 /// An `i128` as the runtime keeps it: an `i64` while it fits one.

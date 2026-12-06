@@ -136,8 +136,6 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
 
 **Symbols still to move in.**
 
-- `lower_nominal::narrow` into `std_value::narrow`, beside `std_value::wide`
-  (Phase 8, D1170.5).
 - The lowering's `Output` (`entry::Output`, with `Location`) and
   `closure::Callable` into `program::executable`, as runtime data
   (Phase 8, D1170.2).
@@ -405,8 +403,9 @@ question returns to an Oracle with the option of moving `Executable` and
 
 Each symbol below is called from the runtime. It moves to the runtime
 module named, under the new parent `std_value`. Symbols not named stay in
-the lowering. Phase 5 moved every row except `narrow` and `Location`, which
-move in Phase 8.
+the lowering. Phase 5 moved every row except `narrow` and `Location`;
+Phase 8 moved `narrow` (D1176.1), and `Location` stays in the lowering
+(D1175.1).
 
 | From | Symbols that move | To | What they read in the lowering |
 |---|---|---|---|
@@ -417,7 +416,9 @@ move in Phase 8.
 | `cell` | `Cell`, `made`, `cell_new`, `cell_held`, `cell_lock`, `is_cell` | `std_value::cell` | `crossing::StdOf`, `island::place`, `func::waited_*` |
 | `thread` | `Receiver` (and `Receiver::values`) | `std_value::thread` | `entry::HiddenSend` moves with it |
 | `wide` | `Wide`, `wide_range`, `wide_operator`, `wide_binary` | `std_value::wide` | `op::PreludeOp` (the operator's name); that use becomes a plain enum in `wide` |
-| `op` | `narrow` | `std_value::narrow`, beside `wide` (Phase 8) | nothing |
+| `op`, `operator` | `narrow`, `cast_value` (as `cast`) | `std_value::narrow`, beside `wide` (done, D1176.1) | `ty::Int`'s kind facts, which `std_value::int::Kind` now holds |
+| `wide` | `store`, `kind_value` | `std_value::wide`, over `int::Kind` (done, D1176.1) | nothing |
+| `ty` | `Int`'s twelve concrete kinds, the kind-code table and the named codes (`WIDE_I128`, `UNSIGNED_SOURCE`, …) | `std_value::int` as `Kind` and constants (done, D1176.1); `Int` keeps its thirteen variants and its serde form, and projects onto `Kind` (`Int::kind`, `From<Kind>`) | nothing |
 | `op` | `NARROW` | `naming` | nothing |
 | `builtin_method` | `slice_window` | `std_value::slice` | nothing |
 | `compare` | `equal_value` | `std_value::compare` | nothing |
@@ -513,7 +514,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| `eval::slot::run` | `lower_nominal::narrow` | move down (`std_value::narrow`, beside `wide`, D1170.5) | 8 |
+| `eval::slot::run` | `lower_nominal::narrow` | done: `std_value::narrow::narrow`, over `std_value::int::Kind` (D1176.1) | 8 |
 | — | `lower_nominal::compare_value` | none: it reads the lowering's `Models`, and no runtime module calls it | — |
 | `program::executable` (`locations`) | `lower_nominal::Location` | move down with `Output` (`program::executable`, D1170.2) | 8 |
 | `program::executable` (`collect_callables`) | `lower_nominal::this_parameter` | move up (`resolve::model`): it reads `resolve::item::Function` and `resolve::direct_mutable_invocation` (D1170.2) | 8 |

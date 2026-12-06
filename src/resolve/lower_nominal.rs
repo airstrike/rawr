@@ -179,7 +179,6 @@ use crate::func::{FnCallArgs, NativeCallContext};
 use crate::resolved;
 use crate::std_value::compare::equal_value;
 use crate::std_value::int;
-use crate::std_value::int::Kind;
 use crate::std_value::invariant;
 use crate::std_value::slice::slice_window;
 use crate::tokenizer::rust::{lex_rust, token_text};
@@ -293,7 +292,6 @@ use obligation::Obligation;
 use op::builtin_type_key;
 #[cfg(test)]
 use op::matches_runtime_model;
-pub(crate) use op::narrow;
 #[cfg(feature = "rust-import")]
 use op::ImportedOperation;
 use op::{
@@ -304,7 +302,7 @@ use op::{
     FLOAT_BINARY_METHODS, FLOAT_UNARY_METHODS, SHAPED_HASHED, SHAPED_OPTION, SHAPED_RESULT,
     SHAPED_TOTAL, SHAPED_TUPLES,
 };
-use operator::{cast_value, compound_operator, kind_code, unsigned_negation, unsigned_order};
+use operator::{compound_operator, kind_code, unsigned_negation, unsigned_order};
 use pattern::{PatternBinding, Prelude};
 pub(crate) use relocate::relocate;
 use relocate::rewrite_statements;
@@ -340,6 +338,7 @@ use tokens::{
     text_end, without_borrow, without_reference, without_references, Continuation,
 };
 // A hover reads where each token of a line ends.
+use crate::std_value::wide::kind_value;
 use crate::std_value::wide::{wide_i128, wide_order, wide_u128, wide_value, Wide};
 #[cfg(feature = "debugging")]
 pub(crate) use tokens::token_length;
@@ -359,7 +358,7 @@ use ty::{
     Pointer, Spelling, Time, Ty, Unassignable, Unplaced,
 };
 use unmovable::Unmovable;
-use wide::{kind_value, wide_method, PendingFloat, PendingFloatKind, PendingWide};
+use wide::{wide_method, PendingFloat, PendingFloatKind, PendingWide};
 
 /// A trait a generic use requires of an inferred type: the type, the
 /// trait and its arguments, the use, and the bound's place when the

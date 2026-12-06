@@ -13,10 +13,10 @@ use super::wide::integer_text;
 #[cfg(feature = "rust-import")]
 use super::without_references;
 use super::{
-    any_object, cast_value, cell, char_method, collect_try, compare, counted, cow, drops,
-    error_object, instantiate, int_method, keyed_query, origin, parse_text, places, sequence,
-    slice_value, str_change, str_method, str_pieces, thread, time_method, trait_object, vec_method,
-    Models, Nominal, ParsedExpr, CHAR_METHODS, COLLECT_OPTION, COLLECT_RESULT, PRIVATE_PREFIX,
+    any_object, cell, char_method, collect_try, compare, counted, cow, drops, error_object,
+    instantiate, int_method, keyed_query, origin, parse_text, places, sequence, slice_value,
+    str_change, str_method, str_pieces, thread, time_method, trait_object, vec_method, Models,
+    Nominal, ParsedExpr, CHAR_METHODS, COLLECT_OPTION, COLLECT_RESULT, PRIVATE_PREFIX,
     SLICE_CHUNKS,
 };
 use crate::func::{FnCallArgs, NativeCallContext, RawrFunc};
@@ -25,6 +25,8 @@ use crate::resolved;
 use crate::std_value::int;
 use crate::std_value::int::Kind;
 use crate::std_value::invariant;
+use crate::std_value::narrow;
+use crate::std_value::wide;
 use crate::std_value::wide::{wide_value, Wide};
 use crate::types::dynamic::Union;
 use crate::types::nominal;
@@ -1302,18 +1304,18 @@ impl PreludeOp {
             Self::CollectVec => return Ok(args[0].take()),
             Self::Narrow => {
                 let code = args[1].as_int().unwrap_or(3);
-                return narrow(args[0], code, &args[2].clone_cast::<ImmutableString>());
+                return narrow::narrow(args[0], code, &args[2].clone_cast::<ImmutableString>());
             }
-            Self::Cast => return cast_value(args[0], args[1].as_int().unwrap_or(3)),
+            Self::Cast => return narrow::cast(args[0], args[1].as_int().unwrap_or(3)),
             Self::WideLiteral => {
                 let text = args[0].clone_cast::<ImmutableString>();
                 let kind = Kind::from_code(args[1].as_int().unwrap_or(3)).unwrap_or(Kind::I64);
                 return match integer_text(&text) {
-                    Some(value) => Ok(super::wide::store(value, kind)),
+                    Some(value) => Ok(wide::store(value, kind)),
                     None => Err(invariant("a wide literal is not a number")),
                 };
             }
-            Self::RoundF32 => return cast_value(args[0], int::F32),
+            Self::RoundF32 => return narrow::cast(args[0], int::F32),
             Self::Unsigned => return Ok(compare::tag_unsigned(args[0].take(), shape)),
             Self::WideStepBy => {
                 let [step, flags] = [2, 3].map(|index| args[index].as_int().unwrap_or_default());
@@ -3150,22 +3152,6 @@ pub(super) fn construction_invariant(
     error: crate::program::construction::Error,
 ) -> Box<EvalAltResult> {
     invariant(&error.to_string())
-}
-
-/// `\0rawr.number.narrow(value, code, message)`: an integer `value` of
-/// the kind `code` names, checked against its range with the overflow
-/// `message`, or `value` cast to the kind (an `f32`'s rounding).
-pub(crate) fn narrow(value: &mut Dynamic, code: INT, message: &str) -> RawrResult {
-    if let Ok(number) = value.as_int()
-        && let Some(kind) = Kind::from_code(code)
-    {
-        let (low, high) = kind.range();
-        if !(low..=high).contains(&number) {
-            return Err(EvalAltResult::ErrorRuntime(message.into(), Position::NONE).into());
-        }
-        return Ok(value.take());
-    }
-    cast_value(value, code)
 }
 
 pub(super) fn validate_dynamic(

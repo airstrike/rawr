@@ -6,11 +6,10 @@ use super::{kind_code, origin, span, ParsedExpr, Parser, INT_METHODS};
 use crate::func::FnCallArgs;
 use crate::resolve::Error;
 use crate::std_value::int::Kind;
-use crate::std_value::wide::{
-    wide_i128, wide_i128_method, wide_u128, wide_u128_method, wide_value, Wide,
-};
+use crate::std_value::wide;
+use crate::std_value::wide::{wide_i128_method, wide_u128_method, Wide};
 use crate::tokenizer::Token;
-use crate::{Dynamic, ImmutableString, RawrResult, Span, INT};
+use crate::{ImmutableString, RawrResult, Span, INT};
 
 /// `value` in `kind`'s bounds, as `TryFrom` asks: `Err(true)` when it is
 /// below them, `Err(false)` above.
@@ -31,20 +30,6 @@ pub(super) fn fits(value: Wide, kind: Int) -> Result<(), bool> {
         (true, magnitude) if magnitude > low => Err(true),
         (false, magnitude) if magnitude > high => Err(false),
         _ => Ok(()),
-    }
-}
-
-/// `value` as the runtime keeps a value of `kind`, wrapped to it: an
-/// `i128` or a `u128` an `i64` when it fits one, else boxed.
-pub(super) fn store(value: Wide, kind: Kind) -> Dynamic {
-    match kind {
-        Kind::I128 => wide_i128(value.signed()),
-        Kind::U128 => wide_u128(value.unsigned()),
-        kind => {
-            let bits = kind.bits();
-            let pattern = value.unsigned() & (u128::MAX >> (128 - bits));
-            Dynamic::from_int(kind.store(kind.sign(pattern as i128)))
-        }
     }
 }
 
@@ -69,25 +54,16 @@ pub(super) fn integer_text(text: &str) -> Option<Wide> {
     (magnitude <= 1 << 127).then(|| Wide::Signed(0i128.wrapping_sub_unsigned(magnitude)))
 }
 
-/// A runtime value of `kind` as the number it is: a `u64`'s or a `usize`'s
-/// bits read unsigned.
-pub(super) fn kind_value(value: &Dynamic, kind: Kind) -> Wide {
-    match (kind, value.as_int()) {
-        (Kind::U64 | Kind::Usize, Ok(bits)) => Wide::Unsigned(u128::from(bits as u64)),
-        _ => wide_value(value).unwrap_or(Wide::Signed(0)),
-    }
-}
-
 /// `INT_METHODS`' entry of `args[1]` on an `i128` or a `u128` (`kind`), or
 /// `try_from` between such a kind and another, as debug Rust computes it.
 pub(super) fn wide_method(kind: Int, operand_kind: Int, args: &mut FnCallArgs) -> RawrResult {
     let code = usize::try_from(args[1].as_int().unwrap_or_default()).unwrap_or(0);
     let (name, operand_type, _) = INT_METHODS.get(code).copied().unwrap_or(("", 'n', 't'));
     if name == "try_from" {
-        let source = kind_value(args[0], operand_kind.kind());
+        let source = wide::kind_value(args[0], operand_kind.kind());
         // `TryFromIntError`'s `Debug`, its runtime value.
         return Ok(match fits(source, kind) {
-            Ok(()) => crate::result::ok(store(source, kind.kind())),
+            Ok(()) => crate::result::ok(wide::store(source, kind.kind())),
             Err(below) => crate::result::err(
                 ImmutableString::from(if below {
                     "TryFromIntError(NegOverflow)"
@@ -98,12 +74,12 @@ pub(super) fn wide_method(kind: Int, operand_kind: Int, args: &mut FnCallArgs) -
             ),
         });
     }
-    let value = kind_value(args[0], kind.kind());
+    let value = wide::kind_value(args[0], kind.kind());
     let operand = match operand_type {
-        's' => kind_value(args[2], kind.kind()),
-        'u' => kind_value(args[2], Kind::U32),
-        _ if matches!(name, "<<" | ">>" | "**") => kind_value(args[2], operand_kind.kind()),
-        _ => kind_value(args[2], kind.kind()),
+        's' => wide::kind_value(args[2], kind.kind()),
+        'u' => wide::kind_value(args[2], Kind::U32),
+        _ if matches!(name, "<<" | ">>" | "**") => wide::kind_value(args[2], operand_kind.kind()),
+        _ => wide::kind_value(args[2], kind.kind()),
     };
     // A shift amount or an exponent; one past `i128::MAX` overflows anyway.
     let amount = match operand {
