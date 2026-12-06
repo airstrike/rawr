@@ -140,7 +140,7 @@ rustc-driver = []
 
 [[bin]]
 name = "rawr-import-driver"
-path = "importer/src/driver.rs"
+path = "importer/driver/src/main.rs"
 test = false
 
 [dependencies]

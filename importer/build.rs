@@ -45,9 +45,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     // A driver built from rawr's own sources (`toolchain/driver.rs`) has no
-    // `src/driver.rs` beside its manifest, and no sources to carry.
+    // `driver/src/main.rs` beside its manifest, and no sources to carry.
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or("no manifest dir")?);
-    if manifest.join("src/driver.rs").is_file() {
+    if manifest.join("driver/src/main.rs").is_file() {
         driver_sources(&manifest, &output)?;
     }
 

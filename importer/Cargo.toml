@@ -29,7 +29,7 @@ test-fixtures = ["unicode-hosts", "unicode-names"]
 
 [[bin]]
 name = "rawr-import-driver"
-path = "src/driver.rs"
+path = "driver/src/main.rs"
 required-features = ["rustc-driver"]
 
 [dependencies]

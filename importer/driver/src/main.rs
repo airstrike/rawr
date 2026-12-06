@@ -28,11 +28,10 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
-#[path = "driver/compat.rs"]
 mod compat;
 
 /// The request `--expand` reads, which the library writes.
-#[path = "expand/request.rs"]
+#[path = "../../src/expand/request.rs"]
 mod expand_request;
 
 use std::collections::BTreeSet;
@@ -46,12 +45,11 @@ use std::process::ExitCode;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-#[path = "driver/compiler.rs"]
 mod compiler;
 
 /// The native instances a recorded unit writes (D866), which the library
 /// reads.
-#[path = "record.rs"]
+#[path = "../../src/record.rs"]
 #[allow(
     dead_code,
     reason = "shared with the library, which reads; this binary only writes"
@@ -60,17 +58,16 @@ mod record;
 
 /// What native code uses of the marked modules (D935.3), which the
 /// library reads.
-#[path = "uses.rs"]
+#[path = "../../src/uses.rs"]
 #[allow(
     dead_code,
     reason = "shared with the library, which reads; this binary only writes"
 )]
 mod uses;
 
-#[path = "driver/wrapper.rs"]
 mod wrapper;
 
-#[path = "extract/protocol/attempt.rs"]
+#[path = "../../src/extract/protocol/attempt.rs"]
 #[cfg_attr(
     not(test),
     allow(
@@ -81,8 +78,9 @@ mod wrapper;
 mod attempt_protocol;
 
 const PLAN_SCHEMA: u32 = 10;
-// One number in four places: `driver/compiler.rs`, `cargo/toolchain.rs`
-// (`SUPPORTED_PROBE_PROTOCOL`) and `extract/protocol.rs` (`SCHEMA`) move with it.
+// One number in four places: `compiler.rs`, the importer's
+// `src/cargo/toolchain.rs` (`SUPPORTED_PROBE_PROTOCOL`) and
+// `src/extract/protocol.rs` (`SCHEMA`) move with it.
 const PROTOCOL_SCHEMA: u32 = 122;
 /// The commit of the nightly this driver was built with, which it reads
 /// metadata of and names in its version.

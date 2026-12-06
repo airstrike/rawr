@@ -12,10 +12,9 @@ use std::path::{Path, PathBuf};
 
 /// The files the driver compiles, relative to the importer's directory.
 /// The root lockfile, which pins its dependencies, comes with them.
-pub const SOURCES: [&str; 12] = [
+pub const SOURCES: [&str; 11] = [
     "build.rs",
-    "src/driver.rs",
-    "src/driver",
+    "driver/src",
     "src/expand/request.rs",
     "src/record.rs",
     "src/extract/engine.rs",

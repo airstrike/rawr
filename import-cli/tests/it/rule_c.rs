@@ -1,5 +1,5 @@
 //! D1125.8's measurement of rule C, read from rustc's instances by the
-//! driver under `RAWR_RULE_C` (`importer/src/driver/wrapper/rule_c.rs`).
+//! driver under `RAWR_RULE_C` (`importer/driver/src/wrapper/rule_c.rs`).
 
 use std::fs;
 use std::process::Command;

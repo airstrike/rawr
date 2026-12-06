@@ -29,7 +29,7 @@ mod attempt;
 #[path = "compiler/completion.rs"]
 mod completion;
 
-#[path = "../extract/engine.rs"]
+#[path = "../../src/extract/engine.rs"]
 #[allow(
     dead_code,
     reason = "shared with the library, which replays recorded units"
@@ -42,7 +42,7 @@ mod layout;
 #[path = "compiler/scope.rs"]
 mod scope;
 
-#[path = "../extract/sidecar.rs"]
+#[path = "../../src/extract/sidecar.rs"]
 #[allow(
     dead_code,
     reason = "shared with the library, which reads the sidecars it writes"
@@ -147,9 +147,9 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // records beside a crate's calls each touch of a type's structure its
 // generic bodies make (D1157.1). Schema 120 reads each function of a
 // crate's generic trait impl for a demanded type, as `From::from` of
-// `impl<M, T> From<Text<T>> for Element<M, T>` (D1158.2, D1159). `driver.rs`,
-// `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
-// move with it. Schema 122 writes each elaborated supertrait of a crate's
+// `impl<M, T> From<Text<T>> for Element<M, T>` (D1158.2, D1159). `main.rs`,
+// the importer's `src/cargo/toolchain.rs` and `src/extract/protocol.rs`
+// hold the same number and move with it. Schema 122 writes each elaborated supertrait of a crate's
 // trait by its crate and definition path, whichever crate extracts it.
 const PROTOCOL_SCHEMA: u32 = 122;
 

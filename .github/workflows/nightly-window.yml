@@ -21,7 +21,7 @@
 # - When it fails, it opens or updates one issue titled "Nightly <date>
 #   breaks rawr-import-driver" with the compiler's errors. The fix is a new
 #   `rawr_rustc_*` entry in window.rs's CHANGES and its shim in
-#   importer/src/driver/compat.rs, after which the next run moves NEWEST.
+#   importer/driver/src/compat.rs, after which the next run moves NEWEST.
 #
 # A nightly no newer than NEWEST ends the job early. The target directory is
 # cached per nightly, so a rerun on the same day builds nothing again.
@@ -215,7 +215,7 @@ jobs:
           {
             echo "The scheduled [nightly-window run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) failed the driver's $STAGE on \`$NAME\` (commit-date $COMMIT_DATE), with RAWR_NIGHTLY_PROBE relaxing the window."
             echo
-            echo "Add a \`rawr_rustc_*\` entry dated with the breaking merge's commit-date to \`CHANGES\` in \`importer/src/cargo/toolchain/window.rs\`, and its shim in \`importer/src/driver/compat.rs\`. The next run then opens a pull request moving the window."
+            echo "Add a \`rawr_rustc_*\` entry dated with the breaking merge's commit-date to \`CHANGES\` in \`importer/src/cargo/toolchain/window.rs\`, and its shim in \`importer/driver/src/compat.rs\`. The next run then opens a pull request moving the window."
             echo
             echo '```'
             head -c 60000 "$RUNNER_TEMP/errors.txt"

@@ -3,7 +3,7 @@
 //!
 //! The build script includes this file too: it sets one `rawr_rustc_*` cfg
 //! for each compiler API change the building nightly has, and the driver
-//! (`driver/compat.rs`) names the API through it. The library refuses a
+//! (`driver/src/compat.rs`) names the API through it. The library refuses a
 //! toolchain outside the window before it builds a driver for it.
 
 /// The oldest `commit-date` the driver builds on: the pinned nightly's.
