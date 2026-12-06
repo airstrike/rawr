@@ -81,9 +81,9 @@ impl<'engine> Runtime<'engine> {
 
 fn runtime_error(error: Error) -> host::runtime::Error {
     match error {
-        Error::Allocation | Error::Surface(rawr_import::surface::Error::Allocation) => {
-            host::runtime::Error::ImportedAllocation
-        }
+        Error::Allocation
+        | Error::Surface(rawr_import::surface::Error::Allocation)
+        | Error::Host(host::Error::Allocation) => host::runtime::Error::ImportedAllocation,
         error => host::runtime::Error::profile(error),
     }
 }

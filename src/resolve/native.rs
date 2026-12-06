@@ -60,7 +60,9 @@ impl Capture {
                     bytes.checked_add(dependency.alias.len())
                 })
             });
-        allocation.retain_checked(dependencies.len().checked_add(1), bytes)?;
+        allocation
+            .retain_checked(dependencies.len().checked_add(1), bytes)
+            .map_err(|_| rawr_import::surface::Error::Allocation)?;
         let mut aliases = Vec::new();
         aliases
             .try_reserve_exact(dependencies.len())

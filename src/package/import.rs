@@ -542,7 +542,7 @@ impl super::Compiler<'_> {
             self.engine(),
             &mut program,
             &registry,
-            &mut allocation,
+            &mut runner::account::Contract::new(&mut allocation),
             kept.map(Kept::lowerings),
             self.native().map(|native| *native.carrier().identity()),
             &|miss| refuses(contract, miss, &paths),
@@ -3435,7 +3435,8 @@ impl super::Compiler<'_> {
             }
             None => {
                 let (items, bytes) = allocation.retained_usage();
-                let mut registry = own.clone_for_import(allocation)?;
+                let mut registry =
+                    own.clone_for_import(&mut runner::account::Contract::new(allocation))?;
                 install(contract, &mut registry, allocation)?;
                 let Some(kept) = kept else {
                     admit_applications(&mut registry, applications)?;
@@ -4093,7 +4094,11 @@ fn build(
         undeclared.is_some()
     };
     let abi = host::facade::Abi::new(1)?;
-    let mut builder = host::facade::Builder::new_imported(facade.root, abi, allocation)?;
+    let mut builder = host::facade::Builder::new_imported(
+        facade.root,
+        abi,
+        &mut runner::account::Contract::new(allocation),
+    )?;
     let mut modules = Vec::new();
     for entry in &facade.entries {
         let is_type = matches!(
@@ -4110,7 +4115,7 @@ fn build(
         )?;
     }
     for module in modules {
-        builder.imported_module(&module, allocation)?;
+        builder.imported_module(&module, &mut runner::account::Contract::new(allocation))?;
     }
     // A trait the program names is a module (`use rand::Rng;`), unless a
     // type already has its path; so is the module a macro is in.
@@ -4147,7 +4152,7 @@ fn build(
     for path in &modules {
         let prefixes = path.match_indices("::").map(|(end, _)| &path[..end]);
         for module in prefixes.chain(std::iter::once(path.as_ref())) {
-            match builder.imported_module(module, allocation) {
+            match builder.imported_module(module, &mut runner::account::Contract::new(allocation)) {
                 Ok(_)
                 | Err(host::Error::DuplicateFacadeEntry {
                     existing: "module", ..
@@ -4184,7 +4189,7 @@ fn build(
             None,
             shape,
             0,
-            allocation,
+            &mut runner::account::Contract::new(allocation),
         ) {
             Ok(_) | Err(host::Error::DuplicateFacadeEntry { .. }) => {}
             Err(error) => return Err(error.into()),
@@ -4399,7 +4404,7 @@ fn build(
             future,
             shape,
             dropped,
-            allocation,
+            &mut runner::account::Contract::new(allocation),
         )?;
     }
 
@@ -4922,7 +4927,7 @@ fn build(
         builder.derive(path)?;
     }
     builder
-        .finish_imported(foreign, allocation)
+        .finish_imported(foreign, &mut runner::account::Contract::new(allocation))
         .map_err(Error::from)
 }
 

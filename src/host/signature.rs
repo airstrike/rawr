@@ -472,25 +472,25 @@ impl Definition {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         let mut type_parameters = Vec::new();
         type_parameters
             .try_reserve_exact(self.type_parameters.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         for (path, requirements) in &self.type_parameters {
             type_parameters.push((path.try_clone()?, *requirements));
         }
         let mut parameters = Vec::new();
         parameters
             .try_reserve_exact(self.parameters.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         for parameter in &self.parameters {
             parameters.push(parameter.try_clone()?);
         }
         let mut declared = Vec::new();
         declared
             .try_reserve_exact(self.declared.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         declared.extend_from_slice(&self.declared);
         Ok(Self {
             type_parameters: type_parameters.into_boxed_slice(),
@@ -644,18 +644,18 @@ impl Definition {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_fingerprint(&self) -> Result<Fingerprint, rawr_import::surface::Error> {
+    pub(crate) fn try_fingerprint(&self) -> Result<Fingerprint, host::Error> {
         let mut type_parameters = Vec::new();
         type_parameters
             .try_reserve_exact(self.type_parameters.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         for (name, capabilities) in &self.type_parameters {
             type_parameters.push((name.name_owned(), *capabilities));
         }
         let mut parameters = Vec::new();
         parameters
             .try_reserve_exact(self.parameters.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         for parameter in &self.parameters {
             parameters.push(parameter.try_clone()?);
         }

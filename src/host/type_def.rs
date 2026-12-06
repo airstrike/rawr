@@ -329,16 +329,16 @@ impl Definition {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         let mut parameters = Vec::new();
         parameters
             .try_reserve_exact(self.parameters.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         parameters.extend(self.parameters.iter().cloned());
         let mut projections = Vec::new();
         projections
             .try_reserve_exact(self.projections.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         for projection in &self.projections {
             projections.push(projection.try_clone()?);
         }
@@ -692,11 +692,11 @@ impl Definition {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_contract(&self) -> Result<Contract, rawr_import::surface::Error> {
+    pub(crate) fn try_contract(&self) -> Result<Contract, host::Error> {
         let mut parameters = Vec::new();
         parameters
             .try_reserve_exact(self.parameters.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         parameters.extend(self.parameters.iter().cloned());
         Ok(Contract {
             path: self.path.try_clone()?,
@@ -735,11 +735,11 @@ impl Contract {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         let mut parameters = Vec::new();
         parameters
             .try_reserve_exact(self.parameters.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         parameters.extend(self.parameters.iter().cloned());
         Ok(Self {
             path: self.path.try_clone()?,
@@ -836,7 +836,7 @@ impl Export {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         Ok(Self {
             facade_root: self.facade_root.try_clone()?,
             facade: self.facade.try_clone()?,
@@ -917,7 +917,7 @@ impl Projection {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         let target = match &self.target {
             Target::Local(contract) => Target::Local(contract.try_clone()?),
             Target::External(export) => Target::External(export.try_clone()?),
@@ -925,7 +925,7 @@ impl Projection {
         let mut arguments = Vec::new();
         arguments
             .try_reserve_exact(self.arguments.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         arguments.extend(self.arguments.iter().cloned());
         Ok(Self {
             target,

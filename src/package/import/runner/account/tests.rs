@@ -62,7 +62,7 @@ fn native_refusal_names_the_first_unrepresentable_axis() {
         let mut attempt = native.attempt().unwrap();
         assert!(matches!(
             attempt.retain_checked(items, bytes),
-            Err(rawr_import::surface::Error::Allocation)
+            Err(crate::host::Error::Allocation)
         ));
         assert_eq!(native.first_refusal(), Some(Refusal { axis }));
     }
@@ -331,7 +331,7 @@ fn arithmetic_refusal_suppresses_every_later_admission_and_keeps_the_first_cause
     // A genuine cause: the producer could not represent the item amount.
     assert!(matches!(
         first.retain_checked(None, Some(1)),
-        Err(rawr_import::surface::Error::Allocation)
+        Err(crate::host::Error::Allocation)
     ));
     let cause = Refusal { axis: Axis::Items };
     assert_eq!(native.first_refusal(), Some(cause));
@@ -339,13 +339,13 @@ fn arithmetic_refusal_suppresses_every_later_admission_and_keeps_the_first_cause
     for attempt in [&mut first, &mut second] {
         assert!(matches!(
             attempt.retain_checked(Some(1), Some(1)),
-            Err(rawr_import::surface::Error::Allocation)
+            Err(crate::host::Error::Allocation)
         ));
     }
     // A later arithmetic failure on another axis does not replace the cause.
     assert!(matches!(
         second.retain_checked(Some(0), None),
-        Err(rawr_import::surface::Error::Allocation)
+        Err(crate::host::Error::Allocation)
     ));
     // A fresh attempt and a reconstruction sharing the account are refused.
     assert!(matches!(

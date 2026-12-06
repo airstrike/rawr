@@ -199,12 +199,16 @@ impl Receipt {
 }
 
 impl ImportAllocation for Attempt {
-    fn retain_checked(&mut self, items: Option<usize>, bytes: Option<usize>) -> Result<(), Error> {
+    fn retain_checked(
+        &mut self,
+        items: Option<usize>,
+        bytes: Option<usize>,
+    ) -> Result<(), crate::host::Error> {
         // A refusal is terminal for the whole shared account. Every later
         // admission (a charge, a fresh attempt or a reconstruction sharing
         // the account) is refused and the first cause is preserved.
         if self.latch.get().is_some() {
-            return Err(Error::Allocation);
+            return Err(crate::host::Error::Allocation);
         }
         let axis = match (items, bytes) {
             (Some(_), Some(_)) => return Ok(()),
@@ -214,7 +218,31 @@ impl ImportAllocation for Attempt {
         // Of two scopes that refuse at once, the first to set the latch
         // keeps its cause.
         let _ = self.latch.set(Refusal { axis });
-        Err(Error::Allocation)
+        Err(crate::host::Error::Allocation)
+    }
+}
+
+/// The importer's contract allocation, charged as the runtime's
+/// [`ImportAllocation`]: a charge the contract refuses, over a limit or
+/// past what can be represented, is the runtime's allocation refusal.
+pub(crate) struct Contract<'a>(&'a mut rawr_import::contract::Allocation);
+
+impl<'a> Contract<'a> {
+    /// `allocation`, charged as the runtime's [`ImportAllocation`].
+    pub(crate) fn new(allocation: &'a mut rawr_import::contract::Allocation) -> Self {
+        Self(allocation)
+    }
+}
+
+impl ImportAllocation for Contract<'_> {
+    fn retain_checked(
+        &mut self,
+        items: Option<usize>,
+        bytes: Option<usize>,
+    ) -> Result<(), crate::host::Error> {
+        self.0
+            .retain_checked(items, bytes)
+            .map_err(|_| crate::host::Error::Allocation)
     }
 }
 

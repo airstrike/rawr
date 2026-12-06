@@ -126,11 +126,11 @@ impl Pending {
         )
     }
 
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         let mut methods = Vec::new();
         methods
             .try_reserve_exact(self.methods.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         for method in &self.methods {
             methods.push(method.try_clone()?);
         }

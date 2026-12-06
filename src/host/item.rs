@@ -238,7 +238,7 @@ impl Definition {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         Ok(Self {
             path: self.path.try_clone()?,
             kind: self.kind,
@@ -771,7 +771,7 @@ impl Definition {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_fingerprint(&self) -> Result<Fingerprint, rawr_import::surface::Error> {
+    pub(crate) fn try_fingerprint(&self) -> Result<Fingerprint, host::Error> {
         Ok(Fingerprint {
             path: self.path.to_string().into(),
             kind: self.kind,

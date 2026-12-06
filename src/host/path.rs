@@ -15,11 +15,11 @@ impl Path {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         let mut segments = Vec::new();
         segments
             .try_reserve_exact(self.0.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| host::Error::Allocation)?;
         segments.extend(self.0.iter().cloned());
         Ok(Self(segments.into_boxed_slice()))
     }

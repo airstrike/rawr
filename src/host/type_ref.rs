@@ -317,12 +317,12 @@ impl Type {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
-        fn slice(types: &[Type]) -> Result<Box<[Type]>, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
+        fn slice(types: &[Type]) -> Result<Box<[Type]>, host::Error> {
             let mut cloned = Vec::new();
             cloned
                 .try_reserve_exact(types.len())
-                .map_err(|_| rawr_import::surface::Error::Allocation)?;
+                .map_err(|_| host::Error::Allocation)?;
             for ty in types {
                 cloned.push(ty.try_clone()?);
             }

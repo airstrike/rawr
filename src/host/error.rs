@@ -8,6 +8,8 @@ use std::fmt;
 pub enum Error {
     /// Compiler host metadata could not reserve its exact retained capacity.
     Allocation,
+    /// A generated structural definition was admitted twice.
+    DuplicateStructural,
     /// A type path is empty or contains an invalid identifier segment.
     InvalidTypePath(ImmutableString),
     /// A facade-relative or qualified path is malformed.
@@ -185,6 +187,9 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Allocation => formatter.write_str("cannot allocate compiler host metadata"),
+            Self::DuplicateStructural => {
+                formatter.write_str("a generated structural definition is admitted twice")
+            }
             Self::InvalidTypePath(path) => {
                 write!(formatter, "invalid host type path `{path}`")
             }
@@ -325,3 +330,10 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(feature = "rust-import")]
+impl From<rawr_identity::Allocation> for Error {
+    fn from(_: rawr_identity::Allocation) -> Self {
+        Self::Allocation
+    }
+}

@@ -693,11 +693,11 @@ impl ImportedFailure {
 }
 
 #[cfg(feature = "rust-import")]
-pub(crate) fn lower_imported(
+pub(crate) fn lower_imported<A: host::ImportAllocation>(
     engine: &crate::Engine,
     program: &mut Program,
     host: &crate::Shared<host::Registry>,
-    allocation: &mut rawr_import::contract::Allocation,
+    allocation: &mut A,
     kept: Option<&mut lower_nominal::Lowerings>,
     carrier: Option<[u8; 32]>,
     refused: &dyn Fn(&Error) -> bool,

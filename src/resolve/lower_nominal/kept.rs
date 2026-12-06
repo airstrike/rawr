@@ -348,9 +348,11 @@ impl Outside {
         &self,
         allocation: &mut dyn host::ImportAllocation,
     ) -> Result<(), rawr_import::surface::Error> {
-        self.charges
-            .iter()
-            .try_for_each(|&(items, bytes)| allocation.retain_checked(items, bytes))
+        self.charges.iter().try_for_each(|&(items, bytes)| {
+            allocation
+                .retain_checked(items, bytes)
+                .map_err(|_| rawr_import::surface::Error::Allocation)
+        })
     }
 }
 
@@ -1757,7 +1759,7 @@ impl host::ImportAllocation for Recording<'_> {
         &mut self,
         items: Option<usize>,
         bytes: Option<usize>,
-    ) -> Result<(), rawr_import::surface::Error> {
+    ) -> Result<(), host::Error> {
         self.inner.retain_checked(items, bytes)?;
         self.charges.push((items, bytes));
         Ok(())

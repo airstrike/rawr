@@ -40,12 +40,12 @@ impl<'a> Parser<'a> {
             .expect("only an imported compilation reserves imported uses")
             .allocation
             .retain_checked(Some(1), retained);
-        if let Err(error) = result {
+        if result.is_err() {
             self.imported
                 .as_mut()
                 .expect("guard proves an imported allocation context")
                 .failure
-                .replace(error);
+                .replace(rawr_import::surface::Error::Allocation);
             return Err(Error::LoweringUnavailable {
                 item: "<imported allocation>".into(),
                 body: Span::NONE,

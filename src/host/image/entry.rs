@@ -14,10 +14,10 @@ impl host::ImportAllocation for Unbounded {
         &mut self,
         items: Option<usize>,
         bytes: Option<usize>,
-    ) -> Result<(), rawr_import::surface::Error> {
+    ) -> Result<(), host::Error> {
         match (items, bytes) {
             (Some(_), Some(_)) => Ok(()),
-            _ => Err(rawr_import::surface::Error::Allocation),
+            _ => Err(host::Error::Allocation),
         }
     }
 }

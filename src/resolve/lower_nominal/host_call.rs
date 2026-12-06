@@ -3812,7 +3812,7 @@ impl ImportedContext<'_> {
     ) -> Result<(), Error> {
         self.allocation
             .retain_checked(items, bytes)
-            .map_err(|error| self.allocation_failure(error))
+            .map_err(|_| self.allocation_failure(rawr_import::surface::Error::Allocation))
     }
 
     pub(super) fn entries<T>(&mut self, count: usize) -> Result<Vec<T>, Error> {

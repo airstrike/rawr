@@ -123,7 +123,7 @@ impl TypeAlias {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         Ok(Self {
             path: self.path.try_clone()?,
             parameters: self.parameters.clone(),
@@ -260,15 +260,13 @@ pub(crate) struct ImplBound {
 }
 
 #[cfg(feature = "rust-import")]
-fn clone_types(
-    types: &[host::type_ref::Type],
-) -> Result<Box<[host::type_ref::Type]>, rawr_import::surface::Error> {
+fn clone_types(types: &[host::type_ref::Type]) -> Result<Box<[host::type_ref::Type]>, host::Error> {
     types.iter().map(host::type_ref::Type::try_clone).collect()
 }
 
 #[cfg(feature = "rust-import")]
 impl TraitHeader {
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         Ok(Self {
             path: self.path.try_clone()?,
             identity: self.identity,
@@ -299,7 +297,7 @@ impl TraitHeader {
 
 #[cfg(feature = "rust-import")]
 impl ImplHeader {
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         Ok(Self {
             parameters: self.parameters.clone(),
             trait_identity: self.trait_identity,
@@ -315,7 +313,7 @@ impl ImplHeader {
                         arguments: clone_types(&bound.arguments)?,
                     })
                 })
-                .collect::<Result<_, rawr_import::surface::Error>>()?,
+                .collect::<Result<_, host::Error>>()?,
             projections: self
                 .projections
                 .iter()
@@ -327,15 +325,15 @@ impl ImplHeader {
                             .cases
                             .iter()
                             .map(|(this, value)| Ok((this.try_clone()?, value.try_clone()?)))
-                            .collect::<Result<_, rawr_import::surface::Error>>()?,
+                            .collect::<Result<_, host::Error>>()?,
                     })
                 })
-                .collect::<Result<_, rawr_import::surface::Error>>()?,
+                .collect::<Result<_, host::Error>>()?,
             associated: self
                 .associated
                 .iter()
                 .map(|(name, value)| Ok((name.clone(), value.try_clone()?)))
-                .collect::<Result<_, rawr_import::surface::Error>>()?,
+                .collect::<Result<_, host::Error>>()?,
             defaulted: self.defaulted.clone(),
         })
     }
@@ -2447,7 +2445,7 @@ impl Dependency {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         Ok(Self {
             root: self.root.clone(),
             fingerprint: self.fingerprint.try_clone()?,
@@ -2488,7 +2486,7 @@ impl Fingerprint {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn try_clone(&self) -> Result<Self, rawr_import::surface::Error> {
+    pub(crate) fn try_clone(&self) -> Result<Self, host::Error> {
         // All collections belong to the finished immutable facade. Cloning
         // retains that authority; semantic normalization detaches before edits.
         Ok(self.clone())

@@ -65,26 +65,11 @@ pub(crate) fn runtime_builtin(name: &str) -> &str {
 
 #[cfg(feature = "rust-import")]
 pub(crate) trait ImportAllocation {
-    fn retain_checked(
-        &mut self,
-        items: Option<usize>,
-        bytes: Option<usize>,
-    ) -> Result<(), rawr_import::surface::Error>;
+    fn retain_checked(&mut self, items: Option<usize>, bytes: Option<usize>) -> Result<(), Error>;
 
     /// Only private candidate construction supplies retained support ownership.
     fn support_owner(&self) -> Option<crate::keep::Keep> {
         None
-    }
-}
-
-#[cfg(feature = "rust-import")]
-impl ImportAllocation for rawr_import::contract::Allocation {
-    fn retain_checked(
-        &mut self,
-        items: Option<usize>,
-        bytes: Option<usize>,
-    ) -> Result<(), rawr_import::surface::Error> {
-        rawr_import::contract::Allocation::retain_checked(self, items, bytes)
     }
 }
 
@@ -121,21 +106,17 @@ impl TestImportAllocation {
 
 #[cfg(all(test, feature = "rust-import"))]
 impl ImportAllocation for TestImportAllocation {
-    fn retain_checked(
-        &mut self,
-        items: Option<usize>,
-        bytes: Option<usize>,
-    ) -> Result<(), rawr_import::surface::Error> {
+    fn retain_checked(&mut self, items: Option<usize>, bytes: Option<usize>) -> Result<(), Error> {
         let actual_items = self
             .items
-            .checked_add(items.ok_or(rawr_import::surface::Error::Allocation)?)
-            .ok_or(rawr_import::surface::Error::Allocation)?;
+            .checked_add(items.ok_or(Error::Allocation)?)
+            .ok_or(Error::Allocation)?;
         let actual_bytes = self
             .bytes
-            .checked_add(bytes.ok_or(rawr_import::surface::Error::Allocation)?)
-            .ok_or(rawr_import::surface::Error::Allocation)?;
+            .checked_add(bytes.ok_or(Error::Allocation)?)
+            .ok_or(Error::Allocation)?;
         if actual_items > self.item_limit || actual_bytes > self.byte_limit {
-            return Err(rawr_import::surface::Error::Allocation);
+            return Err(Error::Allocation);
         }
         self.items = actual_items;
         self.bytes = actual_bytes;
@@ -434,7 +415,7 @@ impl Registry {
     pub(crate) fn clone_for_import<A: ImportAllocation + ?Sized>(
         &self,
         allocation: &mut A,
-    ) -> Result<Self, rawr_import::surface::Error> {
+    ) -> Result<Self, Error> {
         let items = Some(1_usize)
             .and_then(|items| items.checked_add(self.modules.len()))
             .and_then(|items| items.checked_add(self.types.len()))
@@ -496,7 +477,7 @@ impl Registry {
             let mut cloned = Vec::new();
             cloned
                 .try_reserve_exact(respelled.len())
-                .map_err(|_| rawr_import::surface::Error::Allocation)?;
+                .map_err(|_| Error::Allocation)?;
             for (spelled, bound) in respelled {
                 cloned.push((spelled.try_clone()?, bound.try_clone()?));
             }
@@ -505,45 +486,45 @@ impl Registry {
         clone
             .modules
             .try_reserve_exact(self.modules.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for path in &self.modules {
             clone.modules.push(path.try_clone()?);
         }
         clone
             .types
             .try_reserve_exact(self.types.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for definition in &self.types {
             clone.types.push(definition.try_clone()?);
         }
         clone
             .imported
             .try_reserve_exact(self.imported.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         clone.imported.extend(self.imported.iter().cloned());
         clone
             .imported_aliases
             .try_reserve_exact(self.imported_aliases.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         clone
             .imported_aliases
             .extend(self.imported_aliases.iter().copied());
         clone
             .structural
             .try_reserve_exact(self.structural.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         clone.structural.extend(self.structural.iter().cloned());
         clone
             .families
             .try_reserve_exact(self.families.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for family in &self.families {
             clone.families.push(family.try_clone()?);
         }
         clone
             .applied
             .try_reserve_exact(self.applied.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for applied in &self.applied {
             clone.applied.push(Applied {
                 key: applied.key,
@@ -554,21 +535,21 @@ impl Registry {
         clone
             .items
             .try_reserve_exact(self.items.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for definition in &self.items {
             clone.items.push(definition.try_clone()?);
         }
         clone
             .facades
             .try_reserve_exact(self.facades.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for facade in &self.facades {
             clone.facades.push(facade.try_clone()?);
         }
         clone
             .aliases
             .try_reserve_exact(self.aliases.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for (alias, target) in &self.aliases {
             clone
                 .aliases
@@ -580,7 +561,7 @@ impl Registry {
         ] {
             cloned
                 .try_reserve_exact(reexports.len())
-                .map_err(|_| rawr_import::surface::Error::Allocation)?;
+                .map_err(|_| Error::Allocation)?;
             for (path, module) in reexports {
                 cloned.push((path.try_clone()?, module.try_clone()?));
             }
@@ -588,21 +569,21 @@ impl Registry {
         clone
             .type_aliases
             .try_reserve_exact(self.type_aliases.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for alias in &self.type_aliases {
             clone.type_aliases.push(alias.try_clone()?);
         }
         clone
             .trait_headers
             .try_reserve_exact(self.trait_headers.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for header in &self.trait_headers {
             clone.trait_headers.push(header.try_clone()?);
         }
         clone
             .impl_headers
             .try_reserve_exact(self.impl_headers.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for header in &self.impl_headers {
             clone.impl_headers.push(header.try_clone()?);
         }
@@ -612,7 +593,7 @@ impl Registry {
         clone
             .derives
             .try_reserve_exact(self.derives.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         for path in &self.derives {
             clone.derives.push(path.try_clone()?);
         }
@@ -1022,7 +1003,7 @@ impl Registry {
         &mut self,
         definition: structural::Definition,
         allocation: &mut A,
-    ) -> Result<(), rawr_import::surface::Error> {
+    ) -> Result<(), Error> {
         let key = (
             definition.owner(),
             definition.path(),
@@ -1041,16 +1022,14 @@ impl Registry {
                 .cmp(&key)
         }) {
             Ok(_) => {
-                return Err(rawr_import::surface::Error::AdapterPlan {
-                    reason: "duplicate generated structural admission",
-                });
+                return Err(Error::DuplicateStructural);
             }
             Err(index) => index,
         };
         allocation.retain_checked(Some(1), definition.retained_bytes())?;
         self.structural
             .try_reserve(1)
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| Error::Allocation)?;
         self.structural.insert(index, definition);
         Ok(())
     }
