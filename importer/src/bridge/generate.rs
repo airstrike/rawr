@@ -7533,7 +7533,7 @@ pub(super) fn main() {
         let _ = (adapter.identity, adapter.signature, adapter.invoke);
     }
     if UNIVERSE {
-        __rawr_internal::crossing::universe();
+        __rawr_internal::universe::set();
         if let Some(root) = std::env::var_os("RAWR_PLAY_ROOT") {
             run_play(root.into());
         }
@@ -7644,7 +7644,7 @@ pub(super) fn main() {
         let _ = (adapter.identity, adapter.signature, adapter.invoke);
     }
     if UNIVERSE {
-        __rawr_internal::crossing::universe();
+        __rawr_internal::universe::set();
     }
 "#;
 /// The end of the browser's `main`: it serves the bindings to the page.

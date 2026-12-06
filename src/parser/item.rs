@@ -149,7 +149,7 @@ pub(crate) enum Expansion<'a> {
         krate: &'a str,
     },
     /// rustc's, as text, with where each location call in it reads
-    /// (`rawr_import::expand::call::Location`).
+    /// (rawr-import's `expand::call::Location`).
     Text {
         text: &'a str,
         locations: &'a [Option<u32>],

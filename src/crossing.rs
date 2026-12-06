@@ -9,7 +9,7 @@
 //! - A script type is a [`Proxy`] newtype named as the script names it, in
 //!   the project's own crate, so `type_name` and `TypeId` are its own and a
 //!   bound such as `Default` is its own implementation's. A universe
-//!   runner (`rawr_import::universe`), which serves many programs, names it
+//!   runner (rawr-import's `universe`), which serves many programs, names it
 //!   by its index in the program's definition order (`__RawrScript0`, ..)
 //!   instead, and finds its `Default` by that index. A module with its own
 //!   `main` is a program of its own there, whose types count from zero. The proxy holds a
@@ -330,7 +330,7 @@ impl Proxy {
 }
 
 /// One of std's types that Rawr's own std holds as its Rust value
-/// (`rawr_import::classify::std_binding`): a crate's `PathBuf` or
+/// (rawr-import's `classify::std_binding`): a crate's `PathBuf` or
 /// `io::Error` is the program's, so native code takes, gives and borrows
 /// the value itself.
 pub trait Std: Sized + 'static {
@@ -821,14 +821,6 @@ pub fn rebind_captures(value: &mut Dynamic, scan: impl FnMut(&mut Dynamic)) {
     let mut captures = function.captures().to_vec();
     captures.iter_mut().for_each(scan);
     *value = Dynamic::from(function.bind(captures));
-}
-
-/// Make this process a universe runner's (`rawr_import::universe`): a
-/// generated universe runner calls it before it compiles a program, so it
-/// names script types as the build that generated it did.
-#[cfg(feature = "rust-import")]
-pub fn universe() {
-    rawr_import::universe::set();
 }
 
 pub use crate::std_facade::panic::adapting;

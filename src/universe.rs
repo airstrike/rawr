@@ -29,6 +29,7 @@ pub mod debugger;
 mod error;
 mod outcome;
 mod program;
+mod runner;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 pub use error::Error;
 pub use outcome::Outcome;
 pub use program::{Program, Reloader};
+pub use runner::set;
 
 use crate::host::facade::Definition;
 use crate::host::runtime::Registry;

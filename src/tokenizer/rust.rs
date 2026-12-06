@@ -48,7 +48,7 @@ pub(crate) fn token_text_in(tokens: &[(Token, Position)], source: Option<&str>) 
 /// Where the program writes each location call a crate macro call's
 /// expansion holds, from the call's input `tokens` as [`token_text_in`]
 /// prints them from `source` and where each call reads
-/// (`rawr_import::expand::call::Location`): the token that starts the
+/// (rawr-import's `expand::call::Location`): the token that starts the
 /// input's own call, or `None` for one the macro wrote, which reads at the
 /// call (#2291).
 #[cfg(feature = "rust-import")]

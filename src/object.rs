@@ -16,7 +16,7 @@ use crate::{Dynamic, ImmutableString};
 pub struct Coerced {
     value: Dynamic,
     /// The type it was coerced from, as the importer tags it
-    /// (`rawr_import::classify::representability::object::tag`).
+    /// (rawr-import's `classify::representability::object::tag`).
     tag: ImmutableString,
     /// A callable's type, which attests what native code gives it.
     witness: Option<crate::host::runtime::Witness>,

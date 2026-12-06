@@ -58,7 +58,7 @@ pub struct Model {
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     associated: BTreeMap<String, resolved::Type>,
     /// Each script type, in the order the program defines them, in a
-    /// universe runner (`rawr_import::universe`), with the name the runner
+    /// universe runner (rawr-import's `universe`), with the name the runner
     /// gives it: [`crossing_name`] of its index, so it depends on the shape
     /// of the program's native calls and never on its type names. Empty
     /// elsewhere.
