@@ -1683,3 +1683,9 @@ impl From<rawr_identity::Allocation> for Error {
         Self::Surface(error.into())
     }
 }
+
+impl From<rawr_import::vocabulary::Error> for Error {
+    fn from(error: rawr_import::vocabulary::Error) -> Self {
+        Self::Surface(error.into())
+    }
+}

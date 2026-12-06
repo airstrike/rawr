@@ -205,23 +205,23 @@ impl Application {
     /// binds each application it decodes to an adapter its demand generated.
     pub fn encode_all<'a>(
         invocations: impl IntoIterator<Item = &'a Invocation>,
-    ) -> Result<Vec<u8>, super::Error> {
+    ) -> Result<Vec<u8>, crate::vocabulary::Error> {
         let applications = invocations
             .into_iter()
             .map(|invocation| Self {
                 invocation: invocation.clone(),
             })
             .collect::<Vec<_>>();
-        serde_json::to_vec(&applications).map_err(|_| super::Error::Encoding)
+        serde_json::to_vec(&applications).map_err(|_| crate::vocabulary::Error::Encoding)
     }
 
     /// Decode a generated runner's applications. Each must still be bound
     /// to an adapter the sealed demand generated.
     #[doc(hidden)]
-    pub fn decode_all(bytes: &[u8]) -> Result<Vec<Self>, super::Error> {
+    pub fn decode_all(bytes: &[u8]) -> Result<Vec<Self>, crate::vocabulary::Error> {
         if bytes.is_empty() {
             return Ok(Vec::new());
         }
-        serde_json::from_slice(bytes).map_err(|_| super::Error::Encoding)
+        serde_json::from_slice(bytes).map_err(|_| crate::vocabulary::Error::Encoding)
     }
 }

@@ -512,7 +512,7 @@ impl Arguments {
         binders: Box<[Binder]>,
         callable: Option<super::callable::Class>,
         limits: &crate::limits::Limits,
-    ) -> Result<Self, super::Error> {
+    ) -> Result<Self, crate::vocabulary::Error> {
         for ty in &types {
             concrete_type(ty, 0, limits.depth)?;
         }
@@ -541,12 +541,12 @@ impl Arguments {
     /// Attach the script functions that fill the item's callable
     /// parameters as slots (D594).
     #[doc(hidden)]
-    pub fn with_slots(mut self, slots: Box<[Slot]>) -> Result<Self, super::Error> {
+    pub fn with_slots(mut self, slots: Box<[Slot]>) -> Result<Self, crate::vocabulary::Error> {
         if !slots
             .windows(2)
             .all(|pair| pair[0].position < pair[1].position)
         {
-            return Err(super::Error::InstanceMismatch);
+            return Err(crate::vocabulary::Error::InstanceMismatch);
         }
         self.slots = slots;
         Ok(self)
@@ -557,12 +557,12 @@ impl Arguments {
     pub fn with_function_items(
         mut self,
         functions: Box<[FunctionItem]>,
-    ) -> Result<Self, super::Error> {
+    ) -> Result<Self, crate::vocabulary::Error> {
         if !functions
             .windows(2)
             .all(|pair| pair[0].position < pair[1].position)
         {
-            return Err(super::Error::InstanceMismatch);
+            return Err(crate::vocabulary::Error::InstanceMismatch);
         }
         self.functions = functions;
         Ok(self)
@@ -571,7 +571,10 @@ impl Arguments {
     /// Attach exact non-authoritative script event-mapper seals selected by
     /// checked Rawr source. They remain disjoint from imported function items.
     #[doc(hidden)]
-    pub fn with_event_mappers(mut self, mappers: Box<[EventMapper]>) -> Result<Self, super::Error> {
+    pub fn with_event_mappers(
+        mut self,
+        mappers: Box<[EventMapper]>,
+    ) -> Result<Self, crate::vocabulary::Error> {
         if !mappers
             .windows(2)
             .all(|pair| pair[0].position < pair[1].position)
@@ -581,7 +584,7 @@ impl Arguments {
                     .any(|mapper| mapper.position == function.position)
             })
         {
-            return Err(super::Error::InstanceMismatch);
+            return Err(crate::vocabulary::Error::InstanceMismatch);
         }
         self.mappers = mappers;
         Ok(self)
@@ -595,7 +598,7 @@ impl Arguments {
         constants: Box<[convert::Constant]>,
         binders: Box<[Binder]>,
         limits: &crate::limits::Limits,
-    ) -> Result<Self, super::Error> {
+    ) -> Result<Self, crate::vocabulary::Error> {
         let proof = super::callable::borrowed::Proof::input_only(!binders.is_empty());
         Self::new(
             types,
@@ -614,7 +617,7 @@ impl Arguments {
         binders: Box<[Binder]>,
         scope: super::callable::shared::Scope,
         limits: &crate::limits::Limits,
-    ) -> Result<Self, super::Error> {
+    ) -> Result<Self, crate::vocabulary::Error> {
         let proof = super::callable::shared::Proof::static_owned(scope);
         Self::new(
             types,
@@ -632,7 +635,7 @@ impl Arguments {
         constants: Box<[convert::Constant]>,
         binders: Box<[Binder]>,
         limits: &crate::limits::Limits,
-    ) -> Result<Self, super::Error> {
+    ) -> Result<Self, crate::vocabulary::Error> {
         Self::new(
             types,
             constants,
@@ -651,7 +654,7 @@ impl Arguments {
         constants: Box<[convert::Constant]>,
         binders: Box<[Binder]>,
         limits: &crate::limits::Limits,
-    ) -> Result<Self, super::Error> {
+    ) -> Result<Self, crate::vocabulary::Error> {
         Self::new(
             types,
             constants,
@@ -685,7 +688,7 @@ impl Arguments {
     pub(crate) fn matches(
         &self,
         representability: &representability::Representability,
-    ) -> Result<(), super::Error> {
+    ) -> Result<(), crate::vocabulary::Error> {
         let form = self.form(representability);
         let parameters = match (form, representability) {
             (Some(item), _) => item.signature().parameters(),
@@ -718,7 +721,7 @@ impl Arguments {
             {
                 return Ok(())
             }
-            _ => return Err(super::Error::InstanceMismatch),
+            _ => return Err(crate::vocabulary::Error::InstanceMismatch),
         };
         let type_parameters = parameters
             .iter()
@@ -743,7 +746,7 @@ impl Arguments {
             {
                 Ok(())
             } else {
-                Err(super::Error::InstanceMismatch)
+                Err(crate::vocabulary::Error::InstanceMismatch)
             };
         }
         if type_parameters == self.types.len()
@@ -759,7 +762,7 @@ impl Arguments {
         {
             Ok(())
         } else {
-            Err(super::Error::InstanceMismatch)
+            Err(crate::vocabulary::Error::InstanceMismatch)
         }
     }
 
@@ -902,9 +905,9 @@ impl EventMapper {
     /// Transform one checked symbolic mapper at the formal `position` into
     /// a non-authoritative instance proof.
     #[doc(hidden)]
-    pub fn selected(position: u32, seal: [u8; 16]) -> Result<Self, super::Error> {
+    pub fn selected(position: u32, seal: [u8; 16]) -> Result<Self, crate::vocabulary::Error> {
         if seal == [0; 16] {
-            return Err(super::Error::InstanceMismatch);
+            return Err(crate::vocabulary::Error::InstanceMismatch);
         }
         Ok(Self {
             position,
@@ -930,9 +933,9 @@ impl EventMapper {
     pub(crate) fn seal_projection(
         &mut self,
         projection: EventProjection,
-    ) -> Result<(), super::Error> {
+    ) -> Result<(), crate::vocabulary::Error> {
         if self.projection.replace(projection).is_some() {
-            return Err(super::Error::InstanceMismatch);
+            return Err(crate::vocabulary::Error::InstanceMismatch);
         }
         Ok(())
     }
@@ -1025,22 +1028,28 @@ impl Binder {
     }
 }
 
-fn concrete_type(ty: &convert::Type, depth: usize, limit: usize) -> Result<(), super::Error> {
-    let actual = depth.checked_add(1).ok_or(super::Error::Limit {
-        resource: "surface type depth",
-        limit,
-        actual: usize::MAX,
-    })?;
+fn concrete_type(
+    ty: &convert::Type,
+    depth: usize,
+    limit: usize,
+) -> Result<(), crate::vocabulary::Error> {
+    let actual = depth
+        .checked_add(1)
+        .ok_or(crate::vocabulary::Error::Limit {
+            resource: "surface type depth",
+            limit,
+            actual: usize::MAX,
+        })?;
     if actual > limit {
-        return Err(super::Error::Limit {
+        return Err(crate::vocabulary::Error::Limit {
             resource: "surface type depth",
             limit,
             actual,
         });
     }
     match ty {
-        convert::Type::Parameter(_) => Err(super::Error::UnconstrainedGeneric),
-        convert::Type::FunctionItem { .. } => Err(super::Error::InstanceMismatch),
+        convert::Type::Parameter(_) => Err(crate::vocabulary::Error::UnconstrainedGeneric),
+        convert::Type::FunctionItem { .. } => Err(crate::vocabulary::Error::InstanceMismatch),
         convert::Type::Nominal { arguments, .. } | convert::Type::Script { arguments, .. } => {
             arguments
                 .iter()
@@ -1057,7 +1066,7 @@ fn concrete_type(ty: &convert::Type, depth: usize, limit: usize) -> Result<(), s
             payload: element, ..
         } => concrete_type(element, actual, limit),
         // Its length is the instance's constant, never one of its types.
-        convert::Type::ConstArray { .. } => Err(super::Error::InstanceMismatch),
+        convert::Type::ConstArray { .. } => Err(crate::vocabulary::Error::InstanceMismatch),
         convert::Type::Result(ok, err) => {
             concrete_type(ok, actual, limit)?;
             concrete_type(err, actual, limit)

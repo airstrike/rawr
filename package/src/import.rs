@@ -172,6 +172,12 @@ impl From<rawr_identity::Allocation> for Error {
     }
 }
 
+impl From<rawr_import::vocabulary::Error> for Error {
+    fn from(error: rawr_import::vocabulary::Error) -> Self {
+        Self::Surface(error.into())
+    }
+}
+
 impl super::Compiler<'_> {
     /// Compile one classified Rust API contract against exact Rawr source bytes.
     ///

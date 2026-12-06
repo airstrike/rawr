@@ -14,7 +14,7 @@ fn instance_rejects_an_unconstrained_type() {
     );
     assert!(matches!(
         result,
-        Err(rawr_import::surface::Error::UnconstrainedGeneric)
+        Err(rawr_import::vocabulary::Error::UnconstrainedGeneric)
     ));
 }
 
