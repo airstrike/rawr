@@ -5641,7 +5641,7 @@ fn opaque_types(
             _ => {}
         }
     }
-    let mut opaque = rawr_import::surface::opaque::identities(contract.raw_graph());
+    let mut opaque = rawr_import::api::opaque::identities(contract.raw_graph());
     // So is the opaque type a trait method's type parameter is, which the
     // function beside the trait's methods over its `Self` gives
     // (`surface::opaque::parameter_name`).

@@ -18,6 +18,7 @@ pub mod keyed;
 pub(crate) mod layout;
 pub mod ledger;
 pub mod model;
+pub mod opaque;
 pub(crate) mod reads;
 pub(crate) mod recorded;
 #[cfg(not(target_arch = "wasm32"))]

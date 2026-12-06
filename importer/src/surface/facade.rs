@@ -1556,7 +1556,7 @@ impl Plan {
         }
         // An opaque `impl Trait` type a function gives is a type of its
         // own, declared beside the function (`surface::opaque`).
-        let mut opaque = super::opaque::identities(graph);
+        let mut opaque = crate::api::opaque::identities(graph);
         // So is the opaque type a trait method's type parameter is, which
         // the function beside the trait's methods over its `Self` gives
         // (`opaque::parameter_name`).

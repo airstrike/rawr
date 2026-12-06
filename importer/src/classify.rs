@@ -6114,7 +6114,7 @@ impl<'names> Names<'names> {
             settled: std::collections::BTreeMap::new(),
             visiting: Vec::new(),
             resolved: Vec::new(),
-            opaque: crate::surface::opaque::identities(graph),
+            opaque: crate::api::opaque::identities(graph),
         }
     }
 }
@@ -20614,8 +20614,7 @@ mod tests {
             panic!("`download` gives its opaque type");
         };
         assert!(
-            crate::surface::opaque::identities(contract.raw_graph())
-                .contains(definition.as_bytes()),
+            crate::api::opaque::identities(contract.raw_graph()).contains(definition.as_bytes()),
             "{:?}",
             download.signature().output()
         );

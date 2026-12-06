@@ -154,8 +154,10 @@ universe`, and `pub use error::Error;`. It builds for wasm32 with no
   `RetainedEvidence`; `Account`, the accounting core (the refusal latch,
   checked arithmetic, reservation and usage) its transformations charge;
   and `Error` and `Malformed`. Its children are `account`, `context`,
-  `decode`, `error`, `frame`, `layout`, `reads`, `recorded`, `selected`
-  (the encoding half: `Places`) and `semantic` (`Home`, `Sections`). Up to
+  `decode`, `error`, `frame`, `layout`, `opaque` (`identities`, the opaque
+  types a graph's functions give, moved from `surface::opaque` in Phase
+  10), `reads`, `recorded`, `selected` (the encoding half: `Places`) and
+  `semantic` (`Home`, `Sections`). Up to
   the pipeline go `schema` (`SCHEMA`, which reads `node::reader_schema` and
   `extract::protocol::SCHEMA`), `stored` (the stored form's decoding: the
   selected ledger's reader, the restore order and the bounding scan, which
@@ -413,7 +415,7 @@ driver carries.
 
 | Module | Crate | Phase |
 |---|---|---|
-| `api` | vocabulary: `model`, `identity`, `ledger`, `units`, `keyed`, the retained-usage types; model: the root's graph, `Raw`, `Ledgers`, context, stored graph and codec, `account`, `context`, `decode`, `error`, `frame`, `layout`, `reads`, `recorded`, `selected`'s encoding half, `semantic`; pipeline: `cached`, `fresh`, `memo`, `retained`, `schema`, `stored` and the sidecar builders | 7, 8, 10 |
+| `api` | vocabulary: `model`, `identity`, `ledger`, `units`, `keyed`, the retained-usage types; model: the root's graph, `Raw`, `Ledgers`, context, stored graph and codec, `account`, `context`, `decode`, `error`, `frame`, `layout`, `opaque`, `reads`, `recorded`, `selected`'s encoding half, `semantic`; pipeline: `cached`, `fresh`, `memo`, `retained`, `schema`, `stored` and the sidecar builders | 7, 8, 10 |
 | `applicability` | pipeline | — |
 | `bindings` | pipeline | — |
 | `blocking` | pipeline | — |
@@ -579,6 +581,7 @@ paths against the split tree when it starts.
 |---|---|---|---|
 | `surface::identity` (constructors) | `classify::Error` (`Allocation`, `IndexOverflow`) | the vocabulary's `Error`; `classify::Error` converts from it | 10 |
 | `classify::representability::convert`, `surface::{callable, instance, application}` | `surface::Error` (`Allocation`, `InstanceMismatch`, `Consumed`, `Limit`, `UnconstrainedGeneric`, `Encoding`) | the vocabulary's `Error`; `surface::Error` converts from it | 10 |
+| `surface::opaque` (`identities`) | `api::Graph` | move up to the model's `api::opaque` | 10 |
 | `surface::instance` (`Binder::selected`, `instantiated`) | `surface::Accepted` | the constructors take what they read of `Accepted`, or become model functions | 10 |
 | `api::identity` (`retain`) | `api::Retained` | move down | 10 |
 | `api::keyed` (`Keyed::of`) | `extract::sidecar::read` | move up as a pipeline function | 10 |
