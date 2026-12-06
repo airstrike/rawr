@@ -25,6 +25,7 @@ pub(crate) mod selected;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod semantic;
 pub mod units;
+mod usage;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cached;
@@ -43,6 +44,7 @@ pub use error::{Error, Malformed};
 pub use selected::Places;
 #[cfg(not(target_arch = "wasm32"))]
 pub use semantic::{Home, Sections};
+pub use usage::{Retained, RetainedCategory, Usage};
 
 /// What the API graph's own transformations give.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -140,65 +142,6 @@ struct Lookup {
 /// identity of that hash.
 type Groups = std::collections::HashMap<Box<str>, Box<[Box<[u32]>]>>;
 
-/// An account's charge: items and bytes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Usage {
-    /// The items charged.
-    pub items: usize,
-    /// The bytes charged.
-    pub bytes: usize,
-}
-
-/// Allocation-free recursive ownership audit for an immutable Graph.
-///
-/// Fixed-size values are charged by the containing slice or box. Every
-/// semantic node and owned string is one retained item; dynamically owned
-/// storage contributes its exact byte length. A compiler unit is charged
-/// once, where an identity first names it: every identity of one unit
-/// shares it, as a stored graph's identities read back share each unit of
-/// its table (#2166). A re-export hop is charged once the same way, where
-/// an export first names it (#2169).
-pub(crate) struct Retained {
-    items: usize,
-    bytes: usize,
-    category: RetainedCategory,
-    categories: [Usage; RetainedCategory::COUNT],
-    /// The allocations of the units charged so far.
-    allocations: std::collections::BTreeSet<*const identity::Unit>,
-    /// The units charged so far. Two allocations of one unit are one
-    /// unit, so a graph is charged the same whichever its identities share.
-    units: std::collections::BTreeSet<Arc<identity::Unit>>,
-    /// The allocations of the re-export hops charged so far.
-    hop_allocations: std::collections::BTreeSet<*const ledger::Hop>,
-    /// The re-export hops charged so far, each once, as for units.
-    hops: std::collections::BTreeSet<Arc<ledger::Hop>>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum RetainedCategory {
-    Context,
-    Invocation,
-    Definition,
-    Kind,
-    Type,
-    Predicate,
-    Generic,
-    Instantiation,
-    Export,
-    Implementation,
-    Support,
-    Anonymous,
-    Canonical,
-}
-
-impl RetainedCategory {
-    const COUNT: usize = 13;
-
-    const fn index(self) -> usize {
-        self as usize
-    }
-}
-
 /// Fixed scalar decomposition of exact recursively retained Graph ownership.
 #[cfg(any(test, feature = "test-fixtures"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -221,6 +164,32 @@ pub(crate) struct RetainedEvidence {
 
 #[cfg(any(test, feature = "test-fixtures"))]
 impl RetainedEvidence {
+    /// What `retained` charged each category, when the categories add up
+    /// to its whole charge.
+    fn of(retained: &Retained) -> Option<Self> {
+        let total = retained.usage();
+        if retained.categories_sum()? != total {
+            return None;
+        }
+        let category = |category: RetainedCategory| retained.charged(category);
+        Some(Self {
+            context: category(RetainedCategory::Context),
+            invocation: category(RetainedCategory::Invocation),
+            definition: category(RetainedCategory::Definition),
+            kind: category(RetainedCategory::Kind),
+            ty: category(RetainedCategory::Type),
+            predicate: category(RetainedCategory::Predicate),
+            generic: category(RetainedCategory::Generic),
+            instantiation: category(RetainedCategory::Instantiation),
+            export: category(RetainedCategory::Export),
+            implementation: category(RetainedCategory::Implementation),
+            support: category(RetainedCategory::Support),
+            anonymous: category(RetainedCategory::Anonymous),
+            canonical: category(RetainedCategory::Canonical),
+            total,
+        })
+    }
+
     pub(crate) fn category_sum(self) -> Option<Usage> {
         [
             self.context,
@@ -243,119 +212,6 @@ impl RetainedEvidence {
                 items: sum.items.checked_add(category.items)?,
                 bytes: sum.bytes.checked_add(category.bytes)?,
             })
-        })
-    }
-}
-
-impl Retained {
-    const fn new() -> Self {
-        Self {
-            items: 0,
-            bytes: 0,
-            category: RetainedCategory::Context,
-            categories: [Usage { items: 0, bytes: 0 }; RetainedCategory::COUNT],
-            allocations: std::collections::BTreeSet::new(),
-            units: std::collections::BTreeSet::new(),
-            hop_allocations: std::collections::BTreeSet::new(),
-            hops: std::collections::BTreeSet::new(),
-        }
-    }
-
-    /// Charge `unit` the first time an identity names it.
-    pub(crate) fn unit(&mut self, unit: &Arc<identity::Unit>) -> Option<()> {
-        if !self.allocations.insert(Arc::as_ptr(unit)) || !self.units.insert(Arc::clone(unit)) {
-            return Some(());
-        }
-        unit.retain(self)
-    }
-
-    /// Charge `hop` the first time an export names it.
-    pub(crate) fn hop(&mut self, hop: &Arc<ledger::Hop>) -> Option<()> {
-        if !self.hop_allocations.insert(Arc::as_ptr(hop)) || !self.hops.insert(Arc::clone(hop)) {
-            return Some(());
-        }
-        hop.retain(self)
-    }
-
-    pub(crate) fn node(&mut self) -> Option<()> {
-        self.items = self.items.checked_add(1)?;
-        let category = &mut self.categories[self.category.index()];
-        category.items = category.items.checked_add(1)?;
-        Some(())
-    }
-
-    pub(crate) fn bytes(&mut self, bytes: usize) -> Option<()> {
-        self.bytes = self.bytes.checked_add(bytes)?;
-        let category = &mut self.categories[self.category.index()];
-        category.bytes = category.bytes.checked_add(bytes)?;
-        Some(())
-    }
-
-    pub(crate) fn category<T>(
-        &mut self,
-        category: RetainedCategory,
-        retain: impl FnOnce(&mut Self) -> Option<T>,
-    ) -> Option<T> {
-        let previous = self.category;
-        self.category = category;
-        let result = retain(self);
-        self.category = previous;
-        result
-    }
-
-    pub(crate) fn string(&mut self, value: &str) -> Option<()> {
-        self.node()?;
-        self.bytes(value.len())
-    }
-
-    pub(crate) fn slice<T>(&mut self, values: &[T]) -> Option<()> {
-        self.bytes(std::mem::size_of_val(values))
-    }
-
-    pub(crate) fn boxed<T>(&mut self) -> Option<()> {
-        self.bytes(std::mem::size_of::<T>())
-    }
-
-    const fn usage(&self) -> Usage {
-        Usage {
-            items: self.items,
-            bytes: self.bytes,
-        }
-    }
-
-    fn categories_sum(&self) -> Option<Usage> {
-        self.categories
-            .iter()
-            .try_fold(Usage { items: 0, bytes: 0 }, |sum, category| {
-                Some(Usage {
-                    items: sum.items.checked_add(category.items)?,
-                    bytes: sum.bytes.checked_add(category.bytes)?,
-                })
-            })
-    }
-
-    #[cfg(any(test, feature = "test-fixtures"))]
-    fn evidence(&self) -> Option<RetainedEvidence> {
-        let total = self.usage();
-        if self.categories_sum()? != total {
-            return None;
-        }
-        let category = |category: RetainedCategory| self.categories[category.index()];
-        Some(RetainedEvidence {
-            context: category(RetainedCategory::Context),
-            invocation: category(RetainedCategory::Invocation),
-            definition: category(RetainedCategory::Definition),
-            kind: category(RetainedCategory::Kind),
-            ty: category(RetainedCategory::Type),
-            predicate: category(RetainedCategory::Predicate),
-            generic: category(RetainedCategory::Generic),
-            instantiation: category(RetainedCategory::Instantiation),
-            export: category(RetainedCategory::Export),
-            implementation: category(RetainedCategory::Implementation),
-            support: category(RetainedCategory::Support),
-            anonymous: category(RetainedCategory::Anonymous),
-            canonical: category(RetainedCategory::Canonical),
-            total,
         })
     }
 }
@@ -937,7 +793,7 @@ impl Graph {
 
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn retained_evidence(&self) -> Option<RetainedEvidence> {
-        self.recount_retained()?.evidence()
+        RetainedEvidence::of(&self.recount_retained()?)
     }
 
     fn recount_retained(&self) -> Option<Retained> {
@@ -1018,11 +874,12 @@ impl Graph {
             code: "api-ownership-overflow",
             reason: "recursive API ownership overflowed".into(),
         })?;
-        let invocations = retained.categories[RetainedCategory::Invocation.index()];
-        let canonical = retained.categories[RetainedCategory::Canonical.index()];
+        let total = retained.usage();
+        let invocations = retained.charged(RetainedCategory::Invocation);
+        let canonical = retained.charged(RetainedCategory::Canonical);
         Ok(Usage {
-            items: retained.items - invocations.items - canonical.items,
-            bytes: retained.bytes - invocations.bytes - canonical.bytes,
+            items: total.items - invocations.items - canonical.items,
+            bytes: total.bytes - invocations.bytes - canonical.bytes,
         })
     }
 
