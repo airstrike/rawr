@@ -4,11 +4,10 @@
 //! brings it in; each extension says itself what brings it in, from the
 //! [`Facts`] of the program.
 
-use crate::package;
 use rawr_runtime::item::{self, type_ref};
 use rawr_runtime::{diagnostic, parse, ImmutableString};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What a host knows about a program from loading its package graph, before
 /// any layer's work: derived from the parse that loading already did, never
@@ -20,6 +19,36 @@ pub struct Facts {
     rust_import: bool,
     /// The program is a cargo script, whose manifest is its frontmatter.
     script: bool,
+}
+
+/// A loaded program, as a layer reads its [`Facts`]: its sources with the
+/// items loading parsed, and what its manifest declares. A loaded package
+/// graph is one.
+pub trait Loaded {
+    /// Each source loading parsed.
+    fn parsed(&self) -> impl Iterator<Item = Source<'_>>;
+
+    /// Whether the crate imports Rust: Cargo dependencies or native modules.
+    fn imports_rust(&self) -> bool;
+
+    /// Whether the program is a cargo script, whose manifest is its
+    /// frontmatter.
+    fn is_script(&self) -> bool;
+}
+
+/// One source a loaded program parsed, as a layer reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Source<'g> {
+    /// The file it is in.
+    pub path: &'g Path,
+    /// The inline modules it is inside its file, none for the file's own.
+    pub modules: &'g [ImmutableString],
+    /// The file's own text.
+    pub text: &'g str,
+    /// Its diagnostic source, which a later load's text is compared to.
+    pub diagnostic: &'g diagnostic::Source,
+    /// The items loading parsed from it.
+    pub items: &'g [item::Parsed],
 }
 
 /// What brings a layer in, as the layer declares it: a program naming one
@@ -153,11 +182,11 @@ pub struct Update {
 }
 
 impl Facts {
-    /// The facts of a loaded package graph.
+    /// The facts of a loaded program.
     #[must_use]
-    pub fn of(graph: &package::Graph) -> Self {
+    pub fn of(loaded: &impl Loaded) -> Self {
         let mut sheet = Sheet::default();
-        sheet.update(graph);
+        sheet.update(loaded);
         sheet.facts
     }
 
@@ -212,25 +241,25 @@ impl Sheet {
     /// Bring the sheet to a newly loaded graph of the same program: a file
     /// whose text is unchanged keeps its cell; a new or edited one is
     /// computed from the items loading parsed; a file gone drops its cell.
-    pub fn update(&mut self, graph: &package::Graph) -> Update {
+    pub fn update(&mut self, loaded: &impl Loaded) -> Update {
         let mut recomputed = 0;
         let mut cells = BTreeMap::new();
-        for (source, items) in graph.parsed_sources() {
+        for source in loaded.parsed() {
             // An inline module shares its file's path: its module path
             // tells the two apart.
-            let mut key = source.path().as_os_str().to_owned();
-            for module in source.modules() {
+            let mut key = source.path.as_os_str().to_owned();
+            for module in source.modules {
                 key.push("#");
                 key.push(module.as_str());
             }
             let key = PathBuf::from(key);
             let cell = match self.cells.remove(&key) {
-                Some(cell) if cell.source.text() == source.text() => cell,
+                Some(cell) if cell.source.text() == source.text => cell,
                 _ => {
                     recomputed += 1;
                     Cell {
-                        source: source.diagnostic().clone(),
-                        names: Names::of(items),
+                        source: source.diagnostic.clone(),
+                        names: Names::of(source.items),
                     }
                 }
             };
@@ -238,8 +267,8 @@ impl Sheet {
         }
         let dropped = !self.cells.is_empty();
         self.cells = cells;
-        let rust_import = graph.declares_rust_import();
-        let script = graph.entry_package().is_script();
+        let rust_import = loaded.imports_rust();
+        let script = loaded.is_script();
         let mut changed = rust_import != self.facts.rust_import || script != self.facts.script;
         self.facts.rust_import = rust_import;
         self.facts.script = script;

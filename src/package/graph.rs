@@ -1122,6 +1122,27 @@ impl Bin {
 /// How many times this process loaded a program's graph from its files.
 static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+impl crate::layer::Loaded for Graph {
+    fn parsed(&self) -> impl Iterator<Item = crate::layer::Source<'_>> {
+        self.parsed_sources()
+            .map(|(source, items)| crate::layer::Source {
+                path: source.path(),
+                modules: source.modules(),
+                text: source.text(),
+                diagnostic: source.diagnostic(),
+                items,
+            })
+    }
+
+    fn imports_rust(&self) -> bool {
+        self.declares_rust_import()
+    }
+
+    fn is_script(&self) -> bool {
+        self.entry_package().is_script()
+    }
+}
+
 impl Graph {
     /// How many times this process loaded a program's graph from its
     /// files, for `RAWR_VERBOSE`'s account of a save.
