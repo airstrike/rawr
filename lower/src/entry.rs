@@ -35,7 +35,7 @@ use rawr_runtime::{Engine, ImmutableString, Module, Position, Scope, Shared, Spa
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
-pub(crate) fn lower(
+pub fn lower(
     engine: &Engine,
     program: &Program,
     runtime_model: &rawr_runtime::program::model::Model,
@@ -64,7 +64,7 @@ pub(crate) fn lower(
 
 /// Lower executable support and retain its exact imported uses in the same pass.
 #[cfg(feature = "rust-import")]
-pub(crate) fn with_uses<A: rawr_runtime::host::ImportAllocation>(
+pub fn with_uses<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     kept: Option<&mut kept::Lowerings>,
     revealed: &Revealed,
@@ -1142,7 +1142,7 @@ fn check_default(
         }
         Ok(_) => Ok(()),
         Err(_) => {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             rawr_resolve::borrowck::note_unlowered(
                 "a default body no impl receives that rawr's generic read stops in",
                 definition.body(),
@@ -1689,13 +1689,13 @@ fn crate_frame(key: Option<&rawr_runtime::item::Key>) -> bool {
         .is_some_and(|module| rawr_runtime::naming::is_name(module))
 }
 
-pub(crate) struct Output {
-    pub(crate) ast: AST,
-    pub(crate) locations: Box<[Location]>,
-    pub(crate) dependencies: Box<[rawr_runtime::host::facade::Dependency]>,
-    pub(crate) runtime_requirements: Box<[rawr_runtime::host::runtime::Requirement]>,
-    pub(crate) projection_requirements: Box<[rawr_runtime::host::projection::Site]>,
-    pub(crate) closures: Box<[closure::Callable]>,
+pub struct Output {
+    pub ast: AST,
+    pub locations: Box<[Location]>,
+    pub dependencies: Box<[rawr_runtime::host::facade::Dependency]>,
+    pub runtime_requirements: Box<[rawr_runtime::host::runtime::Requirement]>,
+    pub projection_requirements: Box<[rawr_runtime::host::projection::Site]>,
+    pub closures: Box<[closure::Callable]>,
 }
 
 /// The path of each trait object type the program's sources write, by its

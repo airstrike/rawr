@@ -242,7 +242,7 @@ impl Executable {
         optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<Self, rawr_resolve::LoweringFailure> {
         Self::from_lowering(engine, &program, |program, model| {
-            crate::lower_nominal::lower(engine, program, model, scope, optimization_level)
+            rawr_lower::lower(engine, program, model, scope, optimization_level)
                 .map(|output| (output, ()))
         })
         .map(|(executable, ())| executable)
@@ -255,16 +255,16 @@ impl Executable {
     #[cfg(feature = "rust-import")]
     pub(crate) fn from_package_with_uses<A: host::ImportAllocation>(
         engine: &Engine,
-        kept: Option<&mut crate::lower_nominal::Lowerings>,
+        kept: Option<&mut rawr_lower::Lowerings>,
         carrier: Option<[u8; 32]>,
         program: rawr_resolve::Program,
         allocation: &mut A,
         scope: Option<&Scope>,
         optimization_level: rawr_runtime::OptimizationLevel,
-    ) -> Result<(Self, crate::lower_nominal::ImportedOutput), rawr_resolve::ImportedFailure> {
+    ) -> Result<(Self, rawr_lower::ImportedOutput), rawr_resolve::ImportedFailure> {
         let mut kept = kept.map(|kept| kept.lend(carrier));
         rawr_resolve::steps::next("lower › reveal");
-        let revealed = crate::lower_nominal::Revealed::new(
+        let revealed = rawr_lower::Revealed::new(
             engine,
             program,
             &engine.host_registry().share(),
@@ -274,7 +274,7 @@ impl Executable {
         let owner = allocation.support_owner();
         let program = revealed.program();
         let (mut executable, imported) = Self::from_lowering(engine, program, |_, model| {
-            crate::lower_nominal::with_uses(
+            rawr_lower::with_uses(
                 engine,
                 kept,
                 &revealed,
@@ -294,7 +294,7 @@ impl Executable {
         lower: impl FnOnce(
             &rawr_resolve::Program,
             &rawr_runtime::program::model::Model,
-        ) -> Result<(crate::lower_nominal::Output, T), E>,
+        ) -> Result<(rawr_lower::Output, T), E>,
     ) -> Result<(Self, T), E> {
         let origin = engine.origin();
         let package = program.package().into();
@@ -656,7 +656,7 @@ fn collect_callables(program: &rawr_resolve::Program) -> BTreeMap<item::Key, Cal
                         source: shell.source,
                         value,
                         arity: function.parameters.len(),
-                        this: crate::lower_nominal::this_parameter(function),
+                        this: rawr_lower::this_parameter(function),
                         dispatch: Dispatch::Function(if program.source().is_aggregate() {
                             rawr_runtime::naming::private_function_name(&key)
                         } else {
@@ -798,7 +798,7 @@ fn collect_callables(program: &rawr_resolve::Program) -> BTreeMap<item::Key, Cal
 fn retain_locations(
     callables: &mut BTreeMap<item::Key, Callable>,
     sources: &rawr_runtime::program::source::Table,
-    locations: Box<[crate::lower_nominal::Location]>,
+    locations: Box<[rawr_lower::Location]>,
 ) -> BTreeMap<rawr_runtime::program::source::Key, Box<[Location]>> {
     let mut grouped: BTreeMap<item::Key, (rawr_runtime::program::source::Id, Vec<Location>)> =
         BTreeMap::new();

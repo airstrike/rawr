@@ -1028,7 +1028,7 @@ impl Package {
         native.is_some_and(|native| marked.is_none_or(|marked| native > marked))
             || (self.entry.is_some()
                 && path.len() > 1
-                && path[0].as_ref() == crate::lower_nominal::ENTRY_MODULE)
+                && path[0].as_ref() == rawr_lower::ENTRY_MODULE)
     }
 
     /// Whether `path`, from the crate root, names native code: a native

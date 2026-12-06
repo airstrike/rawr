@@ -424,7 +424,7 @@ struct Scanned {
 /// What a compiler keeps of its lowerings from one compile of a program to
 /// the next: a runner's, in its compile cache (`resident::Cache`), or an
 /// owner's check's (`import::Kept`). Its owner lends it to each compile.
-pub(crate) struct Lowerings {
+pub struct Lowerings {
     kept: BTreeMap<(source::Id, Part), Kept>,
     /// Reveal's readings, by their keys.
     scanned: BTreeMap<[u8; 32], Vec<Scanned>>,
@@ -495,7 +495,7 @@ pub(crate) struct Lowerings {
 
 impl Lowerings {
     /// No lowering kept yet.
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             kept: BTreeMap::new(),
             scanned: BTreeMap::new(),
@@ -522,13 +522,13 @@ impl Lowerings {
 
     /// The instances this compiler's earlier successful compiles added
     /// (D1165.1).
-    pub(crate) fn carried(&self) -> &[super::CarriedInstance] {
+    pub fn carried(&self) -> &[super::CarriedInstance] {
         &self.carried
     }
 
     /// Carry the instances the last compile's rounds added to the next
     /// compiles, now that the compile succeeded (D1165.1).
-    pub(crate) fn carry(&mut self) {
+    pub fn carry(&mut self) {
         if let Some(registered) = self.registered.take() {
             self.carried_ops.extend(registered);
         }
@@ -545,7 +545,7 @@ impl Lowerings {
     /// These lowerings, lent to a compile against `carrier`, its
     /// compiler's native carrier's identity, or `None` for a compile with
     /// no carrier: what each source reads and each file may name holds it.
-    pub(crate) fn lend(&mut self, carrier: Option<[u8; 32]>) -> &mut Self {
+    pub fn lend(&mut self, carrier: Option<[u8; 32]>) -> &mut Self {
         self.carrier = carrier;
         let disks = [self.disk.as_mut(), self.checks_disk.as_mut()];
         for disk in disks.into_iter().flatten() {
@@ -556,46 +556,46 @@ impl Lowerings {
 
     /// Keep each lowering and reading in `disk` as well, where this
     /// compiler's first compile finds what an earlier runner kept.
-    pub(crate) fn store(&mut self, disk: Disk) {
+    pub fn store(&mut self, disk: Disk) {
         self.disk = Some(disk);
     }
 
     /// Keep each source's check in `disk` as well, where a check finds
     /// what an earlier one in any process kept under the same key.
-    pub(crate) fn store_checks(&mut self, disk: Disk) {
+    pub fn store_checks(&mut self, disk: Disk) {
         self.checks_disk.get_or_insert(disk);
     }
 
     /// How many sources this compiler's compiles lowered so far.
-    pub(crate) fn lowered(&self) -> usize {
+    pub fn lowered(&self) -> usize {
         self.lowered
     }
 
     /// How many bodies this compiler's compiles lowered so far, rather
     /// than reusing an earlier compile's lowering of the body.
-    pub(crate) fn bodies_lowered(&self) -> usize {
+    pub fn bodies_lowered(&self) -> usize {
         self.bodies_lowered
     }
 
     /// How many times this compiler's interfaces walked the program's
     /// declarations so far, rather than reusing an earlier walk (D1152.2).
-    pub(crate) fn walks_made(&self) -> usize {
+    pub fn walks_made(&self) -> usize {
         self.remembered.walks_made()
     }
 
     /// How many sources' bodies this compiler's reveals read so far.
-    pub(crate) fn revealed(&self) -> usize {
+    pub fn revealed(&self) -> usize {
         self.revealed
     }
 
     /// How many sources this compiler's checks lowered so far.
-    pub(crate) fn checked(&self) -> usize {
+    pub fn checked(&self) -> usize {
         self.checked
     }
 
     /// The kept expansion sources its compiles read since its owner last
     /// pruned by them.
-    pub(crate) fn named(&mut self) -> &mut Named {
+    pub fn named(&mut self) -> &mut Named {
         &mut self.named
     }
 
@@ -2045,8 +2045,8 @@ impl Models {
 #[cfg(test)]
 mod tests {
     use super::{adapters, applications, Kept, Outside};
-    use crate::lower_nominal::entry::{Hidden, Lowered};
-    use crate::lower_nominal::op::{ExecutableOp, WitnessedOp};
+    use crate::entry::{Hidden, Lowered};
+    use crate::op::{ExecutableOp, WitnessedOp};
     use rawr_runtime::host::{self, facade, structural};
     use std::collections::BTreeSet;
 
@@ -2073,7 +2073,7 @@ mod tests {
             closures: Vec::new(),
             declared: Vec::new(),
             hidden: Hidden::default(),
-            instances: crate::lower_nominal::instance::Uses::default(),
+            instances: crate::instance::Uses::default(),
         }];
         Kept {
             key: [0; 32],
@@ -2150,13 +2150,8 @@ mod tests {
                 .iter()
                 .find_map(|shell| shell.key.clone().filter(|key| key.name() == "f"))
                 .unwrap();
-            let node = crate::lower_nominal::demand::Node::new(
-                (&Default::default(), &models),
-                &key,
-                &[],
-                &[],
-                [0; 32],
-            );
+            let node =
+                crate::demand::Node::new((&Default::default(), &models), &key, &[], &[], [0; 32]);
             let mut readings = super::Readings::open(&engine, &mut lowerings);
             readings.begin(&program, &models);
             let reading = super::Reading {
@@ -2199,7 +2194,7 @@ mod tests {
     #[test]
     fn a_reused_check_keeps_the_expansion_sources_its_lowering_read() {
         let project =
-            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/tests"))
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
                 .join(format!("rawr-kept-reuse-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&project);
         let directory = rawr_import::expand::directory(&project);
@@ -2252,8 +2247,9 @@ mod tests {
     /// another compiler's check, in another process, reuses it (#2698).
     #[test]
     fn a_check_reuses_what_another_compilers_check_kept_in_rawrs_home() {
-        let home = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/tests"))
-            .join(format!("rawr-kept-checks-{}", std::process::id()));
+        let home =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+                .join(format!("rawr-kept-checks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let engine = rawr_runtime::Engine::new();
         let program =

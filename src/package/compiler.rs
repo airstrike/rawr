@@ -88,9 +88,7 @@ impl<'engine> Compiler<'engine> {
                 // in the walker and in anything compiled from the AST.
                 let positions = executable.positions();
                 let mut ast = executable.into_hosted_ast();
-                crate::lower_nominal::relocate(&mut ast, &mut |position| {
-                    positions.located(position)
-                });
+                rawr_lower::relocate(&mut ast, &mut |position| positions.located(position));
                 ast
             })
     }
@@ -830,7 +828,7 @@ impl<'engine> Compiler<'engine> {
             self.engine.freeze_exports(executable.host_dependencies());
             let positions = executable.positions();
             let (mut ast, signatures) = executable.into_hosted_parts();
-            crate::lower_nominal::relocate(&mut ast, &mut |position| positions.located(position));
+            rawr_lower::relocate(&mut ast, &mut |position| positions.located(position));
             (ast, signatures)
         })
         .map_err(|error| error.rendered(identity, text))

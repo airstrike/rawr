@@ -1197,7 +1197,7 @@ impl<'a> Parser<'a> {
 /// function the program calls from its signature, before any check
 /// (D1156.4).
 #[cfg(feature = "rust-import")]
-pub(crate) fn asks_beyond_class(name: &str) -> bool {
+pub fn asks_beyond_class(name: &str) -> bool {
     const MADE: [&str; 9] = [
         "Default",
         "Iterator",

@@ -338,9 +338,7 @@ fn bounds_beyond_class(text: &str) -> bool {
                 Token::Punct(b'>' | b')') if depth == 0 => break,
                 Token::Punct(b'>' | b')') => depth -= 1,
                 Token::Punct(b',') if depth == 0 => break,
-                Token::Ident(bound, _)
-                    if depth == 0 && crate::lower_nominal::asks_beyond_class(bound) =>
-                {
+                Token::Ident(bound, _) if depth == 0 && rawr_lower::asks_beyond_class(bound) => {
                     return true;
                 }
                 _ => {}

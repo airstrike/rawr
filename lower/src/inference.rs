@@ -113,20 +113,20 @@ pub(super) struct Patch {
     pub(super) diverging: Box<[usize]>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 std::thread_local! {
     static INFERENCE_METRICS: std::cell::Cell<(usize, usize)> = const {
         std::cell::Cell::new((0, 0))
     };
 }
 
-#[cfg(test)]
-pub(crate) fn reset_inference_metrics() {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn reset_inference_metrics() {
     INFERENCE_METRICS.with(|metrics| metrics.set((0, 0)));
 }
 
-#[cfg(test)]
-pub(crate) fn inference_metrics() -> (usize, usize) {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn inference_metrics() -> (usize, usize) {
     INFERENCE_METRICS.with(std::cell::Cell::get)
 }
 
@@ -768,7 +768,7 @@ impl Inference {
                 id,
                 previous: self.bindings.get(&id).cloned(),
             });
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             {
                 INFERENCE_METRICS.with(|metrics| {
                     let (writes, peak) = metrics.get();

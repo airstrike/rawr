@@ -102,8 +102,6 @@ mod host;
 /// Reading a running program's values for a debugger.
 #[cfg(feature = "debugging")]
 pub mod inspect;
-/// The nominal lowering of a resolved program.
-mod lower_nominal;
 /// Static Rawr source and local-package graphs.
 pub mod package;
 /// `?play`'s runner: prepared once, each snippet in a fork of it.

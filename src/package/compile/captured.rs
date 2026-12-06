@@ -17,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 /// required before this candidate can enter a resident reload transaction.
 pub(crate) struct Output {
     pub(crate) candidate: reload::Candidate,
-    pub(crate) imported: crate::lower_nominal::ImportedOutput,
+    pub(crate) imported: rawr_lower::ImportedOutput,
     /// The snapshot's sources, which a use the carrier misses is reported
     /// against.
     sources: Box<[diagnostic::Source]>,
@@ -270,7 +270,7 @@ fn resident_miss(used: &str, error: &rawr_resolve::Error) -> String {
 /// `read` took of its package graph first.
 struct Lowered<T> {
     executable: crate::program::Executable,
-    imported: crate::lower_nominal::ImportedOutput,
+    imported: rawr_lower::ImportedOutput,
     sources: Box<[diagnostic::Source]>,
     read: T,
 }
@@ -497,7 +497,7 @@ fn lower<A: host::ImportAllocation, T>(
 /// of what each matched, or the first use it doesn't cover, placed in
 /// `sources`.
 fn covered(
-    imported: &crate::lower_nominal::ImportedOutput,
+    imported: &rawr_lower::ImportedOutput,
     sources: &[diagnostic::Source],
     carrier: &manifest::Carrier,
 ) -> Result<[u8; 32], Box<Unbound>> {
@@ -610,7 +610,7 @@ fn names_crate_type(ty: &convert::Type) -> bool {
 /// when it doesn't cover it.
 fn matched<'c>(
     used: &rawr_resolve::imported_use::ImportedUse,
-    imported: &crate::lower_nominal::ImportedOutput,
+    imported: &rawr_lower::ImportedOutput,
     carrier: &'c manifest::Carrier,
 ) -> Option<coverage::Matched<'c>> {
     // A dependency crate's item from that crate's root, as the carrier
@@ -656,7 +656,7 @@ fn matched<'c>(
 #[cfg(not(target_arch = "wasm32"))]
 fn stands_in(
     used: &rawr_resolve::imported_use::ImportedUse,
-    imported: &crate::lower_nominal::ImportedOutput,
+    imported: &rawr_lower::ImportedOutput,
     carrier: &manifest::Carrier,
 ) -> Option<Box<[usize]>> {
     let path = host::path::public(&used.path);

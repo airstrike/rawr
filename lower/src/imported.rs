@@ -36,7 +36,7 @@ pub(super) type ImplArguments = Vec<(
 )>;
 
 #[cfg(feature = "rust-import")]
-pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
+pub fn imported<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     revealed: &Revealed,
     host: &Shared<rawr_runtime::host::Registry>,
@@ -476,7 +476,7 @@ impl CheckedBody<'_> {
 /// of its generic members the reveal added and what each instance's body
 /// reads (D629): the program the lowering lowers, and its instance tables.
 #[cfg(feature = "rust-import")]
-pub(crate) struct Revealed {
+pub struct Revealed {
     program: Program,
     instances: Instances,
 }
@@ -487,7 +487,7 @@ impl Revealed {
     /// uses reach added ([`reveal`]). A reveal lent a compiler's lowerings,
     /// `kept`, reads again only the bodies whose reading reads something
     /// that changed (#1646).
-    pub(crate) fn new<A: rawr_runtime::host::ImportAllocation>(
+    pub fn new<A: rawr_runtime::host::ImportAllocation>(
         engine: &Engine,
         program: Program,
         host: &Shared<rawr_runtime::host::Registry>,
@@ -507,12 +507,12 @@ impl Revealed {
     }
 
     /// The revealed program.
-    pub(crate) const fn program(&self) -> &Program {
+    pub const fn program(&self) -> &Program {
         &self.program
     }
 
     /// The instance tables the reveal filled.
-    pub(crate) const fn instances(&self) -> &Instances {
+    pub const fn instances(&self) -> &Instances {
         &self.instances
     }
 }
@@ -1178,7 +1178,7 @@ pub(super) fn identity_suffix(names: &[ImmutableString]) -> String {
 /// name, and lower it as it was unless what it reads changed (D1165.4).
 #[cfg(feature = "rust-import")]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CarriedInstance {
+pub struct CarriedInstance {
     template: rawr_runtime::item::Key,
     types: Box<[Ty]>,
 }
@@ -2510,38 +2510,38 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
 }
 
 #[cfg(feature = "rust-import")]
-pub(crate) struct ImportedOutput {
-    pub(crate) uses: Box<[ImportedUse]>,
+pub struct ImportedOutput {
+    pub uses: Box<[ImportedUse]>,
     /// Those of `uses` the configuration's prepared set gives whatever the
     /// program is (`Instances::ahead`), sorted: the uses a runner built
     /// from the prepared set alone holds (D1121.7).
-    pub(crate) prepared: Box<[ImportedUse]>,
+    pub prepared: Box<[ImportedUse]>,
     /// The script's impls of dependencies' traits (D594).
-    pub(crate) impls: Box<[NativeImpl]>,
+    pub impls: Box<[NativeImpl]>,
     /// The program each source is in.
-    pub(crate) programs: Programs,
+    pub programs: Programs,
     /// Each prepared binding the check lowered without its uses, because
     /// rawr can't hold what it binds: where its lowering failed and why,
     /// which the check keeps with its refusals (#2698).
-    pub(crate) dropped: Box<[Dropped]>,
+    pub dropped: Box<[Dropped]>,
 }
 
 /// A prepared binding that binds nothing (`ImportedOutput::dropped`): the
 /// source and span its lowering failed at, and the error.
 #[cfg(feature = "rust-import")]
-pub(crate) struct Dropped {
-    pub(crate) source: rawr_runtime::program::source::Id,
-    pub(crate) span: Span,
-    pub(crate) reason: Box<str>,
+pub struct Dropped {
+    pub source: rawr_runtime::program::source::Id,
+    pub span: Span,
+    pub reason: Box<str>,
 }
 
 /// One script impl of a dependency's trait (D594): the script path of the
 /// type it is for, and the program that declares the type.
 #[cfg(feature = "rust-import")]
-pub(crate) struct NativeImpl {
-    pub(crate) owner: Box<str>,
-    pub(crate) program: Box<str>,
-    pub(crate) script: rawr_import::surface::instance::ScriptImpl,
+pub struct NativeImpl {
+    pub owner: Box<str>,
+    pub program: Box<str>,
+    pub script: rawr_import::surface::instance::ScriptImpl,
 }
 
 /// The programs of a universe runner's crate (#1000), each a module with
@@ -2550,7 +2550,7 @@ pub(crate) struct NativeImpl {
 /// names a type in each program, and an impl crosses only with its own
 /// program's uses. Outside a universe runner the crate is one program.
 #[cfg(feature = "rust-import")]
-pub(crate) struct Programs {
+pub struct Programs {
     mains: Box<[Box<[ImmutableString]>]>,
     sources: BTreeMap<rawr_runtime::program::source::Id, Box<str>>,
 }
@@ -2607,7 +2607,7 @@ impl Programs {
     }
 
     /// The program `source` is in.
-    pub(crate) fn source(&self, source: rawr_runtime::program::source::Id) -> &str {
+    pub fn source(&self, source: rawr_runtime::program::source::Id) -> &str {
         self.sources.get(&source).map_or("", |program| program)
     }
 }

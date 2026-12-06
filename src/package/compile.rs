@@ -176,7 +176,7 @@ fn snapshot_program<T>(
 #[cfg(feature = "rust-import")]
 fn snapshot_executable(
     compiler: super::Compiler<'_>,
-    kept: Option<&mut crate::lower_nominal::Lowerings>,
+    kept: Option<&mut rawr_lower::Lowerings>,
     program: rawr_resolve::Program,
     sources: &[rawr_runtime::diagnostic::Source],
 ) -> Result<crate::program::Executable, Error> {

@@ -4509,6 +4509,7 @@ dependencies = [
  "rawr-identity",
  "rawr-import",
  "rawr-location",
+ "rawr-lower",
  "rawr-resolve",
  "rawr-runtime",
  "rawr-toml-edit",
@@ -4660,6 +4661,22 @@ dependencies = [
  "rawr",
  "rawr-import",
  "rawr-runtime",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "rawr-lower"
+version = "0.5.24"
+dependencies = [
+ "ahash",
+ "rawr-identity",
+ "rawr-import",
+ "rawr-resolve",
+ "rawr-runtime",
+ "rawr-toml-edit",
+ "rmp-serde",
+ "serde",
  "serde_json",
  "sha2",
 ]

@@ -821,7 +821,7 @@ impl super::Compiler<'_> {
                 .expect("a use's source is in its program's source table");
             // The compiler records each use at the span it read in this text.
             let range = |span| {
-                crate::lower_nominal::imported_range(source.text(), span)
+                rawr_lower::imported_range(source.text(), span)
                     .expect("a use's span lies in its source's text")
             };
             if let Some(identity) = used.application {
@@ -1207,7 +1207,7 @@ pub(crate) fn admit_applications(
 /// programs name their types alike.
 pub(crate) fn crossing_impls(
     types: &[representability::convert::Type],
-    impls: &[crate::lower_nominal::NativeImpl],
+    impls: &[rawr_lower::NativeImpl],
     program: &str,
 ) -> Box<[rawr_import::surface::instance::ScriptImpl]> {
     fn paths<'a>(ty: &'a representability::convert::Type, found: &mut Vec<&'a str>) {
@@ -2085,7 +2085,7 @@ pub(crate) fn settled_by_check(
 fn dropped_item<'b, 't>(
     bindings: &'b super::crate_source::Bindings,
     sources: &'t [diagnostic::Source],
-    dropped: &crate::lower_nominal::Dropped,
+    dropped: &rawr_lower::Dropped,
 ) -> Option<(&'b [ImmutableString], &'t str)> {
     let source = dropped.source.index();
     let (_, module) = bindings
@@ -2216,7 +2216,7 @@ fn refused_instances(
     // A use whose type argument Rust can't take fails at its own types
     // (D1137.1), as a trait's provided method called at a program type
     // whose signature projects its `Self` (D1138.5).
-    if let Some(path) = crate::lower_nominal::keyless_item(error) {
+    if let Some(path) = rawr_lower::keyless_item(error) {
         items.push((path, Namespace::Value, failure.to_owned()));
     }
     // A native instance of a crate generic type the runner can't hold.
@@ -7004,26 +7004,14 @@ fn lower_imported<A: host::ImportAllocation>(
     program: rawr_resolve::Program,
     host: &rawr_runtime::Shared<host::Registry>,
     allocation: &mut A,
-    kept: Option<&mut crate::lower_nominal::Lowerings>,
+    kept: Option<&mut rawr_lower::Lowerings>,
     carrier: Option<[u8; 32]>,
     refused: &dyn Fn(&rawr_resolve::Error) -> bool,
-) -> Result<
-    (
-        crate::lower_nominal::Revealed,
-        crate::lower_nominal::ImportedOutput,
-    ),
-    rawr_resolve::ImportedFailure,
-> {
+) -> Result<(rawr_lower::Revealed, rawr_lower::ImportedOutput), rawr_resolve::ImportedFailure> {
     let mut kept = kept.map(|kept| kept.lend(carrier));
-    let revealed = crate::lower_nominal::Revealed::new(
-        engine,
-        program,
-        host,
-        allocation,
-        kept.as_deref_mut(),
-    )?;
-    let imported =
-        crate::lower_nominal::imported(engine, &revealed, host, allocation, kept, refused)?;
+    let revealed =
+        rawr_lower::Revealed::new(engine, program, host, allocation, kept.as_deref_mut())?;
+    let imported = rawr_lower::imported(engine, &revealed, host, allocation, kept, refused)?;
     Ok((revealed, imported))
 }
 

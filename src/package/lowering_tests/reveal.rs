@@ -56,7 +56,7 @@ const SCREEN: &str =
 /// instances and the items and methods it gives the program.
 fn revealed(
     engine: &Engine,
-    kept: Option<&mut crate::lower_nominal::Lowerings>,
+    kept: Option<&mut rawr_lower::Lowerings>,
     snapshot: &package::snapshot::Snapshot,
 ) -> String {
     let mut allocation = host::TestImportAllocation::default();
@@ -70,7 +70,7 @@ fn revealed(
     let program =
         crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
             .unwrap();
-    crate::lower_nominal::fixtures::revealed(engine, program, &mut allocation, kept)
+    rawr_lower::fixtures::revealed(engine, program, &mut allocation, kept)
 }
 
 /// A save that adds a private field to the screen's `State` and edits one
@@ -79,7 +79,7 @@ fn revealed(
 #[test]
 fn a_reveal_that_reuses_unchanged_bodies_finds_what_a_fresh_one_does() {
     let engine = compiler();
-    let mut kept = crate::lower_nominal::Lowerings::new();
+    let mut kept = rawr_lower::Lowerings::new();
     assert_eq!(
         revealed(&engine, Some(&mut kept), &snapshot(SCREEN)),
         revealed(&compiler(), None, &snapshot(SCREEN))
@@ -114,7 +114,7 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
     let program =
         crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
             .unwrap();
-    crate::lower_nominal::fixtures::reads(&engine, &program, file)
+    rawr_lower::fixtures::reads(&engine, &program, file)
 }
 
 /// The widget names a `State` of its own, alone, so it never reaches the
@@ -194,7 +194,7 @@ fn opened_snapshot(root: &str) -> package::snapshot::Snapshot {
 
 /// What `w`'s results read of `snapshot`'s program, its modules `v` and
 /// `w` held as crate-source modules.
-fn demand_reads(snapshot: &package::snapshot::Snapshot) -> crate::lower_nominal::fixtures::Reads {
+fn demand_reads(snapshot: &package::snapshot::Snapshot) -> rawr_lower::fixtures::Reads {
     let engine = compiler();
     let mut allocation = host::TestImportAllocation::default();
     let graph = package::Graph::load_snapshot(
@@ -207,7 +207,7 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> crate::lower_nominal:
     let program =
         crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
             .unwrap();
-    crate::lower_nominal::fixtures::demand_reads(&engine, program)
+    rawr_lower::fixtures::demand_reads(&engine, program)
 }
 
 /// A save that changes a declaration of the program's own, a `row` as a
@@ -310,7 +310,7 @@ fn snapshot_calling(extra: &str) -> package::snapshot::Snapshot {
 /// `kept`, each instance's name by its template's and its types' names.
 fn instances(
     engine: &Engine,
-    kept: Option<&mut crate::lower_nominal::Lowerings>,
+    kept: Option<&mut rawr_lower::Lowerings>,
     snapshot: &package::snapshot::Snapshot,
 ) -> std::collections::BTreeMap<(String, Vec<String>), String> {
     let mut allocation = host::TestImportAllocation::default();
@@ -324,7 +324,7 @@ fn instances(
     let program =
         crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
             .unwrap();
-    crate::lower_nominal::fixtures::instances(engine, program, &mut allocation, kept)
+    rawr_lower::fixtures::instances(engine, program, &mut allocation, kept)
 }
 
 /// An instance is named by its template and its types, never by the order
@@ -354,7 +354,7 @@ fn an_instance_has_one_name_in_every_generation() {
 #[test]
 fn a_runner_carries_the_instances_its_earlier_compiles_added() {
     let engine = compiler();
-    let mut kept = crate::lower_nominal::Lowerings::new();
+    let mut kept = rawr_lower::Lowerings::new();
     let before = instances(
         &engine,
         Some(&mut kept),

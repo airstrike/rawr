@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 /// Move every position in `ast`'s statements and functions by `locate`:
 /// from the lowered program to the script's text.
-pub(crate) fn relocate(ast: &mut AST, locate: &mut dyn FnMut(Position) -> Position) {
+pub fn relocate(ast: &mut AST, locate: &mut dyn FnMut(Position) -> Position) {
     relocate_statements(ast.statements_mut(), locate);
     ast.for_each_fn_def_mut(|function| {
         relocate_statements(function.body.statements_mut(), locate);

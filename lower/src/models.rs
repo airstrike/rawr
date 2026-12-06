@@ -36,7 +36,7 @@ pub(super) struct Models {
     /// Native closure copies retain the original whole-candidate contribution.
     #[cfg(feature = "rust-import")]
     pub(super) _imported_owner: Option<rawr_runtime::keep::Keep>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) _meter: Meter,
 }
 
@@ -221,7 +221,7 @@ pub(super) struct Tables {
     /// The program's root file: the crate root Cargo built the target from.
     pub(super) entry: rawr_runtime::program::source::Id,
     /// The generic functions compiled per instantiation (D629).
-    pub(super) instances: crate::lower_nominal::instances::Instances,
+    pub(super) instances: crate::instances::Instances,
     /// The program's generic functions and inherent methods whose bodies
     /// use their parameters' types, each with those parameters: each is
     /// lowered per instance its calls bind (D1115).
@@ -288,15 +288,15 @@ impl std::ops::Deref for Models {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 std::thread_local! {
     static MODEL_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(super) struct Meter;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 impl Clone for Meter {
     fn clone(&self) -> Self {
         MODEL_CLONES.with(|clones| clones.set(clones.get() + 1));
@@ -304,13 +304,13 @@ impl Clone for Meter {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn reset_model_clones() {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn reset_model_clones() {
     MODEL_CLONES.with(|clones| clones.set(0));
 }
 
-#[cfg(test)]
-pub(crate) fn model_clones() -> usize {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn model_clones() -> usize {
     MODEL_CLONES.with(std::cell::Cell::get)
 }
 
@@ -1339,7 +1339,7 @@ impl Models {
             at: Position::NONE,
             #[cfg(feature = "rust-import")]
             _imported_owner: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             _meter: Meter,
         }
     }

@@ -1445,7 +1445,7 @@ thread_local! {
 
 /// How many crate trait instances this thread's compiles bound rather than
 /// reading their cells (D1152.1).
-pub(crate) fn instances_bound() -> usize {
+pub fn instances_bound() -> usize {
     CELLS.with_borrow(|cells| cells.made)
 }
 

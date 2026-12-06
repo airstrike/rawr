@@ -2484,7 +2484,7 @@ impl Parser<'_> {
     /// rustc reports it.
     pub(super) fn check_borrows(&self) -> Result<(), Error> {
         let body = std::mem::take(&mut *self.flow()).finish();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         borrowck::note_body(&body);
         // rustc reports each error; this reports the first in the source.
         let conflict = borrowck::check(&body, &borrowck::nll::Nll);

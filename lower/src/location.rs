@@ -252,14 +252,14 @@ pub(super) fn byte_at(source: &str, position: Position) -> Option<usize> {
 }
 
 /// Compiler-created evidence translating one generated callback range.
-pub(crate) struct Location {
-    pub(crate) callable: Option<rawr_runtime::item::Key>,
-    pub(crate) source: rawr_runtime::program::source::Id,
-    pub(crate) generated: Span,
-    pub(crate) original: Span,
-    pub(crate) nesting: usize,
+pub struct Location {
+    pub callable: Option<rawr_runtime::item::Key>,
+    pub source: rawr_runtime::program::source::Id,
+    pub generated: Span,
+    pub original: Span,
+    pub nesting: usize,
     /// The compiler wrote the code itself, around the program's statements.
-    pub(crate) written: bool,
+    pub written: bool,
 }
 
 pub(super) fn retain_locations(

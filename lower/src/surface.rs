@@ -135,7 +135,7 @@ pub(super) struct ImportedFunctionProof {
 }
 
 #[cfg(feature = "rust-import")]
-pub(crate) fn imported_range(source: &str, span: Span) -> Option<(u32, u32)> {
+pub fn imported_range(source: &str, span: Span) -> Option<(u32, u32)> {
     let start = u32::try_from(location::byte_at(source, span.start())?).ok()?;
     // A span of tokens a macro expansion made from one written token can run
     // past the written one's line, as a report's label reads it: the use is
@@ -998,7 +998,7 @@ const UNKNOWN_ARGUMENT: &str =
 /// (`Trait::__rawr_self::m`) is the trait's own `Trait::m`. `None` for any
 /// other error, and for an argument rustc can't infer either (E0282).
 #[cfg(feature = "rust-import")]
-pub(crate) fn keyless_item(error: &Error) -> Option<String> {
+pub fn keyless_item(error: &Error) -> Option<String> {
     let Error::InvalidHostOperation { item, reason, .. } = error else {
         return None;
     };

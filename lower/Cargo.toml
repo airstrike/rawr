@@ -1,0 +1,50 @@
+[package]
+name = "rawr-lower"
+version = "0.5.24"
+rust-version = "1.95.0"
+edition = "2024"
+authors = ["Andy Terra"]
+description = "rawr's nominal lowering of a resolved program onto its evaluator"
+homepage = "https://github.com/airstrike/rawr"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+readme = "../README.md"
+keywords = ["scripting", "scripting-language", "interpreter", "hot-reload"]
+categories = ["development-tools", "parser-implementations"]
+# Only one rawr-lower is ever in a build, and its build script hands its
+# digest to rawr's (`DEP_RAWR_LOWER_DIGEST`).
+links = "rawr_lower"
+
+[dependencies]
+# rawr's runtime, without its default features: rawr's `default` turns them
+# on, and a runner's manifest, which turns it off, keeps hashing at a
+# compile-time random number.
+rawr_runtime = { package = "rawr-runtime", version = "0.5.24", path = "../runtime", default-features = false }
+rawr_resolve = { package = "rawr-resolve", version = "0.5.24", path = "../resolve" }
+rawr_import = { package = "rawr-import", path = "../importer", optional = true }
+rawr_identity = { package = "rawr-identity", path = "../identity", optional = true }
+ahash = { version = "0.8.4", default-features = false, features = ["std", "compile-time-rng"] }
+sha2 = { version = "0.10.9", default-features = false }
+toml_edit = { package = "rawr-toml-edit", path = "../toml/edit", default-features = false, features = ["parse", "display"] }
+serde = { version = "1.0.136", default-features = false, features = ["derive", "alloc"], optional = true }
+serde_json = { version = "1.0.45", default-features = false, features = ["alloc"] }
+# A runner keeps each source's lowering on disk for its next start (#1638).
+rmp-serde = { version = "1.3.1", optional = true }
+
+[dev-dependencies]
+rawr_runtime = { package = "rawr-runtime", path = "../runtime", default-features = false, features = ["test-fixtures"] }
+rawr_resolve = { package = "rawr-resolve", path = "../resolve", features = ["test-fixtures"] }
+
+[features]
+## The lowering of a program that uses Rust crates through rawr-import, which
+## this feature pulls in (D1170.6, D1171). It takes serde for the lowerings a
+## runner keeps, but not serde's features in smallvec, smartstring and
+## thin-vec, which a runner links beside the project's own.
+rust-import = ["rawr_runtime/rust-import", "rawr_resolve/rust-import", "dep:rawr_import", "dep:rawr_identity", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
+## The names of the debugger's dispatchers the lowering writes.
+debugging = ["rawr_runtime/debugging"]
+## The `Decimal` data type.
+decimal = ["rawr_runtime/decimal"]
+## The lowering's test helpers, as plain public items, for the tests of the
+## crates above it (D1176.5).
+test-fixtures = ["rawr_resolve/test-fixtures"]

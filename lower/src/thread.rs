@@ -182,26 +182,24 @@ pub(super) enum Bound {
 
 /// A channel's sending half, std's own.
 #[derive(Clone)]
-pub(crate) struct Sender(std::sync::mpsc::Sender<Dynamic>);
+pub struct Sender(std::sync::mpsc::Sender<Dynamic>);
 
 /// A bounded channel's sending half, std's own.
 #[derive(Clone)]
-pub(crate) struct SyncSender(std::sync::mpsc::SyncSender<Dynamic>);
+pub struct SyncSender(std::sync::mpsc::SyncSender<Dynamic>);
 
 /// A `thread::scope`'s threads, which it joins before it returns.
 #[derive(Clone)]
-pub(crate) struct Scope(
-    rawr_runtime::Shared<std::sync::Mutex<Vec<rawr_runtime::eval::threads::Handle>>>,
-);
+pub struct Scope(rawr_runtime::Shared<std::sync::Mutex<Vec<rawr_runtime::eval::threads::Handle>>>);
 
 /// The payload `join` gives of a thread that panicked, whose `Debug` is
 /// `Any { .. }`: rawr's panic is its message, which the thread printed.
 #[derive(Clone)]
-pub(crate) struct Panic;
+pub struct Panic;
 
 /// A send no receiver took. Its value is dropped with it.
 #[derive(Clone)]
-pub(crate) struct SendError;
+pub struct SendError;
 
 /// `thread(value, code, operand)`: the function or method `METHODS` names
 /// by `code`, on `value` with `operand`, with std's panics.

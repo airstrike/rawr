@@ -17,6 +17,7 @@ members = [
     "importer",
     "importer/embedded",
     "location",
+    "lower",
     "toml",
     "toml/edit",
     "hot",
@@ -71,6 +72,8 @@ categories = ["development-tools", "parser-implementations"]
 rawr_runtime = { package = "rawr-runtime", version = "0.5.24", path = "runtime", default-features = false }
 # Name resolution and checking of one program, and the compile error.
 rawr_resolve = { package = "rawr-resolve", version = "0.5.24", path = "resolve" }
+# The nominal lowering of a resolved program.
+rawr_lower = { package = "rawr-lower", version = "0.5.24", path = "lower" }
 # A project's runner links this crate beside the project's own crates, and any
 # feature added here makes a second smallvec, with every crate above it.
 smallvec = { version = "1.7.0", default-features = false }
@@ -97,6 +100,7 @@ document-features = { version = "0.2.0", optional = true }
 rmp-serde = "1.1.1"
 rawr_runtime = { package = "rawr-runtime", path = "runtime", default-features = false, features = ["test-fixtures"] }
 rawr_resolve = { package = "rawr-resolve", path = "resolve", features = ["test-fixtures"] }
+rawr_lower = { package = "rawr-lower", path = "lower", features = ["test-fixtures"] }
 rawr_import = { package = "rawr-import", path = "importer", features = ["test-fixtures"] }
 rawr_location = { package = "rawr-location", path = "location" }
 
@@ -111,7 +115,7 @@ std = ["rawr_runtime/std"]
 ## It takes serde for the lowerings a runner keeps, but not the `serde` feature,
 ## which turns on serde in smallvec, smartstring and thin-vec: a runner links
 ## those beside the project's own, which a feature added here would split.
-rust-import = ["rawr_runtime/rust-import", "rawr_resolve/rust-import", "dep:rawr_import", "dep:rawr_identity", "dep:rawr_location", "dep:thiserror", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
+rust-import = ["rawr_runtime/rust-import", "rawr_resolve/rust-import", "rawr_lower/rust-import", "dep:rawr_import", "dep:rawr_identity", "dep:rawr_location", "dep:thiserror", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
 ## Build exact real-extraction integration tests with the pinned importer driver.
 rust-import-driver-tests = ["rust-import", "rawr_import/rustc-driver"]
 ## Enable the pinned compiler metadata probe used by Phase 1 extraction.
@@ -125,7 +129,7 @@ syntax = ["rawr_runtime/syntax"]
 #! ### Enable Special Functionalities
 
 ## Add support for the [`Decimal`](https://crates.io/crates/rust_decimal) data type.
-decimal = ["rawr_runtime/decimal"]
+decimal = ["rawr_runtime/decimal", "rawr_lower/decimal"]
 ## Enable serialization/deserialization of Rawr data types via [`serde`](https://crates.io/crates/serde).
 serde = ["rawr_runtime/serde"]
 ## Allow [Unicode Standard Annex #31](https://unicode.org/reports/tr31/) for identifiers.
@@ -135,7 +139,7 @@ metadata = ["serde", "rawr_runtime/metadata"]
 ## Expose internal data structures (e.g. `AST` nodes).
 internals = ["rawr_runtime/internals"]
 ## Enable the debugging interface (implies [`internals`](#feature-internals)).
-debugging = ["internals", "rawr_runtime/debugging"]
+debugging = ["internals", "rawr_runtime/debugging", "rawr_lower/debugging"]
 ## Run every program a universe loads under a debugger its host asks
 ## (D1057, D1071). In a browser: an inspector without a socket, attached
 ## from the run's start, a `debug` export that takes its requests, and

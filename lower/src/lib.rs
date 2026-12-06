@@ -1,4 +1,39 @@
-//! Lower validated nominal operations onto the retained evaluator.
+//! # rawr-lower
+//!
+//! Lower validated nominal operations onto the retained evaluator: the
+//! nominal lowering of a program rawr-resolve resolved. Packages, imports
+//! and the compile pipeline live in the crate above it.
+
+//
+// Clippy lints.
+//
+// The crate line made crate-private, undocumented items public. Their docs
+// are open work, and the lint stays off while it is open.
+#![allow(missing_docs)]
+#![warn(clippy::cargo)]
+#![warn(clippy::undocumented_unsafe_blocks)]
+#![allow(clippy::missing_errors_doc)]
+#![allow(clippy::missing_panics_doc)]
+#![allow(clippy::used_underscore_binding)]
+#![allow(clippy::inline_always)]
+#![allow(clippy::module_name_repetitions)]
+#![allow(clippy::box_collection)]
+#![allow(clippy::upper_case_acronyms)]
+#![allow(clippy::match_same_arms)]
+#![allow(clippy::unnecessary_box_returns)]
+// Rawr's public structured error enums intentionally remain unboxed in this
+// release; boxing them would change the established API and error ABI.
+#![allow(clippy::result_large_err)]
+// The workspace's upstream macro stacks currently require both syn 2 and syn 3.
+#![allow(clippy::multiple_crate_versions)]
+// The lints below are turned off to reduce signal/noise ratio
+#![allow(clippy::cognitive_complexity)]
+#![allow(clippy::too_many_lines)]
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::wildcard_imports)]
+#![allow(clippy::enum_glob_use)]
+#![allow(clippy::no_effect_underscore_binding)]
+#![allow(clippy::semicolon_if_nothing_returned)]
 
 mod annotated;
 mod any_object;
@@ -15,7 +50,7 @@ mod call;
 #[cfg(feature = "rust-import")]
 mod callable_object;
 mod cargo_env;
-pub(crate) mod cell;
+mod cell;
 mod chosen;
 mod closure;
 mod coerce;
@@ -23,9 +58,9 @@ mod collect;
 mod constant;
 mod construct;
 mod conversion;
-pub(crate) mod counted;
+mod counted;
 mod coverage;
-pub(crate) mod cow;
+mod cow;
 
 #[cfg(feature = "rust-import")]
 mod demand;
@@ -54,7 +89,7 @@ mod instances;
 mod interface;
 mod iterator;
 #[cfg(feature = "rust-import")]
-pub(crate) mod kept;
+mod kept;
 mod keyed;
 mod known_panic;
 mod lending;
@@ -90,7 +125,7 @@ mod postfix;
 mod proof;
 #[cfg(feature = "rust-import")]
 mod provided;
-pub(crate) mod range;
+mod range;
 mod relocate;
 mod scope;
 mod sequence;
@@ -108,7 +143,7 @@ mod std_method;
 mod std_scope;
 mod stored;
 mod surface;
-pub(crate) mod thread;
+mod thread;
 mod thread_local;
 mod time;
 mod tokens;
@@ -128,8 +163,8 @@ mod collected_tests;
 mod compare;
 #[cfg(test)]
 mod divergence_tests;
-#[cfg(test)]
-pub(crate) mod fixtures;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod fixtures;
 #[cfg(test)]
 mod placeholder_tests;
 #[cfg(test)]
@@ -145,7 +180,7 @@ use builtin_method::{
 };
 use closure::SELF_CAPTURE;
 #[cfg(feature = "rust-import")]
-pub(crate) use collect::asks_beyond_class;
+pub use collect::asks_beyond_class;
 use compare::Shape;
 use compare::{allowed_type, comparison_method, COMPARISON};
 use conversion::{HostInto, PendingConversion, TextInto};
@@ -153,8 +188,8 @@ use coverage::{
     bool_literals, field_order, reject_empty_range, scalar_text, tuple_members, Scalar,
 };
 #[cfg(feature = "rust-import")]
-pub(crate) use disk::Disk;
-pub(crate) use dispatch::this_parameter;
+pub use disk::Disk;
+pub use dispatch::this_parameter;
 use dispatch::{builtin_conversions_from, builtin_operator, BUILTIN_CONVERSIONS};
 use dispatch::{copied_parameters, inherit_block_names, inherit_names, method_copied};
 use dispatch::{function_copied, function_kept, method_kept};
@@ -163,15 +198,15 @@ use dispatch::{lent_parameters, method_lent};
 #[cfg(feature = "rust-import")]
 #[cfg(feature = "rust-import")]
 use entry::body_source;
-pub(crate) use entry::lower;
+pub use entry::lower;
 #[cfg(feature = "rust-import")]
-pub(crate) use entry::with_uses;
-pub(crate) use entry::Output;
+pub use entry::with_uses;
+pub use entry::Output;
 use entry::{
     expand_imported_variants, trait_objects, use_blocks, Filled, Hidden, Lowered, Witnessed,
 };
 #[cfg(feature = "rust-import")]
-pub(crate) use exact::instances_bound;
+pub use exact::instances_bound;
 use expr::ParsedExpr;
 use format::PANIC_MACROS;
 use from_str::{parse_text, ParseError};
@@ -187,28 +222,28 @@ use host_call::{host_number_accepts, macro_or_value, value_or_call, HostCheck};
 #[cfg(feature = "rust-import")]
 use host_call::{names_variant, unsupported_field, ImportedContext, UNSUPPORTED_MESSAGE_FUNCTION};
 #[cfg(feature = "rust-import")]
-pub(crate) use imported::imported;
+pub use imported::imported;
 #[cfg(all(test, feature = "rust-import"))]
 use imported::imported_result;
 #[cfg(feature = "rust-import")]
 use imported::instance_names;
 #[cfg(feature = "rust-import")]
-pub(crate) use imported::CarriedInstance;
+pub use imported::CarriedInstance;
 #[cfg(feature = "rust-import")]
 use imported::UseArguments;
 #[cfg(feature = "rust-import")]
-pub(crate) use imported::{Dropped, ImportedOutput, NativeImpl, Revealed};
+pub use imported::{Dropped, ImportedOutput, NativeImpl, Revealed};
 use imported::{ImplArguments, ImplUse};
-#[cfg(test)]
-pub(crate) use inference::{inference_metrics, reset_inference_metrics};
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use inference::{inference_metrics, reset_inference_metrics};
 use inference::{Checkpoint, Inference, Patch};
 use iterator::{collect_try, COLLECT_OPTION, COLLECT_RESULT};
 #[cfg(feature = "rust-import")]
-pub(crate) use kept::Lowerings;
+pub use kept::Lowerings;
 use keyed::keyed_query;
 use known_panic::{Known, KnownIndex};
 use location::retain_locations;
-pub(crate) use location::Location;
+pub use location::Location;
 use lvalue::{
     assigned_place, described_place, field_place, fields_below_local, in_place, nested_step,
     variable_name,
@@ -216,16 +251,16 @@ use lvalue::{
 use lvalue::{opens_compound, Lvalue, PlaceStep, Writeback};
 #[cfg(feature = "rust-import")]
 use models::ScriptTraitImpl;
-#[cfg(test)]
-pub(crate) use models::{model_clones, reset_model_clones};
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use models::{model_clones, reset_model_clones};
 use models::{Models, Nominal, ScriptFunction};
-#[cfg(any(test, feature = "debugging"))]
-pub(crate) use naming::DEBUG_DECLARED;
+#[cfg(any(test, feature = "test-fixtures", feature = "debugging"))]
+pub use naming::DEBUG_DECLARED;
 #[cfg(feature = "debugging")]
-pub(crate) use naming::DEBUG_DISPATCHER;
-#[cfg(any(test, feature = "debugging"))]
-pub(crate) use naming::DEBUG_GENERIC;
-pub(crate) use naming::ENTRY_MODULE;
+pub use naming::DEBUG_DISPATCHER;
+#[cfg(any(test, feature = "test-fixtures", feature = "debugging"))]
+pub use naming::DEBUG_GENERIC;
+pub use naming::ENTRY_MODULE;
 use naming::{
     call_placeholder, conversion_placeholder, function_name, instance_dispatcher_name,
     instance_placeholder, instance_text, lent_text_placeholder, method_name, pattern_name,
@@ -235,15 +270,15 @@ use naming::{
     METHOD_SENTINEL, PRIVATE_PREFIX, SENTINEL,
 };
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) use naming::{literal, updated};
+pub use naming::{literal, updated};
 use obligation::Obligation;
-#[cfg(test)]
-pub(crate) use op::builtin_type_key;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use op::builtin_type_key;
 #[cfg(test)]
 use op::matches_runtime_model;
 #[cfg(feature = "rust-import")]
 use op::ImportedOperation;
-pub(crate) use op::FLOAT_UNARY_METHODS;
+pub use op::FLOAT_UNARY_METHODS;
 use op::{
     builtin_code, builtin_path_type, copied_input, copied_places, entry_key, impl_self_ty,
     move_into_call, moved_input, ordering_discriminant, owner_arguments, owner_id, owner_key,
@@ -279,7 +314,7 @@ use rawr_runtime::{
     capability, receiver, type_def, Dynamic, Engine, EvalAltResult, ImmutableString, Position,
     RawrResult, Scope, Shared, Span, INT,
 };
-pub(crate) use relocate::relocate;
+pub use relocate::relocate;
 use relocate::rewrite_statements;
 #[cfg(feature = "rust-import")]
 use scope::RecordFields;
@@ -300,7 +335,7 @@ use surface::{
     unknown_const_argument, ImportedFunctionProof, ScopePaths,
 };
 #[cfg(feature = "rust-import")]
-pub(crate) use surface::{imported_range, keyless_item};
+pub use surface::{imported_range, keyless_item};
 use surface::{
     method_without_call, range_inclusive_element, range_type_id, unnamed_signature_type, unpassable,
 };
@@ -314,7 +349,7 @@ use tokens::{
 use rawr_runtime::std_value::wide::kind_value;
 use rawr_runtime::std_value::wide::{wide_i128, wide_order, wide_u128, wide_value, Wide};
 #[cfg(feature = "debugging")]
-pub(crate) use tokens::token_length;
+pub use tokens::token_length;
 #[cfg(feature = "rust-import")]
 use ty::uninstantiated_call;
 use ty::{

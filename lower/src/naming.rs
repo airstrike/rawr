@@ -9,7 +9,7 @@ use rawr_runtime::ImmutableString;
 
 /// The shadow crate's module that holds a marked `async fn main`'s entry
 /// (`package::entry`).
-pub(crate) const ENTRY_MODULE: &str = "__rawr_entry";
+pub const ENTRY_MODULE: &str = "__rawr_entry";
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const LITERAL: &str = "__rawr_new__";
@@ -20,7 +20,7 @@ const UPDATED: &str = "__rawr_with__";
 /// in declared order, which its name spells: a literal that names a
 /// private field, as the struct's module may write.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn literal(owner: &str, fields: &[&str]) -> String {
+pub fn literal(owner: &str, fields: &[&str]) -> String {
     let mut name = format!("{LITERAL}{owner}");
     for field in fields {
         name.push_str("__");
@@ -32,7 +32,7 @@ pub(crate) fn literal(owner: &str, fields: &[&str]) -> String {
 /// The forwarder that builds the struct `owner` from a base and a new value
 /// of its field `field`, `Owner { field: value, ..base }`.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn updated(owner: &str, field: &str) -> String {
+pub fn updated(owner: &str, field: &str) -> String {
     format!("{UPDATED}{owner}__{field}")
 }
 
@@ -57,16 +57,16 @@ pub(super) const NATIVE_ONLY: &str = "\0rawr.native-only";
 pub(super) const DISPATCH_SENTINEL: &str = "__rawr_nominal_dispatch_";
 /// The program's dispatcher of `Debug::fmt`, present when it has a
 /// hand-written `Debug` impl; it falls back to [`DEBUG_GENERIC`].
-pub(crate) const DEBUG_DISPATCHER: &str = "__rawr_nominal_dispatch_Debug__fmt";
+pub const DEBUG_DISPATCHER: &str = "__rawr_nominal_dispatch_Debug__fmt";
 /// The `Debug` text of any value: a derive's, a builtin's or a crate
 /// type's. Present when the program formats with `Debug` or a debugger is
 /// registered while it compiles.
-pub(crate) const DEBUG_GENERIC: &str = "\0rawr.generic.debug";
+pub const DEBUG_GENERIC: &str = "\0rawr.generic.debug";
 /// The `Debug` text of a local by its declared type, as a debugger reads
 /// it (`format::register_declared_debug`). Present while a debugger is
 /// registered.
-#[cfg(any(test, feature = "debugging"))]
-pub(crate) const DEBUG_DECLARED: &str = "\0rawr.declared.debug";
+#[cfg(any(test, feature = "test-fixtures", feature = "debugging"))]
+pub const DEBUG_DECLARED: &str = "\0rawr.declared.debug";
 /// The generated function from a type witness to that type's default.
 pub(super) const DEFAULT_DISPATCHER: &str = "__rawr_nominal_default";
 /// The generated function from an opaque output (D1109) to the witness of

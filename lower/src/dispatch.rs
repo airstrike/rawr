@@ -1309,7 +1309,7 @@ pub(super) fn inherit_block_names<V: Clone>(
     }
 }
 
-pub(crate) fn this_parameter(definition: &item::Function) -> Option<usize> {
+pub fn this_parameter(definition: &item::Function) -> Option<usize> {
     // An async function's future holds its `&mut` parameters after the call
     // returns, so each is lent by the caller (`lent_parameters`), none the
     // call's own receiver.

@@ -2,14 +2,17 @@
 //! share: the host types and facades they register, and the programs they
 //! lower.
 
+#[cfg(feature = "rust-import")]
 use rawr_runtime::host::{facade, item, signature, type_ref};
-use rawr_runtime::{host, receiver, Engine, Shared};
+use rawr_runtime::Engine;
+#[cfg(feature = "rust-import")]
+use rawr_runtime::{host, receiver, Shared};
 
 #[derive(Clone)]
-pub(crate) struct RequiredValue;
+pub struct RequiredValue;
 
 #[cfg(feature = "rust-import")]
-pub(crate) fn symbolic_imported(
+pub fn symbolic_imported(
     engine: &Engine,
     program: rawr_resolve::Program,
 ) -> Result<Box<[super::ImportedUse]>, rawr_resolve::ImportedFailure> {
@@ -21,7 +24,7 @@ pub(crate) fn symbolic_imported(
 }
 
 #[cfg(feature = "rust-import")]
-pub(crate) fn imported_program(engine: &Engine, source: &str) -> rawr_resolve::Program {
+pub fn imported_program(engine: &Engine, source: &str) -> rawr_resolve::Program {
     rawr_resolve::resolve(
         engine.parse_unit(source).expect("imported fixture parses"),
         engine.host_registry(),
@@ -30,7 +33,7 @@ pub(crate) fn imported_program(engine: &Engine, source: &str) -> rawr_resolve::P
 }
 
 #[cfg(feature = "rust-import")]
-pub(crate) fn imported_facade() -> facade::Definition {
+pub fn imported_facade() -> facade::Definition {
     let mut builder = facade::Builder::new("imported", facade::Abi::new(1).unwrap()).unwrap();
     let mut allocation = host::TestImportAllocation::default();
     let pair_identity = host::type_def::import::Identity::new([0x31; 32]);
@@ -264,20 +267,21 @@ pub(crate) fn imported_facade() -> facade::Definition {
     builder.finish().unwrap()
 }
 
-pub(crate) fn selector(id: u8) -> rawr_identity::Selector {
+#[cfg(feature = "rust-import")]
+pub fn selector(id: u8) -> rawr_identity::Selector {
     rawr_identity::Selector::Function {
         item: rawr_identity::Definition::authenticated([id; 32]),
     }
 }
 
-pub(crate) fn program(engine: &Engine, source: &str) -> rawr_resolve::Program {
+pub fn program(engine: &Engine, source: &str) -> rawr_resolve::Program {
     rawr_resolve::resolve(engine.parse_unit(source).unwrap(), engine.host_registry()).unwrap()
 }
 
 /// What `engine`'s reveal of `program`, lent `kept`, finds: the instances
 /// and the items and methods it gives the program, written out.
 #[cfg(feature = "rust-import")]
-pub(crate) fn revealed(
+pub fn revealed(
     engine: &Engine,
     program: rawr_resolve::Program,
     allocation: &mut impl host::ImportAllocation,
@@ -297,7 +301,7 @@ pub(crate) fn revealed(
 /// The instances `engine`'s reveal of `program`, lent `kept`, has, each
 /// instance's name by its template's and its types' names.
 #[cfg(feature = "rust-import")]
-pub(crate) fn instances(
+pub fn instances(
     engine: &Engine,
     program: rawr_resolve::Program,
     allocation: &mut impl host::ImportAllocation,
@@ -327,11 +331,7 @@ pub(crate) fn instances(
 /// What the lowering of `program`'s source whose path ends with `file`
 /// and its bodies' reveal read.
 #[cfg(feature = "rust-import")]
-pub(crate) fn reads(
-    engine: &Engine,
-    program: &rawr_resolve::Program,
-    file: &str,
-) -> ([u8; 32], [u8; 32]) {
+pub fn reads(engine: &Engine, program: &rawr_resolve::Program, file: &str) -> ([u8; 32], [u8; 32]) {
     let runtime = rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
     let models = super::models::Models::new(
         program,
@@ -364,22 +364,22 @@ pub(crate) fn reads(
 /// What `w`'s results read of a program whose modules `v` and `w` are held
 /// as crate-source modules (`demand_reads`).
 #[derive(Debug, PartialEq)]
-pub(crate) struct Reads {
+pub struct Reads {
     /// A demand read of a template of `w` (`Interface::opened`).
-    pub(crate) demand: [u8; 32],
+    pub demand: [u8; 32],
     /// Its bodies' reveal (`Interface::revealed`).
-    pub(crate) reveal: [u8; 32],
+    pub reveal: [u8; 32],
     /// Its lowering (`Interface::of`).
-    pub(crate) lowering: [u8; 32],
+    pub lowering: [u8; 32],
     /// What a demand read reads of the program type `Message`
     /// (`Interface::types`).
-    pub(crate) message: Option<[u8; 32]>,
+    pub message: Option<[u8; 32]>,
 }
 
 /// What `w`'s results read of `program`, its modules `v` and `w` held as
 /// crate-source modules.
 #[cfg(feature = "rust-import")]
-pub(crate) fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
+pub fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
     let mut held = None;
     let program = program.renamed_scripts(|script| {
         let namespace = script.namespace();

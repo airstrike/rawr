@@ -31,7 +31,7 @@ const MAGIC: &[u8; 4] = b"RKLW";
 const FORMAT: u32 = 5;
 
 /// A runner's files of kept lowerings and readings.
-pub(crate) struct Disk {
+pub struct Disk {
     directory: PathBuf,
     /// The build of rawr that writes and reads them: a file another build
     /// wrote is never decoded.
@@ -81,7 +81,7 @@ impl Disk {
     /// (the package tier's `import::BUILD`). Any runner of the project with
     /// this build reads the files another wrote (#1725): each file's key
     /// holds what its lowering read of the runner's native surface.
-    pub(crate) fn new(directory: PathBuf, build: &str) -> Self {
+    pub fn new(directory: PathBuf, build: &str) -> Self {
         let mut stamp = Sha256::new();
         stamp.update(FORMAT.to_le_bytes());
         stamp.update(env!("CARGO_PKG_VERSION").as_bytes());

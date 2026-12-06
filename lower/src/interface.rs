@@ -620,7 +620,7 @@ pub(super) struct Native {
 impl Native {
     /// What `program`'s lowering reads of `registry`'s facades, outlined
     /// fresh.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) fn new(program: &Program, registry: &rawr_runtime::host::Registry) -> Self {
         Self::outlined(program, registry, |image, held| image.outline(held))
     }
@@ -1574,10 +1574,10 @@ impl Walk {
 enum Held<'p> {
     Type(&'p rawr_runtime::type_def::Definition),
     Method(&'p rawr_resolve::method::Definition),
-    Impl(&'p [crate::lower_nominal::instances::ImplInstance]),
+    Impl(&'p [crate::instances::ImplInstance]),
     Template(
         &'p rawr_runtime::item::Key,
-        &'p [crate::lower_nominal::instances::Instance],
+        &'p [crate::instances::Instance],
     ),
     Instance(
         &'p rawr_runtime::item::Key,
@@ -3059,9 +3059,9 @@ mod tests {
         );
         let names = |name: &str| Box::<[ImmutableString]>::from([ImmutableString::from(name)]);
         let instance = |name: &str| (names(name), template.renamed(format!("from#{name}").into()));
-        let declared = |each: &[crate::lower_nominal::instances::Instance]| {
+        let declared = |each: &[crate::instances::Instance]| {
             let mut written = Written(Sha256::new());
-            let instances = crate::lower_nominal::instances::Instances::default();
+            let instances = crate::instances::Instances::default();
             let held = [Held::Template(&template, each)];
             write_held(&held, &instances, &mut written).unwrap();
             <[u8; 32]>::from(written.0.finalize())
@@ -3100,13 +3100,13 @@ mod tests {
     /// #2698).
     #[test]
     fn an_impl_s_new_instance_keeps_what_a_body_reads_of_it() {
-        let written = |impls: &[crate::lower_nominal::instances::ImplInstance]| {
+        let written = |impls: &[crate::instances::ImplInstance]| {
             let mut written = Written(Sha256::new());
-            let instances = crate::lower_nominal::instances::Instances::default();
+            let instances = crate::instances::Instances::default();
             write_held(&[Held::Impl(impls)], &instances, &mut written).unwrap();
             <[u8; 32]>::from(written.0.finalize())
         };
-        let instance = crate::lower_nominal::instances::ImplInstance {
+        let instance = crate::instances::ImplInstance {
             names: Box::from([ImmutableString::from("Message")]),
             types: Box::default(),
             arguments: Box::default(),

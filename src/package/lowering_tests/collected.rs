@@ -1,9 +1,9 @@
 //! Same-pass executable lowering and imported-use parity checks.
 
-use crate::lower_nominal::fixtures::{program, selector};
-use crate::lower_nominal::ImportedOutput;
 use crate::package::Compiler;
 use rawr_import::classify::representability::convert;
+use rawr_lower::fixtures::{program, selector};
+use rawr_lower::ImportedOutput;
 use rawr_resolve::imported_use::ImportedUse;
 use rawr_runtime::host::{facade, item, signature, type_ref};
 use rawr_runtime::{host, Dynamic, Engine, Shared};
@@ -106,7 +106,7 @@ fn lower(
 fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, ImportedOutput) {
     let registry = engine.host_registry().share();
     let mut symbolic_allocation = host::TestImportAllocation::default();
-    let symbolic = crate::lower_nominal::Revealed::new(
+    let symbolic = rawr_lower::Revealed::new(
         engine,
         program(engine, source),
         &registry,
@@ -114,7 +114,7 @@ fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, Importe
         None,
     )
     .and_then(|revealed| {
-        crate::lower_nominal::imported(
+        rawr_lower::imported(
             engine,
             &revealed,
             &registry,

@@ -51,13 +51,13 @@ pub(super) struct Lifted {
 }
 
 /// An executable callable for a lifted closure.
-pub(crate) struct Callable {
-    pub(crate) value: rawr_runtime::item::Value,
-    pub(crate) arity: usize,
-    pub(crate) dispatch: ImmutableString,
-    pub(crate) source: rawr_runtime::program::source::Id,
+pub struct Callable {
+    pub value: rawr_runtime::item::Value,
+    pub arity: usize,
+    pub dispatch: ImmutableString,
+    pub source: rawr_runtime::program::source::Id,
     /// What becomes of its body's suspended frames ([`Lifted::frames`]).
-    pub(crate) frames: rawr_runtime::eval::machine::Frames,
+    pub frames: rawr_runtime::eval::machine::Frames,
 }
 
 /// The host type a host callable returns, and how many type arguments it

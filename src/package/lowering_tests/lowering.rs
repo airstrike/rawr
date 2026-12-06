@@ -1,12 +1,10 @@
 //! Tests of the lowering's parent that compile their programs.
 
-use crate::lower_nominal::fixtures::RequiredValue;
-#[cfg(feature = "rust-import")]
-use crate::lower_nominal::fixtures::{imported_facade, imported_program, symbolic_imported};
-use crate::lower_nominal::{
-    inference_metrics, model_clones, reset_inference_metrics, reset_model_clones,
-};
 use crate::package::Compiler;
+use rawr_lower::fixtures::RequiredValue;
+#[cfg(feature = "rust-import")]
+use rawr_lower::fixtures::{imported_facade, imported_program, symbolic_imported};
+use rawr_lower::{inference_metrics, model_clones, reset_inference_metrics, reset_model_clones};
 use rawr_runtime::host::{facade, item, signature, type_ref};
 use rawr_runtime::{host, receiver, Dynamic, Engine, OptimizationLevel, Shared};
 use std::fmt::Write as _;
