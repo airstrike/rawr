@@ -319,7 +319,7 @@ impl Prepared {
     pub fn expansion_basis(&self) -> Option<crate::expand::Basis> {
         match &self.owner {
             resolution::owner::Resolved::Owner(owner) => {
-                Some(crate::expand::Basis::of(owner.expansion()))
+                Some(crate::expand::launch::basis(owner.expansion()))
                     .filter(|basis| !basis.externs.is_empty())
             }
             resolution::owner::Resolved::Shared(_) | resolution::owner::Resolved::Recorded(_) => {
@@ -358,7 +358,7 @@ impl Prepared {
                 return Ok(Some(stopped.instances.clone()));
             }
         };
-        let basis = crate::expand::Basis::of(owner.expansion());
+        let basis = crate::expand::launch::basis(owner.expansion());
         let mut instances = Vec::new();
         for (_, artifact, _) in basis.externs.iter() {
             if let Some(record) = crate::record::Record::read(Path::new(&**artifact))? {
@@ -392,7 +392,7 @@ impl Prepared {
     pub fn recorded_uses(&self) -> std::io::Result<Option<crate::uses::Uses>> {
         match &self.owner {
             resolution::owner::Resolved::Owner(owner) => {
-                let basis = crate::expand::Basis::of(owner.expansion());
+                let basis = crate::expand::launch::basis(owner.expansion());
                 crate::uses::Uses::recorded(basis.artifacts())
             }
             resolution::owner::Resolved::Shared(_) => Ok(None),

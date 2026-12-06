@@ -1819,7 +1819,7 @@ impl Expander {
             limits,
             layout.budget(),
         )?;
-        let basis = crate::expand::Basis::of(&expansion);
+        let basis = crate::expand::launch::basis(&expansion);
         if basis.externs.is_empty() {
             return Err(crate::Error::Request {
                 reason: "the resolution built no crate a macro may come from".into(),

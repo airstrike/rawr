@@ -536,7 +536,7 @@ fn keep_expansions(
         .collect::<Vec<_>>();
     let (basis, native) = expansion_basis(graph, basis, &roots, cargo, limits)?;
     let edition = graph.rust_edition();
-    let expanded = expand::expand(items, &basis, &edition, &directory, &native, limits)
+    let expanded = expand::launch::items(items, &basis, &edition, &directory, &native, limits)
         .map_err(Error::other)?;
     for (item, expanded) in items.iter().zip(&expanded) {
         expand::keep_sources(project, item, &basis, expanded).map_err(Error::other)?;
@@ -589,7 +589,7 @@ fn keep_calls(
         .map(|called| called.path.split("::").next().unwrap_or_default())
         .collect::<Vec<_>>();
     let (basis, native) = expansion_basis(graph, basis, &roots, cargo, limits)?;
-    rawr_import::expand::call::expand(
+    rawr_import::expand::launch::calls(
         calls,
         graph.entry_package().root(),
         &basis,
@@ -663,7 +663,7 @@ fn expansion_basis(
         .or_else(|| expand::Basis::kept(&directory).filter(names_roots))
     {
         Some(basis) => basis,
-        None => expand::Basis::capture(request, cargo, &native, limits).map_err(Error::other)?,
+        None => expand::launch::capture(request, cargo, &native, limits).map_err(Error::other)?,
     };
     basis.keep(&directory).map_err(Error::other)?;
     Ok((basis, native))

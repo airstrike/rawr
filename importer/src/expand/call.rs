@@ -76,11 +76,7 @@ const SOURCE_HEADER: &str = "// call ";
 /// The line of the small crate its first call is on: past any column a
 /// call's line reaches, so the driver tells a value `line!()` gave from
 /// one `column!()` gave (#2291).
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
-const FIRST_LINE: usize = 10_000;
+pub const FIRST_LINE: usize = 10_000;
 
 impl Call {
     /// The `use` that binds the macro at `path`
@@ -103,7 +99,8 @@ impl Call {
     /// a configuration fixes, so a second project finds it already
     /// resolved (D1153, D1156.4). `None` for a call at another place, or
     /// when rawr's home can't be found.
-    fn shared_path(&self, artifact: &str) -> Option<PathBuf> {
+    #[must_use]
+    pub fn shared_path(&self, artifact: &str) -> Option<PathBuf> {
         if self.place != Place::Use {
             return None;
         }
@@ -142,7 +139,8 @@ impl Call {
     }
 
     /// The call as Rust writes it: `rust_decimal_macros::dec!(1.5)`.
-    fn text(&self) -> String {
+    #[must_use]
+    pub fn text(&self) -> String {
         format!(
             "{}!{}{}{}",
             self.path,
@@ -170,11 +168,8 @@ impl Call {
     /// value, or in parentheses or brackets before a `;`, which rustc puts
     /// after the last statement it expands to. A `use` is itself, beside
     /// a function of no statements.
-    #[cfg_attr(
-        not(feature = "rustc-driver"),
-        allow(dead_code, reason = "only the driver's build runs an expansion")
-    )]
-    fn function(&self) -> String {
+    #[must_use]
+    pub fn function(&self) -> String {
         match self.place {
             Place::Expression => {
                 format!(
@@ -204,21 +199,13 @@ impl Call {
 /// The segment a path takes through a crate it reaches only as a macro's
 /// `$crate` does: `relay::__rawr_crate_wrap_<id>::seven` is `wrap`'s
 /// `seven`.
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
 const HIDDEN_CRATE: &str = "__rawr_crate_";
 
 /// Text as rustc names what it reaches (#2290): each path through a
 /// crate's hidden segment written from that crate's own root, the crates
 /// it names so, and where the text got shorter.
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
 #[derive(Debug, Default, PartialEq)]
-struct Spelled {
+pub struct Spelled {
     text: String,
     crates: std::collections::BTreeSet<super::request::Hidden>,
     /// The crates the program reaches them through, by their aliases.
@@ -228,15 +215,12 @@ struct Spelled {
     shortened: Vec<(usize, usize)>,
 }
 
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
 impl Spelled {
     /// `text` with each path through a crate's hidden segment from that
     /// crate's root: `relay::__rawr_crate_wrap_e0faf6e3da76dada::seven` is
     /// `wrap::seven`.
-    fn of(text: &str) -> Self {
+    #[must_use]
+    pub fn of(text: &str) -> Self {
         let identifier = |c: char| c.is_alphanumeric() || c == '_';
         let mut spelled = Self::default();
         let mut rest = text;
@@ -276,8 +260,27 @@ impl Spelled {
         spelled
     }
 
+    /// The text, each path through a hidden segment from its crate.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The crates the text names from their own roots.
+    #[must_use]
+    pub const fn crates(&self) -> &std::collections::BTreeSet<super::request::Hidden> {
+        &self.crates
+    }
+
+    /// The crates the program reaches them through, by their aliases.
+    #[must_use]
+    pub const fn through(&self) -> &std::collections::BTreeSet<String> {
+        &self.through
+    }
+
     /// The offset in the text this was spelled from of `at` in its own.
-    fn original(&self, at: usize) -> usize {
+    #[must_use]
+    pub fn original(&self, at: usize) -> usize {
         at + self
             .shortened
             .iter()
@@ -296,11 +299,8 @@ pub type Location = Option<u32>;
 /// The first line of the source of `call`'s expansion against the
 /// artifact whose digest is `artifact`, whose location calls read at
 /// `locations`.
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
-fn header(call: &Call, artifact: &str, locations: &[Location]) -> String {
+#[must_use]
+pub fn header(call: &Call, artifact: &str, locations: &[Location]) -> String {
     let call = serde_json::to_string(call).unwrap_or_default();
     let locations = serde_json::to_string(locations).unwrap_or_default();
     format!("{SOURCE_HEADER}{artifact} {locations} {call}\n")
@@ -309,10 +309,6 @@ fn header(call: &Call, artifact: &str, locations: &[Location]) -> String {
 /// The call a kept expansion source `text` is of, and the digest of the
 /// artifact it was expanded against. `None` for a text that is no call's
 /// expansion source.
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
 pub(super) fn built(text: &str) -> Option<(Call, &str)> {
     let (line, _) = text.split_once('\n')?;
     let (artifact, rest) = line.strip_prefix(SOURCE_HEADER)?.split_once(' ')?;
@@ -338,105 +334,6 @@ pub fn locations(text: &str) -> Option<Vec<Location>> {
 pub fn kept(text: &str) -> Option<&str> {
     let (_, expansion) = text.strip_prefix(SOURCE_HEADER)?.split_once('\n')?;
     Some(expansion)
-}
-
-/// Expand each of `calls` of the program at `project` against `basis` in
-/// one driver run, keeping each expansion where the program's next load
-/// reads it, under the artifact of its macro's crate.
-#[cfg(feature = "rustc-driver")]
-pub fn expand(
-    calls: &[Call],
-    project: &Path,
-    basis: &super::Basis,
-    edition: &str,
-    native: &crate::process::Native,
-    limits: &crate::limits::Limits,
-) -> crate::Result<()> {
-    let directory = super::directory(project);
-    let offset = |at: usize| u32::try_from(at).unwrap_or(u32::MAX);
-    let mut text = "\n".repeat(FIRST_LINE - 1);
-    // Each call's module, where its input starts and the input as rustc
-    // reads it, which names a crate the program reaches through another's
-    // hidden segment from that crate's root (#2290).
-    let mut modules = Vec::with_capacity(calls.len());
-    let mut roots = std::collections::BTreeSet::new();
-    let mut hidden = std::collections::BTreeSet::new();
-    for (index, call) in calls.iter().enumerate() {
-        let path = Spelled::of(&call.path);
-        let input = Spelled::of(&call.input);
-        let spelled = Call {
-            path: path.text.clone(),
-            input: input.text.clone(),
-            ..call.clone()
-        };
-        let module = offset(text.len());
-        text.push_str(&format!("mod __rawr_expand_{index} {{\n"));
-        let function = spelled.function();
-        let start = text.len()
-            + function.find(&spelled.text()).unwrap_or_default()
-            + spelled.path.len()
-            + "!(".len();
-        text.push_str(&function);
-        text.push_str("}\n");
-        roots.insert(path.text.split("::").next().unwrap_or_default().to_owned());
-        roots.extend(path.through);
-        roots.extend(input.through.iter().cloned());
-        hidden.extend(path.crates);
-        hidden.extend(input.crates.iter().cloned());
-        modules.push((module, offset(start), input));
-    }
-    let roots = roots.iter().map(String::as_str).collect();
-    let hidden = hidden.into_iter().collect::<Vec<_>>();
-    let expanded = super::drive(
-        &text, &roots, &hidden, basis, edition, &directory, native, limits,
-    )?;
-    for (call, (module, start, input)) in calls.iter().zip(modules) {
-        let called = expanded
-            .calls
-            .iter()
-            .find(|called| called.at == module)
-            .ok_or_else(|| crate::Error::Request {
-                reason: format!("the driver wrote no expansion of `{}`", call.text()).into(),
-            })?;
-        let artifact = basis.artifact(&call.path).unwrap_or_default();
-        let length = offset(input.text.len());
-        let locations = called
-            .locations
-            .iter()
-            .map(|&at| {
-                let within = at.checked_sub(start).filter(|&within| within < length)?;
-                u32::try_from(input.original(usize::try_from(within).ok()?)).ok()
-            })
-            .collect::<Vec<_>>();
-        let mut source = header(call, artifact, &locations);
-        for item in &called.items {
-            source.push_str(item);
-            source.push('\n');
-        }
-        let path = call.source_path(project);
-        let staged = path.with_extension(format!("rs.{}", std::process::id()));
-        let io = |operation: &'static str| {
-            let path = path.clone();
-            move |source| crate::Error::Io {
-                operation,
-                path,
-                source,
-            }
-        };
-        std::fs::write(&staged, &source).map_err(io("write a call's expansion"))?;
-        std::fs::rename(&staged, &path).map_err(io("keep a call's expansion"))?;
-        // A `use`'s resolution is shared with every project of the same
-        // build; a failed write only costs another project a round.
-        if let Some(shared) = call.shared_path(artifact) {
-            let staged = shared.with_extension(format!("rs.{}", std::process::id()));
-            let _ = shared
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&staged, &source))
-                .and_then(|()| std::fs::rename(&staged, &shared));
-        }
-    }
-    Ok(())
 }
 
 /// Where rawr's home keeps the `use` resolutions projects share

@@ -59,7 +59,8 @@ fn a_crates_derive_expands_through_the_pinned_nightly() {
 
 fn expand_in(root: &Path) {
     crate::support::driver();
-    use rawr_import::expand::{directory, expand, Basis, Item};
+    use rawr_import::expand::launch;
+    use rawr_import::expand::{directory, Item};
     let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target =
         rawr_resolve::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();
@@ -77,7 +78,7 @@ fn expand_in(root: &Path) {
         .unwrap()
         .expect("the fixture has dependencies");
     let native = request.pinned_native(&limits).unwrap();
-    let basis = Basis::capture(
+    let basis = launch::capture(
         request,
         &mut rawr_import::store::test_lane(),
         &native,
@@ -103,7 +104,7 @@ fn expand_in(root: &Path) {
     };
     let kept = directory(root);
     let items = [item, filter];
-    let expanded = expand(&items, &basis, "2024", &kept, &native, &limits).unwrap();
+    let expanded = launch::items(&items, &basis, "2024", &kept, &native, &limits).unwrap();
     assert_eq!(expanded.len(), 2);
     let derives = |index: usize| {
         expanded[index]
@@ -145,7 +146,7 @@ fn expand_in(root: &Path) {
         })
         .count();
     assert_eq!(files, 2);
-    let again = expand(&items, &basis, "2024", &kept, &native, &limits).unwrap();
+    let again = launch::items(&items, &basis, "2024", &kept, &native, &limits).unwrap();
     assert_eq!(again[0].expansions.len(), 2);
     assert_eq!(again[1].expansions.len(), 1);
 }
