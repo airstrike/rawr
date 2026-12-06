@@ -7,7 +7,7 @@
 //! whose key isn't the one asked for, and a file that doesn't decode are
 //! each a miss: the part is made again and its file written over.
 //!
-//! The outline of the image's own facades (`host::image::Outline`) has one
+//! The outline of the image's own facades (`host::outline::Outline`) has one
 //! file too, at the key of its facades' digests, so a respawned runner of
 //! the same image reads it rather than decoding every body again (#1755).
 //!

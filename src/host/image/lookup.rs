@@ -152,7 +152,7 @@ impl Held {
     pub(crate) fn alias(
         &self,
         path: &host::path::Path,
-        kinds: impl Fn(Kind) -> bool,
+        kinds: &dyn Fn(host::source::Kind) -> bool,
     ) -> Option<&(host::path::Path, host::path::Path)> {
         let view = self.view();
         let index = search(
@@ -161,7 +161,7 @@ impl Held {
             self.below_root(path)?,
         )
         .ok()?;
-        kinds(view.alias(index).kind).then(|| self.alias_at(index))
+        kinds(kind(view.alias(index).kind)).then(|| self.alias_at(index))
     }
 
     /// `path` through the first re-export, in path order, of a kind `kinds`
@@ -169,12 +169,12 @@ impl Held {
     pub(crate) fn through_alias(
         &self,
         path: &host::path::Path,
-        kinds: impl Fn(Kind) -> bool,
+        kinds: &dyn Fn(host::source::Kind) -> bool,
     ) -> Option<host::path::Path> {
         let segments = path.segments();
         (2..=segments.len()).find_map(|length| {
             let prefix = host::path::Path::from_segments(&segments[..length]);
-            let (alias, target) = self.alias(&prefix, &kinds)?;
+            let (alias, target) = self.alias(&prefix, kinds)?;
             path.rebase(alias, target)
         })
     }
@@ -195,8 +195,10 @@ impl Held {
     }
 
     /// Each trait header that resolves, in the facade's order.
-    pub(crate) fn trait_headers(&self) -> impl Iterator<Item = &host::facade::TraitHeader> {
-        (0..self.view().trait_headers()).filter_map(|index| self.trait_header_at(index))
+    pub(crate) fn trait_headers(&self) -> Vec<&host::facade::TraitHeader> {
+        (0..self.view().trait_headers())
+            .filter_map(|index| self.trait_header_at(index))
+            .collect()
     }
 
     /// The impls of the trait `identity` that resolve, in the facade's
@@ -247,8 +249,8 @@ impl Held {
     /// The paths directly inside `module` the facade holds something at:
     /// its modules, its types, its items and its re-exports, the last each
     /// with its kind.
-    pub(crate) fn inside(&self, module: &host::path::Path) -> Inside {
-        let mut inside = Inside::default();
+    pub(crate) fn inside(&self, module: &host::path::Path) -> host::source::Inside {
+        let mut inside = host::source::Inside::default();
         let Some(prefix) = self.below_root(module) else {
             return inside;
         };
@@ -277,7 +279,7 @@ impl Held {
             aliases,
             module_depth,
         )
-        .map(|index| (self.alias_at(index).0.clone(), view.alias(index).kind))
+        .map(|index| (self.alias_at(index).0.clone(), kind(view.alias(index).kind)))
         .collect();
         inside
     }
@@ -349,11 +351,11 @@ impl Held {
     }
 }
 
-/// What lies directly inside one module of a held facade.
-#[derive(Default)]
-pub(crate) struct Inside {
-    pub(crate) modules: Vec<host::path::Path>,
-    pub(crate) types: Vec<host::path::Path>,
-    pub(crate) items: Vec<host::path::Path>,
-    pub(crate) aliases: Vec<(host::path::Path, Kind)>,
+/// The runtime's kind of a re-export the image writes as `kind`.
+fn kind(kind: Kind) -> host::source::Kind {
+    match kind {
+        Kind::Builtin => host::source::Kind::Builtin,
+        Kind::Std => host::source::Kind::Std,
+        Kind::Variant => host::source::Kind::Variant,
+    }
 }

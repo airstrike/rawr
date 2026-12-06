@@ -22,110 +22,32 @@
 //! holds, borrowed, never a tree of values.
 
 use super::Held;
+use crate::host::outline::{Entry, Key, Outline, Reached};
 use serde::de::{self, DeserializeSeed as _, IgnoredAny};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The entries of a program's own facades, and what every source reads of
-/// them.
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Outline {
-    entries: Box<[Entry]>,
-    everywhere: [u8; 32],
+/// The outline of `facades`, a program's own.
+pub(super) fn outline(facades: &[&Held]) -> Outline {
+    let named = Named::new(facades);
+    let mut entries = Vec::new();
+    let mut everywhere = Sha256::new();
+    for held in facades {
+        held.outline(&named, &mut entries, &mut everywhere);
+    }
+    Outline::new(entries.into_boxed_slice(), everywhere.finalize().into())
 }
 
-/// One entry of a facade: a type, the items at one path, a re-export, a
-/// trait header or an impl.
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Entry {
-    digest: [u8; 32],
-    /// The names that reach it.
-    names: Box<[Box<str>]>,
-    /// The names it writes, which a source that reaches it reaches too.
-    writes: Box<[Box<str>]>,
-    /// The module its paths are in, a method's owner's, when they are all
-    /// in one and its paths' names reach it: a source outside that module
-    /// names it only through a path or an import (#1886).
-    module: Option<Box<str>>,
-    /// Whether its paths' names reach it, rather than each name it writes,
-    /// as an impl's do.
-    declared: bool,
-}
-
-impl Entry {
-    pub(crate) fn digest(&self) -> &[u8; 32] {
-        &self.digest
+/// The key of the outline of `facades`.
+pub(super) fn key(facades: &[&Held]) -> Key {
+    let mut digest = Sha256::new();
+    digest.update(b"rawr.image.outline/v1");
+    for held in facades {
+        let view = held.view();
+        framed(&mut digest, view.root().as_bytes());
+        digest.update(view.digest());
     }
-
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        self.names.iter().map(AsRef::as_ref)
-    }
-
-    pub(crate) fn writes(&self) -> impl Iterator<Item = &str> {
-        self.writes.iter().map(AsRef::as_ref)
-    }
-
-    /// The module its paths are in, when its paths' names reach it and
-    /// they are all in one.
-    pub(crate) fn module(&self) -> Option<&str> {
-        self.module.as_deref()
-    }
-
-    /// Whether its paths' names reach it: an impl is reached by each name
-    /// it writes.
-    pub(crate) const fn declared(&self) -> bool {
-        self.declared
-    }
-}
-
-impl Outline {
-    /// The outline of `facades`, a program's own.
-    pub(crate) fn new(facades: &[&Held]) -> Self {
-        let named = Named::new(facades);
-        let mut entries = Vec::new();
-        let mut everywhere = Sha256::new();
-        for held in facades {
-            held.outline(&named, &mut entries, &mut everywhere);
-        }
-        Self {
-            entries: entries.into_boxed_slice(),
-            everywhere: everywhere.finalize().into(),
-        }
-    }
-
-    /// Each entry, in the facades' order.
-    pub(crate) fn entries(&self) -> &[Entry] {
-        &self.entries
-    }
-
-    /// What every source reads of the facades.
-    pub(crate) fn everywhere(&self) -> &[u8; 32] {
-        &self.everywhere
-    }
-}
-
-/// What an outline is made of: its facades, in order, each by its root
-/// and the digest of everything its image holds. Two sets of facades with
-/// one key have one outline.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Key([u8; 32]);
-
-impl Key {
-    /// The key of the outline of `facades`.
-    pub(crate) fn of(facades: &[&Held]) -> Self {
-        let mut digest = Sha256::new();
-        digest.update(b"rawr.image.outline/v1");
-        for held in facades {
-            let view = held.view();
-            framed(&mut digest, view.root().as_bytes());
-            digest.update(view.digest());
-        }
-        Self(digest.finalize().into())
-    }
-
-    pub(crate) const fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
+    Key::new(digest.finalize().into())
 }
 
 /// The facades' types and traits: their names, by their identities as an
@@ -296,9 +218,9 @@ impl Held {
         // An entry no name reaches is every source's.
         for entry in entries[first..]
             .iter()
-            .filter(|entry| entry.names.is_empty())
+            .filter(|entry| entry.names().next().is_none())
         {
-            everywhere.update(entry.digest);
+            everywhere.update(entry.digest());
         }
     }
 }
@@ -464,15 +386,6 @@ impl<'de> de::Visitor<'de> for SelfTypeVisitor {
     }
 }
 
-/// How a source reaches an entry.
-#[derive(Clone, Copy)]
-enum Reached {
-    /// By the last segment of each of its paths.
-    Declared,
-    /// By each name it writes.
-    Written,
-}
-
 /// An entry being made.
 #[derive(Default)]
 struct Made {
@@ -544,13 +457,13 @@ impl Made {
             Reached::Declared if modules.len() == 1 => modules.into_iter().next(),
             _ => None,
         };
-        Entry {
-            digest: digest.finalize().into(),
-            names: names.into_iter().collect(),
-            writes: writes.into_iter().collect(),
+        Entry::new(
+            digest.finalize().into(),
+            names.into_iter().collect(),
+            writes.into_iter().collect(),
             module,
-            declared: matches!(reached, Reached::Declared),
-        }
+            reached,
+        )
     }
 }
 
@@ -583,7 +496,7 @@ fn framed(digest: &mut Sha256, bytes: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Key, Named, Outline};
+    use super::{key, outline, Named, Outline};
     use crate::host::image::{Held, Plan};
     use std::collections::BTreeSet;
 
@@ -658,13 +571,13 @@ mod tests {
     fn a_kept_outline_is_the_one_made_fresh() {
         let held = image();
         let facades = held.iter().collect::<Vec<_>>();
-        let made = Outline::new(&facades);
+        let made = outline(&facades);
         assert!(!made.entries().is_empty());
         let kept = rmp_serde::from_slice::<Outline>(&rmp_serde::to_vec(&made).unwrap()).unwrap();
         let again = image();
         let fresh = again.iter().collect::<Vec<_>>();
-        assert_eq!(kept, Outline::new(&fresh));
-        assert!(Key::of(&facades) == Key::of(&fresh));
-        assert!(Key::of(&facades) != Key::of(&facades[1..]));
+        assert_eq!(kept, outline(&fresh));
+        assert!(key(&facades) == key(&fresh));
+        assert!(key(&facades) != key(&facades[1..]));
     }
 }

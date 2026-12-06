@@ -147,7 +147,7 @@ pub struct Builder {
     /// The attestor every imported type of a held facade shares
     /// (`bind_imported_type_attestations`).
     #[cfg(feature = "rust-import")]
-    imported_attestor: Option<(Shared<dyn TypeAttestor>, host::image::Held)>,
+    imported_attestor: Option<(Shared<dyn TypeAttestor>, Shared<dyn host::Source>)>,
 }
 
 /// One finished runtime implementation of an exact compiler facade.
@@ -169,7 +169,7 @@ pub struct Facade {
     projections: BTreeMap<host::projection::Key, Shared<dyn Callback>>,
     attestations: BTreeMap<ImmutableString, Shared<dyn TypeAttestor>>,
     #[cfg(feature = "rust-import")]
-    imported_attestor: Option<(Shared<dyn TypeAttestor>, host::image::Held)>,
+    imported_attestor: Option<(Shared<dyn TypeAttestor>, Shared<dyn host::Source>)>,
 }
 
 /// A crate item's binding by its selector's digest and, for an instance of

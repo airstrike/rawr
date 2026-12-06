@@ -13,10 +13,14 @@ pub(crate) mod family;
 pub(crate) mod image;
 pub mod item;
 mod merge;
+#[cfg(feature = "rust-import")]
+pub(crate) mod outline;
 pub(crate) mod path;
 pub(crate) mod projection;
 pub mod runtime;
 pub mod signature;
+#[cfg(feature = "rust-import")]
+pub(crate) mod source;
 pub mod structural;
 pub mod type_def;
 pub mod type_ref;
@@ -24,6 +28,8 @@ pub mod usage;
 pub mod value;
 
 pub use error::Error;
+#[cfg(feature = "rust-import")]
+pub(crate) use source::Source;
 
 use crate::tokenizer::is_valid_identifier;
 use crate::ImmutableString;
@@ -183,7 +189,7 @@ pub struct Registry {
     /// where its impl headers go among the others' (`impl_headers`), and
     /// how many held facades were installed before it.
     #[cfg(feature = "rust-import")]
-    held: Vec<(image::Held, (usize, usize))>,
+    held: Vec<(crate::Shared<dyn Source>, (usize, usize))>,
     /// What it declares: a digest of each declaration in the order it
     /// came, each facade installed by its proof, each Rust type
     /// registered, each family deferred and each root marked exported. An
@@ -388,8 +394,8 @@ impl Registry {
 
     /// The facades a runner's image holds, sorted by root.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn held_facades(&self) -> impl Iterator<Item = &image::Held> {
-        self.held.iter().map(|(held, _)| held)
+    pub(crate) fn held_facades(&self) -> impl Iterator<Item = &dyn Source> {
+        self.held.iter().map(|(held, _)| &**held)
     }
 
     /// The Rust types its facades link, by their `TypeId`s.
@@ -841,17 +847,17 @@ impl Registry {
 
     /// The held facade whose root is `path`'s first segment.
     #[cfg(feature = "rust-import")]
-    fn held(&self, path: &path::Path) -> Option<&image::Held> {
+    fn held(&self, path: &path::Path) -> Option<&dyn Source> {
         self.held_named(path.segments().first()?)
     }
 
     /// The held facade whose root is the crate `root`.
     #[cfg(feature = "rust-import")]
-    fn held_named(&self, root: &str) -> Option<&image::Held> {
+    fn held_named(&self, root: &str) -> Option<&dyn Source> {
         self.held
             .binary_search_by(|(held, _)| held.root().name().cmp(root))
             .ok()
-            .map(|index| &self.held[index].0)
+            .map(|index| &*self.held[index].0)
     }
 
     /// Whether a facade holds the module at `path`.
@@ -1585,7 +1591,7 @@ impl Registry {
             candidates.extend(held.types);
             candidates.extend(held.items);
             candidates.extend(held.aliases.into_iter().filter_map(|(alias, kind)| {
-                (kind == image::Kind::Builtin || self.enum_variant(&alias.to_string()).is_some())
+                (kind == source::Kind::Builtin || self.enum_variant(&alias.to_string()).is_some())
                     .then_some(alias)
             }));
         }
@@ -1987,11 +1993,11 @@ impl Registry {
     /// The held facades, each with where its impl headers go, in the order
     /// they were installed.
     #[cfg(feature = "rust-import")]
-    fn held_by_install(&self) -> Vec<(&image::Held, usize)> {
+    fn held_by_install(&self) -> Vec<(&dyn Source, usize)> {
         let mut held = self.held.iter().collect::<Vec<_>>();
         held.sort_by_key(|(_, installed)| *installed);
         held.into_iter()
-            .map(|(facade, (position, _))| (facade, *position))
+            .map(|(facade, (position, _))| (&**facade, *position))
             .collect()
     }
 
@@ -2005,7 +2011,7 @@ impl Registry {
         let found = found.or_else(|| {
             let (_, target) = self
                 .held(path)?
-                .alias(path, |kind| kind == image::Kind::Builtin)?;
+                .alias(path, &|kind| kind == source::Kind::Builtin)?;
             Some(target.segments()[0].as_str())
         });
         found
@@ -2026,7 +2032,7 @@ impl Registry {
         #[cfg(feature = "rust-import")]
         let found = found.or_else(|| {
             self.held(&path)?
-                .through_alias(&path, |kind| kind == image::Kind::Std)
+                .through_alias(&path, &|kind| kind == source::Kind::Std)
         });
         let found = found?.to_string();
         let segments = found.split("::").collect::<Vec<_>>();
@@ -2072,7 +2078,7 @@ impl Registry {
         #[cfg(feature = "rust-import")]
         let found = found.or_else(|| {
             self.held(path)?
-                .through_alias(path, |kind| kind != image::Kind::Builtin)
+                .through_alias(path, &|kind| kind != source::Kind::Builtin)
         });
         found.or(through)
     }

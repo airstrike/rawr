@@ -188,7 +188,10 @@ fn install_image(
         // The image is the entries' storage: each is built once, from it.
         use host::ImportAllocation as _;
         allocation.retain_checked(Some(held.entries()), Some(image.len()))?;
-        let definition = host::facade::Definition::from_held(held, type_aliases.into_boxed_slice());
+        let definition = host::facade::Definition::from_held(
+            crate::Shared::new(held),
+            type_aliases.into_boxed_slice(),
+        );
         engine
             .register_host_facade(definition.clone())
             .map_err(|source| entry_error(&root, "", source.into()))?;

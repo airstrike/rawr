@@ -43,7 +43,7 @@
 //! A source reads the native surface the same way (#1725). Each entry of
 //! the facades of the program's own crate and of each path crate, which a
 //! save to the program or to a crate of the project changes, is one more
-//! declaration, reached by its names (`host::image::Outline`), so an edit
+//! declaration, reached by its names (`host::outline::Outline`), so an edit
 //! to a path crate lowers again only the sources that name what changed
 //! (#1735). A registry crate's facade is every source's, by its proof: it
 //! doesn't change while the project runs. Each marked type the runner
@@ -66,7 +66,7 @@ use super::disk::{self, Disk};
 use super::memo::Memo;
 use super::models::Models;
 use super::parts::{Input, Parts};
-use crate::host::image;
+use crate::host::outline;
 use crate::program::source;
 use crate::resolve::{item, Program};
 use crate::resolved;
@@ -598,12 +598,12 @@ fn from(source: source::Id) -> std::ops::RangeFrom<(source::Id, ImmutableString)
 /// What a program's lowering reads of the native surface beside what a
 /// name reaches: the roots of the facades its image holds of the
 /// program's own crates and of the project's path crates, whose entries a
-/// name reaches (`image::Outline`), and what no name reaches of them.
+/// name reaches (`host::outline::Outline`), and what no name reaches of them.
 pub(super) struct Native {
     /// The program's own crates, which it was read for (`Program::own`).
     own: Box<[crate::ImmutableString]>,
     roots: Box<[Box<str>]>,
-    outline: Option<image::Outline>,
+    outline: Option<outline::Outline>,
 }
 
 impl Native {
@@ -611,7 +611,7 @@ impl Native {
     /// fresh.
     #[cfg(test)]
     pub(super) fn new(program: &Program, registry: &crate::host::Registry) -> Self {
-        Self::outlined(program, registry, image::Outline::new)
+        Self::outlined(program, registry, |held| held[0].outline(held))
     }
 
     /// What `program`'s lowering reads of `registry`'s facades, the
@@ -620,7 +620,7 @@ impl Native {
     pub(super) fn outlined(
         program: &Program,
         registry: &crate::host::Registry,
-        outline: impl FnOnce(&[&image::Held]) -> image::Outline,
+        outline: impl FnOnce(&[&dyn crate::host::Source]) -> outline::Outline,
     ) -> Self {
         let held = registry
             .held_facades()
@@ -647,8 +647,8 @@ impl Native {
         *self.own == *own
     }
 
-    fn entries(&self) -> &[image::outline::Entry] {
-        self.outline.as_ref().map_or(&[], image::Outline::entries)
+    fn entries(&self) -> &[outline::Entry] {
+        self.outline.as_ref().map_or(&[], outline::Outline::entries)
     }
 }
 
@@ -2132,7 +2132,7 @@ impl<'p> Scopes<'p> {
 
     /// Which texts' names reach `entry`: the source whose module its paths
     /// are in, when one is.
-    fn entry(&self, entry: &image::outline::Entry) -> Declared {
+    fn entry(&self, entry: &outline::Entry) -> Declared {
         let source = entry
             .module()
             .and_then(|module| self.modules.get(module).copied().flatten());

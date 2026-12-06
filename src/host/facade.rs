@@ -68,7 +68,7 @@ pub struct Body {
     /// a lookup reaches (`host::image`): the slices above stay empty but
     /// for its re-exports.
     #[cfg(feature = "rust-import")]
-    held: Option<host::image::Held>,
+    held: Option<Shared<dyn host::Source>>,
 }
 
 /// A crate's type alias, as `pub type Result = std::result::Result<(),
@@ -2067,7 +2067,10 @@ impl Definition {
     /// The facade `held` in its runner's image, which builds each entry the
     /// first time a lookup reaches it.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn from_held(held: host::image::Held, type_aliases: Box<[TypeAlias]>) -> Self {
+    pub(crate) fn from_held(
+        held: Shared<dyn host::Source>,
+        type_aliases: Box<[TypeAlias]>,
+    ) -> Self {
         Self(Shared::new(Body {
             root: held.root().clone(),
             abi: held.fingerprint().abi,
@@ -2195,7 +2198,7 @@ impl Definition {
 
     /// The facade held in its runner's image, when it is one.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn held(&self) -> Option<&host::image::Held> {
+    pub(crate) fn held(&self) -> Option<&Shared<dyn host::Source>> {
         self.held.as_ref()
     }
 

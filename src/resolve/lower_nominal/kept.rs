@@ -1810,9 +1810,12 @@ fn interface(
 fn outline(
     engine: &Engine,
     mut disk: Option<&mut Disk>,
-    held: &[&host::image::Held],
-) -> host::image::Outline {
-    let key = host::image::outline::Key::of(held);
+    held: &[&dyn host::Source],
+) -> host::outline::Outline {
+    let first = held
+        .first()
+        .expect("a program's own facades are outlined when it has some");
+    let key = first.outline_key(held);
     let entry = disk::Entry {
         identity: "",
         kind: disk::Kind::Outline,
@@ -1820,9 +1823,9 @@ fn outline(
     };
     let kept = disk
         .as_deref_mut()
-        .and_then(|disk| disk.read::<host::image::Outline>(engine, entry));
+        .and_then(|disk| disk.read::<host::outline::Outline>(engine, entry));
     kept.unwrap_or_else(|| {
-        let outline = host::image::Outline::new(held);
+        let outline = first.outline(held);
         if let Some(disk) = disk {
             disk.write(engine, entry, &outline);
         }

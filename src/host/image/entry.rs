@@ -1,7 +1,8 @@
 //! Building a held facade's entries from its image, each the first time a
 //! lookup reaches it, as a runner's facade builder would have built it.
 
-use super::{Group, Held};
+use super::Held;
+use crate::host::source::Group;
 use crate::package::import::runner;
 use crate::{host, ImmutableString};
 
@@ -31,19 +32,6 @@ fn built<T>(root: &host::path::Path, path: &str, result: Result<T, runner::Error
              {error}. This is a rawr bug"
         )
     })
-}
-
-impl Group {
-    /// The items a lookup of the group's path finds, in fingerprint order.
-    pub(crate) fn items(&self) -> &[host::item::Definition] {
-        &self.items
-    }
-
-    /// The distinct imported methods at the path, when they await a call's
-    /// evidence.
-    pub(crate) fn family(&self) -> Option<&host::family::Pending> {
-        self.family.as_ref()
-    }
 }
 
 impl Held {
@@ -119,15 +107,9 @@ impl Held {
             match host::family::Pending::partition(resolved, &mut Unbounded)? {
                 host::family::Admission::Ordinary(mut items) => {
                     host::facade::sort_items(&mut items)?;
-                    Group {
-                        items: items.into_boxed_slice(),
-                        family: None,
-                    }
+                    Group::ordinary(items.into_boxed_slice())
                 }
-                host::family::Admission::Pending(family) => Group {
-                    items: Box::default(),
-                    family: Some(family),
-                },
+                host::family::Admission::Pending(family) => Group::pending(family),
             },
         )
     }

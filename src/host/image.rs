@@ -5,15 +5,13 @@
 
 mod entry;
 mod lookup;
-pub(crate) mod outline;
+mod outline;
+mod source;
 
-pub(crate) use outline::Outline;
-
+use crate::host::source::Group;
 use crate::{host, Shared};
 use once_cell::sync::OnceCell;
 use rawr_import::surface::facade::image::Image;
-
-pub(crate) use rawr_import::surface::facade::image::Kind;
 
 /// A runner's image, and what has been built from it so far.
 pub(crate) struct Plan {
@@ -53,13 +51,6 @@ struct Foreign {
     identity: host::type_def::import::Identity,
     provider: usize,
     export: OnceCell<host::type_def::Export>,
-}
-
-/// The items at one path: those a lookup finds, or a family of distinct
-/// imported methods awaiting a call's evidence (`host::family`).
-pub(crate) struct Group {
-    items: Box<[host::item::Definition]>,
-    family: Option<host::family::Pending>,
 }
 
 /// One facade of a runner's image, which the compiler's registry, its
