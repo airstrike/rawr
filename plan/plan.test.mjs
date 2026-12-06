@@ -147,7 +147,7 @@ function scratchRepo(name) {
   rmSync(dir, { recursive: true, force: true });
   const copy = (path) => cpSync(join(root, path), join(dir, path), { recursive: true });
   for (const path of ["plan/plan.mjs", "plan/schema", "plan/project.json", "scripts/bump-version.sh", "Cargo.toml", "Cargo.lock"]) copy(path);
-  for (const crate of ["codegen", "canonical", "cli", "importer", "directory", "toml", "import-cli", "hot", "identity", "macros", "location", "play", "reload", "runtime", "std-table", "watch", "web", "shells/tui", "shells/gui", "importer/embedded"]) {
+  for (const crate of ["codegen", "canonical", "cli", "importer", "directory", "toml", "import-cli", "hot", "identity", "macros", "location", "play", "reload", "resolve", "runtime", "std-table", "watch", "web", "shells/tui", "shells/gui", "importer/embedded"]) {
     copy(`${crate}/Cargo.toml`);
   }
   execFileSync("git", ["init", "-q", dir]);

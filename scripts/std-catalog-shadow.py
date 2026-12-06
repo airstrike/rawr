@@ -14,7 +14,7 @@ import sys
 
 catalog = json.load(open(sys.argv[1]))
 repo = sys.argv[2]
-resolve = open(f"{repo}/src/resolve.rs").read()
+resolve = open(f"{repo}/resolve/src/lib.rs").read()
 nominal = open(f"{repo}/src/resolve/lower_nominal.rs").read()
 
 items = catalog["items"]
@@ -60,7 +60,7 @@ def trait_item(name):
 
 
 # 1. BUILTIN_TRAITS
-section("BUILTIN_TRAITS (src/resolve.rs)")
+section("BUILTIN_TRAITS (resolve/src/lib.rs)")
 body = re.search(r"pub\(crate\) const BUILTIN_TRAITS: \[&str; \d+\] = \[(.*?)\];", resolve, re.S)
 builtin = re.findall(r'"(\w+)"', body.group(1))
 print(f"hand list: {len(builtin)} names")

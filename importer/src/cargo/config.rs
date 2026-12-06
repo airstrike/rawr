@@ -55,6 +55,9 @@ pub(crate) const INTERNAL_ALIAS: &str = "__rawr_internal";
 pub(crate) const RUNTIME_ALIAS: &str = "__rawr_runtime";
 /// rawr's runtime crate, a dependency of `rawr` in its `runtime` directory.
 pub(crate) const RUNTIME_PACKAGE: &str = "rawr-runtime";
+/// rawr's compiler crates between the runtime and `rawr`, which `rawr`
+/// depends on and a runner reaches only through it (D1168.3).
+pub(crate) const COMPILER_PACKAGES: &[&str] = &["rawr-resolve"];
 
 type EnvironmentValue = (Box<str>, Box<str>);
 

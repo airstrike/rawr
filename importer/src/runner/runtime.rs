@@ -45,7 +45,7 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 use toml_edit::{DocumentMut, Item, Table};
 
-use crate::cargo::config::{INTERNAL_ALIAS, RUNTIME_ALIAS, RUNTIME_PACKAGE};
+use crate::cargo::config::{COMPILER_PACKAGES, INTERNAL_ALIAS, RUNTIME_ALIAS, RUNTIME_PACKAGE};
 use crate::node;
 
 mod build;
@@ -54,7 +54,7 @@ mod source;
 pub(crate) mod users;
 
 /// What an entry's key covers: its build's base key and the host's digest.
-const DOMAIN: &[u8] = b"rawr.runtime/v3";
+const DOMAIN: &[u8] = b"rawr.runtime/v4";
 /// The shared runtime's wrapper package, which only depends on `rawr`.
 const PACKAGE: &str = "rawr-shared-runtime";
 /// The generated runner's package in its lockfile.
@@ -549,9 +549,10 @@ pub(crate) fn with_opt_level(document: &mut DocumentMut, level: &Item) -> Option
 }
 
 /// Whether a `[profile.*.package]` key names the `rawr` package at `root`,
-/// or rawr's runtime crate, which a runner names by its package alone.
+/// or rawr's runtime or compiler crates, which a runner names by their
+/// package alone.
 fn names_rawr(name: &str, root: Option<&str>) -> bool {
-    if name == RUNTIME_PACKAGE {
+    if name == RUNTIME_PACKAGE || COMPILER_PACKAGES.contains(&name) {
         return true;
     }
     let Some((source, package)) = name.split_once('#') else {
@@ -578,14 +579,19 @@ fn is_runner(package: &Table) -> bool {
 
 /// A package in the runner's lockfile, other than the runner and its
 /// members, that depends on `rawr`, such as rawr-iced, or on rawr's runtime,
-/// other than `rawr` itself.
+/// other than `rawr` itself and its compiler crates.
 fn rawr_dependent(lock: &str) -> Option<String> {
     let document = lock.parse::<DocumentMut>().ok()?;
     let packages = document.get("package")?.as_array_of_tables()?;
     packages
         .iter()
         .filter(|package| !is_runner(package))
-        .filter(|package| package.get("name").and_then(Item::as_str) != Some("rawr"))
+        .filter(|package| {
+            package
+                .get("name")
+                .and_then(Item::as_str)
+                .is_none_or(|name| name != "rawr" && !COMPILER_PACKAGES.contains(&name))
+        })
         .find(|package| {
             package
                 .get("dependencies")

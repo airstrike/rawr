@@ -8,7 +8,7 @@ pub mod coverage;
 
 const SCHEMA: u32 = 7;
 const WIRE_VERSION: u32 = 2;
-const RUNTIME_VERSION: u32 = 6;
+const RUNTIME_VERSION: u32 = 7;
 
 /// One normalized generated file.
 #[derive(Clone)]
