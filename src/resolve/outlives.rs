@@ -383,11 +383,11 @@ impl Report {
         }
     }
 
-    /// rustc's code, or [`super::borrowck::LIFETIME`] for its "lifetime may
+    /// rustc's code, or [`crate::diagnostic::code::LIFETIME`] for its "lifetime may
     /// not live long enough".
     pub(crate) const fn code(&self) -> &'static str {
         match self {
-            Self::NotLongEnough { .. } => super::borrowck::LIFETIME,
+            Self::NotLongEnough { .. } => crate::diagnostic::code::LIFETIME,
             Self::Explicit { .. } => "E0621",
         }
     }

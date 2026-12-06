@@ -60,14 +60,14 @@ pub(super) const BORROW_CODES: &[&str] = &[
     "E0597",
     "E0621",
     "E0716",
-    super::LIFETIME,
+    crate::diagnostic::code::LIFETIME,
 ];
 
 /// Whether rawr's `code` is rustc's `recorded` one. rustc's "lifetime may
 /// not live long enough" has no code: `record.py` writes `lifetime` for it,
 /// and wrote `error` before it did.
 fn same_code(code: &str, recorded: &str) -> bool {
-    code == recorded || code == super::LIFETIME && recorded == "error"
+    code == recorded || code == crate::diagnostic::code::LIFETIME && recorded == "error"
 }
 
 fn load(path: &Path) -> Result<crate::package::Graph, Verdict> {
@@ -85,7 +85,7 @@ fn load(path: &Path) -> Result<crate::package::Graph, Verdict> {
 fn verdict(error: &crate::package::Error) -> Verdict {
     let (code, line) = match error.report() {
         Ok(report) if report.code() == crate::diagnostic::code::BORROW_OUTLIVES => (
-            super::LIFETIME.to_string(),
+            crate::diagnostic::code::LIFETIME.to_string(),
             report
                 .labels()
                 .first()

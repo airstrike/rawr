@@ -128,8 +128,6 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
   (Phase 8, D1170.2).
 - `resolve::std_trait::is_operator` into `std_table`, the only thing it
   reads (Phase 6).
-- `resolve::borrowck::LIFETIME` into `diagnostic::code`, beside
-  `code::borrow`, which matches it (Phase 6).
 - A runtime keep-alive, `Keep`, in a runtime module of its own rather than
   `program` (Phase 8, D1170.7). It replaces
   `package::import::runner::account::support::Owner` and `account::Receipt`
@@ -519,7 +517,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 | `program::executable` (`locations`) | `lower_nominal::Location` | move down with `Output` (`program::executable`, D1170.2) | 8 |
 | `program::executable` (`collect_callables`) | `lower_nominal::this_parameter` | move up (`resolve::model`): it reads `resolve::item::Function` and `resolve::direct_mutable_invocation` (D1170.2) | 8 |
 | `parse` | `resolve::block::contains` | done: `parse::contains`, a span test | 8 |
-| `diagnostic::code` (`borrow`) | `resolve::borrowck::LIFETIME` | move down (`diagnostic::code`; it is a string constant) | 6 |
+| `diagnostic::code` (`borrow`) | `resolve::borrowck::LIFETIME` | done: `diagnostic::code::LIFETIME`, a string constant | 6 |
 | `diagnostic::implemented` | `resolve::forced_trim::trimmed` | move up: `implemented` goes to `resolve::report` with `adapter`, its only user, and `forced_trim` stays in `rawr-resolve` | 6 |
 | `diagnostic::code` (`private`) | `resolve::Private` | move up: `code::private` goes to `resolve::report`, since only `adapter` calls it | 6 |
 

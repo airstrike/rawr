@@ -251,6 +251,10 @@ pub(super) fn declared(value: &str, category: Category) -> Option<Code> {
         .copied()
 }
 
+/// The code of rustc's "lifetime may not live long enough", which rustc
+/// gives none.
+pub(crate) const LIFETIME: &str = "lifetime";
+
 /// The code of a borrow error with rustc's code `rustc`.
 pub(crate) fn borrow(rustc: &str) -> Code {
     match rustc {
@@ -263,7 +267,7 @@ pub(crate) fn borrow(rustc: &str) -> Code {
         "E0716" => BORROW_TEMPORARY,
         "E0106" => BORROW_MISSING_LIFETIME,
         "E0621" => BORROW_EXPLICIT_LIFETIME,
-        crate::resolve::borrowck::LIFETIME => BORROW_OUTLIVES,
+        LIFETIME => BORROW_OUTLIVES,
         "E0373" => BORROW_CLOSURE_OUTLIVES,
         "E0500" => BORROW_CLOSURE_UNIQUE,
         "E0501" => BORROW_AFTER_UNIQUE,

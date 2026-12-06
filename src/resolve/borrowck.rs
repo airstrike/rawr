@@ -617,10 +617,6 @@ fn stored_through_parameters(body: &Body) -> Vec<Local> {
         .collect()
 }
 
-/// The code of rustc's "lifetime may not live long enough", which rustc
-/// gives none.
-pub(crate) const LIFETIME: &str = "lifetime";
-
 /// Whether `local` holds a temporary value an expression made.
 pub(crate) fn is_temporary(body: &Body, local: Local) -> bool {
     body.locals[local.0 as usize].name == TEMPORARY
