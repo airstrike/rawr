@@ -343,6 +343,7 @@ fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Na
         .expect("the demand fixture extracts")
         .classify(&classify::Policy::standard(), limits)
         .expect("the demand fixture classifies")
+        .into_value()
 }
 
 fn reexport_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import::Contract<rawr_import::Classified> {
@@ -369,6 +370,7 @@ fn reexport_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &
         .expect("the re-export fixture extracts")
         .classify(&classify::Policy::standard(), limits)
         .expect("the re-export fixture classifies")
+        .into_value()
 }
 
 fn extracted_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits) -> Result<rawr_import::Contract<rawr_import::Classified>, String> {
@@ -378,6 +380,7 @@ fn extracted_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: 
         .and_then(|resolution| extract::from_resolution(resolution, lane, native, &extraction_limits))
         .map_err(|error| error.to_string())
         .and_then(|graph| graph.classify(&classify::Policy::standard(), limits).map_err(|error| error.to_string()))
+        .map(rawr_import::api::fresh::Fresh::into_value)
 }
 
 fn request(root: &Path, limits: &Limits) -> Request {
