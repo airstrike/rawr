@@ -12,8 +12,8 @@ struct Record<'a> {
     identity: &'a [u8; 32],
     file: &'a str,
     generated: std::ops::Range<u32>,
-    rust_source: &'a rawr_import::api::model::Span,
-    rust_declaration: &'a rawr_import::api::model::Span,
+    rust_source: &'a rawr_import_vocabulary::api::model::Span,
+    rust_declaration: &'a rawr_import_vocabulary::api::model::Span,
     rawr: &'a surface::Origin,
 }
 

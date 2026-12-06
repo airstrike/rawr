@@ -12,15 +12,15 @@ use sha2::Digest as _;
 use sha2::Sha256;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table, Value};
 
-pub use crate::limits::Limits;
-use crate::limits::JSON_BYTES;
+use crate::process::{self, Native, ProductionReplay, Program, ToolPaths};
+use crate::{Error, Result};
+pub use rawr_import_vocabulary::limits::Limits;
+use rawr_import_vocabulary::limits::JSON_BYTES;
 #[cfg(all(test, feature = "rustc-driver"))]
-use crate::limits::{
+use rawr_import_vocabulary::limits::{
     CANONICAL_BYTES, CANONICAL_ITEMS, CLASSIFIED_CONTRACT_BYTES, CLASSIFIED_CONTRACT_ITEMS,
     INPUT_PROOF_BYTES, ITEMS, RETAINED_GRAPH_BYTES, RETAINED_GRAPH_ITEMS,
 };
-use crate::process::{self, Native, ProductionReplay, Program, ToolPaths};
-use crate::{Error, Result};
 
 pub mod config;
 pub(crate) mod execution;
@@ -60,7 +60,7 @@ const PROFILE_DEFAULT: &str = "dev";
 /// finite-work ceiling over a directory Rawr owns, not an input measure, so it
 /// never follows the `packages` figure.
 const HARNESS_ENTRIES: usize = 4_096;
-const _: () = assert!(JSON_BYTES <= crate::limits::process::CAPTURE_BYTES);
+const _: () = assert!(JSON_BYTES <= rawr_import_vocabulary::limits::process::CAPTURE_BYTES);
 const LEASE_FILE: &str = ".resolution.lock";
 const AUTHORITATIVE_TARGET_DIRECTORY: &str = "authoritative-target";
 // 2: the build runs in the shared build directory and relocates what it reads.
@@ -315,7 +315,7 @@ impl Prepared {
     /// (#593): its target, its dependencies' directories and the selected
     /// crates' artifacts. `None` when shared bindings answered it, so no
     /// nightly build ran, or it selected no crate.
-    pub fn expansion_basis(&self) -> Option<crate::expand::Basis> {
+    pub fn expansion_basis(&self) -> Option<rawr_import_vocabulary::expand::Basis> {
         match &self.owner {
             resolution::owner::Resolved::Owner(owner) => {
                 Some(crate::expand::launch::basis(owner.expansion()))
@@ -793,8 +793,8 @@ impl Role {
     /// manifest class, and a lock is the lock class a large graph needs.
     const fn bytes(self) -> usize {
         match self {
-            Self::Manifest => crate::limits::process::TAIL_BYTES,
-            Self::Lock => crate::limits::process::CAPTURE_BYTES,
+            Self::Manifest => rawr_import_vocabulary::limits::process::TAIL_BYTES,
+            Self::Lock => rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         }
     }
 }
@@ -1410,7 +1410,7 @@ impl Request {
             let lock_bytes = read_bounded(
                 "harness lock",
                 &lock_path,
-                crate::limits::process::CAPTURE_BYTES,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             )?;
             let metadata = metadata.bind_lock(&lock_bytes, cargo_limits, &mut cargo_allocation)?;
             let selected = metadata.selections(&self.dependencies, &mut cargo_allocation)?;
@@ -1426,14 +1426,14 @@ impl Request {
             let manifest_bytes = read_bounded(
                 "harness manifest",
                 &manifest_path,
-                crate::limits::process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             )?;
             let manifest = digest(&manifest_bytes);
             let source_path = harness_root.join("src/lib.rs");
             let source = digest(&read_bounded(
                 "harness source",
                 &source_path,
-                crate::limits::process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             )?);
 
             let workspace = self.capture_workspace(workspace, &metadata, limits)?;
@@ -1577,13 +1577,13 @@ impl Request {
                     "persisted final-form harness manifest",
                     &manifest_path,
                     manifest.as_bytes(),
-                    crate::limits::process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 require_exact_file(
                     "persisted generated harness source",
                     &source_path,
                     HARNESS_SOURCE.as_bytes(),
-                    crate::limits::process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 (
                     metadata,
@@ -1684,7 +1684,7 @@ impl Request {
                             read_bounded(
                                 "reused candidate resolution lock",
                                 &lock_path,
-                                crate::limits::process::CAPTURE_BYTES,
+                                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
                             )?
                             .into_boxed_slice(),
                         )?,
@@ -1713,13 +1713,13 @@ impl Request {
         let manifest_bytes = read_bounded(
             "final-form harness manifest",
             &manifest_path,
-            crate::limits::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?;
         let manifest = digest(&manifest_bytes);
         let source = digest(&read_bounded(
             "generated harness source",
             &source_path,
-            crate::limits::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?);
         let lock = candidate_lock.digest();
 
@@ -1857,7 +1857,7 @@ impl Request {
         let lock_bytes = read_bounded(
             "candidate resolution lock",
             lock_path,
-            crate::limits::process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         )?;
         let lock = definition.candidate(lock_bytes.into_boxed_slice())?;
         Ok(Materialized {
@@ -1922,13 +1922,13 @@ impl Request {
                     "reused final-form harness manifest",
                     paths.0,
                     render_manifest(self, Some(&internal))?.as_bytes(),
-                    crate::limits::process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 require_exact_file(
                     "reused generated harness source",
                     paths.1,
                     HARNESS_SOURCE.as_bytes(),
-                    crate::limits::process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 internal
             }
@@ -3017,19 +3017,19 @@ impl Resolution {
                 "final-form harness manifest",
                 self.harness_root.join(HARNESS_MANIFEST),
                 self.manifest,
-                crate::limits::process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             ),
             (
                 "generated harness source",
                 self.harness_root.join("src/lib.rs"),
                 self.source,
-                crate::limits::process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             ),
             (
                 "Rawr-owned lock authority",
                 self.harness_root.join("Cargo.lock"),
                 self.lock,
-                crate::limits::process::CAPTURE_BYTES,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             ),
         ] {
             let bytes = read_bounded(field, &path, limit)?;
@@ -3139,7 +3139,7 @@ impl Authority {
         let bytes = read_bounded(
             "Cargo authority manifest",
             manifest,
-            crate::limits::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?;
         let document = std::str::from_utf8(&bytes)
             .map_err(|error| Error::Schema {
@@ -3322,12 +3322,12 @@ fn fixed_placement(
     let fixed_lock_bytes = read_bounded(
         "persisted final resolution lock",
         &fixed_lock_path,
-        crate::limits::process::CAPTURE_BYTES,
+        rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
     )?;
     let fixed_source = read_bounded(
         "persisted generated harness source",
         &fixed.join("src/lib.rs"),
-        crate::limits::process::TAIL_BYTES,
+        rawr_import_vocabulary::limits::process::TAIL_BYTES,
     )?;
     if fixed_source != HARNESS_SOURCE.as_bytes() {
         return Ok(None);
@@ -3335,7 +3335,7 @@ fn fixed_placement(
     let fixed_manifest = read_bounded(
         "persisted final-form harness manifest",
         &fixed.join(HARNESS_MANIFEST),
-        crate::limits::process::TAIL_BYTES,
+        rawr_import_vocabulary::limits::process::TAIL_BYTES,
     )?;
     let receipt_path = fixed.join(UNIVERSE_RECEIPT);
     if receipt_path.exists() {
@@ -3344,7 +3344,7 @@ fn fixed_placement(
         let bytes = read_bounded(
             "resolution universe receipt",
             &receipt_path,
-            crate::limits::process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         )?;
         let selected_identity = universe::Receipt::universe(&bytes)?;
         if selected_identity != *definition.identity() {
@@ -3450,23 +3450,23 @@ fn select_placement(
             let lock_bytes = read_bounded(
                 "persisted final resolution lock",
                 &candidate.join("Cargo.lock"),
-                crate::limits::process::CAPTURE_BYTES,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             )?;
             let lock = definition.candidate(lock_bytes.into_boxed_slice())?;
             let manifest = read_bounded(
                 "candidate final-form harness manifest",
                 &candidate.join(HARNESS_MANIFEST),
-                crate::limits::process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             )?;
             let source = read_bounded(
                 "candidate generated harness source",
                 &candidate.join("src/lib.rs"),
-                crate::limits::process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             )?;
             let receipt_bytes = read_bounded(
                 "candidate resolution universe receipt",
                 &candidate.join(UNIVERSE_RECEIPT),
-                crate::limits::process::CAPTURE_BYTES,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             )?;
             let selected_identity = universe::Receipt::universe(&receipt_bytes)?;
             // The candidate's directory is named by the request identity,
@@ -4229,7 +4229,7 @@ fn cargo_authoritative_environment(
 /// Run one Cargo command within the physical capture bounds.
 ///
 /// The only refusal here is physical: `limits.process` truncates and refuses a
-/// stream past `limits::process::CAPTURE_BYTES`. The Cargo JSON epoch that parses the
+/// stream past `rawr_import_vocabulary::limits::process::CAPTURE_BYTES`. The Cargo JSON epoch that parses the
 /// captured bytes (`unit::preflight_from`) charges them.
 fn run_cargo(
     native: &impl ToolPaths,
@@ -4500,19 +4500,19 @@ fn revalidate_harness(
             "final-form harness manifest",
             manifest_path,
             manifest,
-            crate::limits::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         ),
         (
             "generated harness source",
             source_path,
             source,
-            crate::limits::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         ),
         (
             "Rawr-owned lock authority",
             lock_path,
             lock,
-            crate::limits::process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         ),
     ] {
         let bytes = read_bounded(field, path, limit)?;
@@ -5808,15 +5808,18 @@ mod authority_boundary_tests {
         // numbers from separate modules.
         assert_eq!(standard.json_bytes, super::JSON_BYTES);
         assert_eq!(standard.json_bytes, 33_554_432);
-        assert_eq!(standard.process, crate::limits::process::Limits::capture());
+        assert_eq!(
+            standard.process,
+            rawr_import_vocabulary::limits::process::Limits::capture()
+        );
         assert_eq!(
             standard.process.stdout(),
-            crate::limits::process::CAPTURE_BYTES
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES
         );
         assert_eq!(standard.process.stdout(), 268_435_456);
         assert_eq!(
             standard.process.stderr(),
-            crate::limits::process::TAIL_BYTES
+            rawr_import_vocabulary::limits::process::TAIL_BYTES
         );
         assert_eq!(standard.process.stderr(), 1_048_576);
         assert_eq!(standard.containers, 1_500_000);
@@ -5900,7 +5903,10 @@ mod authority_boundary_tests {
         fs::write(&manifest, "[workspace]\nresolver = \"3\"\n")
             .expect("authority manifest is written");
         let mut lock = b"version = 4\n".to_vec();
-        lock.resize(crate::limits::process::TAIL_BYTES + 1, b'\n');
+        lock.resize(
+            rawr_import_vocabulary::limits::process::TAIL_BYTES + 1,
+            b'\n',
+        );
         fs::write(root.join("Cargo.lock"), &lock).expect("authority lock is written");
         let manifest = fs::canonicalize(manifest).expect("authority manifest canonicalizes");
         let authority = super::Authority::load(Some(&manifest)).expect("the authority loads");
@@ -6132,11 +6138,11 @@ mod capture_tests {
         // The process slot is filled by the physical constructor alone.
         assert_eq!(
             standard.process_limits(),
-            crate::limits::process::Limits::capture()
+            rawr_import_vocabulary::limits::process::Limits::capture()
         );
         assert_eq!(
-            crate::limits::process::Limits::discovery().stdout(),
-            crate::limits::process::Limits::capture().stderr()
+            rawr_import_vocabulary::limits::process::Limits::discovery().stdout(),
+            rawr_import_vocabulary::limits::process::Limits::capture().stderr()
         );
     }
 
@@ -6146,14 +6152,18 @@ mod capture_tests {
     fn capture_plus_one_is_physically_refused() {
         let root = Root::new();
         let limits = super::Limits {
-            json_bytes: crate::limits::process::CAPTURE_BYTES,
+            json_bytes: rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             ..super::Limits::standard()
         };
         let native = process::Native::fixture();
         let error = root
             .script(
                 &limits,
-                Reply::stdout(vec![b'0'; crate::limits::process::CAPTURE_BYTES + 1]),
+                Reply::stdout(vec![
+                    b'0';
+                    rawr_import_vocabulary::limits::process::CAPTURE_BYTES
+                        + 1
+                ]),
             )
             .run(|| super::run_cargo(&native.production(), &command(), &limits))
             .unwrap()
@@ -6162,20 +6172,26 @@ mod capture_tests {
             error,
             crate::Error::Limit {
                 resource: "child stdout",
-                limit: crate::limits::process::CAPTURE_BYTES,
+                limit: rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
                 actual,
-            } if actual == crate::limits::process::CAPTURE_BYTES + 1
+            } if actual == rawr_import_vocabulary::limits::process::CAPTURE_BYTES + 1
         ));
         // Exactly the bound is captured whole.
         let bytes = root
             .script(
                 &limits,
-                Reply::stdout(vec![b'0'; crate::limits::process::CAPTURE_BYTES]),
+                Reply::stdout(vec![
+                    b'0';
+                    rawr_import_vocabulary::limits::process::CAPTURE_BYTES
+                ]),
             )
             .run(|| super::run_cargo(&native.production(), &command(), &limits))
             .unwrap()
             .unwrap();
-        assert_eq!(bytes.len(), crate::limits::process::CAPTURE_BYTES);
+        assert_eq!(
+            bytes.len(),
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES
+        );
     }
 }
 

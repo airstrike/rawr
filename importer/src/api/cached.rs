@@ -287,7 +287,7 @@ impl Product {
         &self,
         context: &super::Context,
         invocations: Vec<super::Invocation>,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
         allocation: &mut crate::extract::Allocation,
     ) -> crate::Result<Graph> {
         let stored = self.stored().map_err(|source| crate::Error::Node {
@@ -397,7 +397,7 @@ mod tests {
     use super::{Form, Product};
     use crate::api::{Context, Graph};
     use crate::extract::Allocation;
-    use crate::limits::Limits;
+    use rawr_import_vocabulary::limits::Limits;
 
     fn graph(context: &Context, account: &mut crate::api::Account) -> Graph {
         Graph::seal(
@@ -461,7 +461,7 @@ mod tests {
                     stored: crate::api::StoredGraph::fixture(
                         Vec::new(),
                         selected.to_vec(),
-                        crate::api::Usage { items: 0, bytes: 0 },
+                        rawr_import_vocabulary::api::Usage { items: 0, bytes: 0 },
                     ),
                 },
             };
@@ -512,7 +512,7 @@ mod tests {
     /// for it once.
     #[test]
     fn a_stored_api_writes_each_definition_and_each_unit_once() {
-        use crate::api::{identity, model};
+        use rawr_import_vocabulary::api::{identity, model};
 
         let limits = Limits::standard();
         let fixture = crate::test_fixture::captured_support_outcomes();
@@ -584,7 +584,7 @@ mod tests {
     /// retained graph is charged for it once.
     #[test]
     fn a_stored_api_writes_each_reexport_hop_once() {
-        use crate::api::{identity, ledger, model};
+        use rawr_import_vocabulary::api::{identity, ledger, model};
 
         let limits = Limits::standard();
         let fixture = crate::test_fixture::captured_support_outcomes();
@@ -856,7 +856,7 @@ mod tests {
         let understated = crate::api::StoredGraph::fixture(
             understated.canonical().to_vec(),
             understated.selected().to_vec(),
-            crate::api::Usage { items: 0, bytes: 0 },
+            rawr_import_vocabulary::api::Usage { items: 0, bytes: 0 },
         );
         product = Product {
             form: Form::Captured {
@@ -886,7 +886,7 @@ mod tests {
                 stored: crate::api::StoredGraph::fixture(
                     stored.canonical().to_vec(),
                     br#"{"universe":null,"definitions":[false],"exports":[],"implementations":[],"scalar_predicate_proofs":[],"support":[],"anonymous":[]}"#.to_vec(),
-                    crate::api::Usage { items: 0, bytes: 0 },
+                    rawr_import_vocabulary::api::Usage { items: 0, bytes: 0 },
                 ),
             },
         };
@@ -908,7 +908,7 @@ mod tests {
 
     #[test]
     fn selected_preflight_covers_nested_boxes_and_concrete_array_storage() {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
 
         let limits = Limits::standard();
         let fixture = crate::test_fixture::captured_support_outcomes();

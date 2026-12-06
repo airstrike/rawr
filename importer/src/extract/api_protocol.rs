@@ -73,15 +73,15 @@ fn an_unsized_struct_is_refused() {
     let kinds = contract
         .outcomes()
         .filter_map(|outcome| match outcome.representability() {
-            crate::classify::representability::Representability::Rejected(reason) => {
-                Some(reason.kind())
-            }
+            rawr_import_vocabulary::classify::representability::Representability::Rejected(
+                reason,
+            ) => Some(reason.kind()),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(
         kinds,
-        [crate::classify::representability::reject::Kind::UnsizedType]
+        [rawr_import_vocabulary::classify::representability::reject::Kind::UnsizedType]
     );
 }
 
@@ -126,7 +126,7 @@ fn a_static_slice_of_values_is_refused() {
             contract
                 .outcomes()
                 .map(|outcome| match outcome.representability() {
-                    crate::classify::representability::Representability::Rejected(reason) => {
+                    rawr_import_vocabulary::classify::representability::Representability::Rejected(reason) => {
                         Some(reason.kind())
                     }
                     _ => None,
@@ -136,7 +136,7 @@ fn a_static_slice_of_values_is_refused() {
     assert_eq!(
         kinds,
         [
-            Some(crate::classify::representability::reject::Kind::ReferenceType),
+            Some(rawr_import_vocabulary::classify::representability::reject::Kind::ReferenceType),
             None
         ]
     );
@@ -220,9 +220,9 @@ fn a_member_of_an_opaque_std_traits_impl_is_called_through_its_std_path() {
         .flat_map(crate::classify::Outcome::implementations)
         .flat_map(crate::classify::ImplementationOutcome::associated)
         .filter_map(|outcome| match outcome.representability() {
-            crate::classify::representability::Representability::Function(plan) => {
-                plan.signature().through_std().map(str::to_owned)
-            }
+            rawr_import_vocabulary::classify::representability::Representability::Function(
+                plan,
+            ) => plan.signature().through_std().map(str::to_owned),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1514,7 +1514,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
         Policy::excluding(
             key.clone(),
             "not part of the contract",
-            api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7)
+            rawr_import_vocabulary::api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7)
         )
         .cache_identity()
         .unwrap()
@@ -1534,7 +1534,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
     let changed_policy = Policy::excluding(
         key,
         "excluded for a different Rawr policy reason",
-        api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7),
+        rawr_import_vocabulary::api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7),
     );
     assert_ne!(policy_identity, changed_policy.cache_identity().unwrap());
     let changed = graph(std::slice::from_ref(&root), changed_policy);
@@ -1551,7 +1551,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
             .outcomes()
             .next()
             .map(|outcome| outcome.representability()),
-        Some(crate::classify::representability::Representability::Excluded(_))
+        Some(rawr_import_vocabulary::classify::representability::Representability::Excluded(_))
     ));
     let changed_contract = changed
         .classify(

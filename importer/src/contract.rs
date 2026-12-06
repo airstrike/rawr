@@ -66,27 +66,34 @@ pub struct Contract<P: Phase> {
 struct Bindings {
     /// Each binding of an outcome or an item of its own ledgers, with the
     /// index of each outcome it is under.
-    own: std::collections::HashMap<crate::surface::identity::Binding, Vec<u32>>,
+    own: std::collections::HashMap<rawr_import_vocabulary::surface::identity::Binding, Vec<u32>>,
     /// Each set item's definition and implementation, at no path, with the
     /// sets that hold it, by their index in `readers`' keys.
     shared: std::collections::HashMap<
         (
             Option<rawr_identity::Definition>,
-            Option<crate::surface::identity::Implementation>,
+            Option<rawr_import_vocabulary::surface::identity::Implementation>,
         ),
         Vec<u32>,
     >,
     /// The outcomes that read each set, by the set and the export they
     /// read it at.
-    readers: std::collections::HashMap<(u32, crate::surface::identity::Export), Vec<u32>>,
+    readers: std::collections::HashMap<
+        (u32, rawr_import_vocabulary::surface::identity::Export),
+        Vec<u32>,
+    >,
     /// Each implementation an outcome's ledgers hold.
-    implementations: std::collections::HashSet<crate::surface::identity::Implementation>,
+    implementations:
+        std::collections::HashSet<rawr_import_vocabulary::surface::identity::Implementation>,
 }
 
 impl Bindings {
     /// The index of each outcome `identity`'s binding may be under, in
     /// order.
-    fn candidates(&self, identity: &crate::surface::identity::Identity) -> Vec<u32> {
+    fn candidates(
+        &self,
+        identity: &rawr_import_vocabulary::surface::identity::Identity,
+    ) -> Vec<u32> {
         let mut found = self
             .own
             .get(&identity.binding())
@@ -117,7 +124,10 @@ type Reaches = std::collections::HashMap<Box<str>, std::sync::Arc<Reach>>;
 /// What one root reaches of the others (`Contract::hidden_owner_paths`).
 struct Reach {
     /// The root's own paths, each with what it names.
-    own: std::collections::HashMap<Box<[Box<str>]>, api::identity::Definition>,
+    own: std::collections::HashMap<
+        Box<[Box<str>]>,
+        rawr_import_vocabulary::api::identity::Definition,
+    >,
     /// Each other root's prefix, root alias first, below which it names
     /// what this root names at the same path.
     prefixes: Box<[Box<[Box<str>]>]>,
@@ -208,7 +218,7 @@ impl Contract<Classified> {
         };
         let segments = segments.collect::<Vec<_>>();
         self.graph.exports().any(|outcome| {
-            let api::ledger::Path::Imported(export) = outcome else {
+            let rawr_import_vocabulary::api::ledger::Path::Imported(export) = outcome else {
                 return false;
             };
             let key = export.key();
@@ -275,7 +285,7 @@ impl Contract<Classified> {
             let unit = target.unit();
             let segment = format!(
                 "{}{}_{}",
-                api::ledger::CRATE_SEGMENT,
+                rawr_import_vocabulary::api::ledger::CRATE_SEGMENT,
                 unit.crate_name(),
                 unit.stable_crate_id()
             );
@@ -291,7 +301,10 @@ impl Contract<Classified> {
         // each root whose table reaches that crate's segment, the type at
         // the same path there.
         if reach.own.is_empty() {
-            let prefix = format!("{}{root}_", api::ledger::CRATE_SEGMENT);
+            let prefix = format!(
+                "{}{root}_",
+                rawr_import_vocabulary::api::ledger::CRATE_SEGMENT
+            );
             for (alias, segment) in self.segments() {
                 if segment
                     .strip_prefix(prefix.as_str())
@@ -323,7 +336,7 @@ impl Contract<Classified> {
         }
         let exports = || {
             self.graph.exports().filter_map(|outcome| match outcome {
-                api::ledger::Path::Imported(export) => Some(export),
+                rawr_import_vocabulary::api::ledger::Path::Imported(export) => Some(export),
                 _ => None,
             })
         };
@@ -368,11 +381,11 @@ impl Contract<Classified> {
             self.graph
                 .exports()
                 .filter_map(|outcome| match outcome {
-                    api::ledger::Path::Imported(export) => {
+                    rawr_import_vocabulary::api::ledger::Path::Imported(export) => {
                         let key = export.key();
                         let first = key.path().next()?;
                         first
-                            .starts_with(api::ledger::CRATE_SEGMENT)
+                            .starts_with(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
                             .then(|| (Box::from(key.root_alias()), Box::from(first)))
                     }
                     _ => None,
@@ -385,7 +398,7 @@ impl Contract<Classified> {
     /// starts with says about it, or `None` when that dependency was extracted
     /// whole (its exports are then complete) or is not a dependency.
     #[must_use]
-    pub fn rust_lookup(&self, path: &str) -> Option<api::ledger::Lookup> {
+    pub fn rust_lookup(&self, path: &str) -> Option<rawr_import_vocabulary::api::ledger::Lookup> {
         let mut segments = path.split("::");
         let root = segments.next()?;
         let index = self
@@ -428,7 +441,7 @@ impl Contract<Classified> {
     /// the classifier makes, which retains no support of its own.
     pub fn implementation_support(
         &self,
-        implementation: crate::surface::identity::Implementation,
+        implementation: rawr_import_vocabulary::surface::identity::Implementation,
     ) -> Option<crate::classify::SupportOutcomes<'_>> {
         let bindings = self.bindings.get_or_init(|| self.index_bindings());
         if !bindings.implementations.contains(&implementation) {
@@ -451,7 +464,7 @@ impl Contract<Classified> {
     #[doc(hidden)]
     pub fn allocation(
         &self,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Allocation, crate::surface::Error> {
         Allocation::new(self.fingerprint, self.allocation, limits)
     }
@@ -496,7 +509,7 @@ impl Contract<Classified> {
     #[must_use]
     pub fn outcome(
         &self,
-        identity: &crate::surface::identity::Identity,
+        identity: &rawr_import_vocabulary::surface::identity::Identity,
     ) -> Option<crate::classify::Outcome<'_>> {
         let bindings = self.bindings.get_or_init(|| self.index_bindings());
         bindings
@@ -511,7 +524,7 @@ impl Contract<Classified> {
     /// item's: `Text` of `Text::boxed`. `None` for an item of no type.
     pub(crate) fn owner(
         &self,
-        identity: &crate::surface::identity::Identity,
+        identity: &rawr_import_vocabulary::surface::identity::Identity,
     ) -> Option<crate::classify::Outcome<'_>> {
         let bindings = self.bindings.get_or_init(|| self.index_bindings());
         bindings
@@ -535,7 +548,10 @@ impl Contract<Classified> {
         fn walk(
             outcome: crate::classify::Outcome<'_>,
             index: u32,
-            own: &mut std::collections::HashMap<crate::surface::identity::Binding, Vec<u32>>,
+            own: &mut std::collections::HashMap<
+                rawr_import_vocabulary::surface::identity::Binding,
+                Vec<u32>,
+            >,
         ) {
             let found = own.entry(outcome.identity().binding()).or_default();
             if found.last() != Some(&index) {
@@ -594,9 +610,10 @@ impl Contract<Classified> {
     #[doc(hidden)]
     pub fn select(
         &self,
-        base: &crate::surface::identity::Identity,
+        base: &rawr_import_vocabulary::surface::identity::Identity,
         selector: rawr_identity::Selector,
-    ) -> Result<Option<crate::surface::identity::Identity>, crate::classify::Error> {
+    ) -> Result<Option<rawr_import_vocabulary::surface::identity::Identity>, crate::classify::Error>
+    {
         let Some(outcome) = self.outcome(base) else {
             return Ok(None);
         };
@@ -613,7 +630,7 @@ impl Contract<Classified> {
     #[must_use]
     pub fn accepts(
         &self,
-        base: &crate::surface::identity::Identity,
+        base: &rawr_import_vocabulary::surface::identity::Identity,
         selector: &rawr_identity::Selector,
     ) -> bool {
         self.outcome(base).is_some_and(|outcome| {
@@ -692,7 +709,7 @@ impl Allocation {
     #[cfg(feature = "test-fixtures")]
     pub(crate) fn fixture(
         contract: fingerprint::Fingerprint,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Self {
         Self {
             contract,
@@ -705,7 +722,7 @@ impl Allocation {
     pub(crate) fn new(
         contract: fingerprint::Fingerprint,
         usage: Usage,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Self, crate::surface::Error> {
         let allocation = Self {
             contract,
@@ -796,10 +813,12 @@ impl Allocation {
 
 /// A crate root module is spelled by its crate name alone, once in its own
 /// crate's fragment and crate-qualified (twice) in another's.
-fn crate_root(definition: &api::model::Definition) -> bool {
+fn crate_root(definition: &rawr_import_vocabulary::api::model::Definition) -> bool {
     let name = definition.id().unit().crate_name();
-    matches!(definition.kind(), api::model::Kind::Module)
-        && matches!(definition.display_path().count(), 1 | 2)
+    matches!(
+        definition.kind(),
+        rawr_import_vocabulary::api::model::Kind::Module
+    ) && matches!(definition.display_path().count(), 1 | 2)
         && definition.display_path().all(|segment| segment == name)
 }
 
@@ -808,7 +827,7 @@ fn crate_root(definition: &api::model::Definition) -> bool {
 /// is below that method (`classify::method_opaque_implementations`).
 fn binding_outcome<'contract>(
     outcome: crate::classify::Outcome<'contract>,
-    identity: &crate::surface::identity::Identity,
+    identity: &rawr_import_vocabulary::surface::identity::Identity,
 ) -> Option<crate::classify::Outcome<'contract>> {
     if outcome.identity().same_binding(identity)
         && outcome
@@ -831,11 +850,11 @@ mod tests {
     /// outcome and each associated outcome of its implementations.
     #[test]
     fn an_outcome_is_found_by_its_binding_as_by_a_walk() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = crate::test_fixture::graph()
             .classify(&crate::classify::Policy::standard(), &limits)
             .expect("the fixture graph classifies");
-        let walked = |identity: &crate::surface::identity::Identity| {
+        let walked = |identity: &rawr_import_vocabulary::surface::identity::Identity| {
             contract
                 .outcomes()
                 .find_map(|outcome| super::binding_outcome(outcome, identity))
@@ -864,7 +883,7 @@ mod tests {
 
     #[test]
     fn allocation_seeds_the_exact_classified_contract_authority_atomically() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let exact = Usage {
             items: limits.classified_contract_items,
             bytes: limits.classified_contract_bytes,
@@ -877,7 +896,7 @@ mod tests {
 
     #[test]
     fn classified_contract_allocation_is_isolated_from_unrelated_authorities() {
-        let standard = crate::limits::Limits::standard();
+        let standard = rawr_import_vocabulary::limits::Limits::standard();
         let mut isolated = standard;
         isolated.items = 0;
         isolated.json_bytes = 0;
@@ -904,7 +923,7 @@ mod tests {
 
     #[test]
     fn later_retain_remains_one_atomic_cumulative_transaction() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let seed = Usage {
             items: limits.classified_contract_items - 1,
             bytes: limits.classified_contract_bytes - 1,

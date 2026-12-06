@@ -18,8 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{self, model};
-use crate::classify::representability::{convert, signature};
+use crate::api;
+use rawr_import_vocabulary::api::model;
+use rawr_import_vocabulary::classify::representability::{convert, signature};
 
 /// A trait Rawr code names: its path, relative to the root, its identity,
 /// its type parameters other than `Self`, each with its default, and the
@@ -130,11 +131,11 @@ pub(crate) enum Key {
     /// A read of the graph through its accessors.
     Graph(api::reads::Read),
     /// The definition whose semantic identity this is.
-    Model(#[serde(with = "crate::hex")] [u8; 32]),
+    Model(#[serde(with = "rawr_import_vocabulary::hex")] [u8; 32]),
     /// Whether the facade declares the type of this identity.
-    Declared(#[serde(with = "crate::hex")] [u8; 32]),
+    Declared(#[serde(with = "rawr_import_vocabulary::hex")] [u8; 32]),
     /// How many parameters the facade declares this opaque type with.
-    Opaque(#[serde(with = "crate::hex")] [u8; 32]),
+    Opaque(#[serde(with = "rawr_import_vocabulary::hex")] [u8; 32]),
     /// The facade's parameterless type aliases, each with what it names.
     Aliases,
     /// The crate type aliases that are the only name of their type.
@@ -252,7 +253,10 @@ impl<'g> Models<'g> {
 
     /// The definition whose semantic identity is `identity`, read by no
     /// header.
-    pub(crate) fn id(&self, identity: &[u8; 32]) -> Option<&'g api::identity::Definition> {
+    pub(crate) fn id(
+        &self,
+        identity: &[u8; 32],
+    ) -> Option<&'g rawr_import_vocabulary::api::identity::Definition> {
         let index = *self.models.get(identity)?;
         api::reads::paused(|| self.graph.definition_at(index)).map(model::Definition::id)
     }
@@ -279,8 +283,8 @@ pub(crate) struct Headers<'g, 'f> {
     aliases_digest: std::cell::OnceCell<api::reads::Digest>,
 }
 
-fn identity(id: &api::identity::Definition) -> [u8; 32] {
-    *crate::surface::identity::of(id).as_bytes()
+fn identity(id: &rawr_import_vocabulary::api::identity::Definition) -> [u8; 32] {
+    *rawr_import_vocabulary::surface::identity::of(id).as_bytes()
 }
 
 /// A digest that stands for a yes, beside [`api::reads::ABSENT`] for a no.
@@ -342,7 +346,10 @@ impl<'g> Headers<'g, '_> {
 
     /// The std trait `id`, which the graph holds though no facade
     /// declares it, as `core::default::Default`.
-    fn std_trait(&self, id: &api::identity::Definition) -> Option<&'g model::Definition> {
+    fn std_trait(
+        &self,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<&'g model::Definition> {
         note(|| Key::Model(identity(id)));
         let index = self.models.graph.definition_index(id)?;
         api::reads::paused(|| self.models.graph.definition_at(index))
@@ -370,7 +377,7 @@ impl<'g> Headers<'g, '_> {
             model::Type::Parameter { index, .. } => convert::Type::Parameter(*index),
             // A shared `&str`, as iced's `impl Widget<..> for &str` is for:
             // Rawr's string, whose trait members the impl gives
-            // (`surface::text`). One for `&'static str` alone is for a
+            // (`rawr_import_vocabulary::surface::text`). One for `&'static str` alone is for a
             // string that lives for the program.
             model::Type::Reference {
                 lifetime,
@@ -425,7 +432,8 @@ impl<'g> Headers<'g, '_> {
         definition: &model::Definition,
         arguments: &[model::Argument],
     ) -> Option<Option<convert::Type>> {
-        use crate::classify::{option_element, result_elements, std_binding, vec_element};
+        use crate::classify::{option_element, result_elements, vec_element};
+        use rawr_import_vocabulary::classify::std_binding;
         // alloc's `String` is Rawr's string, as iced's `markdown::view`
         // gives an `impl Widget<Uri, ..>` whose `Uri` is a `String` (#917).
         if matches!(std_binding::of(definition), Some(std_binding::Std::String)) {
@@ -463,7 +471,7 @@ impl<'g> Headers<'g, '_> {
     /// A trait's type arguments other than `Self`, by its parameters.
     fn trait_arguments(
         &self,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         arguments: &[model::Argument],
     ) -> Option<Box<[convert::Type]>> {
         let model::Kind::Trait { generics, .. } = self.model(&identity(trait_id))?.kind() else {
@@ -586,7 +594,10 @@ impl<'g> Headers<'g, '_> {
     /// to one of its parameters whose associated types are each the
     /// parameter's own of the same trait at the same arguments
     /// ([`TraitHeader::reference_forwards`]).
-    fn reference_forwards(&self, trait_id: &api::identity::Definition) -> Box<[bool]> {
+    fn reference_forwards(
+        &self,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Box<[bool]> {
         let types = |arguments: &[model::Argument]| {
             arguments
                 .iter()
@@ -612,7 +623,7 @@ impl<'g> Headers<'g, '_> {
                 continue;
             };
             let written = types(arguments);
-            let forwarded = |associated: &api::identity::Definition| {
+            let forwarded = |associated: &rawr_import_vocabulary::api::identity::Definition| {
                 let Some(definition) = self.model(&identity(associated)) else {
                     return false;
                 };
@@ -742,13 +753,13 @@ impl<'g> Headers<'g, '_> {
         };
         let boxed = self.model(&identity(id)).is_some_and(|definition| {
             matches!(
-                crate::classify::std_binding::of(definition),
-                Some(crate::classify::std_binding::Std::Box)
+                rawr_import_vocabulary::classify::std_binding::of(definition),
+                Some(rawr_import_vocabulary::classify::std_binding::Std::Box)
             )
         });
         // `Box<T, A>`: its allocator is the global one.
         let Some(model::Type::TraitObject { bounds, .. }) =
-            crate::classify::std_binding::type_argument(arguments, 0)
+            rawr_import_vocabulary::classify::std_binding::type_argument(arguments, 0)
         else {
             return None;
         };
@@ -801,13 +812,13 @@ impl<'g> Headers<'g, '_> {
             .chain([output.map_or(Some(convert::Type::Unit), |output| self.ty(output))])
             .collect::<Option<Box<[_]>>>()?;
         Some(convert::Type::Nominal {
-            definition: crate::surface::identity::callable(),
+            definition: rawr_import_vocabulary::surface::identity::callable(),
             arguments,
         })
     }
 
     /// Whether `trait_id` is one of `Fn`, `FnMut` and `FnOnce`.
-    fn calls(&self, trait_id: &api::identity::Definition) -> bool {
+    fn calls(&self, trait_id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
         self.model(&identity(trait_id))
             .and_then(|definition| definition.display_path().last())
             .is_some_and(|name| matches!(name, "Fn" | "FnMut" | "FnOnce"))
@@ -867,7 +878,7 @@ impl<'g> Headers<'g, '_> {
         });
         Some(ImplBound {
             ty: self.ty(ty)?,
-            trait_identity: *crate::surface::identity::callable().as_bytes(),
+            trait_identity: *rawr_import_vocabulary::surface::identity::callable().as_bytes(),
             arguments: Box::new([self.callable(inputs, output)?]),
         })
     }
@@ -989,7 +1000,10 @@ impl<'g> Headers<'g, '_> {
     fn elaborate(
         &self,
         bounds: &[model::Predicate],
-    ) -> Vec<(api::identity::Definition, Box<[model::Argument]>)> {
+    ) -> Vec<(
+        rawr_import_vocabulary::api::identity::Definition,
+        Box<[model::Argument]>,
+    )> {
         /// Supertraits are read this deep.
         const DEPTH: usize = 8;
         let is_self = |ty: &model::Type| {
@@ -1033,7 +1047,10 @@ impl<'g> Headers<'g, '_> {
             }
         };
         read(bounds, &BTreeMap::new(), 0, &mut pending);
-        let mut seen = Vec::<(api::identity::Definition, Box<[model::Argument]>)>::new();
+        let mut seen = Vec::<(
+            rawr_import_vocabulary::api::identity::Definition,
+            Box<[model::Argument]>,
+        )>::new();
         while let Some((trait_id, arguments, depth)) = pending.pop() {
             if depth >= DEPTH
                 || seen
@@ -1147,7 +1164,7 @@ impl<'g> Headers<'g, '_> {
     fn defaulted(
         &self,
         implementation: &model::Implementation,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
     ) -> Box<[Box<str>]> {
         let name = |definition: &model::Definition| -> Option<Box<str>> {
             definition.display_path().last().map(Into::into)

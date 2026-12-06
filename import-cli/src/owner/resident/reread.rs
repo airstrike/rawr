@@ -22,7 +22,7 @@ pub struct Base {
     snapshot: source::Snapshot,
     /// The files of the program's sources, which a save edits.
     sources: BTreeSet<PathBuf>,
-    limits: rawr_import::limits::Limits,
+    limits: rawr_import_vocabulary::limits::Limits,
 }
 
 impl Base {

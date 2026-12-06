@@ -4,11 +4,11 @@ use std::fs;
 use std::path::Path;
 
 use rawr_import::cargo::config::{Dependency, Environment};
-use rawr_import::classify::representability::Representability;
 use rawr_import::classify::Policy;
 use rawr_import::extract;
 use rawr_import::process::Native;
 use rawr_import::surface::{Origin, Snapshot};
+use rawr_import_vocabulary::classify::representability::Representability;
 
 const SNAPSHOT_ENTRY: &str = "application.rs";
 const SNAPSHOT_SOURCE: &[u8] = b"exact p3 surface";

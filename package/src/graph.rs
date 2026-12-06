@@ -350,7 +350,7 @@ pub struct Graph {
     /// Each item whose kept expansion is of its text before an edit
     /// (#1040), with the derives that are due again.
     #[cfg(feature = "rust-import")]
-    stale: Vec<rawr_import::expand::Item>,
+    stale: Vec<rawr_import_vocabulary::expand::Item>,
     /// The encoded calls of dependencies' proc macros among the modules'
     /// items with no expansion yet (`item_macro`), which rustc expands in
     /// one run.
@@ -359,7 +359,7 @@ pub struct Graph {
     /// The kept expansion sources loading and expanding the graph read,
     /// which the check that loaded it hands its owner ([`Self::take_named`]).
     #[cfg(feature = "rust-import")]
-    named: rawr_import::expand::kept::Named,
+    named: rawr_import_vocabulary::expand::kept::Named,
     /// A host's one in-memory file ([`Graph::load_parsed`]), whose paths
     /// may start at any crate the host registered, as no manifest names
     /// its dependencies.
@@ -1330,7 +1330,7 @@ impl Graph {
     pub(crate) fn native_capture(
         &self,
         allocation: &mut impl rawr_runtime::host::ImportAllocation,
-    ) -> Result<std::rc::Rc<rawr_resolve::native::Capture>, rawr_import::vocabulary::Error> {
+    ) -> Result<std::rc::Rc<rawr_resolve::native::Capture>, rawr_import_vocabulary::Error> {
         rawr_resolve::native::Capture::new(self.entry_package().dependency_aliases(), allocation)
     }
 
@@ -1571,14 +1571,14 @@ impl Graph {
     #[cfg(feature = "rust-import")]
     #[doc(hidden)]
     #[must_use]
-    pub fn stale_expansions(&self) -> &[rawr_import::expand::Item] {
+    pub fn stale_expansions(&self) -> &[rawr_import_vocabulary::expand::Item] {
         &self.stale
     }
 
     /// The kept expansion sources loading and expanding the graph read so
     /// far, which the graph then names none of.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn take_named(&mut self) -> rawr_import::expand::kept::Named {
+    pub(crate) fn take_named(&mut self) -> rawr_import_vocabulary::expand::kept::Named {
         std::mem::take(&mut self.named)
     }
 
@@ -1694,10 +1694,10 @@ struct Builder<'a> {
     inherited_text: Vec<ImmutableString>,
     expanded: BTreeMap<(source::Id, Span), rawr_resolve::derive::Loaded>,
     #[cfg(feature = "rust-import")]
-    stale: Vec<rawr_import::expand::Item>,
+    stale: Vec<rawr_import_vocabulary::expand::Item>,
     /// The kept expansion sources the load read (`load_expansion`).
     #[cfg(feature = "rust-import")]
-    named: rawr_import::expand::kept::Named,
+    named: rawr_import_vocabulary::expand::kept::Named,
     /// What a runner's earlier compiles ran from source, which its load
     /// runs from source too (D1165.1).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -1733,7 +1733,7 @@ impl<'a> Builder<'a> {
             #[cfg(feature = "rust-import")]
             stale: Vec::new(),
             #[cfg(feature = "rust-import")]
-            named: rawr_import::expand::kept::Named::default(),
+            named: rawr_import_vocabulary::expand::kept::Named::default(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             carried: None,
         }
@@ -3344,7 +3344,8 @@ impl<'a> Builder<'a> {
             return Ok(());
         };
         let item_path = rawr_resolve::derive::expansion_path(modules, &derived.item).to_string();
-        let path = rawr_import::expand::source_path(&project, &item_path, &derived.written);
+        let path =
+            rawr_import_vocabulary::expand::source_path(&project, &item_path, &derived.written);
         if !self.is_file(&path) {
             return Ok(());
         }
@@ -3354,15 +3355,17 @@ impl<'a> Builder<'a> {
         // The check that loads it names it, so a passing one keeps it, as
         // it does a stale one, which is expanded again in its place.
         self.named.name(&path);
-        let resolved = match rawr_import::expand::kept(&text, &derived.text) {
-            Some(rawr_import::expand::Kept::Current(resolved)) => ImmutableString::from(resolved),
+        let resolved = match rawr_import_vocabulary::expand::kept(&text, &derived.text) {
+            Some(rawr_import_vocabulary::expand::Kept::Current(resolved)) => {
+                ImmutableString::from(resolved)
+            }
             // The item changed since it was expanded: the derive is a
             // crate's, and its expansion is due again.
-            Some(rawr_import::expand::Kept::Stale(resolved)) => {
+            Some(rawr_import_vocabulary::expand::Kept::Stale(resolved)) => {
                 let derive = (derived.written, resolved.to_owned());
                 match self.stale.iter_mut().find(|stale| stale.path == item_path) {
                     Some(stale) => stale.derives.push(derive),
-                    None => self.stale.push(rawr_import::expand::Item {
+                    None => self.stale.push(rawr_import_vocabulary::expand::Item {
                         path: item_path,
                         text: derived.text,
                         derives: vec![derive],
@@ -3372,7 +3375,7 @@ impl<'a> Builder<'a> {
             }
             None => return Ok(()),
         };
-        let helpers = rawr_import::expand::helpers(&text)
+        let helpers = rawr_import_vocabulary::expand::helpers(&text)
             .map(Into::into)
             .collect();
         let name: ImmutableString = derived

@@ -4,12 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rawr_import::cargo::config::{Dependency, Environment};
-use rawr_import::classify::representability::Representability;
 use rawr_import::classify::Policy;
 use rawr_import::extract;
 use rawr_import::process::Native;
 use rawr_import::profile;
 use rawr_import::surface::{Origin, Snapshot};
+use rawr_import_vocabulary::classify::representability::Representability;
 
 const ENTRY: &str = "application.rs";
 
@@ -119,7 +119,7 @@ impl profile::Definition<Checked> for Definition {
             .find(|definition| {
                 matches!(
                     definition.kind(),
-                    rawr_import::api::model::Kind::Struct { .. }
+                    rawr_import_vocabulary::api::model::Kind::Struct { .. }
                 ) && definition.display_path().last() == Some("Clock")
             })
             .expect("the synthetic profile finds its evidence");
@@ -295,7 +295,7 @@ fn require_outcome<'contract, B>(
     if !outcome.representability().is_demandable()
         || matches!(
             outcome.representability(),
-            rawr_import::classify::representability::Representability::Invocation(plan)
+            rawr_import_vocabulary::classify::representability::Representability::Invocation(plan)
                 if !plan.signature().parameters().is_empty()
         )
     {

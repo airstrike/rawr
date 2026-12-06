@@ -17,14 +17,15 @@ use std::ops::Range;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::{keyed, ledger, model, selected, semantic, Ledgers, StoredGraph};
+use super::{selected, semantic, Ledgers, StoredGraph};
 use crate::extract::{protocol, sidecar};
+use rawr_import_vocabulary::api::{keyed, ledger, model};
 
 /// The stored selected ledger, its ledgers read only once its unit table is.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stored<'bytes> {
-    #[serde(with = "crate::hex::option")]
+    #[serde(with = "rawr_import_vocabulary::hex::option")]
     universe: Option<[u8; 32]>,
     definitions: Box<[Range<u32>]>,
     #[serde(borrow)]
@@ -49,7 +50,7 @@ struct Stored<'bytes> {
 /// canonical body whose entries it keeps.
 pub(crate) fn preflight(
     stored: &StoredGraph,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<protocol::Preflight> {
     let selected = protocol::selected_preflight_accounted(stored.selected(), limits)?;
     let body = protocol::selected_preflight_accounted(stored.canonical(), limits)?;

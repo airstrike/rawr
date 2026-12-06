@@ -398,7 +398,7 @@ fn a_refused_limit_keeps_its_axis_and_amounts_through_the_runtime() {
     assert_eq!(refused.to_string(), limit().to_string());
     assert!(matches!(
         rawr_resolve::imported_refusal(refused),
-        rawr_import::vocabulary::Error::Limit {
+        rawr_import_vocabulary::Error::Limit {
             resource: "P2 cumulative retained items",
             limit: 7,
             actual: usize::MAX,

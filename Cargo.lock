@@ -4505,6 +4505,7 @@ dependencies = [
  "js-sys",
  "rawr-identity",
  "rawr-import",
+ "rawr-import-vocabulary",
  "rawr-location",
  "rawr-lower",
  "rawr-package",
@@ -4605,6 +4606,7 @@ dependencies = [
  "rawr-directory",
  "rawr-identity",
  "rawr-import",
+ "rawr-import-vocabulary",
  "rawr-location",
  "rawr-std-table",
  "rawr-toml",
@@ -4632,6 +4634,7 @@ dependencies = [
  "rawr-host-sources",
  "rawr-import",
  "rawr-import-generate",
+ "rawr-import-vocabulary",
  "rawr-location",
  "rawr-package",
  "rawr-resolve",
@@ -4659,12 +4662,25 @@ version = "0.5.24"
 dependencies = [
  "rawr-identity",
  "rawr-import",
+ "rawr-import-vocabulary",
  "rawr-location",
  "rawr-std-table",
  "rawr-toml-edit",
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "rawr-import-vocabulary"
+version = "0.5.24"
+dependencies = [
+ "rawr-identity",
+ "rawr-std-table",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
 ]
 
 [[package]]
@@ -4694,7 +4710,7 @@ version = "0.5.24"
 dependencies = [
  "ahash",
  "rawr-identity",
- "rawr-import",
+ "rawr-import-vocabulary",
  "rawr-resolve",
  "rawr-runtime",
  "rawr-toml-edit",
@@ -4741,6 +4757,7 @@ dependencies = [
  "once_cell",
  "rawr-identity",
  "rawr-import",
+ "rawr-import-vocabulary",
  "rawr-location",
  "rawr-lower",
  "rawr-resolve",
@@ -4786,7 +4803,7 @@ name = "rawr-resolve"
 version = "0.5.24"
 dependencies = [
  "rawr-identity",
- "rawr-import",
+ "rawr-import-vocabulary",
  "rawr-runtime",
  "serde",
  "serde_json",

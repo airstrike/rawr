@@ -13,10 +13,10 @@
 use std::sync::Arc;
 
 use crate::api;
-use crate::api::ledger;
-use crate::api::model;
 use crate::cargo;
 use crate::Result;
+use rawr_import_vocabulary::api::ledger;
+use rawr_import_vocabulary::api::model;
 
 use super::{Allocation, Catalog, EvidenceCategory, SealMode};
 

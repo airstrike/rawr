@@ -469,7 +469,9 @@ impl<'a> Parser<'a> {
             for (position, argument) in arguments.iter().enumerate() {
                 if let Some(awaited) = self.awaited_output(argument, span)? {
                     let name =
-                        rawr_import::classify::representability::signature::awaited_name(position);
+                        rawr_import_vocabulary::classify::representability::signature::awaited_name(
+                            position,
+                        );
                     parameters.insert(ImmutableString::from(&*name), awaited);
                 }
             }

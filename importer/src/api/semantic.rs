@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
 
 use super::{Error, Result};
-use crate::hex::Written;
+use rawr_import_vocabulary::hex::Written;
 
 /// The exact aggregate metadata/unit/completion digests remain in the raw
 /// Context and current resolution owner. This view retains their semantic

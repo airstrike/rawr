@@ -11,8 +11,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use rawr_import::classify::representability::convert;
 use rawr_import::surface::adapter::Plan;
+use rawr_import_vocabulary::classify::representability::convert;
 
 use super::request;
 

@@ -6,9 +6,9 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{identity, model};
 use crate::cargo;
 use crate::Result;
+use rawr_import_vocabulary::api::{identity, model};
 
 /// One independent capture: its crates' public exports with their targets,
 /// and their complete intrinsic fact payload. No API graph of the capture
@@ -38,7 +38,7 @@ pub(crate) struct Facts {
 pub(crate) struct Partition {
     pub(crate) unit: identity::Unit,
     pub(crate) native_unit: Box<str>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     pub(crate) native_inputs: [u8; 32],
     pub(crate) compiler: Box<str>,
     pub(crate) target: Box<str>,
@@ -225,7 +225,7 @@ const ENTRY_SCHEMA: u32 = 8;
 #[derive(Deserialize, Serialize)]
 pub struct Entry {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     key: [u8; 32],
     crate_name: Box<str>,
     exports: Box<[RelativeExport]>,
@@ -275,9 +275,10 @@ impl Entry {
     #[must_use]
     pub fn decode(bytes: &[u8], key: &[u8; 32]) -> Option<Self> {
         let encoded: Encoded<'_> = serde_json::from_slice(bytes).ok()?;
-        let entry: Self =
-            crate::api::units::read(encoded.units, || serde_json::from_str(encoded.entry.get()))
-                .ok()?;
+        let entry: Self = rawr_import_vocabulary::api::units::read(encoded.units, || {
+            serde_json::from_str(encoded.entry.get())
+        })
+        .ok()?;
         if &entry.key != key || entry.check().is_err() {
             return None;
         }
@@ -297,7 +298,7 @@ impl Entry {
     /// The entry, with its units in a table before it: `{"units": [..],
     /// "entry": {..}}`, which [`Encoded`] reads.
     fn encoding(&self) -> Vec<u8> {
-        let (entry, units) = crate::api::units::write(|| serde_json::to_vec(self));
+        let (entry, units) = rawr_import_vocabulary::api::units::write(|| serde_json::to_vec(self));
         let entry = entry.expect("an entry encodes as JSON");
         let units = serde_json::to_vec(&units).expect("units encode as JSON");
         let mut bytes = Vec::with_capacity(units.len() + entry.len() + 20);

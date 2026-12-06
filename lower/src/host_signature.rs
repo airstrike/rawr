@@ -1232,7 +1232,7 @@ impl<'a> Parser<'a> {
         use rawr_runtime::host::signature::Pattern;
         let module = format!("{trait_path}::__rawr_self");
         for member in self.models.host.children(&module) {
-            let path = rawr_import::surface::member::path(trait_path, &member);
+            let path = rawr_import_vocabulary::surface::member::path(trait_path, &member);
             let Some(items) = self.models.host_items(&path).map(<[_]>::to_vec) else {
                 continue;
             };
@@ -2801,7 +2801,7 @@ impl<'a> Parser<'a> {
             &[(ImmutableString, Ty, capability::Set)],
             &[ImmutableString],
         ),
-        slots: &[rawr_import::surface::instance::Slot],
+        slots: &[rawr_import_vocabulary::surface::instance::Slot],
         items: &[(u32, [u8; 32])],
         span: Span,
     ) -> Result<Option<[u8; 32]>, Error> {
@@ -2836,9 +2836,11 @@ impl<'a> Parser<'a> {
         let constants = self
             .imported_constants(item, requirements)
             .ok_or_else(|| unknown_const_argument(item, span))?;
-        Ok(Some(rawr_import::surface::instance::key_with_items(
-            &types, &constants, slots, items,
-        )))
+        Ok(Some(
+            rawr_import_vocabulary::surface::instance::key_with_items(
+                &types, &constants, slots, items,
+            ),
+        ))
     }
 
     /// The values of an imported item's const parameters, in declared
@@ -2850,7 +2852,7 @@ impl<'a> Parser<'a> {
         &self,
         item: &rawr_runtime::host::item::Definition,
         requirements: &[(ImmutableString, Ty, capability::Set)],
-    ) -> Option<Box<[rawr_import::classify::representability::convert::Constant]>> {
+    ) -> Option<Box<[rawr_import_vocabulary::classify::representability::convert::Constant]>> {
         item.signature()
             .declared_length_parameters()
             .map(|name| {
@@ -2863,14 +2865,14 @@ impl<'a> Parser<'a> {
                         ..
                     } => length,
                     Ty::Const(value) => {
-                        return rawr_import::classify::representability::convert::Constant::checked(
+                        return rawr_import_vocabulary::classify::representability::convert::Constant::checked(
                             "const", &value,
                         )
                         .ok();
                     }
                     _ => return None,
                 };
-                rawr_import::classify::representability::convert::Constant::checked(
+                rawr_import_vocabulary::classify::representability::convert::Constant::checked(
                     "usize",
                     &length.to_string(),
                 )

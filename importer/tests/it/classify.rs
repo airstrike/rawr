@@ -2,7 +2,7 @@ use crate::p2;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rawr_import::classify::representability::Representability;
+use rawr_import_vocabulary::classify::representability::Representability;
 
 #[test]
 fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
@@ -18,15 +18,15 @@ fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
             definition.display_path().last() == Some("ZERO")
                 && matches!(
                     definition.kind(),
-                    rawr_import::api::model::Kind::Const { .. }
+                    rawr_import_vocabulary::api::model::Kind::Const { .. }
                 )
                 && matches!(
                     definition.owner(),
-                    rawr_import::api::model::Owner::Implementation(_)
+                    rawr_import_vocabulary::api::model::Owner::Implementation(_)
                 )
         })
         .expect("the associated constant is a definition node of its implementation");
-    let rawr_import::api::model::Owner::Implementation(associated_owner) =
+    let rawr_import_vocabulary::api::model::Owner::Implementation(associated_owner) =
         rejected_associated.owner()
     else {
         unreachable!("the search above proves the implementation owner")
@@ -170,8 +170,8 @@ fn real_grammar_and_private_constructor_proofs_are_closed() {
         .expect("the real graph retains OpaqueFields");
     assert!(matches!(
         opaque_definition.kind(),
-        rawr_import::api::model::Kind::Struct { fields, .. }
-            if fields.form() == rawr_import::api::model::FieldForm::Record
+        rawr_import_vocabulary::api::model::Kind::Struct { fields, .. }
+            if fields.form() == rawr_import_vocabulary::api::model::FieldForm::Record
                 && !fields.public_complete()
                 && fields.public_fields().len() == 1
                 && fields.public_fields()[0].name() == "visible"
@@ -182,8 +182,8 @@ fn real_grammar_and_private_constructor_proofs_are_closed() {
         .expect("the real graph retains the tuple support definition");
     assert!(matches!(
         alias_target.kind(),
-        rawr_import::api::model::Kind::Struct { fields, .. }
-            if fields.form() == rawr_import::api::model::FieldForm::Tuple
+        rawr_import_vocabulary::api::model::Kind::Struct { fields, .. }
+            if fields.form() == rawr_import_vocabulary::api::model::FieldForm::Tuple
                 && fields.public_complete()
                 && fields.public_fields().len() == 1
     ));
@@ -193,10 +193,10 @@ fn real_grammar_and_private_constructor_proofs_are_closed() {
         .expect("the real graph retains the tuple enum variant");
     assert!(matches!(
         variant_surface.kind(),
-        rawr_import::api::model::Kind::Enum { variants, .. }
+        rawr_import_vocabulary::api::model::Kind::Enum { variants, .. }
             if variants.len() == 1
                 && variants[0].field_set().form()
-                    == rawr_import::api::model::FieldForm::Tuple
+                    == rawr_import_vocabulary::api::model::FieldForm::Tuple
     ));
 
     let opaque = p2::outcome(contract, "facade_a", &["OpaqueFields"]);
@@ -211,7 +211,7 @@ fn real_grammar_and_private_constructor_proofs_are_closed() {
     assert!(matches!(
         p2::outcome(contract, "facade_a", &["ImplSurface"]).representability(),
         Representability::Struct(plan)
-            if plan.form() == rawr_import::api::model::FieldForm::Unit
+            if plan.form() == rawr_import_vocabulary::api::model::FieldForm::Unit
                 && plan.constructible()
                 && plan.constructor().is_some()
     ));
@@ -220,7 +220,7 @@ fn real_grammar_and_private_constructor_proofs_are_closed() {
     assert!(matches!(
         external_alias.representability(),
         Representability::Struct(plan)
-            if plan.form() == rawr_import::api::model::FieldForm::Tuple
+            if plan.form() == rawr_import_vocabulary::api::model::FieldForm::Tuple
                 && plan.constructor().is_some()
     ));
     // A field whose type only another crate exports resolves through that

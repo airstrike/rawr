@@ -10,8 +10,8 @@ pub(crate) mod native_tests;
 
 use super::Reuse;
 use crate::reload;
-use rawr_import::classify::representability::convert;
 use rawr_import::runner::manifest::{self, coverage};
+use rawr_import_vocabulary::classify::representability::convert;
 use rawr_runtime::{diagnostic, host, Scope, Span};
 use sha2::{Digest as _, Sha256};
 
@@ -982,7 +982,7 @@ fn spelled(ty: &convert::Type, registry: &host::Registry) -> String {
     };
     let named = |definition: &Definition| {
         let bytes = definition.as_bytes();
-        rawr_import::surface::identity::std_path(bytes)
+        rawr_import_vocabulary::surface::identity::std_path(bytes)
             .map(|path| format!("std::{path}"))
             .or_else(|| {
                 registry

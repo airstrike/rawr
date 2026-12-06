@@ -464,7 +464,7 @@ impl<'a> Parser<'a> {
             .filter(|(bounded, _)| Ty::from_resolved(bounded).is_text())
             .filter_map(|(_, bound)| bound.opaque_trait())
             .filter(|trait_path| {
-                let text = rawr_import::surface::text::path(trait_path, member);
+                let text = rawr_import_vocabulary::surface::text::path(trait_path, member);
                 self.models.host_items(&text).is_some()
                     || self.models.provided.iter().any(|key| {
                         let Some(function) = self.models.functions_by_key.get(key) else {

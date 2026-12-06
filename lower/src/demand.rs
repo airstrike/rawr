@@ -722,7 +722,7 @@ fn read_one(
     ),
     (templates, key): (&Templates<'_>, &rawr_runtime::item::Key),
     fixed: &[(ImmutableString, Ty)],
-) -> Result<kept::Found, rawr_import::vocabulary::Error> {
+) -> Result<kept::Found, rawr_import_vocabulary::Error> {
     let Some(template) = templates.get(key) else {
         return Ok(kept::Found::default());
     };
@@ -919,7 +919,7 @@ mod tests {
     #[test]
     fn the_pass_keeps_each_use_its_reads_find_once_at_the_first_place() {
         use rawr_identity::{Definition, Selector};
-        use rawr_import::classify::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let used = |types: &[Type], at: usize| rawr_resolve::imported_use::ImportedUse {
             source: rawr_runtime::program::source::Id::from_index(at),
             path: "iced::widget::text".into(),

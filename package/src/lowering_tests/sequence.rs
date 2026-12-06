@@ -24,7 +24,7 @@ fn run(source: &str, values: &mut Vec<String>) -> Result<Dynamic, String> {
 }
 
 fn register_strings() {
-    use rawr_import::classify::representability::convert::{Builtin, Type};
+    use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
     let key = serde_json::to_vec(&Type::Sequence {
         element: Box::new(Type::Builtin(Builtin::String)),
         owned: true,

@@ -3,7 +3,7 @@
 //! IntoParallelRefIterator<'data> for I where &'data I:
 //! IntoParallelIterator` gives `[T]` its `par_iter` through
 //! `IntoParallelIterator`'s `impl<'data, T: Sync + 'data> .. for &'data
-//! [T]` (`surface::slice`).
+//! [T]` (`rawr_import_vocabulary::surface::slice`).
 //!
 //! The member is the blanket impl's function at `I = [T]`: a function of
 //! the slice's borrow, `fn par_iter<'data, T: Sync + 'data>(&'data [T]) ->
@@ -12,7 +12,9 @@
 //! `Self::Iter` to `<&'data I as IntoParallelIterator>::Iter` and that to
 //! the slice impl's `Iter<'data, T>`.
 
-use super::{api, model, representability, Context, Error, Failure, OutcomeEvidence};
+use super::{api, Context, Error, Failure, OutcomeEvidence};
+use rawr_import_vocabulary::api::model;
+use rawr_import_vocabulary::classify::representability;
 
 /// An application of a blanket impl to slices: the impl of the bound's
 /// trait for `&[T]` it goes through, and the bound's lifetime.
@@ -29,7 +31,7 @@ impl Context<'_> {
     pub(super) fn slice_application(
         &self,
         blanket: &model::Implementation,
-        target: &api::identity::Definition,
+        target: &rawr_import_vocabulary::api::identity::Definition,
     ) -> Option<Application<'_>> {
         let this = blanket_parameter(blanket)?;
         if !matches!(blanket.trait_ref(), model::Trait::Trait { id, .. } if id == target)
@@ -127,7 +129,7 @@ impl Context<'_> {
                 .collect::<Vec<_>>();
             Ok(Representability::FunctionItem(
                 item.with_inferred(&inferred, 0)
-                    .with_instance(crate::surface::slice::instance())
+                    .with_instance(rawr_import_vocabulary::surface::slice::instance())
                     .with_through(Some(through)),
             ))
         })();
@@ -363,7 +365,10 @@ fn compose(
 
 /// Whether `trait_id` is one of the sizedness traits rustc gives every
 /// parameter, as `MetaSized` of a `?Sized` one.
-fn sizedness(graph: &api::Graph, trait_id: &api::identity::Definition) -> bool {
+fn sizedness(
+    graph: &api::Graph,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
+) -> bool {
     matches!(
         super::definition_name(graph, trait_id),
         Some("Sized" | "MetaSized" | "PointeeSized")
@@ -442,8 +447,12 @@ fn given_named(given: &[(&str, &model::Type)], name: &str) -> Option<model::Type
 
 /// What a projection reads as, by its trait, its associated type's name and
 /// its arguments, when the impl it is read through gives it.
-type Resolve<'a> =
-    dyn Fn(&api::identity::Definition, &str, &[model::Argument]) -> Option<model::Type> + 'a;
+type Resolve<'a> = dyn Fn(
+        &rawr_import_vocabulary::api::identity::Definition,
+        &str,
+        &[model::Argument],
+    ) -> Option<model::Type>
+    + 'a;
 
 /// `ty` with each projection `resolve` gives a type for, by its trait, its
 /// associated type's name and its arguments, read as that type, itself
@@ -508,7 +517,7 @@ fn project(graph: &api::Graph, ty: &model::Type, resolve: &Resolve<'_>) -> Optio
 /// by index to the type `types` gives, and each lifetime to the one
 /// `lifetimes` gives. A parameter either leaves out stays as it is.
 struct Rewrite<'a> {
-    owner: &'a api::identity::Definition,
+    owner: &'a rawr_import_vocabulary::api::identity::Definition,
     types: &'a dyn Fn(u32) -> Option<model::Type>,
     lifetimes: &'a dyn Fn(&model::Lifetime) -> Option<model::Lifetime>,
 }

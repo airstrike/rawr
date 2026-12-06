@@ -16,7 +16,6 @@ extern crate alloc;
 pub mod api;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod bridge;
-pub mod class;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod classify;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -25,9 +24,6 @@ pub mod crate_demand;
 mod error;
 pub mod expand;
 pub mod generator;
-mod hex;
-pub mod lends;
-pub mod limits;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod profile;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -39,7 +35,6 @@ pub mod supervisor;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod surface;
 pub mod universe;
-pub mod vocabulary;
 #[cfg_attr(not(test), allow(dead_code))]
 mod xid;
 

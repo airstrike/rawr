@@ -234,7 +234,7 @@ pub(crate) struct Expansion {
     pub(crate) selected_target: Box<str>,
     pub(crate) dependency_directories: Box<[PathBuf]>,
     /// Each alias, the artifact it names and that artifact's digest.
-    pub(crate) externs: Box<[crate::expand::Extern]>,
+    pub(crate) externs: Box<[rawr_import_vocabulary::expand::Extern]>,
 }
 
 impl Expansion {
@@ -242,7 +242,7 @@ impl Expansion {
         selected_target: &str,
         directories: &[PathBuf],
         entries: &[Entry<Sealed>],
-        macros: Box<[crate::expand::Extern]>,
+        macros: Box<[rawr_import_vocabulary::expand::Extern]>,
     ) -> Self {
         let externs = entries
             .iter()
@@ -3683,7 +3683,10 @@ mod tests {
     /// Sidecar documents append and read without a JSON bound.
     #[test]
     fn sidecar_documents_append_and_read_unbounded() {
-        assert_eq!(crate::limits::process::CAPTURE_BYTES, 256 * 1024 * 1024);
+        assert_eq!(
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
+            256 * 1024 * 1024
+        );
         let mut allocation = Allocation::new(&Limits::standard());
         let mut bytes = Vec::new();
         append(&mut bytes, b"]}", &mut allocation).expect("the document appends");

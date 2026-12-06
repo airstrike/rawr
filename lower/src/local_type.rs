@@ -1094,13 +1094,14 @@ impl<'a> Parser<'a> {
             self.next();
             let (member, member_span) = self.expect_qualified_name()?;
             let span = Span::new(name_span.start(), text_end(member_span.start(), &member));
-            let projected = rawr_import::surface::opaque::parameter_projection(path, &member)
-                .filter(|projected| self.models.host.source_type(projected).is_some())
-                .ok_or_else(|| Error::UnknownMember {
-                    owner: name.clone(),
-                    member: member.clone(),
-                    reference: span,
-                })?;
+            let projected =
+                rawr_import_vocabulary::surface::opaque::parameter_projection(path, &member)
+                    .filter(|projected| self.models.host.source_type(projected).is_some())
+                    .ok_or_else(|| Error::UnknownMember {
+                        owner: name.clone(),
+                        member: member.clone(),
+                        reference: span,
+                    })?;
             (projected, span)
         } else {
             (path.to_owned(), name_span)

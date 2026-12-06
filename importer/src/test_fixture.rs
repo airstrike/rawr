@@ -1,4 +1,5 @@
-use crate::api::{self, identity, ledger, model};
+use crate::api;
+use rawr_import_vocabulary::api::{identity, ledger, model};
 
 const ICED_SOURCE: &str = "git+https://github.com/iced-rs/iced?rev=be88873d38544455e26c7a104eb757da2cbbac6b#be88873d38544455e26c7a104eb757da2cbbac6b";
 /// Return a deterministic extracted graph for cross-crate proof tests.
@@ -1231,7 +1232,7 @@ pub fn derive_exports() -> api::Graph {
         )
     };
     let derive = || ledger::Reason::UnsupportedPublicPath {
-        compiler_kind: crate::api::ledger::DERIVE_MACRO.into(),
+        compiler_kind: rawr_import_vocabulary::api::ledger::DERIVE_MACRO.into(),
     };
     let exports = vec![
         ledger::Path::Rejected {

@@ -6,39 +6,31 @@ use serde::ser::SerializeSeq as _;
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 
+use rawr_import_vocabulary::surface::{application, identity, instance};
+
 use crate::contract::{Classified, Contract};
 
 pub mod adapter;
-pub mod application;
 pub mod builder;
-pub mod callable;
 pub mod facade;
 pub mod headers;
-pub mod identity;
-pub mod instance;
 pub(crate) mod joined;
 #[cfg(not(target_arch = "wasm32"))]
 mod kept;
-pub mod member;
-pub mod object;
-pub mod opaque;
 #[cfg(not(target_arch = "wasm32"))]
 mod resolution;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runner;
-pub mod scalar;
-pub mod slice;
 mod stand_in;
-pub mod text;
 
 pub use resolution::Resolution;
 
 pub(crate) const SURFACE_SCHEMA: u32 = 8;
 
 fn has_unresolved_structural_parameters(
-    representability: &crate::classify::representability::Representability,
+    representability: &rawr_import_vocabulary::classify::representability::Representability,
 ) -> bool {
-    use crate::classify::representability::Representability;
+    use rawr_import_vocabulary::classify::representability::Representability;
 
     match representability {
         // A struct whose every parameter has a default is reached at that
@@ -116,7 +108,7 @@ impl Serialize for Snapshot {
     where
         S: serde::Serializer,
     {
-        crate::hex::serialize(&self.0, serializer)
+        rawr_import_vocabulary::hex::serialize(&self.0, serializer)
     }
 }
 
@@ -307,7 +299,7 @@ pub(crate) struct Inputs {
 
 #[cfg(feature = "test-fixtures")]
 impl<B> Request<B> {
-    pub(crate) fn fixture(brand: B, limits: &crate::limits::Limits) -> Self {
+    pub(crate) fn fixture(brand: B, limits: &rawr_import_vocabulary::limits::Limits) -> Self {
         let contract = crate::contract::fingerprint::Fingerprint([0x43; 32]);
         Self {
             _brand: brand,
@@ -407,7 +399,7 @@ impl<'contract> Accepted<'contract> {
 #[derive(Serialize)]
 struct Canonical<'a> {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     contract: &'a [u8; 32],
     snapshot: Snapshot,
     entries: &'a [Entry],
@@ -420,9 +412,9 @@ struct Canonical<'a> {
 #[serde(deny_unknown_fields)]
 struct StoredCanonical {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     contract: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     snapshot: [u8; 32],
     entries: Box<[Entry]>,
     builders: Box<[builder::Plan]>,
@@ -433,7 +425,7 @@ struct StoredCanonical {
 #[derive(Serialize)]
 struct SurfaceCanonical<'a> {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     contract: &'a [u8; 32],
     entries: UniqueIdentities<'a>,
     builders: &'a [builder::Plan],
@@ -474,7 +466,7 @@ impl Snapshot {
     /// Start exact, length-framed hashing of canonically ordered Rawr inputs.
     #[doc(hidden)]
     #[must_use]
-    pub fn builder(limits: &crate::limits::Limits) -> SnapshotBuilder {
+    pub fn builder(limits: &rawr_import_vocabulary::limits::Limits) -> SnapshotBuilder {
         SnapshotBuilder {
             digest: Sha256::new(),
             entry: false,
@@ -841,7 +833,7 @@ impl Contract<Classified> {
         &self,
         brand: B,
         snapshot: Snapshot,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Compiler<'_, B>, Error> {
         let allocation = self.allocation(limits)?;
         self.compiler_with_allocation(brand, snapshot, limits, allocation)
@@ -853,7 +845,7 @@ impl Contract<Classified> {
         &self,
         brand: B,
         snapshot: Snapshot,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
         mut allocation: crate::contract::Allocation,
     ) -> Result<Compiler<'_, B>, Error> {
         if !allocation.matches(self.fingerprint()) {
@@ -1022,11 +1014,11 @@ impl<'contract, B> Compiler<'contract, B> {
         let structure = matches!(
             (outcome.representability(), &selector),
             (
-                crate::classify::representability::Representability::Struct(_),
+                rawr_import_vocabulary::classify::representability::Representability::Struct(_),
                 rawr_identity::Selector::StructConstructor(_)
                     | rawr_identity::Selector::StructField(_)
             ) | (
-                crate::classify::representability::Representability::Enum(_),
+                rawr_import_vocabulary::classify::representability::Representability::Enum(_),
                 rawr_identity::Selector::EnumVariant { .. }
             )
         );
@@ -1136,9 +1128,9 @@ impl<'contract, B> Compiler<'contract, B> {
     #[doc(hidden)]
     pub fn carry(
         &mut self,
-        owner: crate::classify::representability::convert::Type,
+        owner: rawr_import_vocabulary::classify::representability::convert::Type,
         trait_identity: [u8; 32],
-        arguments: Box<[crate::classify::representability::convert::Type]>,
+        arguments: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
     ) {
         self.carried.push(joined::Goal::new(
             owner,
@@ -1348,10 +1340,10 @@ impl<'contract, B> Compiler<'contract, B> {
 /// The signature of the form of the plan `instance` takes
 /// (`instance::Arguments::form`).
 fn demanded_signature<'plan>(
-    representability: &'plan crate::classify::representability::Representability,
+    representability: &'plan rawr_import_vocabulary::classify::representability::Representability,
     instance: &instance::Arguments,
-) -> Option<&'plan crate::classify::representability::signature::Signature> {
-    use crate::classify::representability::Representability;
+) -> Option<&'plan rawr_import_vocabulary::classify::representability::signature::Signature> {
+    use rawr_import_vocabulary::classify::representability::Representability;
     if let Some(item) = instance.form(representability) {
         return Some(item.signature());
     }
@@ -1368,7 +1360,7 @@ fn validate_function_items(
     instance: &mut instance::Arguments,
     event_rules: Option<&crate::profile::contract::EventProjectionRules>,
 ) -> Result<(), Error> {
-    use crate::classify::representability::{convert, Representability};
+    use rawr_import_vocabulary::classify::representability::{convert, Representability};
     let signature =
         demanded_signature(outcome.representability(), instance).ok_or(Error::InstanceMismatch)?;
     let expected = signature
@@ -1403,12 +1395,12 @@ fn validate_function_items(
         // So is one that takes a future, as `Task::future` is where a
         // script future fills the callable's input: the adapter polls the
         // input's script future for it (#551).
-        let selectable = |signature: &crate::classify::representability::signature::Signature| {
+        let selectable = |signature: &rawr_import_vocabulary::classify::representability::signature::Signature| {
             signature.parameters().iter().all(|parameter| {
                 matches!(
                     parameter.kind(),
-                    crate::classify::representability::signature::Kind::Type
-                        | crate::classify::representability::signature::Kind::Future
+                    rawr_import_vocabulary::classify::representability::signature::Kind::Type
+                        | rawr_import_vocabulary::classify::representability::signature::Kind::Future
                 )
             })
         };
@@ -1439,7 +1431,8 @@ fn validate_function_items(
             .parameters()
             .iter()
             .filter(|parameter| {
-                parameter.kind() != crate::classify::representability::signature::Kind::Future
+                parameter.kind()
+                    != rawr_import_vocabulary::classify::representability::signature::Kind::Future
             })
             .count();
         if typed != selected.identity().types().len()
@@ -1493,7 +1486,8 @@ fn validate_function_items(
                 .parameters()
                 .iter()
                 .filter(|formal| {
-                    formal.kind() == crate::classify::representability::signature::Kind::Type
+                    formal.kind()
+                        == rawr_import_vocabulary::classify::representability::signature::Kind::Type
                 })
                 .position(|formal| formal.index() == *parameter)
                 .ok_or(Error::InstanceMismatch)?;
@@ -1551,7 +1545,7 @@ fn validate_function_items(
 fn concrete_message(
     instance: &instance::Arguments,
     position: usize,
-) -> Result<&crate::classify::representability::convert::Type, Error> {
+) -> Result<&rawr_import_vocabulary::classify::representability::convert::Type, Error> {
     instance
         .types()
         .get(position)
@@ -1565,14 +1559,14 @@ fn concrete_message(
 fn event_projection(
     contract: &Contract<Classified>,
     outcome: crate::classify::Outcome<'_>,
-    plan: &crate::classify::representability::callable::Invocation,
+    plan: &rawr_import_vocabulary::classify::representability::callable::Invocation,
     mapper: &instance::EventMapper,
     rules: &crate::profile::contract::EventProjectionRules,
     message_parameter: u32,
-    message: &crate::classify::representability::convert::Type,
+    message: &rawr_import_vocabulary::classify::representability::convert::Type,
 ) -> Result<instance::EventProjection, Error> {
-    use crate::api::model;
-    use crate::classify::representability::convert::Type;
+    use rawr_import_vocabulary::api::model;
+    use rawr_import_vocabulary::classify::representability::convert::Type;
 
     let Type::ProfileMessage { mapper: seal, .. } = message else {
         return Err(Error::InstanceMismatch);
@@ -1683,7 +1677,7 @@ fn event_projection(
 fn exact_model_definition<'graph>(
     graph: &'graph crate::api::Graph,
     identity: &rawr_identity::Definition,
-) -> Result<&'graph crate::api::model::Definition, Error> {
+) -> Result<&'graph rawr_import_vocabulary::api::model::Definition, Error> {
     let mut candidates = graph
         .definitions()
         .filter(|definition| identity::of(definition.id()) == *identity);
@@ -1695,16 +1689,16 @@ fn exact_model_definition<'graph>(
 }
 
 fn definition_type(
-    ty: &crate::api::model::Type,
-    definition: &crate::api::model::Definition,
+    ty: &rawr_import_vocabulary::api::model::Type,
+    definition: &rawr_import_vocabulary::api::model::Definition,
 ) -> bool {
-    matches!(ty, crate::api::model::Type::Definition { id, .. } if id == definition.id())
+    matches!(ty, rawr_import_vocabulary::api::model::Type::Definition { id, .. } if id == definition.id())
 }
 
 fn definition_generics(
-    definition: &crate::api::model::Definition,
-) -> Option<&crate::api::model::Generics> {
-    use crate::api::model::Kind;
+    definition: &rawr_import_vocabulary::api::model::Definition,
+) -> Option<&rawr_import_vocabulary::api::model::Generics> {
+    use rawr_import_vocabulary::api::model::Kind;
     match definition.kind() {
         Kind::Struct { generics, .. }
         | Kind::Union { generics, .. }
@@ -1724,16 +1718,16 @@ fn definition_generics(
 }
 
 fn type_parameter(
-    definition: &crate::api::model::Definition,
+    definition: &rawr_import_vocabulary::api::model::Definition,
     position: usize,
-) -> Result<&crate::api::model::Parameter, Error> {
+) -> Result<&rawr_import_vocabulary::api::model::Parameter, Error> {
     definition_generics(definition)
         .into_iter()
-        .flat_map(crate::api::model::Generics::parameters)
+        .flat_map(rawr_import_vocabulary::api::model::Generics::parameters)
         .filter(|parameter| {
             matches!(
                 parameter.kind(),
-                crate::api::model::ParameterKind::Type { .. }
+                rawr_import_vocabulary::api::model::ParameterKind::Type { .. }
             )
         })
         .nth(position)
@@ -1741,17 +1735,17 @@ fn type_parameter(
 }
 
 fn first_type_parameter(
-    definition: &crate::api::model::Definition,
-) -> Result<&crate::api::model::Parameter, Error> {
+    definition: &rawr_import_vocabulary::api::model::Definition,
+) -> Result<&rawr_import_vocabulary::api::model::Parameter, Error> {
     type_parameter(definition, 0)
 }
 
 fn definition_argument<'value>(
-    ty: &'value crate::api::model::Type,
-    definition: &crate::api::model::Definition,
-    parameter: &crate::api::model::Parameter,
-) -> Option<&'value crate::api::model::Type> {
-    let crate::api::model::Type::Definition { id, arguments } = ty else {
+    ty: &'value rawr_import_vocabulary::api::model::Type,
+    definition: &rawr_import_vocabulary::api::model::Definition,
+    parameter: &rawr_import_vocabulary::api::model::Parameter,
+) -> Option<&'value rawr_import_vocabulary::api::model::Type> {
+    let rawr_import_vocabulary::api::model::Type::Definition { id, arguments } = ty else {
         return None;
     };
     if id != definition.id() {
@@ -1765,18 +1759,17 @@ fn definition_argument<'value>(
                 .then_some(argument)
         })
         .and_then(|argument| match argument {
-            crate::api::model::Argument::Type(ty) => Some(ty),
-            crate::api::model::Argument::Lifetime(_) | crate::api::model::Argument::Const(_) => {
-                None
-            }
+            rawr_import_vocabulary::api::model::Argument::Type(ty) => Some(ty),
+            rawr_import_vocabulary::api::model::Argument::Lifetime(_)
+            | rawr_import_vocabulary::api::model::Argument::Const(_) => None,
         })
 }
 
 fn trait_argument<'value>(
-    arguments: &'value [crate::api::model::Argument],
-    definition: &crate::api::model::Definition,
-    parameter: &crate::api::model::Parameter,
-) -> Option<&'value crate::api::model::Type> {
+    arguments: &'value [rawr_import_vocabulary::api::model::Argument],
+    definition: &rawr_import_vocabulary::api::model::Definition,
+    parameter: &rawr_import_vocabulary::api::model::Parameter,
+) -> Option<&'value rawr_import_vocabulary::api::model::Type> {
     definition_generics(definition)?
         .parameters()
         .zip(arguments.iter().skip(1))
@@ -1785,10 +1778,9 @@ fn trait_argument<'value>(
                 .then_some(argument)
         })
         .and_then(|argument| match argument {
-            crate::api::model::Argument::Type(ty) => Some(ty),
-            crate::api::model::Argument::Lifetime(_) | crate::api::model::Argument::Const(_) => {
-                None
-            }
+            rawr_import_vocabulary::api::model::Argument::Type(ty) => Some(ty),
+            rawr_import_vocabulary::api::model::Argument::Lifetime(_)
+            | rawr_import_vocabulary::api::model::Argument::Const(_) => None,
         })
 }
 
@@ -1814,7 +1806,8 @@ fn predicate_proofs(
             .parameters()
             .iter()
             .filter(|parameter| {
-                parameter.kind() == crate::classify::representability::signature::Kind::Type
+                parameter.kind()
+                    == rawr_import_vocabulary::classify::representability::signature::Kind::Type
             })
             .position(|parameter| parameter.index() == predicate.parameter())
             .ok_or(Error::InstanceMismatch)?;
@@ -1847,7 +1840,7 @@ fn predicate_proofs(
         let Some(completed) = completed else {
             continue;
         };
-        let crate::api::model::ScalarPredicateOutcome::Positive {
+        let rawr_import_vocabulary::api::model::ScalarPredicateOutcome::Positive {
             implementation: proven,
         } = completed.outcome()
         else {
@@ -1858,7 +1851,7 @@ fn predicate_proofs(
             if implementation.id() != proven {
                 continue;
             }
-            if implementation.polarity() != crate::api::model::Polarity::Positive
+            if implementation.polarity() != rawr_import_vocabulary::api::model::Polarity::Positive
                 || implementation.generics().parameters().len() != 0
                 || implementation.generics().predicates().len() != 0
                 || !implementation
@@ -1867,7 +1860,9 @@ fn predicate_proofs(
             {
                 continue;
             }
-            let crate::api::model::Trait::Trait { id, .. } = implementation.trait_ref() else {
+            let rawr_import_vocabulary::api::model::Trait::Trait { id, .. } =
+                implementation.trait_ref()
+            else {
                 continue;
             };
             if identity::of(id) != predicate.trait_definition()
@@ -1888,10 +1883,10 @@ fn predicate_proofs(
 }
 
 fn scalar_predicate_type(
-    ty: &crate::classify::representability::convert::Type,
-) -> Option<crate::api::model::Scalar> {
-    use crate::api::model::Scalar;
-    use crate::classify::representability::convert::{Builtin, Type};
+    ty: &rawr_import_vocabulary::classify::representability::convert::Type,
+) -> Option<rawr_import_vocabulary::api::model::Scalar> {
+    use rawr_import_vocabulary::api::model::Scalar;
+    use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
     match ty {
         Type::Unit => Some(Scalar::Unit),
         Type::Builtin(Builtin::Bool) => Some(Scalar::Bool),
@@ -1903,11 +1898,11 @@ fn scalar_predicate_type(
 }
 
 fn model_type_matches(
-    model: &crate::api::model::Type,
-    converted: &crate::classify::representability::convert::Type,
+    model: &rawr_import_vocabulary::api::model::Type,
+    converted: &rawr_import_vocabulary::classify::representability::convert::Type,
 ) -> bool {
-    use crate::api::model::{Argument, Type as Model};
-    use crate::classify::representability::convert::{Builtin, Type};
+    use rawr_import_vocabulary::api::model::{Argument, Type as Model};
+    use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
     match (model, converted) {
         (Model::Tuple(members), Type::Unit) => members.is_empty(),
         (Model::Primitive(name), Type::Builtin(expected)) => {
@@ -1957,7 +1952,7 @@ impl<B> Demand<Sealed, B> {
         brand: B,
         contract: &Contract<Classified>,
         snapshot: Snapshot,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Self, Error> {
         Self::replay_with(
             bytes,
@@ -2011,7 +2006,7 @@ impl<B> Demand<Sealed, B> {
         brand: B,
         resolution: &Resolution,
         snapshot: Snapshot,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Self, Error> {
         if <[u8; 32]>::from(Sha256::digest(bytes)) != *resolution.demand() {
             return Err(Error::Canonical);
@@ -2065,7 +2060,7 @@ impl<B> Demand<Sealed, B> {
         api: crate::api::Fingerprint,
         mut allocation: crate::contract::Allocation,
         snapshot: Snapshot,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
         resolve: impl FnOnce(&StoredCanonical, &mut Vec<adapter::Plan>) -> Result<(), Error>,
     ) -> Result<Self, Error> {
         let stored: StoredCanonical =
@@ -2325,9 +2320,9 @@ impl From<rawr_identity::Allocation> for Error {
     }
 }
 
-impl From<crate::vocabulary::Error> for Error {
-    fn from(error: crate::vocabulary::Error) -> Self {
-        use crate::vocabulary::Error as Vocabulary;
+impl From<rawr_import_vocabulary::Error> for Error {
+    fn from(error: rawr_import_vocabulary::Error) -> Self {
+        use rawr_import_vocabulary::Error as Vocabulary;
         match error {
             Vocabulary::Allocation => Self::Allocation,
             Vocabulary::IndexOverflow => Self::IndexOverflow,
@@ -2404,16 +2399,20 @@ impl Write for Hashed {
 #[cfg(test)]
 mod tests {
     use super::adapter::{Declaration, Operation};
-    use super::{identity, Error, Origin, Snapshot};
+    use super::{Error, Origin, Snapshot};
     use crate::classify::Policy;
+    use rawr_import_vocabulary::surface::identity;
 
     fn contract() -> crate::Contract<crate::Classified> {
         crate::test_fixture::graph()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("fixture graph classifies")
     }
 
-    fn snapshot(contents: &[u8], limits: &crate::limits::Limits) -> Snapshot {
+    fn snapshot(contents: &[u8], limits: &rawr_import_vocabulary::limits::Limits) -> Snapshot {
         let mut builder = Snapshot::builder(limits);
         builder
             .entry("/fixture/Cargo.toml")
@@ -2428,9 +2427,12 @@ mod tests {
         retained_bytes: usize,
         retained_items: usize,
         string_bytes: usize,
-    ) -> crate::limits::Limits {
-        let mut limits =
-            crate::limits::Limits::fixture(retained_bytes, retained_items, string_bytes);
+    ) -> rawr_import_vocabulary::limits::Limits {
+        let mut limits = rawr_import_vocabulary::limits::Limits::fixture(
+            retained_bytes,
+            retained_items,
+            string_bytes,
+        );
         limits.classified_contract_items = retained_items;
         limits.classified_contract_bytes = retained_bytes;
         limits
@@ -2438,7 +2440,7 @@ mod tests {
 
     #[test]
     fn body_change_rebinds_demand_without_changing_its_surface() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = contract();
         let identity = contract
             .outcomes()
@@ -2469,7 +2471,7 @@ mod tests {
 
     #[test]
     fn cached_demand_replays_exact_entries_plans_fingerprint_and_allocation() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = contract();
         let identity = contract
             .outcomes()
@@ -2506,20 +2508,22 @@ mod tests {
 
     #[test]
     fn sealed_demand_retains_one_exact_plan_per_unique_operation() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = contract();
         let outcomes = contract.outcomes().collect::<Vec<_>>();
         let structure = outcomes[0];
         let enumeration = outcomes[1];
         let constant = outcomes[2];
         let function = outcomes[3];
-        let crate::classify::representability::Representability::Struct(structure_plan) =
-            structure.representability()
+        let rawr_import_vocabulary::classify::representability::Representability::Struct(
+            structure_plan,
+        ) = structure.representability()
         else {
             panic!("fixture structure is representable")
         };
-        let crate::classify::representability::Representability::Enum(enumeration_plan) =
-            enumeration.representability()
+        let rawr_import_vocabulary::classify::representability::Representability::Enum(
+            enumeration_plan,
+        ) = enumeration.representability()
         else {
             panic!("fixture enum is representable")
         };
@@ -2610,7 +2614,7 @@ mod tests {
             plan.operation(),
             Operation::StructConstructor {
                 parameters,
-                form: crate::api::model::FieldForm::Record,
+                form: rawr_import_vocabulary::api::model::FieldForm::Record,
                 fields,
                 ..
             } if parameters.is_empty() && fields.len() == 2
@@ -2625,8 +2629,8 @@ mod tests {
                     && field.span().byte_range() == (10..14)
                     && matches!(
                         field.ty(),
-                        crate::classify::representability::convert::Type::Builtin(
-                            crate::classify::representability::convert::Builtin::I64
+                        rawr_import_vocabulary::classify::representability::convert::Type::Builtin(
+                            rawr_import_vocabulary::classify::representability::convert::Builtin::I64
                         )
                     )
         )));
@@ -2635,7 +2639,7 @@ mod tests {
             Operation::EnumVariant {
                 parameters,
                 name,
-                form: crate::api::model::FieldForm::Tuple,
+                form: rawr_import_vocabulary::api::model::FieldForm::Tuple,
                 fields,
                 ..
             } if parameters.is_empty() && name.as_ref() == "Count" && fields.len() == 1
@@ -2645,8 +2649,8 @@ mod tests {
             Operation::Constant { ty, value, .. }
                 if matches!(
                     ty,
-                    crate::classify::representability::convert::Type::Builtin(
-                        crate::classify::representability::convert::Builtin::I64
+                    rawr_import_vocabulary::classify::representability::convert::Type::Builtin(
+                        rawr_import_vocabulary::classify::representability::convert::Builtin::I64
                     )
                 ) && value
                     .as_ref()
@@ -2662,7 +2666,7 @@ mod tests {
 
     #[test]
     fn unresolved_generic_structure_is_rejected_before_demand_or_adapter() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         // A struct whose every parameter has a default is reached at that
         // instance, as iced's `Rectangle<T = f32>` is `Rectangle<f32>`.
         let contract = crate::test_fixture::iced_profile()
@@ -2690,7 +2694,7 @@ mod tests {
             .outcomes()
             .find(|outcome| outcome.name() == "Pair")
             .expect("fixture has one generic Pair");
-        let crate::classify::representability::Representability::Struct(plan) =
+        let rawr_import_vocabulary::classify::representability::Representability::Struct(plan) =
             outcome.representability()
         else {
             panic!("Pair is a structural outcome")
@@ -2722,7 +2726,7 @@ mod tests {
             ),
             Err(Error::UnconstrainedGeneric)
         ));
-        let empty = super::instance::Arguments::new(
+        let empty = rawr_import_vocabulary::surface::instance::Arguments::new(
             Box::default(),
             Box::default(),
             Box::default(),
@@ -2755,7 +2759,7 @@ mod tests {
 
     #[test]
     fn exact_receiver_plan_and_surface_fingerprint_remain_stable() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = crate::test_fixture::representability_families()
             .classify(&Policy::standard(), &limits)
             .expect("receiver fixture classifies");
@@ -2789,7 +2793,7 @@ mod tests {
 
     #[test]
     fn adapter_plan_allocation_accepts_its_exact_usage() {
-        let standard = crate::limits::Limits::standard();
+        let standard = rawr_import_vocabulary::limits::Limits::standard();
         let contract = contract();
         let identity = contract
             .outcomes()
@@ -2797,7 +2801,7 @@ mod tests {
             .expect("fixture function exists")
             .identity()
             .to_identity();
-        let seal = |limits: &crate::limits::Limits| {
+        let seal = |limits: &rawr_import_vocabulary::limits::Limits| {
             let mut compiler = contract
                 .compiler((), snapshot(b"plan allocation", limits), limits)
                 .expect("allocation compiler starts");
@@ -2817,7 +2821,7 @@ mod tests {
 
     #[test]
     fn demand_is_sorted_and_deduplicated() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = contract();
         let identities = contract
             .outcomes()
@@ -2845,7 +2849,7 @@ mod tests {
 
     #[test]
     fn snapshot_and_origin_reject_noncanonical_evidence() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let mut order = Snapshot::builder(&limits);
         order.entry("e").unwrap();
         order.file("b", b"").unwrap();
@@ -2863,17 +2867,25 @@ mod tests {
     #[test]
     fn export_position_is_not_semantic_identity() {
         let graph = crate::test_fixture::graph();
-        let crate::api::ledger::Path::Imported(original) =
+        let rawr_import_vocabulary::api::ledger::Path::Imported(original) =
             graph.exports().next().expect("fixture export")
         else {
             panic!("fixture starts with imported export");
         };
-        let relocated = crate::api::ledger::Export::new(
+        let relocated = rawr_import_vocabulary::api::ledger::Export::new(
             original.key().clone(),
             original.target().clone(),
             original.aliases().cloned().collect(),
             original.reexports().cloned().collect(),
-            crate::api::model::Span::new("elsewhere.rs".into(), 80, 90, 8, 0, 8, 10),
+            rawr_import_vocabulary::api::model::Span::new(
+                "elsewhere.rs".into(),
+                80,
+                90,
+                8,
+                0,
+                8,
+                10,
+            ),
         );
         assert_eq!(
             identity::Export::imported(original),
@@ -2884,7 +2896,10 @@ mod tests {
     #[test]
     fn closed_selectors_produce_distinct_operation_identities() {
         let contract = crate::test_fixture::graph()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("fixture classifies");
         let base = contract
             .outcomes()

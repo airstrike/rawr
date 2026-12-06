@@ -78,7 +78,7 @@ fn contract() -> crate::Contract<crate::Classified> {
     crate::test_fixture::graph()
         .classify(
             &crate::classify::Policy::standard(),
-            &crate::limits::Limits::standard(),
+            &rawr_import_vocabulary::limits::Limits::standard(),
         )
         .expect("fixture graph classifies")
 }
@@ -174,7 +174,7 @@ fn a_second_seal_reads_no_trait_impl_again() {
             .compiler(
                 (),
                 crate::surface::Snapshot::from_rawr_digest([1; 32]),
-                &crate::limits::Limits::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
             )
             .expect("the fixture compiler opens");
         compiler.carry(

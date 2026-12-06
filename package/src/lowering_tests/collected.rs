@@ -1,7 +1,7 @@
 //! Same-pass executable lowering and imported-use parity checks.
 
 use crate::Compiler;
-use rawr_import::classify::representability::convert;
+use rawr_import_vocabulary::classify::representability::convert;
 use rawr_lower::fixtures::{program, selector};
 use rawr_lower::ImportedOutput;
 use rawr_resolve::imported_use::ImportedUse;
@@ -144,7 +144,7 @@ fn instance(used: &ImportedUse) -> [u8; 32] {
         .iter()
         .map(|function| (function.position, function.selector.fingerprint()))
         .collect::<Vec<_>>();
-    rawr_import::surface::instance::key_with_items(
+    rawr_import_vocabulary::surface::instance::key_with_items(
         &used.types,
         &used.constants,
         &used.slots,
@@ -326,7 +326,7 @@ fn executable_use_collection_preserves_original_cumulative_allocation() {
         assert!(matches!(
             lower(&engine, program(&engine, CALLS), &mut allocation),
             Err(rawr_resolve::ImportedFailure::Surface(
-                rawr_import::vocabulary::Error::Allocation
+                rawr_import_vocabulary::Error::Allocation
             ))
         ));
     }
@@ -335,7 +335,7 @@ fn executable_use_collection_preserves_original_cumulative_allocation() {
     assert!(matches!(
         lower(&engine, program(&engine, CALLS), &mut original),
         Err(rawr_resolve::ImportedFailure::Surface(
-            rawr_import::vocabulary::Error::Allocation
+            rawr_import_vocabulary::Error::Allocation
         ))
     ));
     assert!(
@@ -1019,7 +1019,7 @@ pub fn run() -> i64 {
     let mut runtime = host::runtime::Builder::new(instance_facade());
     let mut keys = std::collections::BTreeSet::new();
     for used in &collected.uses {
-        let key = rawr_import::surface::instance::key_with_constants(
+        let key = rawr_import_vocabulary::surface::instance::key_with_constants(
             &used.types,
             &used.constants,
             &used.slots,

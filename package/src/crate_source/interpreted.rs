@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use rawr_identity::Selector;
-use rawr_import::classify::representability::convert::Type;
+use rawr_import_vocabulary::classify::representability::convert::Type;
 
 use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;
@@ -444,7 +444,7 @@ pub(crate) fn held(path: &str, registry: &rawr_runtime::host::Registry) -> bool 
 /// own member, as rustc writes it, and a provided one runs from source
 /// (D1144.5).
 fn item_path(using: &ImportedUse) -> Vec<String> {
-    rawr_import::surface::member::written(&using.path)
+    rawr_import_vocabulary::surface::member::written(&using.path)
         .split("::")
         .map(String::from)
         .collect()

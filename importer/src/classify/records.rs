@@ -136,7 +136,7 @@ enum Kind {
 #[derive(Serialize)]
 struct Stored<C> {
     schema: u32,
-    units: Box<[Arc<api::identity::Unit>]>,
+    units: Box<[Arc<rawr_import_vocabulary::api::identity::Unit>]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bodies: Option<Box<serde_json::value::RawValue>>,
     contents: C,
@@ -246,20 +246,25 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
             match &*field {
                 "schema" => current = map.next_value::<u32>()? == self.kind.schema(),
                 "units" if current => {
-                    units = Some(map.next_value::<Box<[Arc<api::identity::Unit>]>>()?);
+                    units = Some(
+                        map.next_value::<Box<[Arc<rawr_import_vocabulary::api::identity::Unit>]>>(
+                        )?,
+                    );
                 }
                 "bodies" if current => {
                     let Some(units) = units.clone() else {
                         return Err(de::Error::missing_field("units"));
                     };
-                    bodies = Some(api::units::read(units, || map.next_value::<Bodies>())?);
+                    bodies = Some(rawr_import_vocabulary::api::units::read(units, || {
+                        map.next_value::<Bodies>()
+                    })?);
                 }
                 "contents" if current => {
                     let (Some(units), Some(contents)) = (units.take(), contents.take()) else {
                         return Err(de::Error::missing_field("units"));
                     };
                     let bodies = bodies.take().unwrap_or_default();
-                    read = Some(api::units::read(units, || {
+                    read = Some(rawr_import_vocabulary::api::units::read(units, || {
                         bodies.read(|| map.next_value_seed(contents))
                     })?);
                 }
@@ -462,7 +467,7 @@ impl Sources {
     /// settlement no longer names, when a registry, a git commit or the
     /// toolchain gives it, no path package is in its closure, and rawr's
     /// home keeps entries.
-    fn unit_entry(&self, unit: &api::identity::Unit) -> Entry {
+    fn unit_entry(&self, unit: &rawr_import_vocabulary::api::identity::Unit) -> Entry {
         let selected = self.crates.iter().find(|krate| {
             krate.crate_name == unit.crate_name()
                 && krate.stable_crate_id.as_deref() == Some(unit.stable_crate_id())
@@ -720,7 +725,10 @@ impl Loaded {
 /// whole identity, after its crate's name, and for a Cargo crate, of what
 /// `flags` give its package, which it compiles with and its identity
 /// doesn't name. A sysroot crate comes built: no project's flags change it.
-fn unit_key(unit: &api::identity::Unit, flags: &super::flags::Flags) -> Option<Box<str>> {
+fn unit_key(
+    unit: &rawr_import_vocabulary::api::identity::Unit,
+    flags: &super::flags::Flags,
+) -> Option<Box<str>> {
     let identity = serde_json::to_vec(unit).ok()?;
     let mut digest = Sha256::new();
     digest.update(b"rawr.classified.unit/v1\0");
@@ -736,7 +744,7 @@ fn unit_key(unit: &api::identity::Unit, flags: &super::flags::Flags) -> Option<B
 /// Which entry keeps each item's record.
 struct Owners<'g> {
     /// The entry of each unit seen, by the unit's place in memory.
-    units: HashMap<*const api::identity::Unit, Entry>,
+    units: HashMap<*const rawr_import_vocabulary::api::identity::Unit, Entry>,
     surface: BTreeMap<rawr_identity::Definition, Entry>,
     /// The entry of the crate each root alias selects.
     roots: BTreeMap<&'g str, Entry>,
@@ -770,13 +778,13 @@ impl<'g> Owners<'g> {
             let entry = owners.unit(id.shared_unit());
             owners
                 .surface
-                .insert(crate::surface::identity::of(id), entry);
+                .insert(rawr_import_vocabulary::surface::identity::of(id), entry);
         }
         owners
     }
 
     /// The entry of `unit`, found once.
-    fn unit(&mut self, unit: &Arc<api::identity::Unit>) -> Entry {
+    fn unit(&mut self, unit: &Arc<rawr_import_vocabulary::api::identity::Unit>) -> Entry {
         self.units
             .entry(Arc::as_ptr(unit))
             .or_insert_with(|| self.sources.unit_entry(unit))
@@ -784,7 +792,7 @@ impl<'g> Owners<'g> {
     }
 
     /// The entry that keeps what belongs to the item `id`.
-    fn definition(&self, id: &api::identity::Definition) -> Entry {
+    fn definition(&self, id: &rawr_import_vocabulary::api::identity::Definition) -> Entry {
         self.units
             .get(&Arc::as_ptr(id.shared_unit()))
             .cloned()
@@ -900,7 +908,7 @@ fn encode<T: Serialize>(kind: Kind, contents: &T) -> io::Result<Vec<u8>> {
     // The text serde_json writes is JSON: it is kept as written, never
     // parsed again. The bodies are written inside the units' table, as
     // their units take places there too.
-    let (encoded, units) = api::units::write(|| {
+    let (encoded, units) = rawr_import_vocabulary::api::units::write(|| {
         let (contents, bodies) = Bodies::write(|| serde_json::value::to_raw_value(contents));
         let bodies = if bodies.is_empty() {
             None
@@ -986,7 +994,7 @@ mod tests {
             return;
         }
         let directory = scratch("records");
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         for (index, graph) in [
             crate::test_fixture::iced_profile(),
@@ -1068,7 +1076,7 @@ mod tests {
             return;
         }
         let directory = scratch("wanted");
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         let graph = crate::test_fixture::iced_profile();
         let other = crate::test_fixture::native_shapes();
@@ -1158,7 +1166,7 @@ mod tests {
     /// stays with the project, as a path crate does (#2235).
     #[test]
     fn a_registry_crate_reaching_a_path_package_keeps_its_records_in_the_project() {
-        use crate::api::identity::{Authority, Compilation, Package, Unit};
+        use rawr_import_vocabulary::api::identity::{Authority, Compilation, Package, Unit};
         let registry = "registry+https://github.com/rust-lang/crates.io-index";
         let unit = |name: &str, source: &str| {
             let id = format!("{source}#{name}@1.0.0");
@@ -1218,7 +1226,9 @@ mod tests {
     /// root's.
     #[test]
     fn a_projects_own_paths_are_kept_in_its_own_entry() {
-        use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
+        use rawr_import_vocabulary::api::identity::{
+            Authority, Compilation, Definition, Namespace, Package, Unit,
+        };
         let source = "registry+https://github.com/rust-lang/crates.io-index";
         let unit = Unit::new(
             Authority::Cargo(Package::new(
@@ -1243,8 +1253,11 @@ mod tests {
         );
         let shared = sources.unit_entry(&unit);
         assert!(shared.shared(), "a registry crate's entry is shared");
-        let item =
-            crate::surface::identity::of(&Definition::new(unit, "1".into(), Namespace::Type));
+        let item = rawr_import_vocabulary::surface::identity::of(&Definition::new(
+            unit,
+            "1".into(),
+            Namespace::Type,
+        ));
         let owners = super::Owners {
             units: HashMap::new(),
             surface: BTreeMap::from([(item, shared.clone())]),
@@ -1263,7 +1276,7 @@ mod tests {
     /// (D1153.7).
     #[test]
     fn a_crate_s_entry_is_keyed_by_its_project_s_flags() {
-        use crate::api::identity::{Authority, Compilation, Package, Unit};
+        use rawr_import_vocabulary::api::identity::{Authority, Compilation, Package, Unit};
         let source = "registry+https://github.com/rust-lang/crates.io-index";
         let unit = |name: &str| {
             Unit::new(

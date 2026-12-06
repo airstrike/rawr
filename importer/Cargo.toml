@@ -40,6 +40,7 @@ memchr = { version = "2", default-features = false, features = ["std"] }
 rawr-location = { path = "../location" }
 rawr-canonical = { path = "../canonical" }
 rawr-identity = { path = "../identity" }
+rawr-import-vocabulary = { path = "vocabulary" }
 rawr-toml = { path = "../toml" }
 rawr-std-table = { path = "../std-table" }
 semver = "1"

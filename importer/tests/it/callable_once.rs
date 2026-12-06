@@ -1,7 +1,7 @@
 use crate::p4;
 
-use rawr_import::classify::representability::Representability;
-use rawr_import::surface::callable::{once, Class, Error};
+use rawr_import_vocabulary::classify::representability::Representability;
+use rawr_import_vocabulary::surface::callable::{once, Class, Error};
 
 #[test]
 fn real_fn_once_uses_private_consumed_state() {

@@ -4,8 +4,8 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::Catalog;
-use crate::api::model;
-use crate::surface::identity;
+use rawr_import_vocabulary::api::model;
+use rawr_import_vocabulary::surface::identity;
 
 /// Raw input supplied by the consuming resolver, after lexical name resolution.
 /// This does not infer a prelude from the source edition.

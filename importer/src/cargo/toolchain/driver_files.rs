@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 pub const SOURCES: [&str; 11] = [
     "driver/build.rs",
     "driver/src",
-    "src/expand/request.rs",
+    "vocabulary/src/expand/request.rs",
     "src/record.rs",
     "src/uses.rs",
     "src/extract/engine.rs",

@@ -60,7 +60,7 @@ fn a_crates_derive_expands_through_the_pinned_nightly() {
 fn expand_in(root: &Path) {
     crate::support::driver();
     use rawr_import::expand::launch;
-    use rawr_import::expand::{directory, Item};
+    use rawr_import_vocabulary::expand::{directory, Item};
     let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target =
         rawr_resolve::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();

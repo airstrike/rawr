@@ -587,8 +587,8 @@ mod tests {
     #[test]
     fn a_use_at_a_type_of_its_own_stands_in_where_the_floor_holds_the_stand_in() {
         use super::coverage::Use;
-        use crate::classify::representability::{convert::Type, object};
         use rawr_identity::{Definition, Selector};
+        use rawr_import_vocabulary::classify::representability::{convert::Type, object};
         let nominal = |byte| Type::Nominal {
             definition: Definition::authenticated([byte; 32]),
             arguments: Box::default(),

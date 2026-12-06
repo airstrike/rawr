@@ -443,7 +443,8 @@ impl Dependency {
         // `rawr run` does for a program without dependencies.
         // `browser-debugger` is the browser universe's debugger build's
         // alone (D1071).
-        let debugger = crate::universe::debugged().then(|| Box::<str>::from("browser-debugger"));
+        let debugger = rawr_import_vocabulary::universe::debugged()
+            .then(|| Box::<str>::from("browser-debugger"));
         let features: Box<[Box<str>]> = debugger
             .into_iter()
             .chain(["debugging", "rust-import", "std"].map(Box::<str>::from))
@@ -1043,7 +1044,10 @@ impl Provenance {
         let mut env_sources = Vec::new();
         for candidate in &candidates {
             if matches!(candidate.state, State::Present(_)) {
-                let bytes = read_config(&candidate.path, crate::limits::process::TAIL_BYTES)?;
+                let bytes = read_config(
+                    &candidate.path,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
+                )?;
                 // A byte is a conservative upper bound for every retained TOML
                 // node and byte.  Prove the complete owned DOM before parsing.
                 let mut document = parse_config(&candidate.path, &bytes)?;
@@ -1176,7 +1180,10 @@ impl Provenance {
         self.projection
             .revalidate(&self.environment, command, limits)?;
         for candidate in &self.candidates {
-            let current = candidate_state(&candidate.path, crate::limits::process::TAIL_BYTES)?;
+            let current = candidate_state(
+                &candidate.path,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
+            )?;
             let equal = match (&candidate.state, current) {
                 (State::Absent, State::Absent) => true,
                 (State::Present(expected), State::Present(actual)) => *expected == actual,

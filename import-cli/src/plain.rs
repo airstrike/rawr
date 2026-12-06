@@ -433,8 +433,8 @@ fn acquire(
 fn prove(
     graph: &rawr_package::Graph,
     facts: &Facts,
-    call: &rawr_import::surface::application::Call,
-    applications: &mut Vec<rawr_import::surface::application::Application>,
+    call: &rawr_import_vocabulary::surface::application::Call,
+    applications: &mut Vec<rawr_import_vocabulary::surface::application::Application>,
 ) -> Result<(), Proof> {
     use crate::Error;
     rawr_import::progress::phase("proving a crate call's application");
@@ -444,12 +444,11 @@ fn prove(
     let application = catalog
         .prove_call(call, &graph.rust_edition())
         .map_err(|rejection| Proof::Rejected(rejection.to_string()))?;
-    if applications
-        .iter()
-        .any(|known: &rawr_import::surface::application::Application| {
+    if applications.iter().any(
+        |known: &rawr_import_vocabulary::surface::application::Application| {
             known.call().key() == call.key()
-        })
-    {
+        },
+    ) {
         return Err(Proof::Failed(Error::other(
             "the check rejected an imported call it was already given",
         )));
@@ -469,7 +468,7 @@ fn expand(
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
 ) -> Result<bool, crate::Error> {
-    use rawr_import::expand;
+    use rawr_import_vocabulary::expand;
     let project = graph.entry_package().root();
     let pending = error
         .rust_expansions()
@@ -504,8 +503,8 @@ pub fn refresh_expansions(
     if stale.is_empty() {
         return Ok(false);
     }
-    let directory = rawr_import::expand::directory(graph.entry_package().root());
-    let Some(basis) = rawr_import::expand::Basis::kept(&directory) else {
+    let directory = rawr_import_vocabulary::expand::directory(graph.entry_package().root());
+    let Some(basis) = rawr_import_vocabulary::expand::Basis::kept(&directory) else {
         return Ok(false);
     };
     keep_expansions(
@@ -522,13 +521,13 @@ pub fn refresh_expansions(
 /// source beside its item, against [`expansion_basis`].
 fn keep_expansions(
     graph: &rawr_package::Graph,
-    items: &[rawr_import::expand::Item],
+    items: &[rawr_import_vocabulary::expand::Item],
     basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
 ) -> Result<(), crate::Error> {
     use crate::Error;
-    use rawr_import::expand;
+    use rawr_import_vocabulary::expand;
     let project = graph.entry_package().root();
     let directory = expand::directory(project);
     let roots = items
@@ -538,8 +537,9 @@ fn keep_expansions(
         .collect::<Vec<_>>();
     let (basis, native) = expansion_basis(graph, basis, &roots, cargo, limits)?;
     let edition = graph.rust_edition();
-    let expanded = expand::launch::items(items, &basis, &edition, &directory, &native, limits)
-        .map_err(Error::other)?;
+    let expanded =
+        rawr_import::expand::launch::items(items, &basis, &edition, &directory, &native, limits)
+            .map_err(Error::other)?;
     for (item, expanded) in items.iter().zip(&expanded) {
         expand::keep_sources(project, item, &basis, expanded).map_err(Error::other)?;
     }
@@ -559,7 +559,7 @@ fn expand_calls(
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
 ) -> Result<bool, crate::Error> {
-    use rawr_import::expand::call;
+    use rawr_import_vocabulary::expand::call;
     let project = graph.entry_package().root();
     let pending = error
         .rust_macro_calls()
@@ -581,7 +581,7 @@ fn expand_calls(
 /// [`expansion_basis`].
 fn keep_calls(
     graph: &rawr_package::Graph,
-    calls: &[rawr_import::expand::call::Call],
+    calls: &[rawr_import_vocabulary::expand::call::Call],
     basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
@@ -607,12 +607,12 @@ fn keep_calls(
 /// resolution's harness again once an expansion needs it.
 #[derive(Clone, Default)]
 struct Given {
-    basis: Option<rawr_import::expand::Basis>,
+    basis: Option<rawr_import_vocabulary::expand::Basis>,
     shared: Option<rawr_import::cargo::Expander>,
 }
 
 impl Given {
-    fn built(basis: rawr_import::expand::Basis) -> Self {
+    fn built(basis: rawr_import_vocabulary::expand::Basis) -> Self {
         Self {
             basis: Some(basis),
             shared: None,
@@ -631,9 +631,15 @@ fn expansion_basis(
     roots: &[&str],
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
-) -> Result<(rawr_import::expand::Basis, rawr_import::process::Native), crate::Error> {
+) -> Result<
+    (
+        rawr_import_vocabulary::expand::Basis,
+        rawr_import::process::Native,
+    ),
+    crate::Error,
+> {
     use crate::Error;
-    use rawr_import::expand;
+    use rawr_import_vocabulary::expand;
     let directory = expand::directory(graph.entry_package().root());
     let environment = Environment::capture().map_err(Error::other)?;
     let layout = graph
@@ -665,7 +671,8 @@ fn expansion_basis(
         .or_else(|| expand::Basis::kept(&directory).filter(names_roots))
     {
         Some(basis) => basis,
-        None => expand::launch::capture(request, cargo, &native, limits).map_err(Error::other)?,
+        None => rawr_import::expand::launch::capture(request, cargo, &native, limits)
+            .map_err(Error::other)?,
     };
     basis.keep(&directory).map_err(Error::other)?;
     Ok((basis, native))
@@ -1176,8 +1183,8 @@ fn prepare_round(
             shared: prepared.expander(),
         };
         if let Some(built) = &basis.basis {
-            let retired =
-                rawr_import::expand::kept::retire(&project, built).map_err(Error::other)?;
+            let retired = rawr_import_vocabulary::expand::kept::retire(&project, built)
+                .map_err(Error::other)?;
             if !retired.calls.is_empty() {
                 keep_calls(
                     &graph,
@@ -1333,7 +1340,7 @@ fn prepare_round(
                     // cache replayed read none, so it removes none.
                     Ok(completed) if passed => {
                         rawr_import::progress::phase("pruning the kept expansions");
-                        rawr_import::expand::kept::prune(&project, checked.named())
+                        rawr_import_vocabulary::expand::kept::prune(&project, checked.named())
                             .map_err(Error::other)?;
                         completed
                     }

@@ -2,7 +2,7 @@
 
 use std::mem::size_of;
 
-use super::{identity, ledger, model};
+use rawr_import_vocabulary::api::{identity, ledger, model};
 
 /// Conservative decoder work, distinct from the exact retained graph audit.
 #[derive(Default)]

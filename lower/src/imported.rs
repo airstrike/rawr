@@ -83,7 +83,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
     let mut reused = BTreeSet::new();
     // The kept expansion sources the bodies lowered again read, which the
     // lowerings name once the checks give them back.
-    let mut named = rawr_import::expand::kept::Named::new();
+    let mut named = rawr_import_vocabulary::expand::kept::Named::new();
     // What each source lowered again found so far, and whether each of its
     // bodies lowered.
     let mut lowered_sources = BTreeMap::<rawr_runtime::program::source::Id, (Finding, bool)>::new();
@@ -124,7 +124,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         let mut charges = Vec::new();
         let mut reads = Vec::new();
         let looked = looked.entry(source).or_default();
-        let mut lower = |recover: bool, failure: &mut Option<rawr_import::vocabulary::Error>| {
+        let mut lower = |recover: bool, failure: &mut Option<rawr_import_vocabulary::Error>| {
             let mut recording = kept::Recording {
                 inner: &mut *allocation,
                 charges: Vec::new(),
@@ -276,12 +276,12 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
 fn one_spelling(uses: &mut [ImportedUse]) {
     type Instance<'u> = (
         &'u rawr_identity::Selector,
-        &'u [rawr_import::classify::representability::convert::Type],
-        &'u [rawr_import::classify::representability::convert::Constant],
+        &'u [rawr_import_vocabulary::classify::representability::convert::Type],
+        &'u [rawr_import_vocabulary::classify::representability::convert::Constant],
         &'u [rawr_resolve::imported_use::ImportedFunctionUse],
         &'u [rawr_resolve::imported_use::ImportedMapperUse],
         bool,
-        &'u [rawr_import::surface::instance::Slot],
+        &'u [rawr_import_vocabulary::surface::instance::Slot],
         Option<[u8; 32]>,
         Option<&'u str>,
     );
@@ -655,7 +655,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
                         .as_ref()
                         .expect("an opaque function declares its output");
                     let mut lower =
-                        |recover: bool, failure: &mut Option<rawr_import::vocabulary::Error>| {
+                        |recover: bool, failure: &mut Option<rawr_import_vocabulary::Error>| {
                             let mut parser = Parser::for_function(
                                 engine,
                                 &body_source,
@@ -703,7 +703,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
                         definition.body(),
                     );
                     let mut lower =
-                        |recover: bool, failure: &mut Option<rawr_import::vocabulary::Error>| {
+                        |recover: bool, failure: &mut Option<rawr_import_vocabulary::Error>| {
                             let mut parser = match Parser::for_method(
                                 engine,
                                 &body_source,
@@ -2541,7 +2541,7 @@ pub struct Dropped {
 pub struct NativeImpl {
     pub owner: Box<str>,
     pub program: Box<str>,
-    pub script: rawr_import::surface::instance::ScriptImpl,
+    pub script: rawr_import_vocabulary::surface::instance::ScriptImpl,
 }
 
 /// The programs of a universe runner's crate (#1000), each a module with
@@ -2562,7 +2562,7 @@ impl Programs {
             mains: Box::default(),
             sources: BTreeMap::new(),
         };
-        if !rawr_import::universe::enabled() {
+        if !rawr_import_vocabulary::universe::enabled() {
             return programs;
         }
         programs.mains = program
@@ -2618,7 +2618,7 @@ impl Programs {
 pub(super) fn body<T>(
     lowered: Result<T, Error>,
     more: Vec<Error>,
-    allocation_failure: &mut Option<rawr_import::vocabulary::Error>,
+    allocation_failure: &mut Option<rawr_import_vocabulary::Error>,
     source: rawr_runtime::program::source::Id,
     missed: &mut Option<LoweringFailure>,
 ) -> Result<Option<T>, rawr_resolve::ImportedFailure> {
@@ -2658,7 +2658,7 @@ pub(super) fn again<T>(
 pub(super) fn recovered_result<T>(
     lowered: Result<T, Error>,
     more: Vec<Error>,
-    allocation_failure: &mut Option<rawr_import::vocabulary::Error>,
+    allocation_failure: &mut Option<rawr_import_vocabulary::Error>,
     source: rawr_runtime::program::source::Id,
 ) -> Result<T, rawr_resolve::ImportedFailure> {
     match imported_result(lowered, allocation_failure, source) {
@@ -2696,7 +2696,7 @@ pub(super) fn missing<T>(
 #[cfg(feature = "rust-import")]
 pub(super) fn imported_result<T>(
     result: Result<T, Error>,
-    allocation_failure: &mut Option<rawr_import::vocabulary::Error>,
+    allocation_failure: &mut Option<rawr_import_vocabulary::Error>,
     source: rawr_runtime::program::source::Id,
 ) -> Result<T, rawr_resolve::ImportedFailure> {
     match result {
@@ -2827,8 +2827,8 @@ pub(super) fn native_impl(
     path: &str,
     arguments: &[resolved::Type],
     instance: Option<&super::instances::ImplInstance>,
-) -> Result<rawr_import::surface::instance::ScriptImpl, rawr_resolve::ImportedFailure> {
-    use rawr_import::surface::instance::{ImplReceiver, ScriptImpl, ScriptImplFunction};
+) -> Result<rawr_import_vocabulary::surface::instance::ScriptImpl, rawr_resolve::ImportedFailure> {
+    use rawr_import_vocabulary::surface::instance::{ImplReceiver, ScriptImpl, ScriptImplFunction};
     {
         let generics = match instance {
             Some(_) => Vec::new(),
@@ -2865,14 +2865,14 @@ pub(super) fn native_impl(
                 holds_value(&converted).then(|| {
                     (
                         rawr_runtime::resolved::full_type_name(ty),
-                        rawr_import::classify::representability::convert::Type::Script {
+                        rawr_import_vocabulary::classify::representability::convert::Type::Script {
                             path: format!(
                                 "{krate}::{}",
                                 rawr_runtime::program::model::associated_path(owner, &name.text)
                             )
                             .into(),
                             arguments: Box::default(),
-                            holder: rawr_import::classify::representability::convert::Holder::Proxy,
+                            holder: rawr_import_vocabulary::classify::representability::convert::Holder::Proxy,
                         },
                     )
                 })
@@ -2897,7 +2897,7 @@ pub(super) fn native_impl(
                 && let Some(proxy) = proxy(target)
             {
                 return Ok(
-                    rawr_import::classify::representability::convert::Type::Borrowed {
+                    rawr_import_vocabulary::classify::representability::convert::Type::Borrowed {
                         mutable: *mutable,
                         ty: Box::new(proxy),
                     },
@@ -3002,7 +3002,9 @@ pub(super) fn native_impl(
                         .collect::<Result<Box<[_]>, _>>()?,
                     match &function.output {
                         Some(_) => convert(definition.output())?,
-                        None => rawr_import::classify::representability::convert::Type::Unit,
+                        None => {
+                            rawr_import_vocabulary::classify::representability::convert::Type::Unit
+                        }
                     },
                 ),
                 None => (
@@ -3019,7 +3021,9 @@ pub(super) fn native_impl(
                     match &function.output {
                         Some(output) if output.has_opaque() => convert(definition.output())?,
                         Some(output) => convert(output)?,
-                        None => rawr_import::classify::representability::convert::Type::Unit,
+                        None => {
+                            rawr_import_vocabulary::classify::representability::convert::Type::Unit
+                        }
                     },
                 ),
             };
@@ -3029,7 +3033,7 @@ pub(super) fn native_impl(
             for generic in function.opaque.iter() {
                 let mut bounds = Vec::with_capacity(generic.bounds.len());
                 for bound in generic.bounds.iter() {
-                    bounds.push(rawr_import::surface::instance::ImplBound::new(
+                    bounds.push(rawr_import_vocabulary::surface::instance::ImplBound::new(
                         bound.path.as_str().into(),
                         bound.lifetimes.iter().map(lifetime_text).collect(),
                         bound
@@ -3039,7 +3043,7 @@ pub(super) fn native_impl(
                             .collect::<Result<Box<[_]>, _>>()?,
                     ));
                 }
-                generics.push(rawr_import::surface::instance::ImplGeneric::new(
+                generics.push(rawr_import_vocabulary::surface::instance::ImplGeneric::new(
                     generic.name.as_str().into(),
                     bounds.into_boxed_slice(),
                 ));

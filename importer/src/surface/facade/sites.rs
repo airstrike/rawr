@@ -16,7 +16,8 @@ use super::{
     abi_site, alias_site, definition, operation_site, projection_source_site, AbiSite, AliasSite,
     OperationSite, ProjectionSourceSite,
 };
-use crate::api::{self, ledger, model};
+use crate::api;
+use rawr_import_vocabulary::api::{ledger, model};
 
 const DOMAIN: &[u8] = b"rawr.import.surface.facade.path-sites/v1";
 
@@ -39,7 +40,7 @@ pub(crate) struct Kept {
 
 /// What a path reads, as a digest.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct Digest(#[serde(with = "crate::hex")] [u8; 32]);
+struct Digest(#[serde(with = "rawr_import_vocabulary::hex")] [u8; 32]);
 
 /// One path's sites, and the definition it names.
 #[derive(Clone, Deserialize, Serialize)]

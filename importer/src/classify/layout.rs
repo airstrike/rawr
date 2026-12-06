@@ -17,8 +17,9 @@
 //! Reading a stored classification puts each back in the order the
 //! classification keeps.
 
-use crate::api::{self, ledger, model};
-use crate::surface::identity;
+use crate::api;
+use rawr_import_vocabulary::api::{ledger, model};
+use rawr_import_vocabulary::surface::identity;
 
 use super::{DefinitionPlan, Error, ImplementationRecord, OutcomeRecord};
 

@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
-use crate::expand::call::{self, Call};
-use crate::expand::{self, request, Basis, Item};
+use rawr_import_vocabulary::expand::call::{self, Call};
+use rawr_import_vocabulary::expand::{self, request, Basis, Item};
 
 /// The basis an expansion against `expansion`'s build runs against.
 pub(crate) fn basis(expansion: &crate::extract::plan::Expansion) -> Basis {
@@ -23,7 +23,7 @@ pub fn capture(
     request: crate::cargo::Request,
     lane: &mut crate::cargo::Lane,
     native: &crate::process::Native,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<Basis> {
     let resolution = request.resolve(lane, native, limits)?;
     resolution
@@ -42,7 +42,7 @@ pub fn items(
     edition: &str,
     directory: &Path,
     native: &crate::process::Native,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<Vec<request::Expanded>> {
     let items = items.iter().collect::<Vec<_>>();
     run(&items, basis, edition, directory, native, limits)
@@ -56,7 +56,7 @@ fn run(
     edition: &str,
     directory: &Path,
     native: &crate::process::Native,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<Vec<request::Expanded>> {
     let (text, spans) = crate_source(items);
     let roots = items
@@ -90,7 +90,7 @@ fn drive(
     edition: &str,
     directory: &Path,
     native: &crate::process::Native,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<request::Expanded> {
     use crate::process::{Command, Program, ToolPaths as _};
     let protocol = crate::extract::protocol::SCHEMA;
@@ -171,7 +171,7 @@ pub fn calls(
     basis: &Basis,
     edition: &str,
     native: &crate::process::Native,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<()> {
     let directory = expand::directory(project);
     let offset = |at: usize| u32::try_from(at).unwrap_or(u32::MAX);
@@ -320,7 +320,7 @@ fn split(
 #[cfg(test)]
 mod tests {
     use super::{crate_source, split};
-    use crate::expand::{request, Item};
+    use rawr_import_vocabulary::expand::{request, Item};
 
     #[test]
     fn every_item_expands_in_one_crate_and_each_takes_its_own_derives() {

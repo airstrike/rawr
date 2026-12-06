@@ -56,7 +56,7 @@
 //! lowering a compile makes or reuses names them in its lowerings'
 //! [`Named`], so a check that reuses a lowering names each source the
 //! lowering read as a check that lowers it again does, and a passing check
-//! keeps them (`rawr_import::expand::kept::prune`).
+//! keeps them (`rawr_import_vocabulary::expand::kept::prune`).
 //!
 //! Each key is made of named inputs (`Parts`), and each kept result keeps
 //! them, so under `RAWR_VERBOSE` a compile says, for each family, how
@@ -74,7 +74,7 @@ use super::parts::{Input, Parts};
 use super::splice::Parsed;
 use super::ty::Ty;
 use super::Parser;
-use rawr_import::expand::kept::Named;
+use rawr_import_vocabulary::expand::kept::Named;
 use rawr_resolve::imported_use::ImportedUse;
 use rawr_resolve::miss::{self, Family, Misses};
 use rawr_resolve::Program;
@@ -350,7 +350,7 @@ impl Outside {
     pub(super) fn charge(
         &self,
         allocation: &mut dyn host::ImportAllocation,
-    ) -> Result<(), rawr_import::vocabulary::Error> {
+    ) -> Result<(), rawr_import_vocabulary::Error> {
         self.charges.iter().try_for_each(|&(items, bytes)| {
             allocation
                 .retain_checked(items, bytes)
@@ -744,8 +744,8 @@ impl<'e> Readings<'e> {
         read: impl FnOnce(
             &mut dyn host::ImportAllocation,
             &mut Vec<Read>,
-        ) -> Result<Found, rawr_import::vocabulary::Error>,
-    ) -> Result<Found, rawr_import::vocabulary::Error> {
+        ) -> Result<Found, rawr_import_vocabulary::Error>,
+    ) -> Result<Found, rawr_import_vocabulary::Error> {
         let Some(pass) = &mut self.pass else {
             let mut reads = Vec::new();
             let found = read(allocation, &mut reads);
@@ -2197,7 +2197,7 @@ mod tests {
             std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
                 .join(format!("rawr-kept-reuse-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&project);
-        let directory = rawr_import::expand::directory(&project);
+        let directory = rawr_import_vocabulary::expand::directory(&project);
         std::fs::create_dir_all(&directory).unwrap();
         let read = directory.join("call-a.rs");
         let unread = directory.join("call-b.rs");
@@ -2237,7 +2237,7 @@ mod tests {
         );
         assert!(checks.reuse(identity, key, &models).is_some());
         drop(checks);
-        rawr_import::expand::kept::prune(&project, lowerings.named()).unwrap();
+        rawr_import_vocabulary::expand::kept::prune(&project, lowerings.named()).unwrap();
         assert!(read.is_file(), "the reused lowering's source stays");
         assert!(!unread.exists());
         let _ = std::fs::remove_dir_all(&project);

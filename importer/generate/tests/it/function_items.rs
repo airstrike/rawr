@@ -1,7 +1,7 @@
 use crate::p4;
 
-use rawr_import::classify::representability::convert::{Builtin, Constant, Type};
-use rawr_import::surface::instance::Arguments;
+use rawr_import_vocabulary::classify::representability::convert::{Builtin, Constant, Type};
+use rawr_import_vocabulary::surface::instance::Arguments;
 
 #[test]
 fn concrete_function_item_generates_one_exact_rooted_thunk() {
@@ -43,7 +43,7 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
     assert!(
         matches!(
             constant.representability(),
-            rawr_import::classify::representability::Representability::FunctionItem(_)
+            rawr_import_vocabulary::classify::representability::Representability::FunctionItem(_)
         ),
         "const-generic classification: {:?}",
         constant.representability()

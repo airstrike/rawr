@@ -147,7 +147,7 @@ pub(super) struct Constructor {
 #[cfg(feature = "rust-import")]
 impl Constructor {
     pub(super) fn checked(
-        concrete: Option<&rawr_import::classify::representability::convert::Type>,
+        concrete: Option<&rawr_import_vocabulary::classify::representability::convert::Type>,
         target: Option<Type>,
     ) -> Self {
         let key = concrete.filter(|_| target.is_some()).map(|concrete| {

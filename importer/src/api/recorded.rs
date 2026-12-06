@@ -41,13 +41,13 @@ impl<U, K, V> Default for Table<U, K, V> {
 
 /// A key's digest, as a record writes it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct Digested(#[serde(with = "crate::hex")] Digest);
+struct Digested(#[serde(with = "rawr_import_vocabulary::hex")] Digest);
 
 /// What one unit gave, under the keys it read.
 #[derive(Clone, Deserialize, Serialize)]
 struct Record<V> {
     /// The digest of the unit itself.
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     own: Digest,
     premises: Box<[u32]>,
     value: V,

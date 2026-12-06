@@ -1,7 +1,7 @@
 use crate::p4;
 
-use rawr_import::classify::representability::{convert, Representability};
-use rawr_import::surface::instance::Arguments;
+use rawr_import_vocabulary::classify::representability::{convert, Representability};
+use rawr_import_vocabulary::surface::instance::Arguments;
 
 #[test]
 fn equal_instances_dedupe_but_distinct_types_remain_distinct() {

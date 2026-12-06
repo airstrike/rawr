@@ -11,7 +11,7 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::{table, Facade, ImplHeader, Item, Macro, TraitHeader, TypeAlias, TypeDefinition};
-use crate::api::ledger::CRATE_SEGMENT;
+use rawr_import_vocabulary::api::ledger::CRATE_SEGMENT;
 
 /// A facade as a runner's plan writes it: the types, items and named
 /// modules below a re-exported module are left to the module it

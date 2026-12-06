@@ -15,7 +15,8 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use super::{keyed, layout, ledger, model, Error, Graph, Result};
+use super::{layout, Error, Graph, Result};
+use rawr_import_vocabulary::api::{keyed, ledger, model};
 
 /// Where a graph's selected ledgers sit in its canonical body.
 #[derive(Clone, Default)]
@@ -44,7 +45,7 @@ pub enum Export<P> {
 /// (`layout`).
 #[derive(Serialize)]
 struct Written<'graph> {
-    #[serde(with = "crate::hex::option")]
+    #[serde(with = "rawr_import_vocabulary::hex::option")]
     universe: Option<[u8; 32]>,
     definitions: &'graph [Range<u32>],
     exports: Vec<Export<&'graph ledger::Path>>,

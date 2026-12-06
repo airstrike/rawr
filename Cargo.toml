@@ -18,6 +18,7 @@ members = [
     "importer/driver",
     "importer/embedded",
     "importer/generate",
+    "importer/vocabulary",
     "location",
     "lower",
     "package",
@@ -84,6 +85,7 @@ rawr_package = { package = "rawr-package", version = "0.5.24", path = "package" 
 # feature added here makes a second smallvec, with every crate above it.
 smallvec = { version = "1.7.0", default-features = false }
 rawr_import = { package = "rawr-import", path = "importer", optional = true }
+rawr_import_vocabulary = { package = "rawr-import-vocabulary", path = "importer/vocabulary", optional = true }
 thiserror = { version = "2", optional = true }
 
 serde_json = { version = "1.0.45", default-features = false, features = ["alloc"] }
@@ -110,7 +112,7 @@ std = ["rawr_runtime/std"]
 ## Enable Rawr manifest transformation into a zero-touch Cargo importer request:
 ## the package tier's, and the universe a runner's crate interprets, which
 ## names rawr-import itself (D1170.6, D1171).
-rust-import = ["rawr_runtime/rust-import", "rawr_package/rust-import", "dep:rawr_import", "dep:thiserror"]
+rust-import = ["rawr_runtime/rust-import", "rawr_package/rust-import", "dep:rawr_import", "dep:rawr_import_vocabulary", "dep:thiserror"]
 ## Build exact real-extraction integration tests with the pinned importer driver.
 rust-import-driver-tests = ["rust-import", "rawr_import/rustc-driver"]
 ## Enable the pinned compiler metadata probe used by Phase 1 extraction.

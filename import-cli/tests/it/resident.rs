@@ -2,8 +2,9 @@
 //! checked: a save at the instance a generated runner covers compiles, and
 //! one at a type it lacks is a source error.
 
-use rawr_import::classify::representability::convert;
-use rawr_import::surface::{facade, instance};
+use rawr_import::surface::facade;
+use rawr_import_vocabulary::classify::representability::convert;
+use rawr_import_vocabulary::surface::instance;
 use rawr_package::compile::captured::fixtures::compiler;
 use rawr_package::import::resident::{Cache, Error, Outcome, Owner};
 use rawr_package::import::runner::{self, account};

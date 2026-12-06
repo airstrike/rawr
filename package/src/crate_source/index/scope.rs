@@ -359,7 +359,7 @@ impl Crates {
             return None;
         };
         let (name, id) = segment
-            .strip_prefix(rawr_import::api::ledger::CRATE_SEGMENT)?
+            .strip_prefix(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)?
             .rsplit_once('_')?;
         if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return None;

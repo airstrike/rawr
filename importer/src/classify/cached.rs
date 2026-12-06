@@ -19,7 +19,7 @@ impl api::fresh::Fresh {
     pub fn classify(
         self,
         policy: &Policy,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<api::fresh::Fresh<Contract<Classified>>, Error> {
         self.transform(|graph, _| graph.classify(policy, limits))
     }
@@ -29,7 +29,7 @@ impl api::fresh::Fresh {
     pub fn classify_evaluated(
         self,
         policy: &Policy,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> crate::Result<api::fresh::Fresh<node::Evaluated<Contract<Classified>>>> {
         self.transform(|graph, api| {
             let parent = api.ok_or(Error::Canonical)?;
@@ -42,7 +42,7 @@ impl api::fresh::Fresh {
     pub fn classify_with_facade(
         self,
         policy: &Policy,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> crate::Result<Selection> {
         let mut facade = None;
         let contract = self.transform(|graph, api| {
@@ -61,7 +61,7 @@ fn classify_facade(
     graph: api::Graph,
     parent: &node::Chain,
     policy: &Policy,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<(
     node::Evaluated<Contract<Classified>>,
     crate::surface::facade::cached::Cached,
@@ -110,7 +110,7 @@ fn classify(
     graph: api::Graph,
     parent: &node::Chain,
     policy: &Policy,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<node::Evaluated<Contract<Classified>>> {
     let authority = authority(policy)?;
     let product = parent
@@ -162,7 +162,7 @@ pub(crate) struct Product {
 
 struct Captured {
     semantic: api::Fingerprint,
-    seed: api::Usage,
+    seed: rawr_import_vocabulary::api::Usage,
     parts: ClassifiedParts,
     /// Each item's classification, for a later classification of a grown
     /// API to take where the item reads the same (#1618).
@@ -173,7 +173,7 @@ impl Product {
     pub(crate) fn capture(
         graph: &api::Graph,
         policy: &Policy,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Self, Error> {
         Self::capture_from(graph, policy, limits, &[])
     }
@@ -183,7 +183,7 @@ impl Product {
     pub(crate) fn capture_from(
         graph: &api::Graph,
         policy: &Policy,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
         earlier: &[&super::items::Items],
     ) -> Result<Self, Error> {
         let (parts, _, items) = graph.classify_items_on(
@@ -334,7 +334,7 @@ mod tests {
         fs::create_dir(&project).unwrap();
         fs::create_dir(&cargo_home).unwrap();
         let cargo_home = fs::canonicalize(cargo_home).unwrap();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let context = crate::context::Context::capture(
             &project,
@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn captured_graph_roundtrips_owned_classification_without_current_publication() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let captured = crate::test_fixture::captured_support_outcomes();
         let extracted = crate::test_fixture::support_outcomes();
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "the pipeline pairs them with that graph alone")]
     fn classified_parts_seal_no_contract_with_another_graph() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let graph = crate::test_fixture::support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify owned graph");
@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn owned_classification_parts_generate_the_same_facade_before_contract_publication() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let graph = crate::test_fixture::support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify owned graph");
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn generic_product_replays_the_exact_contract_and_rejects_truncated_bytes() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let graph = crate::test_fixture::support_outcomes();
         let (parts, _) = graph
@@ -499,7 +499,7 @@ mod tests {
     /// which are the ones the stored bytes decode to.
     #[test]
     fn a_captured_product_replays_its_own_parts() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let graph = crate::test_fixture::support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify the graph");
@@ -530,7 +530,7 @@ mod tests {
     /// them back in the graph's order.
     #[test]
     fn a_stored_classification_writes_support_in_source_order_and_reads_it_in_graph_order() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let graph = crate::test_fixture::interleaved_support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify the graph");
@@ -586,7 +586,7 @@ mod tests {
                 .expect("the generic fixture Cargo home is Unicode"),
         )])
         .expect("the generic fixture environment seals");
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let context =
             crate::context::Context::capture(&project, environment, "generic-test-target", &limits)
                 .expect("the generic fixture context seals");
@@ -644,7 +644,7 @@ mod tests {
                 .expect("the interleaved fixture Cargo home is Unicode"),
         )])
         .expect("the interleaved fixture environment seals");
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let context = crate::context::Context::capture(
             &project,
             environment,

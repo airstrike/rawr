@@ -16,7 +16,7 @@ use super::{
     builtin_alias, copy, declared, defaults, item, parameters, path, ty, type_definition, Facade,
     Item, ItemKind, Type, TypeAlias, TypeDefinition,
 };
-use crate::classify::representability::{self, Representability};
+use rawr_import_vocabulary::classify::representability::{self, Representability};
 
 /// What one outcome adds to its root's facade, in order.
 #[derive(Clone, Deserialize, Serialize)]
@@ -52,7 +52,7 @@ pub(crate) struct Written {
 
 /// An outcome's digest with its plans in place.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) struct Digest(#[serde(with = "crate::hex")] [u8; 32]);
+pub(crate) struct Digest(#[serde(with = "rawr_import_vocabulary::hex")] [u8; 32]);
 
 /// One outcome's contribution, and the definition its path names, or the
 /// path itself when it names none.
@@ -83,7 +83,7 @@ impl Contributions {
         &mut self,
         digest: [u8; 32],
         contribution: Arc<Contribution>,
-        export: &crate::api::identity::Export,
+        export: &rawr_import_vocabulary::api::identity::Export,
         target: Option<rawr_identity::Definition>,
         fresh: bool,
     ) -> Result<(), crate::surface::Error> {
@@ -146,7 +146,7 @@ impl Contributions {
     pub fn fresh_parts<O: Ord>(
         &self,
         mut owner: impl FnMut(Owner<'_>) -> O,
-        mut item_owner: impl FnMut(&crate::api::identity::Definition) -> O,
+        mut item_owner: impl FnMut(&rawr_import_vocabulary::api::identity::Definition) -> O,
     ) -> BTreeMap<O, Self> {
         let mut parts = BTreeMap::<O, Self>::new();
         for (digest, kept) in self.by_digest.iter().filter(|(_, kept)| kept.fresh) {
@@ -334,7 +334,9 @@ impl Kept {
 }
 
 /// `export`'s path as a kept contribution names it, its root alias first.
-pub fn unnamed(export: &crate::api::identity::Export) -> Result<Box<str>, crate::surface::Error> {
+pub fn unnamed(
+    export: &rawr_import_vocabulary::api::identity::Export,
+) -> Result<Box<str>, crate::surface::Error> {
     let mut path = String::new();
     let length = export
         .path()
@@ -455,13 +457,15 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
         }
         // The methods of the trait's impls for `&str`, each a
         // function whose first input is Rawr's string
-        // (`surface::text`).
+        // (`rawr_import_vocabulary::surface::text`).
         for associated in outcome
             .implementations()
             .flat_map(crate::classify::ImplementationOutcome::associated)
-            .filter(|associated| crate::surface::text::is_member(associated.representability()))
+            .filter(|associated| {
+                rawr_import_vocabulary::surface::text::is_member(associated.representability())
+            })
         {
-            let path = crate::surface::text::path(&relative, associated.name());
+            let path = rawr_import_vocabulary::surface::text::path(&relative, associated.name());
             let Some(mut item) = item(&path, associated)? else {
                 continue;
             };
@@ -493,13 +497,15 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             ops.push(Op::Item(item));
         }
         // The trait's methods on its object, each a function of the
-        // object beside the trait (`surface::object`).
+        // object beside the trait (`rawr_import_vocabulary::surface::object`).
         for associated in outcome
             .implementations()
             .flat_map(crate::classify::ImplementationOutcome::associated)
-            .filter(|associated| crate::surface::object::of(associated.representability()))
+            .filter(|associated| {
+                rawr_import_vocabulary::surface::object::of(associated.representability())
+            })
         {
-            let path = crate::surface::object::path(&relative, associated.name());
+            let path = rawr_import_vocabulary::surface::object::path(&relative, associated.name());
             let Some(mut item) = item(&path, associated)? else {
                 continue;
             };
@@ -508,15 +514,18 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
         }
         // The members of the trait's impls for a number, `bool` or
         // `char`, each a function of the scalar beside the trait
-        // (`surface::scalar`).
+        // (`rawr_import_vocabulary::surface::scalar`).
         for associated in outcome
             .implementations()
             .flat_map(crate::classify::ImplementationOutcome::associated)
         {
-            let Some(scalar) = crate::surface::scalar::of(associated.representability()) else {
+            let Some(scalar) =
+                rawr_import_vocabulary::surface::scalar::of(associated.representability())
+            else {
                 continue;
             };
-            let path = crate::surface::scalar::path(&relative, scalar, associated.name());
+            let path =
+                rawr_import_vocabulary::surface::scalar::path(&relative, scalar, associated.name());
             let Some(mut item) = item(&path, associated)? else {
                 continue;
             };
@@ -525,13 +534,15 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
         }
         // The members a blanket impl's application to slices gives,
         // each a function of the slice's borrow beside the trait
-        // (`surface::slice`).
+        // (`rawr_import_vocabulary::surface::slice`).
         for associated in outcome
             .implementations()
             .flat_map(crate::classify::ImplementationOutcome::associated)
-            .filter(|associated| crate::surface::slice::is_member(associated.representability()))
+            .filter(|associated| {
+                rawr_import_vocabulary::surface::slice::is_member(associated.representability())
+            })
         {
-            let path = crate::surface::slice::path(&relative, associated.name());
+            let path = rawr_import_vocabulary::surface::slice::path(&relative, associated.name());
             let Some(mut item) = item(&path, associated)? else {
                 continue;
             };
@@ -545,16 +556,20 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             for associated in outcome
                 .implementations()
                 .filter(|implementation| {
-                    crate::surface::member::is_members(implementation.identity(), &definition)
+                    rawr_import_vocabulary::surface::member::is_members(
+                        implementation.identity(),
+                        &definition,
+                    )
                 })
                 .flat_map(crate::classify::ImplementationOutcome::associated)
             {
-                let path = crate::surface::member::path(&relative, associated.name());
+                let path =
+                    rawr_import_vocabulary::surface::member::path(&relative, associated.name());
                 // The members of the opaque type it gives, as of a
-                // function's (`surface::opaque`), as iced's
+                // function's (`rawr_import_vocabulary::surface::opaque`), as iced's
                 // `Widget::explain` gives one whose `boxed` a
                 // program calls.
-                let owner = crate::surface::opaque::path(&path, 0);
+                let owner = rawr_import_vocabulary::surface::opaque::path(&path, 0);
                 for member in associated
                     .implementations()
                     .flat_map(crate::classify::ImplementationOutcome::associated)
@@ -662,14 +677,14 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             continue;
         }
         // A function's members are those of the opaque type it
-        // gives (`surface::opaque`).
+        // gives (`rawr_import_vocabulary::surface::opaque`).
         let owner = if matches!(
             outcome.representability(),
             Representability::Function(_)
                 | Representability::FunctionItem(_)
                 | Representability::Invocation(_)
         ) {
-            crate::surface::opaque::path(&relative, 0)
+            rawr_import_vocabulary::surface::opaque::path(&relative, 0)
         } else {
             relative.to_string()
         };
@@ -680,8 +695,12 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
         // The members of the opaque type an inherent method gives,
         // in its owner's module, as Rawr declares them, each impl's
         // apart (`opaque::inherent_owner`).
-        let opaque = crate::surface::opaque::path(
-            &crate::surface::opaque::inherent_owner(&owner, associated.name(), sibling),
+        let opaque = rawr_import_vocabulary::surface::opaque::path(
+            &rawr_import_vocabulary::surface::opaque::inherent_owner(
+                &owner,
+                associated.name(),
+                sibling,
+            ),
             0,
         );
         for member in associated
@@ -832,7 +851,7 @@ mod tests {
     /// the grown graph alone.
     #[test]
     fn a_grown_graphs_plan_generates_only_its_new_paths_to_the_same_bytes() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let mut written = super::Written::default();
         for fixture in [
             crate::test_fixture::iced_profile(),

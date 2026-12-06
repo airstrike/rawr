@@ -3,10 +3,12 @@
 use sha2::{Digest as _, Sha256};
 
 use super::{call, resolve, scope, Catalog};
-use crate::api::{identity, model};
-use crate::classify::representability::{convert, signature};
-use crate::surface::application::{Application, Call, Expression, Invocation, Path, Type};
 use rawr_identity::ownership;
+use rawr_import_vocabulary::api::{identity, model};
+use rawr_import_vocabulary::classify::representability::{convert, signature};
+use rawr_import_vocabulary::surface::application::{
+    Application, Call, Expression, Invocation, Path, Type,
+};
 
 /// Why a lowering call has no application: Rust rejects it, Rust finds it
 /// ambiguous, or the closed rules cannot decide.
@@ -108,7 +110,7 @@ impl Catalog<'_> {
                     .values()
                     .flat_map(|partition| &partition.preludes)
                     .find(|prelude| {
-                        crate::surface::identity::of(&prelude.module) == *module
+                        rawr_import_vocabulary::surface::identity::of(&prelude.module) == *module
                             && prelude.edition.as_ref() == proof.scope().edition()
                     })
                     .ok_or(Error::Unsupported("effective prelude domain is absent"))?;
@@ -131,7 +133,7 @@ impl Catalog<'_> {
             call,
             declaration: proof.declaration(),
             export,
-            origin: crate::classify::representability::origin::Set::new(
+            origin: rawr_import_vocabulary::classify::representability::origin::Set::new(
                 definition.span().clone(),
                 definition.span().clone(),
             ),
@@ -255,7 +257,7 @@ impl Catalog<'_> {
                         && segments[..module.len()] == module[..]
                     {
                         push(
-                            crate::surface::identity::of(target),
+                            rawr_import_vocabulary::surface::identity::of(target),
                             std::iter::once(root.clone())
                                 .chain(segments.iter().map(|segment| (*segment).into()))
                                 .collect(),

@@ -602,7 +602,7 @@ impl Parser<'_> {
     /// Put rustc's expansion of the call of the crate macro at `path`, from
     /// its `!`, next in the input, as its `place` parses it. The project
     /// keeps each call's expansion by its macro, delimiters, input and
-    /// place (`rawr_import::expand::call`), so a call whose input an edit
+    /// place (`rawr_import_vocabulary::expand::call`), so a call whose input an edit
     /// changed has none yet: it is rustc's to expand, and checking again
     /// reads it. The expansion's tokens are reported at the call, as
     /// rustc reports a proc macro's. The lowering that read an expansion is
@@ -621,7 +621,7 @@ impl Parser<'_> {
         name_span: Span,
         place: Place,
     ) -> Result<Option<Span>, Error> {
-        use rawr_import::expand::call;
+        use rawr_import_vocabulary::expand::call;
         self.expect(Token::Bang, "'!' after a macro name")?;
         let (open, position) = self.next();
         let delimiter = match open {

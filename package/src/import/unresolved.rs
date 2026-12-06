@@ -19,9 +19,9 @@ impl Import {
     /// `None` for any other lookup.
     pub(super) fn from_lookup(
         path: String,
-        lookup: rawr_import::api::ledger::Lookup,
+        lookup: rawr_import_vocabulary::api::ledger::Lookup,
     ) -> Option<Self> {
-        let rawr_import::api::ledger::Lookup::Missing {
+        let rawr_import_vocabulary::api::ledger::Lookup::Missing {
             parent,
             missing,
             suggestion,
@@ -200,7 +200,7 @@ mod tests {
     use rawr_runtime::{Position, Span};
 
     fn missing(path: &str, parent: &str, segment: &str, suggestion: Option<&str>) -> Import {
-        let lookup = rawr_import::api::ledger::Lookup::Missing {
+        let lookup = rawr_import_vocabulary::api::ledger::Lookup::Missing {
             parent: parent.into(),
             missing: segment.into(),
             suggestion: suggestion.map(Into::into),

@@ -111,9 +111,9 @@ impl Parser<'_> {
             .iter()
             .map(|(name, ty, _)| (name.clone(), ty.clone()))
             .collect::<BTreeMap<_, _>>();
-        let self_member = rawr_import::surface::member::declared(&item_path);
+        let self_member = rawr_import_vocabulary::surface::member::declared(&item_path);
         let may_be_unsized = |name: &str| {
-            use rawr_import::classify::representability::signature;
+            use rawr_import_vocabulary::classify::representability::signature;
             signature::is_object_input(name)
                 || self_member && *name == *signature::argument_impl_name(0)
         };
@@ -384,11 +384,11 @@ fn skipped(said: impl FnOnce() -> (String, String, &'static str)) {
 /// `surface`, the crate type a call's parameter `name` is, as the trait's
 /// stand-in where `stand_ins` names the parameter.
 pub(super) fn standing_in(
-    surface: rawr_import::classify::representability::convert::Type,
+    surface: rawr_import_vocabulary::classify::representability::convert::Type,
     name: &str,
     stand_ins: &[ImmutableString],
-) -> rawr_import::classify::representability::convert::Type {
-    use rawr_import::classify::representability::convert;
+) -> rawr_import_vocabulary::classify::representability::convert::Type {
+    use rawr_import_vocabulary::classify::representability::convert;
     match surface {
         convert::Type::Object(made) if stand_ins.iter().any(|stand_in| stand_in == name) => {
             convert::Type::Object(Box::new(

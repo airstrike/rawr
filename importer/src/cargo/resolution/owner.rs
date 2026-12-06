@@ -1770,7 +1770,7 @@ impl Expander {
     ///
     /// The harness can't be prepared or built, or names no crate a macro
     /// may come from.
-    pub fn basis(&self) -> crate::Result<crate::expand::Basis> {
+    pub fn basis(&self) -> crate::Result<rawr_import_vocabulary::expand::Basis> {
         let evaluation = &self.evaluation;
         let rawr = evaluation.cached.context.rawr();
         let (root, record) = (rawr.join(EXPANSION_DIRECTORY), rawr.join(EXPANSION_KEY));
@@ -1781,7 +1781,7 @@ impl Expander {
                 reason: "a crate macro's expansion needs the resolution's Cargo view".into(),
             })?;
         if std::fs::read_to_string(&record).is_ok_and(|kept| kept == key)
-            && let Some(basis) = crate::expand::Basis::kept(&root)
+            && let Some(basis) = rawr_import_vocabulary::expand::Basis::kept(&root)
         {
             return Ok(basis);
         }

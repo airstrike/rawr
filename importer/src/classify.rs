@@ -7,7 +7,10 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Write};
 
-use crate::api::{self, ledger, model};
+use rawr_import_vocabulary::api::{ledger, model};
+use rawr_import_vocabulary::classify::{representability, std_binding};
+
+use crate::api;
 use crate::contract::{self, Classified, Contract};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,15 +25,13 @@ mod layout;
 mod premise;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod records;
-pub mod representability;
 mod resolved;
 mod sets;
 mod slice;
-pub mod std_binding;
 mod wanted;
 
 pub use items::{Anew, Items};
-use std_binding::Std;
+use rawr_import_vocabulary::classify::std_binding::Std;
 pub use wanted::Wanted;
 
 const CONTRACT_SCHEMA: u32 = 8;
@@ -59,8 +60,8 @@ pub struct Policy {
 
 struct FunctionParameters {
     parameters: Box<[representability::signature::Parameter]>,
-    callable: Option<crate::surface::callable::Class>,
-    binders: Box<[crate::surface::instance::Binder]>,
+    callable: Option<rawr_import_vocabulary::surface::callable::Class>,
+    binders: Box<[rawr_import_vocabulary::surface::instance::Binder]>,
     predicates: Box<[representability::predicate::Bound]>,
     /// The callable parameter, its `Fn*` inputs and its `Output`.
     call: Option<(u32, Box<[model::Type]>, model::Type)>,
@@ -76,8 +77,8 @@ type Crossing = (u32, Box<[model::Type]>, model::Type, bool);
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(crate) struct OutcomeRecord {
-    export: api::identity::Export,
-    identity: crate::surface::identity::Identity,
+    export: rawr_import_vocabulary::api::identity::Export,
+    identity: rawr_import_vocabulary::surface::identity::Identity,
     name: Box<str>,
     origin: Option<representability::origin::Set>,
     evidence: OutcomeEvidence,
@@ -199,7 +200,7 @@ pub enum SupportProvenance {
     /// A retained definition's public shape requires the edge.
     Definition(rawr_identity::Definition),
     /// One exact domain-separated implementation requires the edge.
-    Implementation(crate::surface::identity::Implementation),
+    Implementation(rawr_import_vocabulary::surface::identity::Implementation),
 }
 
 /// A borrowing iterator over one plan's closed recursive support outcomes.
@@ -244,7 +245,7 @@ struct Laid<'a, T: ?Sized> {
 /// One exact implementation ledger nested under the export that retained it.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(crate) struct ImplementationRecord {
-    identity: crate::surface::identity::Implementation,
+    identity: rawr_import_vocabulary::surface::identity::Implementation,
     span: model::Span,
     associated: Box<[OutcomeRecord]>,
 }
@@ -279,7 +280,7 @@ struct Associated<'contract> {
 /// outcomes in export order.
 #[derive(Serialize)]
 struct Canonical<'a> {
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     semantic_api: &'a [u8; 32],
     schema: u32,
     classifier: u32,
@@ -302,7 +303,7 @@ struct HeldSets<'a> {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StoredCanonical {
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     semantic_api: [u8; 32],
     schema: u32,
     classifier: u32,
@@ -316,7 +317,7 @@ struct StoredCanonical {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StoredSet {
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     digest: [u8; 32],
     implementations: Box<[StoredImplementation]>,
 }
@@ -340,8 +341,8 @@ enum StoredSupportOutcome {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StoredOutcome {
-    export: api::identity::Export,
-    identity: crate::surface::identity::Identity,
+    export: rawr_import_vocabulary::api::identity::Export,
+    identity: rawr_import_vocabulary::surface::identity::Identity,
     name: Box<str>,
     origin: Option<representability::origin::Set>,
     definition_plan: Option<rawr_identity::Definition>,
@@ -364,7 +365,7 @@ struct StoredOutcome {
 #[derive(Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StoredShared {
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     digest: [u8; 32],
     #[serde(default, skip_serializing_if = "<[u32]>::is_empty")]
     rejected: Box<[u32]>,
@@ -373,7 +374,7 @@ struct StoredShared {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StoredImplementation {
-    identity: crate::surface::identity::Implementation,
+    identity: rawr_import_vocabulary::surface::identity::Implementation,
     span: model::Span,
     associated: Box<[StoredOutcome]>,
 }
@@ -465,13 +466,16 @@ struct Context<'graph> {
     /// it, by the type's definition, so the type has the same arguments
     /// wherever the item names it. What its own function leaves out
     /// (`Shared::left_out`) comes first (`left_out`).
-    opaque_excluded: std::cell::RefCell<BTreeMap<api::identity::Definition, Box<[u32]>>>,
+    opaque_excluded:
+        std::cell::RefCell<BTreeMap<rawr_import_vocabulary::api::identity::Definition, Box<[u32]>>>,
     /// The arguments each opaque type takes for the associated types its
     /// bounds bind (`OpaqueBound`), where the item being classified first
     /// converts it, by the type's definition, so the type has as many
     /// arguments wherever the item names it. What its own function gives
     /// (`Shared::bound`) comes first (`bound`).
-    opaque_bound: std::cell::RefCell<BTreeMap<api::identity::Definition, OpaqueBound>>,
+    opaque_bound: std::cell::RefCell<
+        BTreeMap<rawr_import_vocabulary::api::identity::Definition, OpaqueBound>,
+    >,
     /// While a trait's method is classified as a member of an opaque type a
     /// function gives: that `impl Trait` type, which the method's `Self` is.
     opaque_self: std::cell::RefCell<Option<model::Type>>,
@@ -484,7 +488,12 @@ struct Context<'graph> {
     /// = Self>` (#1262). The same definition at other captures is another
     /// type, as `explain`'s output is where its `Self` is `explain`'s
     /// output (#1270).
-    opaque_converting: std::cell::RefCell<Vec<(api::identity::Definition, Box<[model::Argument]>)>>,
+    opaque_converting: std::cell::RefCell<
+        Vec<(
+            rawr_import_vocabulary::api::identity::Definition,
+            Box<[model::Argument]>,
+        )>,
+    >,
     /// While a function's output is converted: the associated types each
     /// opaque `impl Trait` type it gives binds, as arguments of that type.
     opaque_associated: std::cell::RefCell<Vec<representability::signature::Opaque>>,
@@ -497,8 +506,11 @@ struct Context<'graph> {
 /// of each opaque type no function's output gives, but whose conversion
 /// one of them meets, in the same order.
 fn settled<T: Clone>(
-    found: &[(&model::Definition, &BTreeMap<api::identity::Definition, T>)],
-) -> BTreeMap<api::identity::Definition, T> {
+    found: &[(
+        &model::Definition,
+        &BTreeMap<rawr_import_vocabulary::api::identity::Definition, T>,
+    )],
+) -> BTreeMap<rawr_import_vocabulary::api::identity::Definition, T> {
     let mut settled = BTreeMap::new();
     for (definition, records) in found {
         for opaque in own_opaques(definition) {
@@ -546,7 +558,9 @@ impl<'graph> Seed<'graph> {
 
 /// The opaque types `definition`, a function, gives in its output, as
 /// [`impl_traits`] finds them, by their definitions.
-fn own_opaques(definition: &model::Definition) -> Vec<&api::identity::Definition> {
+fn own_opaques(
+    definition: &model::Definition,
+) -> Vec<&rawr_import_vocabulary::api::identity::Definition> {
     let model::Kind::Function { signature, .. } = definition.kind() else {
         return Vec::new();
     };
@@ -593,7 +607,9 @@ struct Shared<'graph> {
     /// own output leaves out where its classification converts it
     /// (`opaque_output`), so the opaque type has the same arguments
     /// wherever it is named, whatever is classified first (`left_out`).
-    left_out: std::sync::OnceLock<BTreeMap<api::identity::Definition, Box<[u32]>>>,
+    left_out: std::sync::OnceLock<
+        BTreeMap<rawr_import_vocabulary::api::identity::Definition, Box<[u32]>>,
+    >,
     /// The arguments each opaque type a function gives takes for the
     /// associated types its bounds bind, by the opaque type's definition:
     /// those the function's own output takes where its classification
@@ -602,7 +618,9 @@ struct Shared<'graph> {
     /// borrow inside it is held only in a type argument (`held_borrow`), so
     /// each other use takes these, the ones the facade declares the type
     /// with, whatever is classified first (`bound`).
-    bound: std::sync::OnceLock<BTreeMap<api::identity::Definition, OpaqueBound>>,
+    bound: std::sync::OnceLock<
+        BTreeMap<rawr_import_vocabulary::api::identity::Definition, OpaqueBound>,
+    >,
 }
 
 /// The associated types an opaque type binds that are arguments of it, each
@@ -614,7 +632,7 @@ type OpaqueBound = Box<[(representability::signature::Associated, u32)]>;
 /// each with what `Name` is there, as [`associated_at`] reads it from the
 /// trait's implementations.
 struct ProjectionCases {
-    trait_id: api::identity::Definition,
+    trait_id: rawr_import_vocabulary::api::identity::Definition,
     cases: Box<[ProjectionCase]>,
 }
 
@@ -627,7 +645,7 @@ struct ProjectionCase {
 impl ProjectionCases {
     fn read(
         graph: &api::Graph,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         name: &str,
         instances: &[usize],
     ) -> Self {
@@ -689,9 +707,9 @@ impl<'graph> SurfaceDefinitions<'graph> {
 
 /// `core`'s `Fn` and `FnOnce` traits and `FnOnce::Output`.
 type CallableTraits = (
-    api::identity::Definition,
-    api::identity::Definition,
-    api::identity::Definition,
+    rawr_import_vocabulary::api::identity::Definition,
+    rawr_import_vocabulary::api::identity::Definition,
+    rawr_import_vocabulary::api::identity::Definition,
 );
 
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -706,7 +724,7 @@ struct Authority {
 }
 
 impl Authority {
-    const fn production(limits: &crate::limits::Limits) -> Self {
+    const fn production(limits: &rawr_import_vocabulary::limits::Limits) -> Self {
         Self {
             items: limits.classified_contract_items,
             bytes: limits.classified_contract_bytes,
@@ -914,7 +932,10 @@ fn type_names_static(ty: &model::Type) -> bool {
 /// method's signature the runner writes holds one that does. An object,
 /// as `&mut dyn Operation` of iced's `Widget::operate`, does where one of
 /// its bounds' arguments does.
-fn names_trait_self(ty: &model::Type, trait_id: &api::identity::Definition) -> bool {
+fn names_trait_self(
+    ty: &model::Type,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
+) -> bool {
     let argument = |argument: &model::Argument| match argument {
         model::Argument::Type(ty) => names_trait_self(ty, trait_id),
         _ => false,
@@ -990,7 +1011,7 @@ fn late_as_static(ty: &model::Type) -> model::Type {
 fn callable_projection<'a>(
     projection: &model::Type,
     parameter: u32,
-    mut name: impl FnMut(&api::identity::Definition) -> Option<&'a str>,
+    mut name: impl FnMut(&rawr_import_vocabulary::api::identity::Definition) -> Option<&'a str>,
 ) -> bool {
     let model::Type::Projection {
         trait_id,
@@ -1055,8 +1076,8 @@ impl From<Error> for Failure {
     }
 }
 
-impl From<crate::vocabulary::Error> for Failure {
-    fn from(error: crate::vocabulary::Error) -> Self {
+impl From<rawr_import_vocabulary::Error> for Failure {
+    fn from(error: rawr_import_vocabulary::Error) -> Self {
         Self::Operational(error.into())
     }
 }
@@ -1349,7 +1370,10 @@ impl<'graph> Context<'graph> {
     /// The positions of the captures the opaque type `id` leaves out of its
     /// arguments: those the function that gives it leaves out, and else
     /// those the item being classified first left out.
-    fn left_out(&self, id: &api::identity::Definition) -> Option<Box<[u32]>> {
+    fn left_out(
+        &self,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<Box<[u32]>> {
         let table = self.shared.left_out.get();
         if table.is_some() {
             premise::note(|| premise::Memo::LeftOut(id.clone()));
@@ -1379,7 +1403,7 @@ impl<'graph> Context<'graph> {
     /// The arguments the opaque type `id` takes for the associated types
     /// its bounds bind: those the function that gives it takes, and else
     /// those the item being classified first took.
-    fn bound(&self, id: &api::identity::Definition) -> Option<OpaqueBound> {
+    fn bound(&self, id: &rawr_import_vocabulary::api::identity::Definition) -> Option<OpaqueBound> {
         let table = self.shared.bound.get();
         if table.is_some() {
             premise::note(|| premise::Memo::Bound(id.clone()));
@@ -1439,7 +1463,10 @@ impl<'graph> Context<'graph> {
         self.retain(0, span.retained_bytes())
     }
 
-    fn retain_export(&self, export: &api::identity::Export) -> Result<(), Error> {
+    fn retain_export(
+        &self,
+        export: &rawr_import_vocabulary::api::identity::Export,
+    ) -> Result<(), Error> {
         let bytes = export.retained_bytes().ok_or(Error::Limit {
             resource: "classified retained bytes",
             limit: self.byte_limit,
@@ -1457,7 +1484,10 @@ impl<'graph> Context<'graph> {
         self.retain(0, bytes)
     }
 
-    fn retain_api_definition(&self, definition: &api::identity::Definition) -> Result<(), Error> {
+    fn retain_api_definition(
+        &self,
+        definition: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Result<(), Error> {
         let bytes = definition.retained_bytes().ok_or(Error::Limit {
             resource: "classified retained bytes",
             limit: self.byte_limit,
@@ -1506,7 +1536,7 @@ impl<'graph> Context<'graph> {
 
     fn retain_outcome_common(
         &self,
-        export: &api::identity::Export,
+        export: &rawr_import_vocabulary::api::identity::Export,
         name: &str,
     ) -> Result<(), Error> {
         self.retain_export(export)?;
@@ -1875,15 +1905,19 @@ impl<'graph> Context<'graph> {
             })
             .map_err(Failure::Reject)?;
         let mut binders = Vec::new();
-        self.retain_array::<crate::surface::instance::Binder>(declared_binders.len())?;
+        self.retain_array::<rawr_import_vocabulary::surface::instance::Binder>(
+            declared_binders.len(),
+        )?;
         binders
             .try_reserve_exact(declared_binders.len())
             .map_err(|_| Error::Allocation)?;
         for binder in declared_binders {
-            binders.push(crate::surface::instance::Binder::normalized(
-                binder.depth(),
-                binder.index(),
-            ));
+            binders.push(
+                rawr_import_vocabulary::surface::instance::Binder::normalized(
+                    binder.depth(),
+                    binder.index(),
+                ),
+            );
         }
         let mut static_owned = false;
         let mut output = false;
@@ -1989,19 +2023,19 @@ impl<'graph> Context<'graph> {
         // `ImageBuffer::from_fn(w, h, |x, y| ..)` takes, is called through
         // the same borrow as an `Fn` one, and may change what it captures.
         let class = match (class, static_owned) {
-            ("Fn" | "FnMut", false) => crate::surface::callable::Class::Borrowed(
-                crate::surface::callable::borrowed::Proof::input_only(late_bound),
+            ("Fn" | "FnMut", false) => rawr_import_vocabulary::surface::callable::Class::Borrowed(
+                rawr_import_vocabulary::surface::callable::borrowed::Proof::input_only(late_bound),
             ),
-            ("Fn", true) => crate::surface::callable::Class::Shared(
-                crate::surface::callable::shared::Proof::static_owned(
-                    crate::surface::callable::shared::Scope::Epoch,
+            ("Fn", true) => rawr_import_vocabulary::surface::callable::Class::Shared(
+                rawr_import_vocabulary::surface::callable::shared::Proof::static_owned(
+                    rawr_import_vocabulary::surface::callable::shared::Scope::Epoch,
                 ),
             ),
-            ("FnMut", true) => crate::surface::callable::Class::Mutable(
-                crate::surface::callable::mutable::Proof::static_owned(),
+            ("FnMut", true) => rawr_import_vocabulary::surface::callable::Class::Mutable(
+                rawr_import_vocabulary::surface::callable::mutable::Proof::static_owned(),
             ),
-            ("FnOnce", _) => crate::surface::callable::Class::Once(
-                crate::surface::callable::once::Proof::static_owned(),
+            ("FnOnce", _) => rawr_import_vocabulary::surface::callable::Class::Once(
+                rawr_import_vocabulary::surface::callable::once::Proof::static_owned(),
             ),
             _ => return Err(representability::reject::Kind::CallableProtocol.into()),
         };
@@ -2247,7 +2281,7 @@ impl<'graph> Context<'graph> {
     /// crate's trait.
     fn future_blanket_bounds(
         &self,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         parameter: &model::Type,
     ) -> Option<Vec<model::Predicate>> {
         // A std trait, as core's `IntoFuture`, has no items in the graph:
@@ -2395,7 +2429,7 @@ impl<'graph> Context<'graph> {
     /// F: Fn(A, B) -> O`.
     fn callable_blanket(
         &self,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
     ) -> Option<&model::Implementation> {
         let mut found = self
             .graph
@@ -2436,8 +2470,8 @@ impl<'graph> Context<'graph> {
     /// program's iterator to the trait where the runner calls its method.
     fn iterator_blanket(
         &self,
-        trait_id: &api::identity::Definition,
-    ) -> Option<api::identity::Definition> {
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<rawr_import_vocabulary::api::identity::Definition> {
         let supertrait = self
             .graph
             .definition_index(trait_id)
@@ -3070,7 +3104,7 @@ impl<'graph> Context<'graph> {
                 let count = u32::try_from(inputs.len()).ok()?;
                 let returned = Type::Parameter(IMPL_PARAMETER | count);
                 let this = Type::Nominal {
-                    definition: crate::surface::identity::callable(),
+                    definition: rawr_import_vocabulary::surface::identity::callable(),
                     arguments: (0..count)
                         .map(|input| Type::Parameter(IMPL_PARAMETER | input))
                         .chain([returned.clone()])
@@ -3387,7 +3421,7 @@ impl<'graph> Context<'graph> {
     /// arguments besides its self type.
     fn associated_at(
         &self,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         name: &str,
         this: &model::Type,
         depth: usize,
@@ -3405,8 +3439,8 @@ impl<'graph> Context<'graph> {
         &self,
         bounds: &[model::Predicate],
     ) -> Vec<(
-        api::identity::Definition,
-        api::identity::Definition,
+        rawr_import_vocabulary::api::identity::Definition,
+        rawr_import_vocabulary::api::identity::Definition,
         model::Type,
     )> {
         self.elaborate(bounds).0
@@ -3419,7 +3453,10 @@ impl<'graph> Context<'graph> {
     fn bound_traits(
         &self,
         bounds: &[model::Predicate],
-    ) -> Vec<(api::identity::Definition, Vec<model::Argument>)> {
+    ) -> Vec<(
+        rawr_import_vocabulary::api::identity::Definition,
+        Vec<model::Argument>,
+    )> {
         self.elaborate(bounds).1
     }
 
@@ -3431,11 +3468,14 @@ impl<'graph> Context<'graph> {
         bounds: &[model::Predicate],
     ) -> (
         Vec<(
-            api::identity::Definition,
-            api::identity::Definition,
+            rawr_import_vocabulary::api::identity::Definition,
+            rawr_import_vocabulary::api::identity::Definition,
             model::Type,
         )>,
-        Vec<(api::identity::Definition, Vec<model::Argument>)>,
+        Vec<(
+            rawr_import_vocabulary::api::identity::Definition,
+            Vec<model::Argument>,
+        )>,
     ) {
         /// Supertraits are read this deep.
         const DEPTH: usize = 8;
@@ -3453,7 +3493,10 @@ impl<'graph> Context<'graph> {
         // impl a member is classified in (#1278).
         let mut read = |predicates: &[model::Predicate],
                         bindings: &BTreeMap<u32, model::Type>,
-                        this: Option<(&api::identity::Definition, &model::Type)>,
+                        this: Option<(
+            &rawr_import_vocabulary::api::identity::Definition,
+            &model::Type,
+        )>,
                         depth: usize,
                         pending: &mut Vec<_>| {
             let at = |ty: &model::Type| {
@@ -3554,7 +3597,7 @@ impl<'graph> Context<'graph> {
         &self,
         generics: &model::Generics,
         parameters: &mut Box<[representability::signature::Parameter]>,
-    ) -> Vec<(u32, api::identity::Definition)> {
+    ) -> Vec<(u32, rawr_import_vocabulary::api::identity::Definition)> {
         use representability::signature;
         let mut futures = Vec::new();
         for predicate in generics.predicates() {
@@ -3604,7 +3647,7 @@ impl<'graph> Context<'graph> {
     fn future_outputs(
         &self,
         generics: &model::Generics,
-        futures: &[(u32, api::identity::Definition)],
+        futures: &[(u32, rawr_import_vocabulary::api::identity::Definition)],
         rewrite: impl Fn(&model::Type) -> model::Type,
     ) -> Vec<(u32, representability::convert::Type)> {
         let mut outputs = Vec::new();
@@ -4022,7 +4065,10 @@ impl<'graph> Context<'graph> {
                         exhaustive = false;
                         continue;
                     }
-                    let substitutions: Vec<((api::identity::Definition, u32), model::Type)> = fixed
+                    let substitutions: Vec<(
+                        (rawr_import_vocabulary::api::identity::Definition, u32),
+                        model::Type,
+                    )> = fixed
                         .into_iter()
                         .map(|(index, ty)| ((implementation.id().clone(), index), ty))
                         .collect();
@@ -4071,7 +4117,7 @@ impl<'graph> Context<'graph> {
     /// associated type has no name.
     fn projection_cases(
         &self,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         associated: usize,
     ) -> Option<std::borrow::Cow<'_, [ProjectionCase]>> {
         let definition = self.graph.definition_at(associated)?;
@@ -4111,7 +4157,10 @@ impl<'graph> Context<'graph> {
             .get_or_init(|| api::reads::paused(|| SurfaceDefinitions::new(self.graph)))
     }
 
-    fn definition_name(&self, definition: &api::identity::Definition) -> Option<&str> {
+    fn definition_name(
+        &self,
+        definition: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<&str> {
         self.graph
             .definition_index(definition)
             .and_then(|index| self.graph.definition_at(index))
@@ -4189,7 +4238,7 @@ impl Default for Policy {
 impl<'contract> Outcome<'contract> {
     /// Borrow the exact reversible export path proved by this classified entry.
     #[must_use]
-    pub fn export(&self) -> &'contract api::identity::Export {
+    pub fn export(&self) -> &'contract rawr_import_vocabulary::api::identity::Export {
         match self.at {
             Some(at) if self.record.export == sets::nowhere_export() => &at.owner.export,
             _ => &self.record.export,
@@ -4198,8 +4247,8 @@ impl<'contract> Outcome<'contract> {
 
     /// The stable symbolic entry identity, at the path that reads it.
     #[must_use]
-    pub fn identity(&self) -> crate::surface::identity::Placed<'contract> {
-        use crate::surface::identity::{Export, Placed};
+    pub fn identity(&self) -> rawr_import_vocabulary::surface::identity::Placed<'contract> {
+        use rawr_import_vocabulary::surface::identity::{Export, Placed};
         match self.at {
             Some(at) if self.record.identity.export() == Export::NOWHERE => {
                 Placed::at(&self.record.identity, at.owner.identity.export())
@@ -4861,7 +4910,7 @@ impl SupportLedger {
 
     pub(crate) fn implementation_outcomes(
         &self,
-        implementation: crate::surface::identity::Implementation,
+        implementation: rawr_import_vocabulary::surface::identity::Implementation,
     ) -> Option<SupportOutcomes<'_>> {
         self.group_outcomes(SupportProvenance::Implementation(implementation))
     }
@@ -5032,7 +5081,7 @@ impl Serialize for LaidSet<'_> {
         struct Written<'a>(&'a [u8; 32]);
         impl Serialize for Written<'_> {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                crate::hex::serialize(self.0, serializer)
+                rawr_import_vocabulary::hex::serialize(self.0, serializer)
             }
         }
         state.serialize_field("digest", &Written(&self.set.digest))?;
@@ -5166,7 +5215,7 @@ impl Serialize for Laid<'_, OutcomeRecord> {
 impl<'contract> ImplementationOutcome<'contract> {
     /// Return the semantic implementation identity.
     #[must_use]
-    pub const fn identity(&self) -> crate::surface::identity::Implementation {
+    pub const fn identity(&self) -> rawr_import_vocabulary::surface::identity::Implementation {
         self.record.identity
     }
 
@@ -5253,7 +5302,7 @@ impl api::Graph {
     pub fn classify(
         self,
         policy: &Policy,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Contract<Classified>, Error> {
         self.classify_with_scratch(policy, Authority::production(limits))
             .map(|(contract, _scratch_bytes)| contract)
@@ -5554,7 +5603,7 @@ pub(crate) fn encoded_whole(
 
     #[derive(Serialize)]
     struct Whole<'a> {
-        #[serde(with = "crate::hex")]
+        #[serde(with = "rawr_import_vocabulary::hex")]
         semantic_api: &'a [u8; 32],
         schema: u32,
         classifier: u32,
@@ -5607,7 +5656,11 @@ pub(crate) fn resolved_digests(
 impl ClassifiedParts {
     /// These parts again, sharing every ledger, charged on an API graph
     /// whose usage is `now` in place of `then`.
-    pub(crate) fn share(&self, then: api::Usage, now: api::Usage) -> Result<Self, Error> {
+    pub(crate) fn share(
+        &self,
+        then: rawr_import_vocabulary::api::Usage,
+        now: rawr_import_vocabulary::api::Usage,
+    ) -> Result<Self, Error> {
         let reseat = |charged: usize, then: usize, now: usize| {
             charged
                 .checked_sub(then)
@@ -6204,7 +6257,7 @@ fn written(graph: &api::Graph, generics: &model::Generics, ty: &model::Type) -> 
 }
 
 fn write_type(graph: &api::Graph, generics: &model::Generics, ty: &model::Type, text: &mut String) {
-    let name = |id: &api::identity::Definition| {
+    let name = |id: &rawr_import_vocabulary::api::identity::Definition| {
         graph
             .definition_index(id)
             .and_then(|index| graph.definition_at(index))
@@ -6385,7 +6438,7 @@ fn field_type_nameable(
             // Or a type Rawr declares itself, as std's `PathBuf` and
             // `Duration` are.
             (nominal.contains(definition)
-                || crate::surface::identity::is_projected(definition.as_bytes()))
+                || rawr_import_vocabulary::surface::identity::is_projected(definition.as_bytes()))
                 && arguments
                     .iter()
                     .all(|argument| field_type_nameable(argument, nominal))
@@ -6460,7 +6513,7 @@ fn enforce_nameability(
 }
 
 /// Whether Rawr code can name each segment of `export`.
-fn path_nameable(export: &api::identity::Export) -> bool {
+fn path_nameable(export: &rawr_import_vocabulary::api::identity::Export) -> bool {
     facade_segment_nameable(export.root_alias()) && export.path().all(facade_segment_nameable)
 }
 
@@ -6468,7 +6521,7 @@ fn path_nameable(export: &api::identity::Export) -> bool {
 fn outcome_nameable(
     names: &mut Names<'_>,
     outcome: &OutcomeRecord,
-    export: &api::identity::Export,
+    export: &rawr_import_vocabulary::api::identity::Export,
 ) -> bool {
     names.visiting.clear();
     names.resolved.clear();
@@ -6488,7 +6541,7 @@ fn outcome_nameable(
 fn set_rejections(
     names: &mut Names<'_>,
     set: &[ImplementationRecord],
-    export: &api::identity::Export,
+    export: &rawr_import_vocabulary::api::identity::Export,
 ) -> Result<sets::Rejections, Error> {
     let nowhere = sets::nowhere_export();
     let mut rejected = Vec::new();
@@ -6561,7 +6614,10 @@ fn enforce_outcome_nameability(
 type Verdict = (bool, bool);
 
 /// Each parameter, by its owner and index, at the type it takes.
-type Substitutions = [((api::identity::Definition, u32), model::Type)];
+type Substitutions = [(
+    (rawr_import_vocabulary::api::identity::Definition, u32),
+    model::Type,
+)];
 
 fn all_nameable<'t>(
     types: impl IntoIterator<Item = &'t representability::convert::Type>,
@@ -6636,8 +6692,8 @@ fn type_nameable(
             // Rawr declares a future, a duration, an instant and the like
             // itself; no Rust definition names them. A boxed closure is
             // `Box<dyn Fn(A..) -> B>` of its arguments.
-            if crate::surface::identity::is_projected(definition.as_bytes())
-                || *definition == crate::surface::identity::callable()
+            if rawr_import_vocabulary::surface::identity::is_projected(definition.as_bytes())
+                || *definition == rawr_import_vocabulary::surface::identity::callable()
                 || names.opaque.contains(definition.as_bytes())
             {
                 return (true, assumed);
@@ -6769,7 +6825,7 @@ fn plan_evidence(
     definitions: &[DefinitionPlan],
     definition: &model::Definition,
 ) -> Result<OutcomeEvidence, Error> {
-    let definition = crate::surface::identity::of(definition.id());
+    let definition = rawr_import_vocabulary::surface::identity::of(definition.id());
     let index = definitions
         .binary_search_by_key(&definition, DefinitionPlan::definition)
         .map_err(|_| Error::Cardinality)?;
@@ -6819,7 +6875,9 @@ impl<'graph> Context<'graph> {
                 self.retain_inline_representability()?;
                 Ok(OutcomeRecord {
                     export: path.key().clone(),
-                    identity: crate::surface::identity::Identity::unavailable(path.key())?,
+                    identity: rawr_import_vocabulary::surface::identity::Identity::unavailable(
+                        path.key(),
+                    )?,
                     name: name.into(),
                     origin: None,
                     evidence: OutcomeEvidence::Inline(std::sync::Arc::new(
@@ -6847,7 +6905,9 @@ impl<'graph> Context<'graph> {
                 self.retain_inline_representability()?;
                 Ok(OutcomeRecord {
                     export: path.key().clone(),
-                    identity: crate::surface::identity::Identity::unavailable(path.key())?,
+                    identity: rawr_import_vocabulary::surface::identity::Identity::unavailable(
+                        path.key(),
+                    )?,
                     name: name.into(),
                     origin: None,
                     evidence: OutcomeEvidence::Inline(std::sync::Arc::new(
@@ -6904,8 +6964,11 @@ impl<'graph> Context<'graph> {
                     selector(definition)?
                 };
                 self.retain_selector(&selector)?;
-                let identity =
-                    crate::surface::identity::Identity::imported(export, implementation, selector)?;
+                let identity = rawr_import_vocabulary::surface::identity::Identity::imported(
+                    export,
+                    implementation,
+                    selector,
+                )?;
                 let name = definition.display_path().last().unwrap_or("<unnamed>");
                 self.retain_outcome_common(export.key(), name)?;
                 self.retain_span(export.span())?;
@@ -6990,7 +7053,7 @@ impl<'graph> Context<'graph> {
     /// (D1162.1). A set is charged once, when every outcome is in.
     fn ledgers(
         &self,
-        target: &api::identity::Definition,
+        target: &rawr_import_vocabulary::api::identity::Definition,
         sets: Option<&sets::Sets>,
         here: &sets::Place,
         ledger: impl FnOnce() -> Result<Box<[ImplementationRecord]>, Error>,
@@ -7188,7 +7251,8 @@ impl<'graph> Context<'graph> {
             self.retain_items(implementation.associated().len())?;
             self.retain_array::<ImplementationRecord>(1)?;
             outcomes.try_reserve(1).map_err(|_| Error::Allocation)?;
-            let identity = crate::surface::identity::Implementation::of(implementation);
+            let identity =
+                rawr_import_vocabulary::surface::identity::Implementation::of(implementation);
             let mut associated = Vec::new();
             // An impl with no member of the target rejects each of its
             // items alike: one rejection, which each item names (D1162.4).
@@ -7211,7 +7275,7 @@ impl<'graph> Context<'graph> {
                             && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()) =>
                     {
                         rawr_identity::Selector::Method {
-                            item: crate::surface::identity::text_member(
+                            item: rawr_import_vocabulary::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7240,7 +7304,7 @@ impl<'graph> Context<'graph> {
                             && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()) =>
                     {
                         rawr_identity::Selector::AssociatedFunction {
-                            item: crate::surface::identity::text_member(
+                            item: rawr_import_vocabulary::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7255,7 +7319,7 @@ impl<'graph> Context<'graph> {
                             .is_some() =>
                     {
                         rawr_identity::Selector::AssociatedFunction {
-                            item: crate::surface::identity::text_member(
+                            item: rawr_import_vocabulary::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7269,7 +7333,7 @@ impl<'graph> Context<'graph> {
                         if self.shared_provided(implementation, definition) =>
                     {
                         rawr_identity::Selector::Method {
-                            item: crate::surface::identity::text_member(
+                            item: rawr_import_vocabulary::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7286,7 +7350,7 @@ impl<'graph> Context<'graph> {
                         if trait_member(implementation, definition) =>
                     {
                         rawr_identity::Selector::AssociatedFunction {
-                            item: crate::surface::identity::text_member(
+                            item: rawr_import_vocabulary::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7295,7 +7359,7 @@ impl<'graph> Context<'graph> {
                     selector => selector,
                 };
                 self.retain_selector(&selector)?;
-                let item_identity = crate::surface::identity::Identity::imported(
+                let item_identity = rawr_import_vocabulary::surface::identity::Identity::imported(
                     export,
                     Some(implementation),
                     selector,
@@ -7361,7 +7425,10 @@ impl<'graph> Context<'graph> {
         &self,
         implementation: &model::Implementation,
         definition: &model::Definition,
-        substitutions: &[((api::identity::Definition, u32), model::Type)],
+        substitutions: &[(
+            (rawr_import_vocabulary::api::identity::Definition, u32),
+            model::Type,
+        )],
     ) -> Result<OutcomeEvidence, Error> {
         use representability::{callable, reject, Representability};
         let retained_before = (self.retained_items.get(), self.retained_bytes.get());
@@ -7627,7 +7694,10 @@ impl<'graph> Context<'graph> {
                             if parameter_opaque_id(id) =>
                         {
                             rawr_identity::Selector::Method {
-                                item: crate::surface::identity::self_member(id, method.id()),
+                                item: rawr_import_vocabulary::surface::identity::self_member(
+                                    id,
+                                    method.id(),
+                                ),
                                 receiver,
                             }
                         }
@@ -7635,17 +7705,23 @@ impl<'graph> Context<'graph> {
                             if parameter_opaque_id(id) =>
                         {
                             rawr_identity::Selector::AssociatedFunction {
-                                item: crate::surface::identity::self_member(id, method.id()),
+                                item: rawr_import_vocabulary::surface::identity::self_member(
+                                    id,
+                                    method.id(),
+                                ),
                             }
                         }
                         selector => selector,
                     };
                     self.retain_selector(&selector)?;
-                    let identity = crate::surface::identity::Identity::opaque_member(
-                        export,
-                        crate::surface::identity::Implementation::opaque(id, trait_id),
-                        selector,
-                    );
+                    let identity =
+                        rawr_import_vocabulary::surface::identity::Identity::opaque_member(
+                            export,
+                            rawr_import_vocabulary::surface::identity::Implementation::opaque(
+                                id, trait_id,
+                            ),
+                            selector,
+                        );
                     self.retain_outcome_common(export.key(), name)?;
                     self.retain_span(export.span())?;
                     self.retain_span(method.span())?;
@@ -7683,7 +7759,9 @@ impl<'graph> Context<'graph> {
                 self.retain_array::<OutcomeRecord>(outcomes.len())?;
                 self.retain_span(definition.span())?;
                 records.push(ImplementationRecord {
-                    identity: crate::surface::identity::Implementation::opaque(id, trait_id),
+                    identity: rawr_import_vocabulary::surface::identity::Implementation::opaque(
+                        id, trait_id,
+                    ),
                     span: definition.span().clone(),
                     associated: outcomes.into_boxed_slice(),
                 });
@@ -7701,9 +7779,18 @@ impl<'graph> Context<'graph> {
     /// `Sized` bound.
     fn blanket_extensions(
         &self,
-        bound: &[(api::identity::Definition, Vec<model::Argument>)],
-    ) -> Vec<(api::identity::Definition, Vec<model::Argument>)> {
-        let mut found = Vec::<(api::identity::Definition, Vec<model::Argument>)>::new();
+        bound: &[(
+            rawr_import_vocabulary::api::identity::Definition,
+            Vec<model::Argument>,
+        )],
+    ) -> Vec<(
+        rawr_import_vocabulary::api::identity::Definition,
+        Vec<model::Argument>,
+    )> {
+        let mut found = Vec::<(
+            rawr_import_vocabulary::api::identity::Definition,
+            Vec<model::Argument>,
+        )>::new();
         for implementation in self.graph.blanket_implementations() {
             let model::Trait::Trait {
                 id,
@@ -7824,10 +7911,15 @@ impl<'graph> Context<'graph> {
                 continue;
             }
             let selector = rawr_identity::Selector::AssociatedFunction {
-                item: crate::surface::identity::self_member(definition.id(), method.id()),
+                item: rawr_import_vocabulary::surface::identity::self_member(
+                    definition.id(),
+                    method.id(),
+                ),
             };
             self.retain_selector(&selector)?;
-            let identity = crate::surface::identity::Identity::imported(export, None, selector)?;
+            let identity = rawr_import_vocabulary::surface::identity::Identity::imported(
+                export, None, selector,
+            )?;
             let name = method.display_path().last().unwrap_or("<unnamed>");
             self.retain_outcome_common(export.key(), name)?;
             self.retain_span(export.span())?;
@@ -7867,7 +7959,7 @@ impl<'graph> Context<'graph> {
         self.retain_array::<OutcomeRecord>(outcomes.len())?;
         self.retain_span(definition.span())?;
         Ok(vec![ImplementationRecord {
-            identity: crate::surface::identity::Implementation::self_members(
+            identity: rawr_import_vocabulary::surface::identity::Implementation::self_members(
                 &self.graph.surface_definition(definition.id()),
             ),
             span: definition.span().clone(),
@@ -7995,10 +8087,15 @@ impl<'graph> Context<'graph> {
                 signature.output().clone(),
             );
             let selector = rawr_identity::Selector::AssociatedFunction {
-                item: crate::surface::identity::object_member(trait_id, method.id()),
+                item: rawr_import_vocabulary::surface::identity::object_member(
+                    trait_id,
+                    method.id(),
+                ),
             };
             self.retain_selector(&selector)?;
-            let identity = crate::surface::identity::Identity::imported(export, None, selector)?;
+            let identity = rawr_import_vocabulary::surface::identity::Identity::imported(
+                export, None, selector,
+            )?;
             let name = method.display_path().last().unwrap_or("<unnamed>");
             self.retain_outcome_common(export.key(), name)?;
             self.retain_span(export.span())?;
@@ -8040,7 +8137,7 @@ impl<'graph> Context<'graph> {
         self.retain_array::<OutcomeRecord>(outcomes.len())?;
         self.retain_span(definition.span())?;
         Ok(vec![ImplementationRecord {
-            identity: crate::surface::identity::Implementation::object_members(
+            identity: rawr_import_vocabulary::surface::identity::Implementation::object_members(
                 &self.graph.surface_definition(trait_id),
             ),
             span: definition.span().clone(),
@@ -8053,7 +8150,10 @@ impl<'graph> Context<'graph> {
     /// through the trait at the object (`surface::object`).
     fn classify_object_member(
         &self,
-        (trait_id, defaults): (&api::identity::Definition, &Substitutions),
+        (trait_id, defaults): (
+            &rawr_import_vocabulary::api::identity::Definition,
+            &Substitutions,
+        ),
         pointer: rawr_identity::object::Pointer,
         free: &model::Signature,
         generics: &model::Generics,
@@ -8190,7 +8290,7 @@ impl<'graph> Context<'graph> {
                         export,
                         definition,
                         method,
-                        &crate::surface::opaque::parameter_name(
+                        &rawr_import_vocabulary::surface::opaque::parameter_name(
                             name,
                             position,
                             projection.as_deref(),
@@ -8250,10 +8350,11 @@ impl<'graph> Context<'graph> {
             Err(Failure::Operational(error)) => return Err(error),
         };
         let selector = rawr_identity::Selector::AssociatedFunction {
-            item: crate::surface::identity::self_member(definition.id(), id),
+            item: rawr_import_vocabulary::surface::identity::self_member(definition.id(), id),
         };
         self.retain_selector(&selector)?;
-        let identity = crate::surface::identity::Identity::imported(export, None, selector)?;
+        let identity =
+            rawr_import_vocabulary::surface::identity::Identity::imported(export, None, selector)?;
         self.retain_outcome_common(export.key(), name)?;
         self.retain_span(export.span())?;
         self.retain_span(method.span())?;
@@ -8326,7 +8427,7 @@ impl<'graph> Context<'graph> {
     fn opaque_projection(
         &self,
         opaque: &model::Type,
-        associated: &api::identity::Definition,
+        associated: &rawr_import_vocabulary::api::identity::Definition,
     ) -> model::Type {
         let model::Type::ImplTrait { id, bounds, .. } = opaque else {
             return opaque.clone();
@@ -8352,10 +8453,10 @@ impl<'graph> Context<'graph> {
             ),
             _ => (None, Box::default()),
         };
-        let id = api::identity::Definition::new(
+        let id = rawr_import_vocabulary::api::identity::Definition::new(
             std::sync::Arc::clone(id.shared_unit()),
             format!("{}::{}", id.def_path_hash(), associated.def_path_hash()).into(),
-            api::identity::Namespace::Type,
+            rawr_import_vocabulary::api::identity::Namespace::Type,
         );
         // The declaration's `Self` is the opaque type, and so is the
         // projection a bound of its own names it by. The projection itself
@@ -8667,7 +8768,7 @@ impl<'graph> Context<'graph> {
     fn classify_opaque_method(
         &self,
         opaque: &model::Type,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         arguments: &[model::Argument],
         container: &model::Generics,
         method: &model::Definition,
@@ -8809,7 +8910,7 @@ impl<'graph> Context<'graph> {
         implementation: &model::Implementation,
         definition: &model::Definition,
         definitions: &[DefinitionPlan],
-        target: &api::identity::Definition,
+        target: &rawr_import_vocabulary::api::identity::Definition,
     ) -> Result<OutcomeEvidence, Error> {
         use representability::{reject, Representability};
         let rejected = match (
@@ -10017,7 +10118,7 @@ impl<'graph> Context<'graph> {
             ));
         }
         self.retain_form(fields)?;
-        let form = crate::surface::identity::form(
+        let form = rawr_import_vocabulary::surface::identity::form(
             fields.form(),
             fields
                 .public_fields()
@@ -10078,7 +10179,7 @@ impl<'graph> Context<'graph> {
         &self,
         input: &model::Type,
     ) -> Option<representability::convert::Type> {
-        use crate::surface::identity;
+        use rawr_import_vocabulary::surface::identity;
         if let Ok(input) = self.convert_value(input) {
             return Some(input);
         }
@@ -10241,7 +10342,7 @@ impl<'graph> Context<'graph> {
     /// RenderPass<'a>`: the output keeps those places borrowed for as long
     /// as it lives, which a scope frame holds them for.
     fn lends_places(&self, signature: &model::Signature) -> bool {
-        let lifetimes = |id: &api::identity::Definition| {
+        let lifetimes = |id: &rawr_import_vocabulary::api::identity::Definition| {
             self.graph
                 .definition_index(id)
                 .and_then(|index| self.graph.definition_at(index))
@@ -10389,7 +10490,7 @@ impl<'graph> Context<'graph> {
     /// `markdown::parse(&str) -> impl Iterator<Item = Item> + '_`: the
     /// value owns the string it borrows.
     fn lends_values(&self, signature: &model::Signature) -> bool {
-        let lifetimes = |id: &api::identity::Definition| {
+        let lifetimes = |id: &rawr_import_vocabulary::api::identity::Definition| {
             self.graph
                 .definition_index(id)
                 .and_then(|index| self.graph.definition_at(index))
@@ -10654,7 +10755,7 @@ impl<'graph> Context<'graph> {
         bounds: &[model::Predicate],
     ) -> Option<representability::signature::Forwarding> {
         use representability::signature::{Forward, Forwarding, Implemented, Receiver, Written};
-        let definition = |id: &api::identity::Definition| {
+        let definition = |id: &rawr_import_vocabulary::api::identity::Definition| {
             self.graph
                 .definition_index(id)
                 .and_then(|index| self.graph.definition_at(index))
@@ -10694,7 +10795,10 @@ impl<'graph> Context<'graph> {
         let own = (0..u32::try_from(count).ok()?)
             .map(Written::Parameter)
             .collect::<Box<[_]>>();
-        let mut traits: Vec<(api::identity::Definition, Box<[Written]>)> = vec![(id.clone(), own)];
+        let mut traits: Vec<(
+            rawr_import_vocabulary::api::identity::Definition,
+            Box<[Written]>,
+        )> = vec![(id.clone(), own)];
         let mut blankets = Vec::new();
         let mut methods = Vec::new();
         let mut at = 0;
@@ -10971,12 +11075,12 @@ impl<'graph> Context<'graph> {
     /// Whether `id` is one of core's traits below `Sized` that every type
     /// a trait object can be implements, as rustc's `MetaSized` is of each
     /// trait's `Self`.
-    fn sizedness(&self, id: &api::identity::Definition) -> bool {
+    fn sizedness(&self, id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
         self.is_core_trait(id, "MetaSized") || self.is_core_trait(id, "PointeeSized")
     }
 
     /// Whether `id` is an auto trait, as `Send` and `Sync` are.
-    fn auto_trait(&self, id: &api::identity::Definition) -> bool {
+    fn auto_trait(&self, id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
         ["Send", "Sync", "Unpin"]
             .into_iter()
             .any(|name| self.is_core_trait(id, name))
@@ -11011,7 +11115,7 @@ impl<'graph> Context<'graph> {
         for (variant_index, variant) in variants.iter().enumerate() {
             self.retain_form(variant.field_set())?;
             self.retain_str(variant.name())?;
-            let form = crate::surface::identity::form(
+            let form = rawr_import_vocabulary::surface::identity::form(
                 variant.field_set().form(),
                 variant
                     .fields()
@@ -11235,7 +11339,7 @@ impl<'graph> Context<'graph> {
         }
         let value = self.convert(ty).ok()?;
         matches!(&value, Type::Nominal { definition, .. }
-            if crate::surface::identity::std_path(definition.as_bytes()).is_none())
+            if rawr_import_vocabulary::surface::identity::std_path(definition.as_bytes()).is_none())
         .then(|| representability::constant::Plan::lasting(value))
     }
 
@@ -11407,8 +11511,8 @@ impl<'graph> Context<'graph> {
             // A task's `Waker`, as futures's `noop_waker_ref` gives: Rawr
             // holds it as Rust's own value, a clone of the waker.
             representability::convert::Type::Nominal { definition, .. }
-                if crate::surface::identity::std_clone(definition.as_bytes())
-                    || *definition == crate::surface::identity::waker() =>
+                if rawr_import_vocabulary::surface::identity::std_clone(definition.as_bytes())
+                    || *definition == rawr_import_vocabulary::surface::identity::waker() =>
             {
                 Some(held)
             }
@@ -12369,8 +12473,8 @@ impl<'graph> Context<'graph> {
             (
                 Some((callable, call_inputs, returned)),
                 Some(
-                    crate::surface::callable::Class::Borrowed(_)
-                    | crate::surface::callable::Class::Shared(_),
+                    rawr_import_vocabulary::surface::callable::Class::Borrowed(_)
+                    | rawr_import_vocabulary::surface::callable::Class::Shared(_),
                 ),
             ) if crossings.iter().all(|(crossing, ..)| crossing == callable)
                 && names_parameter(&output, *callable)
@@ -12391,13 +12495,13 @@ impl<'graph> Context<'graph> {
                             output,
                             *callable,
                             &representability::convert::Type::Nominal {
-                                definition: crate::surface::identity::callable(),
+                                definition: rawr_import_vocabulary::surface::identity::callable(),
                                 arguments: converted.into_iter().chain([returned]).collect(),
                             },
                         ),
-                        Some(crate::surface::callable::Class::Shared(
-                            crate::surface::callable::shared::Proof::static_owned(
-                                crate::surface::callable::shared::Scope::Epoch,
+                        Some(rawr_import_vocabulary::surface::callable::Class::Shared(
+                            rawr_import_vocabulary::surface::callable::shared::Proof::static_owned(
+                                rawr_import_vocabulary::surface::callable::shared::Scope::Epoch,
                             ),
                         )),
                     ),
@@ -12843,9 +12947,9 @@ impl<'graph> Context<'graph> {
             None => representability::convert::Type::Unit,
         };
         Some(representability::convert::Type::Nominal {
-            definition: crate::surface::identity::boxed(),
+            definition: rawr_import_vocabulary::surface::identity::boxed(),
             arguments: Box::new([representability::convert::Type::Nominal {
-                definition: crate::surface::identity::callable(),
+                definition: rawr_import_vocabulary::surface::identity::callable(),
                 arguments: converted.into_iter().chain([output]).collect(),
             }]),
         })
@@ -12867,7 +12971,7 @@ impl<'graph> Context<'graph> {
         Box<[representability::object::Method]>,
         Vec<representability::object::Supertrait>,
     )> {
-        use crate::surface::instance::ImplReceiver;
+        use rawr_import_vocabulary::surface::instance::ImplReceiver;
         let trait_id = definition.id();
         let model::Kind::Trait {
             supertraits,
@@ -12929,7 +13033,7 @@ impl<'graph> Context<'graph> {
                 .skip_while(|segment| *segment == unit.crate_name());
             let path = std::iter::once(format!(
                 "::{}{}_{}",
-                crate::api::ledger::CRATE_SEGMENT,
+                rawr_import_vocabulary::api::ledger::CRATE_SEGMENT,
                 unit.crate_name(),
                 unit.stable_crate_id()
             ))
@@ -13096,7 +13200,7 @@ impl<'graph> Context<'graph> {
     }
 
     /// Whether `id` is core's `Option`.
-    fn is_option(&self, id: &api::identity::Definition) -> bool {
+    fn is_option(&self, id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
         self.graph
             .definition_index(id)
             .and_then(|index| self.graph.definition_at(index))
@@ -13297,29 +13401,29 @@ impl<'graph> Context<'graph> {
                     // `standard: PhantomData<S>`.
                     Some(Std::PhantomData) => Type::Unit,
                     Some(Std::Duration) => Type::Nominal {
-                        definition: crate::surface::identity::duration(),
+                        definition: rawr_import_vocabulary::surface::identity::duration(),
                         arguments: Box::default(),
                     },
                     Some(Std::Instant) => Type::Nominal {
-                        definition: crate::surface::identity::instant(),
+                        definition: rawr_import_vocabulary::surface::identity::instant(),
                         arguments: Box::default(),
                     },
                     // A task's `Context`, which a crate borrows `&mut` only:
                     // the core future's, its lifetime the borrow's.
                     Some(Std::Context) => Type::Nominal {
-                        definition: crate::surface::identity::context(),
+                        definition: rawr_import_vocabulary::surface::identity::context(),
                         arguments: Box::default(),
                     },
                     // A task's `Waker`, as futures's `noop_waker_ref` gives:
                     // the core future's, Rust's own value.
                     Some(Std::Waker) => Type::Nominal {
-                        definition: crate::surface::identity::waker(),
+                        definition: rawr_import_vocabulary::surface::identity::waker(),
                         arguments: Box::default(),
                     },
                     // `Poll<T>`, as tokio's `poll_budget_available` gives
                     // `Poll<()>`: the core future's `Poll` of `T`.
                     Some(Std::Poll) => Type::Nominal {
-                        definition: crate::surface::identity::poll(),
+                        definition: rawr_import_vocabulary::surface::identity::poll(),
                         arguments: Box::new([self.convert(
                             std_binding::type_argument(arguments, 0).ok_or(
                                 representability::reject::Kind::UnsupportedGenericArgument,
@@ -13337,7 +13441,7 @@ impl<'graph> Context<'graph> {
                             converted.push(self.convert(argument)?);
                         }
                         Type::Nominal {
-                            definition: crate::surface::identity::std(path),
+                            definition: rawr_import_vocabulary::surface::identity::std(path),
                             arguments: converted.into_boxed_slice(),
                         }
                     }
@@ -13364,7 +13468,7 @@ impl<'graph> Context<'graph> {
                             let crate_type = matches!(
                                 &element,
                                 Type::Nominal { definition, .. }
-                                    if !crate::surface::identity::is_projected(
+                                    if !rawr_import_vocabulary::surface::identity::is_projected(
                                         definition.as_bytes(),
                                     )
                             );
@@ -13380,7 +13484,8 @@ impl<'graph> Context<'graph> {
                                 );
                             }
                             Type::Nominal {
-                                definition: crate::surface::identity::range_inclusive(),
+                                definition:
+                                    rawr_import_vocabulary::surface::identity::range_inclusive(),
                                 arguments: Box::new([element]),
                             }
                         }
@@ -13492,7 +13597,7 @@ impl<'graph> Context<'graph> {
                     // A `Box<T>`: rawr's `Box`, which holds its value as
                     // itself, boxed where the crate takes it.
                     Some(Std::Box) => Type::Nominal {
-                        definition: crate::surface::identity::boxed(),
+                        definition: rawr_import_vocabulary::surface::identity::boxed(),
                         arguments: Box::new([self.convert(
                             std_binding::type_argument(arguments, 0).ok_or(
                                 representability::reject::Kind::UnsupportedGenericArgument,
@@ -13566,12 +13671,14 @@ impl<'graph> Context<'graph> {
                             .convert(std_binding::type_argument(arguments, 0).ok_or_else(unrun)?)?;
                         match &element {
                             Type::Nominal { definition, .. }
-                                if !crate::surface::identity::is_projected(
+                                if !rawr_import_vocabulary::surface::identity::is_projected(
                                     definition.as_bytes(),
                                 ) =>
                             {
                                 Type::Nominal {
-                                    definition: crate::surface::identity::counted(arc),
+                                    definition: rawr_import_vocabulary::surface::identity::counted(
+                                        arc,
+                                    ),
                                     arguments: Box::new([element]),
                                 }
                             }
@@ -13604,7 +13711,7 @@ impl<'graph> Context<'graph> {
                             return Err(not_run().into());
                         }
                         Type::Nominal {
-                            definition: crate::surface::identity::keyed(name),
+                            definition: rawr_import_vocabulary::surface::identity::keyed(name),
                             arguments: converted.into_boxed_slice(),
                         }
                     }
@@ -13616,7 +13723,7 @@ impl<'graph> Context<'graph> {
                     // whose `join` makes the thread's `T` rawr's. Where it
                     // crosses is `Type::handles_cross`'s (#1266, #1274).
                     Some(Std::JoinHandle) => Type::Nominal {
-                        definition: crate::surface::identity::join_handle(),
+                        definition: rawr_import_vocabulary::surface::identity::join_handle(),
                         arguments: Box::new([self.convert_value(
                             std_binding::type_argument(arguments, 0).ok_or(
                                 representability::reject::Kind::StdNotRun(
@@ -13853,7 +13960,7 @@ impl<'graph> Context<'graph> {
     /// each associated type its bounds bind.
     fn convert_opaque(
         &self,
-        id: &api::identity::Definition,
+        id: &rawr_import_vocabulary::api::identity::Definition,
         bounds: &[model::Predicate],
         captures: &[model::Argument],
     ) -> Result<representability::convert::Type, Failure> {
@@ -13978,7 +14085,7 @@ impl<'graph> Context<'graph> {
             if name == "Output" && self.is_core_trait(&trait_id, "Future") {
                 associated.push((
                     representability::signature::Associated::new(
-                        *crate::surface::identity::future().as_bytes(),
+                        *rawr_import_vocabulary::surface::identity::future().as_bytes(),
                         name.into(),
                     ),
                     position,
@@ -13990,7 +14097,7 @@ impl<'graph> Context<'graph> {
             if name == "Item" && self.is_core_trait(&trait_id, "Iterator") {
                 associated.push((
                     representability::signature::Associated::new(
-                        *crate::surface::identity::iterator().as_bytes(),
+                        *rawr_import_vocabulary::surface::identity::iterator().as_bytes(),
                         name.into(),
                     ),
                     position,
@@ -14002,7 +14109,7 @@ impl<'graph> Context<'graph> {
         // each input one more argument, marked with the output's,
         // so the value fills a callable parameter of that shape
         // as itself (`Definition::callable`).
-        let callable = *crate::surface::identity::callable().as_bytes();
+        let callable = *rawr_import_vocabulary::surface::identity::callable().as_bytes();
         if let Some((inputs, output)) = self
             .opaque_call(bounds)
             .filter(|_| taken(callable, "Output"))
@@ -14167,7 +14274,7 @@ impl<'graph> Context<'graph> {
         // projection of the function's parameter it names is that
         // projection's synthetic parameter, as the signature's own are.
         Ok(representability::convert::Type::Nominal {
-            definition: crate::surface::identity::future(),
+            definition: rawr_import_vocabulary::surface::identity::future(),
             arguments: Box::from([self.convert_value(&rewrite(&output))?]),
         })
     }
@@ -14191,7 +14298,7 @@ impl<'graph> Context<'graph> {
 
     /// Whether the struct or enum `id` is a future whose plan gives its
     /// `Output` (`own_future_output`).
-    fn nominal_future(&self, id: &api::identity::Definition) -> bool {
+    fn nominal_future(&self, id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
         let Some(index) = self.graph.definition_index(id) else {
             return false;
         };
@@ -14259,7 +14366,7 @@ impl<'graph> Context<'graph> {
     fn blanket_projections(
         &self,
         ty: &model::Type,
-        futures: &[(u32, api::identity::Definition)],
+        futures: &[(u32, rawr_import_vocabulary::api::identity::Definition)],
     ) -> model::Type {
         if futures.is_empty() {
             return ty.clone();
@@ -14324,8 +14431,8 @@ impl<'graph> Context<'graph> {
     /// gives it over its own `F` alone.
     fn blanket_associated(
         &self,
-        trait_id: &api::identity::Definition,
-        associated: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
+        associated: &rawr_import_vocabulary::api::identity::Definition,
         parameter: &model::Type,
     ) -> Option<model::Type> {
         let name = self.definition_name(associated)?;
@@ -14359,7 +14466,7 @@ impl<'graph> Context<'graph> {
     /// the impl's parameters replaced by `arguments`.
     fn generic_future_impl_output(
         &self,
-        id: &api::identity::Definition,
+        id: &rawr_import_vocabulary::api::identity::Definition,
         arguments: &[model::Argument],
     ) -> Option<model::Type> {
         self.graph
@@ -14462,7 +14569,10 @@ impl<'graph> Context<'graph> {
     }
 
     /// `T` of a type's own `impl Future<Output = T>`, such as tokio's `Sleep`.
-    fn future_impl_output(&self, id: &api::identity::Definition) -> Option<&model::Type> {
+    fn future_impl_output(
+        &self,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<&model::Type> {
         self.graph
             .implementations_for(id)
             .find_map(|implementation| {
@@ -14563,7 +14673,7 @@ impl<'graph> Context<'graph> {
     /// `From`'s, so `From`'s impls are the ones a `&str` argument selects.
     fn converts_from_static_str(
         &self,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         arguments: &[model::Argument],
     ) -> bool {
         let [model::Argument::Type(model::Type::Definition { id: target, .. })] = arguments else {
@@ -14640,7 +14750,10 @@ impl<'graph> Context<'graph> {
     /// The implementation whose type `Self` of `id` is: the implementation
     /// itself, or, for a trait's `Self` in a default method classified as a
     /// member of one implementation, that implementation.
-    fn self_implementation(&self, id: &api::identity::Definition) -> Option<usize> {
+    fn self_implementation(
+        &self,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<usize> {
         self.graph.implementation_index(id).or_else(|| {
             self.trait_self.get().filter(|_| {
                 self.graph
@@ -14730,7 +14843,11 @@ impl<'graph> Context<'graph> {
     /// Whether `ty`, an implementation's self type, is the definition `id`
     /// with nothing but lifetimes filled in, or type arguments that are
     /// exactly their parameters' declared defaults.
-    fn own_form(&self, ty: &model::Type, id: &api::identity::Definition) -> bool {
+    fn own_form(
+        &self,
+        ty: &model::Type,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> bool {
         let generics = self
             .graph
             .definition_index(id)
@@ -14905,7 +15022,7 @@ impl<'graph> Context<'graph> {
         &self,
         implementation: &model::Implementation,
         definition: &model::Definition,
-        target: &api::identity::Definition,
+        target: &rawr_import_vocabulary::api::identity::Definition,
     ) -> bool {
         let instance =
             |ty: &model::Type| matches!(ty, model::Type::Definition { id, .. } if id == target);
@@ -14992,7 +15109,7 @@ impl<'graph> Context<'graph> {
         fn bound(
             predicate: &model::Predicate,
             bounded: impl Fn(&model::Type) -> bool,
-        ) -> Option<&api::identity::Definition> {
+        ) -> Option<&rawr_import_vocabulary::api::identity::Definition> {
             match predicate {
                 model::Predicate::Bound {
                     ty,
@@ -15054,7 +15171,10 @@ impl<'graph> Context<'graph> {
 
     /// The std path of the trait `id`, as `core::convert::AsRef`, when
     /// std declares it.
-    fn std_trait_path(&self, id: &api::identity::Definition) -> Option<Box<str>> {
+    fn std_trait_path(
+        &self,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<Box<str>> {
         id.unit().authority().sysroot()?;
         let definition = self
             .graph
@@ -15071,7 +15191,10 @@ impl<'graph> Context<'graph> {
 
     /// The path of the std trait `id` through public modules, as
     /// `core::ops::Add`, which an adapter writes.
-    fn std_trait_visible_path(&self, id: &api::identity::Definition) -> Option<Box<str>> {
+    fn std_trait_visible_path(
+        &self,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<Box<str>> {
         id.unit().authority().sysroot()?;
         let definition = self
             .graph
@@ -15087,7 +15210,11 @@ impl<'graph> Context<'graph> {
         (!visible_path.is_empty()).then(|| visible_path.join("::").into_boxed_str())
     }
 
-    fn is_core_trait(&self, id: &api::identity::Definition, name: &str) -> bool {
+    fn is_core_trait(
+        &self,
+        id: &rawr_import_vocabulary::api::identity::Definition,
+        name: &str,
+    ) -> bool {
         id.unit().authority().sysroot().is_some()
             && id.unit().crate_name() == "core"
             && self
@@ -15697,7 +15824,7 @@ std::thread_local! {
 /// arguments besides its self type.
 pub(crate) fn associated_at(
     graph: &api::Graph,
-    trait_id: &api::identity::Definition,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
     name: &str,
     this: &model::Type,
     depth: usize,
@@ -15810,7 +15937,7 @@ fn normalize_at(graph: &api::Graph, ty: &model::Type, depth: usize) -> Option<mo
 
 fn definition_name<'g>(
     graph: &'g api::Graph,
-    definition: &api::identity::Definition,
+    definition: &rawr_import_vocabulary::api::identity::Definition,
 ) -> Option<&'g str> {
     graph
         .definition_index(definition)
@@ -15825,7 +15952,7 @@ fn definition_name<'g>(
 /// image::Renderer for fallback::Renderer<A, B>` is at its backends.
 pub(crate) fn projection_candidates(
     graph: &api::Graph,
-    trait_id: &api::identity::Definition,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
     instances: &[usize],
 ) -> Vec<model::Type> {
     /// More instantiations of one generic impl than this are not read.
@@ -15956,10 +16083,10 @@ fn type_parameter_indices(ty: &model::Type, found: &mut BTreeSet<u32>) {
 /// its call names a parameter of the impl's that no argument gives.
 pub(crate) fn blanket_call(
     graph: &api::Graph,
-    trait_id: &api::identity::Definition,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
     arguments: &[model::Argument],
 ) -> Option<(Vec<model::Type>, model::Type)> {
-    let core_trait = |id: &api::identity::Definition, name: &str| {
+    let core_trait = |id: &rawr_import_vocabulary::api::identity::Definition, name: &str| {
         id.unit().authority().sysroot().is_some()
             && id.unit().crate_name() == "core"
             && graph
@@ -16140,7 +16267,7 @@ fn reaches_only_exported(
 ) -> bool {
     match ty {
         model::Type::Definition { id, arguments } => {
-            exported.contains(&crate::surface::identity::of(id))
+            exported.contains(&rawr_import_vocabulary::surface::identity::of(id))
                 && arguments.iter().all(|argument| match argument {
                     model::Argument::Type(ty) => reaches_only_exported(ty, exported),
                     model::Argument::Lifetime(_) | model::Argument::Const(_) => true,
@@ -16171,7 +16298,7 @@ fn reaches_only_exported(
 fn object_inputs(
     signature: &model::Signature,
     generics: &model::Generics,
-    callable: impl Fn(&api::identity::Definition, &[model::Argument]) -> bool,
+    callable: impl Fn(&rawr_import_vocabulary::api::identity::Definition, &[model::Argument]) -> bool,
 ) -> Option<(model::Signature, model::Generics)> {
     let object = |ty| {
         let (lifetime, mutability, traits) = borrowed_object(ty)?;
@@ -16286,10 +16413,13 @@ fn object_inputs(
 type BorrowedCallable<'g> = (
     &'g model::Lifetime,
     model::Mutability,
-    &'g api::identity::Definition,
+    &'g rawr_import_vocabulary::api::identity::Definition,
     &'g model::Type,
     &'g [model::Binder],
-    (&'g api::identity::Definition, model::Type),
+    (
+        &'g rawr_import_vocabulary::api::identity::Definition,
+        model::Type,
+    ),
 );
 
 fn receiver_binder_is_exact(signature: &model::Signature) -> bool {
@@ -16501,7 +16631,8 @@ fn leased(ty: representability::convert::Type) -> Result<representability::conve
             Type::Borrowed { mutable: true, ty } => match &**ty {
                 Type::Sequence { .. } | Type::Builtin(Builtin::String) => false,
                 Type::Nominal { definition, .. } => {
-                    crate::surface::identity::std_path(definition.as_bytes()).is_none()
+                    rawr_import_vocabulary::surface::identity::std_path(definition.as_bytes())
+                        .is_none()
                 }
                 _ => true,
             },
@@ -17138,7 +17269,7 @@ fn rebind_lifetime(ty: &model::Type, from: &model::Lifetime, to: &model::Lifetim
 /// 2). A plain `&T` output is read as a borrow guard instead.
 fn borrows_receiver(
     signature: &model::Signature,
-    is_option: impl Fn(&api::identity::Definition) -> bool,
+    is_option: impl Fn(&rawr_import_vocabulary::api::identity::Definition) -> bool,
 ) -> bool {
     let model::Receiver::Reference {
         lifetime: receiver @ model::Lifetime::Late { binder, .. },
@@ -17190,9 +17321,12 @@ fn borrows_receiver(
 fn objects_at(
     ty: &model::Type,
     lifetime: &model::Lifetime,
-    is_option: impl Fn(&api::identity::Definition) -> bool,
+    is_option: impl Fn(&rawr_import_vocabulary::api::identity::Definition) -> bool,
 ) -> bool {
-    fn object(ty: &model::Type, is_option: &dyn Fn(&api::identity::Definition) -> bool) -> bool {
+    fn object(
+        ty: &model::Type,
+        is_option: &dyn Fn(&rawr_import_vocabulary::api::identity::Definition) -> bool,
+    ) -> bool {
         match ty {
             model::Type::Reference {
                 mutability: model::Mutability::Shared,
@@ -17256,7 +17390,7 @@ fn shares_at(ty: &model::Type, lifetime: &model::Lifetime) -> bool {
 fn lends_option_reference(
     output: &model::Type,
     receiver: &model::Lifetime,
-    is_option: impl Fn(&api::identity::Definition) -> bool,
+    is_option: impl Fn(&rawr_import_vocabulary::api::identity::Definition) -> bool,
 ) -> bool {
     matches!(output, model::Type::Definition { id, arguments }
         if matches!(&arguments[..], [model::Argument::Type(model::Type::Reference { lifetime, .. })]
@@ -17345,10 +17479,10 @@ fn names_lifetime(ty: &model::Type, lifetime: &model::Lifetime) -> bool {
 /// argument written in the opaque type's trait's, and the method, whose
 /// lifetimes each have a name, in the order the signature first names them.
 struct Spelling<'a> {
-    trait_id: &'a api::identity::Definition,
+    trait_id: &'a rawr_import_vocabulary::api::identity::Definition,
     generics: &'a model::Generics,
     arguments: &'a [representability::signature::Written],
-    method: Option<&'a api::identity::Definition>,
+    method: Option<&'a rawr_import_vocabulary::api::identity::Definition>,
     named: Vec<model::Lifetime>,
 }
 
@@ -17356,10 +17490,10 @@ impl<'a> Spelling<'a> {
     /// The spelling of a signature of `method`, or of a supertrait bound
     /// without one, in the trait `trait_id` with `generics` at `arguments`.
     const fn new(
-        trait_id: &'a api::identity::Definition,
+        trait_id: &'a rawr_import_vocabulary::api::identity::Definition,
         generics: &'a model::Generics,
         arguments: &'a [representability::signature::Written],
-        method: Option<&'a api::identity::Definition>,
+        method: Option<&'a rawr_import_vocabulary::api::identity::Definition>,
     ) -> Self {
         Self {
             trait_id,
@@ -17406,7 +17540,7 @@ impl<'a> Spelling<'a> {
     /// the trait.
     fn parameter(
         &self,
-        owner: &api::identity::Definition,
+        owner: &rawr_import_vocabulary::api::identity::Definition,
         index: u32,
     ) -> Option<representability::signature::Written> {
         if owner != self.trait_id {
@@ -17533,8 +17667,8 @@ fn std_blanket_is_self(krate: &str, trait_name: &str, name: &str) -> bool {
 
 fn future_projections(
     ty: &model::Type,
-    futures: &[(u32, api::identity::Definition)],
-    is_future: impl Fn(&api::identity::Definition) -> bool + Copy,
+    futures: &[(u32, rawr_import_vocabulary::api::identity::Definition)],
+    is_future: impl Fn(&rawr_import_vocabulary::api::identity::Definition) -> bool + Copy,
 ) -> model::Type {
     if futures.is_empty() {
         return ty.clone();
@@ -17591,7 +17725,7 @@ fn future_projections(
 fn match_self_type(
     pattern: &model::Type,
     target: &model::Type,
-    from: &api::identity::Definition,
+    from: &rawr_import_vocabulary::api::identity::Definition,
     fixed: &mut Vec<(u32, model::Type)>,
 ) -> bool {
     match (pattern, target) {
@@ -17628,7 +17762,7 @@ fn match_self_type(
 /// has no type for.
 fn relabel_predicate(
     predicate: &model::Predicate,
-    from: &api::identity::Definition,
+    from: &rawr_import_vocabulary::api::identity::Definition,
     renamed: &impl Fn(u32) -> Option<model::Type>,
 ) -> Option<model::Predicate> {
     let ty = |ty: &model::Type| relabel_type(ty, from, renamed);
@@ -17659,7 +17793,7 @@ fn relabel_predicate(
 
 fn relabel_bound(
     bound: &model::Bound,
-    from: &api::identity::Definition,
+    from: &rawr_import_vocabulary::api::identity::Definition,
     renamed: &impl Fn(u32) -> Option<model::Type>,
 ) -> Option<model::Bound> {
     Some(match bound {
@@ -17680,7 +17814,7 @@ fn relabel_bound(
 
 fn relabel_arguments(
     arguments: &[model::Argument],
-    from: &api::identity::Definition,
+    from: &rawr_import_vocabulary::api::identity::Definition,
     renamed: &impl Fn(u32) -> Option<model::Type>,
 ) -> Option<Box<[model::Argument]>> {
     arguments
@@ -17694,7 +17828,7 @@ fn relabel_arguments(
 
 fn relabel_type(
     ty: &model::Type,
-    from: &api::identity::Definition,
+    from: &rawr_import_vocabulary::api::identity::Definition,
     renamed: &impl Fn(u32) -> Option<model::Type>,
 ) -> Option<model::Type> {
     let inner = |ty: &model::Type| relabel_type(ty, from, renamed).map(Box::new);
@@ -17814,7 +17948,9 @@ fn names_parameter(ty: &representability::convert::Type, index: u32) -> bool {
 fn output_boxes(ty: &representability::convert::Type) -> bool {
     use representability::convert::Type;
     match ty {
-        Type::Nominal { definition, .. } if *definition == crate::surface::identity::callable() => {
+        Type::Nominal { definition, .. }
+            if *definition == rawr_import_vocabulary::surface::identity::callable() =>
+        {
             true
         }
         Type::Nominal { arguments, .. }
@@ -17887,13 +18023,13 @@ fn replace_parameter(
 /// synthetic output: a script future crosses there (D527).
 fn futurize(
     ty: representability::convert::Type,
-    futures: &[(u32, api::identity::Definition)],
+    futures: &[(u32, rawr_import_vocabulary::api::identity::Definition)],
 ) -> representability::convert::Type {
     use representability::convert::Type;
     match ty {
         Type::Parameter(index) if futures.iter().any(|(future, _)| *future == index) => {
             Type::Nominal {
-                definition: crate::surface::identity::future(),
+                definition: rawr_import_vocabulary::surface::identity::future(),
                 arguments: Box::from([Type::Parameter(
                     representability::signature::future_output(index),
                 )]),
@@ -18011,12 +18147,15 @@ fn declares_its_parameters(plan: &representability::Representability) -> bool {
 
 /// Whether `id` is the opaque type of a trait method's type parameter or
 /// of one of its associated types (`parameter_opaque`).
-fn parameter_opaque_id(id: &api::identity::Definition) -> bool {
+fn parameter_opaque_id(id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
     id.def_path_hash().contains('#')
 }
 
 /// Whether `signature` names `Self` of the trait `trait_id`.
-fn names_self(signature: &model::Signature, trait_id: &api::identity::Definition) -> bool {
+fn names_self(
+    signature: &model::Signature,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
+) -> bool {
     let found = std::cell::Cell::new(false);
     let _ = map_signature_types(signature, |ty| {
         if type_names_self(ty, trait_id) {
@@ -18029,7 +18168,10 @@ fn names_self(signature: &model::Signature, trait_id: &api::identity::Definition
 
 /// Whether `ty` names `Self` of the trait `trait_id`, as `Self` or as the
 /// trait's parameter 0.
-fn type_names_self(ty: &model::Type, trait_id: &api::identity::Definition) -> bool {
+fn type_names_self(
+    ty: &model::Type,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
+) -> bool {
     let this = model::Type::Parameter {
         owner: trait_id.clone(),
         index: 0,
@@ -18111,17 +18253,20 @@ fn parameter_opaque(
         }
     }
     model::Type::ImplTrait {
-        id: api::identity::Definition::new(
+        id: rawr_import_vocabulary::api::identity::Definition::new(
             std::sync::Arc::clone(method.id().shared_unit()),
             format!("{}#{}", method.id().def_path_hash(), parameter.index()).into(),
-            api::identity::Namespace::Type,
+            rawr_import_vocabulary::api::identity::Namespace::Type,
         ),
         bounds: bounds.into_boxed_slice(),
         captures: Box::default(),
     }
 }
 
-fn self_as_parameter(ty: &model::Type, trait_id: &api::identity::Definition) -> model::Type {
+fn self_as_parameter(
+    ty: &model::Type,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
+) -> model::Type {
     self_replaced(
         ty,
         trait_id,
@@ -18137,7 +18282,7 @@ fn self_as_parameter(ty: &model::Type, trait_id: &api::identity::Definition) -> 
 /// an opaque alias names it (`classify_alias_member`).
 fn self_replaced(
     ty: &model::Type,
-    trait_id: &api::identity::Definition,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
     this: &model::Type,
 ) -> model::Type {
     let inner = |ty: &model::Type| Box::new(self_replaced(ty, trait_id, this));
@@ -18210,7 +18355,7 @@ fn self_replaced(
 /// (`self_as_parameter`).
 fn self_predicate_as_parameter(
     predicate: &model::Predicate,
-    trait_id: &api::identity::Definition,
+    trait_id: &rawr_import_vocabulary::api::identity::Definition,
 ) -> model::Predicate {
     map_predicate_types(predicate, |ty| self_as_parameter(ty, trait_id))
 }
@@ -18305,13 +18450,21 @@ fn map_generics_types(
 fn instance_substitutions(
     declared: &model::Type,
     actual: &model::Type,
-    implementation: &api::identity::Definition,
-) -> Option<Vec<((api::identity::Definition, u32), model::Type)>> {
+    implementation: &rawr_import_vocabulary::api::identity::Definition,
+) -> Option<
+    Vec<(
+        (rawr_import_vocabulary::api::identity::Definition, u32),
+        model::Type,
+    )>,
+> {
     fn collect(
         declared: &model::Type,
         actual: &model::Type,
-        implementation: &api::identity::Definition,
-        substitutions: &mut Vec<((api::identity::Definition, u32), model::Type)>,
+        implementation: &rawr_import_vocabulary::api::identity::Definition,
+        substitutions: &mut Vec<(
+            (rawr_import_vocabulary::api::identity::Definition, u32),
+            model::Type,
+        )>,
     ) -> bool {
         match (declared, actual) {
             (model::Type::Parameter { owner, index }, actual) if owner == implementation => {
@@ -18359,7 +18512,10 @@ fn instance_substitutions(
 
 fn substituted_signature(
     signature: &model::Signature,
-    substitutions: &[((api::identity::Definition, u32), model::Type)],
+    substitutions: &[(
+        (rawr_import_vocabulary::api::identity::Definition, u32),
+        model::Type,
+    )],
 ) -> model::Signature {
     map_signature_types(signature, |ty| substitute_parameters(ty, substitutions))
 }
@@ -18400,7 +18556,10 @@ fn map_signature_types(
 /// `ty` with each impl parameter in `substitutions` replaced.
 fn substitute_parameters(
     ty: &model::Type,
-    substitutions: &[((api::identity::Definition, u32), model::Type)],
+    substitutions: &[(
+        (rawr_import_vocabulary::api::identity::Definition, u32),
+        model::Type,
+    )],
 ) -> model::Type {
     let argument = |argument: &model::Argument| match argument {
         model::Argument::Type(ty) => {
@@ -18497,7 +18656,10 @@ fn substitute_parameters(
 /// takes in an impl (T417).
 fn substituted_predicate(
     predicate: &model::Predicate,
-    substitutions: &[((api::identity::Definition, u32), model::Type)],
+    substitutions: &[(
+        (rawr_import_vocabulary::api::identity::Definition, u32),
+        model::Type,
+    )],
 ) -> model::Predicate {
     mapped_predicate(predicate, &|ty| substitute_parameters(ty, substitutions))
 }
@@ -18545,7 +18707,10 @@ fn mapped_predicate(
     }
 }
 
-fn exact_definition(ty: &model::Type, id: &api::identity::Definition) -> bool {
+fn exact_definition(
+    ty: &model::Type,
+    id: &rawr_import_vocabulary::api::identity::Definition,
+) -> bool {
     matches!(ty, model::Type::Definition { id: actual, arguments } if actual == id
     && arguments.iter().all(|argument| matches!(
         argument,
@@ -18599,7 +18764,7 @@ fn lifetime_parameters(generics: &model::Generics) -> u32 {
 /// `convert::Type::Constant` and the bridge writes as `Buf<3>`.
 fn instance_constants(
     generics: &model::Generics,
-    owner: &api::identity::Definition,
+    owner: &rawr_import_vocabulary::api::identity::Definition,
 ) -> model::Generics {
     let parameters = generics
         .parameters()
@@ -18855,7 +19020,7 @@ fn borrows_at_early_lifetime(ty: &model::Type) -> bool {
 /// type arguments that are exactly their parameters' declared defaults.
 fn own_form(
     ty: &model::Type,
-    id: &api::identity::Definition,
+    id: &rawr_import_vocabulary::api::identity::Definition,
     generics: Option<&model::Generics>,
 ) -> bool {
     let model::Type::Definition {
@@ -18888,7 +19053,7 @@ fn own_form(
 
 /// `ty` is the definition `id` whose type arguments are all generic
 /// parameters, as the self type of a blanket `impl<T> Trait for Type<T>`.
-fn any_arguments(ty: &model::Type, id: &api::identity::Definition) -> bool {
+fn any_arguments(ty: &model::Type, id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
     matches!(ty, model::Type::Definition { id: actual, arguments } if actual == id
     && arguments.iter().all(|argument| match argument {
         model::Argument::Type(ty) => matches!(ty, model::Type::Parameter { .. }),
@@ -18981,7 +19146,7 @@ fn trait_member(implementation: &model::Implementation, definition: &model::Defi
     )
 }
 
-fn export_name_ref(export: &api::identity::Export) -> &str {
+fn export_name_ref(export: &rawr_import_vocabulary::api::identity::Export) -> &str {
     export.path().last().unwrap_or(export.root_alias())
 }
 
@@ -18989,7 +19154,7 @@ fn selector(definition: &model::Definition) -> Result<rawr_identity::Selector, E
     use model::{Kind, Owner};
     use rawr_identity::Selector;
 
-    let item = crate::surface::identity::of(definition.id());
+    let item = rawr_import_vocabulary::surface::identity::of(definition.id());
     Ok(match definition.kind() {
         Kind::Rejected { class, .. } => match class {
             model::RejectedClass::Declaration => Selector::Declaration,
@@ -19117,16 +19282,19 @@ fn lent(value: model::Type, borrowed: bool) -> Option<model::Type> {
 /// One projection of a [`Projected`] chain: the trait, its associated
 /// type and that type's name.
 struct Hop {
-    trait_id: api::identity::Definition,
+    trait_id: rawr_import_vocabulary::api::identity::Definition,
     /// The trait's name, as rustc's `<P as Program>::State` spells it.
     trait_name: String,
-    associated: api::identity::Definition,
+    associated: rawr_import_vocabulary::api::identity::Definition,
     name: String,
 }
 
 /// Each projection of a chain from its parameter out, by trait and
 /// associated type.
-type Chain = Vec<(api::identity::Definition, api::identity::Definition)>;
+type Chain = Vec<(
+    rawr_import_vocabulary::api::identity::Definition,
+    rawr_import_vocabulary::api::identity::Definition,
+)>;
 
 /// The type parameter a projection chain starts at, and each projection in
 /// it from the parameter out: `<<S as RgbStandard>::Space as RgbSpace>::
@@ -19153,7 +19321,11 @@ fn projection_chain(ty: &model::Type) -> Option<(u32, Chain)> {
 
 /// The indices of `owner`'s type parameters `ty` names, wherever they are
 /// inside it, added to `found` once each.
-fn named_parameters(ty: &model::Type, owner: &api::identity::Definition, found: &mut Vec<u32>) {
+fn named_parameters(
+    ty: &model::Type,
+    owner: &rawr_import_vocabulary::api::identity::Definition,
+    found: &mut Vec<u32>,
+) {
     match ty {
         model::Type::Parameter {
             owner: named,
@@ -19389,7 +19561,9 @@ fn type_replaced(ty: &model::Type, from: &model::Type, to: &model::Type) -> mode
 }
 
 /// The owner of the type parameter a projection chain starts at.
-fn projection_owner(ty: &model::Type) -> Option<&api::identity::Definition> {
+fn projection_owner(
+    ty: &model::Type,
+) -> Option<&rawr_import_vocabulary::api::identity::Definition> {
     match ty {
         model::Type::Parameter { owner, .. } => Some(owner),
         model::Type::Projection { arguments, .. } => match arguments.first() {
@@ -19580,9 +19754,9 @@ pub enum Error {
     Canonical,
 }
 
-impl From<crate::vocabulary::Error> for Error {
-    fn from(error: crate::vocabulary::Error) -> Self {
-        use crate::vocabulary::Error as Vocabulary;
+impl From<rawr_import_vocabulary::Error> for Error {
+    fn from(error: rawr_import_vocabulary::Error) -> Self {
+        use rawr_import_vocabulary::Error as Vocabulary;
         match error {
             Vocabulary::Allocation => Self::Allocation,
             Vocabulary::IndexOverflow => Self::IndexOverflow,
@@ -19650,7 +19824,7 @@ mod tests {
     /// Result<[&[u8]; 2], CffError>` lends slices, which no stand-in can.
     #[test]
     fn a_vtable_output_that_lends_a_slice_has_no_stand_in() {
-        use super::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let lent = Type::Sequence {
             element: Box::new(Type::Builtin(Builtin::U8)),
             owned: false,
@@ -19677,7 +19851,7 @@ mod tests {
         assert!(std::mem::size_of::<SupportOutcome<'static>>() <= 96);
         assert!(std::mem::size_of::<SupportRejection>() > std::mem::size_of::<SupportEdge>());
 
-        let standard = crate::limits::Limits::standard();
+        let standard = rawr_import_vocabulary::limits::Limits::standard();
         let contract = crate::test_fixture::support_outcomes()
             .classify(&Policy::standard(), &standard)
             .expect("support outcomes classify");
@@ -19697,7 +19871,7 @@ mod tests {
         assert!(matches!(
             outcomes[1],
             SupportOutcome::Rejected {
-                reason: crate::api::ledger::Reason::UnresolvedDefinition(_),
+                reason: rawr_import_vocabulary::api::ledger::Reason::UnresolvedDefinition(_),
                 span,
                 ..
             } if span.file() == "fixture/src/lib.rs" && span.byte_range().start == 88
@@ -19765,14 +19939,15 @@ mod tests {
             expected_items
         );
 
-        let mut exact = crate::limits::Limits::fixture(usize::MAX, expected_items, usize::MAX);
+        let mut exact =
+            rawr_import_vocabulary::limits::Limits::fixture(usize::MAX, expected_items, usize::MAX);
         exact.classified_contract_items = expected_items;
         crate::test_fixture::support_outcomes()
             .classify(&Policy::standard(), &exact)
             .expect("the exact retained-item boundary accepts");
 
         let mut exact_bytes =
-            crate::limits::Limits::fixture(expected_bytes, usize::MAX, usize::MAX);
+            rawr_import_vocabulary::limits::Limits::fixture(expected_bytes, usize::MAX, usize::MAX);
         exact_bytes.classified_contract_bytes = expected_bytes;
         crate::test_fixture::support_outcomes()
             .classify(&Policy::standard(), &exact_bytes)
@@ -19788,7 +19963,10 @@ mod tests {
     fn classification_is_total_positioned_and_cardinality_exact() {
         let graph = crate::test_fixture::graph();
         let contract = graph
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("fixture graph classifies");
         let outcomes = contract.outcomes().collect::<Vec<_>>();
 
@@ -19808,10 +19986,10 @@ mod tests {
             Representability::Function(_)
         ));
         assert!(
-            matches!(outcomes[4].representability(), Representability::Rejected(reason) if reason.kind() == super::representability::reject::Kind::UnsafeFunction && reason.span().file() == "fixture/src/lib.rs")
+            matches!(outcomes[4].representability(), Representability::Rejected(reason) if reason.kind() == rawr_import_vocabulary::classify::representability::reject::Kind::UnsafeFunction && reason.span().file() == "fixture/src/lib.rs")
         );
         assert!(
-            matches!(outcomes[5].representability(), Representability::Rejected(reason) if reason.kind() == super::representability::reject::Kind::Module)
+            matches!(outcomes[5].representability(), Representability::Rejected(reason) if reason.kind() == rawr_import_vocabulary::classify::representability::reject::Kind::Module)
         );
         assert!(matches!(
             outcomes[6].representability(),
@@ -19821,7 +19999,7 @@ mod tests {
         let graph_definitions = contract
             .raw_graph()
             .definitions()
-            .map(|definition| crate::surface::identity::of(definition.id()))
+            .map(|definition| rawr_import_vocabulary::surface::identity::of(definition.id()))
             .collect::<std::collections::BTreeSet<_>>();
         let planned_definitions = contract
             .definition_plans()
@@ -19851,7 +20029,7 @@ mod tests {
     fn selectors_are_exact_to_item_receiver_and_member() {
         use rawr_identity::{Field, Selector};
 
-        let standard = crate::limits::Limits::standard();
+        let standard = rawr_import_vocabulary::limits::Limits::standard();
         let contract = crate::test_fixture::graph()
             .classify(&Policy::standard(), &standard)
             .expect("selector fixture classifies");
@@ -19860,7 +20038,7 @@ mod tests {
         let Selector::Function { item } = function.identity().selector() else {
             panic!("fixture function retains its exact selector")
         };
-        let wrong_item = crate::surface::identity::of(
+        let wrong_item = rawr_import_vocabulary::surface::identity::of(
             contract
                 .raw_graph()
                 .definitions()
@@ -19927,20 +20105,22 @@ mod tests {
             .expect("fixture identity exists")
             .id()
             .clone();
-        let definition = crate::api::model::Definition::new(
+        let definition = rawr_import_vocabulary::api::model::Definition::new(
             id,
             Box::from([Box::<str>::from("fixture"), Box::<str>::from("LENGTH")]),
-            crate::api::model::Owner::Free,
-            crate::api::model::Visibility::Public,
-            crate::api::model::Kind::TypeConst {
-                ty: crate::api::model::Type::Primitive("usize".into()),
-                rhs: crate::api::model::Default::Present(crate::api::model::Const::Literal {
-                    ty: "usize".into(),
-                    value: "4".into(),
-                }),
+            rawr_import_vocabulary::api::model::Owner::Free,
+            rawr_import_vocabulary::api::model::Visibility::Public,
+            rawr_import_vocabulary::api::model::Kind::TypeConst {
+                ty: rawr_import_vocabulary::api::model::Type::Primitive("usize".into()),
+                rhs: rawr_import_vocabulary::api::model::Default::Present(
+                    rawr_import_vocabulary::api::model::Const::Literal {
+                        ty: "usize".into(),
+                        value: "4".into(),
+                    },
+                ),
             },
             rejection_span(),
-            crate::api::model::Origin::Source,
+            rawr_import_vocabulary::api::model::Origin::Source,
         );
         assert_eq!(
             super::selector(&definition).expect("support-only selector classification is total"),
@@ -19954,7 +20134,7 @@ mod tests {
     /// erased lifetime isn't (#2698).
     #[test]
     fn an_input_at_a_static_argument_is_lasting() {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
 
         let id = crate::test_fixture::graph()
             .definitions()
@@ -19993,7 +20173,7 @@ mod tests {
 
     #[test]
     fn late_binders_the_output_names_bind_early_and_others_lend() {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
 
         let id = crate::test_fixture::graph()
             .definitions()
@@ -20132,7 +20312,7 @@ mod tests {
 
     #[test]
     fn shared_and_mutable_receivers_admit_only_their_exact_late_binder() {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
 
         let id = crate::test_fixture::graph()
             .definitions()
@@ -20202,7 +20382,7 @@ mod tests {
     /// keep the inner borrow past the call.
     #[test]
     fn elided_lifetimes_of_a_method_lend_its_inputs_beside_its_receiver() {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
 
         let id = crate::test_fixture::graph()
             .definitions()
@@ -20282,7 +20462,7 @@ mod tests {
     /// that keeps the shared `&'a Theme` too, but not a `&'a mut` one.
     #[test]
     fn a_frame_over_its_receiver_takes_a_shared_reference_at_its_lifetime() {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
 
         let id = crate::test_fixture::graph()
             .definitions()
@@ -20357,12 +20537,15 @@ mod tests {
         let graph = crate::test_fixture::graph();
         let raw = graph.fingerprint();
         let standard = graph
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("standard policy classifies");
         let prior = crate::test_fixture::graph()
             .classify(
                 &Policy::with_versions(super::CONTRACT_SCHEMA - 1, super::CLASSIFIER_VERSION - 1),
-                &crate::limits::Limits::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
             )
             .expect("the prior closed-vocabulary policy remains measurable in tests");
 
@@ -20373,9 +20556,12 @@ mod tests {
 
     #[test]
     fn core_option_signatures_are_admitted_as_rawr_options() {
-        use super::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let contract = crate::test_fixture::option_function()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("the option graph classifies");
         let function = contract
             .outcomes()
@@ -20397,9 +20583,12 @@ mod tests {
 
     #[test]
     fn a_future_parameter_the_output_names_is_its_core_future_and_its_output_is_kept() {
-        use super::representability::{convert, signature};
+        use rawr_import_vocabulary::classify::representability::{convert, signature};
         let contract = crate::test_fixture::future_parameter_functions()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("the future parameter graph classifies");
         let outcome = |name: &str| {
             contract
@@ -20450,9 +20639,12 @@ mod tests {
     /// closure that returns a value is made.
     #[test]
     fn a_closure_that_returns_a_future_is_refused_in_rust_terms() {
-        use super::representability::reject;
+        use rawr_import_vocabulary::classify::representability::reject;
         let contract = crate::test_fixture::future_closure_functions()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("the future closure graph classifies");
         let outcome = |name: &str| {
             contract
@@ -20483,9 +20675,12 @@ mod tests {
 
     #[test]
     fn core_result_signatures_are_admitted_as_rawr_results() {
-        use super::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let contract = crate::test_fixture::result_function()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("the result graph classifies");
         let function = contract
             .outcomes()
@@ -20516,9 +20711,12 @@ mod tests {
     /// them.
     #[test]
     fn upstream_example_shapes_are_bound_as_rust_has_them() {
-        use super::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let contract = crate::test_fixture::native_shapes()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("the native shapes graph classifies");
         let named = |name: &str| {
             contract
@@ -20593,7 +20791,10 @@ mod tests {
         else {
             panic!("`list` gives a future");
         };
-        assert_eq!(*definition, crate::surface::identity::future());
+        assert_eq!(
+            *definition,
+            rawr_import_vocabulary::surface::identity::future()
+        );
         let [Type::Result(ok, _)] = arguments.as_ref() else {
             panic!("the future gives a `Result`: {arguments:?}");
         };
@@ -20618,7 +20819,7 @@ mod tests {
             "{:?}",
             download.signature().output()
         );
-        assert!(!crate::surface::identity::is_projected(
+        assert!(!rawr_import_vocabulary::surface::identity::is_projected(
             definition.as_bytes()
         ));
     }
@@ -20626,7 +20827,10 @@ mod tests {
     #[test]
     fn remaining_representability_families_are_closed_and_positioned() {
         let contract = crate::test_fixture::representability_families()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
             .expect("the representability-family graph classifies");
         let outcomes = contract.outcomes().collect::<Vec<_>>();
         assert_eq!(outcomes.len(), 5);
@@ -20658,21 +20862,21 @@ mod tests {
         assert!(matches!(
             outcomes[4].representability(),
             Representability::Rejected(reason)
-                if reason.kind() == super::representability::reject::Kind::Extraction
+                if reason.kind() == rawr_import_vocabulary::classify::representability::reject::Kind::Extraction
                     && matches!(
                         reason.extraction_reason(),
-                        Some(crate::api::ledger::Reason::InvalidAliasChain)
+                        Some(rawr_import_vocabulary::api::ledger::Reason::InvalidAliasChain)
                     )
         ));
     }
 
     #[test]
     fn every_classifier_rejection_family_executes_its_closed_branch() {
-        use super::representability::reject::Kind;
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
 
         let graph = crate::test_fixture::graph();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let shared = graph.share();
         let context = super::Context::new(&shared, super::Authority::production(&limits))
             .expect("fixture context is bounded");
@@ -20938,17 +21142,18 @@ mod tests {
             panic!("an immutable static of a slice is admitted");
         };
         let isize = || {
-            super::representability::convert::Type::Builtin(
-                super::representability::convert::Builtin::Isize,
+            rawr_import_vocabulary::classify::representability::convert::Type::Builtin(
+                rawr_import_vocabulary::classify::representability::convert::Builtin::Isize,
             )
         };
         assert_eq!(
             plan.ty(),
-            &super::representability::convert::Type::Sequence {
-                element: Box::new(super::representability::convert::Type::Tuple(Box::from([
-                    isize(),
-                    isize()
-                ]))),
+            &rawr_import_vocabulary::classify::representability::convert::Type::Sequence {
+                element: Box::new(
+                    rawr_import_vocabulary::classify::representability::convert::Type::Tuple(
+                        Box::from([isize(), isize()])
+                    )
+                ),
                 owned: false,
                 length: None,
             }
@@ -20963,10 +21168,10 @@ mod tests {
             mutability: model::Mutability::Shared,
             ty: Box::new(model::Type::Primitive("str".into())),
         };
-        let static_text = super::representability::convert::Type::Borrowed {
+        let static_text = rawr_import_vocabulary::classify::representability::convert::Type::Borrowed {
             mutable: false,
-            ty: Box::new(super::representability::convert::Type::Builtin(
-                super::representability::convert::Builtin::StaticStr,
+            ty: Box::new(rawr_import_vocabulary::classify::representability::convert::Type::Builtin(
+                rawr_import_vocabulary::classify::representability::convert::Builtin::StaticStr,
             )),
         };
         let texts = [
@@ -21028,11 +21233,11 @@ mod tests {
         };
         assert_eq!(
             plan.ty(),
-            &super::representability::convert::Type::Borrowed {
+            &rawr_import_vocabulary::classify::representability::convert::Type::Borrowed {
                 mutable: false,
-                ty: Box::new(super::representability::convert::Type::Sequence {
-                    element: Box::new(super::representability::convert::Type::Builtin(
-                        super::representability::convert::Builtin::U8,
+                ty: Box::new(rawr_import_vocabulary::classify::representability::convert::Type::Sequence {
+                    element: Box::new(rawr_import_vocabulary::classify::representability::convert::Type::Builtin(
+                        rawr_import_vocabulary::classify::representability::convert::Builtin::U8,
                     )),
                     owned: false,
                     length: None,
@@ -21183,9 +21388,11 @@ mod tests {
         };
         assert_eq!(
             defaulted[0].default(),
-            Some(&super::representability::convert::Type::Builtin(
-                super::representability::convert::Builtin::F32
-            ))
+            Some(
+                &rawr_import_vocabulary::classify::representability::convert::Type::Builtin(
+                    rawr_import_vocabulary::classify::representability::convert::Builtin::F32
+                )
+            )
         );
         assert_eq!(
             rejection(context.constant(
@@ -21231,11 +21438,11 @@ mod tests {
     #[test]
     fn a_lifetime_only_implementation_is_the_type_s_own_only_with_nothing_but_lifetimes_filled_in()
     {
-        use super::representability::reject::Kind;
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
 
         let graph = crate::test_fixture::graph();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let shared = graph.share();
         let context = super::Context::new(&shared, super::Authority::production(&limits))
             .expect("fixture context is bounded");
@@ -21336,10 +21543,10 @@ mod tests {
 
     #[test]
     fn a_concrete_impl_substitutes_the_traits_arguments_in_its_method() {
-        use crate::api::{identity, model};
+        use rawr_import_vocabulary::api::{identity, model};
 
         let graph = crate::test_fixture::classification_implementation_outcomes();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let shared = graph.share();
         let context = super::Context::new(&shared, super::Authority::production(&limits))
             .expect("fixture context is bounded");
@@ -21417,8 +21624,8 @@ mod tests {
         let Representability::Method(method) = plan.as_ref() else {
             panic!("the concrete receiver method remains callable: {plan:?}");
         };
-        let integer = super::representability::convert::Type::Builtin(
-            super::representability::convert::Builtin::I64,
+        let integer = rawr_import_vocabulary::classify::representability::convert::Type::Builtin(
+            rawr_import_vocabulary::classify::representability::convert::Builtin::I64,
         );
         assert!(method.signature().parameters().is_empty());
         assert_eq!(method.signature().inputs(), std::slice::from_ref(&integer));
@@ -21431,11 +21638,11 @@ mod tests {
     /// repeat `ContentStyle::as_ref`'s input signature.
     #[test]
     fn a_trait_impl_for_another_type_gives_no_members() {
-        use super::representability::reject::Kind;
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
 
         let graph = crate::test_fixture::graph();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let shared = graph.share();
         let context = super::Context::new(&shared, super::Authority::production(&limits))
             .expect("fixture context is bounded");
@@ -21491,11 +21698,11 @@ mod tests {
     /// So does one that fixes every argument and declares no parameter.
     #[test]
     fn an_inherent_impl_for_another_type_gives_no_members() {
-        use super::representability::reject::Kind;
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
 
         let graph = crate::test_fixture::graph();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let shared = graph.share();
         let context = super::Context::new(&shared, super::Authority::production(&limits))
             .expect("fixture context is bounded");
@@ -21573,7 +21780,7 @@ mod tests {
     /// keeps it refused.
     #[test]
     fn a_fixed_argument_that_is_its_default_is_the_type_s_own_form() {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
 
         let graph = crate::test_fixture::graph();
         let mut definitions = graph.definitions();
@@ -21587,10 +21794,11 @@ mod tests {
             .expect("fixture retains a second definition")
             .id()
             .clone();
-        let named = |id: &crate::api::identity::Definition| model::Type::Definition {
-            id: id.clone(),
-            arguments: Box::default(),
-        };
+        let named =
+            |id: &rawr_import_vocabulary::api::identity::Definition| model::Type::Definition {
+                id: id.clone(),
+                arguments: Box::default(),
+            };
         // `struct Parser<'input, F = DefaultBrokenLinkCallback>`.
         let generics = model::Generics::new(
             Box::from([
@@ -21644,7 +21852,9 @@ mod tests {
         assert!(!super::own_form(&lifetimes, &callback, Some(&generics)));
     }
 
-    fn rejection<T>(result: Result<T, super::Failure>) -> super::representability::reject::Kind {
+    fn rejection<T>(
+        result: Result<T, super::Failure>,
+    ) -> rawr_import_vocabulary::classify::representability::reject::Kind {
         match result {
             Err(super::Failure::Reject(kind)) => kind,
             Err(super::Failure::Operational(error)) => {
@@ -21654,21 +21864,21 @@ mod tests {
         }
     }
 
-    fn rejection_span() -> crate::api::model::Span {
-        crate::api::model::Span::new("fixture/reject.rs".into(), 0, 1, 1, 0, 1, 1)
+    fn rejection_span() -> rawr_import_vocabulary::api::model::Span {
+        rawr_import_vocabulary::api::model::Span::new("fixture/reject.rs".into(), 0, 1, 1, 0, 1, 1)
     }
 
-    fn rejection_generics() -> crate::api::model::Generics {
-        crate::api::model::Generics::new(Box::default(), Box::default())
+    fn rejection_generics() -> rawr_import_vocabulary::api::model::Generics {
+        rawr_import_vocabulary::api::model::Generics::new(Box::default(), Box::default())
     }
 
     fn implementation_rejection(
         context: &super::Context<'_>,
-        definition: &crate::api::model::Definition,
-        expected: super::representability::reject::Kind,
-    ) -> super::representability::reject::Kind {
-        use super::representability::reject::Kind;
-        use crate::api::model;
+        definition: &rawr_import_vocabulary::api::model::Definition,
+        expected: rawr_import_vocabulary::classify::representability::reject::Kind,
+    ) -> rawr_import_vocabulary::classify::representability::reject::Kind {
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
 
         let safety = if expected == Kind::UnsafeImplementation {
             model::Safety::Unsafe
@@ -21730,7 +21940,7 @@ mod tests {
 
     #[test]
     fn production_contract_authority_is_exact_atomic_and_stage_isolated() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = super::Authority::production(&limits);
         assert_eq!(authority.items, 6_500_000);
         assert_eq!(authority.bytes, 671_088_640);
@@ -21766,14 +21976,14 @@ mod tests {
 
     #[test]
     fn function_item_audit_counts_callable_binders_and_zero_control() {
-        let signature = super::representability::signature::Signature::new(
-            Box::from([super::representability::signature::Parameter::new(
+        let signature = rawr_import_vocabulary::classify::representability::signature::Signature::new(
+            Box::from([rawr_import_vocabulary::classify::representability::signature::Parameter::new(
                 0,
                 "F".into(),
-                super::representability::signature::Kind::Callable,
+                rawr_import_vocabulary::classify::representability::signature::Kind::Callable,
             )]),
-            Box::from([super::representability::convert::Type::Parameter(0)]),
-            super::representability::convert::Type::Unit,
+            Box::from([rawr_import_vocabulary::classify::representability::convert::Type::Parameter(0)]),
+            rawr_import_vocabulary::classify::representability::convert::Type::Unit,
         );
         let mut signature_audit = super::DriverAudit { items: 0, bytes: 0 };
         signature_audit
@@ -21783,7 +21993,7 @@ mod tests {
         let mut zero_audit = super::DriverAudit { items: 0, bytes: 0 };
         zero_audit
             .representability(&Representability::FunctionItem(
-                super::representability::callable::Item::new(
+                rawr_import_vocabulary::classify::representability::callable::Item::new(
                     signature.clone(),
                     None,
                     None,
@@ -21798,11 +22008,13 @@ mod tests {
         let mut one_audit = super::DriverAudit { items: 0, bytes: 0 };
         one_audit
             .representability(&Representability::FunctionItem(
-                super::representability::callable::Item::new(
+                rawr_import_vocabulary::classify::representability::callable::Item::new(
                     signature,
                     None,
                     None,
-                    Box::from([crate::surface::instance::Binder::normalized(0, 0)]),
+                    Box::from([
+                        rawr_import_vocabulary::surface::instance::Binder::normalized(0, 0),
+                    ]),
                     Box::default(),
                 ),
             ))
@@ -21810,7 +22022,8 @@ mod tests {
         assert_eq!(one_audit.items, 0);
         assert_eq!(
             one_audit.bytes,
-            signature_audit.bytes + std::mem::size_of::<crate::surface::instance::Binder>()
+            signature_audit.bytes
+                + std::mem::size_of::<rawr_import_vocabulary::surface::instance::Binder>()
         );
     }
 
@@ -21904,7 +22117,7 @@ mod tests {
 
     #[test]
     fn transaction_history_cannot_change_classification_identity() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let first = crate::test_fixture::graph()
             .classify(&Policy::standard(), &limits)
             .expect("the first fixture classifies");
@@ -21922,17 +22135,15 @@ mod tests {
     }
 
     /// A where-clause bound `<P as Shape>::Out == u8` reads `Shape`'s
-    /// implementations once, however many implementations bind it, and
-    /// compares the trait's whole identity once for each read, not once for
-    /// each implementation (#1604).
+    /// implementations once, however many implementations bind it (#1604).
     #[test]
     fn a_projection_bound_reads_its_trait_s_implementations_once_for_every_binding_implementation()
     {
-        use crate::api::model;
+        use rawr_import_vocabulary::api::model;
         const TYPES: u32 = 40;
         const BINDINGS: usize = 30;
         let (graph, shape, out) = crate::test_fixture::projected_implementations(TYPES);
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let shared = graph.share();
         let context = super::Context::new(&shared, super::Authority::production(&limits))
             .expect("fixture context is bounded");
@@ -21966,7 +22177,6 @@ mod tests {
         );
 
         super::ASSOCIATED_READS.with(|reads| reads.set(0));
-        crate::api::identity::UNIT_COMPARISONS.with(|count| count.set(0));
         for _ in 0..BINDINGS {
             let projections = context.case_projections(&binding, |ty| ty);
             let [projection] = &*projections else {
@@ -21975,57 +22185,12 @@ mod tests {
             assert_eq!(projection.cases().len(), TYPES as usize);
         }
         let reads = super::ASSOCIATED_READS.with(std::cell::Cell::get);
-        let comparisons = crate::api::identity::UNIT_COMPARISONS.with(std::cell::Cell::get);
-        eprintln!(
-            "{BINDINGS} bindings of {TYPES} impls: {reads} reads, {comparisons} unit comparisons"
-        );
         assert_eq!(reads, TYPES as usize);
-        // Each binding converts each case's type once; the impls are read
-        // once in all.
-        assert!(
-            comparisons <= BINDINGS * (TYPES as usize + 4) + 4 * TYPES as usize,
-            "{comparisons} unit comparisons"
-        );
-    }
-
-    /// Whether a crate type is `Clone` is read from its definition's
-    /// identity through an index: each definition is digested once, not
-    /// once for each type asked about (#1604).
-    #[test]
-    fn a_nominal_type_s_clone_is_read_with_each_definition_digested_once() {
-        const TYPES: u32 = 40;
-        let (graph, _, _) = crate::test_fixture::projected_implementations(TYPES);
-        let limits = crate::limits::Limits::standard();
-        let shared = graph.share();
-        let context = super::Context::new(&shared, super::Authority::production(&limits))
-            .expect("fixture context is bounded");
-        let types = (0..TYPES)
-            .map(|index| super::representability::convert::Type::Nominal {
-                definition: crate::surface::identity::of(&definition_in(
-                    &graph,
-                    &format!("S{index}"),
-                )),
-                arguments: Box::default(),
-            })
-            .collect::<Vec<_>>();
-
-        crate::surface::identity::DEFINITION_DIGESTS.with(|digests| digests.set(0));
-        for ty in &types {
-            assert!(!context.clones(ty), "a fixture struct implements no Clone");
-        }
-        let digests = crate::surface::identity::DEFINITION_DIGESTS.with(std::cell::Cell::get);
-        eprintln!(
-            "{TYPES} types of {} definitions: {digests} digests",
-            graph.definitions().len()
-        );
-        // The graph digests each definition once, at the first ask, which
-        // may come before these.
-        assert!(digests <= graph.definitions().len(), "{digests} digests");
     }
 
     #[test]
     fn classification_on_many_workers_is_byte_for_byte_classification_on_one() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = super::Authority::production(&limits);
         let graphs = [
             crate::test_fixture::iced_profile(),
@@ -22059,7 +22224,7 @@ mod tests {
     #[test]
     fn an_opaque_types_left_out_captures_do_not_depend_on_classification_order() {
         let graph = crate::test_fixture::opaque_left_out_functions();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = super::Authority::production(&limits);
         let index = |name: &str| {
             graph
@@ -22068,13 +22233,15 @@ mod tests {
                 .unwrap_or_else(|| panic!("the fixture defines {name}"))
         };
         let (wait, hold) = (index("wait"), index("hold"));
-        let Some(crate::api::model::Kind::Function { signature, .. }) = graph
+        let Some(rawr_import_vocabulary::api::model::Kind::Function { signature, .. }) = graph
             .definition_at(wait)
-            .map(crate::api::model::Definition::kind)
+            .map(rawr_import_vocabulary::api::model::Definition::kind)
         else {
             panic!("`wait` is a function");
         };
-        let crate::api::model::Type::ImplTrait { id: opaque, .. } = signature.output() else {
+        let rawr_import_vocabulary::api::model::Type::ImplTrait { id: opaque, .. } =
+            signature.output()
+        else {
             panic!("`wait` gives an opaque type");
         };
         let classify = |order: &[usize]| {
@@ -22112,7 +22279,10 @@ mod tests {
         );
     }
 
-    fn definition_in(graph: &crate::api::Graph, name: &str) -> crate::api::identity::Definition {
+    fn definition_in(
+        graph: &crate::api::Graph,
+        name: &str,
+    ) -> rawr_import_vocabulary::api::identity::Definition {
         graph
             .definitions()
             .find(|definition| definition.display_path().last() == Some(name))

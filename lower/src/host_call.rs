@@ -1892,7 +1892,7 @@ impl<'a> Parser<'a> {
             Ok(scope) => scope,
             Err(error) => return Err(miss.unwrap_or(error)),
         };
-        let call = rawr_import::surface::application::Call {
+        let call = rawr_import_vocabulary::surface::application::Call {
             receiver: rawr_identity::Definition::authenticated(*identity.as_bytes()),
             receiver_arguments: Box::new([]),
             name: member.as_str().into(),
@@ -2584,7 +2584,7 @@ impl<'a> Parser<'a> {
         let Ty::Host { proof, arguments } = self.inference.resolve(ty) else {
             return None;
         };
-        let callable = *rawr_import::surface::identity::callable().as_bytes();
+        let callable = *rawr_import_vocabulary::surface::identity::callable().as_bytes();
         let argument = |name: &str| {
             proof
                 .definition
@@ -3803,7 +3803,7 @@ pub(super) fn names_variant(
 pub(super) struct ImportedContext<'a> {
     pub(super) native: Option<&'a rawr_resolve::native::Capture>,
     pub(super) allocation: &'a mut dyn rawr_runtime::host::ImportAllocation,
-    pub(super) failure: &'a mut Option<rawr_import::vocabulary::Error>,
+    pub(super) failure: &'a mut Option<rawr_import_vocabulary::Error>,
     pub(super) source: rawr_runtime::program::source::Id,
     pub(super) uses: &'a mut Vec<ImportedUse>,
     pub(super) dependencies: &'a mut BTreeSet<rawr_runtime::host::facade::Dependency>,
@@ -3814,7 +3814,7 @@ pub(super) struct ImportedContext<'a> {
 
 #[cfg(feature = "rust-import")]
 impl ImportedContext<'_> {
-    pub(super) fn allocation_failure(&mut self, error: rawr_import::vocabulary::Error) -> Error {
+    pub(super) fn allocation_failure(&mut self, error: rawr_import_vocabulary::Error) -> Error {
         self.failure.replace(error);
         Error::LoweringUnavailable {
             item: "<imported allocation>".into(),
@@ -3837,7 +3837,7 @@ impl ImportedContext<'_> {
         let mut entries = Vec::new();
         entries
             .try_reserve_exact(count)
-            .map_err(|_| self.allocation_failure(rawr_import::vocabulary::Error::Allocation))?;
+            .map_err(|_| self.allocation_failure(rawr_import_vocabulary::Error::Allocation))?;
         Ok(entries)
     }
 

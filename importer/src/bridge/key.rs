@@ -292,10 +292,10 @@ impl<B> GenerationRequestKey<B> {
         }
         digest.update(self.profile.value().owner_fingerprint());
         digest.update(self.semantic);
-        digest.update([u8::from(crate::universe::enabled())]);
+        digest.update([u8::from(rawr_import_vocabulary::universe::enabled())]);
         // A runner with the browser debugger has a `main` of its own; one
         // without it keeps the key it always had.
-        if crate::universe::debugged() {
+        if rawr_import_vocabulary::universe::debugged() {
             digest.update(b"browser-debugger");
         }
         let limits = request.allocation.limits();
@@ -454,7 +454,7 @@ pub fn fixture_generation(
     project: &std::path::Path,
     snapshot: crate::surface::Snapshot,
     revision: crate::supervisor::Revision,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
     generator: crate::generator::Version,
 ) -> Result<GenerationRequestKey<()>, request::Error> {
     let mut request = crate::surface::Request::fixture((), limits);
@@ -483,7 +483,7 @@ pub fn fixture_lifecycle_generation<B: crate::surface::Runner>(
     brand: B,
     snapshot: crate::surface::Snapshot,
     revision: crate::supervisor::Revision,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
     generator: crate::generator::Version,
 ) -> Result<GenerationRequestKey<B>, request::Error> {
     fixture_lifecycle_generation_application(
@@ -509,7 +509,7 @@ fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
     snapshot: crate::surface::Snapshot,
     application: [u8; 32],
     revision: crate::supervisor::Revision,
-    limits: &crate::limits::Limits,
+    limits: &rawr_import_vocabulary::limits::Limits,
     generator: crate::generator::Version,
 ) -> Result<GenerationRequestKey<B>, request::Error> {
     let mut request = crate::surface::Request::fixture(brand, limits);
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn build_identity_reuses_rawr_snapshot_but_binds_compiler_facade() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let native = crate::input::proof::Proof::fixture();
         let profile = crate::profile::Proof::neutral();
         let mut first = crate::surface::Request::fixture(Brand(b"facade-a"), &limits);
@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn build_identity_excludes_current_application_semantic_but_full_proof_binds_it() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let native = crate::input::proof::Proof::fixture();
         let request = crate::surface::Request::fixture((), &limits);
         let first = crate::profile::Proof::neutral_with_application([1; 32]);
@@ -625,7 +625,7 @@ mod tests {
     /// found for the other's request (D1179).
     #[test]
     fn requests_for_another_generator_have_other_keys_and_meaning() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let key = |generator| {
             let request = crate::surface::Request::fixture((), &limits);
             let native = crate::input::proof::Proof::fixture();
@@ -679,7 +679,7 @@ mod tests {
         let root = std::fs::canonicalize(root).expect("canonical fixture root");
         let home = root.join("cargo-home");
         std::fs::create_dir(&home).expect("fixture Cargo home");
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let context = || {
             crate::context::Context::capture(
                 &root,

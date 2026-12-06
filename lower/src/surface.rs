@@ -34,8 +34,8 @@ pub(super) fn impl_surface_type(
     models: &Models,
     ty: &Ty,
     generics: &[ImmutableString],
-) -> Option<rawr_import::classify::representability::convert::Type> {
-    use rawr_import::classify::representability::convert::Type;
+) -> Option<rawr_import_vocabulary::classify::representability::convert::Type> {
+    use rawr_import_vocabulary::classify::representability::convert::Type;
     let all = |types: &[Ty]| {
         types
             .iter()
@@ -159,8 +159,8 @@ pub(super) fn imported_surface_type(
     ty: &Ty,
     operation: Span,
     imported: &mut ImportedContext<'_>,
-) -> Result<rawr_import::classify::representability::convert::Type, Error> {
-    use rawr_import::classify::representability::convert::{Builtin, Type};
+) -> Result<rawr_import_vocabulary::classify::representability::convert::Type, Error> {
+    use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
     Ok(match inference.resolved_ref(ty) {
         Ty::Unit => Type::Unit,
         Ty::Bool => Type::Builtin(Builtin::Bool),
@@ -202,7 +202,7 @@ pub(super) fn imported_surface_type(
             element => {
                 imported.retain_checked(Some(1), Some(std::mem::size_of::<Type>()))?;
                 Type::Nominal {
-                    definition: rawr_import::surface::identity::range_inclusive(),
+                    definition: rawr_import_vocabulary::surface::identity::range_inclusive(),
                     arguments: Box::new([imported_surface_type(
                         inference, models, &element, operation, imported,
                     )?]),
@@ -212,7 +212,7 @@ pub(super) fn imported_surface_type(
         Ty::InclusiveOf(element) => {
             imported.retain_checked(Some(1), Some(std::mem::size_of::<Type>()))?;
             Type::Nominal {
-                definition: rawr_import::surface::identity::range_inclusive(),
+                definition: rawr_import_vocabulary::surface::identity::range_inclusive(),
                 arguments: Box::new([imported_surface_type(
                     inference, models, element, operation, imported,
                 )?]),
@@ -253,7 +253,7 @@ pub(super) fn imported_surface_type(
                 inference, models, output, operation, imported,
             )?);
             Type::Nominal {
-                definition: rawr_import::surface::identity::callable(),
+                definition: rawr_import_vocabulary::surface::identity::callable(),
                 arguments: converted.into_boxed_slice(),
             }
         }
@@ -272,7 +272,7 @@ pub(super) fn imported_surface_type(
         // f)` gives back what `f` returns: rawr's holder for it, which a
         // later `Future` bound polls as the script future (#551).
         Ty::Host { proof, .. } if is_core_future(proof) => Type::Nominal {
-            definition: rawr_import::surface::identity::value(),
+            definition: rawr_import_vocabulary::surface::identity::value(),
             arguments: Box::default(),
         },
         Ty::Host { proof, arguments } => {
@@ -293,7 +293,7 @@ pub(super) fn imported_surface_type(
         // holds the two `cartesian_product` took: the native iterator that
         // pulls from it (`future::Items`).
         Ty::Iter(item, _, _) => Type::Nominal {
-            definition: rawr_import::surface::identity::iterator(),
+            definition: rawr_import_vocabulary::surface::identity::iterator(),
             arguments: Box::new([imported_surface_type(
                 inference, models, item, operation, imported,
             )?]),
@@ -309,7 +309,7 @@ pub(super) fn imported_surface_type(
                 return Err(unsupported_type_argument(ty.name(models), operation));
             }
             Type::Nominal {
-                definition: rawr_import::surface::identity::join_handle(),
+                definition: rawr_import_vocabulary::surface::identity::join_handle(),
                 arguments: Box::new([element]),
             }
         }
@@ -335,7 +335,7 @@ pub(super) fn imported_surface_type(
         // A `Box<T>`: alloc's, which a crate's signature names (D711
         // step 5).
         Ty::Boxed(inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::boxed(),
+            definition: rawr_import_vocabulary::surface::identity::boxed(),
             arguments: Box::new([imported_surface_type(
                 inference, models, inner, operation, imported,
             )?]),
@@ -349,30 +349,32 @@ pub(super) fn imported_surface_type(
                 )?);
             }
             Type::Nominal {
-                definition: rawr_import::surface::identity::keyed(kind.name()),
+                definition: rawr_import_vocabulary::surface::identity::keyed(kind.name()),
                 arguments: converted.into_boxed_slice(),
             }
         }
         // An `Rc<T>` or `Arc<T>` of a crate's type, which stands for the
         // crate's own pointer (#775).
         Ty::Counted(counter, inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::counted(*counter == Counter::Arc),
+            definition: rawr_import_vocabulary::surface::identity::counted(
+                *counter == Counter::Arc,
+            ),
             arguments: Box::new([imported_surface_type(
                 inference, models, inner, operation, imported,
             )?]),
         },
         Ty::Time(Time::Duration) => Type::Nominal {
-            definition: rawr_import::surface::identity::duration(),
+            definition: rawr_import_vocabulary::surface::identity::duration(),
             arguments: Box::default(),
         },
         Ty::Time(Time::Instant) => Type::Nominal {
-            definition: rawr_import::surface::identity::instant(),
+            definition: rawr_import_vocabulary::surface::identity::instant(),
             arguments: Box::default(),
         },
         // std's `Infallible`, iced's `Never`: the message of a view that
         // sends none, as `impl Widget<Never>` fixes it.
         Ty::ParseError(ParseError::Infallible) => Type::Nominal {
-            definition: rawr_import::surface::identity::infallible(),
+            definition: rawr_import_vocabulary::surface::identity::infallible(),
             arguments: Box::default(),
         },
         // A `&dyn Trait` of a crate's trait the program holds, as iced's
@@ -500,7 +502,7 @@ pub(super) fn imported_surface_type(
             )
         }
         ty if erased(ty) => Type::Nominal {
-            definition: rawr_import::surface::identity::value(),
+            definition: rawr_import_vocabulary::surface::identity::value(),
             arguments: Box::default(),
         },
         // A type still unknown here is one rustc can't infer either.
@@ -569,8 +571,8 @@ fn native_object(
     auto: super::ty::Auto,
     operation: Span,
     imported: &mut ImportedContext<'_>,
-) -> Result<rawr_import::classify::representability::convert::Type, Error> {
-    use rawr_import::classify::representability::object::Binding;
+) -> Result<rawr_import_vocabulary::classify::representability::convert::Type, Error> {
+    use rawr_import_vocabulary::classify::representability::object::Binding;
     let unsupported = || unsupported_type_argument(format!("dyn {name}").into(), operation);
     let identity = native_object_identity(models, name).ok_or_else(unsupported)?;
     let positional = super::dyn_arguments(bindings);
@@ -612,11 +614,11 @@ fn shared_object(
     models: &Models,
     name: &str,
     identity: [u8; 32],
-    arguments: Box<[rawr_import::classify::representability::convert::Type]>,
-    bindings: Vec<rawr_import::classify::representability::object::Binding>,
+    arguments: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
+    bindings: Vec<rawr_import_vocabulary::classify::representability::object::Binding>,
     auto: Vec<rawr_identity::object::Auto>,
-) -> rawr_import::classify::representability::convert::Type {
-    use rawr_import::classify::representability::{convert, object};
+) -> rawr_import_vocabulary::classify::representability::convert::Type {
+    use rawr_import_vocabulary::classify::representability::{convert, object};
     let call = object_call(models, name, &arguments);
     convert::Type::Object(Box::new(
         object::Object::new(
@@ -639,8 +641,8 @@ fn shared_object(
 fn object_call(
     models: &Models,
     name: &str,
-    arguments: &[rawr_import::classify::representability::convert::Type],
-) -> Option<rawr_import::classify::representability::object::Call> {
+    arguments: &[rawr_import_vocabulary::classify::representability::convert::Type],
+) -> Option<rawr_import_vocabulary::classify::representability::object::Call> {
     use rawr_runtime::host::type_ref::Shape;
     let path = rawr_runtime::host::path::Path::parse(name).ok()?;
     let header = models.host.trait_header(&path)?;
@@ -663,10 +665,12 @@ fn object_call(
             .collect::<Option<_>>()?,
         _ => Box::new([call_type(input, &parameters)?]),
     };
-    Some(rawr_import::classify::representability::object::Call::new(
-        inputs,
-        call_type(output, &parameters)?,
-    ))
+    Some(
+        rawr_import_vocabulary::classify::representability::object::Call::new(
+            inputs,
+            call_type(output, &parameters)?,
+        ),
+    )
 }
 
 /// The instance type of `ty`, a type of a trait header's call, with each of
@@ -677,10 +681,10 @@ fn call_type(
     ty: &rawr_runtime::host::type_ref::Type,
     parameters: &[(
         ImmutableString,
-        rawr_import::classify::representability::convert::Type,
+        rawr_import_vocabulary::classify::representability::convert::Type,
     )],
-) -> Option<rawr_import::classify::representability::convert::Type> {
-    use rawr_import::classify::representability::convert;
+) -> Option<rawr_import_vocabulary::classify::representability::convert::Type> {
+    use rawr_import_vocabulary::classify::representability::convert;
     use rawr_runtime::host::type_ref::{Builtin, Shape};
     let all = |types: &[rawr_runtime::host::type_ref::Type]| {
         types
@@ -738,17 +742,21 @@ pub(super) fn host_surface_definition(
     // A task's `Context`, `Waker` and `Poll`, the core future's own.
     match path.as_str() {
         rawr_runtime::future::facade::CONTEXT => {
-            return Some(rawr_import::surface::identity::context())
+            return Some(rawr_import_vocabulary::surface::identity::context())
         }
-        rawr_runtime::future::facade::WAKER => return Some(rawr_import::surface::identity::waker()),
-        rawr_runtime::future::facade::POLL => return Some(rawr_import::surface::identity::poll()),
+        rawr_runtime::future::facade::WAKER => {
+            return Some(rawr_import_vocabulary::surface::identity::waker())
+        }
+        rawr_runtime::future::facade::POLL => {
+            return Some(rawr_import_vocabulary::surface::identity::poll())
+        }
         _ => {}
     }
-    let std = rawr_import::surface::identity::std(
+    let std = rawr_import_vocabulary::surface::identity::std(
         path.strip_prefix(rawr_runtime::std_facade::ROOT)?
             .strip_prefix("::")?,
     );
-    rawr_import::surface::identity::std_path(std.as_bytes())
+    rawr_import_vocabulary::surface::identity::std_path(std.as_bytes())
         .is_some()
         .then_some(std)
 }
@@ -842,8 +850,8 @@ pub(super) fn fixed_surface_type(
     ty: &Ty,
     operation: Span,
     imported: &mut ImportedContext<'_>,
-) -> Result<rawr_import::classify::representability::convert::Type, Error> {
-    use rawr_import::classify::representability::convert::Type;
+) -> Result<rawr_import_vocabulary::classify::representability::convert::Type, Error> {
+    use rawr_import_vocabulary::classify::representability::convert::Type;
     Ok(match inference.resolved_ref(ty) {
         Ty::Option(element) => {
             imported.retain_checked(Some(1), Some(std::mem::size_of::<Type>()))?;
@@ -893,8 +901,8 @@ pub(super) fn fixed_instance_surface_type(
     inference: &Inference,
     models: &Models,
     ty: &Ty,
-) -> Option<rawr_import::classify::representability::convert::Type> {
-    use rawr_import::classify::representability::convert::Type;
+) -> Option<rawr_import_vocabulary::classify::representability::convert::Type> {
+    use rawr_import_vocabulary::classify::representability::convert::Type;
     let fixed = |ty| fixed_instance_surface_type(inference, models, ty);
     Some(match inference.resolved_ref(ty) {
         Ty::Option(element) => Type::Option(Box::new(fixed(element)?)),
@@ -1003,7 +1011,7 @@ pub fn keyless_item(error: &Error) -> Option<String> {
         return None;
     };
     let (path, _) = item.rsplit_once(KEYLESS_OPEN)?;
-    (**reason != *UNKNOWN_ARGUMENT).then(|| rawr_import::surface::member::written(path))
+    (**reason != *UNKNOWN_ARGUMENT).then(|| rawr_import_vocabulary::surface::member::written(path))
 }
 
 /// A const argument of a crate's generic item rustc can't infer either.
@@ -1046,10 +1054,10 @@ pub(super) fn erased(ty: &Ty) -> bool {
 /// fixes it (`related_array_length`).
 #[cfg(feature = "rust-import")]
 pub(super) fn fix_array_length(
-    surface: &mut rawr_import::classify::representability::convert::Type,
+    surface: &mut rawr_import_vocabulary::classify::representability::convert::Type,
     length: Option<u32>,
 ) {
-    if let rawr_import::classify::representability::convert::Type::Sequence {
+    if let rawr_import_vocabulary::classify::representability::convert::Type::Sequence {
         owned: true,
         length: fixed @ None,
         ..
@@ -1104,8 +1112,8 @@ pub(super) fn instance_surface_type(
     inference: &Inference,
     models: &Models,
     ty: &Ty,
-) -> Option<rawr_import::classify::representability::convert::Type> {
-    use rawr_import::classify::representability::convert::{Builtin, Type};
+) -> Option<rawr_import_vocabulary::classify::representability::convert::Type> {
+    use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
     Some(match inference.resolved_ref(ty) {
         Ty::Unit => Type::Unit,
         Ty::Bool => Type::Builtin(Builtin::Bool),
@@ -1129,12 +1137,12 @@ pub(super) fn instance_surface_type(
         Ty::InclusiveRange(kind) => match inference.resolve(&Ty::Int(*kind)) {
             Ty::Int(Int::I64 | Int::Var(_)) => Type::Builtin(Builtin::InclusiveRange),
             element => Type::Nominal {
-                definition: rawr_import::surface::identity::range_inclusive(),
+                definition: rawr_import_vocabulary::surface::identity::range_inclusive(),
                 arguments: Box::new([instance_surface_type(inference, models, &element)?]),
             },
         },
         Ty::InclusiveOf(element) => Type::Nominal {
-            definition: rawr_import::surface::identity::range_inclusive(),
+            definition: rawr_import_vocabulary::surface::identity::range_inclusive(),
             arguments: Box::new([instance_surface_type(inference, models, element)?]),
         },
         Ty::Range(element) => {
@@ -1156,7 +1164,7 @@ pub(super) fn instance_surface_type(
         },
         // A script future, as `imported_surface_type` has it (#551).
         Ty::Host { proof, .. } if is_core_future(proof) => Type::Nominal {
-            definition: rawr_import::surface::identity::value(),
+            definition: rawr_import_vocabulary::surface::identity::value(),
             arguments: Box::default(),
         },
         Ty::Host { proof, arguments } => Type::Nominal {
@@ -1178,7 +1186,7 @@ pub(super) fn instance_surface_type(
             named_bindings(bindings)
                 .map(|(binding, ty)| {
                     Some(
-                        rawr_import::classify::representability::object::Binding::new(
+                        rawr_import_vocabulary::classify::representability::object::Binding::new(
                             binding.as_str().into(),
                             instance_surface_type(inference, models, ty)?,
                         ),
@@ -1199,40 +1207,42 @@ pub(super) fn instance_surface_type(
             ))
         }
         Ty::Boxed(inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::boxed(),
+            definition: rawr_import_vocabulary::surface::identity::boxed(),
             arguments: Box::new([instance_surface_type(inference, models, inner)?]),
         },
         // A program's iterator a crate value holds (`future::Items`).
         Ty::Iter(item, _, _) => Type::Nominal {
-            definition: rawr_import::surface::identity::iterator(),
+            definition: rawr_import_vocabulary::surface::identity::iterator(),
             arguments: Box::new([instance_surface_type(inference, models, item)?]),
         },
         // A thread's `JoinHandle`, as `imported_surface_type` has it.
         Ty::Thread(super::thread::Kind::JoinHandle, element) => Type::Nominal {
-            definition: rawr_import::surface::identity::join_handle(),
+            definition: rawr_import_vocabulary::surface::identity::join_handle(),
             arguments: Box::new([instance_surface_type(inference, models, element)?]),
         },
         Ty::Counted(counter, inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::counted(*counter == Counter::Arc),
+            definition: rawr_import_vocabulary::surface::identity::counted(
+                *counter == Counter::Arc,
+            ),
             arguments: Box::new([instance_surface_type(inference, models, inner)?]),
         },
         Ty::Keyed(kind, members) => Type::Nominal {
-            definition: rawr_import::surface::identity::keyed(kind.name()),
+            definition: rawr_import_vocabulary::surface::identity::keyed(kind.name()),
             arguments: members
                 .iter()
                 .map(|member| instance_surface_type(inference, models, member))
                 .collect::<Option<_>>()?,
         },
         Ty::Time(Time::Duration) => Type::Nominal {
-            definition: rawr_import::surface::identity::duration(),
+            definition: rawr_import_vocabulary::surface::identity::duration(),
             arguments: Box::default(),
         },
         Ty::Time(Time::Instant) => Type::Nominal {
-            definition: rawr_import::surface::identity::instant(),
+            definition: rawr_import_vocabulary::surface::identity::instant(),
             arguments: Box::default(),
         },
         Ty::ParseError(ParseError::Infallible) => Type::Nominal {
-            definition: rawr_import::surface::identity::infallible(),
+            definition: rawr_import_vocabulary::surface::identity::infallible(),
             arguments: Box::default(),
         },
         // A script closure a crate value holds, as `Map<W, F, A>` does: the
@@ -1242,7 +1252,7 @@ pub(super) fn instance_surface_type(
         | Ty::Fn { inputs, output }
         | Ty::FnItem { inputs, output, .. }
         | Ty::FnChoice { inputs, output, .. } => Type::Nominal {
-            definition: rawr_import::surface::identity::callable(),
+            definition: rawr_import_vocabulary::surface::identity::callable(),
             arguments: inputs
                 .iter()
                 .chain([&**output])
@@ -1350,7 +1360,7 @@ pub(super) fn instance_surface_type(
             holder: models.holder(*definition),
         },
         ty if erased(ty) => Type::Nominal {
-            definition: rawr_import::surface::identity::value(),
+            definition: rawr_import_vocabulary::surface::identity::value(),
             arguments: Box::default(),
         },
         _ => return None,
@@ -1380,7 +1390,7 @@ pub(super) fn associated_beyond_class(
     models: &Models,
     implementation: &super::models::ScriptTraitImpl,
 ) -> bool {
-    use rawr_import::classify::representability::convert::Type;
+    use rawr_import_vocabulary::classify::representability::convert::Type;
     const BEYOND: [&str; 13] = [
         "Default",
         "Iterator",
@@ -1425,14 +1435,16 @@ pub(super) fn associated_beyond_class(
 /// Whether Rust holds some part of `ty` as a bare script value. Unlike
 /// [`is_erased`], a script type counts as its proxy, a Rust type of its own.
 #[cfg(feature = "rust-import")]
-pub(super) fn holds_value(ty: &rawr_import::classify::representability::convert::Type) -> bool {
-    use rawr_import::classify::representability::convert::Type;
+pub(super) fn holds_value(
+    ty: &rawr_import_vocabulary::classify::representability::convert::Type,
+) -> bool {
+    use rawr_import_vocabulary::classify::representability::convert::Type;
     match ty {
         Type::Nominal {
             definition,
             arguments,
         } => {
-            *definition == rawr_import::surface::identity::value()
+            *definition == rawr_import_vocabulary::surface::identity::value()
                 || arguments.iter().any(holds_value)
         }
         Type::Script { arguments, .. } | Type::Tuple(arguments) => {
@@ -1460,11 +1472,13 @@ pub(super) fn holds_value(ty: &rawr_import::classify::representability::convert:
 /// holds as itself and a `rawr_runtime::Value` could only carry as a handle.
 #[cfg(feature = "rust-import")]
 pub(super) fn holds_crate_value(
-    ty: &rawr_import::classify::representability::convert::Type,
+    ty: &rawr_import_vocabulary::classify::representability::convert::Type,
 ) -> bool {
-    use rawr_import::classify::representability::convert::Type;
+    use rawr_import_vocabulary::classify::representability::convert::Type;
     match ty {
-        Type::Nominal { definition, .. } => *definition != rawr_import::surface::identity::value(),
+        Type::Nominal { definition, .. } => {
+            *definition != rawr_import_vocabulary::surface::identity::value()
+        }
         Type::Tuple(members) => members.iter().any(holds_crate_value),
         Type::Option(element)
         | Type::Sequence { element, .. }
@@ -1491,14 +1505,16 @@ pub(super) fn holds_crate_value(
 
 /// Whether an instance type holds a value Rust takes as `rawr_runtime::Value`.
 #[cfg(feature = "rust-import")]
-pub(super) fn is_erased(ty: &rawr_import::classify::representability::convert::Type) -> bool {
-    use rawr_import::classify::representability::convert::Type;
+pub(super) fn is_erased(
+    ty: &rawr_import_vocabulary::classify::representability::convert::Type,
+) -> bool {
+    use rawr_import_vocabulary::classify::representability::convert::Type;
     match ty {
         Type::Nominal {
             definition,
             arguments,
         } => {
-            *definition == rawr_import::surface::identity::value()
+            *definition == rawr_import_vocabulary::surface::identity::value()
                 || arguments.iter().any(is_erased)
         }
         Type::Tuple(members) => members.iter().any(is_erased),

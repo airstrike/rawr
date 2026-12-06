@@ -6,7 +6,7 @@ use rawr_import::cargo::universe::Catalog;
 use rawr_import::cargo::Request;
 use rawr_import::crate_demand::Demanded;
 use rawr_import::extract::Policy;
-use rawr_import::limits::Limits;
+use rawr_import_vocabulary::limits::Limits;
 use rawr_package::rust;
 
 /// Why a program's request could not be built: its Rust side couldn't be

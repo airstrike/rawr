@@ -1,8 +1,8 @@
 //! Same-pass executable lowering and imported-use parity checks.
 
 use super::fixtures::program;
-use rawr_import::classify::representability::convert;
-use rawr_import::surface::identity;
+use rawr_import_vocabulary::classify::representability::convert;
+use rawr_import_vocabulary::surface::identity;
 use rawr_runtime::host::facade;
 use rawr_runtime::{host, Engine};
 
@@ -78,7 +78,7 @@ fn collector_capacity_failures_remain_surface_allocation_errors() {
         assert!(matches!(
             super::imported_result(result, &mut failure, program.source().entry()),
             Err(rawr_resolve::ImportedFailure::Surface(
-                rawr_import::vocabulary::Error::Allocation
+                rawr_import_vocabulary::Error::Allocation
             ))
         ));
     }
@@ -87,7 +87,7 @@ fn collector_capacity_failures_remain_surface_allocation_errors() {
 fn with_import_context<T>(
     allocation: &mut impl host::ImportAllocation,
     action: impl FnOnce(&mut super::ImportedContext<'_>) -> T,
-) -> (T, Option<rawr_import::vocabulary::Error>) {
+) -> (T, Option<rawr_import_vocabulary::Error>) {
     let mut failure = None;
     let mut uses = Vec::new();
     let mut dependencies = std::collections::BTreeSet::new();
@@ -126,7 +126,7 @@ fn native_evidence_buffers_require_budget_before_reserving_selected_entries() {
             );
             assert!(matches!(
                 failure,
-                Some(rawr_import::vocabulary::Error::Allocation)
+                Some(rawr_import_vocabulary::Error::Allocation)
             ));
             assert_eq!(short.usage(), (0, 0));
         }
@@ -204,7 +204,7 @@ fn profile_message_evidence_charges_its_box_before_payload_conversion() {
     assert!(converted.is_err());
     assert!(matches!(
         failure,
-        Some(rawr_import::vocabulary::Error::Allocation)
+        Some(rawr_import_vocabulary::Error::Allocation)
     ));
     assert_eq!(short.usage(), (1, bytes));
 
@@ -231,7 +231,7 @@ fn profile_message_evidence_charges_its_box_before_payload_conversion() {
     ));
     assert!(matches!(
         failure,
-        Some(rawr_import::vocabulary::Error::Allocation)
+        Some(rawr_import_vocabulary::Error::Allocation)
     ));
     assert_eq!(refused.usage(), (0, 0));
     let mut allowed = host::TestImportAllocation::new(1, bytes);

@@ -22,8 +22,8 @@ use super::items::Items;
 /// classification of it may take.
 #[derive(Default)]
 pub struct Wanted {
-    definitions: BTreeSet<api::identity::Definition>,
-    exports: BTreeSet<api::identity::Export>,
+    definitions: BTreeSet<rawr_import_vocabulary::api::identity::Definition>,
+    exports: BTreeSet<rawr_import_vocabulary::api::identity::Export>,
     /// The definitions as a facade's kept contribution names the one its
     /// path reaches, and the paths that reach none as it names them: a
     /// contribution of another graph's outcome is skipped as it is parsed.
@@ -45,7 +45,7 @@ impl Wanted {
         Self {
             targets: definitions
                 .iter()
-                .map(|id| crate::surface::identity::of(id))
+                .map(|id| rawr_import_vocabulary::surface::identity::of(id))
                 .collect(),
             unnamed: exports
                 .iter()
@@ -75,12 +75,14 @@ impl Wanted {
     }
 
     /// The definitions these hold.
-    pub fn definitions(&self) -> impl Iterator<Item = &api::identity::Definition> {
+    pub fn definitions(
+        &self,
+    ) -> impl Iterator<Item = &rawr_import_vocabulary::api::identity::Definition> {
         self.definitions.iter()
     }
 
     /// Whether these hold the export `export`.
-    pub fn holds_export(&self, export: &api::identity::Export) -> bool {
+    pub fn holds_export(&self, export: &rawr_import_vocabulary::api::identity::Export) -> bool {
         self.exports.contains(export)
     }
 

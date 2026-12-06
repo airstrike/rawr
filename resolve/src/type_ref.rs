@@ -403,7 +403,7 @@ fn parameter_projection(
     if !params.is_empty() {
         return None;
     }
-    let path = rawr_import::surface::opaque::parameter_projection(name, associated)?;
+    let path = rawr_import_vocabulary::surface::opaque::parameter_projection(name, associated)?;
     let definition = host.source_type(&path)?;
     Some(Target::Alias(Alias {
         params: Box::default(),

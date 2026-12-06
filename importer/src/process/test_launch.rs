@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::{Command, Output};
-use crate::limits::process::Limits;
 use crate::{Error, Result};
+use rawr_import_vocabulary::limits::process::Limits;
 
 mod files;
 mod paths;

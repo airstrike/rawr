@@ -11,7 +11,7 @@ pub struct ImportedUse {
     pub source: rawr_runtime::program::source::Id,
     pub path: ImmutableString,
     pub selector: rawr_identity::Selector,
-    pub types: Box<[rawr_import::classify::representability::convert::Type]>,
+    pub types: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
     /// One of `types` is left to rustc to infer with no input of the item
     /// that names it, so the runner's adapter can't infer it either
     /// (D1120.2).
@@ -24,13 +24,13 @@ pub struct ImportedUse {
     #[cfg_attr(feature = "rust-import", serde(default))]
     pub beyond_class: bool,
     /// One of its slots takes a borrow of a value no slot lends its
-    /// function (`rawr_import::lends::slot_lends`), as a program's
+    /// function (`rawr_import_vocabulary::lends::slot_lends`), as a program's
     /// `show(&i64)` filling `Fn(&F::Unit)`, so the use runs from source.
     #[cfg_attr(feature = "rust-import", serde(default))]
     pub unlent: bool,
     /// Its const parameters' values, in declared order, as an array's
     /// length gives `N` (#1330).
-    pub constants: Box<[rawr_import::classify::representability::convert::Constant]>,
+    pub constants: Box<[rawr_import_vocabulary::classify::representability::convert::Constant]>,
     pub functions: Box<[ImportedFunctionUse]>,
     pub mappers: Box<[ImportedMapperUse]>,
     /// The item takes a script closure for its `F: FnOnce` parameter.
@@ -38,10 +38,10 @@ pub struct ImportedUse {
     /// The script functions that fill its callable parameters as slots
     /// (D594), as its instance keys them ([`Slot::served`]).
     ///
-    /// [`Slot::served`]: rawr_import::surface::instance::Slot::served
-    pub slots: Box<[rawr_import::surface::instance::Slot]>,
+    /// [`Slot::served`]: rawr_import_vocabulary::surface::instance::Slot::served
+    pub slots: Box<[rawr_import_vocabulary::surface::instance::Slot]>,
     /// The same slots by the functions that fill them.
-    pub fillers: Box<[rawr_import::surface::instance::Slot]>,
+    pub fillers: Box<[rawr_import_vocabulary::surface::instance::Slot]>,
     /// The proof-backed application this use calls, when it is one.
     pub application: Option<[u8; 32]>,
     pub span: Span,
@@ -53,7 +53,7 @@ pub struct ImportedUse {
 pub struct ImportedFunctionUse {
     pub position: u32,
     /// A generic function's instance, in its declared parameter order.
-    pub types: Box<[rawr_import::classify::representability::convert::Type]>,
+    pub types: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
     pub path: ImmutableString,
     pub selector: rawr_identity::Selector,
     pub span: Span,

@@ -10,8 +10,9 @@ use serde::ser::SerializeSeq as _;
 use serde::{Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 
-use crate::classify::representability::convert;
-use crate::surface::{adapter, identity};
+use crate::surface::adapter;
+use rawr_import_vocabulary::classify::representability::convert;
+use rawr_import_vocabulary::surface::identity;
 
 const VERSION: u32 = 5;
 
@@ -37,11 +38,11 @@ pub struct Use<'a, P = &'a str> {
     /// The script functions that fill its callable parameters (D594): two
     /// uses that differ only in them are two instances, as two Rust
     /// function items are two types.
-    pub slots: &'a [crate::surface::instance::Slot],
+    pub slots: &'a [rawr_import_vocabulary::surface::instance::Slot],
     /// The script's impls that cross with its script types (D594): a save
     /// that changes one's shape, as a function it adds or a signature it
     /// changes, needs a runner that writes the new shape (#326).
-    pub impls: &'a [crate::surface::instance::ScriptImpl],
+    pub impls: &'a [rawr_import_vocabulary::surface::instance::ScriptImpl],
 }
 
 /// Borrowed exact static function operand at one formal position, its path
@@ -305,7 +306,7 @@ impl<P: Serialize> Serialize for Function<'_, P> {
 /// The crate a `__rawr_crate_<name>_<16 hex digits>` segment names.
 fn hidden_crate(segment: &str) -> Option<&str> {
     let (name, id) = segment
-        .strip_prefix(crate::api::ledger::CRATE_SEGMENT)?
+        .strip_prefix(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)?
         .rsplit_once('_')?;
     (!name.is_empty() && id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then_some(name)
@@ -911,7 +912,7 @@ fn scan(mut bytes: &[u8], entries: &[super::Entry]) -> Result<usize, super::Erro
     let rows = count
         .checked_add(endpoint_count)
         .ok_or(super::Error::Carrier)?;
-    if rows > crate::limits::Limits::standard().items {
+    if rows > rawr_import_vocabulary::limits::Limits::standard().items {
         return Err(super::Error::Carrier);
     }
     let mut previous = None;
@@ -1017,7 +1018,7 @@ fn endpoint_facts(
 }
 
 fn concrete(ty: &convert::Type, depth: usize) -> bool {
-    if depth >= crate::limits::Limits::standard().depth {
+    if depth >= rawr_import_vocabulary::limits::Limits::standard().depth {
         return false;
     }
     match ty {
@@ -1074,12 +1075,13 @@ impl Write for Measured {
 #[cfg(test)]
 mod tests {
     use super::{Facts, Function, Inventory, Mapper, Sequence, Use, VERSION};
-    use crate::classify::representability::convert;
     use crate::runner::manifest;
-    use crate::surface::{self, identity, instance};
+    use crate::surface;
+    use rawr_import_vocabulary::classify::representability::convert;
+    use rawr_import_vocabulary::surface::{identity, instance};
 
     fn snapshot() -> surface::Snapshot {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let mut snapshot = surface::Snapshot::builder(&limits);
         snapshot.entry("/fixture/main.rs").unwrap();
         snapshot.file("/fixture/main.rs", b"fixture").unwrap();
@@ -1097,7 +1099,8 @@ mod tests {
     }
 
     fn static_contract() -> crate::Contract<crate::Classified> {
-        use crate::api::{self, ledger, model};
+        use crate::api;
+        use rawr_import_vocabulary::api::{ledger, model};
 
         // Reuse the existing complete fixture graph, giving its constant and
         // unsafe function a static consumer and a second compatible callback.
@@ -1179,7 +1182,7 @@ mod tests {
         .unwrap()
         .classify(
             &crate::classify::Policy::standard(),
-            &crate::limits::Limits::standard(),
+            &rawr_import_vocabulary::limits::Limits::standard(),
         )
         .unwrap()
     }
@@ -1205,7 +1208,7 @@ mod tests {
 
     #[test]
     fn native_inventory_projects_checked_nominal_declarations() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = static_contract();
         let structure = contract
             .outcomes()
@@ -1258,7 +1261,7 @@ mod tests {
 
     #[test]
     fn native_inventory_projects_checked_static_operands_without_rawr_ranges() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = static_contract();
         let outcome = |name| {
             contract
@@ -1360,7 +1363,7 @@ mod tests {
 
     #[test]
     fn native_inventory_projects_moved_checked_generic_calls_and_rejects_changed_types() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = crate::test_fixture::representability_families()
             .classify(&crate::classify::Policy::standard(), &limits)
             .unwrap();

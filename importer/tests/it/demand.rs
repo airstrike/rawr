@@ -81,7 +81,7 @@ fn snapshot(entry: &str, body: &[u8], limits: &rawr_import::cargo::Limits) -> Sn
 fn demand(
     contract: &rawr_import::Contract<rawr_import::Classified>,
     snapshot: Snapshot,
-    identity: rawr_import::surface::identity::Identity,
+    identity: rawr_import_vocabulary::surface::identity::Identity,
     origin: Origin,
     duplicate: bool,
     limits: &rawr_import::cargo::Limits,

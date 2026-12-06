@@ -124,7 +124,7 @@ impl Bytes {
 
     /// Start one canonical capture using the same snapshot limits.
     #[must_use]
-    pub fn capture(limits: &crate::limits::Limits) -> Capture {
+    pub fn capture(limits: &rawr_import_vocabulary::limits::Limits) -> Capture {
         Capture {
             framed: Vec::new(),
             entry: false,
@@ -655,14 +655,14 @@ mod tests {
     const PATH: &str = "/fixture/main.rs";
     const CONTENTS: &[u8] = b"fn main() {}\n";
 
-    fn snapshot(limits: &crate::limits::Limits) -> crate::surface::Snapshot {
+    fn snapshot(limits: &rawr_import_vocabulary::limits::Limits) -> crate::surface::Snapshot {
         let mut digest = crate::surface::Snapshot::builder(limits);
         digest.entry(PATH).unwrap();
         digest.file(PATH, CONTENTS).unwrap();
         digest.seal().unwrap()
     }
 
-    fn capture(limits: &crate::limits::Limits) -> super::Capture {
+    fn capture(limits: &rawr_import_vocabulary::limits::Limits) -> super::Capture {
         let mut capture = Bytes::capture(limits);
         capture.entry(PATH).unwrap();
         capture.file(PATH, CONTENTS).unwrap();
@@ -672,7 +672,7 @@ mod tests {
     /// A captured snapshot binds and decodes whole; a digest mismatch refuses.
     #[test]
     fn snapshot_transport_binds_decodes_and_refuses_a_mismatch() {
-        let standard = crate::limits::Limits::standard();
+        let standard = rawr_import_vocabulary::limits::Limits::standard();
         let expected = snapshot(&standard);
         let bound = capture(&standard)
             .bind(expected)
@@ -699,7 +699,7 @@ mod tests {
     #[test]
     fn a_named_file_frames_its_digest_not_its_text() {
         use sha2::Digest as _;
-        let standard = crate::limits::Limits::standard();
+        let standard = rawr_import_vocabulary::limits::Limits::standard();
         let text = vec![b'x'; 4096];
         let digest: [u8; 32] = sha2::Sha256::digest(&text).into();
         let named = |digest| crate::surface::Named {

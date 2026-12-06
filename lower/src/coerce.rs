@@ -901,7 +901,7 @@ impl<'a> Parser<'a> {
             && let Some(given) = proof
                 .definition
                 .associated(
-                    rawr_import::surface::identity::future().as_bytes(),
+                    rawr_import_vocabulary::surface::identity::future().as_bytes(),
                     "Output",
                 )
                 .and_then(|position| arguments.get(position))

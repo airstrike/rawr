@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use rawr_import::crate_demand::{Demanded, Level};
-use rawr_import::limits::Limits;
+use rawr_import_vocabulary::limits::Limits;
 
 use super::graph::Graph;
 use super::manifest;

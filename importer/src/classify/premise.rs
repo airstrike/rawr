@@ -33,25 +33,28 @@ pub(super) enum Memo {
     /// What a projection bound on the associated type reads through the
     /// trait.
     Projection {
-        associated: api::identity::Definition,
-        trait_id: api::identity::Definition,
+        associated: rawr_import_vocabulary::api::identity::Definition,
+        trait_id: rawr_import_vocabulary::api::identity::Definition,
     },
     /// `core`'s `Fn`, `FnOnce` and `FnOnce::Output`.
     Callable,
     /// The first definition whose semantic identity this is.
     Surface(rawr_identity::Definition),
     /// The captures an opaque type's own function leaves out.
-    LeftOut(api::identity::Definition),
+    LeftOut(rawr_import_vocabulary::api::identity::Definition),
     /// The arguments an opaque type's own function gives its bindings.
-    Bound(api::identity::Definition),
+    Bound(rawr_import_vocabulary::api::identity::Definition),
 }
 
 /// One read of an item's classification.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(super) enum Key {
-    Definition(api::identity::Definition),
-    Implementation(api::identity::Definition),
-    Group(api::reads::Group, api::identity::Definition),
+    Definition(rawr_import_vocabulary::api::identity::Definition),
+    Implementation(rawr_import_vocabulary::api::identity::Definition),
+    Group(
+        api::reads::Group,
+        rawr_import_vocabulary::api::identity::Definition,
+    ),
     Ledger(api::reads::Ledger),
     Memo(Memo),
 }

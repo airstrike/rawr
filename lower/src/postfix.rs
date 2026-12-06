@@ -1172,7 +1172,7 @@ impl<'a> Parser<'a> {
                 if self.models.native_trait(trait_name)
                     && matches!(self.peek(), Token::LeftParen | Token::Unit)
                 {
-                    let path = rawr_import::surface::object::path(trait_name, &member);
+                    let path = rawr_import_vocabulary::surface::object::path(trait_name, &member);
                     if let Some(items) = self.models.host_items(&path).map(<[_]>::to_vec) {
                         let owner = self.models.item_owner(&path).cloned();
                         let start = value.span.start();

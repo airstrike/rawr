@@ -50,7 +50,7 @@ impl Parser<'_> {
         span: Span,
     ) {
         let path = item.path();
-        if !rawr_import::surface::member::declared(&path) {
+        if !rawr_import_vocabulary::surface::member::declared(&path) {
             return;
         }
         let Some(trait_path) = path.rsplitn(3, "::").nth(2) else {
@@ -79,7 +79,10 @@ impl Parser<'_> {
             if written.iter().all(settled) {
                 return Some(written);
             }
-            let own = rawr_import::classify::representability::signature::argument_impl_name(0);
+            let own =
+                rawr_import_vocabulary::classify::representability::signature::argument_impl_name(
+                    0,
+                );
             let (_, receiver, _) = requirements.iter().find(|(name, ..)| **name == *own)?;
             let receiver = self.inference.resolve(receiver);
             self.param_env_arguments(&receiver, identity)
@@ -146,7 +149,7 @@ impl Parser<'_> {
         (member, arguments): (ImmutableString, Box<[ImmutableString]>),
         span: Span,
     ) {
-        use rawr_import::classify::representability::signature::argument_impl_name;
+        use rawr_import_vocabulary::classify::representability::signature::argument_impl_name;
         let own = argument_impl_name(0);
         let mut receiver = None;
         let mut types = Vec::with_capacity(requirements.len());
@@ -843,7 +846,7 @@ impl Parser<'_> {
         names: &[ImmutableString],
         span: Span,
     ) {
-        use rawr_import::classify::representability::signature::argument_impl_name;
+        use rawr_import_vocabulary::classify::representability::signature::argument_impl_name;
         let host = self.models.host.clone();
         let Some(trait_name) = host.trait_name(&identity) else {
             return;
@@ -960,7 +963,7 @@ impl Parser<'_> {
         member: &rawr_runtime::host::item::Definition,
         known: &BTreeMap<ImmutableString, Ty>,
     ) -> BTreeMap<ImmutableString, Ty> {
-        use rawr_import::classify::representability::signature::is_object_input;
+        use rawr_import_vocabulary::classify::representability::signature::is_object_input;
         let path = member.path();
         let mut filled = BTreeMap::new();
         for (name, _) in member.signature().type_parameters() {
@@ -1363,7 +1366,7 @@ pub(super) type Fillings = BTreeMap<([u8; 32], Box<[ImmutableString]>), std::rc:
 pub(super) struct Binding {
     path: ImmutableString,
     selector: rawr_identity::Selector,
-    types: Box<[rawr_import::classify::representability::convert::Type]>,
+    types: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
     application: Option<[u8; 32]>,
 }
 
@@ -1421,7 +1424,7 @@ pub(super) struct Key {
     /// The trait's identity.
     identity: [u8; 32],
     /// Its arguments as the runner holds them.
-    arguments: Box<[rawr_import::classify::representability::convert::Type]>,
+    arguments: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
     /// Whether the trait is the crate's, which a program trait of its name
     /// shadows.
     native: bool,
@@ -1496,7 +1499,7 @@ fn member_parameters(
     let mut indexed = names
         .iter()
         .filter_map(|name| {
-            rawr_import::classify::representability::signature::argument_impl_index(name)
+            rawr_import_vocabulary::classify::representability::signature::argument_impl_index(name)
                 .map(|index| (index, name.clone()))
         })
         .collect::<Vec<_>>();

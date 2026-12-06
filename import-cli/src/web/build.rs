@@ -180,7 +180,7 @@ impl Build {
         }
         // A runner with the browser debugger pauses inside page callbacks
         // only through glue that enters them on a stack JSPI suspends.
-        if rawr_import::universe::debugged() {
+        if rawr_import_vocabulary::universe::debugged() {
             let glue = self.site.join(GLUE);
             let text = std::fs::read_to_string(&glue).map_err(file(&glue))?;
             let entered = callbacks::enter(&text).ok_or(Error::Glue)?;

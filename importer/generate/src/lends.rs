@@ -91,7 +91,7 @@ pub(super) fn declare_lent_wrapper(
 /// program calls on it (`next`). None for an output that is no iterator,
 /// or whose item has no Rust spelling.
 fn lent_bounds(
-    signature: &rawr_import::classify::representability::signature::Signature,
+    signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     returned: &convert::Type,
 ) -> Option<String> {
     let convert::Type::Nominal {
@@ -105,7 +105,7 @@ fn lent_bounds(
         .opaques()
         .iter()
         .find(|opaque| opaque.definition() == definition.as_bytes())?;
-    let mark = *rawr_import::surface::identity::iterator().as_bytes();
+    let mark = *rawr_import_vocabulary::surface::identity::iterator().as_bytes();
     let (_, position) = opaque
         .associated()
         .iter()
@@ -142,7 +142,7 @@ fn lends_slice(ty: &convert::Type) -> Option<(bool, &convert::Type)> {
 /// rustc's is: each item is made when the program asks for it.
 pub(super) fn render_lends_opening(
     plan: &Plan,
-    signature: &rawr_import::classify::representability::signature::Signature,
+    signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {

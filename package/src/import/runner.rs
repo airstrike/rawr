@@ -100,44 +100,51 @@ fn semantic_type(
         return host::type_ref::Type::external(future, arguments).map(Some);
     }
     // std's `Cell`, `RefCell` or `Mutex`: rawr's cell (D1139.1).
-    if let Some(kind) = rawr_import::surface::identity::std_cell(identity)
+    if let Some(kind) = rawr_import_vocabulary::surface::identity::std_cell(identity)
         && arguments.len() == 1
     {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::cell(kind, element)));
     }
-    if let Some(path) = rawr_import::surface::identity::std_path(identity) {
+    if let Some(path) = rawr_import_vocabulary::surface::identity::std_path(identity) {
         let std = rawr_runtime::std_facade::definition().export_type(path)?;
         return host::type_ref::Type::external(std, arguments).map(Some);
     }
     // Rust's `Box<T>`: rawr's `Box` (D711 step 5).
-    if identity == rawr_import::surface::identity::boxed().as_bytes() && arguments.len() == 1 {
+    if identity == rawr_import_vocabulary::surface::identity::boxed().as_bytes()
+        && arguments.len() == 1
+    {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::boxed(element)));
     }
     // A thread's `JoinHandle<T>` a crate gives: rawr's (#1266).
-    if identity == rawr_import::surface::identity::join_handle().as_bytes() && arguments.len() == 1
+    if identity == rawr_import_vocabulary::surface::identity::join_handle().as_bytes()
+        && arguments.len() == 1
     {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::join_handle(element)));
     }
     // std's map or set: rawr's of its kind (#777).
-    if let Some(kind) = rawr_import::surface::identity::keyed_kind(identity) {
+    if let Some(kind) = rawr_import_vocabulary::surface::identity::keyed_kind(identity) {
         return Ok(Some(host::type_ref::Type::keyed(kind, arguments)));
     }
     // Rust's `Rc<T>` or `Arc<T>` of a crate's type: rawr's (#775).
-    if let Some(arc) = rawr_import::surface::identity::counter(identity)
+    if let Some(arc) = rawr_import_vocabulary::surface::identity::counter(identity)
         && arguments.len() == 1
     {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::counted(arc, element)));
     }
-    if identity == rawr_import::surface::identity::duration().as_bytes() && arguments.is_empty() {
+    if identity == rawr_import_vocabulary::surface::identity::duration().as_bytes()
+        && arguments.is_empty()
+    {
         return Ok(Some(host::type_ref::Type::builtin(
             host::type_ref::Builtin::Duration,
         )));
     }
-    if identity == rawr_import::surface::identity::instant().as_bytes() && arguments.is_empty() {
+    if identity == rawr_import_vocabulary::surface::identity::instant().as_bytes()
+        && arguments.is_empty()
+    {
         return Ok(Some(host::type_ref::Type::builtin(
             host::type_ref::Builtin::Instant,
         )));
@@ -354,7 +361,8 @@ pub fn admit_generated_applications(
     encoded: &[u8],
     adapters: impl Iterator<Item = [u8; 32]>,
 ) -> Result<(), Error> {
-    let applications = rawr_import::surface::application::Application::decode_all(encoded)?;
+    let applications =
+        rawr_import_vocabulary::surface::application::Application::decode_all(encoded)?;
     let adapters = adapters.collect::<std::collections::BTreeSet<_>>();
     if applications.len() != adapters.len()
         || applications
@@ -1162,7 +1170,7 @@ pub(crate) fn imported_type(
 
 /// rustc's layout of a struct, as the importer gives it.
 pub(crate) fn layout(
-    layout: &rawr_import::api::model::Layout,
+    layout: &rawr_import_vocabulary::api::model::Layout,
 ) -> Box<host::type_def::layout::Layout> {
     Box::new(host::type_def::layout::Layout::new(
         layout.size(),
@@ -1196,7 +1204,7 @@ fn rust_item(root: &str, path: &str) -> String {
 /// The host shape of `shape`, a struct's with rustc's `layout` of it.
 pub(crate) fn shape(
     shape: &facade::Shape,
-    layout: Option<&rawr_import::api::model::Layout>,
+    layout: Option<&rawr_import_vocabulary::api::model::Layout>,
 ) -> Result<host::type_def::Shape, Error> {
     if let Some((form, constructor, fields, constructible)) = shape.struct_parts() {
         return Ok(host::type_def::Shape::Struct {
@@ -1283,16 +1291,16 @@ pub(crate) fn item_definition(
         }
     };
     let guard = form.guard().map(|guard| match guard {
-        rawr_import::classify::representability::signature::Guard::Shared => {
+        rawr_import_vocabulary::classify::representability::signature::Guard::Shared => {
             host::item::Guard::Shared
         }
-        rawr_import::classify::representability::signature::Guard::Mutable => {
+        rawr_import_vocabulary::classify::representability::signature::Guard::Mutable => {
             host::item::Guard::Mutable
         }
-        rawr_import::classify::representability::signature::Guard::OptionShared => {
+        rawr_import_vocabulary::classify::representability::signature::Guard::OptionShared => {
             host::item::Guard::OptionShared
         }
-        rawr_import::classify::representability::signature::Guard::OptionMutable => {
+        rawr_import_vocabulary::classify::representability::signature::Guard::OptionMutable => {
             host::item::Guard::OptionMutable
         }
     });
@@ -1507,21 +1515,21 @@ pub(crate) fn ty(source: &facade::Type) -> Result<host::type_ref::Type, Error> {
                 .into_boxed_slice();
             // core's `RangeInclusive<T>`: Rawr's range of `T`'s kind of
             // number.
-            if identity == rawr_import::surface::identity::range_inclusive().as_bytes()
+            if identity == rawr_import_vocabulary::surface::identity::range_inclusive().as_bytes()
                 && let [element] = &*arguments
             {
                 return Ok(host::type_ref::Type::range_inclusive_of(element.clone()));
             }
             // A program's iterator a crate takes or holds, as itertools'
             // `Product<Self, J::IntoIter>` does: an iterator of its item.
-            if identity == rawr_import::surface::identity::iterator().as_bytes()
+            if identity == rawr_import_vocabulary::surface::identity::iterator().as_bytes()
                 && let [item] = &*arguments
             {
                 return Ok(host::type_ref::Type::iterator(item.clone()));
             }
             // A script closure a crate value holds, as iced's `Map<W, F, A>`
             // from `Widget::map` does: the closure's type (T417).
-            if identity == rawr_import::surface::identity::callable().as_bytes() {
+            if identity == rawr_import_vocabulary::surface::identity::callable().as_bytes() {
                 let (output, inputs) = arguments
                     .split_last()
                     .expect("a callable type names its output");
@@ -1627,7 +1635,7 @@ pub(crate) fn form(form: facade::Form) -> host::type_def::Form {
 /// (`TraitHeader::object`): the path and identity of each of its
 /// supertraits, when its classified `outputs` hold the trait's vtable.
 pub(crate) fn stand_in(
-    outputs: Option<&rawr_import::classify::representability::signature::Outputs>,
+    outputs: Option<&rawr_import_vocabulary::classify::representability::signature::Outputs>,
 ) -> Option<host::facade::Supertraits> {
     let outputs = outputs?;
     outputs.object()?;
@@ -1684,8 +1692,8 @@ impl From<rawr_identity::Allocation> for Error {
     }
 }
 
-impl From<rawr_import::vocabulary::Error> for Error {
-    fn from(error: rawr_import::vocabulary::Error) -> Self {
+impl From<rawr_import_vocabulary::Error> for Error {
+    fn from(error: rawr_import_vocabulary::Error) -> Self {
         Self::Surface(error.into())
     }
 }

@@ -19,9 +19,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::api::{self, model};
-use crate::classify::representability::{self, convert, signature};
-use crate::surface::identity;
+use crate::api;
+use rawr_import_vocabulary::api::model;
+use rawr_import_vocabulary::classify::representability::{self, convert, signature};
+use rawr_import_vocabulary::surface::identity;
 
 /// How many impls deep a proof follows the bounds of the impls it uses.
 const DEPTH: u8 = 6;
@@ -363,7 +364,7 @@ impl<'g> Impls<'g> {
         }
         if let convert::Type::Script { holder, .. } = &goal.ty
             && holder.is_proxy()
-            && crate::class::CLASS_TRAITS
+            && rawr_import_vocabulary::class::CLASS_TRAITS
                 .iter()
                 .any(|name| self.is_std(goal.trait_identity, name))
             && goal.arguments.iter().all(|argument| *argument == goal.ty)
@@ -588,7 +589,7 @@ impl<'g> Impls<'g> {
     /// or a trait the graph doesn't declare.
     fn trait_arguments(
         &self,
-        trait_id: &api::identity::Definition,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
         arguments: &[model::Argument],
         self_ty: Option<&model::Type>,
     ) -> Option<Box<[convert::Type]>> {
@@ -659,7 +660,7 @@ pub(crate) struct Held {
     by_head: BTreeMap<rawr_identity::Definition, Vec<convert::Type>>,
     /// The impls of the program's that cross with its types held as the
     /// class (D594), each once, in the order the entries give them.
-    crossing: Vec<crate::surface::instance::ScriptImpl>,
+    crossing: Vec<rawr_import_vocabulary::surface::instance::ScriptImpl>,
     /// Each trait impl a held entry is a member of, with the types that
     /// member's parameters take: the impl is held at those (D1159).
     members: BTreeMap<identity::Implementation, BTreeSet<Bindings>>,
@@ -776,7 +777,7 @@ impl Held {
     pub(crate) fn crossing(
         &self,
         types: &[convert::Type],
-    ) -> Box<[crate::surface::instance::ScriptImpl]> {
+    ) -> Box<[rawr_import_vocabulary::surface::instance::ScriptImpl]> {
         let mut paths = Vec::new();
         for ty in types {
             visit(ty, &mut |ty| {

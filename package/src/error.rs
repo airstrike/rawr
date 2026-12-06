@@ -318,7 +318,7 @@ impl Error {
     #[cfg(feature = "rust-import")]
     #[doc(hidden)]
     #[must_use]
-    pub fn rust_application(&self) -> Option<rawr_import::surface::application::Call> {
+    pub fn rust_application(&self) -> Option<rawr_import_vocabulary::surface::application::Call> {
         serde_json::from_slice(self.rust_application.as_deref()?).ok()
     }
 
@@ -328,7 +328,7 @@ impl Error {
     #[cfg(feature = "rust-import")]
     #[doc(hidden)]
     #[must_use]
-    pub fn rust_expansions(&self) -> Vec<rawr_import::expand::Item> {
+    pub fn rust_expansions(&self) -> Vec<rawr_import_vocabulary::expand::Item> {
         let Kind::Resolution {
             error: rawr_resolve::Error::ExpansionRequired { items, .. },
             ..
@@ -340,7 +340,7 @@ impl Error {
             .iter()
             .filter_map(|expansion| {
                 let source = self.sources.get(expansion.source.index())?;
-                Some(rawr_import::expand::Item {
+                Some(rawr_import_vocabulary::expand::Item {
                     path: expansion.path.to_string(),
                     text: expansion.item.text(source.text()).to_owned(),
                     derives: expansion
@@ -367,7 +367,7 @@ impl Error {
     #[cfg(feature = "rust-import")]
     #[doc(hidden)]
     #[must_use]
-    pub fn rust_macro_calls(&self) -> Vec<rawr_import::expand::call::Call> {
+    pub fn rust_macro_calls(&self) -> Vec<rawr_import_vocabulary::expand::call::Call> {
         // A failure for another reason carries the calls its pass found
         // too, which its next round expands with it (D1156.4).
         let mut calls = self.rust_macro_call().into_iter().collect::<Vec<_>>();
@@ -384,7 +384,7 @@ impl Error {
     /// The call of a crate's function-like macro this failure needs rustc
     /// to expand (#1125).
     #[cfg(feature = "rust-import")]
-    fn rust_macro_call(&self) -> Option<rawr_import::expand::call::Call> {
+    fn rust_macro_call(&self) -> Option<rawr_import_vocabulary::expand::call::Call> {
         let error = match &self.kind {
             Kind::Resolution { error, .. } => error,
             Kind::Compilation { error, .. } => match error.kind() {

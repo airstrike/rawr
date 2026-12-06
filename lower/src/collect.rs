@@ -58,7 +58,7 @@ impl<'a> Parser<'a> {
         if context.uses.try_reserve_exact(1).is_err() {
             context
                 .failure
-                .replace(rawr_import::vocabulary::Error::Allocation);
+                .replace(rawr_import_vocabulary::Error::Allocation);
             return Err(Error::LoweringUnavailable {
                 item: "<imported allocation>".into(),
                 body: Span::NONE,
@@ -201,7 +201,7 @@ impl<'a> Parser<'a> {
             using
                 .types
                 .iter()
-                .all(rawr_import::classify::representability::convert::Type::all_native)
+                .all(rawr_import_vocabulary::classify::representability::convert::Type::all_native)
                 && using.functions.is_empty()
                 && using.mappers.is_empty()
                 && using.slots.is_empty()
@@ -715,7 +715,7 @@ impl<'a> Parser<'a> {
             // can't infer where the runner calls the method either (E0282).
             if matches!(self.inference.resolve(ty), Ty::Infer(_))
                 && !self.collecting_instances
-                && rawr_import::surface::member::declared(&item.path())
+                && rawr_import_vocabulary::surface::member::declared(&item.path())
                 && !item
                     .signature()
                     .parameters()
@@ -724,7 +724,7 @@ impl<'a> Parser<'a> {
                     .any(|ty| ty.mentions_parameter(name))
             {
                 return Err(Error::InvalidHostOperation {
-                    item: rawr_import::surface::member::written(&item.path()).into(),
+                    item: rawr_import_vocabulary::surface::member::written(&item.path()).into(),
                     reason: format!(
                         "type annotations needed: cannot infer type of the type parameter \
                          `{}` (E0282)",
@@ -804,7 +804,7 @@ impl<'a> Parser<'a> {
                     .imported
                     .as_mut()
                     .expect("imported lowering retains allocation authority")
-                    .allocation_failure(rawr_import::vocabulary::Error::Allocation));
+                    .allocation_failure(rawr_import_vocabulary::Error::Allocation));
             }
             for (name, ty) in &function.parameters {
                 instance.push(
@@ -945,7 +945,8 @@ impl<'a> Parser<'a> {
         };
         // What the class lacks of the std traits the runner's generator
         // implements for it (`CLASS_TRAITS`, D1137.4).
-        let lacks = |kind: &Kind| !rawr_import::class::CLASS_TRAITS.contains(&kind.name());
+        let lacks =
+            |kind: &Kind| !rawr_import_vocabulary::class::CLASS_TRAITS.contains(&kind.name());
         let structural = [
             Kind::Copy,
             Kind::Clone,
@@ -1026,13 +1027,13 @@ impl<'a> Parser<'a> {
     /// crosses as a Rust closure that holds what it captured, in a slot of
     /// its own kind ([`Slot::closure`]).
     ///
-    /// [`Slot::closure`]: rawr_import::surface::instance::Slot::closure
+    /// [`Slot::closure`]: rawr_import_vocabulary::surface::instance::Slot::closure
     #[cfg(feature = "rust-import")]
     pub(super) fn crossing_slots(
         &self,
         item: &rawr_runtime::host::item::Definition,
         arguments: impl Iterator<Item = Ty>,
-    ) -> Box<[rawr_import::surface::instance::Slot]> {
+    ) -> Box<[rawr_import_vocabulary::surface::instance::Slot]> {
         let crossing = item.signature().crossing();
         // A parameter's callable, or a borrow of one, as the `&self` of a
         // trait's method over a callable `Self` takes the function that
@@ -1071,7 +1072,7 @@ impl<'a> Parser<'a> {
                         .get(position)
                         .is_some_and(|parameter| callable(parameter.shape()))
                 {
-                    return Some(rawr_import::surface::instance::Slot::native(
+                    return Some(rawr_import_vocabulary::surface::instance::Slot::native(
                         u32::try_from(position).unwrap_or(u32::MAX),
                     ));
                 }
@@ -1108,9 +1109,9 @@ impl<'a> Parser<'a> {
                 }
                 let position = u32::try_from(position).unwrap_or(u32::MAX);
                 Some(if captures {
-                    rawr_import::surface::instance::Slot::closure(position)
+                    rawr_import_vocabulary::surface::instance::Slot::closure(position)
                 } else {
-                    rawr_import::surface::instance::Slot::new(
+                    rawr_import_vocabulary::surface::instance::Slot::new(
                         position,
                         &format!("{:?}", function.key()),
                     )
@@ -1120,14 +1121,14 @@ impl<'a> Parser<'a> {
     }
 
     /// Whether a script function one of `slots` names takes a borrow of a
-    /// value no slot lends it (`rawr_import::lends::slot_lends`), among
+    /// value no slot lends it (`rawr_import_vocabulary::lends::slot_lends`), among
     /// the call's `operands` (each with whether it is the receiver), as a
     /// program's `show(&i64)` fills `pump`'s `Fn(&F::Unit)` at a `Unit` of
     /// `i64`: no runner holds the use (D1120.2).
     #[cfg(feature = "rust-import")]
     fn unlent(
         &self,
-        slots: &[rawr_import::surface::instance::Slot],
+        slots: &[rawr_import_vocabulary::surface::instance::Slot],
         operands: &[(Ty, Span, bool)],
     ) -> bool {
         let mut arguments = operands.iter().filter(|(_, _, receiver)| !*receiver);
@@ -1148,9 +1149,9 @@ impl<'a> Parser<'a> {
                 // A closure in a slot of its own kind takes what a Rust
                 // closure the generator writes takes (`closure_lends`).
                 let lends = if slot.is_closure() {
-                    rawr_import::lends::closure_lends
+                    rawr_import_vocabulary::lends::closure_lends
                 } else {
-                    rawr_import::lends::slot_lends
+                    rawr_import_vocabulary::lends::slot_lends
                 };
                 inputs.iter().any(|input| {
                     let Ty::Reference { mutable, target } = self.inference.resolve(input) else {
@@ -1209,7 +1210,7 @@ pub fn asks_beyond_class(name: &str) -> bool {
         "Product",
         "Any",
     ];
-    MADE.contains(&name) && !rawr_import::class::CLASS_TRAITS.contains(&name)
+    MADE.contains(&name) && !rawr_import_vocabulary::class::CLASS_TRAITS.contains(&name)
 }
 
 /// The types an impl member's call gives the parameters of its impl's
@@ -1227,7 +1228,9 @@ fn impl_parameters(
         .iter()
         .filter_map(|(name, ty, _)| {
             let index =
-                rawr_import::classify::representability::signature::argument_impl_index(name)?;
+                rawr_import_vocabulary::classify::representability::signature::argument_impl_index(
+                    name,
+                )?;
             Some((index, ty))
         })
         .collect::<Vec<_>>();
@@ -1250,7 +1253,7 @@ pub(super) fn demanded(using: &ImportedUse) -> bool {
     using
         .types
         .iter()
-        .all(rawr_import::classify::representability::convert::Type::settled)
+        .all(rawr_import_vocabulary::classify::representability::convert::Type::settled)
         && using.functions.is_empty()
         && using.mappers.is_empty()
         && using.slots.is_empty()

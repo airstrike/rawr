@@ -1021,7 +1021,7 @@ pub enum Error {
     /// A call of a crate's function-like macro whose expansion the program
     /// has not loaded (#1125): rustc expands it, and checking the program
     /// again reads the expansion in the call's place. `call` is the encoded
-    /// `rawr_import::expand::call::Call`.
+    /// `rawr_import_vocabulary::expand::call::Call`.
     MacroExpansionRequired {
         /// The macro's path from its crate's root (`rust_decimal_macros::dec`).
         path: ImmutableString,
@@ -1405,7 +1405,7 @@ pub enum Error {
     },
     /// An imported method call that needs a proof-backed application its
     /// compilation does not hold yet. `call` is the encoded
-    /// `rawr_import::surface::application::Call`.
+    /// `rawr_import_vocabulary::surface::application::Call`.
     ImportedApplicationRequired {
         /// Qualified imported member name.
         item: ImmutableString,

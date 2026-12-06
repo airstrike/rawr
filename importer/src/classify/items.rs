@@ -28,9 +28,10 @@ use serde::{Deserialize, Serialize};
 use super::premise::{Digest, Key};
 use super::sets::{self, Sets, Shared};
 use super::{
-    api, representability, Context, DefinitionPlan, Error, ImplementationRecord, OpaqueBound,
-    OutcomeEvidence, OutcomeRecord,
+    Context, DefinitionPlan, Error, ImplementationRecord, OpaqueBound, OutcomeEvidence,
+    OutcomeRecord,
 };
+use rawr_import_vocabulary::classify::representability;
 
 /// What classifications found for each item, and what each read: for an
 /// item classified under other reads, a record of each, newest first.
@@ -40,8 +41,9 @@ use super::{
 pub struct Items {
     /// Every key an item read, with its digest in the classified graph.
     pub(super) keys: Box<[(Key, Digested)]>,
-    pub(super) definitions: BTreeMap<api::identity::Definition, Vec<Definition>>,
-    pub(super) exports: BTreeMap<api::identity::Export, Vec<Export>>,
+    pub(super) definitions:
+        BTreeMap<rawr_import_vocabulary::api::identity::Definition, Vec<Definition>>,
+    pub(super) exports: BTreeMap<rawr_import_vocabulary::api::identity::Export, Vec<Export>>,
     /// How many definitions and exports the classification that gave
     /// these classified anew, rather than taking an earlier record.
     fresh: Fresh,
@@ -75,9 +77,10 @@ impl<'de> Deserialize<'de> for Items {
         struct Stored {
             keys: Box<[(Key, Digested)]>,
             #[serde(deserialize_with = "from_entries")]
-            definitions: BTreeMap<api::identity::Definition, Vec<Definition>>,
+            definitions:
+                BTreeMap<rawr_import_vocabulary::api::identity::Definition, Vec<Definition>>,
             #[serde(deserialize_with = "from_entries")]
-            exports: BTreeMap<api::identity::Export, Vec<Export>>,
+            exports: BTreeMap<rawr_import_vocabulary::api::identity::Export, Vec<Export>>,
             #[serde(default, deserialize_with = "from_entries")]
             implementations: BTreeMap<Digested, Box<[ImplementationRecord]>>,
         }
@@ -95,7 +98,7 @@ impl<'de> Deserialize<'de> for Items {
 
 /// A key's digest, as a record writes it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(super) struct Digested(#[serde(with = "crate::hex")] pub(super) Digest);
+pub(super) struct Digested(#[serde(with = "rawr_import_vocabulary::hex")] pub(super) Digest);
 
 /// How many items a classification classified anew, and how many plans
 /// and outcomes it encoded into its contract rather than taking their
@@ -121,7 +124,7 @@ pub(crate) struct Encoded {
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Fragment {
     pub(super) bytes: Arc<serde_json::value::RawValue>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     pub(super) digest: Digest,
     #[serde(default, skip_serializing_if = "<[u32]>::is_empty")]
     pub(super) changed: Box<[u32]>,
@@ -147,7 +150,7 @@ impl Fragment {
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Definition {
     /// The digest of the definition itself.
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     own: Digest,
     pub(super) representability: representability::Representability,
     /// For a function that gives an opaque type, what its classification
@@ -168,16 +171,16 @@ pub(super) struct Definition {
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct Opaque {
     #[serde(serialize_with = "entries", deserialize_with = "from_entries")]
-    pub(super) excluded: BTreeMap<api::identity::Definition, Box<[u32]>>,
+    pub(super) excluded: BTreeMap<rawr_import_vocabulary::api::identity::Definition, Box<[u32]>>,
     #[serde(serialize_with = "entries", deserialize_with = "from_entries")]
-    pub(super) bound: BTreeMap<api::identity::Definition, OpaqueBound>,
+    pub(super) bound: BTreeMap<rawr_import_vocabulary::api::identity::Definition, OpaqueBound>,
 }
 
 /// One export's classification.
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Export {
     /// The digest of the export's path itself.
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     own: Digest,
     /// The outcome, with no ledgers when `implementations` holds them.
     pub(super) outcome: OutcomeRecord,
@@ -197,8 +200,14 @@ pub struct Anew<'a>(Record<'a>);
 
 /// The record an [`Anew`] borrows.
 enum Record<'a> {
-    Definition(&'a api::identity::Definition, &'a Definition),
-    Export(&'a api::identity::Export, &'a Export),
+    Definition(
+        &'a rawr_import_vocabulary::api::identity::Definition,
+        &'a Definition,
+    ),
+    Export(
+        &'a rawr_import_vocabulary::api::identity::Export,
+        &'a Export,
+    ),
 }
 
 /// What one item's classification retained, and the scratch it peaked at.
@@ -224,8 +233,11 @@ impl Items {
     /// for an imported path.
     pub fn fresh_owners<O: Ord>(
         &self,
-        mut definition: impl FnMut(&api::identity::Definition) -> O,
-        mut export: impl FnMut(&api::identity::Export, Option<&rawr_identity::Definition>) -> O,
+        mut definition: impl FnMut(&rawr_import_vocabulary::api::identity::Definition) -> O,
+        mut export: impl FnMut(
+            &rawr_import_vocabulary::api::identity::Export,
+            Option<&rawr_identity::Definition>,
+        ) -> O,
     ) -> BTreeMap<O, Vec<Anew<'_>>> {
         let mut owners = BTreeMap::<O, Vec<Anew<'_>>>::new();
         for (id, records) in &self.definitions {
@@ -346,7 +358,7 @@ impl<'items> Check<'items> {
     /// whose every key reads the same in `context`.
     pub(super) fn definition(
         &self,
-        id: &api::identity::Definition,
+        id: &rawr_import_vocabulary::api::identity::Definition,
         own: Digest,
         context: &Context<'_>,
     ) -> Option<Carried<'items, Definition>> {
@@ -365,7 +377,7 @@ impl<'items> Check<'items> {
     /// whose every key reads the same in `context`.
     pub(super) fn export(
         &self,
-        export: &api::identity::Export,
+        export: &rawr_import_vocabulary::api::identity::Export,
         own: Digest,
         context: &Context<'_>,
     ) -> Option<Carried<'items, Export>> {
@@ -418,8 +430,8 @@ pub(super) struct Gathered {
     /// Each key with its digest, by its index; none yet for a fresh item's
     /// key, whose digest is read once every item is found.
     keys: Vec<(Key, Option<Digest>)>,
-    definitions: BTreeMap<api::identity::Definition, Vec<Definition>>,
-    exports: BTreeMap<api::identity::Export, Vec<Export>>,
+    definitions: BTreeMap<rawr_import_vocabulary::api::identity::Definition, Vec<Definition>>,
+    exports: BTreeMap<rawr_import_vocabulary::api::identity::Export, Vec<Export>>,
     /// The implementation sets the export records share, each held once.
     sets: Sets,
     fresh: Fresh,
@@ -466,7 +478,7 @@ impl Gathered {
 
     fn carry_definition(
         &mut self,
-        id: &api::identity::Definition,
+        id: &rawr_import_vocabulary::api::identity::Definition,
         earlier: &Items,
         record: &Definition,
     ) {
@@ -475,7 +487,7 @@ impl Gathered {
 
     fn carry_owned_definition(
         &mut self,
-        id: &api::identity::Definition,
+        id: &rawr_import_vocabulary::api::identity::Definition,
         keys: &[(Key, Digested)],
         mut record: Definition,
     ) {
@@ -489,13 +501,18 @@ impl Gathered {
         );
     }
 
-    fn carry_export(&mut self, export: &api::identity::Export, earlier: &Items, record: &Export) {
+    fn carry_export(
+        &mut self,
+        export: &rawr_import_vocabulary::api::identity::Export,
+        earlier: &Items,
+        record: &Export,
+    ) {
         self.carry_owned_export(export, &earlier.keys, record.clone());
     }
 
     fn carry_owned_export(
         &mut self,
-        export: &api::identity::Export,
+        export: &rawr_import_vocabulary::api::identity::Export,
         keys: &[(Key, Digested)],
         mut record: Export,
     ) {
@@ -519,7 +536,7 @@ impl Gathered {
     /// record's canonical bytes, if it kept them.
     pub(super) fn definition(
         &mut self,
-        id: &api::identity::Definition,
+        id: &rawr_import_vocabulary::api::identity::Definition,
         own: Digest,
         found: Found<'_, Definition>,
         check: Option<&Check<'_>>,
@@ -552,7 +569,7 @@ impl Gathered {
     /// Gather the export `export`, whose own digest is `own`.
     pub(super) fn export(
         &mut self,
-        export: &api::identity::Export,
+        export: &rawr_import_vocabulary::api::identity::Export,
         own: Digest,
         found: Found<'_, Export>,
         check: Option<&Check<'_>>,
@@ -578,7 +595,7 @@ impl Gathered {
     /// classification's record of it holds it.
     pub(super) fn definition_fragment(
         &mut self,
-        id: &api::identity::Definition,
+        id: &rawr_import_vocabulary::api::identity::Definition,
         fragment: Fragment,
     ) {
         if let Some(record) = self
@@ -826,7 +843,7 @@ mod tests {
     /// them, held once, and no record keeps them itself (D1145.2).
     #[test]
     fn the_paths_to_a_target_share_one_set_of_its_ledgers() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         let mut shared = 0;
         for graph in fixtures() {
@@ -863,7 +880,7 @@ mod tests {
     /// same graph classifies nothing again, and gives the same bytes.
     #[test]
     fn a_classification_of_the_same_graph_carries_every_item() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         for graph in fixtures() {
             let (first, first_scratch, items) = graph
@@ -893,7 +910,7 @@ mod tests {
     /// again only the items whose reads changed.
     #[test]
     fn a_grown_graph_classifies_from_an_earlier_ones_records_to_the_same_bytes() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         for fixture in fixtures() {
             let exports = fixture.exports().len();
@@ -935,7 +952,7 @@ mod tests {
     /// from the classification and generates only the new paths (#2221).
     #[test]
     fn a_later_round_encodes_and_digests_only_the_items_it_classifies_anew() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         let policy = Policy::standard();
         let mut rounds = 0;
@@ -1035,8 +1052,8 @@ mod tests {
     /// demand round before a later one reached that definition.
     fn without_definition(graph: &api::Graph, dropped: usize) -> Option<api::Graph> {
         let id = graph.definition_at(dropped)?.id().clone();
-        let names = |path: &crate::api::ledger::Path| match path {
-            crate::api::ledger::Path::Imported(export) => *export.target() == id,
+        let names = |path: &rawr_import_vocabulary::api::ledger::Path| match path {
+            rawr_import_vocabulary::api::ledger::Path::Imported(export) => *export.target() == id,
             _ => false,
         };
         let mut allocation = api::Account::new();
@@ -1067,7 +1084,7 @@ mod tests {
     /// bytes as a classification of it alone.
     #[test]
     fn a_definition_a_later_graph_adds_is_classified_with_what_read_its_absence() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
         let mut grown = 0;
         for fixture in fixtures() {

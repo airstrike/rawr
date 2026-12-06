@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use sha2::{Digest as _, Sha256};
 
 use super::{stride, Field, FIELDS, HEADER_WORDS, MAGIC};
-use crate::api::ledger::CRATE_SEGMENT;
 use crate::surface::facade::{Facade, ItemKind, Plan, Resolution, Shape};
+use rawr_import_vocabulary::api::ledger::CRATE_SEGMENT;
 
 const DIGEST_DOMAIN: &[u8] = b"rawr.import.surface.facade.image/v1";
 

@@ -34,15 +34,15 @@ pub struct Resolution {
 #[derive(Serialize)]
 struct Encoding<'a, P: Serialize + ?Sized> {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     contract: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     api: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     semantic: [u8; 32],
     items: u64,
     bytes: u64,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     demand: [u8; 32],
     plans: &'a P,
 }
@@ -51,15 +51,15 @@ struct Encoding<'a, P: Serialize + ?Sized> {
 #[serde(deny_unknown_fields)]
 struct Decoding<'a> {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     contract: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     api: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     semantic: [u8; 32],
     items: u64,
     bytes: u64,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     demand: [u8; 32],
     #[serde(borrow)]
     plans: &'a RawValue,

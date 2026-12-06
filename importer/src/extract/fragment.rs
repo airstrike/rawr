@@ -12,9 +12,10 @@ use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{self, identity, ledger, model};
+use crate::api;
 use crate::cargo;
 use crate::{Error, Result};
+use rawr_import_vocabulary::api::{identity, ledger, model};
 
 use super::{conflict, protocol, Allocation, Catalog, Export, Rejected, ShapeFailure};
 

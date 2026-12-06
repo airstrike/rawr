@@ -19,7 +19,7 @@ pub(crate) const SCHEMA: u32 = super::PROTOCOL;
 #[test]
 fn the_derive_macro_kind_is_the_engines() {
     assert_eq!(
-        crate::api::ledger::DERIVE_MACRO,
+        rawr_import_vocabulary::api::ledger::DERIVE_MACRO,
         super::engine::DERIVE_MACRO
     );
 }
@@ -57,7 +57,7 @@ pub(crate) struct Fragment {
     pub(crate) implementations: Vec<Implementation>,
     pub(crate) scalar_predicate_proofs: Vec<ScalarPredicateProof>,
     /// The selected crate's name index, published for demanded units.
-    pub(crate) index: Vec<crate::api::ledger::Name>,
+    pub(crate) index: Vec<rawr_import_vocabulary::api::ledger::Name>,
 }
 
 /// A fragment as written: its body's ids lead its body's fields, which name
@@ -76,7 +76,7 @@ struct Written {
     implementations: Vec<Implementation>,
     scalar_predicate_proofs: Vec<ScalarPredicateProof>,
     #[serde(default)]
-    index: Vec<crate::api::ledger::Name>,
+    index: Vec<rawr_import_vocabulary::api::ledger::Name>,
 }
 
 impl From<Written> for Fragment {

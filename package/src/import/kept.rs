@@ -43,10 +43,10 @@ impl Kept {
     }
 
     /// The kept expansion sources its checks read since the last prune by
-    /// them (`rawr_import::expand::kept::prune`): what loading the program
+    /// them (`rawr_import_vocabulary::expand::kept::prune`): what loading the program
     /// read, and what each lowering a check made or reused read.
     #[doc(hidden)]
-    pub fn named(&mut self) -> &mut rawr_import::expand::kept::Named {
+    pub fn named(&mut self) -> &mut rawr_import_vocabulary::expand::kept::Named {
         self.lowerings.named()
     }
 

@@ -6,13 +6,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::identity::Definition as Id;
-use rawr_import::api::ledger::Lookup;
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::identity::Definition as Id;
+use rawr_import_vocabulary::api::ledger::Lookup;
+use rawr_import_vocabulary::api::{ledger, model};
 
 type Graph = rawr_import::api::Graph;
 

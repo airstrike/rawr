@@ -76,7 +76,9 @@ impl Coercion {
             (Some(call), Some(runtime)) => Some(runtime.witness_for(call)),
             _ => None,
         };
-        let tag = ImmutableString::from(rawr_import::classify::representability::object::CALLABLE);
+        let tag = ImmutableString::from(
+            rawr_import_vocabulary::classify::representability::object::CALLABLE,
+        );
         Ok(Dynamic::from(rawr_runtime::object::Coerced::called(
             value, tag, witness,
         )))

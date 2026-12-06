@@ -4,18 +4,18 @@ use std::mem;
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{identity as api, model};
-use crate::classify::representability::{self, convert, signature};
 use rawr_identity::ownership;
+use rawr_import_vocabulary::api::{identity as api, model};
+use rawr_import_vocabulary::classify::representability::{self, convert, signature};
 
-use super::identity;
 use super::Error;
+use rawr_import_vocabulary::surface::identity;
 
 /// One exact demanded operation, complete enough to generate a rooted thunk.
 #[derive(Deserialize, Serialize)]
 pub struct Plan {
     identity: EntryIdentity,
-    #[serde(with = "crate::hex::option")]
+    #[serde(with = "rawr_import_vocabulary::hex::option")]
     selector: Option<[u8; 32]>,
     /// The definition the selector selects in, which every export alias
     /// of it shares: a field's or variant's type.
@@ -28,16 +28,16 @@ pub struct Plan {
     /// The script's impls that cross with the instance's script types
     /// (D594).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
-    impls: Box<[crate::surface::instance::ScriptImpl]>,
+    impls: Box<[rawr_import_vocabulary::surface::instance::ScriptImpl]>,
     /// The proof-backed application this method adapter calls through its
     /// isolated helper, in place of the ordinary method expression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    application: Option<Box<crate::surface::application::Invocation>>,
+    application: Option<Box<rawr_import_vocabulary::surface::application::Invocation>>,
 }
 
 /// Stable private identity for one generated table entry.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct EntryIdentity(#[serde(with = "crate::hex")] [u8; 32]);
+pub struct EntryIdentity(#[serde(with = "rawr_import_vocabulary::hex")] [u8; 32]);
 
 /// The closed Phase-3 operation payload after selecting one structural member.
 #[derive(Deserialize, Serialize)]
@@ -86,13 +86,13 @@ pub enum Operation {
         /// The callable parameter a script closure fills, with its inputs
         /// and output (D513.7 b).
         #[serde(default)]
-        call: Option<crate::classify::representability::callable::Call>,
+        call: Option<rawr_import_vocabulary::classify::representability::callable::Call>,
         /// The script functions that fill callable parameters as slots,
         /// and what each parameter takes and gives (D594).
         #[serde(default)]
-        slots: Box<[crate::surface::instance::Slot]>,
+        slots: Box<[rawr_import_vocabulary::surface::instance::Slot]>,
         #[serde(default)]
-        crossings: Box<[crate::classify::representability::callable::Call]>,
+        crossings: Box<[rawr_import_vocabulary::classify::representability::callable::Call]>,
     },
     Method {
         receiver: ownership::Receiver,
@@ -107,13 +107,13 @@ pub enum Operation {
         /// The callable parameter a script closure fills, as Freya's
         /// `on_press` takes (D551.6).
         #[serde(default)]
-        call: Option<crate::classify::representability::callable::Call>,
+        call: Option<rawr_import_vocabulary::classify::representability::callable::Call>,
         /// The script functions that fill callable parameters as slots,
         /// and what each parameter takes and gives (D594).
         #[serde(default)]
-        slots: Box<[crate::surface::instance::Slot]>,
+        slots: Box<[rawr_import_vocabulary::surface::instance::Slot]>,
         #[serde(default)]
-        crossings: Box<[crate::classify::representability::callable::Call]>,
+        crossings: Box<[rawr_import_vocabulary::classify::representability::callable::Call]>,
     },
     Constant {
         ty: convert::Type,
@@ -149,7 +149,7 @@ pub struct FunctionItem {
 pub struct EventMapper {
     position: u32,
     seal: [u8; 16],
-    projection: super::instance::EventProjection,
+    projection: rawr_import_vocabulary::surface::instance::EventProjection,
 }
 
 /// The exact declaration family for a type-only demanded entry.
@@ -342,7 +342,9 @@ impl Plan {
 
     /// The adapter of one proof-backed application: a method adapter with
     /// no classified selector, called through its isolated helper.
-    pub(super) fn application(invocation: &crate::surface::application::Invocation) -> Self {
+    pub(super) fn application(
+        invocation: &rawr_import_vocabulary::surface::application::Invocation,
+    ) -> Self {
         Self {
             identity: EntryIdentity(invocation.identity),
             selector: None,
@@ -366,13 +368,15 @@ impl Plan {
         }
     }
 
-    pub fn application_invocation(&self) -> Option<&crate::surface::application::Invocation> {
+    pub fn application_invocation(
+        &self,
+    ) -> Option<&rawr_import_vocabulary::surface::application::Invocation> {
         self.application.as_deref()
     }
 
     /// The script's impls that cross with the instance's script types
     /// (D594).
-    pub fn impls(&self) -> &[crate::surface::instance::ScriptImpl] {
+    pub fn impls(&self) -> &[rawr_import_vocabulary::surface::instance::ScriptImpl] {
         &self.impls
     }
 
@@ -496,7 +500,7 @@ impl EventMapper {
         &self.seal
     }
 
-    pub const fn projection(&self) -> &super::instance::EventProjection {
+    pub const fn projection(&self) -> &rawr_import_vocabulary::surface::instance::EventProjection {
         &self.projection
     }
 }
@@ -1521,7 +1525,7 @@ fn type_dynamic_bytes(ty: &convert::Type) -> Option<usize> {
         | convert::Type::Builtin(_)
         | convert::Type::Parameter(_) => Some(0),
         convert::Type::Object(object) => object.types().try_fold(
-            mem::size_of::<crate::classify::representability::object::Object>(),
+            mem::size_of::<rawr_import_vocabulary::classify::representability::object::Object>(),
             |bytes, ty| {
                 bytes
                     .checked_add(mem::size_of::<convert::Type>())?

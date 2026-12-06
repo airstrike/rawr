@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::identity;
+use rawr_import_vocabulary::surface::identity;
 
 const DOMAIN: &[u8] = b"rawr.surface.builder/v2";
 
@@ -28,7 +28,7 @@ pub enum Step {
 pub struct Plan {
     result: identity::Identity,
     steps: Box<[Step]>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     semantic: [u8; 32],
 }
 

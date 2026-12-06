@@ -51,7 +51,7 @@ impl Seed {
         let bytes = read_bounded(
             "internal Rawr manifest",
             &manifest,
-            crate::limits::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?;
         let text = std::str::from_utf8(&bytes).map_err(|error| Error::Schema {
             document: "internal Rawr manifest",

@@ -872,7 +872,7 @@ impl<'graph> Builder<'graph> {
     /// Retain one exact definition borrowed from the authoritative graph.
     pub fn definition(
         &mut self,
-        definition: &crate::api::model::Definition,
+        definition: &rawr_import_vocabulary::api::model::Definition,
     ) -> Result<Evidence, Error> {
         let index = self
             .graph
@@ -882,7 +882,7 @@ impl<'graph> Builder<'graph> {
         self.insert(
             Kind::Definition,
             index,
-            *crate::surface::identity::of(definition.id()).as_bytes(),
+            *rawr_import_vocabulary::surface::identity::of(definition.id()).as_bytes(),
         )
     }
 
@@ -947,21 +947,21 @@ impl<'graph> Builder<'graph> {
 fn evidence_matches_graph(evidence: &Evidence, graph: &crate::api::Graph) -> bool {
     let index = usize::try_from(evidence.index).unwrap_or(usize::MAX);
     let digest = match evidence.kind {
-        Kind::Definition => graph
-            .definition_at(index)
-            .map(|definition| *crate::surface::identity::of(definition.id()).as_bytes()),
+        Kind::Definition => graph.definition_at(index).map(|definition| {
+            *rawr_import_vocabulary::surface::identity::of(definition.id()).as_bytes()
+        }),
         Kind::Export => graph.exports().nth(index).map(|export| match export {
-            crate::api::ledger::Path::Imported(export) => {
-                *crate::surface::identity::Export::imported(export).as_bytes()
+            rawr_import_vocabulary::api::ledger::Path::Imported(export) => {
+                *rawr_import_vocabulary::surface::identity::Export::imported(export).as_bytes()
             }
-            crate::api::ledger::Path::Excluded { key, .. }
-            | crate::api::ledger::Path::Rejected { key, .. } => {
-                *crate::surface::identity::Export::unresolved(key).as_bytes()
+            rawr_import_vocabulary::api::ledger::Path::Excluded { key, .. }
+            | rawr_import_vocabulary::api::ledger::Path::Rejected { key, .. } => {
+                *rawr_import_vocabulary::surface::identity::Export::unresolved(key).as_bytes()
             }
         }),
         Kind::Implementation => graph
             .implementation_at(index)
-            .map(crate::surface::identity::Implementation::of)
+            .map(rawr_import_vocabulary::surface::identity::Implementation::of)
             .map(|implementation| *implementation.as_bytes()),
     };
     digest == Some(evidence.digest)

@@ -287,11 +287,11 @@ fn crate_path(
 }
 
 /// rustc's expansion of `call`, the dependency's proc macro at `path`, as
-/// the project at `project` keeps it (`rawr_import::expand::call`), in the
+/// the project at `project` keeps it (`rawr_import_vocabulary::expand::call`), in the
 /// place a block's statement or a module's item is: rustc expands both as
 /// a body's statements, whose items are items, named in `named` as it is
 /// read, with where each location call in it reads
-/// (`rawr_import::expand::call::Location`). The error that asks rustc for
+/// (`rawr_import_vocabulary::expand::call::Location`). The error that asks rustc for
 /// it when it has none yet.
 #[cfg(feature = "rust-import")]
 fn expansion_kept(
@@ -299,9 +299,9 @@ fn expansion_kept(
     call: &MacroCall,
     path: &str,
     project: &std::path::Path,
-    named: &mut rawr_import::expand::kept::Named,
+    named: &mut rawr_import_vocabulary::expand::kept::Named,
 ) -> Result<(String, Vec<Option<u32>>), rawr_resolve::Error> {
-    use rawr_import::expand::call as expand;
+    use rawr_import_vocabulary::expand::call as expand;
     let tokens = rawr_runtime::tokenizer::rust::lex_rust(
         &rawr_runtime::Engine::new_raw(),
         &parsed.source().only([call.group]),

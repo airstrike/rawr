@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{parameters, ty, ImplBound, ImplHeader, ImplProjection, TraitHeader, Type};
-use crate::api::{self, model, recorded};
+use crate::api::{self, recorded};
 use crate::surface::headers::{self as written, Key};
+use rawr_import_vocabulary::api::model;
 
 /// One unit of a facade's headers.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -24,12 +25,12 @@ pub(crate) enum Unit {
     /// A trait Rawr code names, at its path relative to the root.
     Trait {
         path: Box<str>,
-        trait_id: api::identity::Definition,
+        trait_id: rawr_import_vocabulary::api::identity::Definition,
     },
     /// An impl of a trait.
-    Implementation(api::identity::Definition),
+    Implementation(rawr_import_vocabulary::api::identity::Definition),
     /// The opaque types a function gives, each an impl by its bounds.
-    Opaque(api::identity::Definition),
+    Opaque(rawr_import_vocabulary::api::identity::Definition),
 }
 
 /// What one unit gives its facade.
@@ -47,7 +48,7 @@ pub(crate) type Kept = recorded::Table<Unit, Key, Arc<Headed>>;
 
 impl Unit {
     /// The item whose crate keeps the unit's headers.
-    pub(crate) const fn owner(&self) -> &api::identity::Definition {
+    pub(crate) const fn owner(&self) -> &rawr_import_vocabulary::api::identity::Definition {
         match self {
             Self::Trait { trait_id, .. } => trait_id,
             Self::Implementation(id) | Self::Opaque(id) => id,
@@ -257,7 +258,10 @@ fn write(headers: &written::Headers<'_, '_>, unit: &Unit) -> Result<Headed, crat
     Ok(match unit {
         Unit::Trait { path, trait_id } => Headed::Trait(
             headers
-                .trait_header(path, crate::surface::identity::of(trait_id).as_bytes())
+                .trait_header(
+                    path,
+                    rawr_import_vocabulary::surface::identity::of(trait_id).as_bytes(),
+                )
                 .map(trait_header)
                 .transpose()?
                 .map(|header| header.map(Box::new)),
@@ -346,7 +350,7 @@ fn trait_header(
 
 /// `header` in the facade's types: none when its types can't be written.
 fn impl_header(header: written::ImplHeader) -> Result<Option<ImplHeader>, crate::surface::Error> {
-    let types = |types: &[crate::classify::representability::convert::Type]| {
+    let types = |types: &[rawr_import_vocabulary::classify::representability::convert::Type]| {
         types
             .iter()
             .map(|source| ty(source, &header.parameters))

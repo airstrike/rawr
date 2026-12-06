@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt as _;
 
-use crate::limits::process::{Limits, TAIL_BYTES};
 use crate::{Error, Result};
+use rawr_import_vocabulary::limits::process::{Limits, TAIL_BYTES};
 
 #[cfg(feature = "rustc-driver")]
 const RUST_MIN_STACK_KEY: &str = "RUST_MIN_STACK";

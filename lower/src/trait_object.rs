@@ -508,7 +508,7 @@ impl Parser<'_> {
                 .unwrap_or_default();
             members.extend(found.into_iter().map(|(function, path)| {
                 (
-                    rawr_import::classify::representability::object::Supertrait::key(
+                    rawr_import_vocabulary::classify::representability::object::Supertrait::key(
                         position, &function,
                     )
                     .into(),

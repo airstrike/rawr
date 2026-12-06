@@ -137,7 +137,7 @@ impl Parser<'_> {
         let Some(bound) = self.opaque_bound(value) else {
             return;
         };
-        let path = rawr_import::surface::member::path(&bound, member);
+        let path = rawr_import_vocabulary::surface::member::path(&bound, member);
         if self.models.host_items(&path).is_some() {
             self.spliced_traits.insert(at, bound);
             self.opaque_bounds.borrow_mut().spliced.insert(at);

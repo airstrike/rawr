@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
 use sha2::{Digest as _, Sha256};
 
+use rawr_import_vocabulary::api::{identity, ledger, model, Retained, RetainedCategory, Usage};
+
 mod account;
 pub mod context;
 pub(crate) mod decode;
@@ -13,11 +15,7 @@ mod error;
 pub(crate) mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod fresh;
-pub mod identity;
-pub mod keyed;
 pub(crate) mod layout;
-pub mod ledger;
-pub mod model;
 pub mod opaque;
 pub(crate) mod reads;
 pub(crate) mod recorded;
@@ -25,8 +23,6 @@ pub(crate) mod recorded;
 pub(crate) mod selected;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod semantic;
-pub mod units;
-mod usage;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cached;
@@ -45,7 +41,6 @@ pub use error::{Error, Malformed};
 pub use selected::Places;
 #[cfg(not(target_arch = "wasm32"))]
 pub use semantic::{Home, Sections};
-pub use usage::{Retained, RetainedCategory, Usage};
 
 /// What the API graph's own transformations give.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -112,7 +107,8 @@ struct Memo {
     /// Each definition's semantic identity, by its index.
     surface: std::sync::OnceLock<Box<[rawr_identity::Definition]>>,
     /// Each implementation's semantic identity, by its index.
-    implementations: std::sync::OnceLock<Box<[crate::surface::identity::Implementation]>>,
+    implementations:
+        std::sync::OnceLock<Box<[rawr_import_vocabulary::surface::identity::Implementation]>>,
     /// Each entry's digest, for what a recorded read gave (`reads`).
     digests: reads::Digests,
 }
@@ -584,9 +580,9 @@ pub struct Context {
     graph_schema: u32,
     probe_schema: u32,
     canonicalizer: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     metadata: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     build_unit: [u8; 32],
     toolchain_channel: Box<str>,
     compiler_commit: Box<str>,
@@ -594,11 +590,11 @@ pub struct Context {
     host: Box<str>,
     target: Box<str>,
     profile: Box<str>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     resolution_universe: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     resolution_proof: [u8; 32],
-    #[serde(with = "crate::hex::option")]
+    #[serde(with = "rawr_import_vocabulary::hex::option")]
     final_lock: Option<[u8; 32]>,
     selections: Box<[Selection]>,
 }
@@ -1032,21 +1028,25 @@ impl Graph {
         };
         // The semantic encoding names the canonical's hops and units by the
         // same keys: it is the canonical under another head.
-        let (canonical, tables) = keyed::Tables::default().write(|| {
-            semantic::encode_once(&Canonical {
-                context,
-                invocations: &invocations,
-                definitions: &definitions,
-                exports: &exports,
-                implementations: &implementations,
-                scalar_predicate_proofs: &scalar_predicate_proofs,
-                support: &support,
-                anonymous: &anonymous,
-            })
-        });
+        let (canonical, tables) =
+            rawr_import_vocabulary::api::keyed::Tables::default().write(|| {
+                semantic::encode_once(&Canonical {
+                    context,
+                    invocations: &invocations,
+                    definitions: &definitions,
+                    exports: &exports,
+                    implementations: &implementations,
+                    scalar_predicate_proofs: &scalar_predicate_proofs,
+                    support: &support,
+                    anonymous: &anonymous,
+                })
+            });
         let mut canonical = canonical?;
         tables
-            .close(&keyed::Tables::default(), &mut canonical)
+            .close(
+                &rawr_import_vocabulary::api::keyed::Tables::default(),
+                &mut canonical,
+            )
             .map_err(encoding)?;
         semantic::admit(canonical.len(), account)?;
         let head = frame::Head::of(&canonical, None, context, &invocations);
@@ -1064,7 +1064,10 @@ impl Graph {
         });
         let mut semantic = semantic?;
         tables
-            .close(&keyed::Tables::default(), &mut semantic)
+            .close(
+                &rawr_import_vocabulary::api::keyed::Tables::default(),
+                &mut semantic,
+            )
             .map_err(encoding)?;
         semantic::admit(semantic.len(), account)?;
         let places = Arc::new(selected::Places::whole(
@@ -1606,12 +1609,14 @@ impl Graph {
 
     /// Each implementation's semantic identity, by its index, digested
     /// once for the graph and its copies.
-    pub(crate) fn surface_implementations(&self) -> &[crate::surface::identity::Implementation] {
+    pub(crate) fn surface_implementations(
+        &self,
+    ) -> &[rawr_import_vocabulary::surface::identity::Implementation] {
         reads::ledger(reads::Ledger::Implementations);
         self.lookup.implementations.get_or_init(|| {
             self.implementations
                 .iter()
-                .map(crate::surface::identity::Implementation::of)
+                .map(rawr_import_vocabulary::surface::identity::Implementation::of)
                 .collect()
         })
     }
@@ -1620,7 +1625,7 @@ impl Graph {
         self.lookup.surface.get_or_init(|| {
             self.definitions
                 .iter()
-                .map(|definition| crate::surface::identity::of(definition.id()))
+                .map(|definition| rawr_import_vocabulary::surface::identity::of(definition.id()))
                 .collect()
         })
     }
@@ -1635,7 +1640,7 @@ impl Graph {
         // defines it: no read of the graph.
         self.find_definition(id)
             .and_then(|index| self.surface_identities().get(index).copied())
-            .unwrap_or_else(|| crate::surface::identity::of(id))
+            .unwrap_or_else(|| rawr_import_vocabulary::surface::identity::of(id))
     }
 
     fn lookup(&self) -> &Lookup {
@@ -1919,8 +1924,10 @@ mod tests {
     use super::Account;
     use super::Error;
     use super::{retains_support_provenance, Artifact, Context, Graph, Invocation};
-    use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
-    use crate::api::ledger::{Support, SupportRole};
+    use rawr_import_vocabulary::api::identity::{
+        Authority, Compilation, Definition, Namespace, Package, Unit,
+    };
+    use rawr_import_vocabulary::api::ledger::{Support, SupportRole};
 
     fn invocation(unit_key: &str) -> Invocation {
         Invocation::new(
@@ -2188,8 +2195,18 @@ mod tests {
                 id: target.clone(),
                 provenance: provenance.clone(),
                 role,
-                reason: crate::api::ledger::Reason::UnresolvedDefinition(target.clone()),
-                span: crate::api::model::Span::new("fixture.rs".into(), 0, 1, 1, 0, 1, 1),
+                reason: rawr_import_vocabulary::api::ledger::Reason::UnresolvedDefinition(
+                    target.clone(),
+                ),
+                span: rawr_import_vocabulary::api::model::Span::new(
+                    "fixture.rs".into(),
+                    0,
+                    1,
+                    1,
+                    0,
+                    1,
+                    1,
+                ),
             };
             assert!(!retains_support_provenance(&rejected, &[], &[]));
         }

@@ -1443,8 +1443,9 @@ impl<'a> Parser<'a> {
         {
             self.next();
             let (first, first_span) = self.expect_qualified_name()?;
-            let projected = rawr_import::surface::opaque::parameter_projection(&path, &first)
-                .filter(|projected| self.models.host.source_type(projected).is_some());
+            let projected =
+                rawr_import_vocabulary::surface::opaque::parameter_projection(&path, &first)
+                    .filter(|projected| self.models.host.source_type(projected).is_some());
             let (owner, member, member_span) = match projected {
                 Some(projected) if matches!(self.peek(), Token::DoubleColon) => {
                     self.next();

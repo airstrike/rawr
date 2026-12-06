@@ -17,7 +17,7 @@ impl<'a> Parser<'a> {
         trait_name: &str,
         arguments: &[Ty],
     ) -> Option<String> {
-        use rawr_import::classify::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         if !arguments.is_empty() {
             return None;
         }
@@ -46,7 +46,7 @@ impl<'a> Parser<'a> {
             Ty::Arguments => Type::Builtin(Builtin::Arguments),
             _ => return None,
         };
-        let tag = rawr_import::classify::representability::object::tag(&converted)?;
+        let tag = rawr_import_vocabulary::classify::representability::object::tag(&converted)?;
         let path = rawr_runtime::host::path::Path::parse(trait_name).ok()?;
         let identity = self.models.host.trait_header(&path)?.identity();
         self.models
@@ -177,7 +177,7 @@ impl<'a> Parser<'a> {
         // signature fixes the impl's parameters in it, as rustc infers
         // `State` and `Message` of `impl<T: Fn(&mut State, Message) -> C>
         // UpdateFn<State, Message> for T` from the function `T` is.
-        if identity == *rawr_import::surface::identity::callable().as_bytes() {
+        if identity == *rawr_import_vocabulary::surface::identity::callable().as_bytes() {
             let ty = self.known_by_written_output(ty);
             return match arguments {
                 [call] if !matches!(ty, Ty::Infer(_)) && !self.unify_type(call, &ty) => {
@@ -2562,7 +2562,7 @@ impl<'a> Parser<'a> {
 /// program's value is coerced from (D872).
 #[cfg(feature = "rust-import")]
 fn implementor_tag(ty: &rawr_runtime::host::type_ref::Type) -> Option<String> {
-    use rawr_import::classify::representability::convert::{Builtin, Type};
+    use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
     use rawr_runtime::host::type_ref::{Builtin as Host, Shape};
     let converted = match ty.shape() {
         Shape::Builtin(builtin) => Type::Builtin(match builtin {
@@ -2592,7 +2592,7 @@ fn implementor_tag(ty: &rawr_runtime::host::type_ref::Type) -> Option<String> {
         },
         _ => return None,
     };
-    rawr_import::classify::representability::object::tag(&converted)
+    rawr_import_vocabulary::classify::representability::object::tag(&converted)
 }
 
 /// An impl's associated type: its name, its type, and where the impl

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::classify::representability::{self, Representability};
+use rawr_import_vocabulary::classify::representability::{self, Representability};
 
 mod bodies;
 #[cfg(not(target_arch = "wasm32"))]
@@ -52,14 +52,14 @@ pub struct AliasSite {
     root: Box<str>,
     path: Box<str>,
     namespace: Namespace,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     export: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     alias: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     target: [u8; 32],
     parameters: Box<[AliasParameter]>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     selector: [u8; 32],
 }
 
@@ -69,15 +69,15 @@ pub struct ProjectionSourceSite {
     root: Box<str>,
     path: Box<str>,
     namespace: Namespace,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     export: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     alias: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     source: [u8; 32],
     shape: SourceShape,
     parameters: Box<[AliasParameter]>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     selector: [u8; 32],
 }
 
@@ -91,13 +91,13 @@ pub struct AbiSite {
     root: Box<str>,
     path: Box<str>,
     namespace: Namespace,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     export: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     definition: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     shape: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     selector: [u8; 32],
 }
 
@@ -112,21 +112,21 @@ pub struct OperationSite {
     root: Box<str>,
     path: Box<str>,
     namespace: Namespace,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     export: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     definition: [u8; 32],
     formals: Box<[OperationParameter]>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     shape: [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     selector: [u8; 32],
 }
 
 /// One exact compiler formal retained by a support-only operation site.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OperationParameter {
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     owner: [u8; 32],
     index: u32,
     kind: ParameterKind,
@@ -233,7 +233,7 @@ pub struct Facade {
 #[derive(Clone, Deserialize, Serialize)]
 pub struct TraitHeader {
     path: Box<str>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     identity: [u8; 32],
     parameters: Box<[Box<str>]>,
     defaults: Box<[Option<Type>]>,
@@ -330,7 +330,7 @@ impl TraitHeader {
 #[derive(Clone, Deserialize, Serialize)]
 pub struct ImplHeader {
     parameters: Box<[Box<str>]>,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     trait_identity: [u8; 32],
     arguments: Box<[Type]>,
     self_type: Type,
@@ -388,7 +388,7 @@ impl ImplProjection {
 #[derive(Clone, Deserialize, Serialize)]
 pub struct ImplBound {
     ty: Type,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     trait_identity: [u8; 32],
     arguments: Box<[Type]>,
 }
@@ -545,7 +545,7 @@ pub fn macros(graph: &crate::api::Graph) -> Result<Vec<(Box<str>, Macro)>, super
     let mut rules = graph
         .definitions()
         .filter_map(|definition| match definition.kind() {
-            crate::api::model::Kind::MacroRules { source, krate } => {
+            rawr_import_vocabulary::api::model::Kind::MacroRules { source, krate } => {
                 Some((definition.id(), source, krate))
             }
             _ => None,
@@ -554,7 +554,7 @@ pub fn macros(graph: &crate::api::Graph) -> Result<Vec<(Box<str>, Macro)>, super
     rules.sort_unstable_by_key(|(id, ..)| *id);
     let mut macros = Vec::new();
     for export in graph.exports() {
-        let crate::api::ledger::Path::Imported(export) = export else {
+        let rawr_import_vocabulary::api::ledger::Path::Imported(export) = export else {
             continue;
         };
         let Ok(found) = rules.binary_search_by(|(id, ..)| (*id).cmp(export.target())) else {
@@ -600,16 +600,17 @@ pub struct Derive {
 pub fn derives(graph: &crate::api::Graph) -> Result<Vec<Derive>, super::Error> {
     let mut derives = Vec::new();
     for export in graph.exports() {
-        let crate::api::ledger::Path::Rejected {
+        let rawr_import_vocabulary::api::ledger::Path::Rejected {
             key,
-            reason: crate::api::ledger::Reason::UnsupportedPublicPath { compiler_kind },
+            reason:
+                rawr_import_vocabulary::api::ledger::Reason::UnsupportedPublicPath { compiler_kind },
             ..
         } = export
         else {
             continue;
         };
-        if key.namespace() != crate::api::identity::Namespace::Macro
-            || compiler_kind.as_ref() != crate::api::ledger::DERIVE_MACRO
+        if key.namespace() != rawr_import_vocabulary::api::identity::Namespace::Macro
+            || compiler_kind.as_ref() != rawr_import_vocabulary::api::ledger::DERIVE_MACRO
         {
             continue;
         }
@@ -644,13 +645,18 @@ pub struct StdReexport {
 pub fn std_reexports(graph: &crate::api::Graph) -> Result<Vec<StdReexport>, super::Error> {
     let mut sysroot = graph
         .definitions()
-        .filter(|definition| matches!(definition.kind(), crate::api::model::Kind::Sysroot { .. }))
+        .filter(|definition| {
+            matches!(
+                definition.kind(),
+                rawr_import_vocabulary::api::model::Kind::Sysroot { .. }
+            )
+        })
         .map(|definition| (definition.id(), definition))
         .collect::<Vec<_>>();
     sysroot.sort_unstable_by(|left, right| left.0.cmp(right.0));
     let mut reexports = Vec::new();
     for export in graph.exports() {
-        let crate::api::ledger::Path::Imported(export) = export else {
+        let rawr_import_vocabulary::api::ledger::Path::Imported(export) = export else {
             continue;
         };
         let Ok(index) = sysroot.binary_search_by(|(id, _)| (*id).cmp(export.target())) else {
@@ -704,7 +710,7 @@ pub struct TypeDefinition {
 /// A type definition apart from its path.
 #[derive(Deserialize, Serialize)]
 struct TypeBody {
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     identity: [u8; 32],
     parameters: Box<[Box<str>]>,
     /// Each parameter's default type, by position.
@@ -756,7 +762,7 @@ struct TypeBody {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     error: bool,
     /// Whether the type is the opaque `impl Trait` a function gives, which
-    /// Rust code can't write (`surface::opaque`).
+    /// Rust code can't write (`rawr_import_vocabulary::surface::opaque`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     opaque: bool,
     /// The associated types an opaque type binds, each with the position
@@ -767,7 +773,7 @@ struct TypeBody {
     /// rustc's layout of a struct, for a cycle of body statics of it
     /// (D865).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    layout: Option<crate::api::model::Layout>,
+    layout: Option<rawr_import_vocabulary::api::model::Layout>,
     /// How many type arguments Rust code may write that the type drops, as
     /// `canvas::Geometry<Renderer>` writes the defaulted parameter of an
     /// alias whose type names none (`structure::Plan::dropped`).
@@ -859,7 +865,7 @@ impl Unsupported {
 }
 
 fn unsupported(
-    plan: Option<&crate::classify::representability::structure::Unsupported>,
+    plan: Option<&rawr_import_vocabulary::classify::representability::structure::Unsupported>,
 ) -> Option<Unsupported> {
     plan.map(|plan| Unsupported {
         field: plan.field().into(),
@@ -1031,7 +1037,7 @@ pub struct Relation {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        with = "crate::hex::option"
+        with = "rawr_import_vocabulary::hex::option"
     )]
     trait_identity: Option<[u8; 32]>,
     /// The associated type a projection's parameter stands for, which an
@@ -1142,7 +1148,7 @@ pub enum Type {
     Primitive(Box<str>),
     /// Imported nominal type with exact semantic identity.
     Nominal {
-        #[serde(with = "crate::hex")]
+        #[serde(with = "rawr_import_vocabulary::hex")]
         identity: [u8; 32],
         arguments: Box<[Type]>,
     },
@@ -1185,7 +1191,7 @@ pub enum Type {
     /// auto traits it names after its trait, as `Send` of `BoxStream`.
     Object {
         pointer: rawr_identity::object::Pointer,
-        #[serde(with = "crate::hex")]
+        #[serde(with = "rawr_import_vocabulary::hex")]
         identity: [u8; 32],
         arguments: Box<[Type]>,
         #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
@@ -1281,8 +1287,9 @@ impl Type {
                 identity,
                 arguments,
             } => {
-                if !crate::surface::identity::is_projected(identity)
-                    && *identity != *crate::surface::identity::callable().as_bytes()
+                if !rawr_import_vocabulary::surface::identity::is_projected(identity)
+                    && *identity
+                        != *rawr_import_vocabulary::surface::identity::callable().as_bytes()
                 {
                     named.insert(*identity);
                 }
@@ -1328,8 +1335,9 @@ impl Type {
                 // iced's `Widget::map` holds, is declared as the demand's
                 // facade declares it (T417).
                 (declared.contains(identity)
-                    || crate::surface::identity::is_projected(identity)
-                    || *identity == *crate::surface::identity::callable().as_bytes())
+                    || rawr_import_vocabulary::surface::identity::is_projected(identity)
+                    || *identity
+                        == *rawr_import_vocabulary::surface::identity::callable().as_bytes())
                     && arguments.iter().all(|ty| ty.declared(declared))
             }
             Self::FunctionItem { input, output }
@@ -1555,14 +1563,15 @@ impl Plan {
             facade.std_reexports = list.into_boxed_slice();
         }
         // An opaque `impl Trait` type a function gives is a type of its
-        // own, declared beside the function (`surface::opaque`).
+        // own, declared beside the function (`rawr_import_vocabulary::surface::opaque`).
         let mut opaque = crate::api::opaque::identities(graph);
         // So is the opaque type a trait method's type parameter is, which
         // the function beside the trait's methods over its `Self` gives
         // (`opaque::parameter_name`).
         for facade in &facades {
             for item in facade.items.iter().filter(|item| {
-                super::member::declared(&item.path) && super::opaque::is_parameter(&item.path)
+                rawr_import_vocabulary::surface::member::declared(&item.path)
+                    && rawr_import_vocabulary::surface::opaque::is_parameter(&item.path)
             }) {
                 if let Type::Nominal { identity, .. } = &item.body.signature.output {
                     opaque.insert(*identity);
@@ -1574,24 +1583,24 @@ impl Plan {
                 let mut types = std::mem::take(&mut facade.types).into_vec();
                 // The opaque type a trait's method gives is declared beside
                 // the method over the trait's `Self`, as Rawr declares it
-                // (`surface::member`), and not again beside each type the
+                // (`rawr_import_vocabulary::surface::member`), and not again beside each type the
                 // trait applies to, though each has the method, as iced's
                 // `Widget::explain` is each widget's.
                 let self_members = facade
                     .items
                     .iter()
-                    .filter(|item| super::member::declared(&item.path));
+                    .filter(|item| rawr_import_vocabulary::surface::member::declared(&item.path));
                 let others = facade
                     .items
                     .iter()
-                    .filter(|item| !super::member::declared(&item.path));
+                    .filter(|item| !rawr_import_vocabulary::surface::member::declared(&item.path));
                 // Each path to the trait, as a crate's own path and its
                 // re-export, has its self member, with the opaque type's
                 // members beside it, so each path declares the type.
                 for item in self_members.chain(others) {
                     let mut found = Vec::new();
                     item.body.signature.output.opaque(&opaque, &mut found);
-                    let member = super::member::declared(&item.path);
+                    let member = rawr_import_vocabulary::surface::member::declared(&item.path);
                     // A type's method gives one declared in the type's
                     // module, as `form::__rawr_opaque_Holder__items_mut`
                     // for `form::Holder::items_mut`: a type is no module.
@@ -1607,20 +1616,22 @@ impl Plan {
                     };
                     for (index, (identity, parameters)) in found.into_iter().enumerate() {
                         let owner = match inherent {
-                            Some((parent, name)) => super::opaque::inherent_owner(
-                                parent,
-                                name,
-                                opaque_sibling(&facade.items, &item.path, &identity),
-                            ),
+                            Some((parent, name)) => {
+                                rawr_import_vocabulary::surface::opaque::inherent_owner(
+                                    parent,
+                                    name,
+                                    opaque_sibling(&facade.items, &item.path, &identity),
+                                )
+                            }
                             None => item.path.to_string(),
                         };
-                        let path = super::opaque::path(&owner, index);
+                        let path = rawr_import_vocabulary::surface::opaque::path(&owner, index);
                         if types.iter().any(|ty| {
                             *ty.path == *path
                                 || (!member
                                     && ty.body.opaque
                                     && ty.body.identity == identity
-                                    && super::member::declared(&ty.path))
+                                    && rawr_import_vocabulary::surface::member::declared(&ty.path))
                         }) {
                             continue;
                         }
@@ -1633,9 +1644,13 @@ impl Plan {
                             .map(|opaque| opaque.associated().to_vec())
                             .unwrap_or_default()
                             .into_boxed_slice();
-                        let parameters = super::opaque::parameters(parameters, &associated);
+                        let parameters = rawr_import_vocabulary::surface::opaque::parameters(
+                            parameters,
+                            &associated,
+                        );
                         let iterator = associated.iter().any(|(associated, _)| {
-                            associated.trait_identity() == *super::identity::iterator().as_bytes()
+                            associated.trait_identity()
+                                == *rawr_import_vocabulary::surface::identity::iterator().as_bytes()
                         });
                         types.try_reserve(1).map_err(|_| super::Error::Allocation)?;
                         types.push(TypeDefinition::new(
@@ -2795,11 +2810,11 @@ pub fn builtin_alias(ty: &representability::convert::Type) -> Option<&'static st
 
 impl AliasSite {
     pub(crate) fn checked(
-        export: &crate::api::ledger::Export,
-        alias: &crate::api::model::Definition,
-        target: &crate::api::model::Definition,
+        export: &rawr_import_vocabulary::api::ledger::Export,
+        alias: &rawr_import_vocabulary::api::model::Definition,
+        target: &rawr_import_vocabulary::api::model::Definition,
     ) -> Result<Option<Self>, super::Error> {
-        use crate::api::{identity, model};
+        use rawr_import_vocabulary::api::{identity, model};
 
         if export.target() != alias.id()
             || export.key().namespace() != identity::Namespace::Type
@@ -2830,9 +2845,9 @@ impl AliasSite {
             root: copy(export.key().root_alias())?,
             path: path(export.key().path()),
             namespace: Namespace::Type,
-            export: *super::identity::Export::imported(export).as_bytes(),
-            alias: *super::identity::of(alias.id()).as_bytes(),
-            target: *super::identity::of(target.id()).as_bytes(),
+            export: *rawr_import_vocabulary::surface::identity::Export::imported(export).as_bytes(),
+            alias: *rawr_import_vocabulary::surface::identity::of(alias.id()).as_bytes(),
+            target: *rawr_import_vocabulary::surface::identity::of(target.id()).as_bytes(),
             parameters,
             selector: [0; 32],
         };
@@ -2901,14 +2916,17 @@ impl AliasSite {
 
 impl ProjectionSourceSite {
     pub(crate) fn checked(
-        export: &crate::api::ledger::Export,
-        alias: &crate::api::model::Definition,
-        source: &crate::api::model::Definition,
+        export: &rawr_import_vocabulary::api::ledger::Export,
+        alias: &rawr_import_vocabulary::api::model::Definition,
+        source: &rawr_import_vocabulary::api::model::Definition,
     ) -> Result<Option<Self>, super::Error> {
         let Some(alias) = AliasSite::checked(export, alias, source)? else {
             return Ok(None);
         };
-        if !matches!(source.kind(), crate::api::model::Kind::Struct { .. }) {
+        if !matches!(
+            source.kind(),
+            rawr_import_vocabulary::api::model::Kind::Struct { .. }
+        ) {
             return Ok(None);
         }
         let mut site = Self {
@@ -3121,8 +3139,8 @@ impl AliasParameter {
 /// definitions sorted by identity.
 fn definition<'graph>(
     graph: &'graph crate::api::Graph,
-    id: &crate::api::identity::Definition,
-) -> Option<&'graph crate::api::model::Definition> {
+    id: &rawr_import_vocabulary::api::identity::Definition,
+) -> Option<&'graph rawr_import_vocabulary::api::model::Definition> {
     graph
         .definition_index(id)
         .and_then(|index| graph.definition_at(index))
@@ -3130,13 +3148,13 @@ fn definition<'graph>(
 
 fn alias_site(
     graph: &crate::api::Graph,
-    export: &crate::api::ledger::Export,
+    export: &rawr_import_vocabulary::api::ledger::Export,
 ) -> Result<Option<AliasSite>, super::Error> {
     let Some(alias) = definition(graph, export.target()) else {
         return Ok(None);
     };
-    let crate::api::model::Kind::TypeAlias {
-        ty: crate::api::model::Type::Definition { id, .. },
+    let rawr_import_vocabulary::api::model::Kind::TypeAlias {
+        ty: rawr_import_vocabulary::api::model::Type::Definition { id, .. },
         ..
     } = alias.kind()
     else {
@@ -3150,7 +3168,7 @@ fn alias_site(
 
 fn abi_site(
     graph: &crate::api::Graph,
-    export: &crate::api::ledger::Export,
+    export: &rawr_import_vocabulary::api::ledger::Export,
 ) -> Result<Option<AbiSite>, super::Error> {
     let Some(definition) = definition(graph, export.target()) else {
         return Ok(None);
@@ -3160,7 +3178,7 @@ fn abi_site(
 
 fn operation_site(
     graph: &crate::api::Graph,
-    export: &crate::api::ledger::Export,
+    export: &rawr_import_vocabulary::api::ledger::Export,
 ) -> Result<Option<OperationSite>, super::Error> {
     let Some(definition) = definition(graph, export.target()) else {
         return Ok(None);
@@ -3169,10 +3187,10 @@ fn operation_site(
 }
 
 fn operation_site_from_definition(
-    export: &crate::api::ledger::Export,
-    definition: &crate::api::model::Definition,
+    export: &rawr_import_vocabulary::api::ledger::Export,
+    definition: &rawr_import_vocabulary::api::model::Definition,
 ) -> Result<Option<OperationSite>, super::Error> {
-    use crate::api::{identity, model};
+    use rawr_import_vocabulary::api::{identity, model};
 
     if export.target() != definition.id()
         || export.key().namespace() != identity::Namespace::Value
@@ -3188,7 +3206,8 @@ fn operation_site_from_definition(
     else {
         return Ok(None);
     };
-    let definition_identity = *super::identity::of(definition.id()).as_bytes();
+    let definition_identity =
+        *rawr_import_vocabulary::surface::identity::of(definition.id()).as_bytes();
     let mut formals = Vec::new();
     formals
         .try_reserve_exact(generics.parameters().len())
@@ -3207,7 +3226,7 @@ fn operation_site_from_definition(
         root: copy(export.key().root_alias())?,
         path: path(export.key().path()),
         namespace: Namespace::Value,
-        export: *super::identity::Export::imported(export).as_bytes(),
+        export: *rawr_import_vocabulary::surface::identity::Export::imported(export).as_bytes(),
         definition: definition_identity,
         formals: formals.into_boxed_slice(),
         shape: Sha256::digest(canonical).into(),
@@ -3218,10 +3237,10 @@ fn operation_site_from_definition(
 }
 
 fn abi_site_from_definition(
-    export: &crate::api::ledger::Export,
-    definition: &crate::api::model::Definition,
+    export: &rawr_import_vocabulary::api::ledger::Export,
+    definition: &rawr_import_vocabulary::api::model::Definition,
 ) -> Result<Option<AbiSite>, super::Error> {
-    use crate::api::{identity, model};
+    use rawr_import_vocabulary::api::{identity, model};
 
     if export.key().namespace() != identity::Namespace::Type
         || definition.owner() != &model::Owner::Free
@@ -3244,8 +3263,8 @@ fn abi_site_from_definition(
         root: copy(export.key().root_alias())?,
         path: path(export.key().path()),
         namespace: Namespace::Type,
-        export: *super::identity::Export::imported(export).as_bytes(),
-        definition: *super::identity::of(definition.id()).as_bytes(),
+        export: *rawr_import_vocabulary::surface::identity::Export::imported(export).as_bytes(),
+        definition: *rawr_import_vocabulary::surface::identity::of(definition.id()).as_bytes(),
         shape: Sha256::digest(canonical).into(),
         selector: [0; 32],
     };
@@ -3255,13 +3274,13 @@ fn abi_site_from_definition(
 
 fn projection_source_site(
     graph: &crate::api::Graph,
-    export: &crate::api::ledger::Export,
+    export: &rawr_import_vocabulary::api::ledger::Export,
 ) -> Result<Option<ProjectionSourceSite>, super::Error> {
     let Some(alias) = definition(graph, export.target()) else {
         return Ok(None);
     };
-    let crate::api::model::Kind::TypeAlias {
-        ty: crate::api::model::Type::Definition { id, .. },
+    let rawr_import_vocabulary::api::model::Kind::TypeAlias {
+        ty: rawr_import_vocabulary::api::model::Type::Definition { id, .. },
         ..
     } = alias.kind()
     else {
@@ -3274,13 +3293,13 @@ fn projection_source_site(
 }
 
 fn alias_parameters(
-    alias: &crate::api::model::Definition,
-    alias_generics: &crate::api::model::Generics,
-    target: &crate::api::model::Definition,
-    target_generics: &crate::api::model::Generics,
-    arguments: &[crate::api::model::Argument],
+    alias: &rawr_import_vocabulary::api::model::Definition,
+    alias_generics: &rawr_import_vocabulary::api::model::Generics,
+    target: &rawr_import_vocabulary::api::model::Definition,
+    target_generics: &rawr_import_vocabulary::api::model::Generics,
+    arguments: &[rawr_import_vocabulary::api::model::Argument],
 ) -> Option<Box<[AliasParameter]>> {
-    use crate::api::model;
+    use rawr_import_vocabulary::api::model;
 
     if alias_generics.parameters().len() != arguments.len()
         || target_generics.parameters().len() != arguments.len()
@@ -3324,11 +3343,13 @@ fn alias_parameters(
     Some(output.into_boxed_slice())
 }
 
-fn parameter_kind(kind: &crate::api::model::ParameterKind) -> ParameterKind {
+fn parameter_kind(kind: &rawr_import_vocabulary::api::model::ParameterKind) -> ParameterKind {
     match kind {
-        crate::api::model::ParameterKind::Lifetime { .. } => ParameterKind::Lifetime,
-        crate::api::model::ParameterKind::Type { .. } => ParameterKind::Type,
-        crate::api::model::ParameterKind::Const { .. } => ParameterKind::Const,
+        rawr_import_vocabulary::api::model::ParameterKind::Lifetime { .. } => {
+            ParameterKind::Lifetime
+        }
+        rawr_import_vocabulary::api::model::ParameterKind::Type { .. } => ParameterKind::Type,
+        rawr_import_vocabulary::api::model::ParameterKind::Const { .. } => ParameterKind::Const,
     }
 }
 
@@ -3566,7 +3587,7 @@ impl TypeDefinition {
     }
     /// rustc's layout of a struct, when it has one without generics but
     /// lifetimes.
-    pub fn layout(&self) -> Option<&crate::api::model::Layout> {
+    pub fn layout(&self) -> Option<&rawr_import_vocabulary::api::model::Layout> {
         self.body.layout.as_ref()
     }
 }
@@ -4956,11 +4977,11 @@ fn ty(
     })
 }
 
-fn form(source: crate::api::model::FieldForm) -> Form {
+fn form(source: rawr_import_vocabulary::api::model::FieldForm) -> Form {
     match source {
-        crate::api::model::FieldForm::Unit => Form::Unit,
-        crate::api::model::FieldForm::Tuple => Form::Tuple,
-        crate::api::model::FieldForm::Record => Form::Record,
+        rawr_import_vocabulary::api::model::FieldForm::Unit => Form::Unit,
+        rawr_import_vocabulary::api::model::FieldForm::Tuple => Form::Tuple,
+        rawr_import_vocabulary::api::model::FieldForm::Record => Form::Record,
     }
 }
 

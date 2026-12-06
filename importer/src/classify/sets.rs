@@ -24,10 +24,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::premise::{self, Digest};
-use super::representability::{self, Representability};
-use super::{api, layout, Error, ImplementationRecord, OutcomeRecord};
-use crate::api::model::Span;
-use crate::surface::identity::Export;
+use super::{layout, Error, ImplementationRecord, OutcomeRecord};
+use rawr_import_vocabulary::api::model::Span;
+use rawr_import_vocabulary::classify::representability::{self, Representability};
+use rawr_import_vocabulary::surface::identity::Export;
 
 /// An implementation set: an outcome's ledgers at no path, with their
 /// digest.
@@ -45,10 +45,13 @@ impl Held {
 
     /// Give `visit` the identity of each item of the set, at no path, at
     /// any depth.
-    pub(crate) fn items(&self, visit: &mut impl FnMut(&crate::surface::identity::Identity)) {
+    pub(crate) fn items(
+        &self,
+        visit: &mut impl FnMut(&rawr_import_vocabulary::surface::identity::Identity),
+    ) {
         fn items(
             set: &[ImplementationRecord],
-            visit: &mut impl FnMut(&crate::surface::identity::Identity),
+            visit: &mut impl FnMut(&rawr_import_vocabulary::surface::identity::Identity),
         ) {
             for item in set
                 .iter()
@@ -75,14 +78,14 @@ pub(super) struct Shared {
 
 impl Serialize for Shared {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        crate::hex::serialize(&self.digest, serializer)
+        rawr_import_vocabulary::hex::serialize(&self.digest, serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for Shared {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(Self {
-            digest: crate::hex::deserialize(deserializer)?,
+            digest: rawr_import_vocabulary::hex::deserialize(deserializer)?,
             set: None,
         })
     }
@@ -256,7 +259,7 @@ pub(super) enum Target {
 #[derive(Default)]
 pub(super) struct Sets {
     sets: Mutex<HashMap<Digest, Set>>,
-    targets: Mutex<BTreeMap<api::identity::Definition, Target>>,
+    targets: Mutex<BTreeMap<rawr_import_vocabulary::api::identity::Definition, Target>>,
     rejections: Mutex<HashMap<Reading, Arc<Rejections>>>,
     /// The graph's implementations, by identity: the order a set keeps.
     layout: std::sync::OnceLock<layout::Implementations>,
@@ -285,7 +288,10 @@ impl Sets {
 
     /// What the first fresh path to `target` found of its ledgers, if one
     /// was classified.
-    pub(super) fn target(&self, target: &api::identity::Definition) -> Option<Target> {
+    pub(super) fn target(
+        &self,
+        target: &rawr_import_vocabulary::api::identity::Definition,
+    ) -> Option<Target> {
         self.targets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -298,7 +304,7 @@ impl Sets {
     /// when they name a path of their own, which each path keeps.
     pub(super) fn share(
         &self,
-        target: &api::identity::Definition,
+        target: &rawr_import_vocabulary::api::identity::Definition,
         records: &[ImplementationRecord],
         here: &Place,
         reads: premise::Part,
@@ -407,7 +413,7 @@ pub(super) fn bare(outcome: &OutcomeRecord) -> OutcomeRecord {
 
 /// Where an outcome's ledgers name its path.
 pub(super) struct Place {
-    export: api::identity::Export,
+    export: rawr_import_vocabulary::api::identity::Export,
     identity: Export,
     source: Option<Span>,
 }
@@ -416,7 +422,7 @@ impl Place {
     /// The path of an outcome at `export`, of identity export `identity`,
     /// from `source`.
     pub(super) const fn new(
-        export: api::identity::Export,
+        export: rawr_import_vocabulary::api::identity::Export,
         identity: Export,
         source: Option<Span>,
     ) -> Self {
@@ -438,11 +444,11 @@ impl Place {
 }
 
 /// The export of an item at no path.
-pub(super) fn nowhere_export() -> api::identity::Export {
-    api::identity::Export::new(
+pub(super) fn nowhere_export() -> rawr_import_vocabulary::api::identity::Export {
+    rawr_import_vocabulary::api::identity::Export::new(
         Box::default(),
         Box::default(),
-        api::identity::Namespace::Type,
+        rawr_import_vocabulary::api::identity::Namespace::Type,
     )
 }
 
@@ -530,7 +536,7 @@ mod tests {
         graph: &api::Graph,
         sharing: bool,
     ) -> (super::super::ClassifiedParts, super::super::items::Items) {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         SHARING.set(sharing);
         let classified =
             graph.classify_items_on(&Policy::standard(), Authority::production(&limits), 8, &[]);
@@ -655,8 +661,8 @@ mod tests {
     #[test]
     fn an_impl_with_no_member_of_the_target_holds_one_rejection() {
         use super::super::{shared_rejection, OutcomeEvidence};
-        use super::representability::reject;
         use super::{Arc, Representability};
+        use rawr_import_vocabulary::classify::representability::reject;
         let span = |start| super::Span::new("lib.rs".into(), start, start + 1, 1, 1, 1, 2);
         let rejected = |kind, start| {
             OutcomeEvidence::Inline(Arc::new(Representability::Rejected(

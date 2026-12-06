@@ -20,7 +20,7 @@ links = "rawr_resolve"
 # on, and a runner's manifest, which turns it off, keeps hashing at a
 # compile-time random number.
 rawr_runtime = { package = "rawr-runtime", version = "0.5.24", path = "../runtime", default-features = false }
-rawr_import = { package = "rawr-import", path = "../importer", optional = true }
+rawr_import_vocabulary = { package = "rawr-import-vocabulary", path = "../importer/vocabulary", optional = true }
 rawr_identity = { package = "rawr-identity", path = "../identity", optional = true }
 # A project's runner links this crate beside the project's own crates, and any
 # feature added here makes a second smallvec, with every crate above it.
@@ -32,9 +32,9 @@ serde_json = { version = "1.0.45", default-features = false, features = ["alloc"
 rawr_runtime = { package = "rawr-runtime", path = "../runtime", default-features = false, features = ["test-fixtures"] }
 
 [features]
-## The checks of a program that uses Rust crates through rawr-import, which
-## this feature pulls in (D1170.6, D1171).
-rust-import = ["rawr_runtime/rust-import", "dep:rawr_import", "dep:rawr_identity", "dep:serde"]
+## The checks of a program that uses Rust crates through rawr-import's
+## vocabulary, which this feature pulls in (D1170.6, D1171, D1172).
+rust-import = ["rawr_runtime/rust-import", "dep:rawr_import_vocabulary", "dep:rawr_identity", "dep:serde"]
 ## The resolver's test helpers, as plain public items, for the tests of the
 ## crates above it (D1176.5).
 test-fixtures = []

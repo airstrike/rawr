@@ -1330,7 +1330,7 @@ impl<'a> Parser<'a> {
             let held = at_type
                 || self
                     .models
-                    .host_items(&rawr_import::surface::member::path(
+                    .host_items(&rawr_import_vocabulary::surface::member::path(
                         &binding.qualified,
                         &member,
                     ))
@@ -2305,7 +2305,9 @@ impl<'a> Parser<'a> {
             .filter_map(resolved::Type::opaque_trait)
             .filter(|trait_path| {
                 self.models
-                    .host_items(&rawr_import::surface::member::path(trait_path, member))
+                    .host_items(&rawr_import_vocabulary::surface::member::path(
+                        trait_path, member,
+                    ))
                     .is_some()
             });
         let trait_path = found.next()?;
@@ -2335,7 +2337,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn spliced_trait_member(&self, member: &str, member_span: Span) -> Option<String> {
         let trait_path = self.spliced_traits.get(&member_span.start())?;
-        let path = rawr_import::surface::member::path(trait_path, member);
+        let path = rawr_import_vocabulary::surface::member::path(trait_path, member);
         self.models.host_items(&path).is_some().then_some(path)
     }
 
@@ -2449,7 +2451,9 @@ impl<'a> Parser<'a> {
         self.models
             .imports_in_scope()
             .filter(|binding| matches!(binding.target, item::Import::Module))
-            .map(|binding| rawr_import::surface::member::path(&binding.qualified, member))
+            .map(|binding| {
+                rawr_import_vocabulary::surface::member::path(&binding.qualified, member)
+            })
             .filter(|path| self.models.host_items(path).is_some())
             .collect()
     }
@@ -2465,7 +2469,9 @@ impl<'a> Parser<'a> {
         self.models
             .imports_in_scope()
             .filter(|binding| matches!(binding.target, item::Import::Module))
-            .map(|binding| rawr_import::surface::scalar::path(&binding.qualified, scalar, member))
+            .map(|binding| {
+                rawr_import_vocabulary::surface::scalar::path(&binding.qualified, scalar, member)
+            })
             .find(|path| self.models.host_items(path).is_some())
     }
 
@@ -2492,7 +2498,8 @@ impl<'a> Parser<'a> {
             qualified.push_str("::");
             qualified.push_str(segment);
         }
-        let path = rawr_import::surface::scalar::path(&qualified, scalar, member.as_str());
+        let path =
+            rawr_import_vocabulary::surface::scalar::path(&qualified, scalar, member.as_str());
         self.models.host_items(&path).is_some().then_some(path)
     }
 
@@ -2578,7 +2585,7 @@ impl<'a> Parser<'a> {
         self.models
             .imports_in_scope()
             .filter(|binding| matches!(binding.target, item::Import::Module))
-            .map(|binding| rawr_import::surface::slice::path(&binding.qualified, member))
+            .map(|binding| rawr_import_vocabulary::surface::slice::path(&binding.qualified, member))
             .find(|path| self.models.host_items(path).is_some())
     }
 

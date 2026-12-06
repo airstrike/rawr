@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::ledger;
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::ledger;
 use sha2::{Digest as _, Sha256};
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);

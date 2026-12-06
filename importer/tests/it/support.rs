@@ -3,12 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::identity::Authority;
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::identity::Authority;
+use rawr_import_vocabulary::api::{ledger, model};
 use sha2::{Digest as _, Sha256};
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -215,10 +215,8 @@ fn type_constants_schedule_exact_named_alias_identities() {
         .filter(|definition| definition.display_path().last() == Some("LENGTH"))
         .collect::<Vec<_>>();
     assert_eq!(lengths.len(), 3, "every LENGTH sibling has one identity");
-    assert!(lengths
-        .iter()
-        .all(|definition| definition.id().namespace()
-            == rawr_import::api::identity::Namespace::Value));
+    assert!(lengths.iter().all(|definition| definition.id().namespace()
+        == rawr_import_vocabulary::api::identity::Namespace::Value));
     let implementation_length = lengths
         .iter()
         .copied()
@@ -864,7 +862,7 @@ fn assert_projected_constant_alias(
     };
     assert_eq!(
         definition.namespace(),
-        rawr_import::api::identity::Namespace::Value,
+        rawr_import_vocabulary::api::identity::Namespace::Value,
     );
     let constant = graph
         .definitions()
@@ -1301,7 +1299,7 @@ fn opaque_outlives_bound<'a>(
     graph: &'a rawr_import::api::Graph,
     function_name: &str,
 ) -> (
-    &'a rawr_import::api::identity::Definition,
+    &'a rawr_import_vocabulary::api::identity::Definition,
     &'a model::Lifetime,
 ) {
     let output = function_output(graph, function_name);
@@ -1322,7 +1320,7 @@ fn opaque_outlives_bound<'a>(
 fn assert_projected_opaque<'a>(
     graph: &'a rawr_import::api::Graph,
     function_name: &str,
-) -> &'a rawr_import::api::identity::Definition {
+) -> &'a rawr_import_vocabulary::api::identity::Definition {
     let function = graph
         .definitions()
         .find(|definition| definition.display_path().last() == Some(function_name))
@@ -1502,7 +1500,7 @@ fn trait_bound_name<'a>(
 
 fn definition_name<'a>(
     graph: &'a rawr_import::api::Graph,
-    id: &rawr_import::api::identity::Definition,
+    id: &rawr_import_vocabulary::api::identity::Definition,
 ) -> Option<&'a str> {
     graph
         .definitions()
@@ -1614,7 +1612,7 @@ fn fixture_digests() -> BTreeSet<(PathBuf, [u8; 32])> {
 /// little-endian bytes, then the item's own half. The stable id comes from
 /// Cargo's `-C metadata`, which hashes a path package's directory, so the
 /// hash differs between checkouts and only its shape is fixed.
-fn stable_crate_hash(target: &rawr_import::api::identity::Definition) -> bool {
+fn stable_crate_hash(target: &rawr_import_vocabulary::api::identity::Definition) -> bool {
     let hash = target.def_path_hash();
     let crate_id = target.unit().stable_crate_id();
     let little_endian = (0..crate_id.len())

@@ -1132,8 +1132,8 @@ fn main() {
     /// a crate, `native::echo::<i64>`: its carrier covers that use alone.
     #[cfg(feature = "rust-import")]
     fn echo_native() -> rawr_package::import::runner::account::Native {
-        use rawr_import::classify::representability::convert::{Builtin, Type};
         use rawr_import::runner::manifest::{self, coverage};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let selector = echo();
         let used = coverage::Use {
             path: "native::echo",
@@ -1161,7 +1161,7 @@ fn main() {
         line: usize,
         codes: &[&str],
     ) -> (Vec<Value>, String) {
-        use rawr_import::classify::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         use rawr_package::compile::captured::fixtures::native_facade;
         let probe = Probe::register(&mut engine, (line, 0), codes);
         let owner = rawr_package::import::resident::Owner::new(engine, echo_native());
@@ -1180,7 +1180,7 @@ fn main() {
         let program = Program::of(&located).expect("a debugger's run keeps its files");
         *probe.shared.lock().unwrap() = Some((program, stops));
         let mut runtime = rawr_runtime::host::runtime::Builder::new(native_facade());
-        let instance = rawr_import::surface::instance::key_with_items(
+        let instance = rawr_import_vocabulary::surface::instance::key_with_items(
             &[Type::Builtin(Builtin::I64)],
             &[],
             &[],

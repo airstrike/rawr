@@ -337,7 +337,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let executable = root.join("runner");
-        let length = crate::limits::process::CAPTURE_BYTES as u64 + 1;
+        let length = rawr_import_vocabulary::limits::process::CAPTURE_BYTES as u64 + 1;
         // Sparse: the file reads as zeros and takes no disk space.
         fs::File::create(&executable)
             .unwrap()

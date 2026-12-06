@@ -29,10 +29,10 @@ const SCHEMA: u32 = 5;
 #[serde(deny_unknown_fields)]
 pub struct Kept {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     build: [u8; 32],
     /// What the kept runner serves (`bridge::Meaning`).
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     meaning: [u8; 32],
     stored: StoredCanonical,
     plans: Box<[adapter::Plan]>,
@@ -42,9 +42,9 @@ pub struct Kept {
 #[derive(Serialize)]
 struct Written<'a> {
     schema: u32,
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     build: &'a [u8; 32],
-    #[serde(with = "crate::hex")]
+    #[serde(with = "rawr_import_vocabulary::hex")]
     meaning: &'a [u8; 32],
     stored: &'a StoredCanonical,
     plans: &'a [adapter::Plan],

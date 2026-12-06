@@ -73,7 +73,12 @@ fn parser_digest() {
 /// come in as their own builds' digests. A kept lowering carries their
 /// digest, so a runner linking a rawr built from other sources never decodes
 /// it (`lower/src/disk.rs`, #1725).
-const BUILD_SOURCES: &[&str] = &["src", "../importer/src", "../codegen/src"];
+const BUILD_SOURCES: &[&str] = &[
+    "src",
+    "../importer/src",
+    "../importer/vocabulary/src",
+    "../codegen/src",
+];
 
 /// A digest of the build a kept lowering comes from: the runtime's, the
 /// resolver's and the lowering's build digests, rawr-package's sources and

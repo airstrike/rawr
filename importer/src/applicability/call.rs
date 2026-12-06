@@ -6,9 +6,8 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::{inventory, resolve, scope, Catalog};
-use crate::api::{identity, model};
-use crate::classify::representability::convert;
-use crate::surface;
+use rawr_import_vocabulary::api::{identity, model};
+use rawr_import_vocabulary::classify::representability::convert;
 
 /// Checked source types and the original lookup operation supplied by lowering.
 /// Expected output is deliberately absent from candidate selection.
@@ -97,7 +96,9 @@ impl Catalog<'_> {
             Ok(candidates) if candidates.len() > 1 => {
                 let declarations = candidates
                     .iter()
-                    .map(|candidate| surface::identity::of(&candidate.declaration))
+                    .map(|candidate| {
+                        rawr_import_vocabulary::surface::identity::of(&candidate.declaration)
+                    })
                     .collect::<Box<[_]>>();
                 match self.conclusion("ambiguous", &request, scope, &declarations) {
                     Some(fingerprint) => Outcome::Ambiguous(Ambiguity {
@@ -199,7 +200,7 @@ impl Catalog<'_> {
                     .values()
                     .flat_map(|partition| partition.preludes.iter())
                     .find(|prelude| {
-                        surface::identity::of(&prelude.module) == *module
+                        rawr_import_vocabulary::surface::identity::of(&prelude.module) == *module
                             && prelude.edition.as_ref() == scope.edition()
                     })
                     .ok_or(resolve::Failure::Unknown(
@@ -529,7 +530,7 @@ impl Catalog<'_> {
             .state
             .implementations
             .iter()
-            .map(surface::identity::of)
+            .map(rawr_import_vocabulary::surface::identity::of)
             .collect::<Box<[_]>>();
         let mut fingerprint = Sha256::new();
         fingerprint.update(b"rawr.import.applicability.proof/v1");
@@ -550,8 +551,8 @@ impl Catalog<'_> {
         Ok(Proof {
             request: request.clone(),
             scope: scope.clone(),
-            declaration: surface::identity::of(&candidate.declaration),
-            trait_id: surface::identity::of(&candidate.trait_id),
+            declaration: rawr_import_vocabulary::surface::identity::of(&candidate.declaration),
+            trait_id: rawr_import_vocabulary::surface::identity::of(&candidate.trait_id),
             trait_arguments,
             output,
             implementations,
@@ -628,7 +629,7 @@ impl Catalog<'_> {
             ),
             model::Type::Definition { id, arguments } if self.definitions.contains_key(id) => {
                 convert::Type::Nominal {
-                    definition: surface::identity::of(id),
+                    definition: rawr_import_vocabulary::surface::identity::of(id),
                     arguments: arguments
                         .iter()
                         .map(|argument| match argument {

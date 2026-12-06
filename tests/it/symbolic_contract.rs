@@ -34,7 +34,7 @@ fn real_extracted_contract_is_snapshot_bound_positioned_and_symbolic() {
     assert!(
         record_associated
             .iter()
-            .any(|(name, representability, selector)| { *name == "shared" && matches!(representability, rawr_import::classify::representability::Representability::Method(_)) && matches!(selector, rawr_identity::Selector::Method { .. }) }),
+            .any(|(name, representability, selector)| { *name == "shared" && matches!(representability, rawr_import_vocabulary::classify::representability::Representability::Method(_)) && matches!(selector, rawr_identity::Selector::Method { .. }) }),
         "Record associated outcomes: {record_associated:#?}"
     );
     let engine = Engine::new();

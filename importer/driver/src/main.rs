@@ -31,7 +31,7 @@ extern crate rustc_trait_selection;
 mod compat;
 
 /// The request `--expand` reads, which the library writes.
-#[path = "../../src/expand/request.rs"]
+#[path = "../../vocabulary/src/expand/request.rs"]
 mod expand_request;
 
 use std::collections::BTreeSet;

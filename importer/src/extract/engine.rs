@@ -40,7 +40,7 @@ pub(crate) const TABLE_SCHEMA: u32 = 9;
 
 /// The compiler kind of a derive macro's public path, as serde's
 /// `Serialize`: its export is unsupported with this kind, and the facade
-/// lists it as a derive a program may name (`api::ledger::DERIVE_MACRO`).
+/// lists it as a derive a program may name (`rawr_import_vocabulary::api::ledger::DERIVE_MACRO`).
 pub(crate) const DERIVE_MACRO: &str = "derive-macro";
 
 /// The deepest module nesting a walk follows: the walk recurses per module,
@@ -49,7 +49,7 @@ const MAX_DEPTH: usize = 256;
 
 /// The module at the root of rawr's canonical copy of a crate that names
 /// the forwarders of its modules' private items (rawr's D1120.3), as
-/// `api::ledger::REGISTRY` names it: the driver builds this file without
+/// `rawr_import_vocabulary::api::ledger::REGISTRY` names it: the driver builds this file without
 /// the importer's `api`. Only a path demanded below it reaches it.
 const REGISTRY: &str = "__rawr_registry";
 /// A macro's `$crate`: the leading segment of a demanded path that names the

@@ -13,8 +13,8 @@ use std::fmt::Write as _;
 
 use super::{concrete_type, render_from_dynamic, request, TYPE_PATHS};
 use rawr_identity::object::Pointer;
-use rawr_import::classify::representability::convert;
-use rawr_import::classify::representability::object::{
+use rawr_import_vocabulary::classify::representability::convert;
+use rawr_import_vocabulary::classify::representability::object::{
     Method, Object, Supertrait, ARGUMENTS, CALLABLE, PROGRAM,
 };
 
@@ -104,7 +104,7 @@ struct StandIn {
 thread_local! {
     /// The vtable of each trait whose header has one, by the trait's
     /// identity, for one generation.
-    static VTABLES: RefCell<BTreeMap<[u8; 32], rawr_import::classify::representability::signature::Outputs>> =
+    static VTABLES: RefCell<BTreeMap<[u8; 32], rawr_import_vocabulary::classify::representability::signature::Outputs>> =
         const { RefCell::new(BTreeMap::new()) };
     /// Each stand-in an arm made, by its object's type behind a `Box`, or
     /// `None` where its trait's impl can't be written, for one generation.
@@ -212,7 +212,8 @@ fn render_stand_in(
     let defaulted = |method: &Method| {
         method.provided()
             && (!super::carries_lifetime(method.output())
-                || method.receiver() == rawr_import::surface::instance::ImplReceiver::Mutable)
+                || method.receiver()
+                    == rawr_import_vocabulary::surface::instance::ImplReceiver::Mutable)
     };
     let defaults = format!("{name}Defaults");
     let mut impls = String::new();
@@ -273,7 +274,7 @@ fn render_stand_in_methods(
     defaults: &str,
     defaulted: impl Fn(&Method) -> bool,
 ) -> Result<Option<(String, String)>, request::Error> {
-    use rawr_import::surface::instance::ImplReceiver;
+    use rawr_import_vocabulary::surface::instance::ImplReceiver;
     let mut body = String::new();
     let mut required = String::new();
     for method in implemented.methods {
@@ -281,7 +282,7 @@ fn render_stand_in_methods(
             || method.name().to_owned(),
             |position| Supertrait::key(position, method.name()),
         );
-        let function = rawr_import::surface::instance::ScriptImplFunction::new(
+        let function = rawr_import_vocabulary::surface::instance::ScriptImplFunction::new(
             method.name().into(),
             Box::default(),
             method.receiver(),
@@ -392,7 +393,7 @@ fn implementor(ty: &rawr_import::surface::facade::Type) -> Option<Implementor> {
     if let Some(builtin) = builtin {
         let converted = convert::Type::Builtin(builtin);
         return Some(Implementor {
-            tag: rawr_import::classify::representability::object::tag(&converted)?,
+            tag: rawr_import_vocabulary::classify::representability::object::tag(&converted)?,
             kind: Kind::Primitive(builtin),
         });
     }
@@ -418,7 +419,7 @@ fn implementor(ty: &rawr_import::surface::facade::Type) -> Option<Implementor> {
         arguments: Box::default(),
     };
     Some(Implementor {
-        tag: rawr_import::classify::representability::object::tag(&converted)?,
+        tag: rawr_import_vocabulary::classify::representability::object::tag(&converted)?,
         kind: Kind::Native(path),
     })
 }
@@ -635,7 +636,7 @@ fn closure(
     source: &str,
     coerced: &str,
 ) -> Result<Option<Closure>, request::Error> {
-    use rawr_import::classify::representability::{callable, signature};
+    use rawr_import_vocabulary::classify::representability::{callable, signature};
     let Some(call) = object.call() else {
         return Ok(None);
     };

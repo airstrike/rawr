@@ -14,7 +14,7 @@ use rawr_runtime::diagnostic;
 /// of the program's crate under `project`: `None` for a span elsewhere, or
 /// one whose file or line the program no longer has.
 pub(super) fn program(
-    span: &rawr_import::api::model::Span,
+    span: &rawr_import_vocabulary::api::model::Span,
     project: &Path,
 ) -> Option<Result<diagnostic::ExternalPosition, diagnostic::Error>> {
     let file = program_file(span.file(), project)?;

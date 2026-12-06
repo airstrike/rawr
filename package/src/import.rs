@@ -1,6 +1,6 @@
 //! Symbolic imported contract integration for Rawr package compilation.
 
-use rawr_import::classify::representability::{self, Representability};
+use rawr_import_vocabulary::classify::representability::{self, Representability};
 
 use rawr_runtime::{capability, diagnostic, host, receiver, ImmutableString};
 
@@ -172,8 +172,8 @@ impl From<rawr_identity::Allocation> for Error {
     }
 }
 
-impl From<rawr_import::vocabulary::Error> for Error {
-    fn from(error: rawr_import::vocabulary::Error) -> Self {
+impl From<rawr_import_vocabulary::Error> for Error {
+    fn from(error: rawr_import_vocabulary::Error) -> Self {
         Self::Surface(error.into())
     }
 }
@@ -188,7 +188,7 @@ impl super::Compiler<'_> {
         contract: &rawr_import::Contract<rawr_import::Classified>,
         snapshot: crate::reload::source::Snapshot,
     ) -> Result<rawr_import::Demand<rawr_import::Sealed, Brand>, super::Error> {
-        let limits = rawr_import::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         // A one-off compile keeps what Cargo answers for itself alone.
         let mut answers = rawr_resolve::project::cargo::Answers::new();
         self.compile_imported_applied(
@@ -221,12 +221,12 @@ impl super::Compiler<'_> {
         contract: &rawr_import::Contract<rawr_import::Classified>,
         facade: &[u8],
         snapshot: crate::reload::source::Snapshot,
-        applications: &[rawr_import::surface::application::Application],
+        applications: &[rawr_import_vocabulary::surface::application::Application],
         cells: &super::Cells,
         kept: &mut Kept,
         answers: &mut rawr_resolve::project::cargo::Answers,
     ) -> Result<rawr_import::Demand<rawr_import::Sealed, Brand>, super::Error> {
-        let limits = rawr_import::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         self.compile_imported_applied(
             contract,
             snapshot,
@@ -245,8 +245,8 @@ impl super::Compiler<'_> {
         &self,
         contract: &rawr_import::Contract<rawr_import::Classified>,
         snapshot: crate::reload::source::Snapshot,
-        limits: &rawr_import::limits::Limits,
-        applications: &[rawr_import::surface::application::Application],
+        limits: &rawr_import_vocabulary::limits::Limits,
+        applications: &[rawr_import_vocabulary::surface::application::Application],
         facade: Option<&[u8]>,
         cells: Option<&super::Cells>,
         mut kept: Option<&mut Kept>,
@@ -931,7 +931,7 @@ impl super::Compiler<'_> {
                 let instance = if function.types.is_empty() {
                     None
                 } else {
-                    let instance = rawr_import::surface::instance::Arguments::new(
+                    let instance = rawr_import_vocabulary::surface::instance::Arguments::new(
                         function.types,
                         Box::default(),
                         Box::default(),
@@ -950,7 +950,7 @@ impl super::Compiler<'_> {
                 .map_err(|_| super::Error::import(Error::Allocation))?;
             for mapper in used.mappers {
                 mappers.push(
-                    rawr_import::surface::instance::EventMapper::selected(
+                    rawr_import_vocabulary::surface::instance::EventMapper::selected(
                         mapper.position,
                         mapper.seal,
                     )
@@ -982,7 +982,7 @@ impl super::Compiler<'_> {
             let class = class.filter(|_| used.slots.is_empty());
             let slotted = !used.slots.is_empty();
             let instance = if slotted {
-                rawr_import::surface::instance::Arguments::new(
+                rawr_import_vocabulary::surface::instance::Arguments::new(
                     used.types,
                     used.constants,
                     Box::default(),
@@ -990,37 +990,42 @@ impl super::Compiler<'_> {
                     limits,
                 )
                 .and_then(|instance| instance.with_slots(used.slots))
-            } else if let Some(rawr_import::surface::callable::Class::Borrowed(_)) = class {
-                rawr_import::surface::instance::Arguments::borrowed(
+            } else if let Some(rawr_import_vocabulary::surface::callable::Class::Borrowed(_)) =
+                class
+            {
+                rawr_import_vocabulary::surface::instance::Arguments::borrowed(
                     used.types,
                     used.constants,
                     binders,
                     limits,
                 )
-            } else if let Some(rawr_import::surface::callable::Class::Shared(proof)) = class {
-                rawr_import::surface::instance::Arguments::shared(
+            } else if let Some(rawr_import_vocabulary::surface::callable::Class::Shared(proof)) =
+                class
+            {
+                rawr_import_vocabulary::surface::instance::Arguments::shared(
                     used.types,
                     used.constants,
                     binders,
                     proof.scope(),
                     limits,
                 )
-            } else if let Some(rawr_import::surface::callable::Class::Mutable(_)) = class {
-                rawr_import::surface::instance::Arguments::mutable(
+            } else if let Some(rawr_import_vocabulary::surface::callable::Class::Mutable(_)) = class
+            {
+                rawr_import_vocabulary::surface::instance::Arguments::mutable(
                     used.types,
                     used.constants,
                     binders,
                     limits,
                 )
             } else if used.callable && !slotted {
-                rawr_import::surface::instance::Arguments::once(
+                rawr_import_vocabulary::surface::instance::Arguments::once(
                     used.types,
                     used.constants,
                     binders,
                     limits,
                 )
             } else {
-                rawr_import::surface::instance::Arguments::new(
+                rawr_import_vocabulary::surface::instance::Arguments::new(
                     used.types,
                     used.constants,
                     Box::default(),
@@ -1117,10 +1122,22 @@ fn begin_step(step: &'static str) {
 /// there: a Rust future, a task's `Context` or its `Poll<T>`.
 fn core_future_type(identity: &[u8; 32]) -> Option<&'static str> {
     [
-        (rawr_import::surface::identity::future(), "future::Future"),
-        (rawr_import::surface::identity::context(), "future::Context"),
-        (rawr_import::surface::identity::waker(), "future::Waker"),
-        (rawr_import::surface::identity::poll(), "future::Poll"),
+        (
+            rawr_import_vocabulary::surface::identity::future(),
+            "future::Future",
+        ),
+        (
+            rawr_import_vocabulary::surface::identity::context(),
+            "future::Context",
+        ),
+        (
+            rawr_import_vocabulary::surface::identity::waker(),
+            "future::Waker",
+        ),
+        (
+            rawr_import_vocabulary::surface::identity::poll(),
+            "future::Poll",
+        ),
     ]
     .into_iter()
     .find_map(|(definition, path)| (definition.as_bytes() == identity).then_some(path))
@@ -1168,7 +1185,7 @@ fn unsupported_use(
 /// and a generated runner admit the same applications the same way.
 pub(crate) fn admit_applications(
     registry: &mut host::Registry,
-    applications: &[rawr_import::surface::application::Application],
+    applications: &[rawr_import_vocabulary::surface::application::Application],
 ) -> Result<(), Error> {
     for application in applications {
         let signature = application.signature();
@@ -1205,7 +1222,7 @@ pub(crate) fn crossing_impls(
     types: &[representability::convert::Type],
     impls: &[rawr_lower::NativeImpl],
     program: &str,
-) -> Box<[rawr_import::surface::instance::ScriptImpl]> {
+) -> Box<[rawr_import_vocabulary::surface::instance::ScriptImpl]> {
     fn paths<'a>(ty: &'a representability::convert::Type, found: &mut Vec<&'a str>) {
         use representability::convert::Type;
         match ty {
@@ -2272,7 +2289,7 @@ fn refusal(
 /// program type, of a crate trait (`impl canvas::Program for Arc`, a
 /// custom `Widget`) or a std one, is forwarded by the type's stand-in
 /// (D594), so it leaves the use native.
-fn no_stand_in_carries(crossing: &[rawr_import::surface::instance::ScriptImpl]) -> bool {
+fn no_stand_in_carries(crossing: &[rawr_import_vocabulary::surface::instance::ScriptImpl]) -> bool {
     crossing.iter().any(|script| {
         !matches!(
             script.owner(),
@@ -2454,9 +2471,9 @@ const DEFINED: &str = "defined here";
 struct UnavailableEvidence<'a> {
     reason: Box<str>,
     /// Where the path is made public.
-    source: &'a rawr_import::api::model::Span,
+    source: &'a rawr_import_vocabulary::api::model::Span,
     /// Where the item is defined, or where it was excluded.
-    declaration: &'a rawr_import::api::model::Span,
+    declaration: &'a rawr_import_vocabulary::api::model::Span,
     /// The label at `declaration`.
     declared: &'static str,
 }
@@ -2464,7 +2481,7 @@ struct UnavailableEvidence<'a> {
 fn unavailable_evidence<'contract>(
     outcome: rawr_import::classify::Outcome<'contract>,
 ) -> Option<UnavailableEvidence<'contract>> {
-    use rawr_import::classify::representability::Representability as R;
+    use rawr_import_vocabulary::classify::representability::Representability as R;
 
     let evidence = match outcome.representability() {
         R::Excluded(reason) => UnavailableEvidence {
@@ -2525,7 +2542,7 @@ fn unavailable_evidence<'contract>(
 /// The place of `span`, the program's own file for a span in rawr's copy of
 /// the program's crate under `project`, as rustc names the program's code.
 fn external_position(
-    span: &rawr_import::api::model::Span,
+    span: &rawr_import_vocabulary::api::model::Span,
     project: &std::path::Path,
 ) -> Result<diagnostic::ExternalPosition, diagnostic::Error> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -2596,7 +2613,7 @@ fn rust_miss(
     contract: &rawr_import::Contract<rawr_import::Classified>,
     error: &rawr_resolve::Error,
 ) -> Option<Miss> {
-    use rawr_import::api::ledger::Lookup;
+    use rawr_import_vocabulary::api::ledger::Lookup;
     use rawr_resolve::Error as R;
     let path = match error {
         R::UnknownImport { path, .. } => path.to_string(),
@@ -3111,7 +3128,7 @@ fn imported_paths<'contract>(
                 | Representability::FunctionItem(_)
                 | Representability::Invocation(_)
         ) {
-            rawr_import::surface::opaque::path(&path, 0)
+            rawr_import_vocabulary::surface::opaque::path(&path, 0)
         } else {
             path.clone()
         };
@@ -3132,10 +3149,11 @@ fn imported_paths<'contract>(
             // A trait's method over its `Self` is reached beside the trait
             // (`surface::member`).
             if definition.is_some_and(|definition| {
-                rawr_import::surface::member::is_members(implementation, &definition)
+                rawr_import_vocabulary::surface::member::is_members(implementation, &definition)
             }) {
-                let associated_path = rawr_import::surface::member::path(&path, associated.name());
-                let owner = rawr_import::surface::opaque::path(&associated_path, 0);
+                let associated_path =
+                    rawr_import_vocabulary::surface::member::path(&path, associated.name());
+                let owner = rawr_import_vocabulary::surface::opaque::path(&associated_path, 0);
                 for member in associated
                     .implementations()
                     .flat_map(rawr_import::classify::ImplementationOutcome::associated)
@@ -3156,8 +3174,9 @@ fn imported_paths<'contract>(
             }
             // A method of a trait's impl for `&str` is reached beside the
             // trait (`surface::text`).
-            if rawr_import::surface::text::is_member(associated.representability()) {
-                let associated_path = rawr_import::surface::text::path(&path, associated.name());
+            if rawr_import_vocabulary::surface::text::is_member(associated.representability()) {
+                let associated_path =
+                    rawr_import_vocabulary::surface::text::path(&path, associated.name());
                 allocation.retain(1, associated_path.len())?;
                 entries.push(ImportedPath {
                     path: associated_path.into_boxed_str(),
@@ -3168,15 +3187,20 @@ fn imported_paths<'contract>(
             // A member of a trait's impl for a number, `bool` or `char`,
             // and a trait's method on its object, are reached beside the
             // trait (`surface::scalar`, `surface::object`).
-            let beside = rawr_import::surface::scalar::of(associated.representability())
-                .map(|scalar| rawr_import::surface::scalar::path(&path, scalar, associated.name()))
-                .or_else(|| {
-                    rawr_import::surface::object::of(associated.representability())
-                        .then(|| rawr_import::surface::object::path(&path, associated.name()))
+            let beside = rawr_import_vocabulary::surface::scalar::of(associated.representability())
+                .map(|scalar| {
+                    rawr_import_vocabulary::surface::scalar::path(&path, scalar, associated.name())
                 })
                 .or_else(|| {
-                    rawr_import::surface::slice::is_member(associated.representability())
-                        .then(|| rawr_import::surface::slice::path(&path, associated.name()))
+                    rawr_import_vocabulary::surface::object::of(associated.representability()).then(
+                        || rawr_import_vocabulary::surface::object::path(&path, associated.name()),
+                    )
+                })
+                .or_else(|| {
+                    rawr_import_vocabulary::surface::slice::is_member(associated.representability())
+                        .then(|| {
+                            rawr_import_vocabulary::surface::slice::path(&path, associated.name())
+                        })
                 });
             if let Some(associated_path) = beside {
                 allocation.retain(1, associated_path.len())?;
@@ -3189,8 +3213,12 @@ fn imported_paths<'contract>(
             // The members of the opaque type an inherent method gives,
             // declared in its owner's module (`opaque_types`), each impl's
             // apart (`opaque::inherent_owner`).
-            let opaque = rawr_import::surface::opaque::path(
-                &rawr_import::surface::opaque::inherent_owner(&owner, associated.name(), sibling),
+            let opaque = rawr_import_vocabulary::surface::opaque::path(
+                &rawr_import_vocabulary::surface::opaque::inherent_owner(
+                    &owner,
+                    associated.name(),
+                    sibling,
+                ),
                 0,
             );
             for member in associated
@@ -3242,7 +3270,7 @@ fn imported_paths<'contract>(
 }
 
 fn import_path(
-    key: &rawr_import::api::identity::Export,
+    key: &rawr_import_vocabulary::api::identity::Export,
     allocation: &mut rawr_import::contract::Allocation,
 ) -> Result<String, Error> {
     let bytes = key
@@ -3310,7 +3338,7 @@ struct Entry<'contract> {
 struct Types;
 
 fn relative_path(
-    key: &rawr_import::api::identity::Export,
+    key: &rawr_import_vocabulary::api::identity::Export,
     allocation: &mut rawr_import::contract::Allocation,
 ) -> Result<String, Error> {
     let mut segments = key.path();
@@ -3412,7 +3440,7 @@ impl super::Compiler<'_> {
     fn installed(
         &self,
         contract: &rawr_import::Contract<rawr_import::Classified>,
-        applications: &[rawr_import::surface::application::Application],
+        applications: &[rawr_import_vocabulary::surface::application::Application],
         allocation: &mut rawr_import::contract::Allocation,
         kept: Option<&mut Kept>,
     ) -> Result<rawr_runtime::Shared<host::Registry>, Error> {
@@ -3591,13 +3619,13 @@ fn install(
                 .implementations()
                 .flat_map(rawr_import::classify::ImplementationOutcome::associated)
                 .filter(|associated| {
-                    rawr_import::surface::text::is_member(associated.representability())
+                    rawr_import_vocabulary::surface::text::is_member(associated.representability())
                 })
             {
                 let members = &mut facades[index].text_members;
                 members.try_reserve(1).map_err(|_| Error::Allocation)?;
                 members.push((
-                    rawr_import::surface::text::path(&relative, associated.name()),
+                    rawr_import_vocabulary::surface::text::path(&relative, associated.name()),
                     associated,
                 ));
             }
@@ -3606,15 +3634,17 @@ fn install(
                 .flat_map(rawr_import::classify::ImplementationOutcome::associated)
             {
                 let representability = associated.representability();
-                let path = match rawr_import::surface::scalar::of(representability) {
-                    Some(scalar) => {
-                        rawr_import::surface::scalar::path(&relative, scalar, associated.name())
+                let path = match rawr_import_vocabulary::surface::scalar::of(representability) {
+                    Some(scalar) => rawr_import_vocabulary::surface::scalar::path(
+                        &relative,
+                        scalar,
+                        associated.name(),
+                    ),
+                    None if rawr_import_vocabulary::surface::object::of(representability) => {
+                        rawr_import_vocabulary::surface::object::path(&relative, associated.name())
                     }
-                    None if rawr_import::surface::object::of(representability) => {
-                        rawr_import::surface::object::path(&relative, associated.name())
-                    }
-                    None if rawr_import::surface::slice::is_member(representability) => {
-                        rawr_import::surface::slice::path(&relative, associated.name())
+                    None if rawr_import_vocabulary::surface::slice::is_member(representability) => {
+                        rawr_import_vocabulary::surface::slice::path(&relative, associated.name())
                     }
                     None => continue,
                 };
@@ -3626,15 +3656,16 @@ fn install(
                 for associated in outcome
                     .implementations()
                     .filter(|implementation| {
-                        rawr_import::surface::member::is_members(
+                        rawr_import_vocabulary::surface::member::is_members(
                             implementation.identity(),
                             &definition,
                         )
                     })
                     .flat_map(rawr_import::classify::ImplementationOutcome::associated)
                 {
-                    let path = rawr_import::surface::member::path(&relative, associated.name());
-                    let owner = rawr_import::surface::opaque::path(&path, 0);
+                    let path =
+                        rawr_import_vocabulary::surface::member::path(&relative, associated.name());
+                    let owner = rawr_import_vocabulary::surface::opaque::path(&path, 0);
                     for member in associated
                         .implementations()
                         .flat_map(rawr_import::classify::ImplementationOutcome::associated)
@@ -3924,8 +3955,8 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
                 definition,
                 arguments,
             } => {
-                if !rawr_import::surface::identity::is_projected(definition.as_bytes())
-                    && *definition != rawr_import::surface::identity::callable()
+                if !rawr_import_vocabulary::surface::identity::is_projected(definition.as_bytes())
+                    && *definition != rawr_import_vocabulary::surface::identity::callable()
                 {
                     named.insert(*definition.as_bytes());
                 }
@@ -4166,7 +4197,7 @@ fn build(
         let shape = rawr_runtime::Shared::new(host::type_def::Shape::Opaque);
         // An iterator, as `impl Iterator<Item = T>` is, whatever bound
         // makes it one (`Definition::iterator`'s mark).
-        let iterator = rawr_import::surface::identity::iterator();
+        let iterator = rawr_import_vocabulary::surface::identity::iterator();
         let implemented = associated
             .iter()
             .any(|(identity, ..)| identity == iterator.as_bytes())
@@ -4270,11 +4301,13 @@ fn build(
                 let new_shape = match entry.outcome.representability() {
                     Representability::Struct(plan) => host::type_def::Shape::Struct {
                         form: match plan.form() {
-                            rawr_import::api::model::FieldForm::Unit => host::type_def::Form::Unit,
-                            rawr_import::api::model::FieldForm::Tuple => {
+                            rawr_import_vocabulary::api::model::FieldForm::Unit => {
+                                host::type_def::Form::Unit
+                            }
+                            rawr_import_vocabulary::api::model::FieldForm::Tuple => {
                                 host::type_def::Form::Tuple
                             }
-                            rawr_import::api::model::FieldForm::Record => {
+                            rawr_import_vocabulary::api::model::FieldForm::Record => {
                                 host::type_def::Form::Record
                             }
                         },
@@ -4373,7 +4406,7 @@ fn build(
         // Its `Output` may name the output of a future that fills one of
         // its parameters (`signature::with_awaited`).
         let awaited = |parameters| {
-            rawr_import::classify::representability::signature::with_awaited(parameters)
+            rawr_import_vocabulary::classify::representability::signature::with_awaited(parameters)
         };
         let future = match entry.outcome.representability() {
             Representability::Struct(plan) => plan
@@ -4434,7 +4467,7 @@ fn build(
                 | Representability::FunctionItem(_)
                 | Representability::Invocation(_)
         ) {
-            rawr_import::surface::opaque::path(&entry.relative, 0)
+            rawr_import_vocabulary::surface::opaque::path(&entry.relative, 0)
         } else {
             entry.relative.to_string()
         };
@@ -4484,8 +4517,8 @@ fn build(
             }
             // The members of the opaque type the method gives, declared in
             // its owner's module (`opaque_types`), each with its owner.
-            let opaque = rawr_import::surface::opaque::path(
-                &rawr_import::surface::opaque::inherent_owner(
+            let opaque = rawr_import_vocabulary::surface::opaque::path(
+                &rawr_import_vocabulary::surface::opaque::inherent_owner(
                     &entry.relative,
                     associated.name(),
                     sibling,
@@ -4550,8 +4583,8 @@ fn build(
         // member on a slice is generic over the slice's element, which the
         // call infers (`surface::slice`).
         if let Representability::FunctionItem(plan) = member.representability()
-            && (rawr_import::surface::object::of(member.representability())
-                || rawr_import::surface::slice::is_member(member.representability()))
+            && (rawr_import_vocabulary::surface::object::of(member.representability())
+                || rawr_import_vocabulary::surface::slice::is_member(member.representability()))
             && callable_generic(plan)
         {
             allocation.retain_checked(Some(1), bytes)?;
@@ -5149,7 +5182,7 @@ fn lends(signature: &representability::signature::Signature) -> u32 {
 /// any `impl Future`, crosses as.
 fn is_future(ty: &representability::convert::Type) -> bool {
     matches!(ty, representability::convert::Type::Nominal { definition, .. }
-        if *definition == rawr_import::surface::identity::future())
+        if *definition == rawr_import_vocabulary::surface::identity::future())
 }
 
 /// The inputs of `signature`, by bit, whose `&mut` value keeps the
@@ -5263,7 +5296,7 @@ fn return_only_members<'a>(
 ) -> std::collections::BTreeSet<&'a str> {
     fn inputs<'o>(
         member: &rawr_import::classify::Outcome<'o>,
-    ) -> Option<&'o [rawr_import::classify::representability::convert::Type]> {
+    ) -> Option<&'o [rawr_import_vocabulary::classify::representability::convert::Type]> {
         match member.representability() {
             Representability::Function(plan) => Some(plan.signature().inputs()),
             _ => None,
@@ -5647,7 +5680,7 @@ fn opaque_types(
     // (`surface::opaque::parameter_name`).
     for (path, associated) in &facade.self_members {
         if let Representability::Function(plan) = associated.representability()
-            && rawr_import::surface::opaque::is_parameter(path)
+            && rawr_import_vocabulary::surface::opaque::is_parameter(path)
             && let representability::convert::Type::Nominal { definition, .. } =
                 plan.signature().output()
         {
@@ -5677,7 +5710,7 @@ fn opaque_types(
             // Declared beside each path to the function, which its members
             // are reached through.
             for (index, (definition, arguments)) in found.into_iter().enumerate() {
-                let path = rawr_import::surface::opaque::path(path, index);
+                let path = rawr_import_vocabulary::surface::opaque::path(path, index);
                 if types.iter().any(|(known, declared, ..)| {
                     *known == path || (*declared == definition && served(known))
                 }) {
@@ -5704,7 +5737,7 @@ fn opaque_types(
                     .iter()
                     .find(|opaque| opaque.definition() == definition.as_bytes())
                     .map_or(&[][..], |opaque| opaque.associated());
-                let names = rawr_import::surface::opaque::parameters(names, bound)
+                let names = rawr_import_vocabulary::surface::opaque::parameters(names, bound)
                     .iter()
                     .map(|name| ImmutableString::from(&**name))
                     .collect();
@@ -5750,13 +5783,13 @@ fn opaque_types(
                 .count();
             seen.push(associated.name());
             visit(
-                &rawr_import::surface::opaque::inherent_owner(
+                &rawr_import_vocabulary::surface::opaque::inherent_owner(
                     &entry.relative,
                     associated.name(),
                     sibling,
                 ),
                 associated,
-                rawr_import::surface::member::declared,
+                rawr_import_vocabulary::surface::member::declared,
             );
         }
     }
@@ -5775,8 +5808,8 @@ fn ty_ok(
             arguments,
         } => {
             (declared.contains(definition)
-                || rawr_import::surface::identity::is_projected(definition.as_bytes())
-                || *definition == rawr_import::surface::identity::callable())
+                || rawr_import_vocabulary::surface::identity::is_projected(definition.as_bytes())
+                || *definition == rawr_import_vocabulary::surface::identity::callable())
                 && arguments.iter().all(|ty| ty_ok(ty, declared))
         }
         Type::FunctionItem { input, output } | Type::Result(input, output) => {
@@ -5837,10 +5870,10 @@ fn callable_generic(plan: &representability::callable::Item) -> bool {
         // with no `'static` bound, as image's `ImageBuffer::from_fn(w, h,
         // |x, y| ..)` takes, is borrowed for the call alone.
         Some(
-            rawr_import::surface::callable::Class::Once(_)
-            | rawr_import::surface::callable::Class::Shared(_)
-            | rawr_import::surface::callable::Class::Mutable(_)
-            | rawr_import::surface::callable::Class::Borrowed(_),
+            rawr_import_vocabulary::surface::callable::Class::Once(_)
+            | rawr_import_vocabulary::surface::callable::Class::Shared(_)
+            | rawr_import_vocabulary::surface::callable::Class::Mutable(_)
+            | rawr_import_vocabulary::surface::callable::Class::Borrowed(_),
         ) => plan.call().is_some() || !plan.crossings().is_empty(),
     };
     kinds && writes_declared(plan.signature(), plan.call(), plan.crossings())
@@ -6102,7 +6135,7 @@ impl Types {
                 // itertools' `cartesian_product(self, other: J)`: an iterator
                 // of its item, which a program's iterator fills, as it is in
                 // the `Product<Self, J::IntoIter>` the call gives.
-                if *definition == rawr_import::surface::identity::iterator()
+                if *definition == rawr_import_vocabulary::surface::identity::iterator()
                     && converted.len() == 1
                     && let Some(item) = converted.pop()
                 {
@@ -6111,7 +6144,7 @@ impl Types {
                 // A script closure where a signature names its type, as
                 // iced's `Widget::map` gives `Map<Self, F, Message>`: the
                 // closure's type, as the input that takes it is (T417).
-                if *definition == rawr_import::surface::identity::callable() {
+                if *definition == rawr_import_vocabulary::surface::identity::callable() {
                     let (output, inputs) = arguments
                         .split_last()
                         .expect("a type parameter's index names a declared parameter");
@@ -6132,7 +6165,8 @@ impl Types {
                 // std's `Cell`, `RefCell` or `Mutex`: rawr's cell of that
                 // kind, which an owned value moves into and out of
                 // (D1139.1).
-                if let Some(kind) = rawr_import::surface::identity::std_cell(definition.as_bytes())
+                if let Some(kind) =
+                    rawr_import_vocabulary::surface::identity::std_cell(definition.as_bytes())
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
@@ -6140,18 +6174,21 @@ impl Types {
                 }
                 // std's `PathBuf`, `io::Error` and the others Rawr's std
                 // holds as their Rust values: Rawr's std's own type.
-                if let Some(path) = rawr_import::surface::identity::std_path(definition.as_bytes())
+                if let Some(path) =
+                    rawr_import_vocabulary::surface::identity::std_path(definition.as_bytes())
                 {
                     let std = rawr_runtime::std_facade::definition().export_type(path)?;
                     return Ok(host::type_ref::Type::external(std, converted)?);
                 }
-                if *definition == rawr_import::surface::identity::duration() && converted.is_empty()
+                if *definition == rawr_import_vocabulary::surface::identity::duration()
+                    && converted.is_empty()
                 {
                     return Ok(host::type_ref::Type::builtin(
                         host::type_ref::Builtin::Duration,
                     ));
                 }
-                if *definition == rawr_import::surface::identity::instant() && converted.is_empty()
+                if *definition == rawr_import_vocabulary::surface::identity::instant()
+                    && converted.is_empty()
                 {
                     return Ok(host::type_ref::Type::builtin(
                         host::type_ref::Builtin::Instant,
@@ -6159,21 +6196,21 @@ impl Types {
                 }
                 // core's `RangeInclusive<T>`: Rawr's range of `T`'s kind of
                 // number.
-                if *definition == rawr_import::surface::identity::range_inclusive()
+                if *definition == rawr_import_vocabulary::surface::identity::range_inclusive()
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
                     return Ok(host::type_ref::Type::range_inclusive_of(element));
                 }
                 // alloc's `Box<T>`: rawr's `Box` (D711 step 5).
-                if *definition == rawr_import::surface::identity::boxed()
+                if *definition == rawr_import_vocabulary::surface::identity::boxed()
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
                     return Ok(host::type_ref::Type::boxed(element));
                 }
                 // A thread's `JoinHandle<T>` a crate gives: rawr's (#1266).
-                if *definition == rawr_import::surface::identity::join_handle()
+                if *definition == rawr_import_vocabulary::surface::identity::join_handle()
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
@@ -6181,7 +6218,7 @@ impl Types {
                 }
                 // std's map or set: rawr's of its kind (#777).
                 if let Some(kind) =
-                    rawr_import::surface::identity::keyed_kind(definition.as_bytes())
+                    rawr_import_vocabulary::surface::identity::keyed_kind(definition.as_bytes())
                 {
                     return Ok(host::type_ref::Type::keyed(
                         kind,
@@ -6190,7 +6227,8 @@ impl Types {
                 }
                 // alloc's `Rc<T>` or `Arc<T>` of a crate's type: rawr's,
                 // standing for the crate's own pointer (#775).
-                if let Some(arc) = rawr_import::surface::identity::counter(definition.as_bytes())
+                if let Some(arc) =
+                    rawr_import_vocabulary::surface::identity::counter(definition.as_bytes())
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
@@ -7397,7 +7435,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_refusing_round_carries_its_passs_macro_calls() {
-        use rawr_import::expand::call;
+        use rawr_import_vocabulary::expand::call;
         let column = call::Call {
             path: "iced::widget::column".to_owned(),
             delimiter: call::Delimiter::Bracket,

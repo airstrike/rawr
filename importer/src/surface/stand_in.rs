@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::classify::representability::{self, convert, object, signature};
+use rawr_import_vocabulary::classify::representability::{self, convert, object, signature};
 
 /// The traits of a contract a stand-in implements: each one whose methods
 /// all cross (`Outputs::object`), with the supertraits its stand-in

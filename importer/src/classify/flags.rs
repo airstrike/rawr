@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use crate::api::identity::Package;
+use rawr_import_vocabulary::api::identity::Package;
 
 /// The project's effective rustflags and the profile its units compile
 /// with, whose package overrides set some crates' flags apart.

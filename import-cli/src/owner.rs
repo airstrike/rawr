@@ -1517,7 +1517,7 @@ fn initial_watched_program(
     // ?play starts one as the server its snippets run on: the build is the
     // whole run, and the program doesn't run here, where it would reach
     // everything a program `rawr run` runs reaches.
-    if rawr_import::universe::enabled() && rawr_import::universe::delivery::delivers() {
+    if rawr_import_vocabulary::universe::enabled() && rawr_import::universe::delivery::delivers() {
         drop(lane.shutdown());
         return Ok(None);
     }

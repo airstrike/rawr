@@ -485,7 +485,7 @@ pub fn resolved_macro_use(
     home: &std::path::Path,
     qualified: &str,
 ) -> Option<std::path::PathBuf> {
-    use rawr_import::expand::call;
+    use rawr_import_vocabulary::expand::call;
     let used = call::Call::used(qualified);
     let path = used.source_path(project);
     let kept = |path: &std::path::Path| {
@@ -512,9 +512,9 @@ impl Program {
         &self,
         project: &std::path::Path,
         home: &std::path::Path,
-        named: &mut rawr_import::expand::kept::Named,
+        named: &mut rawr_import_vocabulary::expand::kept::Named,
     ) -> Vec<(program::source::Id, Error)> {
-        use rawr_import::expand::call;
+        use rawr_import_vocabulary::expand::call;
         let mut unresolved: Vec<(program::source::Id, Error)> = Vec::new();
         let bindings = self.items.iter().filter_map(|shell| match &shell.kind {
             item::Kind::Use(used) => Some((shell.source, used)),
@@ -833,7 +833,7 @@ impl Program {
 #[cfg(feature = "rust-import")]
 pub enum ImportedFailure {
     Lowering(LoweringFailure),
-    Surface(rawr_import::vocabulary::Error),
+    Surface(rawr_import_vocabulary::Error),
 }
 
 #[cfg(feature = "rust-import")]
@@ -853,18 +853,18 @@ impl ImportedFailure {
 /// refused: a limit keeps its axis and amounts, and any other refusal is the
 /// importer's allocation refusal.
 #[cfg(feature = "rust-import")]
-pub fn imported_refusal(error: host::Error) -> rawr_import::vocabulary::Error {
+pub fn imported_refusal(error: host::Error) -> rawr_import_vocabulary::Error {
     match error {
         host::Error::Limit {
             resource,
             limit,
             actual,
-        } => rawr_import::vocabulary::Error::Limit {
+        } => rawr_import_vocabulary::Error::Limit {
             resource,
             limit,
             actual,
         },
-        _ => rawr_import::vocabulary::Error::Allocation,
+        _ => rawr_import_vocabulary::Error::Allocation,
     }
 }
 
@@ -3727,7 +3727,7 @@ type OpaqueSplit = (
 
 /// `function`, a function of an impl of the dependency's trait at
 /// `trait_path`, with each of its type parameters that the trait's method
-/// has as an opaque type (`rawr_import::surface::opaque::parameter_path`)
+/// has as an opaque type (`rawr_import_vocabulary::surface::opaque::parameter_path`)
 /// taken off its generics, the scope that names each such parameter that
 /// type, and each one's name and bounds (#593): native code fills the
 /// parameter with a type of its own, which the runner's impl reaches
@@ -3749,7 +3749,7 @@ fn opaque_generics(
         .into_iter()
         .enumerate()
     {
-        let path = rawr_import::surface::opaque::parameter_path(
+        let path = rawr_import_vocabulary::surface::opaque::parameter_path(
             trait_path,
             &function.name.text,
             index,

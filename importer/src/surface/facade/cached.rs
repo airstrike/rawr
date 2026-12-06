@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn facade_product_roundtrips_its_bytes() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let contract = crate::test_fixture::graph()
             .classify(&crate::classify::Policy::standard(), &limits)
             .expect("the fixture graph classifies");

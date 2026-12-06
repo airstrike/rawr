@@ -160,12 +160,12 @@ fn declared<'program>(
 }
 
 /// Each script type of `program` among `declared`, in the order the
-/// program defines them, as a universe runner (`rawr_import::universe`)
+/// program defines them, as a universe runner (`rawr_import_vocabulary::universe`)
 /// names it; none elsewhere.
 fn crossing(program: &Program, declared: &BTreeSet<type_def::Id>) -> Box<[Crossed]> {
     // A project's runner names them as the program does.
     #[cfg(feature = "rust-import")]
-    let universe = rawr_import::universe::enabled();
+    let universe = rawr_import_vocabulary::universe::enabled();
     #[cfg(not(feature = "rust-import"))]
     let universe = false;
     // A module with its own `main` is a program of its own, as ?play's

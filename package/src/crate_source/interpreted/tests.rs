@@ -2,7 +2,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use rawr_identity::{Definition, Selector};
-use rawr_import::classify::representability::convert::{Builtin, Holder, Type};
+use rawr_import_vocabulary::classify::representability::convert::{Builtin, Holder, Type};
 
 use super::{of_uses, Program};
 use rawr_resolve::imported_use::ImportedUse;

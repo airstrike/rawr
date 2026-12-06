@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{self, identity, ledger, model};
+use crate::api;
 use crate::cargo;
 use crate::{Error, Result};
+use rawr_import_vocabulary::api::{identity, ledger, model};
 
 const CANONICAL_EVIDENCE_ITEMS: usize = 25_000_000;
 const CANONICAL_EVIDENCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
@@ -4640,9 +4641,11 @@ fn reconcile_scalar_predicate_proofs(
 #[cfg(test)]
 mod implementation_join_tests {
     use super::{reconcile_implementations, Allocation};
-    use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
-    use crate::api::model;
     use crate::Error;
+    use rawr_import_vocabulary::api::identity::{
+        Authority, Compilation, Definition, Namespace, Package, Unit,
+    };
+    use rawr_import_vocabulary::api::model;
 
     fn id(hash: &str) -> Definition {
         let package = Package::new(
@@ -5012,7 +5015,7 @@ fn insert_fixed_support(
 struct Body {
     bytes: Vec<u8>,
     /// The re-export hops and units the body names by key.
-    tables: api::keyed::Tables,
+    tables: rawr_import_vocabulary::api::keyed::Tables,
     /// The place of each definition the body writes, in its order, among
     /// the candidate's.
     definitions: Vec<usize>,
@@ -5061,10 +5064,14 @@ fn raw_body(candidate: &Candidate, allocation: &mut Allocation) -> Result<Body> 
         implementations: &implementations,
         scalar_predicate_proofs: &candidate.scalar_predicate_proofs,
     };
-    let (bytes, tables) = api::keyed::Tables::default().write(|| api::semantic::encode_once(&body));
+    let (bytes, tables) = rawr_import_vocabulary::api::keyed::Tables::default()
+        .write(|| api::semantic::encode_once(&body));
     let mut bytes = bytes?;
     tables
-        .close(&api::keyed::Tables::default(), &mut bytes)
+        .close(
+            &rawr_import_vocabulary::api::keyed::Tables::default(),
+            &mut bytes,
+        )
         .map_err(|error| Error::Extraction {
             code: "raw-canonical-encoding",
             reason: error.to_string().into_boxed_str(),
@@ -7171,7 +7178,7 @@ mod allocation {
     /// evidence category the worker charged it in, with the latch.
     #[test]
     fn a_workers_charges_are_its_parents_once_absorbed() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let mut parent = Allocation::new(&limits)
             .into_evidence(&limits, super::protocol::Population::default())
             .expect("the capture account keeps evidence");
@@ -7226,8 +7233,10 @@ mod support_closure_tests {
     use std::collections::{BTreeMap, VecDeque};
 
     use super::{enqueue_fixed, finalize_support, Allocation, PendingSupport, SupportKey};
-    use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
-    use crate::api::{ledger, model};
+    use rawr_import_vocabulary::api::identity::{
+        Authority, Compilation, Definition, Namespace, Package, Unit,
+    };
+    use rawr_import_vocabulary::api::{ledger, model};
 
     fn id(hash: &str) -> Definition {
         let package = Package::new(

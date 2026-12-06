@@ -69,7 +69,7 @@ struct Held {
     /// The semantic content of the API it classifies.
     semantic: api::Fingerprint,
     /// The API graph's usage the parts were charged on.
-    seed: api::Usage,
+    seed: rawr_import_vocabulary::api::Usage,
     parts: ClassifiedParts,
 }
 

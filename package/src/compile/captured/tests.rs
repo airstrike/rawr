@@ -1,7 +1,7 @@
 use super::fixtures::compiler;
 use super::{Error, Output};
 use rawr_identity::{Definition, Selector};
-use rawr_import::classify::representability::convert::{Builtin, Type};
+use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
 use rawr_runtime::{host, Engine};
 
 pub(crate) fn source(label: &str) -> String {
@@ -248,7 +248,7 @@ struct Boxed;
 /// u32` names no `M`, so only a call through the trait fixes it, and whose
 /// `visit(&self, visitor: &mut dyn Visit)` takes an object.
 fn shapes_facade() -> host::facade::Definition {
-    use rawr_import::classify::representability::signature::{
+    use rawr_import_vocabulary::classify::representability::signature::{
         argument_impl_name, object_input_name,
     };
     let identity = [0x61; 32];

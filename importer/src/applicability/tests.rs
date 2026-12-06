@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use super::{call, inventory, resolve, scope, Catalog};
-use crate::api::model;
 use crate::cargo::config::{Dependency, Environment};
 use crate::cargo::{Limits, Request};
-use crate::classify::representability::convert;
 use crate::extract::Policy;
 use crate::process::{test_launch, Native};
+use rawr_import_vocabulary::api::model;
+use rawr_import_vocabulary::classify::representability::convert;
 
 #[test]
 fn independent_facts_prove_closed_obligations_without_any_child_process() {
@@ -475,7 +475,7 @@ fn a_capture_keeps_signed_constants_and_lists_unread_implementations_as_unsuppor
 
 #[test]
 fn lowering_calls_prove_from_their_lexical_import_paths() {
-    use crate::surface::application::Call;
+    use rawr_import_vocabulary::surface::application::Call;
 
     let mut lane = crate::store::test_lane();
     rawr_location::env::isolate_for_tests();

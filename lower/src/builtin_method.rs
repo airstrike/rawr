@@ -445,7 +445,7 @@ impl<'a> Parser<'a> {
         member: ImmutableString,
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
-        let path = rawr_import::surface::text::path(trait_path, &member);
+        let path = rawr_import_vocabulary::surface::text::path(trait_path, &member);
         let Some(items) = self.models.host_items(&path).map(<[_]>::to_vec) else {
             // A provided method the impl leaves to the trait whose signature
             // can't cross runs from the trait's source, as iced's `overlay`

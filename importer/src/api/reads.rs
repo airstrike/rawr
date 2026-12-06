@@ -14,7 +14,8 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{identity, model, Graph};
+use super::Graph;
+use rawr_import_vocabulary::api::{identity, model};
 
 thread_local! {
     /// Whether this thread's reads are noted.

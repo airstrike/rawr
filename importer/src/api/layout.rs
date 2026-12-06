@@ -14,9 +14,9 @@
 
 use std::collections::BTreeMap;
 
-use super::identity;
-use super::ledger;
-use super::model;
+use rawr_import_vocabulary::api::identity;
+use rawr_import_vocabulary::api::ledger;
+use rawr_import_vocabulary::api::model;
 
 /// The places of `definitions` in their source order.
 pub(crate) fn definitions(definitions: &[&model::Definition]) -> Vec<usize> {

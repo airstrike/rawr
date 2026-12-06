@@ -7,12 +7,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::identity::Namespace;
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Builder, Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::identity::Namespace;
+use rawr_import_vocabulary::api::{ledger, model};
 
 type Graph = rawr_import::api::Graph;
 
@@ -223,7 +223,7 @@ fn extract_demanding(
         .into_value()
 }
 
-fn key(outcome: &ledger::Path) -> &rawr_import::api::identity::Export {
+fn key(outcome: &ledger::Path) -> &rawr_import_vocabulary::api::identity::Export {
     match outcome {
         ledger::Path::Imported(export) => export.key(),
         ledger::Path::Excluded { key, .. } | ledger::Path::Rejected { key, .. } => key,
@@ -244,7 +244,7 @@ fn imported<'a>(graph: &'a Graph, root: &str, path: &[&str]) -> Option<&'a ledge
 
 fn definition<'a>(
     graph: &'a Graph,
-    id: &rawr_import::api::identity::Definition,
+    id: &rawr_import_vocabulary::api::identity::Definition,
 ) -> &'a model::Definition {
     graph
         .definitions()

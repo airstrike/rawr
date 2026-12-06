@@ -1,6 +1,6 @@
 use crate::p2;
 
-use rawr_import::classify::representability::Representability;
+use rawr_import_vocabulary::classify::representability::Representability;
 
 #[test]
 fn real_symbolic_selectors_are_exact_and_never_create_authority() {

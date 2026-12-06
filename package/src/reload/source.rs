@@ -543,7 +543,7 @@ impl Snapshot {
         // text, which a source holds, expanded against the basis.
         #[cfg(feature = "rust-import")]
         files.extend(
-            rawr_import::expand::kept::basis(graph.entry_package().root()).map(
+            rawr_import_vocabulary::expand::kept::basis(graph.entry_package().root()).map(
                 |(path, contents)| File {
                     path,
                     contents: contents.into(),
@@ -640,7 +640,7 @@ impl Snapshot {
     #[doc(hidden)]
     pub fn imported(
         &self,
-        limits: &rawr_import::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<rawr_import::surface::Snapshot, rawr_import::surface::Error> {
         let mut builder = rawr_import::surface::Snapshot::builder(limits);
         builder.entry(
@@ -677,7 +677,7 @@ impl Snapshot {
     pub fn imported_transport(
         &self,
         expected: rawr_import::surface::Snapshot,
-        limits: &rawr_import::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<rawr_import::supervisor::snapshot::Bytes, rawr_import::supervisor::snapshot::Error>
     {
         let mut capture = rawr_import::supervisor::snapshot::Bytes::capture(limits);
@@ -1076,7 +1076,7 @@ mod tests {
         let graph =
             crate::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
         let snapshot = Snapshot::from_graph(&super::Graph::from_package(&graph));
-        let limits = rawr_import::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         snapshot.imported(&limits).unwrap();
     }
 
@@ -1103,7 +1103,7 @@ mod tests {
         let graph =
             crate::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
         let snapshot = Snapshot::from_graph(&super::Graph::from_package(&graph));
-        let limits = rawr_import::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         snapshot.imported(&limits).unwrap();
         let mains = snapshot
             .files
@@ -1139,7 +1139,7 @@ mod tests {
         let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
-        let limits = rawr_import::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let mut source = super::Graph::from_package(&graph);
         let without = Snapshot::from_graph(&source).imported(&limits).unwrap();
         let refusals = fs::canonicalize(&root).unwrap().join("set.refused");
@@ -1203,7 +1203,7 @@ mod tests {
 
     #[test]
     fn imported_snapshot_rejects_non_utf8_entry_and_file_paths() {
-        let limits = rawr_import::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let invalid = PathBuf::from(OsString::from_vec(vec![b'/', 0xff]));
         let snapshot = |entry, files: Box<[File]>| Snapshot {
             inputs: Arc::new(Inputs {

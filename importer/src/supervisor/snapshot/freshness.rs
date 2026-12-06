@@ -153,7 +153,7 @@ mod tests {
         let root = fs::canonicalize(root).unwrap();
         let path = root.join("main.rs");
         fs::write(&path, b"before").unwrap();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let path = path.to_str().unwrap();
         let mut snapshot = crate::surface::Snapshot::builder(&limits);
         snapshot.entry(path).unwrap();
@@ -201,7 +201,7 @@ mod tests {
         let (main, records) = (root.join("main.rs"), root.join("records"));
         fs::write(&main, b"source").unwrap();
         fs::write(&records, b"read").unwrap();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let (main_path, records_path) = (main.to_str().unwrap(), records.to_str().unwrap());
         let mut snapshot = crate::surface::Snapshot::builder(&limits);
         snapshot.entry(main_path).unwrap();

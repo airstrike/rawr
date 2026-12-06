@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{identity, model};
-use crate::surface;
+use rawr_import_vocabulary::api::{identity, model};
 
 mod application;
 pub use application::Rejection;
@@ -149,7 +148,7 @@ impl<'facts> Catalog<'facts> {
                 {
                     return Err(Error::Definition(definition.id().def_path_hash().into()));
                 }
-                let identity = surface::identity::of(definition.id());
+                let identity = rawr_import_vocabulary::surface::identity::of(definition.id());
                 if let Some(previous) = identities.insert(identity, definition.id())
                     && previous != definition.id()
                 {
@@ -211,7 +210,7 @@ impl<'facts> Catalog<'facts> {
                 && key.root_alias() == root
                 && key.path().eq(path.iter().copied())
             {
-                let identity = surface::identity::of(target);
+                let identity = rawr_import_vocabulary::surface::identity::of(target);
                 if selected.is_some_and(|previous| previous != identity) {
                     return None;
                 }

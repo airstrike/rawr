@@ -3,12 +3,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::identity::Authority;
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::identity::Authority;
+use rawr_import_vocabulary::api::{ledger, model};
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -156,7 +156,8 @@ fn reexports_keep_alias_evidence_while_sysroot_support_stays_leaf_only() {
     // The fixtures' own implementations keep their members. The sysroot's
     // are support, leaves with none.
     let sysroot_owned =
-        |implementation: &rawr_import::api::model::Implementation| match implementation.self_type()
+        |implementation: &rawr_import_vocabulary::api::model::Implementation| match implementation
+            .self_type()
         {
             model::Type::Definition { id, .. } => {
                 matches!(id.unit().authority(), Authority::Sysroot(_))

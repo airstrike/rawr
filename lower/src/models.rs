@@ -1473,8 +1473,8 @@ impl Models {
     pub(super) fn holder(
         &self,
         id: type_def::Id,
-    ) -> rawr_import::classify::representability::convert::Holder {
-        use rawr_import::classify::representability::convert::Holder;
+    ) -> rawr_import_vocabulary::classify::representability::convert::Holder {
+        use rawr_import_vocabulary::classify::representability::convert::Holder;
         let key = self.definition(id).definition().key();
         let path = std::iter::once(ImmutableString::from(key.package()))
             .chain(key.modules().iter().cloned())
