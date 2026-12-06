@@ -1,47 +1,47 @@
-//! The files a `rawr-import-driver` is built from, for build scripts only.
+//! The files a `rawr-import-driver` is built from.
 //!
-//! `importer/build.rs` digests them, which keys the drivers rawr-import
-//! builds (`toolchain/driver.rs`), and `rawr-host-sources` carries them for
-//! an installed binary, which has no checkout to read them from. Both read
-//! this one list, so a driver built from the carried files is the one its
-//! key names.
+//! `rawr-host-sources` carries them for an installed binary, which has no
+//! checkout to read them from, and the library digests them when it starts
+//! (`toolchain/driver.rs`), from the carried files or from its checkout,
+//! which keys the drivers it builds. Both read this one list, so a driver
+//! built from the carried files is the one its key names.
 
-use std::error::Error;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
-/// The files the driver compiles, relative to the importer's directory.
+/// The files the driver compiles, relative to the importer's directory: its
+/// package's build script and sources, and the library's files it shares.
 /// The root lockfile, which pins its dependencies, comes with them.
 pub const SOURCES: [&str; 11] = [
-    "build.rs",
+    "driver/build.rs",
     "driver/src",
     "src/expand/request.rs",
     "src/record.rs",
+    "src/uses.rs",
     "src/extract/engine.rs",
     "src/extract/engine",
     "src/extract/protocol/attempt.rs",
     "src/extract/sidecar.rs",
-    "src/cargo/toolchain/driver_files.rs",
     "src/cargo/toolchain/host.rs",
     "src/cargo/toolchain/window.rs",
 ];
 
-/// Each driver file under the importer at `importer`, named as the driver's
-/// package holds it, in name order, with the root lockfile. Cargo reruns
-/// the calling build script when any of them changes.
-pub fn entries(importer: &Path) -> Result<Vec<(String, PathBuf)>, Box<dyn Error>> {
+/// The root lockfile, relative to the importer's directory.
+pub const LOCK: &str = "../Cargo.lock";
+
+/// Each driver file under the importer at `importer`, named as the carried
+/// package holds it, in name order, with the root lockfile.
+pub fn entries(importer: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
     for source in SOURCES {
         let path = importer.join(source);
-        println!("cargo:rerun-if-changed={}", path.display());
         if path.is_dir() {
             collect(&path, &mut files)?;
         } else {
             files.push(path);
         }
     }
-    let lock = importer.join("../Cargo.lock").canonicalize()?;
-    println!("cargo:rerun-if-changed={}", lock.display());
     let mut entries = files
         .iter()
         .map(|path| {
@@ -50,23 +50,32 @@ pub fn entries(importer: &Path) -> Result<Vec<(String, PathBuf)>, Box<dyn Error>
                 path.clone(),
             ))
         })
-        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-    entries.push(("Cargo.lock".to_owned(), lock));
+        .collect::<io::Result<Vec<_>>>()?;
+    entries.push(("Cargo.lock".to_owned(), importer.join(LOCK)));
     entries.sort();
     Ok(entries)
 }
 
 /// `path` below `root`, as UTF-8.
-pub fn relative(root: &Path, path: &Path) -> Result<String, Box<dyn Error>> {
-    Ok(path
-        .strip_prefix(root)?
-        .to_str()
-        .ok_or("non-UTF-8 host path")?
-        .to_owned())
+pub fn relative(root: &Path, path: &Path) -> io::Result<String> {
+    path.strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} is not a UTF-8 path below {}",
+                    path.display(),
+                    root.display()
+                ),
+            )
+        })
 }
 
 /// Every file below `directory` into `files`, leaving out hidden ones.
-pub fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
+pub fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with('.') {

@@ -1,9 +1,9 @@
 //! The nightlies rawr-import's driver builds on, by their `rustc -vV`
 //! `commit-date`.
 //!
-//! The build script includes this file too: it sets one `rawr_rustc_*` cfg
-//! for each compiler API change the building nightly has, and the driver
-//! (`driver/src/compat.rs`) names the API through it. The library refuses a
+//! The driver's build script includes this file too: it sets one
+//! `rawr_rustc_*` cfg for each compiler API change the building nightly has,
+//! and the driver (`driver/src/compat.rs`) names the API through it. The library refuses a
 //! toolchain outside the window before it builds a driver for it.
 
 /// The oldest `commit-date` the driver builds on: the pinned nightly's.

@@ -341,12 +341,17 @@ the compiler window's cfgs (`compiler_cfgs`, through `window.rs` by
 and the `toolchain-host` file (Phase 3). `importer/build.rs` keeps the
 `toolchain-host` file the library reads and nothing of the driver.
 
-**Features.** `rustc-driver`, on by default, as the carried manifest has
-it. The package needs `rustc-dev`, so it stays out of plain workspace
-builds (`required-features` or outside the default members; Phase 3).
+**Features.** `rustc-driver`, off by default and required by the binary:
+the package needs `rustc-dev`, so a plain workspace build leaves it out,
+and each build command asks for it. The carried manifest turns it on by
+default, since the carried package is built with no flags.
 
-**Dependencies.** `libc`, `rmp-serde`, `serde`, `serde_json`, `sha2`, as
-`cargo::toolchain::driver::MANIFEST` already asks.
+**Dependencies.** `libc`, `rmp-serde`, `serde`, `serde_json` with
+`raw_value` and `unbounded_depth`, `serde_stacker` and `sha2`, which
+`cargo::toolchain::driver::MANIFEST` asks for too (its test checks it).
+None names a rawr crate: the bindings home, which reads
+`rawr_location::env::guard`, is `extract::home`, outside the files the
+driver carries.
 
 ## Every importer module
 
@@ -543,7 +548,7 @@ paths against the split tree when it starts.
 | `importer/src/extract/protocol/attempt.rs` | `extract::protocol::attempt` | pipeline | unchanged |
 | `importer/src/cargo/toolchain/host.rs` | `cargo::toolchain::host` | pipeline; `importer/build.rs` and the driver's `build.rs` include it | the driver's `build.rs` (Phase 3) |
 | `importer/src/cargo/toolchain/window.rs` | `cargo::toolchain::window` | pipeline; the driver's `build.rs` includes it | the driver's `build.rs` (Phase 3) |
-| `importer/src/cargo/toolchain/driver_files.rs` | `cargo::toolchain::driver_files` | pipeline; `importer/embedded/build.rs` includes it | unchanged |
+| `importer/src/cargo/toolchain/driver_files.rs` | `cargo::toolchain::driver_files` (under `rustc-driver`), which digests the driver's files when the library first needs it | pipeline; `importer/embedded/build.rs` includes it; the driver doesn't | unchanged |
 
 Each phase that moves a shared file rewrites its entry in
 `driver_files::SOURCES` (paths relative to `importer/`), in

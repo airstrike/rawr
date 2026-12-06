@@ -21,6 +21,8 @@ mod bootstrap;
 mod cached;
 #[cfg(feature = "rustc-driver")]
 mod driver;
+#[cfg(feature = "rustc-driver")]
+mod driver_files;
 mod host;
 mod identity;
 mod selection;

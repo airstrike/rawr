@@ -26,8 +26,8 @@ driver="${RAWR_IMPORT_DRIVER:-}"
 if [[ -z "$driver" ]]; then
     rustup toolchain install "$channel" --profile minimal \
         --component rustc-dev --no-self-update >&2
-    cargo "+$channel" build --manifest-path "$root/Cargo.toml" -p rawr-import \
-        --features rustc-driver --bin rawr-import-driver >&2
+    cargo "+$channel" build --manifest-path "$root/Cargo.toml" -p rawr-import-driver \
+        --features rustc-driver >&2
     driver="$root/target/debug/rawr-import-driver"
 fi
 rustup target add --toolchain "$channel" "$target" >&2

@@ -46,8 +46,9 @@ pub fn rawr_import() -> Command {
 }
 
 /// The `rawr-import-driver` beside `rawr-import`, which it runs to read
-/// crates. `cargo test` builds no driver: its binary needs the importer's
-/// `rustc-driver` feature, which only its own build asks for. So the first
+/// crates. `cargo test` builds no driver: it is its own package, whose
+/// binary needs its `rustc-driver` feature, which only its own build asks
+/// for. So the first
 /// test that needs it builds it, once per run, with Cargo into the same
 /// target directory and profile as `rawr-import`. Cargo's freshness check
 /// makes that a no-op when the driver is current, and rebuilds one that
@@ -72,10 +73,10 @@ pub fn driver() -> &'static Path {
             .arg("--manifest-path")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../importer/Cargo.toml"
+                "/../importer/driver/Cargo.toml"
             ))
-            .args(["-p", "rawr-import", "--features", "rustc-driver"])
-            .args(["--bin", "rawr-import-driver", "--profile", profile])
+            .args(["-p", "rawr-import-driver", "--features", "rustc-driver"])
+            .args(["--profile", profile])
             .arg("--target-dir")
             .arg(target_directory)
             .env_remove("CARGO_TARGET_DIR")

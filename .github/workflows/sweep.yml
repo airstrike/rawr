@@ -52,7 +52,7 @@ jobs:
       - name: Build rawr, rawr-import and rawr-import-driver
         run: |
           cargo build --release --locked -p rawr-cli -p rawr-import-cli
-          cargo build --release --locked -p rawr-import --features rustc-driver --bin rawr-import-driver
+          cargo build --release --locked -p rawr-import-driver --features rustc-driver
           mkdir "$RUNNER_TEMP/bin"
           cp target/release/rawr target/release/rawr-import target/release/rawr-import-driver "$RUNNER_TEMP/bin"/
       - uses: actions/upload-artifact@v4

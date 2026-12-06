@@ -15,7 +15,6 @@ default = []
 rustc-driver = [
     "unicode-hosts",
     "unicode-names",
-    "dep:rmp-serde",
     "dep:serde_stacker",
     "serde_json/unbounded_depth",
 ]
@@ -26,11 +25,6 @@ unicode-hosts = ["dep:icu_collections", "dep:icu_normalizer", "dep:idna_adapter"
 # Every command that reads manifests has it; a project's runner does not.
 unicode-names = ["dep:unicode-ident"]
 test-fixtures = ["unicode-hosts", "unicode-names"]
-
-[[bin]]
-name = "rawr-import-driver"
-path = "driver/src/main.rs"
-required-features = ["rustc-driver"]
 
 [dependencies]
 anstream = { version = "1.0.0", default-features = false }
@@ -48,8 +42,6 @@ rawr-canonical = { path = "../canonical" }
 rawr-identity = { path = "../identity" }
 rawr-toml = { path = "../toml" }
 rawr-std-table = { path = "../std-table" }
-# The driver's D711 step-0 std catalog (`--std-catalog-pack`) only.
-rmp-serde = { version = "1.3.1", optional = true }
 semver = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -77,9 +69,6 @@ rustix = { version = "1.1.4", features = ["event", "fs", "net", "process", "term
 # hashes in Rust.
 [target.'cfg(not(windows))'.dependencies]
 sha2 = { version = "0.10", features = ["asm"] }
-
-[build-dependencies]
-sha2 = "0.10"
 
 [dev-dependencies]
 # The crate's own tests read manifests as every command does, so a focused

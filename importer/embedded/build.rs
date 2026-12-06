@@ -130,8 +130,14 @@ fn host(repository: &Path, text: &mut String) -> Result<(), Box<dyn Error>> {
 }
 
 /// Write `DRIVER`: the files `rawr-import-driver` is built from, which the
-/// importer's own build digests from the same list.
+/// importer digests from the same list when it starts.
 fn driver(importer: &Path, text: &mut String) -> Result<(), Box<dyn Error>> {
+    for source in driver_files::SOURCES
+        .into_iter()
+        .chain([driver_files::LOCK])
+    {
+        println!("cargo:rerun-if-changed={}", importer.join(source).display());
+    }
     text.push_str(
         "/// The files of `rawr-import-driver`'s package, each by its path there.\n\
          pub static DRIVER: &[(&str, &[u8])] = &[\n",

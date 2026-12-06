@@ -114,8 +114,8 @@ jobs:
           RAWR_NIGHTLY_PROBE: "1"
         run: |
           set +e
-          cargo +nightly build --locked -p rawr-import --features rustc-driver \
-            --bin rawr-import-driver --message-format=json \
+          cargo +nightly build --locked -p rawr-import-driver --features rustc-driver \
+            --message-format=json \
             > "$RUNNER_TEMP/build.json" 2> "$RUNNER_TEMP/build.log"
           status=$?
           set -e

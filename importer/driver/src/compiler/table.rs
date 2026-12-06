@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn the_same_crate_key_does_not_replay_answers_from_another_nightly_artifact() {
         let directory =
-            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tests"))
                 .join(format!("rawr-artifact-table-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         let tables = Tables::open(&directory).unwrap();
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn a_shared_crate_table_replays_another_projects_nightly_artifact() {
         let directory =
-            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tests"))
                 .join(format!("rawr-shared-table-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn a_named_settled_table_is_read_in_place_and_joins_the_drivers_own() {
         let directory =
-            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tests"))
                 .join(format!("rawr-named-table-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         let extraction = directory.join("extraction");

@@ -15,6 +15,7 @@ members = [
     "examples/tui",
     "play",
     "importer",
+    "importer/driver",
     "importer/embedded",
     "location",
     "lower",

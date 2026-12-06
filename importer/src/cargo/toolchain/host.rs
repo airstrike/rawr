@@ -1,10 +1,10 @@
 //! The host triple of a Rust toolchain, read from `rustc -vV`.
 //!
-//! The build script includes this file too, so the importer and its build
-//! read the triple the same way.
+//! The importer's and the driver's build scripts include this file too, so
+//! the importer, the driver and their builds read the triple the same way.
 
 /// The triple on the `host:` line of `rustc -vV` output.
-// The build script calls it; the library only tests that it reads the same
+// The build scripts call it; the library only tests that it reads the same
 // triple. The module stays declared without `cfg(test)`, so the embedded host
 // source keeps this file for the build script.
 #[cfg_attr(not(test), allow(dead_code))]

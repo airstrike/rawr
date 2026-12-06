@@ -1,7 +1,7 @@
 //! A program with one Cargo dependency and no GUI, run by the real
 //! `rawr-import` binary. It finds `rawr-import-driver` beside itself, as an
 //! install does: build it first with
-//! `cargo build -p rawr-import --features rustc-driver --bin rawr-import-driver`.
+//! `cargo build -p rawr-import-driver --features rustc-driver`.
 //! The project sits under Cargo's test directory and keeps its `target/`
 //! between runs, as a user's project does.
 

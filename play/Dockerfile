@@ -103,7 +103,7 @@ RUN --mount=type=cache,id=rawr-play-universe-registry,target=/usr/local/cargo/re
     CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
       cargo build --release --locked -p rawr-import-cli --bin rawr-import \
     && CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-      cargo build --release --locked -p rawr-import --features rustc-driver --bin rawr-import-driver \
+      cargo build --release --locked -p rawr-import-driver --features rustc-driver \
     && cp -r play/universe/. /universe/ \
     && sh /universe/examples.sh \
     && RAWR_UNIVERSE_RUNNER=1 RAWR_UNIVERSE_OUT=/out/universe /src/target/release/rawr-import run /universe \
