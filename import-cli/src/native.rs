@@ -214,8 +214,8 @@ impl<B> Lane<B> {
         built: Manifest<Built, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
     ) -> Result<rawr_import::process::Candidate<rawr_import::process::Admitted, B>, Error> {
-        self.supervisor
-            .bootstrap(built, snapshot, &self.process)
+        built
+            .bootstrap(&mut self.supervisor, snapshot, &self.process)
             .map_err(Error::Bootstrap)
     }
 
@@ -226,8 +226,14 @@ impl<B> Lane<B> {
         observation: &[u8],
         current: rawr_import::supervisor::bootstrap::Current,
     ) -> Result<rawr_import::process::Candidate<rawr_import::process::Admitted, B>, Error> {
-        self.supervisor
-            .bootstrap_observed(built, snapshot, &self.process, observation, current)
+        built
+            .bootstrap_observed(
+                &mut self.supervisor,
+                snapshot,
+                &self.process,
+                observation,
+                current,
+            )
             .map_err(|error| match error {
                 // The runner's own failures, the walk of its read set as it
                 // observes among them, are a running runner's.

@@ -21,7 +21,7 @@ impl<B> Demand<Sealed, B> {
     pub fn with_trusted_runner(
         self,
         compile_snapshot: bool,
-        facade: &facade::Cached,
+        facade: &facade::cached::Cached,
         contract: &crate::node::Evaluated<crate::Contract<crate::Classified>>,
     ) -> Result<Self, Error> {
         self.with_trusted_runner_parts(
@@ -38,7 +38,7 @@ impl<B> Demand<Sealed, B> {
     pub(crate) fn with_trusted_runner_parts(
         mut self,
         compile_snapshot: bool,
-        facade: &facade::Cached,
+        facade: &facade::cached::Cached,
         contract: crate::contract::fingerprint::Fingerprint,
         supplied: &crate::node::Chain,
     ) -> Result<Self, Error> {

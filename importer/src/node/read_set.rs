@@ -441,7 +441,7 @@ mod retention_tests;
 /// A twice-revalidatable union of every recipe read by one graph evaluation.
 pub struct ReadSetProof {
     fragment: Fragment,
-    snapshot: Option<crate::supervisor::snapshot::Freshness>,
+    snapshot: Option<crate::supervisor::snapshot::freshness::Freshness>,
 }
 
 /// Exact current transitive closure ready to be pinned across admission.
@@ -1006,7 +1006,7 @@ impl Prepared {
                 "snapshot witness must bind before pin ownership",
             ));
         }
-        let freshness = snapshot.freshness()?;
+        let freshness = crate::supervisor::snapshot::freshness::Freshness::of(snapshot)?;
         freshness.revalidate()?;
         self.proof.snapshot = Some(freshness);
         Ok(())
@@ -1089,7 +1089,7 @@ impl Prepared {
                 "only an admitted closure that holds its Prepared pin starts again",
             ));
         }
-        let freshness = snapshot.freshness()?;
+        let freshness = crate::supervisor::snapshot::freshness::Freshness::of(snapshot)?;
         freshness.revalidate()?;
         self.proof.snapshot = Some(freshness);
         Ok(())

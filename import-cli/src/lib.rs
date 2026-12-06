@@ -71,7 +71,7 @@ pub trait Profile {
 /// items of the runner the session runs on.
 #[derive(Default)]
 pub struct Kept {
-    api: rawr_import::api::Kept,
+    api: rawr_import::api::retained::Kept,
     memos: rawr_import::cargo::resolution::Memos,
     /// What the project's compiler said its version is.
     versions: crate::project::Versions,
@@ -108,7 +108,7 @@ impl Kept {
     }
 
     /// The API graph the saves share.
-    pub fn api(&mut self) -> &mut rawr_import::api::Kept {
+    pub fn api(&mut self) -> &mut rawr_import::api::retained::Kept {
         &mut self.api
     }
 
@@ -191,7 +191,7 @@ impl Kept {
         &mut self,
         build: rawr_cli::base::Build,
     ) -> (
-        &mut rawr_import::api::Kept,
+        &mut rawr_import::api::retained::Kept,
         (
             &rawr_runtime::Engine,
             &mut rawr_package::import::Kept,

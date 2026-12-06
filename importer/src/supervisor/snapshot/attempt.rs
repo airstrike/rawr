@@ -37,7 +37,7 @@ impl Scope {
     /// Bind exact snapshot frames and check every retained source/manifest now.
     /// Later post-compile and final checks use the returned proof's account.
     pub fn observe(&self, bytes: &super::Bytes) -> Result<Freshness, node::Error> {
-        let snapshot = bytes.freshness()?;
+        let snapshot = super::freshness::Freshness::of(bytes)?;
         snapshot.revalidate()?;
         Ok(Freshness { snapshot })
     }

@@ -204,7 +204,7 @@ type Key = (node::ActionKey, node::Digest);
 
 impl Kept {
     /// The classification this owner keeps beside its graph.
-    pub fn classification(&mut self) -> &mut crate::classify::Kept {
+    pub fn classification(&mut self) -> &mut crate::classify::kept::Kept {
         &mut self.classification
     }
 
@@ -362,13 +362,13 @@ impl Publication {
         self,
         graph: super::Graph<super::Captured>,
         api: node::Validated<super::cached::Product>,
-    ) -> Result<super::Fresh, node::Error> {
+    ) -> Result<super::fresh::Fresh, node::Error> {
         self.check(&api)?;
         let input = match self.source {
             Source::Owner { owner, input } => input.publish(&owner, self.context.graph_budget())?,
             #[cfg(feature = "rustc-driver")]
             Source::Shared { proof, .. } => proof,
         };
-        super::Fresh::evaluated_retained(graph, input, self.context, &api, self.retention)
+        super::fresh::Fresh::evaluated_retained(graph, input, self.context, &api, self.retention)
     }
 }

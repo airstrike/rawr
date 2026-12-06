@@ -95,7 +95,7 @@ pub fn from_resolution(
     lane: &mut cargo::Lane,
     native: &crate::process::Native,
     limits: &cargo::Limits,
-) -> Result<api::Fresh> {
+) -> Result<api::fresh::Fresh> {
     resolution.publication(lane, native, limits, |resolution| {
         resolution.into_extraction(limits)?.publish(limits)
     })
@@ -124,7 +124,7 @@ pub(crate) fn from_owner_parts(
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Fresh> {
+) -> Result<api::fresh::Fresh> {
     let policy_identity = policy.cache_identity()?;
     let (product, graph) = api::cached::evaluate_owner(
         context,
@@ -169,12 +169,11 @@ pub(crate) fn from_owner_parts(
             operation: "API successor retention",
             source: Box::new(source),
         })?;
-    api::Fresh::evaluated_retained(graph, proof, context.clone(), &product, successor).map_err(
-        |source| Error::Node {
+    api::fresh::Fresh::evaluated_retained(graph, proof, context.clone(), &product, successor)
+        .map_err(|source| Error::Node {
             operation: "API retained chain",
             source: Box::new(source),
-        },
-    )
+        })
 }
 
 /// Rebuild the captured graph from the complete owner observations, replaying
@@ -243,7 +242,7 @@ pub(crate) fn retain_from_owner_parts(
     materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph<api::Captured>>
         + Send
         + 'static,
-) -> Result<api::Continuation> {
+) -> Result<api::retained::Continuation> {
     let policy_identity = policy.cache_identity()?;
     api::cached::retain_owner(
         context,
@@ -336,7 +335,7 @@ pub(crate) fn retain_shared(
     materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph<api::Captured>>
         + Send
         + 'static,
-) -> Result<api::Continuation> {
+) -> Result<api::retained::Continuation> {
     let node_error = |operation: &'static str| {
         move |source| Error::Node {
             operation,
@@ -972,7 +971,7 @@ impl Publication {
         })
     }
 
-    fn publish(self, limits: &cargo::Limits) -> Result<api::Fresh> {
+    fn publish(self, limits: &cargo::Limits) -> Result<api::fresh::Fresh> {
         match self {
             Self::Direct(DirectPublication {
                 context,
@@ -991,7 +990,7 @@ impl Publication {
                 api,
             } => {
                 let proof = input.prove(limits)?;
-                Ok(api::Fresh::evaluated(graph, proof, context, &api))
+                Ok(api::fresh::Fresh::evaluated(graph, proof, context, &api))
             }
         }
     }

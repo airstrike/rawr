@@ -117,7 +117,7 @@ pub(super) fn graph(
     root: &Path,
     calls: &Arc<AtomicUsize>,
     limits: &crate::cargo::Limits,
-) -> crate::api::Fresh {
+) -> crate::api::fresh::Fresh {
     graph_with_change(
         root,
         calls,
@@ -131,7 +131,7 @@ pub(super) fn graph_with_change(
     calls: &Arc<AtomicUsize>,
     changed: Arc<std::sync::atomic::AtomicBool>,
     limits: &crate::cargo::Limits,
-) -> crate::api::Fresh {
+) -> crate::api::fresh::Fresh {
     let cargo_home = root.join("cargo-home");
     let context = crate::context::Context::capture(
         root,
@@ -167,7 +167,7 @@ pub(super) fn graph_with_change(
         crate::node::read_set::Retention::from_validated(&api, None).expect("API retention");
     let chain = crate::node::Chain::validated_retained(context, &api, retained)
         .expect("retained API chain");
-    crate::api::Fresh::fixture(crate::test_fixture::graph(), Some(chain))
+    crate::api::fresh::Fresh::fixture(crate::test_fixture::graph(), Some(chain))
 }
 
 pub(super) fn snapshot(limits: &crate::cargo::Limits) -> crate::surface::Snapshot {
@@ -225,7 +225,8 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
                 .classify_evaluated(&policy, &limits)
                 .expect("seed generic");
             if has_facade {
-                crate::surface::facade::Plan::encode_cached(contract.value()).expect("seed facade");
+                crate::surface::facade::cached::Cached::encode(contract.value())
+                    .expect("seed facade");
             }
         } else {
             drop(seed);

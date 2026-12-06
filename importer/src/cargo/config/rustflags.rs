@@ -39,7 +39,7 @@ impl Provenance {
         rustc: &Path,
         target: &str,
         profile: &str,
-    ) -> crate::classify::Flags {
+    ) -> crate::classify::flags::Flags {
         let environment = self.environment();
         let profile = rawr_location::env::Profile::new(
             project,
@@ -47,7 +47,7 @@ impl Provenance {
             environment.cargo_home().ok().flatten().as_deref(),
             profile,
         );
-        crate::classify::Flags::new(
+        crate::classify::flags::Flags::new(
             self.rustflags(project, rustc, target),
             profile,
             rawr_location::workspace_root(project),

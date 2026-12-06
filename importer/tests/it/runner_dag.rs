@@ -322,8 +322,8 @@ fn execute_request<B: rawr_import::surface::Runner>(
         },
     )
     .expect("the generated-owner process socket seals");
-    let mut admitted = supervisor
-        .bootstrap(built, transport, &process)
+    let mut admitted = built
+        .bootstrap(supervisor, transport, &process)
         .expect("the generated owner reaches admitted state");
     if start {
         admitted
@@ -709,8 +709,8 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
         .expect("the cold runner artifact seals");
     let process = rawr_import::process::Owner::new(&project)
         .expect("the generated-owner process socket seals");
-    let mut admitted = supervisor
-        .bootstrap(built, cold_transport, &process)
+    let mut admitted = built
+        .bootstrap(&mut supervisor, cold_transport, &process)
         .expect("the cold generated owner reaches admitted state");
     let cold_key = admitted.key();
 

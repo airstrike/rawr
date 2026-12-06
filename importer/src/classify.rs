@@ -12,21 +12,15 @@ use crate::contract::{self, Classified, Contract};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cached;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod kept;
 #[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
-pub(crate) use flags::Flags;
-#[cfg(not(target_arch = "wasm32"))]
-pub use kept::Kept;
-#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
-pub use records::Sources;
-#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
-mod flags;
+pub(crate) mod flags;
 mod items;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod kept;
 mod layout;
 mod premise;
 #[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
-pub(crate) mod records;
+pub mod records;
 pub mod representability;
 mod resolved;
 mod sets;
@@ -5601,6 +5595,30 @@ pub(crate) fn resolved_digests(
 }
 
 impl ClassifiedParts {
+    /// These parts again, sharing every ledger, charged on an API graph
+    /// whose usage is `now` in place of `then`.
+    pub(crate) fn share(&self, then: api::Usage, now: api::Usage) -> Result<Self, Error> {
+        let reseat = |charged: usize, then: usize, now: usize| {
+            charged
+                .checked_sub(then)
+                .and_then(|own| own.checked_add(now))
+                .ok_or(Error::Cardinality)
+        };
+        Ok(Self {
+            definitions: std::sync::Arc::clone(&self.definitions),
+            outcomes: std::sync::Arc::clone(&self.outcomes),
+            support: std::sync::Arc::clone(&self.support),
+            canonical: self.canonical,
+            encoded: None,
+            fingerprint: self.fingerprint,
+            resolved: self.resolved.clone(),
+            allocation: crate::contract::Usage {
+                items: reseat(self.allocation.items, then.items, now.items)?,
+                bytes: reseat(self.allocation.bytes, then.bytes, now.bytes)?,
+            },
+        })
+    }
+
     pub(crate) fn outcomes(&self) -> impl ExactSizeIterator<Item = Outcome<'_>> {
         self.outcomes
             .iter()

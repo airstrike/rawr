@@ -27,7 +27,7 @@ fn facade_graph() -> &'static rawr_import::api::Graph<rawr_import::api::Extracte
     // It holds read sets, whose validators stay on the thread that made
     // them, so each test thread makes its own, once.
     thread_local! {
-        static GRAPH: &'static rawr_import::api::Fresh = {
+        static GRAPH: &'static rawr_import::api::fresh::Fresh = {
             let value = {
                 let fixture_digest_oracle = fixture_digests();
                 let root = std::env::temp_dir().join(format!(
@@ -1540,7 +1540,7 @@ fn imported<P: rawr_import::api::Phase>(
 
 fn constant_graph(
     lane: &mut rawr_import::cargo::Lane,
-) -> rawr_import::Result<rawr_import::api::Fresh> {
+) -> rawr_import::Result<rawr_import::api::fresh::Fresh> {
     let root = std::env::temp_dir().join(format!(
         "rawr-constant-{}-{}",
         std::process::id(),

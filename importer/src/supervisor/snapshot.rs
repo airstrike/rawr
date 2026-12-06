@@ -8,10 +8,7 @@ use sha2::{Digest as _, Sha256};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod attempt;
 #[cfg(not(target_arch = "wasm32"))]
-mod freshness;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use freshness::Freshness;
+pub(crate) mod freshness;
 
 const ENTRY_DOMAIN: &[u8] = b"rawr.snapshot.entry/v4";
 const KEY_BYTES: usize = 64;
@@ -44,9 +41,75 @@ pub struct Capture {
     byte_limit: usize,
 }
 
-impl Bytes {
-    pub(crate) const fn digest(&self) -> &[u8; 32] {
+/// One file a snapshot takes from disk, with the length and digest its
+/// contents had when they were framed.
+pub struct Source<'bytes> {
+    path: &'bytes str,
+    length: usize,
+    digest: [u8; 32],
+}
+
+impl Source<'_> {
+    /// The file's path, as framed.
+    #[must_use]
+    pub const fn path(&self) -> &str {
+        self.path
+    }
+
+    /// The length of the file's contents when they were framed.
+    #[must_use]
+    pub const fn length(&self) -> usize {
+        self.length
+    }
+
+    /// The digest of the file's contents when they were framed.
+    #[must_use]
+    pub const fn digest(&self) -> &[u8; 32] {
         &self.digest
+    }
+}
+
+impl Bytes {
+    /// The digest these bytes were bound to.
+    #[must_use]
+    pub const fn digest(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
+    /// The files these bytes take from disk: each named file by its framed
+    /// length and digest, then each framed file by its contents. A carried
+    /// file isn't one: what it held when framed is the input, whatever it
+    /// holds now.
+    pub fn sources(&self) -> Result<Vec<Source<'_>>, Error> {
+        let mut cursor = self
+            .framed
+            .strip_prefix(ENTRY_DOMAIN)
+            .ok_or(Error::Malformed)?;
+        // The transport was validated when it was bound; this re-parse only
+        // reads the exact framed fields.
+        take_string_field(&mut cursor)?;
+        take_features(&mut cursor)?;
+        let named = take_named(&mut cursor)?;
+        take_carried(&mut cursor)?;
+        let mut sources = named
+            .into_iter()
+            .map(|named| Source {
+                path: named.path,
+                length: named.length,
+                digest: named.digest,
+            })
+            .collect::<Vec<_>>();
+        while !cursor.is_empty() {
+            let path = take_string_field(&mut cursor)?;
+            let contents = take_bytes(&mut cursor)?;
+            sources.try_reserve(1).map_err(|_| Error::Allocation)?;
+            sources.push(Source {
+                path,
+                length: contents.len(),
+                digest: Sha256::digest(contents).into(),
+            });
+        }
+        Ok(sources)
     }
 
     /// Decode already-framed bytes and bind them to exact snapshot evidence.
@@ -463,15 +526,15 @@ fn validate(framed: &[u8]) -> Result<(), Error> {
 }
 
 /// One file the snapshot names by its contents' digest.
-pub(super) struct NamedFile<'a> {
-    pub(super) path: &'a str,
-    pub(super) length: usize,
-    pub(super) digest: [u8; 32],
+struct NamedFile<'a> {
+    path: &'a str,
+    length: usize,
+    digest: [u8; 32],
 }
 
 /// The files named by their contents' digest, framed after the features,
 /// in canonical path order.
-pub(super) fn take_named<'a>(cursor: &mut &'a [u8]) -> Result<Vec<NamedFile<'a>>, Error> {
+fn take_named<'a>(cursor: &mut &'a [u8]) -> Result<Vec<NamedFile<'a>>, Error> {
     let count = take_length(cursor)?;
     // Each takes at least its two lengths and its digest.
     if count > cursor.len() / 48 {
@@ -497,7 +560,7 @@ pub(super) fn take_named<'a>(cursor: &mut &'a [u8]) -> Result<Vec<NamedFile<'a>>
 
 /// The files carried as inputs no save changes, each by its path and
 /// contents, framed after the named files, in canonical path order.
-pub(super) fn take_carried<'a>(cursor: &mut &'a [u8]) -> Result<Vec<(&'a str, &'a [u8])>, Error> {
+fn take_carried<'a>(cursor: &mut &'a [u8]) -> Result<Vec<(&'a str, &'a [u8])>, Error> {
     let count = take_length(cursor)?;
     // Each takes at least its two lengths.
     if count > cursor.len() / 16 {
@@ -515,7 +578,7 @@ pub(super) fn take_carried<'a>(cursor: &mut &'a [u8]) -> Result<Vec<(&'a str, &'
 }
 
 /// The entry package's feature names, framed after the entry.
-pub(super) fn take_features<'a>(cursor: &mut &'a [u8]) -> Result<Vec<&'a str>, Error> {
+fn take_features<'a>(cursor: &mut &'a [u8]) -> Result<Vec<&'a str>, Error> {
     let count = take_length(cursor)?;
     // Each name takes at least its length's eight bytes.
     if count > cursor.len() / 8 {
@@ -530,13 +593,13 @@ fn take_string<'a>(cursor: &mut &'a [u8]) -> Result<&'a str, Error> {
 }
 
 /// One exact framed string of an already-validated transport.
-pub(super) fn take_string_field<'a>(cursor: &mut &'a [u8]) -> Result<&'a str, Error> {
+fn take_string_field<'a>(cursor: &mut &'a [u8]) -> Result<&'a str, Error> {
     std::str::from_utf8(take_bytes(cursor)?).map_err(|_| Error::Malformed)
 }
 
 /// A framed length beyond the buffer is malformed; the buffer itself is already
 /// within the physical frame ceiling, so no further size bound applies here.
-pub(super) fn take_bytes<'a>(cursor: &mut &'a [u8]) -> Result<&'a [u8], Error> {
+fn take_bytes<'a>(cursor: &mut &'a [u8]) -> Result<&'a [u8], Error> {
     let length = take_length(cursor)?;
     let (value, remaining) = cursor.split_at_checked(length).ok_or(Error::Malformed)?;
     *cursor = remaining;

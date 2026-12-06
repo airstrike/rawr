@@ -4,13 +4,13 @@ use super::{Facade, Generic, Profile};
 use crate::node::{self, staging::Owned};
 
 type Three = (
-    crate::api::Fresh,
+    crate::api::fresh::Fresh,
     node::Validated<Profile>,
     node::Validated<Generic>,
     node::Validated<Facade>,
 );
 type Four = (
-    crate::api::Fresh,
+    crate::api::fresh::Fresh,
     node::Validated<Profile>,
     node::Validated<Generic>,
     node::Validated<Facade>,
@@ -24,7 +24,7 @@ pub(super) trait Source: Sized {
     fn context(&self) -> &crate::context::Context;
     fn retention(&self) -> Result<&node::read_set::Retention, node::Error>;
     fn input(&self) -> node::staging::Input<'_>;
-    fn current(self) -> Result<crate::api::Fresh, node::Error>;
+    fn current(self) -> Result<crate::api::fresh::Fresh, node::Error>;
     fn promote(
         self,
         profile: Owned<Profile>,
@@ -44,10 +44,10 @@ pub(super) trait Source: Sized {
 
 /// A published graph the node store evaluated.
 pub(super) struct Current {
-    graph: crate::api::Fresh,
+    graph: crate::api::fresh::Fresh,
 }
 impl Current {
-    pub(super) fn capture(graph: crate::api::Fresh) -> Result<Self, node::Error> {
+    pub(super) fn capture(graph: crate::api::fresh::Fresh) -> Result<Self, node::Error> {
         if graph.api_chain().is_none() {
             return Err(node::Error::State(
                 "connected classification requires an API node",
@@ -83,7 +83,7 @@ impl Source for Current {
     fn input(&self) -> node::staging::Input<'_> {
         node::staging::Input::current(self.chain().current_parent())
     }
-    fn current(self) -> Result<crate::api::Fresh, node::Error> {
+    fn current(self) -> Result<crate::api::fresh::Fresh, node::Error> {
         Ok(self.graph)
     }
     fn promote(
@@ -129,7 +129,7 @@ impl Source for crate::api::retained::Materialized {
     fn input(&self) -> node::staging::Input<'_> {
         self.product.input()
     }
-    fn current(self) -> Result<crate::api::Fresh, node::Error> {
+    fn current(self) -> Result<crate::api::fresh::Fresh, node::Error> {
         let Owned::Current(api) = self.product else {
             return Err(node::Error::State(
                 "historical API cannot use all-current route",

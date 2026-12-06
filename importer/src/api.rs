@@ -13,7 +13,7 @@ use crate::{Error, Result};
 pub(crate) mod decode;
 pub(crate) mod frame;
 #[cfg(not(target_arch = "wasm32"))]
-mod fresh;
+pub mod fresh;
 pub mod identity;
 pub(crate) mod keyed;
 pub(crate) mod layout;
@@ -32,13 +32,7 @@ pub(crate) mod cached;
 #[cfg(feature = "rustc-driver")]
 pub(crate) mod memo;
 #[cfg(feature = "rustc-driver")]
-pub(crate) mod retained;
-#[cfg(not(target_arch = "wasm32"))]
-pub use fresh::Fresh;
-#[cfg(feature = "rustc-driver")]
-pub use retained::Continuation;
-#[cfg(feature = "rustc-driver")]
-pub use retained::{Deferred, Kept};
+pub mod retained;
 
 const CANONICALIZER_VERSION: u32 = 26;
 
@@ -1277,7 +1271,7 @@ impl Graph<Captured> {
 
     /// The graph, published once the build inputs it was extracted from
     /// are proved current: the proof stays with the pipeline
-    /// (`api::Fresh`).
+    /// (`api::fresh::Fresh`).
     pub(crate) fn publish(self) -> Graph<Extracted> {
         Graph {
             invocations: self.invocations,

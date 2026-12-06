@@ -57,7 +57,7 @@ impl Brand {
     /// Reconstruct the Rawr ownership brand from a validated cached facade node.
     #[cfg(not(target_arch = "wasm32"))]
     #[doc(hidden)]
-    pub fn replay(facade: &rawr_import::surface::facade::Cached) -> Result<Self, Error> {
+    pub fn replay(facade: &rawr_import::surface::facade::cached::Cached) -> Result<Self, Error> {
         let facade = facade.bytes();
         let mut retained = Vec::new();
         retained
@@ -213,7 +213,7 @@ impl super::Compiler<'_> {
     pub fn compile_imported_with_applications(
         &self,
         contract: &rawr_import::Contract<rawr_import::Classified>,
-        facade: &rawr_import::surface::facade::Cached,
+        facade: &rawr_import::surface::facade::cached::Cached,
         snapshot: crate::reload::source::Snapshot,
         applications: &[rawr_import::surface::application::Application],
         cells: &super::Cells,

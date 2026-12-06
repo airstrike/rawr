@@ -15,8 +15,8 @@ fn cold_and_warm_epochs_swap_only_after_complete_staged_handshake() {
     let process = rawr_import::process::Owner::new(&root).expect("the socket owner seals");
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let mut slot = rawr_import::supervisor::slot::Slot::new();
-    let first = supervisor
-        .bootstrap(built, p3::snapshot_transport(), &process)
+    let first = built
+        .bootstrap(&mut supervisor, p3::snapshot_transport(), &process)
         .expect("the cold candidate reaches admitted state");
     let first_key = first.key();
     assert!(slot.install(first).is_none());
@@ -28,8 +28,8 @@ fn cold_and_warm_epochs_swap_only_after_complete_staged_handshake() {
         .build(&mut lane, &cache)
         .expect("the sealed runner is a warm hit");
     drop(lane);
-    let second = supervisor
-        .bootstrap(warm, p3::snapshot_transport(), &process)
+    let second = warm
+        .bootstrap(&mut supervisor, p3::snapshot_transport(), &process)
         .expect("the warm candidate reaches admitted state");
     let second_key = second.key();
     assert_ne!(first_key, second_key);
@@ -47,7 +47,7 @@ fn cold_and_warm_epochs_swap_only_after_complete_staged_handshake() {
         .expect("the next candidate is another warm hit");
     drop(lane);
     assert!(matches!(
-        supervisor.bootstrap(rejected, p3::other_snapshot_transport(), &process),
+        rejected.bootstrap(&mut supervisor, p3::other_snapshot_transport(), &process),
         Err(rawr_import::supervisor::bootstrap::Error::Snapshot(
             rawr_import::supervisor::snapshot::Error::Mismatch
         ))

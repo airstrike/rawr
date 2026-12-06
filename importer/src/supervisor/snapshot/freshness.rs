@@ -19,50 +19,31 @@ struct Source {
     digest: [u8; 32],
 }
 
-impl super::Bytes {
-    pub(crate) fn freshness(&self) -> Result<Freshness, Error> {
-        let mut cursor = self
-            .framed
-            .strip_prefix(super::ENTRY_DOMAIN)
-            .ok_or(Error::State("bound snapshot lost its framing"))?;
-        let malformed = |_| Error::State("bound snapshot lost its canonical fields");
-        // The transport was validated when it was bound; this re-parse only
-        // reads the exact framed fields.
-        super::take_string_field(&mut cursor).map_err(malformed)?;
-        super::take_features(&mut cursor).map_err(malformed)?;
-        // A named file is checked against its framed length and digest.
-        let named = super::take_named(&mut cursor).map_err(malformed)?;
-        // A carried file's framed contents are the input whatever the file
-        // holds now: no save changes it, so it is never read again.
-        super::take_carried(&mut cursor).map_err(malformed)?;
-        let mut files = named
-            .into_iter()
-            .map(|named| Source {
-                path: PathBuf::from(named.path),
-                bytes: named.length,
-                digest: named.digest,
-            })
-            .collect::<Vec<_>>();
-        while !cursor.is_empty() {
-            let path = super::take_string_field(&mut cursor).map_err(malformed)?;
-            let contents = super::take_bytes(&mut cursor).map_err(malformed)?;
-            files.try_reserve(1).map_err(|_| Error::Allocation)?;
-            files.push(Source {
-                path: PathBuf::from(path),
-                bytes: contents.len(),
-                digest: Sha256::digest(contents).into(),
-            });
-        }
-        Ok(Freshness {
+impl Freshness {
+    /// The witness of the files `snapshot` takes from disk, each checked
+    /// later against its framed length and digest.
+    pub(crate) fn of(snapshot: &super::Bytes) -> Result<Self, Error> {
+        let sources = snapshot.sources().map_err(|error| match error {
+            super::Error::Allocation => Error::Allocation,
+            _ => Error::State("bound snapshot lost its canonical fields"),
+        })?;
+        let mut files = Vec::new();
+        files
+            .try_reserve(sources.len())
+            .map_err(|_| Error::Allocation)?;
+        files.extend(sources.iter().map(|source| Source {
+            path: PathBuf::from(source.path()),
+            bytes: source.length(),
+            digest: *source.digest(),
+        }));
+        Ok(Self {
             files: files.into_boxed_slice(),
-            snapshot: self.digest,
+            snapshot: *snapshot.digest(),
         })
     }
-}
 
-impl Freshness {
     pub(crate) fn matches(&self, snapshot: &super::Bytes) -> bool {
-        self.snapshot == snapshot.digest
+        self.snapshot == *snapshot.digest()
     }
 
     pub(crate) fn revalidate(&self) -> Result<(), Error> {
@@ -187,7 +168,7 @@ mod tests {
     #[test]
     fn bound_snapshot_rejects_silent_same_length_source_drift_and_path_aliases() {
         let (root, bytes) = fixture();
-        let freshness = bytes.freshness().unwrap();
+        let freshness = super::Freshness::of(&bytes).unwrap();
         freshness.revalidate().unwrap();
         fs::write(root.join("main.rs"), b"after!").unwrap();
         assert!(matches!(
@@ -232,7 +213,7 @@ mod tests {
         bytes.carried([(records_path, &b"read"[..])]).unwrap();
         bytes.file(main_path, b"source").unwrap();
         let bound = bytes.bind(snapshot).unwrap();
-        let freshness = bound.freshness().unwrap();
+        let freshness = super::Freshness::of(&bound).unwrap();
         fs::write(&records, b"grown since").unwrap();
         freshness.revalidate().unwrap();
         // A new process of the runner starts from the records the round
@@ -246,7 +227,7 @@ mod tests {
             .unwrap();
         expected.file(main_path, b"source").unwrap();
         assert_eq!(grown.framed(), &*expected.framed);
-        grown.freshness().unwrap().revalidate().unwrap();
+        super::Freshness::of(&grown).unwrap().revalidate().unwrap();
         fs::write(&main, b"edited").unwrap();
         assert!(matches!(
             freshness.revalidate(),
@@ -258,7 +239,7 @@ mod tests {
     #[test]
     fn freshness_charges_exact_decode_hash_and_path_work_before_it_runs() {
         let (root, bytes) = fixture();
-        let freshness = bytes.freshness().unwrap();
+        let freshness = super::Freshness::of(&bytes).unwrap();
         let source = &freshness.files[0];
         freshness.revalidate().unwrap();
         // A nonexistent file distinguishes the precharged traversal, charged

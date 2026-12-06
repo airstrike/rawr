@@ -32,20 +32,20 @@ type Facade = crate::surface::facade::cached::Product;
 /// The contract, profile and facade a composition makes current, each
 /// beside its evidence.
 type Prefix = (
-    crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
+    crate::api::fresh::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     node::Evaluated<crate::profile::Contract>,
-    crate::surface::facade::Cached,
+    crate::surface::facade::cached::Cached,
 );
 
 /// Current contract, profile and facade with the selected checked-output authority.
 pub struct Completed<C = checked::Cached> {
     /// Generic Rust contract used by the checked program, under its API's
     /// evidence.
-    pub contract: crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
+    pub contract: crate::api::fresh::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     /// Framework profile selected for this graph, beside its node.
     pub profile: node::Evaluated<crate::profile::Contract>,
     /// Canonical compiler facade.
-    pub facade: crate::surface::facade::Cached,
+    pub facade: crate::surface::facade::cached::Cached,
     /// Checked program and symbolic demand, current or historical as typed by `C`.
     pub checked: C,
 }
@@ -53,7 +53,7 @@ pub struct Completed<C = checked::Cached> {
 /// Reuse exact authenticated prefix hits, or carry missing pure work to the
 /// genuine checked-source consumer under one retained ownership lifetime.
 pub fn evaluate<B, C, E, T>(
-    graph: crate::api::Fresh,
+    graph: crate::api::fresh::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -61,7 +61,7 @@ pub fn evaluate<B, C, E, T>(
     execute: impl FnOnce(
         &crate::Contract<crate::Classified>,
         &crate::profile::Contract,
-        &crate::surface::facade::Cached,
+        &crate::surface::facade::cached::Cached,
     ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Completed, checked::Evaluation<E>>
 where
@@ -82,7 +82,7 @@ where
 
 /// Carry checked output into audited profile generation without promoting it.
 pub fn evaluate_retained<B, C, E, T>(
-    graph: crate::api::Fresh,
+    graph: crate::api::fresh::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -90,7 +90,7 @@ pub fn evaluate_retained<B, C, E, T>(
     execute: impl FnOnce(
         &crate::Contract<crate::Classified>,
         &crate::profile::Contract,
-        &crate::surface::facade::Cached,
+        &crate::surface::facade::cached::Cached,
     ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
@@ -112,7 +112,7 @@ where
 /// Continue owned API capture through the actual source-consumer union.
 #[cfg(feature = "rustc-driver")]
 pub fn evaluate_api<B, C, E, T>(
-    graph: crate::api::Continuation,
+    graph: crate::api::retained::Continuation,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -120,7 +120,7 @@ pub fn evaluate_api<B, C, E, T>(
     execute: impl FnOnce(
         &crate::Contract<crate::Classified>,
         &crate::profile::Contract,
-        &crate::surface::facade::Cached,
+        &crate::surface::facade::cached::Cached,
     ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
@@ -144,7 +144,7 @@ where
 /// are still supplied unchanged. Profile classification requires its separate
 /// `Adapter::semantic_api` selection; this does not opt arbitrary callbacks in.
 pub fn evaluate_semantic<B, C, E, T>(
-    graph: crate::api::Fresh,
+    graph: crate::api::fresh::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -152,7 +152,7 @@ pub fn evaluate_semantic<B, C, E, T>(
     execute: impl FnOnce(
         &crate::Contract<crate::Classified>,
         &crate::profile::Contract,
-        &crate::surface::facade::Cached,
+        &crate::surface::facade::cached::Cached,
     ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Completed, checked::Evaluation<E>>
 where
@@ -176,7 +176,7 @@ where
 /// are still supplied unchanged. Profile classification requires its separate
 /// `Adapter::semantic_api` selection; this does not opt arbitrary callbacks in.
 pub fn evaluate_retained_semantic<B, C, E, T>(
-    graph: crate::api::Fresh,
+    graph: crate::api::fresh::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -184,7 +184,7 @@ pub fn evaluate_retained_semantic<B, C, E, T>(
     execute: impl FnOnce(
         &crate::Contract<crate::Classified>,
         &crate::profile::Contract,
-        &crate::surface::facade::Cached,
+        &crate::surface::facade::cached::Cached,
     ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
@@ -212,8 +212,8 @@ where
 /// where it reads the same (#1618).
 #[cfg(feature = "rustc-driver")]
 pub fn evaluate_api_semantic<B, C, E, T>(
-    graph: crate::api::Continuation,
-    classification: Option<&mut crate::classify::Kept>,
+    graph: crate::api::retained::Continuation,
+    classification: Option<&mut crate::classify::kept::Kept>,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -221,7 +221,7 @@ pub fn evaluate_api_semantic<B, C, E, T>(
     execute: impl FnOnce(
         &crate::Contract<crate::Classified>,
         &crate::profile::Contract,
-        &crate::surface::facade::Cached,
+        &crate::surface::facade::cached::Cached,
     ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Completed<checked::Retained>, checked::Evaluation<E>>
 where
@@ -255,7 +255,7 @@ fn evaluate_with<B, C, E, T, O: checked::retained::Output, S: source::Source>(
     execute: impl FnOnce(
         &crate::Contract<crate::Classified>,
         &crate::profile::Contract,
-        &crate::surface::facade::Cached,
+        &crate::surface::facade::cached::Cached,
     ) -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Completed<O>, checked::Evaluation<E>>
 where
@@ -596,7 +596,7 @@ fn replay(
 }
 
 fn current(
-    graph: crate::api::Fresh,
+    graph: crate::api::fresh::Fresh,
     profile_parts: crate::profile::contract::Parts,
     generic_parts: crate::classify::ClassifiedParts,
     context: &crate::context::Context,
@@ -613,7 +613,7 @@ fn current(
             generic_parts.into_contract(graph),
         ))
     })?;
-    let facade = crate::surface::facade::Cached::from_validated(context.clone(), facade);
+    let facade = crate::surface::facade::cached::Cached::from_validated(context.clone(), facade);
     Ok((contract, profile, facade))
 }
 

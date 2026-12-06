@@ -402,7 +402,7 @@ impl Prepared {
 
     /// Keep in `kept` the shared tables' replays this preparation read,
     /// for its next round (#1845).
-    pub fn keep_tables(&mut self, kept: &mut crate::api::Kept) {
+    pub fn keep_tables(&mut self, kept: &mut crate::api::retained::Kept) {
         if let resolution::owner::Resolved::Shared(shared) = &mut self.owner
             && let Some(tables) = shared.take_tables()
         {
@@ -417,7 +417,7 @@ impl Prepared {
     }
 
     /// Publish this currently validated owner through the extraction API node.
-    pub fn publish(self, limits: &Limits) -> Result<crate::api::Fresh> {
+    pub fn publish(self, limits: &Limits) -> Result<crate::api::fresh::Fresh> {
         match self.owner {
             resolution::owner::Resolved::Owner(owner) => owner.publish(limits),
             resolution::owner::Resolved::Shared(_) => {
@@ -428,7 +428,7 @@ impl Prepared {
     }
 
     /// Retain API data for audited classification before its current consumer union.
-    pub fn retain_api(self, limits: &Limits) -> Result<crate::api::Continuation> {
+    pub fn retain_api(self, limits: &Limits) -> Result<crate::api::retained::Continuation> {
         match self.owner {
             resolution::owner::Resolved::Owner(owner) => owner.retain_api(limits),
             resolution::owner::Resolved::Shared(shared) => (*shared).retain_api(limits),
@@ -1124,7 +1124,7 @@ impl Request {
     /// for the same demand from them, not from the tables (#1845).
     #[cfg(feature = "rustc-driver")]
     #[must_use]
-    pub fn kept_tables(mut self, kept: &crate::api::Kept) -> Self {
+    pub fn kept_tables(mut self, kept: &crate::api::retained::Kept) -> Self {
         self.tables = kept.tables().clone();
         self
     }

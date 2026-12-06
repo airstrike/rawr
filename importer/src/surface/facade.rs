@@ -9,15 +9,12 @@ use crate::classify::representability::{self, Representability};
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub(crate) mod bodies;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod cached;
+pub mod cached;
 pub(crate) mod contribution;
 mod headers;
 pub mod image;
 mod reexport;
 mod sites;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use cached::Cached;
 
 /// The bindings plan's version: which classified paths the facade plan
 /// selects and how it encodes them. Bump it when a change alters a plan
@@ -1362,14 +1359,6 @@ impl Type {
 }
 
 impl Plan {
-    /// Reuse the exact facade selected from a current content-addressed API graph.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn encode_cached(
-        contract: &crate::node::Evaluated<crate::Contract<crate::Classified>>,
-    ) -> crate::Result<Cached> {
-        cached::encode(contract)
-    }
-
     /// Encode one classified contract into the runner's bounded facade plan.
     pub fn encode(
         contract: &crate::Contract<crate::Classified>,

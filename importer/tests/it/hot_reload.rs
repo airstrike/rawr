@@ -19,8 +19,8 @@ fn same_surface_hot_admits_and_changed_surface_returns_one_cold_continuation() {
 
     let process = rawr_import::process::Owner::new(&root).expect("the process owner binds");
     let mut supervisor = rawr_import::supervisor::Owner::new();
-    let mut current = supervisor
-        .bootstrap(built, initial_snapshot, &process)
+    let mut current = built
+        .bootstrap(&mut supervisor, initial_snapshot, &process)
         .expect("the initial runner admits");
     let initial = current.key();
 
@@ -64,8 +64,8 @@ fn same_surface_hot_admits_and_changed_surface_returns_one_cold_continuation() {
         .build(&mut lane, &cache)
         .expect("the coalesced miss builds once");
     drop(lane);
-    let replacement = supervisor
-        .bootstrap(changed, changed_snapshot, &process)
+    let replacement = changed
+        .bootstrap(&mut supervisor, changed_snapshot, &process)
         .expect("the miss admits only through a fresh epoch");
     assert_ne!(replacement.key(), current.key());
     current.shutdown().expect("the hot epoch retires");

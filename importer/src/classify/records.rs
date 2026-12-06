@@ -92,7 +92,7 @@ pub struct Sources {
     /// effective rustflags and its profile's debug assertions, overflow
     /// checks and panic strategy, as its package overrides set them for
     /// each crate (D1153.7).
-    flags: super::Flags,
+    flags: super::flags::Flags,
 }
 
 /// One selected crate's entry.
@@ -382,7 +382,7 @@ impl Sources {
         local_closures: Box<[Box<str>]>,
         rawr: Option<&Path>,
         bindings: Option<&Path>,
-        flags: super::Flags,
+        flags: super::flags::Flags,
     ) -> Self {
         let project = rawr.map(|rawr| {
             crate::bindings::format::project(rawr, crate::bindings::format::Kept::Classified)
@@ -723,7 +723,7 @@ impl Loaded {
 /// whole identity, after its crate's name, and for a Cargo crate, of what
 /// `flags` give its package, which it compiles with and its identity
 /// doesn't name. A sysroot crate comes built: no project's flags change it.
-fn unit_key(unit: &api::identity::Unit, flags: &super::Flags) -> Option<Box<str>> {
+fn unit_key(unit: &api::identity::Unit, flags: &super::flags::Flags) -> Option<Box<str>> {
     let identity = serde_json::to_vec(unit).ok()?;
     let mut digest = Sha256::new();
     digest.update(b"rawr.classified.unit/v1\0");
@@ -1188,7 +1188,7 @@ mod tests {
             Box::from([patched.package().unwrap().cargo_id().into()]),
             Some(std::path::Path::new("/project/target/rawr")),
             Some(std::path::Path::new("/home/rawr/bindings")),
-            super::super::Flags::default(),
+            super::super::flags::Flags::default(),
         );
         let shared = |unit: &Unit| {
             matches!(
@@ -1204,7 +1204,7 @@ mod tests {
             Box::default(),
             Some(std::path::Path::new("/project/target/rawr")),
             Some(std::path::Path::new("/home/rawr/bindings")),
-            super::super::Flags::default(),
+            super::super::flags::Flags::default(),
         );
         assert!(!joined.covers(&sources));
         joined.join(sources.clone());
@@ -1242,7 +1242,7 @@ mod tests {
             Box::default(),
             Some(std::path::Path::new("/project/target/rawr")),
             Some(std::path::Path::new("/home/rawr/bindings")),
-            super::super::Flags::default(),
+            super::super::flags::Flags::default(),
         );
         let shared = sources.unit_entry(&unit);
         assert!(shared.shared(), "a registry crate's entry is shared");
@@ -1303,7 +1303,7 @@ mod tests {
                 Box::default(),
                 Some(std::path::Path::new("/project/target/rawr")),
                 Some(std::path::Path::new("/home/rawr/bindings")),
-                super::super::Flags::new(rustflags.into(), profile.clone(), root.clone()),
+                super::super::flags::Flags::new(rustflags.into(), profile.clone(), root.clone()),
             );
             match sources.unit_entry(&unit(name)) {
                 super::Entry::Crate { key, .. } => key,

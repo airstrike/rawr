@@ -159,11 +159,11 @@ pub(crate) fn publish(
     graph: api::Graph<api::Captured>,
     baseline: input::Baseline,
     limits: &cargo::Limits,
-) -> Result<api::Fresh> {
+) -> Result<api::fresh::Fresh> {
     #[cfg(test)]
     PUBLICATIONS.with(|count| count.set(count.get().saturating_add(1)));
     let proof = baseline.prove(limits)?;
-    Ok(api::Fresh::published(graph, proof))
+    Ok(api::fresh::Fresh::published(graph, proof))
 }
 
 #[cfg(test)]

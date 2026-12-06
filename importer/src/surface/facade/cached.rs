@@ -11,29 +11,6 @@ pub struct Cached {
     chain: node::Chain,
 }
 
-pub(super) fn encode(
-    evaluated: &node::Evaluated<crate::Contract<crate::Classified>>,
-) -> crate::Result<Cached> {
-    let contract = evaluated.value();
-    let parent = evaluated.chain();
-    let authority =
-        authority(contract.fingerprint().as_bytes()).map_err(|source| crate::Error::Node {
-            operation: "capture bindings node authority",
-            source: Box::new(source),
-        })?;
-    let product = parent
-        .direct::<Product>(&authority, || {
-            let bytes = Plan::encode(contract)
-                .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
-            Product::capture(bytes)
-        })
-        .map_err(|source| crate::Error::Node {
-            operation: "bindings selection",
-            source: Box::new(source),
-        })?;
-    Ok(Cached::from_validated(parent.context().clone(), product))
-}
-
 pub(crate) fn authority(fingerprint: &[u8; 32]) -> Result<Vec<u8>, node::Error> {
     let mut authority = Vec::new();
     authority
@@ -46,6 +23,31 @@ pub(crate) fn authority(fingerprint: &[u8; 32]) -> Result<Vec<u8>, node::Error> 
 }
 
 impl Cached {
+    /// Reuse the exact facade selected from a current content-addressed
+    /// API graph.
+    pub fn encode(
+        evaluated: &node::Evaluated<crate::Contract<crate::Classified>>,
+    ) -> crate::Result<Self> {
+        let contract = evaluated.value();
+        let parent = evaluated.chain();
+        let authority =
+            authority(contract.fingerprint().as_bytes()).map_err(|source| crate::Error::Node {
+                operation: "capture bindings node authority",
+                source: Box::new(source),
+            })?;
+        let product = parent
+            .direct::<Product>(&authority, || {
+                let bytes = Plan::encode(contract)
+                    .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
+                Product::capture(bytes)
+            })
+            .map_err(|source| crate::Error::Node {
+                operation: "bindings selection",
+                source: Box::new(source),
+            })?;
+        Ok(Self::from_validated(parent.context().clone(), product))
+    }
+
     pub(crate) fn entry(&self) -> crate::node::read_set::Entry {
         crate::node::read_set::Entry {
             kind: node::Kind::Facade,

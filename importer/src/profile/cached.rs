@@ -33,7 +33,7 @@ const fn schema_under(revision: u32, formats: [u32; 4]) -> u32 {
 #[cfg(test)]
 pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
     definition: &D,
-    fresh: &crate::api::Fresh,
+    fresh: &crate::api::fresh::Fresh,
 ) -> crate::Result<node::Evaluated<super::Contract>> {
     let graph = fresh.value();
     let parent = fresh

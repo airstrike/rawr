@@ -895,7 +895,7 @@ pub struct Settlement {
     pub(crate) nightly: Option<PathBuf>,
     /// What the project's units compile with that their compiler units
     /// don't name, which keys their records (`classify::records`).
-    pub(crate) flags: crate::classify::Flags,
+    pub(crate) flags: crate::classify::flags::Flags,
 }
 
 /// Why settling stops the run.
@@ -1065,7 +1065,7 @@ impl Settlement {
     /// rawr's home, and in the project whose Rawr directory this settles
     /// for, for the rest.
     #[must_use]
-    pub fn classification(&self) -> crate::classify::Sources {
+    pub fn classification(&self) -> crate::classify::records::Sources {
         let mut crates = Vec::new();
         for entry in &self.entries {
             let krate = match entry {
@@ -1111,7 +1111,7 @@ impl Settlement {
                 crates.push(krate);
             }
         }
-        crate::classify::Sources::new(
+        crate::classify::records::Sources::new(
             crates,
             self.local_closures.clone(),
             self.rawr.as_deref(),

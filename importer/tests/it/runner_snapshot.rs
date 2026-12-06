@@ -16,8 +16,8 @@ fn admitted_generation_compiles_and_evaluates_the_exact_snapshot() {
         .build(&mut lane, &cache)
         .expect("the compiling runner builds");
     drop(lane);
-    let admitted = supervisor
-        .bootstrap(built, snapshot, &process)
+    let admitted = built
+        .bootstrap(&mut supervisor, snapshot, &process)
         .expect("the exact snapshot compiles and evaluates before admission");
     admitted.shutdown().expect("the admitted runner reaps");
 
@@ -29,5 +29,7 @@ fn admitted_generation_compiles_and_evaluates_the_exact_snapshot() {
         .build(&mut lane, &cache)
         .expect("the identical compiling runner is cached");
     drop(lane);
-    assert!(supervisor.bootstrap(built, snapshot, &process).is_err());
+    assert!(built
+        .bootstrap(&mut supervisor, snapshot, &process)
+        .is_err());
 }

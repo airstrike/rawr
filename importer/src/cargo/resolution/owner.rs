@@ -108,7 +108,7 @@ impl Ready {
     pub(crate) const fn expansion(&self) -> &crate::extract::plan::Expansion {
         self.replay.capture.expansion()
     }
-    pub(crate) fn publish(self, limits: &Limits) -> crate::Result<crate::api::Fresh> {
+    pub(crate) fn publish(self, limits: &Limits) -> crate::Result<crate::api::fresh::Fresh> {
         let Self {
             node,
             replay,
@@ -146,7 +146,10 @@ impl Ready {
         )
     }
 
-    pub(crate) fn retain_api(self, limits: &Limits) -> crate::Result<crate::api::Continuation> {
+    pub(crate) fn retain_api(
+        self,
+        limits: &Limits,
+    ) -> crate::Result<crate::api::retained::Continuation> {
         let Self {
             node,
             replay,
@@ -479,7 +482,7 @@ struct Built {
 }
 
 /// What a deferred API graph rebuild reads of its evaluation. The rebuild
-/// may run on `api::Kept`'s background thread, so it takes these copies in
+/// may run on `api::retained::Kept`'s background thread, so it takes these copies in
 /// place of the evaluation, whose read sets stay on the owner thread.
 struct Rebuild {
     toolchain: cargo::toolchain::Proof,
@@ -827,7 +830,7 @@ fn remembered(state: Rc<Evaluation>, parts: Shared, attestation: &[u8; 32]) -> R
 impl Evaluation {
     /// What the project's units compile with that their compiler units
     /// don't name, which keys their records (D1153.7).
-    fn compile_flags(&self) -> crate::classify::Flags {
+    fn compile_flags(&self) -> crate::classify::flags::Flags {
         let request = &self.request;
         request.config.compile_flags(
             &request.project_root,
@@ -1877,7 +1880,10 @@ impl SharedReady {
         }
     }
 
-    pub(crate) fn retain_api(self, limits: &Limits) -> crate::Result<crate::api::Continuation> {
+    pub(crate) fn retain_api(
+        self,
+        limits: &Limits,
+    ) -> crate::Result<crate::api::retained::Continuation> {
         use sha2::{Digest as _, Sha256};
         let Self { evaluation, parts } = self;
         let stale = || crate::Error::Request {

@@ -26,9 +26,9 @@ pub enum Evaluation<E> {
 
 /// Evaluate or replay one exact checked-application node.
 pub fn evaluate<B, C, E>(
-    fresh: &crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
+    fresh: &crate::api::fresh::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     evaluated: &node::Evaluated<crate::profile::Contract>,
-    facade: &crate::surface::facade::Cached,
+    facade: &crate::surface::facade::cached::Cached,
     snapshot: crate::surface::Snapshot,
     execute: impl FnOnce() -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
 ) -> Result<Cached, Evaluation<E>>
@@ -711,13 +711,13 @@ mod tests {
         .expect("the checked DAG context seals");
         let parent =
             crate::node::Chain::fixture(context).expect("the checked DAG fixture parent validates");
-        let graph = crate::api::Fresh::fixture(crate::test_fixture::graph(), Some(parent));
+        let graph = crate::api::fresh::Fresh::fixture(crate::test_fixture::graph(), Some(parent));
         let profile = crate::profile::cached::classify(&Definition, &graph)
             .expect("the checked profile classifies");
         let contract = graph
             .classify_evaluated(&crate::classify::Policy::standard(), &limits)
             .expect("the checked generic contract classifies");
-        let facade = crate::surface::facade::Plan::encode_cached(contract.value())
+        let facade = crate::surface::facade::cached::Cached::encode(contract.value())
             .expect("the checked facade seals");
         let source = snapshot(&limits);
         let executions = AtomicUsize::new(0);

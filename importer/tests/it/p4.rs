@@ -37,7 +37,7 @@ pub fn shared() -> &'static rawr_import::Contract<rawr_import::Classified> {
 /// A contract of its own, for a test that consumes it into a native proof.
 pub fn contract() -> (
     Project,
-    rawr_import::api::Fresh<rawr_import::Contract<rawr_import::Classified>>,
+    rawr_import::api::fresh::Fresh<rawr_import::Contract<rawr_import::Classified>>,
     Limits,
 ) {
     let root = std::env::temp_dir().join(format!(

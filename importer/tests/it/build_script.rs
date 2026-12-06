@@ -413,7 +413,7 @@ fn extract(
     project: &Project,
     environment: Environment,
     limits: &Limits,
-) -> rawr_import::Result<rawr_import::api::Fresh> {
+) -> rawr_import::Result<rawr_import::api::fresh::Fresh> {
     request(project, environment, limits)
         .resolve(lane, native, limits)
         .and_then(|resolution| {
@@ -428,7 +428,7 @@ fn extract_dependency(
     dependency: &Path,
     environment: Environment,
     limits: &Limits,
-) -> rawr_import::Result<rawr_import::api::Fresh> {
+) -> rawr_import::Result<rawr_import::api::fresh::Fresh> {
     single_request(project, dependency, environment, limits)
         .resolve(lane, native, limits)
         .and_then(|resolution| {
@@ -480,7 +480,7 @@ fn extract_fallback(
     project: &Project,
     dependency: &Path,
     limits: &Limits,
-) -> rawr_import::Result<rawr_import::api::Fresh> {
+) -> rawr_import::Result<rawr_import::api::fresh::Fresh> {
     Request::builder(&project.0, &project.cache(), limits)?
         .environment(Environment::capture()?.setting("CARGO_NET_OFFLINE", "true")?)
         .policy(Policy::manifest().seal())

@@ -958,7 +958,7 @@ fn prepare_round(
     // What the last round's classification found of each item, when no
     // owner keeps it: a round classifies only the items its demand
     // changed (#1618).
-    let mut own_classification = rawr_import::classify::Kept::default();
+    let mut own_classification = rawr_import::classify::kept::Kept::default();
     // What each round's resolution leaves for the next, when no owner
     // keeps it: a demand round carries its build's probe (#1618).
     let mut own_memos = rawr_import::cargo::resolution::Memos::default();

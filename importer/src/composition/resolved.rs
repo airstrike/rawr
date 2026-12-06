@@ -133,14 +133,14 @@ pub struct Warm<B> {
     /// Framework profile contract under its current node.
     pub profile: node::Evaluated<crate::profile::Contract>,
     /// Canonical compiler facade.
-    pub facade: surface::facade::Cached,
+    pub facade: surface::facade::cached::Cached,
     /// Retained checked output for the profile continuation.
     pub checked: checked::Retained,
     /// Native-input proof published from the revalidated owner.
     pub native: crate::input::proof::Proof,
     /// The API's graph, unbuilt: an owner that keeps graphs builds it off
-    /// the start's path ([`crate::api::Kept::keep`]).
-    pub graph: crate::api::Deferred,
+    /// the start's path ([`crate::api::retained::Kept::keep`]).
+    pub graph: crate::api::retained::Deferred,
     /// Raw API identity recorded with the resolved product.
     pub api: crate::api::Fingerprint,
 }
@@ -149,13 +149,13 @@ pub struct Warm<B> {
 /// returns the continuation untouched for the full path.
 #[cfg(feature = "rustc-driver")]
 pub fn resolve_api_semantic<B, E, T>(
-    api: crate::api::Continuation,
+    api: crate::api::retained::Continuation,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: surface::Snapshot,
     limits: &crate::cargo::Limits,
-    brand: impl FnOnce(&surface::facade::Cached) -> Result<B, E>,
-) -> Result<Result<Warm<B>, crate::api::Continuation>, checked::Evaluation<E>>
+    brand: impl FnOnce(&surface::facade::cached::Cached) -> Result<B, E>,
+) -> Result<Result<Warm<B>, crate::api::retained::Continuation>, checked::Evaluation<E>>
 where
     T: crate::profile::trusted::Operations,
 {
@@ -169,7 +169,7 @@ where
     // An API staged under a new resolution with the content its consumers
     // already resolved is promoted here, so its unchanged dependents
     // are current hits and the graph is never rebuilt.
-    let crate::api::Continuation {
+    let crate::api::retained::Continuation {
         product,
         graph,
         publication,
@@ -178,7 +178,7 @@ where
         Owned::Staged(staged) => Owned::Current(staged.validate_current(&store).map_err(cache)?),
         current => current,
     };
-    let api = crate::api::Continuation {
+    let api = crate::api::retained::Continuation {
         product,
         graph,
         publication,
@@ -286,7 +286,7 @@ where
     let profile =
         node::Evaluated::validated(context.clone(), &profile, profile_parts.into_contract());
     let generic = node::Chain::validated(context.clone(), &generic);
-    let facade = surface::facade::Cached::from_validated(context.clone(), facade);
+    let facade = surface::facade::cached::Cached::from_validated(context.clone(), facade);
     let plans = resolved.value().plans().map_err(cache)?;
     let contract = crate::contract::fingerprint::Fingerprint(header.contract);
     let allocation = crate::contract::Allocation::new(
@@ -337,7 +337,7 @@ where
 /// Seal the resolved demand after the full path, under the API node of the
 /// contract that resolved it. An existing product is kept as is.
 pub fn record<B, T>(
-    fresh: &crate::api::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
+    fresh: &crate::api::fresh::Fresh<node::Evaluated<crate::Contract<crate::Classified>>>,
     demand: &crate::Demand<crate::Sealed, B>,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
