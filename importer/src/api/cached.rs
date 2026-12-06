@@ -304,14 +304,23 @@ impl Product {
             operation: "replay stored API",
             source: Box::new(source),
         })?;
-        Graph::from_stored(
-            stored,
-            context,
-            invocations,
-            limits,
-            &crate::store::api_home(),
-            allocation,
-        )
+        // The scan folds the targets it crossed into this canonical
+        // transaction on every exit, including a scan that then fails.
+        let decode = super::stored::preflight(stored, limits)?;
+        allocation.admit_decode()?;
+        allocation.items(decode.items)?;
+        allocation.bytes(decode.bytes)?;
+        let home = crate::store::api_home();
+        allocation.lend(|account| {
+            Graph::replay(
+                stored,
+                context,
+                invocations,
+                &home,
+                account,
+                super::stored::read,
+            )
+        })
     }
 }
 
@@ -536,6 +545,44 @@ mod tests {
         )
     }
 
+    /// A stored selected ledger that fails to scan charges nothing.
+    #[test]
+    fn scan_failure_charges_nothing() {
+        let limits = Limits::standard();
+        for selected in [
+            &br#"[[],["ab","\"#[..],
+            &br#"["abc","\"#[..],
+            &br#"[[],[]"#[..],
+        ] {
+            let product = Product {
+                form: Form::Captured {
+                    stored: crate::api::StoredGraph {
+                        canonical: Vec::new().into(),
+                        selected: selected.to_vec().into(),
+                        selected_usage: crate::api::Usage { items: 0, bytes: 0 },
+                    },
+                },
+            };
+            let mut allocation = Allocation::new(&limits);
+            let error = product
+                .replay(&Context::fixture(), Vec::new(), &limits, &mut allocation)
+                .err()
+                .expect("malformed input fails");
+            assert!(
+                matches!(
+                    error,
+                    crate::Error::Extraction {
+                        code: "sidecar-schema",
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert_eq!(allocation.usage(), (0, 0));
+            assert!(!allocation.is_refused());
+        }
+    }
+
     #[test]
     fn captured_storage_is_published_as_parts_and_read_back_as_their_manifest() {
         let product = product();
@@ -616,7 +663,7 @@ mod tests {
             "both definitions name their unit by key"
         );
         let stored = product.stored().unwrap();
-        let decode = stored.preflight(&limits).unwrap();
+        let decode = crate::api::stored::preflight(stored, &limits).unwrap();
         assert!(
             decode.items >= stored.selected_usage.items
                 && decode.bytes >= stored.selected_usage.bytes,
@@ -708,7 +755,7 @@ mod tests {
             "both exports name the hop by key"
         );
         let stored = product.stored().unwrap();
-        let decode = stored.preflight(&limits).unwrap();
+        let decode = crate::api::stored::preflight(stored, &limits).unwrap();
         assert!(
             decode.items >= stored.selected_usage.items
                 && decode.bytes >= stored.selected_usage.bytes,
@@ -818,21 +865,8 @@ mod tests {
             .bytes(raw.len() + semantic.len())
             .expect("raw bytes fit");
         let graph = Graph::seal_with_raw(
-            Vec::new(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            Graph::raw_pair(
-                raw.clone(),
-                semantic,
-                Some(universe),
-                None,
-                std::sync::Arc::default(),
-            ),
+            crate::api::Raw::of(Vec::new(), raw.clone(), semantic, Some(universe)),
+            crate::api::Ledgers::default(),
             &crate::store::api_home(),
             &mut allocation,
         )
@@ -909,7 +943,7 @@ mod tests {
     fn replay_preflight_ignores_understated_ownership_and_honors_prior_spending() {
         let limits = Limits::standard();
         let mut product = capture(crate::test_fixture::captured_support_outcomes());
-        let decode = product.stored().unwrap().preflight(&limits).unwrap();
+        let decode = crate::api::stored::preflight(product.stored().unwrap(), &limits).unwrap();
         assert!(decode.items >= product.stored().unwrap().selected_usage.items);
         assert!(decode.bytes >= product.stored().unwrap().selected_usage.bytes);
         eprintln!("API_DECODE_FIXTURE support retained_items={} retained_bytes={} decode_items={} decode_bytes={}",
@@ -938,7 +972,7 @@ mod tests {
         // A syntactically valid but ill-typed ledger reaches serde only after
         // the independent debit, irrespective of its zero ownership header.
         malformed.stored_mut().selected = br#"{"universe":null,"definitions":[false],"exports":[],"implementations":[],"scalar_predicate_proofs":[],"support":[],"anonymous":[]}"#.to_vec().into();
-        let decode = malformed.stored().unwrap().preflight(&limits).unwrap();
+        let decode = crate::api::stored::preflight(malformed.stored().unwrap(), &limits).unwrap();
         let mut allocation = Allocation::new(&limits);
         let error = malformed
             .replay(&Context::fixture(), Vec::new(), &limits, &mut allocation)
@@ -1006,7 +1040,7 @@ mod tests {
         )
         .unwrap();
         let product = capture(graph);
-        let decode = product.stored().unwrap().preflight(&limits).unwrap();
+        let decode = crate::api::stored::preflight(product.stored().unwrap(), &limits).unwrap();
         assert!(decode.items >= product.stored().unwrap().selected_usage.items);
         assert!(decode.bytes >= product.stored().unwrap().selected_usage.bytes);
         eprintln!("API_DECODE_FIXTURE nested retained_items={} retained_bytes={} decode_items={} decode_bytes={}",

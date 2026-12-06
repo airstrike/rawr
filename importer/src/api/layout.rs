@@ -10,7 +10,7 @@
 //! that required it, each then by identity. A round adds the items of the
 //! modules its demand newly reaches, which sit together in their files, so
 //! they land in a few parts and every other part keeps its bytes. Reading a
-//! stored API puts each ledger back in identity order ([`restore`]).
+//! stored API puts each ledger back in identity order.
 
 use std::collections::BTreeMap;
 
@@ -69,22 +69,5 @@ pub(crate) fn support(
             right.role(),
         );
         left.cmp(&right)
-    });
-}
-
-/// Put a stored API's ledgers back in the identity order a graph keeps.
-pub(crate) fn restore(
-    definitions: &mut [model::Definition],
-    implementations: &mut [model::Implementation],
-    support: &mut [ledger::Support],
-) {
-    definitions.sort_unstable_by(|left, right| left.id().cmp(right.id()));
-    implementations.sort_unstable_by(|left, right| left.id().cmp(right.id()));
-    support.sort_unstable_by(|left, right| {
-        (left.id(), left.provenance(), left.role()).cmp(&(
-            right.id(),
-            right.provenance(),
-            right.role(),
-        ))
     });
 }

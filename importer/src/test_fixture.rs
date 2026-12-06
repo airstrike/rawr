@@ -181,9 +181,7 @@ pub enum IcedElementCase {
 }
 
 /// Return one exact public-Element fixture outcome.
-pub fn iced_profile_element_case(
-    case: IcedElementCase,
-) -> crate::Result<api::Graph<api::Extracted>> {
+pub fn iced_profile_element_case(case: IcedElementCase) -> api::Result<api::Graph<api::Extracted>> {
     iced_profile_graph(true, case)
 }
 
@@ -247,12 +245,15 @@ pub fn runner_foreign_facade_plan() -> Box<[u8]> {
     )
 }
 
+/// The universe the iced fixtures resolve in: a fixed one, as a fixture
+/// names no toolchain's.
+const ICED_UNIVERSE: [u8; 32] = *b"rawr.test_fixture.iced.universe!";
+
 fn iced_profile_graph(
     retain_text_widget: bool,
     case: IcedElementCase,
-) -> crate::Result<api::Graph<api::Extracted>> {
-    let universe = crate::cargo::universe::Catalog::plain()?;
-    iced_profile_graph_with_universe(retain_text_widget, case, *universe.identity())
+) -> api::Result<api::Graph<api::Extracted>> {
+    iced_profile_graph_with_universe(retain_text_widget, case, ICED_UNIVERSE)
 }
 
 /// iced master's shapes: `iced::Element` is iced_widget's alias,
@@ -262,7 +263,7 @@ fn iced_profile_graph_with_universe(
     retain_text_widget: bool,
     case: IcedElementCase,
     universe: [u8; 32],
-) -> crate::Result<api::Graph<api::Extracted>> {
+) -> api::Result<api::Graph<api::Extracted>> {
     let widget = package_definition("iced_core", "10", identity::Namespace::Type, ICED_SOURCE);
     let element = package_definition("iced_core", "11", identity::Namespace::Type, ICED_SOURCE);
     let dial = package_definition(
@@ -697,7 +698,6 @@ fn iced_profile_graph_with_universe(
         anonymous,
         &mut allocation,
     )
-    .map_err(crate::Error::from)
     .map(api::Graph::publish)
 }
 

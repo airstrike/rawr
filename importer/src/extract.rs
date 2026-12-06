@@ -5081,65 +5081,6 @@ fn raw_body(candidate: &Candidate, allocation: &mut Allocation) -> Result<Body> 
     })
 }
 
-/// The raw and semantic encodings of one pre-policy graph, whose body
-/// [`raw_body`] encoded. They differ only in their context and invocations,
-/// so each header is spliced around the body; the bytes equal encoding each
-/// whole document, which took four passes over the graph (measure and
-/// write, twice).
-fn raw_pair(
-    context: &api::Context,
-    invocations: &[api::Invocation],
-    body: &[u8],
-    allocation: &mut Allocation,
-) -> Result<(Vec<u8>, Vec<u8>)> {
-    let encoding = |error: serde_json::Error| Error::Extraction {
-        code: "raw-canonical-encoding",
-        reason: error.to_string().into_boxed_str(),
-    };
-    let header = |context: Vec<u8>, invocations: Vec<u8>| {
-        const SCHEMA: &[u8] = br#"{"schema":3,"context":"#;
-        const INVOCATIONS: &[u8] = br#","invocations":"#;
-        let length = [
-            SCHEMA.len(),
-            context.len(),
-            INVOCATIONS.len(),
-            invocations.len(),
-            body.len(),
-        ]
-        .into_iter()
-        .try_fold(0_usize, usize::checked_add)
-        .ok_or_else(|| arithmetic("canonical raw API bytes"))?;
-        let mut document = Vec::new();
-        document
-            .try_reserve_exact(length)
-            .map_err(|source| Error::Allocation {
-                operation: "raw canonical allocation",
-                source,
-            })?;
-        document.extend_from_slice(SCHEMA);
-        document.extend_from_slice(&context);
-        document.extend_from_slice(INVOCATIONS);
-        document.extend_from_slice(&invocations);
-        document.push(b',');
-        document.extend_from_slice(&body[1..]);
-        Ok::<_, Error>(document)
-    };
-    let canonical = header(
-        serde_json::to_vec(context).map_err(encoding)?,
-        serde_json::to_vec(invocations).map_err(encoding)?,
-    )?;
-    allocation.items(1)?;
-    allocation.bytes(canonical.len())?;
-    allocation.raw_canonical_bytes(canonical.len());
-    let semantic = header(
-        serde_json::to_vec(&api::semantic::Context(context)).map_err(encoding)?,
-        serde_json::to_vec(&api::semantic::Invocations(invocations)).map_err(encoding)?,
-    )?;
-    allocation.items(1)?;
-    allocation.bytes(semantic.len())?;
-    Ok((canonical, semantic))
-}
-
 #[cfg(test)]
 fn finalize_support(
     pending: BTreeMap<SupportKey, PendingSupport>,
@@ -7025,9 +6966,7 @@ mod allocation {
 
     use serde::Serialize;
 
-    use super::{
-        enqueue_fixed, raw_pair, Allocation, PolicyUsage, RawBody, REFUSED_ACCOUNT_OPERATION,
-    };
+    use super::{enqueue_fixed, Allocation, PolicyUsage, RawBody, REFUSED_ACCOUNT_OPERATION};
     use crate::api;
     use crate::Error;
 
@@ -7157,7 +7096,7 @@ mod allocation {
     }
 
     #[test]
-    fn raw_pair_splices_equal_encoding_each_whole_document() {
+    fn a_raw_graph_splices_what_encoding_each_whole_document_gives() {
         #[derive(Serialize)]
         struct Whole<'a, C: Serialize, I: Serialize> {
             schema: u32,
@@ -7188,9 +7127,16 @@ mod allocation {
             implementations: &implementations,
             scalar_predicate_proofs: &proofs,
         };
-        let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
         let encoded = api::semantic::encode_once(&body).unwrap();
-        let (raw, semantic) = raw_pair(&context, &invocations, &encoded, &mut allocation).unwrap();
+        let encodings = api::Raw::encode(
+            &context,
+            invocations.to_vec(),
+            &encoded,
+            std::sync::Arc::default(),
+            &mut api::Account::new(),
+        )
+        .unwrap();
+        let (raw, semantic) = (encodings.canonical(), encodings.semantic());
         let whole = serde_json::to_vec(&Whole {
             schema: 3,
             context: &context,

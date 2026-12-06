@@ -29,6 +29,7 @@ impl Fresh {
 
     /// `graph`, published under `input` beside `api`, its API node, a
     /// current node of the store `context` opens.
+    #[cfg(feature = "rustc-driver")]
     pub(crate) fn evaluated<K: node::Value>(
         graph: Graph<Captured>,
         input: crate::input::proof::Proof,
@@ -44,6 +45,7 @@ impl Fresh {
 
     /// [`evaluated`](Self::evaluated), with the API node's ancestry
     /// `retention` keeps.
+    #[cfg(feature = "rustc-driver")]
     pub(crate) fn evaluated_retained<K: node::Value>(
         graph: Graph<Captured>,
         input: crate::input::proof::Proof,

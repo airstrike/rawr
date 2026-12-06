@@ -73,7 +73,7 @@ impl Drop for Scope {
 
 /// Run `encode`, which serializes, with each unit written as its place in
 /// a table. Returns what it returned and the table, by place.
-pub(crate) fn write<T>(encode: impl FnOnce() -> T) -> (T, Box<[Arc<Unit>]>) {
+pub fn write<T>(encode: impl FnOnce() -> T) -> (T, Box<[Arc<Unit>]>) {
     let scope = Scope::enter(Table::Writing {
         by_allocation: HashMap::new(),
         by_value: BTreeMap::new(),
@@ -90,7 +90,7 @@ pub(crate) fn write<T>(encode: impl FnOnce() -> T) -> (T, Box<[Arc<Unit>]>) {
 
 /// Run `decode`, which deserializes an encoding [`write`] made, with each
 /// unit read as its place in `units`.
-pub(crate) fn read<T>(units: Box<[Arc<Unit>]>, decode: impl FnOnce() -> T) -> T {
+pub fn read<T>(units: Box<[Arc<Unit>]>, decode: impl FnOnce() -> T) -> T {
     let scope = Scope::enter(Table::Reading(units));
     let decoded = decode();
     drop(scope);

@@ -137,22 +137,22 @@ impl Serialize for Artifact<'_> {
 /// header, and while the selected ledger reads the entries it keeps.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Sections<'body> {
+pub struct Sections<'body> {
     schema: Option<u32>,
     #[serde(borrow)]
     context: &'body RawValue,
     #[serde(borrow)]
     invocations: &'body RawValue,
     #[serde(borrow)]
-    pub(super) definitions: &'body RawValue,
+    definitions: &'body RawValue,
     #[serde(borrow)]
     rejected: Option<&'body RawValue>,
     #[serde(borrow)]
-    pub(super) exports: &'body RawValue,
+    exports: &'body RawValue,
     #[serde(borrow)]
     anonymous: &'body RawValue,
     #[serde(borrow)]
-    pub(super) implementations: &'body RawValue,
+    implementations: &'body RawValue,
     #[serde(borrow)]
     scalar_predicate_proofs: &'body RawValue,
     #[serde(borrow)]
@@ -160,10 +160,10 @@ pub(super) struct Sections<'body> {
     /// The table of the re-export hops the body names by key
     /// (`keyed::Tables`).
     #[serde(borrow)]
-    pub(super) reexports: Option<&'body RawValue>,
+    reexports: Option<&'body RawValue>,
     /// The table of the units the body names by key (`keyed::Tables`).
     #[serde(borrow)]
-    pub(super) units: Option<&'body RawValue>,
+    units: Option<&'body RawValue>,
 }
 
 struct Current<'value> {
@@ -221,6 +221,37 @@ impl<'body> Sections<'body> {
             code: "semantic-api-sections",
             reason: error.to_string().into_boxed_str(),
         })
+    }
+
+    /// The body's definitions, as written.
+    #[must_use]
+    pub const fn definitions(&self) -> &'body RawValue {
+        self.definitions
+    }
+
+    /// The body's exports, as written.
+    #[must_use]
+    pub const fn exports(&self) -> &'body RawValue {
+        self.exports
+    }
+
+    /// The body's implementations, as written.
+    #[must_use]
+    pub const fn implementations(&self) -> &'body RawValue {
+        self.implementations
+    }
+
+    /// The table of the re-export hops the body names by key
+    /// (`keyed::Tables`).
+    #[must_use]
+    pub const fn reexports(&self) -> Option<&'body RawValue> {
+        self.reexports
+    }
+
+    /// The table of the units the body names by key (`keyed::Tables`).
+    #[must_use]
+    pub const fn units(&self) -> Option<&'body RawValue> {
+        self.units
     }
 }
 

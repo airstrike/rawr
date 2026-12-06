@@ -6,9 +6,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
 use sha2::{Digest as _, Sha256};
 
-#[cfg(feature = "rustc-driver")]
-use crate::cargo;
-
 mod account;
 pub mod context;
 pub(crate) mod decode;
@@ -17,7 +14,7 @@ pub(crate) mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod fresh;
 pub mod identity;
-pub(crate) mod keyed;
+pub mod keyed;
 pub(crate) mod layout;
 pub mod ledger;
 pub mod model;
@@ -27,7 +24,7 @@ pub(crate) mod recorded;
 pub(crate) mod selected;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod semantic;
-pub(crate) mod units;
+pub mod units;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cached;
@@ -37,11 +34,15 @@ pub(crate) mod memo;
 pub mod retained;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod schema;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod stored;
 
 pub use account::Account;
 pub use error::Error;
 #[cfg(not(target_arch = "wasm32"))]
-pub use semantic::Home;
+pub use selected::Places;
+#[cfg(not(target_arch = "wasm32"))]
+pub use semantic::{Home, Sections};
 
 /// What the API graph's own transformations give.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -159,10 +160,13 @@ struct Lookup {
 /// identity of that hash.
 type Groups = std::collections::HashMap<Box<str>, Box<[Box<[u32]>]>>;
 
+/// An account's charge: items and bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Usage {
-    pub(crate) items: usize,
-    pub(crate) bytes: usize,
+pub struct Usage {
+    /// The items charged.
+    pub items: usize,
+    /// The bytes charged.
+    pub bytes: usize,
 }
 
 /// Allocation-free recursive ownership audit for an immutable Graph.
@@ -376,9 +380,11 @@ impl Retained {
     }
 }
 
-/// Pre-policy semantic evidence encoded before selected-outcome filtering.
+/// A captured graph's pre-policy evidence: its body under the raw and the
+/// semantic head of its build's context and invocations ([`Raw::encode`]).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct Raw {
+pub struct Raw {
+    invocations: Vec<Invocation>,
     canonical: Vec<u8>,
     semantic: Vec<u8>,
     universe: Option<[u8; 32]>,
@@ -387,8 +393,29 @@ pub(crate) struct Raw {
     places: Arc<selected::Places>,
 }
 
+/// A graph's selected ledgers, shared, never copied: as extraction selected
+/// them, or as a stored graph's selected ledger reads back. They prove
+/// nothing; sealing checks how they hold together.
+#[derive(Default)]
+pub struct Ledgers {
+    /// The definitions, in identity order.
+    pub definitions: Arc<[model::Definition]>,
+    /// The selected paths, in key order.
+    pub exports: Arc<[ledger::Path]>,
+    /// The implementations, in identity order.
+    pub implementations: Arc<[model::Implementation]>,
+    /// The completed closed-scalar predicate queries.
+    pub scalar_predicate_proofs: Arc<[model::ScalarPredicateProof]>,
+    /// The transitive-support outcomes.
+    pub support: Arc<[ledger::Support]>,
+    /// The imports that bind no name.
+    pub anonymous: Arc<[ledger::AnonymousImport]>,
+    /// Each demanded dependency's name index, outside the fingerprint.
+    pub index: Arc<[ledger::Index]>,
+}
+
 /// Capability-free graph bytes retained by the content store.
-pub(crate) struct StoredGraph {
+pub struct StoredGraph {
     canonical: Shared,
     selected: Shared,
     selected_usage: Usage,
@@ -471,21 +498,17 @@ impl StoredGraph {
         }
     }
 
-    /// The most decoding the selected ledgers allocates, from a scan of
-    /// both documents they are read from: the selected ledger and the
-    /// canonical body whose entries it keeps.
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn preflight(
-        &self,
-        limits: &cargo::Limits,
-    ) -> crate::Result<crate::extract::protocol::Preflight> {
-        let selected =
-            crate::extract::protocol::selected_preflight_accounted(&self.selected, limits)?;
-        let body = crate::extract::protocol::selected_preflight_accounted(&self.canonical, limits)?;
-        Ok(crate::extract::protocol::Preflight {
-            items: selected.items.saturating_add(body.items),
-            bytes: selected.bytes.saturating_add(body.bytes),
-        })
+    /// The semantic canonical body: the graph's encoding under its
+    /// semantic head.
+    #[must_use]
+    pub fn canonical(&self) -> &[u8] {
+        &self.canonical
+    }
+
+    /// The selected ledger, which names places in the body.
+    #[must_use]
+    pub fn selected(&self) -> &[u8] {
+        &self.selected
     }
 }
 
@@ -789,7 +812,9 @@ impl<P: Phase> Graph<P> {
         self.retained
     }
 
-    pub(crate) const fn transaction(&self) -> Usage {
+    /// What the transaction that sealed the graph charged its account.
+    #[must_use]
+    pub const fn transaction(&self) -> Usage {
         self.transaction
     }
 
@@ -934,38 +959,13 @@ impl<P: Phase> Graph<P> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Graph<Captured> {
-    #[cfg(test)]
-    pub(crate) fn raw(canonical: Vec<u8>, universe: Option<[u8; 32]>) -> Raw {
-        Raw {
-            semantic: canonical.clone(),
-            canonical,
-            universe,
-            head: None,
-            places: Arc::default(),
-        }
-    }
-
-    /// The raw and semantic encodings of one graph, each a head that names
-    /// its context and invocations, of `head` bytes in `canonical`,
-    /// followed by the same body, in which the selected ledgers sit at
-    /// `places`.
-    pub(crate) const fn raw_pair(
-        canonical: Vec<u8>,
-        semantic: Vec<u8>,
-        universe: Option<[u8; 32]>,
-        head: Option<frame::Head>,
-        places: Arc<selected::Places>,
-    ) -> Raw {
-        Raw {
-            canonical,
-            semantic,
-            universe,
-            head,
-            places,
-        }
-    }
-
-    pub(crate) fn take_stored(&mut self) -> Result<StoredGraph> {
+    /// The graph's stored form, taken once: the content store keeps it,
+    /// and the graph is charged without it from then on.
+    ///
+    /// # Errors
+    ///
+    /// When it was taken already, or the recount overflows.
+    pub fn take_stored(&mut self) -> Result<StoredGraph> {
         let stored = self.stored.take().ok_or_else(|| Error::Extraction {
             code: "semantic-api-storage",
             reason: "captured semantic API storage was already consumed".into(),
@@ -980,54 +980,52 @@ impl Graph<Captured> {
         Ok(stored)
     }
 
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn from_stored(
+    /// The graph `stored` holds, replayed under `context` and
+    /// `invocations`, charged to `account`.
+    ///
+    /// `decode` reads the selected ledger back from the stored body's
+    /// sections and the selected bytes, with the universe it names. The
+    /// stored ledgers were encoded canonically when the graph was captured
+    /// and are decoded once, never encoded again to prove it: replay
+    /// checks that they are of this universe, that the stored head names
+    /// this context and these invocations, the ledgers' cardinality, and
+    /// that their recount is the usage the stored graph records.
+    ///
+    /// # Errors
+    ///
+    /// What `decode` gives, or [`Error::Extraction`] when a check fails.
+    pub fn replay<E: From<Error>>(
         stored: &StoredGraph,
         context: &Context,
         invocations: Vec<Invocation>,
-        limits: &cargo::Limits,
         home: &semantic::Home,
-        allocation: &mut crate::extract::Allocation,
-    ) -> crate::Result<Self> {
-        // The scan folds the targets it crossed into this canonical
-        // transaction on every exit, including a scan that then fails.
-        let decode = stored.preflight(limits)?;
-        allocation.admit_decode()?;
-        allocation.items(decode.items)?;
-        allocation.bytes(decode.bytes)?;
-        // The stored ledgers are content-addressed and were encoded
-        // canonically when captured: they are decoded once, never
-        // encoded again to prove it.
+        account: &mut Account,
+        decode: impl FnOnce(
+            &semantic::Sections<'_>,
+            &[u8],
+        ) -> std::result::Result<(Option<[u8; 32]>, Ledgers), E>,
+    ) -> std::result::Result<Self, E> {
         let sections = semantic::Sections::of(&stored.canonical)?;
-        let selected = selected::read(&stored.selected, &sections)?;
-        if selected.universe != context.resolution_universe() {
+        let (universe, ledgers) = decode(&sections, &stored.selected)?;
+        if universe != context.resolution_universe() {
             return Err(Error::Extraction {
                 code: "stored-api-universe",
                 reason: "current API universe differs".into(),
             }
             .into());
         }
-        let (canonical, schema) = allocation
-            .lend(|account| semantic::current(&sections, context, &invocations, account))?;
+        let (canonical, schema) = semantic::current(&sections, context, &invocations, account)?;
         let head = frame::Head::of(&canonical, schema, context, &invocations);
-        let graph = allocation.lend(|account| {
-            Self::seal_canonical(
-                invocations,
-                selected.definitions,
-                selected.exports,
-                selected.implementations,
-                selected.scalar_predicate_proofs,
-                selected.support,
-                selected.anonymous,
-                selected.index,
-                canonical,
-                Semantic::Replayed(home.fingerprint([&stored.canonical[..]])),
-                selected.universe,
-                head,
-                home,
-                account,
-            )
-        })?;
+        let graph = Self::seal_canonical(
+            invocations,
+            ledgers,
+            canonical,
+            Semantic::Replayed(home.fingerprint([&stored.canonical[..]])),
+            universe,
+            head,
+            home,
+            account,
+        )?;
         if graph.selected_usage()? != stored.selected_usage {
             return Err(Error::Extraction {
                 code: "stored-api-ownership",
@@ -1103,13 +1101,15 @@ impl Graph<Captured> {
         )?);
         Self::seal_canonical(
             invocations,
-            definitions.into(),
-            exports.into(),
-            implementations.into(),
-            scalar_predicate_proofs.into(),
-            support.into(),
-            anonymous.into(),
-            Arc::default(),
+            Ledgers {
+                definitions: definitions.into(),
+                exports: exports.into(),
+                implementations: implementations.into(),
+                scalar_predicate_proofs: scalar_predicate_proofs.into(),
+                support: support.into(),
+                anonymous: anonymous.into(),
+                index: Arc::default(),
+            },
             canonical,
             Semantic::Captured { semantic, places },
             context.resolution_universe(),
@@ -1119,26 +1119,26 @@ impl Graph<Captured> {
         )
     }
 
-    /// The graph of the selected ledgers, shared, never copied: a kept
-    /// settlement hands each save the same ones.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "sealing transforms the selected ledgers with their independent raw proof"
-    )]
-    pub(crate) fn seal_with_raw(
-        invocations: Vec<Invocation>,
-        definitions: Arc<[model::Definition]>,
-        exports: Arc<[ledger::Path]>,
-        implementations: Arc<[model::Implementation]>,
-        scalar_predicate_proofs: Arc<[model::ScalarPredicateProof]>,
-        support: Arc<[ledger::Support]>,
-        anonymous: Arc<[ledger::AnonymousImport]>,
-        index: Arc<[ledger::Index]>,
+    /// The graph of `ledgers`, which extraction selected from `raw`'s body,
+    /// shared, never copied: a kept settlement hands each save the same
+    /// ones. Sealing derives the graph's head, both fingerprints, its
+    /// universe and usage from `raw`, which [`Raw::encode`] made, checks the
+    /// ledgers' cardinality and writes the stored form. What it cannot
+    /// check, that `ledgers` are extraction's selection of the body, is
+    /// extraction's claim.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Extraction`] when the ledgers don't hold together, or what
+    /// `account` refuses.
+    pub fn seal_with_raw(
         raw: Raw,
+        ledgers: Ledgers,
         home: &semantic::Home,
         account: &mut Account,
     ) -> Result<Self> {
         let Raw {
+            invocations,
             canonical,
             semantic,
             universe,
@@ -1147,13 +1147,7 @@ impl Graph<Captured> {
         } = raw;
         Self::seal_canonical(
             invocations,
-            definitions,
-            exports,
-            implementations,
-            scalar_predicate_proofs,
-            support,
-            anonymous,
-            index,
+            ledgers,
             canonical,
             Semantic::Captured { semantic, places },
             universe,
@@ -1163,16 +1157,13 @@ impl Graph<Captured> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "sealing derives a graph from its ledgers, its encodings and its account together"
+    )]
     fn seal_canonical(
         invocations: Vec<Invocation>,
-        definitions: Arc<[model::Definition]>,
-        exports: Arc<[ledger::Path]>,
-        implementations: Arc<[model::Implementation]>,
-        scalar_predicate_proofs: Arc<[model::ScalarPredicateProof]>,
-        support: Arc<[ledger::Support]>,
-        anonymous: Arc<[ledger::AnonymousImport]>,
-        index: Arc<[ledger::Index]>,
+        ledgers: Ledgers,
         canonical: Vec<u8>,
         semantic: Semantic,
         universe: Option<[u8; 32]>,
@@ -1187,6 +1178,15 @@ impl Graph<Captured> {
             Semantic::Replayed(fingerprint) => *fingerprint,
         };
         let fingerprint = Fingerprint(Sha256::digest(&canonical).into());
+        let Ledgers {
+            definitions,
+            exports,
+            implementations,
+            scalar_predicate_proofs,
+            support,
+            anonymous,
+            index,
+        } = ledgers;
         let mut graph = Self {
             invocations: invocations.into(),
             definitions,
@@ -1967,53 +1967,6 @@ impl Context {
     }
 }
 
-#[cfg(all(test, feature = "rustc-driver"))]
-mod selected_preflight {
-    use super::{Captured, Context, Graph, StoredGraph, Usage};
-    use crate::extract::Allocation;
-    use crate::Error;
-
-    /// A stored selected ledger that fails to scan charges nothing.
-    #[test]
-    fn scan_failure_charges_nothing() {
-        let limits = crate::limits::Limits::standard();
-        for selected in [
-            &br#"[[],["ab","\"#[..],
-            &br#"["abc","\"#[..],
-            &br#"[[],[]"#[..],
-        ] {
-            let stored = StoredGraph {
-                canonical: Vec::new().into(),
-                selected: selected.to_vec().into(),
-                selected_usage: Usage { items: 0, bytes: 0 },
-            };
-            let mut allocation = Allocation::new(&limits);
-            let error = Graph::<Captured>::from_stored(
-                &stored,
-                &Context::fixture(),
-                Vec::new(),
-                &limits,
-                &super::semantic::Home::none(),
-                &mut allocation,
-            )
-            .err()
-            .expect("malformed input fails");
-            assert!(
-                matches!(
-                    error,
-                    Error::Extraction {
-                        code: "sidecar-schema",
-                        ..
-                    }
-                ),
-                "{error:?}"
-            );
-            assert_eq!(allocation.usage(), (0, 0));
-            assert!(!allocation.is_refused());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::Account;
@@ -2193,21 +2146,17 @@ mod tests {
     #[test]
     fn raw_canonical_sealing_preserves_the_context_universe_through_publication() {
         let expected = [7; 32];
-        let raw = Graph::<super::Captured>::raw(
-            b"{\"context\":{\"resolution_universe\":\"fixture\"}}".to_vec(),
+        let canonical = b"{\"context\":{\"resolution_universe\":\"fixture\"}}".to_vec();
+        let raw = super::Raw::of(
+            vec![invocation("unit-a"), invocation("unit-b")],
+            canonical.clone(),
+            canonical,
             Some(expected),
         );
         let mut allocation = Account::new();
         let captured = Graph::seal_with_raw(
-            vec![invocation("unit-a"), invocation("unit-b")],
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
-            std::sync::Arc::default(),
             raw,
+            super::Ledgers::default(),
             &super::semantic::Home::none(),
             &mut allocation,
         )

@@ -18,7 +18,7 @@ use crate::api::model;
 use crate::cargo;
 use crate::Result;
 
-use super::{raw_pair, Allocation, Catalog, EvidenceCategory, SealMode};
+use super::{Allocation, Catalog, EvidenceCategory, SealMode};
 
 /// What a candidate's graph holds beside its invocations, and the encoding
 /// of its raw body, which the context and the invocations frame. Its parts
@@ -48,19 +48,20 @@ impl Settled {
         seal: SealMode<'_>,
     ) -> Result<api::Graph<api::Captured>> {
         allocation.category(EvidenceCategory::Raw);
-        let (canonical, semantic) = raw_pair(context, &invocations, &self.body, allocation)?;
-        // Each encoding is its head, then the body after its opening brace.
-        let head = api::frame::Head::new(Some(3), canonical.len() + 1 - self.body.len());
-        let raw = api::Graph::raw_pair(
-            canonical,
-            semantic,
-            context.resolution_universe(),
-            Some(head),
-            Arc::clone(&self.places),
-        );
+        let count = invocations.len();
+        let raw = allocation.lend(|account| {
+            api::Raw::encode(
+                context,
+                invocations,
+                &self.body,
+                Arc::clone(&self.places),
+                account,
+            )
+        })?;
+        allocation.raw_canonical_bytes(raw.canonical().len());
         allocation.category(EvidenceCategory::Graph);
         allocation.final_graph(
-            invocations.len(),
+            count,
             self.definitions.len(),
             self.paths.len(),
             self.implementations.len(),
@@ -68,23 +69,18 @@ impl Settled {
             self.anonymous.len(),
         );
         let home = crate::store::api_home();
+        let ledgers = api::Ledgers {
+            definitions: Arc::clone(&self.definitions),
+            exports: Arc::clone(&self.paths),
+            implementations: Arc::clone(&self.implementations),
+            scalar_predicate_proofs: Arc::clone(&self.scalar_predicate_proofs),
+            support: Arc::clone(&self.support),
+            anonymous: Arc::clone(&self.anonymous),
+            index: Arc::clone(&self.index),
+        };
         let seal_graph = || {
             allocation
-                .lend(|account| {
-                    api::Graph::seal_with_raw(
-                        invocations,
-                        Arc::clone(&self.definitions),
-                        Arc::clone(&self.paths),
-                        Arc::clone(&self.implementations),
-                        Arc::clone(&self.scalar_predicate_proofs),
-                        Arc::clone(&self.support),
-                        Arc::clone(&self.anonymous),
-                        Arc::clone(&self.index),
-                        raw,
-                        &home,
-                        account,
-                    )
-                })
+                .lend(|account| api::Graph::seal_with_raw(raw, ledgers, &home, account))
                 .map_err(crate::Error::from)
         };
         match seal {

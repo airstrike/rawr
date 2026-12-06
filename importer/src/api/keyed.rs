@@ -25,14 +25,13 @@ use std::thread::LocalKey;
 use serde::de::DeserializeOwned;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-#[cfg(feature = "rustc-driver")]
 use serde_json::value::RawValue;
 
 use super::identity::Unit;
 use super::ledger::Hop;
 
 /// A value a table holds once.
-pub(crate) trait Entry: Ord + Serialize + DeserializeOwned + 'static {
+pub trait Entry: Ord + Serialize + DeserializeOwned + 'static {
     /// The key the value takes when no other value of its table has it.
     fn id(&self) -> &str;
 
@@ -41,7 +40,7 @@ pub(crate) trait Entry: Ord + Serialize + DeserializeOwned + 'static {
 }
 
 /// What a scope does with the values it meets.
-pub(crate) enum Mode<T> {
+pub enum Mode<T> {
     /// Values are written by key.
     Naming(Naming<T>),
     /// The values of the encoding being read, by key.
@@ -49,12 +48,12 @@ pub(crate) enum Mode<T> {
 }
 
 /// Values by key, each written once beside the encodings that name them.
-pub(crate) struct Keyed<T> {
+pub struct Keyed<T> {
     values: BTreeMap<Box<str>, Arc<T>>,
 }
 
 /// The keys an encoding under way names its values by.
-pub(crate) struct Naming<T> {
+pub struct Naming<T> {
     /// The table the encoding is written beside.
     known: BTreeMap<Box<str>, Arc<T>>,
     /// The key of each value `known` holds.
@@ -274,7 +273,7 @@ impl<'de, T: Entry> serde::de::Visitor<'de> for Key<T> {
 /// with: its re-export hops and its compiler units. A hop names its unit by
 /// key, so the unit table holds every unit the hop table names.
 #[derive(Clone, Default)]
-pub(crate) struct Tables {
+pub struct Tables {
     reexports: Keyed<Hop>,
     units: Keyed<Unit>,
 }
@@ -297,7 +296,7 @@ impl Tables {
 
     /// Run `decode`, which deserializes encodings that name hops and units
     /// by these tables' keys.
-    pub(crate) fn read<R>(&self, decode: impl FnOnce() -> R) -> R {
+    pub fn read<R>(&self, decode: impl FnOnce() -> R) -> R {
         self.units.read(|| self.reexports.read(decode))
     }
 
@@ -334,29 +333,32 @@ impl Tables {
 
     /// The tables a body and its selected ledger close with, `parts`, each
     /// its encoded `reexports` and `units`, as one: `None` when two hold
-    /// one key. Hops are read once every unit table is, since a hop names
-    /// its unit by key.
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn of<'a>(
+    /// one key. `units` reads a unit table and `hops` a hop table; hops are
+    /// read once every unit table is, since a hop names its unit by key.
+    ///
+    /// # Errors
+    ///
+    /// What `units` or `hops` gives.
+    pub fn of<'a>(
         parts: impl IntoIterator<Item = (Option<&'a RawValue>, Option<&'a RawValue>)>,
+        units: impl Fn(&RawValue) -> serde_json::Result<Keyed<Unit>>,
+        hops: impl Fn(&RawValue) -> serde_json::Result<Keyed<Hop>>,
     ) -> serde_json::Result<Option<Self>> {
-        fn read<T: Entry>(value: &RawValue) -> serde_json::Result<Keyed<T>> {
-            crate::extract::sidecar::read(value.get().as_bytes())
-        }
+        let read_units = units;
         let mut units = Keyed::default();
-        let mut hops = Vec::new();
+        let mut tables = Vec::new();
         for (reexports, table) in parts {
             if let Some(table) = table {
-                let Some(merged) = units.with(read(table)?) else {
+                let Some(merged) = units.with(read_units(table)?) else {
                     return Ok(None);
                 };
                 units = merged;
             }
-            hops.extend(reexports);
+            tables.extend(reexports);
         }
         let mut reexports = Keyed::default();
-        for table in hops {
-            let Some(merged) = reexports.with(units.read(|| read(table))?) else {
+        for table in tables {
+            let Some(merged) = reexports.with(units.read(|| hops(table))?) else {
                 return Ok(None);
             };
             reexports = merged;
