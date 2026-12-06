@@ -9,12 +9,6 @@ use std::sync::{
 };
 const COMPILED_SURFACE: [u8; 32] = [42; 32];
 mod __rawr_internal {
-    pub type Shared<T> = std::sync::Arc<T>;
-    pub struct Engine {
-        pub revision: super::Arc<super::AtomicUsize>,
-        pub compiled: super::Arc<super::AtomicUsize>,
-        pub eligible: super::Arc<super::AtomicBool>,
-    }
     pub mod reload {
         pub struct Candidate(pub usize);
     }
@@ -24,6 +18,12 @@ mod __rawr_internal {
         }
         pub mod import {
             pub mod resident {
+                use crate::{Arc, AtomicBool, AtomicUsize};
+                pub struct Owner {
+                    pub revision: Arc<AtomicUsize>,
+                    pub compiled: Arc<AtomicUsize>,
+                    pub eligible: Arc<AtomicBool>,
+                }
                 pub struct Compiled(pub crate::__rawr_internal::reload::Candidate);
                 impl Compiled {
                     pub fn into_parts(
@@ -58,7 +58,6 @@ mod __rawr_internal {
                 pub enum Error {
                     Source(Failure),
                     Resource(&'static str),
-                    Unowned,
                 }
                 impl std::fmt::Display for Error {
                     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -212,7 +211,7 @@ mod __rawr_profile {
         }
     }
     pub fn compile_resident(
-        engine: &__rawr_internal::Engine,
+        owner: &__rawr_internal::package::import::resident::Owner,
         snapshot: &__rawr_internal::package::snapshot::Snapshot,
         _: &mut __rawr_internal::package::import::resident::Cache,
         _: &ApplicationContract,
@@ -221,23 +220,22 @@ mod __rawr_profile {
         __rawr_internal::package::import::resident::Error,
     > {
         use __rawr_internal::package::import::resident::{Compiled, Error, Failure, Outcome};
-        let serial = engine.compiled.fetch_add(1, Ordering::SeqCst) + 1;
+        let serial = owner.compiled.fetch_add(1, Ordering::SeqCst) + 1;
         match snapshot.0 {
             1 => return Ok(Outcome::NeedsPreparation),
             2 => return Err(Error::Source(Failure("source diagnostic"))),
             3 => return Err(Error::Resource("native resource limit")),
             4 => {
-                engine.revision.fetch_add(1, Ordering::SeqCst);
+                owner.revision.fetch_add(1, Ordering::SeqCst);
             }
             5 => {
-                engine.eligible.store(false, Ordering::SeqCst);
-                engine.revision.fetch_add(1, Ordering::SeqCst);
+                owner.eligible.store(false, Ordering::SeqCst);
+                owner.revision.fetch_add(1, Ordering::SeqCst);
             }
-            6 => return Err(Error::Unowned),
             7 | 8 => {
                 // Even without a gate revision, a typed compiler failure cannot
                 // be rewritten to a native miss by a late eligibility change.
-                engine.eligible.store(false, Ordering::SeqCst);
+                owner.eligible.store(false, Ordering::SeqCst);
                 return Err(if snapshot.0 == 7 {
                     Error::Source(Failure("source diagnostic"))
                 } else {
@@ -258,7 +256,7 @@ fn invoke_rejection(_: &[u8; 32], _: &Error) -> Vec<u8> {
     vec![]
 }
 fn compile_live(
-    _: &__rawr_internal::Shared<__rawr_internal::Engine>,
+    _: &__rawr_internal::package::import::resident::Owner,
     _: &__rawr_profile::ApplicationContract,
     bytes: &[u8],
     _: &mut impl FnMut(u8) -> std::io::Result<()>,
@@ -296,7 +294,7 @@ fn session() -> Session {
     let eligible = Arc::new(AtomicBool::new(true));
     let revoke_on_eligibility = Arc::new(AtomicBool::new(false));
     let refresh = Arc::new(AtomicBool::new(false));
-    let engine = __rawr_internal::Engine {
+    let owner = __rawr_internal::package::import::resident::Owner {
         revision: revision.clone(),
         compiled: compiled.clone(),
         eligible: eligible.clone(),
@@ -315,10 +313,7 @@ fn session() -> Session {
             server,
             [7; 32],
             [8; 32],
-            (
-                Arc::new(engine),
-                __rawr_internal::package::import::resident::Cache,
-            ),
+            (owner, __rawr_internal::package::import::resident::Cache),
             __rawr_profile::ApplicationContract,
             transport,
         )
@@ -509,7 +504,7 @@ fn main() {
     resident_scenarios();
     refresh_scenarios();
     retirement_scenarios();
-    println!("44 emitted live-protocol scenarios passed");
+    println!("43 emitted live-protocol scenarios passed");
 }
 
 fn resident_scenarios() {
@@ -601,25 +596,25 @@ fn resident_scenarios() {
         assert_eq!(s.installed.load(Ordering::SeqCst), 0);
         stop(s, 7);
     }
-    // An unobserved, foreign, malformed, unowned, repeated, or stale commit
-    // request is terminal. None authorizes fallback or installs a candidate.
-    for scenario in 0..6 {
+    // An unobserved, foreign, malformed, repeated, or stale commit request
+    // is terminal. None authorizes fallback or installs a candidate.
+    for scenario in 0..5 {
         let mut s = session();
         begin(&mut s, 1);
         if scenario != 0 {
             observe(&mut s, 1);
         }
-        let mut request = resident_request(1, if scenario == 3 { 6 } else { 0 });
+        let mut request = resident_request(1, 0);
         let mut tag = 37;
         match scenario {
             1 => request[36] ^= 1,
             2 => {
                 request.pop();
             }
-            4 => {
+            3 => {
                 resident(&mut s, 1, 39, true);
             }
-            5 => {
+            4 => {
                 resident(&mut s, 0, 38, true);
                 request = resident_commit();
                 request[0] ^= 1;
@@ -630,7 +625,6 @@ fn resident_scenarios() {
         send_frame(&mut s.client, tag, &request).unwrap();
         loop {
             match receive_response(&mut s.client) {
-                Ok((24, _)) if scenario == 3 => {}
                 Err(_) => break,
                 other => panic!("terminal resident transition replied: {other:?}"),
             }

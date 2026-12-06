@@ -5597,11 +5597,11 @@ fn invoke_adapter(key: &[u8; 32], mut payload: &[u8]) -> Result<Vec<u8>, Error> 
     Ok(output)
 }
 
-/// The runtime registry of `surface`'s bindings, for a program compiled on
-/// `engine` against them: a new one, or one that succeeds `previous`,
+/// The runtime registry of `surface`'s bindings, for a program `owner`
+/// compiled against them: a new one, or one that succeeds `previous`,
 /// whose native values its witnesses still attest (D1149).
 fn imported_runtime(
-    engine: &__rawr_internal::Engine,
+    owner: &__rawr_internal::package::import::resident::Owner,
     definitions: &[__rawr_internal::host::facade::Definition],
     surface: &'static Surface,
     previous: Option<&__rawr_internal::host::runtime::Registry>,
@@ -5620,7 +5620,7 @@ fn imported_runtime(
         __rawr_internal::future::facade::runtime()
             .map_err(__rawr_internal::host::runtime::Error::profile)?,
     )?;
-    let mut native = engine.begin_imported_runtime()?;
+    let mut native = __rawr_internal::package::import::runner::Runtime::begin(owner)?;
     native.authenticate_structural(definitions, surface.structural)?;
     let mut builders = definitions
         .iter()
@@ -5673,7 +5673,7 @@ fn invoke_rejection(key: &[u8; 32], error: &Error) -> Vec<u8> {
 }
 
 struct Program {
-    engine: __rawr_internal::Shared<__rawr_internal::Engine>,
+    owner: __rawr_internal::package::import::resident::Owner,
     ast: Option<__rawr_internal::AST>,
     candidate: Option<__rawr_internal::reload::Candidate>,
     application_contract: __rawr_profile::ApplicationContract,
@@ -5852,13 +5852,14 @@ fn locate(program: &Program) {
 enum Compilation<'a> {
     Initial,
     Replacement(&'a Option<Program>),
-    /// Beside a running marked `main`, against the engine it runs, with
-    /// the surface the owner named: the runner's own or a piece's (D1149).
-    Live(&'a __rawr_internal::Shared<__rawr_internal::Engine>, &'static Surface),
+    /// Beside a running marked `main`, against the compiler of the engine
+    /// it runs, with the surface the owner named: the runner's own or a
+    /// piece's (D1149).
+    Live(&'a __rawr_internal::package::import::resident::Owner, &'static Surface),
 }
 
-/// A new engine with this runner's generated bindings installed, which
-/// keeps their native account: what every program compiles against. Its
+/// A new engine with this runner's generated bindings installed, owned
+/// with their native account: what every program compiles against. Its
 /// programs may reach `access` (D683.4).
 fn prepare_engine(
     mut native: __rawr_internal::package::import::runner::account::Native,
@@ -5867,7 +5868,7 @@ fn prepare_engine(
     tests: Option<&__rawr_internal::package::test::harness::Options>,
     progress: &mut impl FnMut(u8) -> std::io::Result<()>,
 ) -> std::io::Result<(
-    __rawr_internal::Shared<__rawr_internal::Engine>,
+    __rawr_internal::package::import::resident::Owner,
     Box<[__rawr_internal::host::facade::Definition]>,
     __rawr_profile::ApplicationContract,
 )> {
@@ -5908,14 +5909,13 @@ fn prepare_engine(
     )
     .map_err(|error| std::io::Error::other(error.to_string()))?;
     progress(3)?;
-    let engine = engine.retain_imported_native(native)
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let owner = __rawr_internal::package::import::resident::Owner::new(engine, native);
     // Before the program compiles, so a debugger registered already reads
     // it from its start.
     if let Some(inspector) = inspector {
-        take_debugger(inspector, &engine);
+        take_debugger(inspector, owner.engine());
     }
-    Ok((engine, bindings, application_contract))
+    Ok((owner, bindings, application_contract))
 }
 
 /// What a new engine's compiles keep for its next compile: in memory, and
@@ -5964,8 +5964,8 @@ fn compile_source(
         Compilation::Initial => __rawr_internal::package::import::runner::account::Native::decode(surface.manifest),
         Compilation::Replacement(current) => current.as_ref()
             .ok_or_else(|| std::io::Error::other("missing original compiler ownership"))?
-            .engine.reconstruct_imported_native(surface.manifest),
-        Compilation::Live(engine, _) => engine.reconstruct_imported_native(surface.manifest),
+            .owner.native().reconstruct(surface.manifest),
+        Compilation::Live(owner, _) => owner.native().reconstruct(surface.manifest),
     };
     let native = native.map_err(|error| std::io::Error::other(error.to_string()))?;
     // A crate built for its tests runs them in place of its `main`, with
@@ -5978,11 +5978,11 @@ fn compile_source(
         None
     };
     // `rawr run` runs the program as Cargo builds it: with everything.
-    let (engine, bindings, application_contract) =
+    let (owner, bindings, application_contract) =
         prepare_engine(native, surface, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?;
     let mut cache = compile_cache();
     let (candidate, ast) = __rawr_profile::compile_initial(
-        &engine,
+        &owner,
         snapshot,
         &mut cache,
         &application_contract,
@@ -5991,13 +5991,13 @@ fn compile_source(
     progress(4)?;
     progress(5)?;
     let marked_main = snapshot.marked_root();
-    let program = Program { engine, ast: Some(ast), candidate, application_contract,
+    let program = Program { owner, ast: Some(ast), candidate, application_contract,
         _bindings: bindings.into(), surface, marked_main, tests, source };
     Ok((program, cache))
 }
 
 fn compile_live(
-    engine: &__rawr_internal::Shared<__rawr_internal::Engine>,
+    owner: &__rawr_internal::package::import::resident::Owner,
     application_contract: &__rawr_profile::ApplicationContract,
     input: &[u8],
     progress: &mut impl FnMut(u8) -> std::io::Result<()>,
@@ -6008,7 +6008,7 @@ fn compile_live(
     let snapshot = decode_snapshot(input)?;
     progress(1)?;
     let candidate = __rawr_profile::compile_generation(
-        engine,
+        owner,
         &snapshot,
         application_contract,
         expected,
@@ -6469,13 +6469,13 @@ mod __rawr_profile {
     pub struct ApplicationContract;
 
     pub fn compile_initial(
-        engine: &__rawr_internal::Engine,
+        owner: &__rawr_internal::package::import::resident::Owner,
         snapshot: &__rawr_internal::package::snapshot::Snapshot,
         cache: &mut __rawr_internal::package::import::resident::Cache,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
     ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {
-        let compiled = __rawr_internal::package::Compiler::new(engine).compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache));
+        let compiled = owner.compiler().compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache));
         // `RAWR_VERBOSE` says what the start's compile did, beside what an
         // earlier runner kept (#1638).
         if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
@@ -6520,7 +6520,7 @@ mod __rawr_profile {
                 let runtime = RUNTIME
                     .with_borrow(|previous| {
                         super::imported_runtime(
-                            &program.engine,
+                            &program.owner,
                             &program._bindings,
                             program.surface,
                             previous.as_ref().map(|(registry, _)| registry),
@@ -6531,7 +6531,7 @@ mod __rawr_profile {
                 runtime
             }
         };
-        candidate.bind(&program.engine, runtime).map_err(|error| error.to_string())
+        candidate.bind(program.owner.engine(), runtime).map_err(|error| error.to_string())
     }
 
     /// Make `program`, compiled beside the running program, the generation
@@ -6656,7 +6656,7 @@ mod __rawr_profile {
     }
 
     pub fn compile_generation(
-        _engine: &__rawr_internal::Engine,
+        _owner: &__rawr_internal::package::import::resident::Owner,
         _snapshot: &__rawr_internal::package::snapshot::Snapshot,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
@@ -6664,10 +6664,10 @@ mod __rawr_profile {
         Ok(None)
     }
     /// Compile the next generation once against the running program's
-    /// engine and its retained native surface (D355), reading and keeping
-    /// in `cache`, what that engine's compiles kept.
+    /// compiler and its native surface (D355), reading and keeping in
+    /// `cache`, what that compiler's compiles kept.
     pub fn compile_resident(
-        engine: &__rawr_internal::Engine,
+        owner: &__rawr_internal::package::import::resident::Owner,
         snapshot: &__rawr_internal::package::snapshot::Snapshot,
         cache: &mut __rawr_internal::package::import::resident::Cache,
         _contract: &ApplicationContract,
@@ -6676,7 +6676,7 @@ mod __rawr_profile {
         let lowered = cache.lowered();
         let revealed = cache.revealed();
         let registered = __rawr_internal::Engine::registered_facades();
-        let compiled = engine.compile_package_snapshot_resident_plain(snapshot, cache);
+        let compiled = owner.compile_resident(snapshot, cache);
         // `RAWR_VERBOSE` says what the save's compile did again (#1604,
         // #1646).
         if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
@@ -6782,12 +6782,12 @@ fn exit(status: i32) -> ! {
 }
 
 /// What the protocol thread keeps of a running marked `main`'s program to
-/// compile the next generation beside it (D553.3): the engine it compiles
-/// against and what that engine's compiles kept, the generation it
+/// compile the next generation beside it (D553.3): the compiler it
+/// compiles with and what that compiler's compiles kept, the generation it
 /// compares with and the application semantic the newest generation's
 /// sources had.
 struct Live {
-    engine: __rawr_internal::Shared<__rawr_internal::Engine>,
+    owner: __rawr_internal::package::import::resident::Owner,
     cache: __rawr_internal::package::import::resident::Cache,
     generation: std::sync::Arc<__rawr_internal::reload::Generation>,
     bindings: std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
@@ -6808,7 +6808,7 @@ struct Live {
 /// meanwhile waits for this and then compiles as each later one does.
 fn warm(live: &mut Live) {
     let began = std::time::Instant::now();
-    let compiled = __rawr_profile::compile_resident(&live.engine, &live.source.snapshot, &mut live.cache, &live.contract);
+    let compiled = __rawr_profile::compile_resident(&live.owner, &live.source.snapshot, &mut live.cache, &live.contract);
     drop(compiled);
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
         eprintln!(
@@ -6832,7 +6832,7 @@ fn offer(
         if let Some(cache) = cache {
             live.cache = cache;
         }
-        live.engine = program.engine.clone();
+        live.owner = program.owner.clone();
         live.generation = next.generation().clone();
         live.bindings = program._bindings.clone();
         live.surface = program.surface;
@@ -6909,11 +6909,11 @@ impl Hot {
 }
 
 /// What a resident compilation compiles against: the running program's
-/// engine and native surface, what that engine's compiles kept, and the
+/// compiler and native surface, what that compiler's compiles kept, and the
 /// generation a running marked `main` runs, which the next one must be
 /// able to replace (D553.6).
 struct Resident<'a> {
-    engine: &'a __rawr_internal::Shared<__rawr_internal::Engine>,
+    owner: &'a __rawr_internal::package::import::resident::Owner,
     cache: &'a mut __rawr_internal::package::import::resident::Cache,
     bindings: &'a std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
     /// The surface the running engine compiles against.
@@ -6945,12 +6945,11 @@ fn compile_resident(
     snapshot: __rawr_internal::package::snapshot::Snapshot,
 ) -> std::io::Result<ResidentResult> {
     use __rawr_internal::package::import::resident::{Error, Outcome};
-    let compiled = match __rawr_profile::compile_resident(resident.engine, &snapshot, resident.cache, resident.contract) {
+    let compiled = match __rawr_profile::compile_resident(resident.owner, &snapshot, resident.cache, resident.contract) {
         Ok(Outcome::Compiled(compiled)) => compiled,
         Ok(Outcome::NeedsPreparation) => return Ok(ResidentResult::Miss),
         Err(Error::Source(error)) => return Ok(ResidentResult::Diagnostic(error.reported().encode())),
         Err(Error::Resource(error)) => return Ok(ResidentResult::Resource(error.to_string())),
-        Err(error) => return Err(std::io::Error::other(error.to_string())),
     };
     let (compiled, ast) = compiled.with_top_level();
     let (candidate, carrier, coverage) = compiled.into_parts();
@@ -6961,7 +6960,7 @@ fn compile_resident(
         return Ok(ResidentResult::Refused(reason));
     }
     let program = Program {
-        engine: resident.engine.clone(),
+        owner: resident.owner.clone(),
         ast: Some(ast),
         candidate: Some(candidate),
         application_contract: resident.contract.clone(),
@@ -7094,7 +7093,7 @@ fn serve_entry(
         loop {
             let (tag, payload) = next_frame(&received)?;
             let resident = live.as_mut().map(|running| Resident {
-                engine: &running.engine,
+                owner: &running.owner,
                 cache: &mut running.cache,
                 bindings: &running.bindings,
                 surface: running.surface,
@@ -7132,7 +7131,7 @@ fn serve_entry(
                         ordinal = ordinal.checked_add(1).ok_or_else(|| std::io::Error::other("progress ordinal"))?;
                         send_progress(&mut stream, &next, &nonce, 3, ordinal, stage)
                     };
-                    let compiled = compile_program(&payload[112..], Compilation::Live(&running.engine, surface), &mut progress);
+                    let compiled = compile_program(&payload[112..], Compilation::Live(&running.owner, surface), &mut progress);
                     drop(progress);
                     let (candidate, cache) = compiled?.unzip();
                     let refused = candidate
@@ -7242,7 +7241,7 @@ fn run_protocol(
         };
         if admitted {
             let resident = program.as_ref().zip(cache.as_mut()).map(|(program, cache)| Resident {
-                engine: &program.engine,
+                owner: &program.owner,
                 cache,
                 bindings: &program._bindings,
                 surface: program.surface,
@@ -7395,7 +7394,7 @@ fn run_protocol(
                 };
                 let stream = stream.try_clone()?;
                 let live = running.candidate.as_ref().zip(cache.take()).map(|(candidate, cache)| Live {
-                    engine: running.engine.clone(),
+                    owner: running.owner.clone(),
                     cache,
                     generation: candidate.generation().clone(),
                     bindings: running._bindings.clone(),
@@ -7563,22 +7562,22 @@ impl __rawr_internal::universe::Bindings for __RawrBindings {
         &self,
         access: __rawr_internal::Access,
     ) -> std::io::Result<(
-        __rawr_internal::Shared<__rawr_internal::Engine>,
+        __rawr_internal::package::import::resident::Owner,
         Box<[__rawr_internal::host::facade::Definition]>,
     )> {
         install_arena([0; 32]);
         let native = __rawr_internal::package::import::runner::account::Native::decode(GENERATED_MANIFEST)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let (engine, bindings, _) = prepare_engine(native, &FLOOR_SURFACE, access, None, &mut |_| Ok(()))?;
-        Ok((engine, bindings))
+        let (owner, bindings, _) = prepare_engine(native, &FLOOR_SURFACE, access, None, &mut |_| Ok(()))?;
+        Ok((owner, bindings))
     }
 
     fn runtime(
         &self,
-        engine: &__rawr_internal::Engine,
+        owner: &__rawr_internal::package::import::resident::Owner,
         definitions: &[__rawr_internal::host::facade::Definition],
     ) -> Result<__rawr_internal::host::runtime::Registry, __rawr_internal::host::runtime::Error> {
-        imported_runtime(engine, definitions, &FLOOR_SURFACE, None)
+        imported_runtime(owner, definitions, &FLOOR_SURFACE, None)
     }
 }
 
@@ -8049,7 +8048,7 @@ fn resident_status(
 }
 
 fn prepare_resident(
-    (engine, cache): (&__rawr_internal::Engine, &mut __rawr_internal::package::import::resident::Cache),
+    (owner, cache): (&__rawr_internal::package::import::resident::Owner, &mut __rawr_internal::package::import::resident::Cache),
     contract: &__rawr_profile::ApplicationContract,
     transport: &__rawr_profile::Transport,
     installation: &__rawr_profile::PendingInstall,
@@ -8060,12 +8059,11 @@ fn prepare_resident(
     if let Some(status) = resident_status(transport, installation)? {
         return Ok(status);
     }
-    let output = match __rawr_profile::compile_resident(engine, snapshot, cache, contract) {
+    let output = match __rawr_profile::compile_resident(owner, snapshot, cache, contract) {
         Ok(Outcome::Compiled(compiled)) => ResidentResult::Compiled(compiled),
         Ok(Outcome::NeedsPreparation) => ResidentResult::Miss,
         Err(Error::Source(error)) => ResidentResult::Diagnostic(error.reported().encode()),
         Err(Error::Resource(error)) => ResidentResult::Resource(error.to_string()),
-        Err(error) => return Err(std::io::Error::other(error.to_string())),
     };
     progress(4)?;
     let eligible = transport.resident_eligible(installation);
@@ -8104,8 +8102,8 @@ fn live_protocol(
     mut stream: std::os::unix::net::UnixStream,
     mut key: [u8; 32],
     mut receipt: [u8; 32],
-    (engine, mut cache): (
-        __rawr_internal::Shared<__rawr_internal::Engine>,
+    (owner, mut cache): (
+        __rawr_internal::package::import::resident::Owner,
         __rawr_internal::package::import::resident::Cache,
     ),
     application_contract: __rawr_profile::ApplicationContract,
@@ -8193,7 +8191,7 @@ fn live_protocol(
                 let output = (|| {
                     progress(1)?;
                     prepare_resident(
-                        (&engine, &mut cache), &application_contract, &transport, &installation, &snapshot, &mut progress,
+                        (&owner, &mut cache), &application_contract, &transport, &installation, &snapshot, &mut progress,
                     )
                 })();
                 drop(progress);
@@ -8249,7 +8247,7 @@ fn live_protocol(
                     ordinal = ordinal.checked_add(1).ok_or_else(|| std::io::Error::other("progress ordinal"))?;
                     send_progress(&mut stream, &next, &nonce, 3, ordinal, stage)
                 };
-                let candidate = match compile_live(&engine, &application_contract, &payload[112..], &mut progress) {
+                let candidate = match compile_live(&owner, &application_contract, &payload[112..], &mut progress) {
                     Ok(Some(candidate)) => candidate,
                     Ok(None) => {
                         drop(progress);
@@ -8506,11 +8504,11 @@ fn run_protocol() -> std::io::Result<()> {
                 };
                 let context = (|| {
                     let program = program.as_ref().ok_or_else(|| std::io::Error::other("generation program"))?;
-                    let engine = program.engine.clone();
+                    let owner = program.owner.clone();
                     let cache = cache.take().ok_or_else(|| std::io::Error::other("generation cache"))?;
                     let application_contract = program.application_contract.clone();
                     let receipt = receipt.ok_or_else(|| std::io::Error::other("activation receipt"))?;
-                    Ok::<_, std::io::Error>(((engine, cache), application_contract, receipt))
+                    Ok::<_, std::io::Error>(((owner, cache), application_contract, receipt))
                 })();
                 let (compiler, application_contract, receipt) = context?;
                 let mut control = stream.try_clone()?;
@@ -33168,7 +33166,7 @@ mod tests {
         in_order(prepare, &[
             "install_compiler_bindings(&mut engine, &mut native, surface.bindings)?",
             "admit_generated_structural_retained(\n        &mut engine,\n        &bindings,\n        surface.structural,\n        &mut native,",
-            "engine.retain_imported_native(native)",
+            "resident::Owner::new(engine, native)",
         ]);
         assert!(!prepare.contains("Shared::new(engine)"));
         assert!(!prepare.contains("admit_generated_structural("));
@@ -33179,12 +33177,12 @@ mod tests {
                 "account::Native::decode(surface.manifest)",
                 "prepare_engine(native, surface, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?",
                 "__rawr_profile::compile_initial(",
-                "let program = Program { engine,",
+                "let program = Program { owner,",
             ],
         );
         assert_eq!(compile.matches("Native::decode(").count(), 1);
         assert!(compile.contains("Compilation::Replacement(current) => current.as_ref()"));
-        assert!(compile.contains(".engine.reconstruct_imported_native(surface.manifest)"));
+        assert!(compile.contains(".owner.native().reconstruct(surface.manifest)"));
         assert!(!compile.contains("Shared::new(engine)"));
         assert!(!compile.contains("admit_generated_structural("));
         // The plain runner compiles initially once per process, under its
@@ -33213,12 +33211,12 @@ mod tests {
         assert!(!neutral.contains("runner::install("));
         assert!(
             neutral.contains(
-                "__rawr_internal::package::Compiler::new(engine).compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache))"
+                "owner.compiler().compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache))"
             )
         );
         // A runner with no host profile starts its program by calling `main`
         // bound to the imported runtime.
-        assert!(neutral.contains("candidate.bind(&program.engine, runtime)"));
+        assert!(neutral.contains("candidate.bind(program.owner.engine(), runtime)"));
         assert!(neutral.contains("__rawr_internal::island::invoke_main()"));
         // A native `main` (D501) is an entry the Rawr one registers, which
         // the thread that owns the program runs (#1119), and a reply's
@@ -33346,9 +33344,9 @@ mod tests {
         // No second compilation, and no new engine: the candidate and its
         // top level come from the one resident compilation.
         assert!(!compile.contains("compile_program("));
-        assert!(!compile.contains("reconstruct_imported_native"));
+        assert!(!compile.contains("reconstruct("));
         assert!(compile.contains("compiled.with_top_level()"));
-        assert!(compile.contains("engine: resident.engine.clone()"));
+        assert!(compile.contains("owner: resident.owner.clone()"));
         // A generation the running `main` can't take is refused with its
         // reason, which the owner restarts with (D553.6).
         assert!(compile.contains("island::refusal(running, &candidate)"));
@@ -33387,7 +33385,38 @@ mod tests {
         );
         let neutral =
             std::str::from_utf8(NEUTRAL_PROFILE_SOURCE).expect("neutral profile source is UTF-8");
-        assert!(neutral.contains("engine.compile_package_snapshot_resident_plain(snapshot, cache)"));
+        assert!(neutral.contains("owner.compile_resident(snapshot, cache)"));
+    }
+
+    /// The runner's text compiles only through its compiler, the
+    /// `resident::Owner` that pairs its engine with the native metadata
+    /// its bindings were installed from: never through a bare engine,
+    /// which lends no native metadata (D1174).
+    #[test]
+    fn generated_runner_compiles_only_through_its_owner() {
+        #[allow(unused_mut)]
+        let mut sources = vec![
+            RUNTIME_SOURCE,
+            DRIVER_SOURCE,
+            super::TOP_LEVEL_SOURCE,
+            NEUTRAL_PROFILE_HOST_SOURCE,
+            NEUTRAL_PROFILE_SOURCE,
+            RUNNER_MAIN,
+            SHELL_SOURCE,
+            super::SHELL_SERVE,
+            super::SHELL_DEBUGGER,
+            PROFILE_RUNNER_MAIN,
+            LIFECYCLE_PROFILE_RUNNER_MAIN,
+        ];
+        #[cfg(feature = "test-fixtures")]
+        sources.push(crate::profile::FIXTURE_LIFECYCLE_SOURCE);
+        for source in sources {
+            let source = std::str::from_utf8(source).expect("runner source is UTF-8");
+            let bare = source
+                .lines()
+                .find(|line| line.contains("package::Compiler::new("));
+            assert_eq!(bare, None, "the runner compiles through a bare engine");
+        }
     }
 
     #[test]
@@ -33643,7 +33672,7 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout)
-            .contains("44 emitted live-protocol scenarios passed"));
+            .contains("43 emitted live-protocol scenarios passed"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

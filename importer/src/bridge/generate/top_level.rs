@@ -8,7 +8,8 @@ fn evaluate_program(program: &mut Program) -> std::io::Result<()> {
         .take()
         .ok_or_else(|| std::io::Error::other("top-level program already evaluated"))?;
     program
-        .engine
+        .owner
+        .engine()
         .eval_ast::<Dynamic>(&ast)
         .map(|_| ())
         .map_err(|error| std::io::Error::other(error.to_string()))

@@ -3,35 +3,33 @@ use std::path::PathBuf;
 use super::{Bindings, Error, Outcome, Universe};
 use crate::host::facade::Definition;
 use crate::host::runtime::{self, Registry};
-use crate::package::import::runner::account;
-use crate::{future, Access, Dynamic, Engine, Shared};
+use crate::package::import::resident::Owner;
+use crate::package::import::runner::{self, account};
+use crate::{future, Access, Dynamic, Engine};
 
 /// Bindings with no crate in them: std alone, as a runner with no
 /// dependencies has.
 struct Plain;
 
 impl Bindings for Plain {
-    fn engine(&self, access: Access) -> std::io::Result<(Shared<Engine>, Box<[Definition]>)> {
+    fn engine(&self, access: Access) -> std::io::Result<(Owner, Box<[Definition]>)> {
         let mut engine = Engine::new();
         engine.set_access(access);
         engine
             .register_host_facade(future::facade::definition().map_err(std::io::Error::other)?)
             .map_err(std::io::Error::other)?;
         let native = account::Native::transform(account::tests::carrier());
-        let engine = engine
-            .retain_imported_native(native)
-            .map_err(std::io::Error::other)?;
-        Ok((engine, Box::default()))
+        Ok((Owner::new(engine, native), Box::default()))
     }
 
     fn runtime(
         &self,
-        engine: &Engine,
+        owner: &Owner,
         definitions: &[Definition],
     ) -> Result<Registry, runtime::Error> {
         let mut registry = Registry::new();
         registry.install(future::facade::runtime().map_err(runtime::Error::profile)?)?;
-        let mut native = engine.begin_imported_runtime()?;
+        let mut native = runner::Runtime::begin(owner)?;
         native.authenticate_structural(definitions, &[])?;
         native.finish(registry)
     }

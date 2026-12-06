@@ -1,18 +1,18 @@
-use super::{account, Cache, Error, Outcome};
+use super::{account, Cache, Error, Outcome, Owner};
 use crate::package::compile::captured::tests::{
     compiler, native_snapshot, preview_runtime, snapshot, source,
 };
-use crate::{Engine, Shared};
 
-fn retained() -> Shared<Engine> {
-    let engine = compiler();
-    let native = account::Native::transform(account::tests::carrier());
-    engine.retain_imported_native(native).unwrap()
+fn retained() -> Owner {
+    Owner::new(
+        compiler(),
+        account::Native::transform(account::tests::carrier()),
+    )
 }
 
-/// How many scopes keep the engine's decoded native metadata alive.
-fn owners(engine: &Engine) -> usize {
-    engine.imported_native().unwrap().owners()
+/// How many scopes keep the owner's decoded native metadata alive.
+fn owners(owner: &Owner) -> usize {
+    owner.native().owners()
 }
 
 /// Whether `ast`'s support module holds the program's own support
@@ -25,31 +25,21 @@ fn has_own_support(ast: &crate::AST) -> bool {
 }
 
 #[test]
-fn resident_compilation_requires_the_engines_retained_native_context() {
-    let engine = compiler();
-    let mut cache = Cache::new();
-    assert!(matches!(
-        engine.compile_package_snapshot_resident_plain(&snapshot(&source("Foo")), &mut cache),
-        Err(Error::Unowned)
-    ));
-}
-
-#[test]
 fn native_miss_and_source_error_release_attempts_without_retry_classification() {
-    let engine = retained();
+    let owner = retained();
     let mut cache = Cache::new();
-    let before = owners(&engine);
+    let before = owners(&owner);
     assert!(matches!(
-        engine.compile_package_snapshot_resident_plain(&snapshot(&source("Foo")), &mut cache),
+        owner.compile_resident(&snapshot(&source("Foo")), &mut cache),
         Err(Error::Source(_))
     ));
-    assert_eq!(owners(&engine), before);
+    assert_eq!(owners(&owner), before);
     let invalid = source("Foo").replace("native::echo(7)", "true");
     assert!(matches!(
-        engine.compile_package_snapshot_resident_plain(&snapshot(&invalid), &mut cache),
+        owner.compile_resident(&snapshot(&invalid), &mut cache),
         Err(Error::Source(_))
     ));
-    assert_eq!(owners(&engine), before);
+    assert_eq!(owners(&owner), before);
 }
 
 /// A save never prepares (D1152.4, D1157.3): each kind of native miss
@@ -61,11 +51,12 @@ fn native_miss_and_source_error_release_attempts_without_retry_classification() 
 fn a_saves_every_native_miss_is_refused_never_prepared() {
     let mut engine = compiler();
     crate::package::compile::captured::native_tests::structure(&mut engine);
-    let engine = engine
-        .retain_imported_native(account::Native::transform(account::tests::carrier()))
-        .unwrap();
+    let owner = Owner::new(
+        engine,
+        account::Native::transform(account::tests::carrier()),
+    );
     let mut cache = Cache::new();
-    let before = owners(&engine);
+    let before = owners(&owner);
     for source in [
         "use native::new_function; pub fn sample() -> i64 { new_function() }",
         "pub fn sample() -> i64 { native::new_function() }",
@@ -75,7 +66,7 @@ fn a_saves_every_native_miss_is_refused_never_prepared() {
         "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }",
     ] {
         let Err(Error::Source(error)) =
-            engine.compile_package_snapshot_resident_plain(&native_snapshot(source), &mut cache)
+            owner.compile_resident(&native_snapshot(source), &mut cache)
         else {
             panic!("a save's native miss is refused, never prepared: {source}");
         };
@@ -85,102 +76,98 @@ fn a_saves_every_native_miss_is_refused_never_prepared() {
                 .contains("the running build holds no native code for"),
             "{source}: {error}"
         );
-        assert_eq!(owners(&engine), before);
+        assert_eq!(owners(&owner), before);
     }
 }
 
 #[test]
 fn terminal_native_miss_releases_attempt_and_preserves_source_error_boundary() {
-    let engine = retained();
+    let owner = retained();
     let mut cache = Cache::new();
-    let before = owners(&engine);
+    let before = owners(&owner);
     for source in [
         "use native::new_function; pub fn sample() -> i64 { new_function() }",
         "pub fn sample() -> i64 { native::new_function() }",
         "pub fn sample(value: native::NewType) {}",
     ] {
         assert!(matches!(
-            engine.compile_package_snapshot_resident_plain(&native_snapshot(source), &mut cache),
+            owner.compile_resident(&native_snapshot(source), &mut cache),
             Err(Error::Source(_))
         ));
-        assert_eq!(owners(&engine), before);
+        assert_eq!(owners(&owner), before);
     }
     assert!(matches!(
-        engine.compile_package_snapshot_resident_plain(
+        owner.compile_resident(
             &native_snapshot("pub fn sample() -> i64 { misspelled() }"),
             &mut cache
         ),
         Err(Error::Source(_))
     ));
-    assert_eq!(owners(&engine), before);
+    assert_eq!(owners(&owner), before);
 }
 
 #[test]
 fn resident_receipt_follows_executable_authority_after_generation_metadata_retires() {
-    let engine = retained();
+    let owner = retained();
     let mut cache = Cache::new();
-    let before = owners(&engine);
+    let before = owners(&owner);
     let pure =
         snapshot("#[preview] pub fn sample() -> iced::Element<()> { panic!(\"not invoked\") }");
-    let Outcome::Compiled(compiled) = engine
-        .compile_package_snapshot_resident_plain(&pure, &mut cache)
-        .unwrap()
-    else {
+    let Outcome::Compiled(compiled) = owner.compile_resident(&pure, &mut cache).unwrap() else {
         panic!("no native requirement needs preparation");
     };
-    let retained = owners(&engine);
+    let retained = owners(&owner);
     assert!(retained > before);
     let (candidate, carrier, coverage) = compiled.into_parts();
-    assert_eq!(
-        carrier,
-        *engine.imported_native().unwrap().carrier().identity()
-    );
+    assert_eq!(carrier, *owner.native().carrier().identity());
     assert_ne!(coverage, [0; 32]);
     let id = candidate.id();
-    let bootstrap = std::rc::Rc::new(candidate.bind(&engine, preview_runtime()).unwrap());
+    let bootstrap = std::rc::Rc::new(candidate.bind(owner.engine(), preview_runtime()).unwrap());
     assert_eq!(bootstrap.generation().id(), id);
     let retained_bootstrap = bootstrap.clone();
     drop(bootstrap);
-    assert_eq!(owners(&engine), retained);
+    assert_eq!(owners(&owner), retained);
     drop(retained_bootstrap);
-    assert_eq!(owners(&engine), before);
+    assert_eq!(owners(&owner), before);
 }
 
 #[test]
 fn initial_and_ordinary_generations_share_the_resident_account() {
-    let engine = retained();
+    let owner = retained();
     let mut cache = Cache::new();
-    let baseline = owners(&engine);
+    let baseline = owners(&owner);
     let pure =
         snapshot("#[preview] pub fn sample() -> iced::Element<()> { panic!(\"not invoked\") }");
-    let (initial, ast) = crate::package::Compiler::new(&engine)
+    let (initial, ast) = owner
+        .compiler()
         .compile_package_snapshot_generation_with_top_level(&pure, Some(&mut cache))
         .unwrap();
-    let live = owners(&engine);
+    let live = owners(&owner);
     assert!(live > baseline);
-    let ordinary = crate::package::Compiler::new(&engine)
+    let ordinary = owner
+        .compiler()
         .compile_package_snapshot_generation_with_top_level(&pure, Some(&mut cache))
         .unwrap();
-    let overlapping = owners(&engine);
+    let overlapping = owners(&owner);
     assert!(overlapping > live);
     drop(ordinary);
-    assert_eq!(owners(&engine), live);
+    assert_eq!(owners(&owner), live);
     drop(ast);
     drop(initial);
-    assert_eq!(owners(&engine), baseline);
+    assert_eq!(owners(&owner), baseline);
 }
 
 mod top_level {
     use super::{
         account, compiler, has_own_support, owners, preview_runtime, retained, snapshot, Cache,
-        Outcome,
+        Outcome, Owner,
     };
     use crate::{Dynamic, Engine, Shared, AST};
 
     // The generated helper only needs these two Program fields and `locate`. Include its
     // emitted source unchanged so the lifetime regression exercises shipping code.
     struct Program {
-        engine: Shared<Engine>,
+        owner: Owner,
         ast: Option<AST>,
     }
 
@@ -191,9 +178,10 @@ mod top_level {
 
     #[test]
     fn neutral_snapshot_retains_support_until_its_last_ast_copy_retires() {
-        let engine = retained();
-        let baseline = owners(&engine);
-        let ast = crate::package::Compiler::new(&engine)
+        let owner = retained();
+        let baseline = owners(&owner);
+        let ast = owner
+            .compiler()
             .compile_package_snapshot(&snapshot(
                 "struct State { value: i64 }\n\
              #[preview] pub fn sample() -> iced::Element<()> {\n\
@@ -205,23 +193,23 @@ mod top_level {
         assert!(has_own_support(&ast));
         let support = Shared::downgrade(ast.shared_support());
         let copy = ast.clone_functions_only();
-        let live = owners(&engine);
+        let live = owners(&owner);
         assert!(live > baseline);
         let mut program = Program {
-            engine: engine.clone(),
+            owner,
             ast: Some(ast),
         };
         evaluate_program(&mut program).unwrap();
         assert!(support.upgrade().is_some());
-        assert_eq!(owners(&engine), live);
+        assert_eq!(owners(&program.owner), live);
         drop(copy);
         assert!(support.upgrade().is_none());
-        assert_eq!(owners(&engine), baseline);
+        assert_eq!(owners(&program.owner), baseline);
     }
 
     #[test]
     fn neutral_reconstruction_keeps_prior_support_alive() {
-        let engine = retained();
+        let owner = retained();
         let source = snapshot(
             "struct State { value: i64 }\n\
              #[preview] pub fn sample() -> iced::Element<()> {\n\
@@ -230,36 +218,35 @@ mod top_level {
              }\n\
              fn answer() -> i64 { 42 }",
         );
-        let ast = crate::package::Compiler::new(&engine)
-            .compile_package_snapshot(&source)
-            .unwrap();
+        let ast = owner.compiler().compile_package_snapshot(&source).unwrap();
         let first_support = Shared::downgrade(ast.shared_support());
         assert!(has_own_support(&ast));
         // A live AST copy keeps the first generation's support alive across
-        // the reconstruction and the retirement of its engine.
+        // the reconstruction and the retirement of its owner.
         let first_copy = ast.clone_functions_only();
         let mut program = Program {
-            engine: engine.clone(),
+            owner: owner.clone(),
             ast: Some(ast),
         };
         evaluate_program(&mut program).unwrap();
-        let native = engine
-            .reconstruct_imported_native(&account::tests::carrier_bytes(&[]))
+        let native = owner
+            .native()
+            .reconstruct(&account::tests::carrier_bytes(&[]))
             .unwrap();
-        let replacement = compiler();
-        let replacement = replacement.retain_imported_native(native).unwrap();
+        let replacement = Owner::new(compiler(), native);
         drop(program);
-        drop(engine);
+        drop(owner);
         assert!(first_support.upgrade().is_some());
         let reconstructed = owners(&replacement);
 
-        let ast = crate::package::Compiler::new(&replacement)
+        let ast = replacement
+            .compiler()
             .compile_package_snapshot(&source)
             .unwrap();
         let second_support = Shared::downgrade(ast.shared_support());
         let second_copy = ast.clone_functions_only();
         let mut program = Program {
-            engine: replacement.clone(),
+            owner: replacement.clone(),
             ast: Some(ast),
         };
         evaluate_program(&mut program).unwrap();
@@ -275,58 +262,60 @@ mod top_level {
 
     #[test]
     fn generated_top_level_retires_initial_support_with_its_last_executable() {
-        let engine = retained();
+        let owner = retained();
         let mut cache = Cache::new();
-        let baseline = owners(&engine);
+        let baseline = owners(&owner);
         let source = "struct State { value: i64 }\n\
             #[preview] pub fn sample() -> iced::Element<()> {\n\
                 let state = State { value: 7 };\n\
                 panic!(\"not invoked\");\n\
             }";
-        let (initial, ast) = crate::package::Compiler::new(&engine)
+        let (initial, ast) = owner
+            .compiler()
             .compile_package_snapshot_generation_with_top_level(&snapshot(source), Some(&mut cache))
             .unwrap();
         assert!(has_own_support(&ast));
         let support = Shared::downgrade(ast.shared_support());
-        let initial_owners = owners(&engine);
+        let initial_owners = owners(&owner);
         assert!(initial_owners > baseline);
-        let initial = std::rc::Rc::new(initial.bind(&engine, preview_runtime()).unwrap());
+        let initial = std::rc::Rc::new(initial.bind(owner.engine(), preview_runtime()).unwrap());
         let last_good = initial.clone();
         let mut program = Program {
-            engine: engine.clone(),
+            owner,
             ast: Some(ast),
         };
         evaluate_program(&mut program).unwrap();
         assert!(program.ast.is_none());
         assert!(support.upgrade().is_some());
-        assert_eq!(owners(&engine), initial_owners);
+        assert_eq!(owners(&program.owner), initial_owners);
 
-        let Outcome::Compiled(resident) = engine
-            .compile_package_snapshot_resident_plain(
-                &snapshot(&source.replace("7", "8")),
-                &mut cache,
-            )
+        let Outcome::Compiled(resident) = program
+            .owner
+            .compile_resident(&snapshot(&source.replace("7", "8")), &mut cache)
             .unwrap()
         else {
             panic!("the resident edit has no new native requirement");
         };
-        let overlapping = owners(&engine);
+        let overlapping = owners(&program.owner);
         assert!(overlapping > initial_owners);
         drop(initial);
         assert!(support.upgrade().is_some());
-        assert_eq!(owners(&engine), overlapping);
+        assert_eq!(owners(&program.owner), overlapping);
         drop(last_good);
         assert!(support.upgrade().is_none());
-        assert_eq!(owners(&engine), overlapping - (initial_owners - baseline));
+        assert_eq!(
+            owners(&program.owner),
+            overlapping - (initial_owners - baseline)
+        );
         drop(resident);
-        assert_eq!(owners(&engine), baseline);
+        assert_eq!(owners(&program.owner), baseline);
         // The original runner Program remains live after resident replacement.
         assert!(program.ast.is_none());
         assert!(evaluate_program(&mut program)
             .unwrap_err()
             .to_string()
             .contains("already evaluated"));
-        assert_eq!(owners(&engine), baseline);
+        assert_eq!(owners(&program.owner), baseline);
     }
 
     #[test]
@@ -341,14 +330,17 @@ mod top_level {
                 false,
             ),
         ] {
-            let engine = Shared::new(Engine::new());
-            let ast = crate::package::Compiler::new(&engine)
+            let owner = Owner::new(
+                Engine::new(),
+                account::Native::transform(account::tests::carrier()),
+            );
+            let ast = crate::package::Compiler::new(owner.engine())
                 .compile(source)
                 .unwrap();
             let functions = Shared::downgrade(ast.shared_lib());
             let support = Shared::downgrade(ast.shared_support());
             let mut program = Program {
-                engine,
+                owner,
                 ast: Some(ast),
             };
             let result = evaluate_program(&mut program);
@@ -367,9 +359,9 @@ mod top_level {
 
     #[test]
     fn escaped_callback_keeps_support_charged_and_observes_later_constants() {
-        let engine = retained();
+        let owner = retained();
         let mut cache = Cache::new();
-        let baseline = owners(&engine);
+        let baseline = owners(&owner);
         let source = "struct State { value: i64 }\n\
             #[preview] pub fn sample() -> iced::Element<()> {\n\
                 let state = State { value: 7 };\n\
@@ -380,42 +372,49 @@ mod top_level {
             let callback = answer;\n\
             const LATER: i64 = 42;\n\
             callback";
-        let (candidate, ast) = crate::package::Compiler::new(&engine)
+        let (candidate, ast) = owner
+            .compiler()
             .compile_package_snapshot_generation_with_top_level(&snapshot(source), Some(&mut cache))
             .unwrap();
         assert!(has_own_support(&ast));
-        let support = Shared::downgrade(ast.shared_support());
-        let callback = engine.eval_ast::<crate::FnPtr>(&ast).unwrap();
-        let live = owners(&engine);
-        drop(ast);
+        // Its placement for a debugger holds the native as well.
         drop(candidate);
+        let support = Shared::downgrade(ast.shared_support());
+        let callback = owner.engine().eval_ast::<crate::FnPtr>(&ast).unwrap();
+        let live = owners(&owner);
+        drop(ast);
         assert!(support.upgrade().is_some());
-        assert_eq!(owners(&engine), live);
+        assert_eq!(owners(&owner), live);
         assert_eq!(
-            callback.call::<i64>(&engine, &AST::empty(), ()).unwrap(),
+            callback
+                .call::<i64>(owner.engine(), &AST::empty(), ())
+                .unwrap(),
             42
         );
         drop(callback);
         assert!(support.upgrade().is_none());
-        assert_eq!(owners(&engine), baseline);
+        assert_eq!(owners(&owner), baseline);
     }
 
     #[test]
     fn copied_support_functions_keep_one_receipt_after_ast_and_module_merges() {
-        let engine = retained();
+        let owner = retained();
         let mut cache = Cache::new();
-        let baseline = owners(&engine);
+        let baseline = owners(&owner);
         let source = "struct State { value: i64 }\n\
             #[preview] pub fn sample() -> iced::Element<()> {\n\
                 let state = State { value: 7 };\n\
                 panic!(\"not invoked\");\n\
             }";
-        let (candidate, ast) = crate::package::Compiler::new(&engine)
+        let (candidate, ast) = owner
+            .compiler()
             .compile_package_snapshot_generation_with_top_level(&snapshot(source), Some(&mut cache))
             .unwrap();
         assert!(has_own_support(&ast));
+        // Its placement for a debugger holds the native as well.
+        drop(candidate);
         let original = Shared::downgrade(ast.shared_support());
-        let live = owners(&engine);
+        let live = owners(&owner);
         let functions = ast.clone_functions_only();
         let merged = AST::empty().merge(&functions);
         let mut module = crate::Module::new();
@@ -427,8 +426,7 @@ mod top_level {
             .map(|(function, _)| function.clone())
             .collect();
         assert!(!copied.is_empty());
-        assert_eq!(owners(&engine), live);
-        drop(candidate);
+        assert_eq!(owners(&owner), live);
         drop(ast);
         drop(functions);
         drop(merged);
@@ -438,20 +436,21 @@ mod top_level {
             "the outer support module retired"
         );
         assert_eq!(
-            owners(&engine),
+            owners(&owner),
             live,
             "copied closures still own their models"
         );
         drop(copied);
-        assert_eq!(owners(&engine), baseline);
+        assert_eq!(owners(&owner), baseline);
     }
 
     #[test]
     fn empty_support_receipt_retires_with_the_executable() {
-        let engine = retained();
+        let owner = retained();
         let mut cache = Cache::new();
-        let baseline = owners(&engine);
-        let (candidate, ast) = crate::package::Compiler::new(&engine)
+        let baseline = owners(&owner);
+        let (candidate, ast) = owner
+            .compiler()
             .compile_package_snapshot_generation_with_top_level(
                 &snapshot(
                     "#[preview] pub fn sample() -> iced::Element<()> { panic!(\"not invoked\") }",
@@ -460,14 +459,14 @@ mod top_level {
             )
             .unwrap();
         assert!(!has_own_support(&ast));
-        assert!(owners(&engine) > baseline);
+        assert!(owners(&owner) > baseline);
         drop(candidate);
         // The `Debug` ops every program carries for a debugger read the
         // models through the program's support, which the AST holds.
         #[cfg(not(feature = "debugging"))]
-        assert_eq!(owners(&engine), baseline);
+        assert_eq!(owners(&owner), baseline);
         drop(ast);
-        assert_eq!(owners(&engine), baseline);
+        assert_eq!(owners(&owner), baseline);
     }
 }
 
@@ -575,38 +574,34 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
     let mut cache = Cache::new();
     let _definitions =
         runner::install_retained(&mut engine, plan.leak(), &[], &mut native).unwrap();
-    let engine = engine.retain_imported_native(native).unwrap();
-    let before = owners(&engine);
+    let owner = Owner::new(engine, native);
+    let before = owners(&owner);
     let mut candidates = Vec::new();
     for text in [original.to_owned(), original.replace("(7)", "(8)")] {
-        let Outcome::Compiled(compiled) = engine
-            .compile_package_snapshot_resident_plain(&snapshot(&text), &mut cache)
+        let Outcome::Compiled(compiled) = owner
+            .compile_resident(&snapshot(&text), &mut cache)
             .unwrap()
         else {
             panic!("the checked I32 native instance covers both actual snapshots");
         };
         let (candidate, carrier, coverage) = compiled.into_parts();
-        assert_eq!(
-            carrier,
-            *engine.imported_native().unwrap().carrier().identity()
-        );
+        assert_eq!(carrier, *owner.native().carrier().identity());
         assert_ne!(coverage, [0; 32]);
         assert_eq!(candidate.source().entry_source().text(), text);
         candidates.push(candidate);
     }
     assert_ne!(candidates[0].id(), candidates[1].id());
-    let retained = owners(&engine);
+    let retained = owners(&owner);
     assert!(retained > before);
     let changed = original.replace("(7)", "(true)");
     assert!(matches!(
-        engine.compile_package_snapshot_resident_plain(&snapshot(&changed), &mut cache),
+        owner.compile_resident(&snapshot(&changed), &mut cache),
         Err(Error::Source(_))
     ));
-    assert_eq!(owners(&engine), retained);
+    assert_eq!(owners(&owner), retained);
     // A universe runner, which prepares nothing, reports the same use as
     // the program's error where the program makes it (#863).
-    let Err(Error::Source(error)) = engine.compile_package_snapshot_covered(&snapshot(&changed))
-    else {
+    let Err(Error::Source(error)) = owner.compile_covered(&snapshot(&changed)) else {
         panic!("a use at types the carrier lacks is a source error");
     };
     let report = error.to_string();
@@ -614,9 +609,9 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
         report.contains("this use of a crate is not available in this prebuilt runner"),
         "{report}"
     );
-    assert_eq!(owners(&engine), retained);
+    assert_eq!(owners(&owner), retained);
     drop(candidates);
-    assert_eq!(owners(&engine), before);
+    assert_eq!(owners(&owner), before);
 }
 
 /// A save that misses a structural row of a type the running build holds
@@ -626,13 +621,13 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
 fn a_save_that_misses_a_resident_row_is_refused_at_its_operation() {
     let mut engine = compiler();
     crate::package::compile::captured::native_tests::structure(&mut engine);
-    let engine = engine
-        .retain_imported_native(account::Native::transform(account::tests::carrier()))
-        .unwrap();
+    let owner = Owner::new(
+        engine,
+        account::Native::transform(account::tests::carrier()),
+    );
     let mut cache = Cache::new();
     let source = "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }";
-    let Err(Error::Source(error)) =
-        engine.compile_package_snapshot_resident_plain(&native_snapshot(source), &mut cache)
+    let Err(Error::Source(error)) = owner.compile_resident(&native_snapshot(source), &mut cache)
     else {
         panic!("a resident miss on a save is refused, never prepared");
     };
@@ -647,14 +642,11 @@ fn a_save_that_misses_a_resident_row_is_refused_at_its_operation() {
 
 #[test]
 fn plain_resident_compilation_takes_a_main_with_no_application_semantics() {
-    let engine = retained();
+    let owner = retained();
     let mut cache = Cache::new();
-    let before = owners(&engine);
-    let Outcome::Compiled(compiled) = engine
-        .compile_package_snapshot_resident_plain(
-            &snapshot("fn main() { let value = 1 + 2; }"),
-            &mut cache,
-        )
+    let before = owners(&owner);
+    let Outcome::Compiled(compiled) = owner
+        .compile_resident(&snapshot("fn main() { let value = 1 + 2; }"), &mut cache)
         .unwrap()
     else {
         panic!("a program with no native requirement needs no preparation");
@@ -662,10 +654,10 @@ fn plain_resident_compilation_takes_a_main_with_no_application_semantics() {
     let (compiled, top_level) = compiled.with_top_level();
     let (candidate, ..) = compiled.into_parts();
     drop((candidate, top_level));
-    assert_eq!(owners(&engine), before);
+    assert_eq!(owners(&owner), before);
     // A universe runner reports a native miss as the program's error.
     assert!(matches!(
-        engine.compile_package_snapshot_covered(&native_snapshot(
+        owner.compile_covered(&native_snapshot(
             "pub fn sample() -> i64 { native::new_function() }"
         )),
         Err(Error::Source(_))
@@ -673,20 +665,20 @@ fn plain_resident_compilation_takes_a_main_with_no_application_semantics() {
     // A save's native miss is refused, never prepared (D1157.3), as a
     // source error is the program's own.
     assert!(matches!(
-        engine.compile_package_snapshot_resident_plain(
+        owner.compile_resident(
             &native_snapshot("pub fn sample() -> i64 { native::new_function() }"),
             &mut cache
         ),
         Err(Error::Source(_))
     ));
     assert!(matches!(
-        engine.compile_package_snapshot_resident_plain(
+        owner.compile_resident(
             &native_snapshot("pub fn sample() -> i64 { misspelled() }"),
             &mut cache
         ),
         Err(Error::Source(_))
     ));
-    assert_eq!(owners(&engine), before);
+    assert_eq!(owners(&owner), before);
 }
 
 /// A two-source package, its entry `main`.
@@ -717,24 +709,18 @@ fn package_of(main: &str, model: &str) -> crate::package::snapshot::Snapshot {
 /// share, where each evicted the others' parses and parsed again (#2698).
 #[test]
 fn a_save_parses_no_inline_module_of_a_file_it_kept() {
-    let engine = retained();
+    let owner = retained();
     let mut cache = Cache::new();
     let main = "// rawr\nmod model;\nmod inner {\n    pub fn one() -> i64 { 1 }\n}\n\
         mod outer {\n    pub fn two() -> i64 { super::inner::one() + 1 }\n}\n\
         fn main() {\n    println!(\"{}\", model::value() + outer::two());\n}\n";
     let started = package(main);
-    let Outcome::Compiled(_) = engine
-        .compile_package_snapshot_resident_plain(&started, &mut cache)
-        .unwrap()
-    else {
+    let Outcome::Compiled(_) = owner.compile_resident(&started, &mut cache).unwrap() else {
         panic!("a program with no native requirement needs no preparation");
     };
     let before = cache.parsed();
     let saved = package_of(main, "// rawr\npub fn value() -> i64 { 42 }\n");
-    let Outcome::Compiled(_) = engine
-        .compile_package_snapshot_resident_plain(&saved, &mut cache)
-        .unwrap()
-    else {
+    let Outcome::Compiled(_) = owner.compile_resident(&saved, &mut cache).unwrap() else {
         panic!("the save compiles");
     };
     assert_eq!(
@@ -751,15 +737,12 @@ fn a_save_parses_no_inline_module_of_a_file_it_kept() {
 #[cfg(feature = "debugging")]
 #[test]
 fn an_evaluation_leaves_the_runner_s_cache_as_the_save_left_it() {
-    let engine = retained();
+    let owner = retained();
     let mut cache = Cache::new();
     let main = "// rawr\nmod model;\nfn main() {\n    let value = model::value();\n    \
         println!(\"{value}\");\n}\n";
     let saved = package(main);
-    let Outcome::Compiled(_) = engine
-        .compile_package_snapshot_resident_plain(&saved, &mut cache)
-        .unwrap()
-    else {
+    let Outcome::Compiled(_) = owner.compile_resident(&saved, &mut cache).unwrap() else {
         panic!("a program with no native requirement needs no preparation");
     };
     let counts = |cache: &Cache| (cache.parsed(), cache.revealed(), cache.lowered());
@@ -776,14 +759,12 @@ fn an_evaluation_leaves_the_runner_s_cache_as_the_save_left_it() {
             &main.replace("    println!", "    { let _ = value + 1; }\n    println!"),
         )
         .unwrap();
-    crate::package::Compiler::new(&engine)
+    owner
+        .compiler()
         .compile_package_snapshot_with_positions(&spliced, Some(&parses))
         .unwrap_or_else(|error| panic!("the evaluated code compiles: {error}"));
     assert_eq!(counts(&cache), after_save, "the evaluation keeps nothing");
-    let Outcome::Compiled(_) = engine
-        .compile_package_snapshot_resident_plain(&saved, &mut cache)
-        .unwrap()
-    else {
+    let Outcome::Compiled(_) = owner.compile_resident(&saved, &mut cache).unwrap() else {
         panic!("the same save compiles again");
     };
     // A runner's lowering keys read the facades registered in the process,

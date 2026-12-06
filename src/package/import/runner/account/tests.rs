@@ -1,4 +1,5 @@
 use super::{Attempt, Axis, Native, Receipt, Refusal};
+use crate::package::import::resident::Owner;
 use crate::{host, host::ImportAllocation as _, package::import::runner, Engine};
 use rawr_import::{runner::manifest::Carrier, surface::identity};
 use std::sync::{Arc, Barrier};
@@ -21,21 +22,17 @@ fn reconstructed_native_shares_the_latch_without_a_baseline_chain() {
     let native = Native::decode(&carrier_bytes(&[])).unwrap();
     let baseline = Arc::downgrade(&native.inner);
     let receipt = native.attempt().unwrap().finish();
-    let engine = Engine::new().retain_imported_native(native).unwrap();
-    let replacement = engine
-        .reconstruct_imported_native(&carrier_bytes(&[]))
-        .unwrap();
-    drop(engine);
+    let owner = Owner::new(Engine::new(), native);
+    let replacement = owner.native().reconstruct(&carrier_bytes(&[])).unwrap();
+    drop(owner);
     // The live receipt keeps the original metadata; the replacement doesn't.
     assert!(baseline.upgrade().is_some());
     drop(receipt);
     assert!(baseline.upgrade().is_none());
     let replacement_baseline = Arc::downgrade(&replacement.inner);
-    let engine = Engine::new().retain_imported_native(replacement).unwrap();
-    let next = engine
-        .reconstruct_imported_native(&carrier_bytes(&[]))
-        .unwrap();
-    drop(engine);
+    let owner = Owner::new(Engine::new(), replacement);
+    let next = owner.native().reconstruct(&carrier_bytes(&[])).unwrap();
+    drop(owner);
     assert!(replacement_baseline.upgrade().is_none());
     // A refusal in the newest compiler latches the whole chain's account.
     let mut attempt = next.attempt().unwrap();
@@ -44,20 +41,13 @@ fn reconstructed_native_shares_the_latch_without_a_baseline_chain() {
 }
 
 #[test]
-fn reconstructed_native_preserves_decode_error_and_requires_original_ownership() {
-    let engine = Engine::new();
-    assert!(matches!(
-        engine.reconstruct_imported_native(&carrier_bytes(&[])),
-        Err(runner::Error::NativeOwner)
-    ));
-
+fn reconstructed_native_preserves_decode_error() {
     let native = Native::transform(carrier());
-    let engine = engine.retain_imported_native(native).unwrap();
     assert!(matches!(
-        engine.reconstruct_imported_native(b"invalid manifest"),
+        native.reconstruct(b"invalid manifest"),
         Err(runner::Error::Manifest(_))
     ));
-    assert_eq!(engine.imported_native().unwrap().first_refusal(), None);
+    assert_eq!(native.first_refusal(), None);
 }
 
 #[test]
@@ -167,7 +157,7 @@ fn retained_install_authenticates_structural_rows() {
 }
 
 fn runtime_fixture() -> (
-    Engine,
+    Owner,
     Box<[host::facade::Definition]>,
     runner::StructuralRow,
 ) {
@@ -175,9 +165,8 @@ fn runtime_fixture() -> (
     let mut native = Native::transform(carrier);
     let mut engine = Engine::new();
     let definitions = runner::install_retained(&mut engine, plan(), &[], &mut native).unwrap();
-    engine.set_imported_native(native);
     (
-        engine,
+        Owner::new(engine, native),
         definitions,
         runner::StructuralRow::new(
             "native",
@@ -276,14 +265,14 @@ fn installed_definitions_come_after_the_facades_whose_types_they_name() {
 
 #[test]
 fn runtime_scope_binds_authenticated_rows_and_refuses_a_duplicate_binding() {
-    let (engine, definitions, structural) = runtime_fixture();
-    let mut live = engine.begin_imported_runtime().unwrap();
+    let (owner, definitions, structural) = runtime_fixture();
+    let mut live = runner::Runtime::begin(&owner).unwrap();
     live.authenticate_structural(&definitions, &[structural])
         .unwrap();
     let registry = bind_runtime(&live, &definitions);
     live.finish(registry).unwrap();
 
-    let mut scope = engine.begin_imported_runtime().unwrap();
+    let mut scope = runner::Runtime::begin(&owner).unwrap();
     scope
         .authenticate_structural(&definitions, &[structural])
         .unwrap();
@@ -304,20 +293,18 @@ fn runtime_scope_binds_authenticated_rows_and_refuses_a_duplicate_binding() {
 
 #[test]
 fn native_account_runtime_cannot_finish_incomplete_authentication() {
-    let mut engine = Engine::new();
-    engine.set_imported_native(Native::transform(carrier()));
-    let native = engine.imported_native().unwrap();
+    let owner = Owner::new(Engine::new(), Native::transform(carrier()));
+    let native = owner.native();
     let before = native.owners();
-    let scope = engine.begin_imported_runtime().unwrap();
+    let scope = runner::Runtime::begin(&owner).unwrap();
     assert!(scope.finish(host::runtime::Registry::new()).is_err());
     assert_eq!(native.owners(), before);
 }
 
 #[test]
 fn structural_row_outside_the_manifest_panics() {
-    let (engine, definitions, structural) = runtime_fixture();
-    let native = engine.imported_native().unwrap();
-    let mut attempt = native.attempt().unwrap();
+    let (owner, definitions, structural) = runtime_fixture();
+    let mut attempt = owner.native().attempt().unwrap();
     // A row the empty carrier lacks is a rawr bug, so it panics.
     let missing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ =
@@ -381,11 +368,10 @@ fn arithmetic_refusal_suppresses_every_later_admission_and_keeps_the_first_cause
 
 #[test]
 fn native_account_runtime_scope_types_only_arithmetic_refusal() {
-    let mut engine = Engine::new();
-    engine.set_imported_native(Native::transform(carrier()));
-    let native = engine.imported_native().unwrap();
+    let owner = Owner::new(Engine::new(), Native::transform(carrier()));
+    let native = owner.native();
     let before = native.owners();
-    let scope = engine.begin_imported_runtime().unwrap();
+    let scope = runner::Runtime::begin(&owner).unwrap();
     assert_eq!(native.owners(), before + 1);
     drop(scope);
     assert_eq!(native.owners(), before);
@@ -395,7 +381,7 @@ fn native_account_runtime_scope_types_only_arithmetic_refusal() {
     assert!(attempt.retain_checked(Some(1), None).is_err());
     drop(attempt);
     assert!(matches!(
-        engine.begin_imported_runtime(),
+        runner::Runtime::begin(&owner),
         Err(host::runtime::Error::ImportedAllocation)
     ));
     assert_eq!(native.owners(), before);

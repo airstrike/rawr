@@ -18,25 +18,25 @@ pub struct Runtime<'engine> {
     allocation: account::Attempt,
 }
 
-impl crate::Engine {
-    /// Begin binding one runtime against this engine's retained native metadata.
-    #[doc(hidden)]
-    pub fn begin_imported_runtime(&self) -> Result<Runtime<'_>, host::runtime::Error> {
-        let native = self.imported_native().ok_or_else(|| {
-            host::runtime::Error::profile("generated runtime has no retained native owner")
-        })?;
+impl<'engine> Runtime<'engine> {
+    /// Begin binding one runtime against `owner`'s native metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`host::runtime::Error::ImportedAllocation`] once the native
+    /// account has latched a refusal.
+    pub fn begin(owner: &'engine super::resident::Owner) -> Result<Self, host::runtime::Error> {
+        let native = owner.native();
         let allocation = native
             .attempt()
             .map_err(|_| host::runtime::Error::ImportedAllocation)?;
-        Ok(Runtime {
+        Ok(Self {
             native,
             structural: None,
             allocation,
         })
     }
-}
 
-impl Runtime<'_> {
     /// Authenticate temporary structural rows and reserve their runtime copies.
     pub fn authenticate_structural(
         &mut self,
@@ -1716,9 +1716,6 @@ impl From<facade::Form> for host::type_def::Form {
 /// program's.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// A replacement compiler has no original child allocation owner.
-    #[error("native reconstruction requires retained compiler ownership")]
-    NativeOwner,
     /// Importer plan decoding or semantic allocation failed.
     #[error(transparent)]
     Surface(#[from] rawr_import::surface::Error),

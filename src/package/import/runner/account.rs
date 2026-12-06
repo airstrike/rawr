@@ -167,19 +167,6 @@ impl Native {
     }
 }
 
-impl crate::Engine {
-    /// Reconstruct a fresh compiler's metadata under this child's latch.
-    ///
-    /// Each compiler keeps its own carrier, facades and module cache. This shares
-    /// only the latch and grants no artifact or reuse authority.
-    #[doc(hidden)]
-    pub fn reconstruct_imported_native(&self, manifest: &[u8]) -> Result<Native, super::Error> {
-        self.imported_native()
-            .ok_or(super::Error::NativeOwner)?
-            .reconstruct(manifest)
-    }
-}
-
 impl Attempt {
     /// A scope in a fresh account that shares no native owner.
     pub(super) fn fresh() -> Self {

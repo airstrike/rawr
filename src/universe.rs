@@ -41,29 +41,32 @@ pub use program::{Program, Reloader};
 
 use crate::host::facade::Definition;
 use crate::host::runtime::Registry;
-use crate::{host, package, Access, Engine, Shared};
+use crate::package::import::resident;
+use crate::{host, package, Access};
 
 /// The generated bindings a binary links: what installs them in an engine
 /// and binds their runtime. A generated runner implements it over its own
 /// adapters.
 pub trait Bindings {
     /// A new engine with the bindings installed, whose programs may reach
-    /// `access` (D683.4), and the facades the runtime binds.
+    /// `access` (D683.4), owned with the native metadata they were
+    /// installed from, and the facades the runtime binds.
     ///
     /// # Errors
     ///
     /// Returns the error installing the bindings gave.
-    fn engine(&self, access: Access) -> std::io::Result<(Shared<Engine>, Box<[Definition]>)>;
+    fn engine(&self, access: Access) -> std::io::Result<(resident::Owner, Box<[Definition]>)>;
 
-    /// The runtime that binds the facades `engine` was given, which each
-    /// generation the engine compiles binds a generation of (D475.2).
+    /// The runtime that binds the facades `owner`'s engine was given,
+    /// which each generation the engine compiles binds a generation of
+    /// (D475.2).
     ///
     /// # Errors
     ///
     /// Returns the error binding the runtime gave.
     fn runtime(
         &self,
-        engine: &Engine,
+        owner: &resident::Owner,
         definitions: &[Definition],
     ) -> Result<Registry, host::runtime::Error>;
 }
@@ -75,7 +78,7 @@ pub trait Bindings {
 /// The program it loads last is the one this thread runs: native code's
 /// calls reach one program at a time.
 pub struct Universe {
-    engine: Shared<Engine>,
+    owner: resident::Owner,
     /// The runtime the first program binds. Each later one binds a next
     /// generation of it.
     runtime: RefCell<Option<Registry>>,
@@ -93,12 +96,12 @@ impl Universe {
     ///
     /// Returns the error installing or binding the bindings gave.
     pub fn new(bindings: &dyn Bindings, access: Access) -> Result<Self, Error> {
-        let (engine, definitions) = bindings.engine(access).map_err(Error::Install)?;
+        let (owner, definitions) = bindings.engine(access).map_err(Error::Install)?;
         let runtime = bindings
-            .runtime(&engine, &definitions)
+            .runtime(&owner, &definitions)
             .map_err(Error::Runtime)?;
         Ok(Self {
-            engine,
+            owner,
             runtime: RefCell::new(Some(runtime)),
             #[cfg(feature = "browser-debugger")]
             inspector: None,
@@ -163,7 +166,8 @@ impl Universe {
         &mut self,
         output: impl Fn(crate::Output, &str) + Send + Sync + 'static,
     ) -> bool {
-        Shared::get_mut(&mut self.engine)
+        self.owner
+            .engine_mut()
             .map(|engine| engine.on_output(output))
             .is_some()
     }
@@ -175,7 +179,7 @@ impl Universe {
     /// universe's alone; `false` once a program shares it.
     #[cfg(feature = "browser-debugger")]
     pub fn attach(&mut self, inspector: crate::inspect::Inspector) -> bool {
-        let Some(engine) = Shared::get_mut(&mut self.engine) else {
+        let Some(engine) = self.owner.engine_mut() else {
             return false;
         };
         inspector.attach(engine);
@@ -202,15 +206,15 @@ pub fn package_files(path: &Path) -> Result<Vec<(PathBuf, Box<str>)>, Error> {
     program::Sources::read(path).map(program::Sources::into_files)
 }
 
-/// Compile `snapshot` against `engine`'s bindings alone, as a universe
+/// Compile `snapshot` against `owner`'s bindings alone, as a universe
 /// runner compiles a snippet: a native call they don't cover is
 /// [`Error::Uncovered`], at the place the program makes it.
 fn compile(
-    engine: &Shared<Engine>,
+    owner: &resident::Owner,
     snapshot: &package::snapshot::Snapshot,
 ) -> Result<crate::reload::Candidate, Error> {
-    match engine
-        .compile_covered(snapshot, None, false)
+    match owner
+        .covered(snapshot, None, false)
         .map_err(Error::compile)?
     {
         Ok(compiled) => {

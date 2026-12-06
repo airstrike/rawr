@@ -628,7 +628,8 @@ mod tests {
     ) -> (Vec<Value>, String) {
         evaluated_on(
             crate::Engine::new(),
-            crate::Shared::new,
+            #[cfg(feature = "rust-import")]
+            None,
             program,
             (line, frame),
             codes,
@@ -640,15 +641,28 @@ mod tests {
     /// compiles it on that engine.
     fn evaluated_on(
         mut engine: crate::Engine,
-        finish: impl FnOnce(crate::Engine) -> crate::Shared<crate::Engine>,
+        #[cfg(feature = "rust-import")] native: Option<
+            crate::package::import::runner::account::Native,
+        >,
         program: &str,
         at: (usize, usize),
         codes: &[&str],
     ) -> (Vec<Value>, String) {
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
         let probe = Probe::register(&mut engine, at, codes);
-        let engine = finish(engine);
+        #[cfg(feature = "rust-import")]
+        let (engine, owner) = match native {
+            Some(native) => {
+                let owner = crate::package::import::resident::Owner::new(engine, native);
+                (owner.engine().clone(), Some(owner))
+            }
+            None => (crate::Shared::new(engine), None),
+        };
+        #[cfg(not(feature = "rust-import"))]
+        let engine = crate::Shared::new(engine);
         let compiler = crate::package::Compiler::new(&engine);
+        #[cfg(feature = "rust-import")]
+        let compiler = owner.as_ref().map_or(compiler, |owner| owner.compiler());
         let (ast, positions) = compiler
             .compile_package_snapshot_with_positions(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1076,11 +1090,7 @@ fn main() {
 ";
         let (answers, printed) = evaluated_on(
             crate::package::compile::captured::tests::compiler(),
-            |engine| {
-                engine
-                    .retain_imported_native(echo_native())
-                    .expect("a fresh compiler retains a native surface")
-            },
+            Some(echo_native()),
             program,
             (6, 0),
             &["count + 1"],
@@ -1121,7 +1131,7 @@ fn main() {
     }
 
     /// [`evaluated`] on `engine` as a runner runs `program`: its compiler
-    /// retains [`echo_native`], and the program runs bound to a runtime
+    /// owns [`echo_native`], and the program runs bound to a runtime
     /// whose one adapter is `echo::<i64>`'s, as the runner's build was
     /// compiled.
     #[cfg(feature = "rust-import")]
@@ -1134,11 +1144,10 @@ fn main() {
         use crate::package::compile::captured::tests::native_facade;
         use rawr_import::classify::representability::convert::{Builtin, Type};
         let probe = Probe::register(&mut engine, (line, 0), codes);
-        let engine = engine
-            .retain_imported_native(echo_native())
-            .expect("a fresh compiler retains a native surface");
+        let owner = crate::package::import::resident::Owner::new(engine, echo_native());
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
-        let (candidate, ast) = crate::package::Compiler::new(&engine)
+        let (candidate, ast) = owner
+            .compiler()
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = Arc::clone(
@@ -1165,7 +1174,7 @@ fn main() {
         let mut registry = crate::host::runtime::Registry::new();
         registry.install(runtime.finish()).unwrap();
         let bootstrap = candidate
-            .bind(&engine, registry)
+            .bind(owner.engine(), registry)
             .unwrap_or_else(|error| panic!("{error}"));
         let _ = bootstrap
             .invoke_main()

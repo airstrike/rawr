@@ -10,6 +10,7 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use super::{compile, Error, Outcome, Universe};
 use crate::features::Enabled;
 use crate::host::runtime::Registry;
+use crate::package::import::resident;
 use crate::package::snapshot::Snapshot;
 use crate::{future, island, reload, Dynamic, Engine, Shared};
 
@@ -51,7 +52,7 @@ pub struct Reloader {
 
 /// What the program and its reloaders share.
 struct State {
-    engine: Shared<Engine>,
+    owner: resident::Owner,
     /// The crate root.
     entry: PathBuf,
     /// Whether a reload rereads the package from disk.
@@ -163,16 +164,16 @@ impl Program {
             features,
         } = sources;
         let snapshot = Snapshot::new(entry.clone(), files.clone())?.with_features(features.clone());
-        let candidate = compile(&universe.engine, &snapshot)?;
+        let candidate = compile(&universe.owner, &snapshot)?;
         #[cfg(feature = "browser-debugger")]
         let candidate = placed(universe.inspector.as_ref(), candidate);
         let generation = candidate.generation().clone();
-        let bootstrap = bind(&universe.engine, candidate, universe.bind_runtime())?;
+        let bootstrap = bind(universe.owner.engine(), candidate, universe.bind_runtime())?;
         bootstrap.evaluate_top_level().map_err(Error::Evaluate)?;
         island::publish(bootstrap);
         Ok(Self {
             state: Arc::new(State {
-                engine: universe.engine.clone(),
+                owner: universe.owner.clone(),
                 entry,
                 on_disk,
                 features,
@@ -213,7 +214,7 @@ impl Program {
     /// program. A program with no `main` ends at once with 0.
     #[must_use]
     pub fn run(&self) -> i32 {
-        let engine = std::panic::AssertUnwindSafe(&*self.state.engine);
+        let engine = std::panic::AssertUnwindSafe(&**self.state.owner.engine());
         std::panic::catch_unwind(|| run_main(&engine)).unwrap_or(101)
     }
 
@@ -339,7 +340,7 @@ impl Reloader {
         future::offer(move || {
             #[cfg(feature = "browser-debugger")]
             let candidate = placed(state.inspector.as_ref(), candidate);
-            match swap(&state.engine, candidate) {
+            match swap(state.owner.engine(), candidate) {
                 Ok(admission) => admitted(state, admission),
                 Err(error) => {
                     state.said(Outcome::Failed {
@@ -372,7 +373,7 @@ impl State {
         let snapshot = Snapshot::new(self.entry.clone(), files.to_vec())
             .map_err(|error| failed(error.into()))?
             .with_features(self.features.clone());
-        let candidate = compile(&self.engine, &snapshot).map_err(failed)?;
+        let candidate = compile(&self.owner, &snapshot).map_err(failed)?;
         if let Some(reason) = island::refusal(&current.generation, &candidate) {
             return Err(Outcome::Restarting { reason });
         }

@@ -37,13 +37,14 @@ pub struct Compiler<'engine> {
 }
 
 impl<'engine> Compiler<'engine> {
-    /// A compiler for `engine`, lending the native metadata it retains.
+    /// A compiler for `engine`, lending no native metadata: a runner's
+    /// compiler is its [`resident::Owner`](crate::package::import::resident::Owner)'s.
     #[must_use]
     pub const fn new(engine: &'engine Engine) -> Self {
         Self {
             engine,
             #[cfg(feature = "rust-import")]
-            native: engine.imported_native(),
+            native: None,
         }
     }
 

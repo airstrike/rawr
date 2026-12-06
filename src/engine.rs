@@ -154,10 +154,6 @@ pub struct Engine {
     /// Set by the first compile that calls an exported item, after which
     /// the exports can't change (D494 item 15).
     pub(crate) exports_frozen: core::sync::atomic::AtomicBool,
-    /// Actual generated native metadata ownership, retained by every authority
-    /// borrowing this compiler. It does not attest a live runner by itself.
-    #[cfg(feature = "rust-import")]
-    pub(crate) imported_native: Option<crate::package::import::runner::account::Native>,
 
     /// Callback closure for filtering variable definition.
     pub(crate) def_var_filter: Option<Box<OnDefVarCallback>>,
@@ -302,8 +298,6 @@ impl Engine {
         test: false,
         host_runtime: None,
         exports_frozen: core::sync::atomic::AtomicBool::new(false),
-        #[cfg(feature = "rust-import")]
-        imported_native: None,
 
         def_var_filter: None,
         resolve_var: None,
@@ -542,25 +536,5 @@ impl Engine {
         if let Some(write) = &self.output {
             write(output, text);
         }
-    }
-
-    /// The native metadata this engine retains for the crates its programs
-    /// import, if it retains any.
-    #[cfg(feature = "rust-import")]
-    #[must_use]
-    pub(crate) const fn imported_native(
-        &self,
-    ) -> Option<&crate::package::import::runner::account::Native> {
-        self.imported_native.as_ref()
-    }
-
-    /// Retain `native` as the metadata of the crates this engine's programs
-    /// import.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn set_imported_native(
-        &mut self,
-        native: crate::package::import::runner::account::Native,
-    ) {
-        self.imported_native = Some(native);
     }
 }

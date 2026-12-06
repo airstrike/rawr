@@ -36,6 +36,19 @@ pub struct Cache {
     loaded: Option<package::crate_source::Carried>,
 }
 
+/// A runner's compiler: the engine its generated bindings were installed
+/// in, shared with every program it compiles, and the native metadata
+/// they were installed from, which every compile lowers against.
+///
+/// Its existence is the pairing: the engine and the native come in
+/// together and never apart. It doesn't prove artifact admission or a
+/// live owner.
+#[derive(Clone, Debug)]
+pub struct Owner {
+    engine: Shared<Engine>,
+    native: account::Native,
+}
+
 /// The same compiled candidate and its child-derived native evidence.
 pub struct Compiled {
     candidate: reload::Candidate,
@@ -59,12 +72,6 @@ pub enum Outcome {
 /// Failures are not generic instructions to invoke Cargo again.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// No retained generated native context belongs to this engine.
-    #[error("resident compilation requires retained native compiler ownership")]
-    Unowned,
-    /// A compiler cannot exchange its native account after reconstruction.
-    #[error("native compiler ownership is already retained")]
-    AlreadyRetained,
     /// The actual source failed parsing, resolution, typing or semantic checks.
     #[error(transparent)]
     Source(#[from] package::Error),
@@ -73,35 +80,59 @@ pub enum Error {
     Resource(#[from] rawr_import::surface::Error),
 }
 
-impl Engine {
-    /// Move generated native metadata ownership into the completed compiler.
-    /// All later executable authorities retain it through this same engine.
-    /// This transform alone does not prove artifact admission or a live owner.
-    #[doc(hidden)]
-    pub fn retain_imported_native(
-        mut self,
-        native: account::Native,
-    ) -> Result<Shared<Self>, Error> {
-        if self.imported_native().is_some() {
-            return Err(Error::AlreadyRetained);
+impl Owner {
+    /// The compiler of `engine`, whose generated bindings were installed
+    /// from `native`, the runner's decoded native metadata.
+    #[must_use]
+    pub fn new(engine: Engine, native: account::Native) -> Self {
+        Self {
+            engine: Shared::new(engine),
+            native,
         }
-        self.set_imported_native(native);
-        Ok(Shared::new(self))
     }
 
-    /// Compile a save's immutable snapshot once against this compiler's
-    /// retained carrier. A use the carrier lacks runs from source in the
-    /// save's rounds where it has a source form; one left is the save's
-    /// refusal at its operation, never a preparation (D1152.4, D1157.3).
-    /// Any program, a plain one included. The compile reads what `cache`
-    /// kept of earlier compiles and keeps its own work there.
+    /// Its engine, which every program it compiles runs on.
+    #[must_use]
+    pub const fn engine(&self) -> &Shared<Engine> {
+        &self.engine
+    }
+
+    /// Its engine to configure, while no program shares it.
+    pub fn engine_mut(&mut self) -> Option<&mut Engine> {
+        Shared::get_mut(&mut self.engine)
+    }
+
+    /// Its native metadata.
+    #[must_use]
+    pub const fn native(&self) -> &account::Native {
+        &self.native
+    }
+
+    /// The compiler its compiles go through: its engine, lending its
+    /// native metadata.
+    #[must_use]
+    pub fn compiler(&self) -> package::Compiler<'_> {
+        package::Compiler::new(&self.engine).lending(Some(&self.native))
+    }
+
+    /// Compile a save's immutable snapshot once against its carrier. A use
+    /// the carrier lacks runs from source in the save's rounds where it
+    /// has a source form; one left is the save's refusal at its operation,
+    /// never a preparation (D1152.4, D1157.3). Any program, a plain one
+    /// included. The compile reads what `cache` kept of earlier compiles
+    /// and keeps its own work there.
+    ///
+    /// # Errors
+    ///
+    /// Returns the program's error, a use its carrier lacks among them,
+    /// or the native account's refusal.
     #[doc(hidden)]
-    pub fn compile_package_snapshot_resident_plain(
+    pub fn compile_resident(
         &self,
         snapshot: &package::snapshot::Snapshot,
         cache: &mut Cache,
     ) -> Result<Outcome, Error> {
-        match self.compile_covered(snapshot, Some(cache), true)? {
+        match self.covered(snapshot, Some(cache), true)? {
             Ok(compiled) => Ok(Outcome::Compiled(compiled)),
             // A save never prepares (D1152.4, D1157.3). Its rounds ran each
             // miss with a source form from source already, so what is left
@@ -115,7 +146,7 @@ impl Engine {
                 {
                     eprintln!(
                         "rawr runner: not covered: {}",
-                        unbound.describe(self.host_registry())
+                        unbound.describe(self.engine.host_registry())
                     );
                 }
                 Err(Error::Source(unbound.refused()))
@@ -123,16 +154,21 @@ impl Engine {
         }
     }
 
-    /// Compile the snapshot against this compiler's retained carrier alone,
-    /// as a universe runner compiles a snippet: it prepares nothing, so a
-    /// native use the carrier doesn't cover is the program's own error,
-    /// reported where the program makes it.
+    /// Compile the snapshot against its carrier alone, as a universe
+    /// runner compiles a snippet: it prepares nothing, so a native use the
+    /// carrier doesn't cover is the program's own error, reported where
+    /// the program makes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the program's error, a use its carrier lacks among them,
+    /// or the native account's refusal.
     #[doc(hidden)]
-    pub fn compile_package_snapshot_covered(
+    pub fn compile_covered(
         &self,
         snapshot: &package::snapshot::Snapshot,
     ) -> Result<Compiled, Error> {
-        self.compile_covered(snapshot, None, false)?
+        self.covered(snapshot, None, false)?
             .map_err(|unbound| Error::Source(unbound.error()))
     }
 
@@ -145,13 +181,13 @@ impl Engine {
     /// program item, and the snapshot compiles again in a round of its
     /// own (D1140.2): a save never prepares for an instance the inclusion
     /// set lacks. Each such round keeps a new record, so the rounds end.
-    pub(crate) fn compile_covered(
+    pub(crate) fn covered(
         &self,
         snapshot: &package::snapshot::Snapshot,
         mut cache: Option<&mut Cache>,
         rounds: bool,
     ) -> Result<Result<Compiled, captured::Unbound>, Error> {
-        let native = self.imported_native().ok_or(Error::Unowned)?;
+        let native = &self.native;
         // The snapshot with what the runner's rounds kept, once one grew
         // what runs from source: the next round reads those records.
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -165,7 +201,7 @@ impl Engine {
                 captured::Settling::ByCheck
             };
             let output = captured::Output::transform_settling(
-                package::Compiler::new(self),
+                self.compiler(),
                 current,
                 &mut attempt,
                 cache.as_deref_mut(),
@@ -174,7 +210,7 @@ impl Engine {
             #[cfg(not(target_arch = "wasm32"))]
             if rounds
                 && let Ok(output) = &output
-                && output.grew(native.carrier(), self.host_registry())
+                && output.grew(native.carrier(), self.engine.host_registry())
                 && let Ok(next) = output.grown(current)
             {
                 grown = Some(next);

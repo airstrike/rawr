@@ -358,18 +358,18 @@ fn success_source() -> String {
     #[derive(Clone)]
     pub struct ApplicationContract;
     pub fn compile_initial(
-        engine: &__rawr_internal::Engine,
+        owner: &__rawr_internal::package::import::resident::Owner,
         snapshot: &__rawr_internal::package::snapshot::Snapshot,
         _cache: &mut __rawr_internal::package::import::resident::Cache,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
     ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {
-        __rawr_internal::package::Compiler::new(engine).compile_package_snapshot(snapshot)
+        owner.compiler().compile_package_snapshot(snapshot)
             .map(|ast| (None, ast))
             .map_err(|error| std::io::Error::other(error.to_string()))
     }
     pub fn compile_generation(
-        _engine: &__rawr_internal::Engine,
+        _owner: &__rawr_internal::package::import::resident::Owner,
         _snapshot: &__rawr_internal::package::snapshot::Snapshot,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
@@ -436,18 +436,18 @@ fn exclusive_source(path: &Path) -> String {
     #[derive(Clone)]
     pub struct ApplicationContract;
     pub fn compile_initial(
-        engine: &__rawr_internal::Engine,
+        owner: &__rawr_internal::package::import::resident::Owner,
         snapshot: &__rawr_internal::package::snapshot::Snapshot,
         _cache: &mut __rawr_internal::package::import::resident::Cache,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
     ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {{
-        __rawr_internal::package::Compiler::new(engine).compile_package_snapshot(snapshot)
+        owner.compiler().compile_package_snapshot(snapshot)
             .map(|ast| (None, ast))
             .map_err(|error| std::io::Error::other(error.to_string()))
     }}
     pub fn compile_generation(
-        _engine: &__rawr_internal::Engine,
+        _owner: &__rawr_internal::package::import::resident::Owner,
         _snapshot: &__rawr_internal::package::snapshot::Snapshot,
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
