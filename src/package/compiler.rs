@@ -53,6 +53,17 @@ impl<'engine> Compiler<'engine> {
         self.engine
     }
 
+    /// This compiler, lending `native`, the native metadata its engine's
+    /// generated bindings were installed from.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub(crate) const fn lending(
+        self,
+        native: Option<&'engine crate::package::import::runner::account::Native>,
+    ) -> Self {
+        Self { native, ..self }
+    }
+
     /// The native metadata its compiles lower against, when it lends one.
     #[cfg(feature = "rust-import")]
     pub(crate) const fn native(

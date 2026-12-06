@@ -57,6 +57,10 @@ pub struct Program {
     /// Read for each file the code isn't written into, which then isn't
     /// parsed again; nothing an evaluation does is kept in them.
     parses: Option<crate::package::Parses>,
+    /// The native metadata the program compiled against, when its
+    /// compiler lent one.
+    #[cfg(feature = "rust-import")]
+    native: Option<crate::package::import::runner::account::Native>,
 }
 
 impl Program {
@@ -73,6 +77,8 @@ impl Program {
             entry,
             positions,
             parses: None,
+            #[cfg(feature = "rust-import")]
+            native: None,
         }
     }
 
@@ -85,6 +91,27 @@ impl Program {
     #[must_use]
     pub(crate) fn reading(self, parses: Option<crate::package::Parses>) -> Self {
         Self { parses, ..self }
+    }
+
+    /// The program, which compiled against `native`, its compiler's
+    /// native metadata.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub(crate) fn with_native(
+        self,
+        native: Option<crate::package::import::runner::account::Native>,
+    ) -> Self {
+        Self { native, ..self }
+    }
+
+    /// The compiler code evaluated in the program compiles with: `engine`,
+    /// the engine it runs on, lending the native metadata the program
+    /// compiled against.
+    fn compiler<'a>(&'a self, engine: &'a crate::Engine) -> crate::package::Compiler<'a> {
+        let compiler = crate::package::Compiler::new(engine);
+        #[cfg(feature = "rust-import")]
+        let compiler = compiler.lending(self.native.as_ref());
+        compiler
     }
 }
 
@@ -393,7 +420,8 @@ fn evaluate(
     // generic call takes the types the run's lowering revealed, and a use
     // the runner's build lacks is refused where it is written (#2406). It
     // reads the generation's parses and keeps nothing in the run's caches.
-    let compiled = crate::package::Compiler::new(context.engine())
+    let compiled = program
+        .compiler(context.engine())
         .compile_package_snapshot_with_positions(&snapshot, program.parses.as_ref());
     let (ast, positions) = compiled.map_err(|error| match error.report() {
         Ok(report) => splice.rendered(&report, &identity),
@@ -620,12 +648,13 @@ mod tests {
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
         let probe = Probe::register(&mut engine, at, codes);
         let engine = finish(engine);
-        let (ast, positions) = crate::package::Compiler::new(&engine)
+        let compiler = crate::package::Compiler::new(&engine);
+        let (ast, positions) = compiler
             .compile_package_snapshot_with_positions(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         // The entry as a run's debugger has it: with the expansions of the
         // macro calls among its items laid out past the file's own lines.
-        let (candidate, _) = crate::package::Compiler::new(&engine)
+        let (candidate, _) = compiler
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         let entry = candidate
@@ -640,7 +669,10 @@ mod tests {
             let (file, span) = located.locate_position(&located_entry, position)?;
             Some((file.identity().to_owned(), span.start().line()?))
         });
-        *probe.shared.lock().unwrap() = Some((Program::new(snapshot, entry, positions), stops));
+        let program = Program::new(snapshot, entry, positions);
+        #[cfg(feature = "rust-import")]
+        let program = program.with_native(compiler.native().cloned());
+        *probe.shared.lock().unwrap() = Some((program, stops));
         let mut scope = crate::Scope::new();
         let _ = engine
             .eval_ast_with_scope::<crate::Dynamic>(&mut scope, &ast)

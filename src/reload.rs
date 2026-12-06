@@ -54,6 +54,7 @@ impl Candidate {
         #[cfg(feature = "debugging")]
         let located = executable
             .located()
+            .map(|located| located.with_native(compiler.native().cloned()))
             .map(|located| match compiler.engine().is_debugger_registered() {
                 true => located.with_snapshot(snapshot.clone(), parses),
                 false => located,

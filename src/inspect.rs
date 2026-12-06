@@ -690,6 +690,10 @@ pub struct Located {
     /// The parses it compiled from, when its compiler kept them and a
     /// debugger was registered: code evaluated in it reads them.
     parses: Option<crate::package::Parses>,
+    /// The native metadata the compile that placed it lowered against,
+    /// which code evaluated in it compiles against too.
+    #[cfg(feature = "rust-import")]
+    native: Option<crate::package::import::runner::account::Native>,
 }
 
 impl Located {
@@ -704,7 +708,18 @@ impl Located {
             positions: Arc::new(positions),
             snapshot: None,
             parses: None,
+            #[cfg(feature = "rust-import")]
+            native: None,
         }
+    }
+
+    /// It compiled against `native`, its compiler's native metadata.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn with_native(
+        self,
+        native: Option<crate::package::import::runner::account::Native>,
+    ) -> Self {
+        Self { native, ..self }
     }
 
     /// It compiled from `snapshot`, reading `parses`.
@@ -734,7 +749,10 @@ impl Located {
     /// was registered, which the host kept beside it (#2308).
     #[must_use]
     pub fn program_from(&self, snapshot: crate::package::snapshot::Snapshot) -> Program {
-        Program::new(snapshot, self.entry.clone(), Arc::clone(&self.positions))
+        let program = Program::new(snapshot, self.entry.clone(), Arc::clone(&self.positions));
+        #[cfg(feature = "rust-import")]
+        let program = program.with_native(self.native.clone());
+        program
     }
 
     /// The file and line of the program's statement at `position` in the
