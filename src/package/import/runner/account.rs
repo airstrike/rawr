@@ -24,7 +24,9 @@ use rawr_import::{runner::manifest::Carrier, surface::Error};
 /// Decoded native metadata held with its compiler/runtime owner.
 ///
 /// Keep this owner until all reconstructed native metadata has retired.
+/// A clone is another handle to the same account, its carrier and latch.
 #[doc(hidden)]
+#[derive(Clone)]
 pub struct Native {
     inner: Arc<Baseline>,
 }
@@ -77,6 +79,14 @@ pub struct Refusal {
     pub axis: Axis,
 }
 
+impl fmt::Debug for Native {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Native")
+            .field("carrier", self.carrier().identity())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Native {
     /// Decode the compiled carrier and retain its metadata.
     pub fn decode(manifest: &[u8]) -> Result<Self, super::Error> {
@@ -97,7 +107,17 @@ impl Native {
         }
     }
 
-    fn reconstruct(&self, manifest: &[u8]) -> Result<Self, super::Error> {
+    /// A fresh compiler's metadata, decoded from `manifest`, under this
+    /// account's latch.
+    ///
+    /// Each compiler keeps its own carrier, facades and module cache. This
+    /// shares only the latch and grants no artifact or reuse authority.
+    ///
+    /// # Errors
+    ///
+    /// Returns the manifest's decoding failure, or the account's refusal
+    /// once it has latched.
+    pub fn reconstruct(&self, manifest: &[u8]) -> Result<Self, super::Error> {
         let carrier = Carrier::transform(manifest)?;
         // A replacement owns its own carrier and facade scope. Only the latch
         // is shared: retaining the previous baseline would build an
