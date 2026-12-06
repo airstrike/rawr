@@ -87,7 +87,7 @@ pub fn load(
     let graph = rawr::package::Graph::load_with_cells(&build.parser(), &target, &cells, answers)
         .map_err(|error| compile_report(&error, &target))?;
     let mut sheet = Sheet::default();
-    sheet.update(&graph);
+    sheet.update(&graph.loaded());
     Ok(Loaded {
         target,
         graph,
@@ -121,7 +121,7 @@ impl Session {
 
     /// Whether this session still serves this reload's load.
     pub fn judge(&mut self, graph: &rawr::package::Graph) -> Result<(), diagnostic::Report> {
-        if self.sheet.update(graph).changed {
+        if self.sheet.update(&graph.loaded()).changed {
             self.verdict = if self.claims.claim(self.sheet.facts()) {
                 Ok(())
             } else {

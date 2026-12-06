@@ -557,7 +557,7 @@ mod tests {
         let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
             .unwrap();
         std::fs::remove_file(path).unwrap();
-        rawr::layer::Facts::of(&graph)
+        rawr::layer::Facts::of(&graph.loaded())
     }
 
     #[test]

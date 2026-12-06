@@ -1122,27 +1122,6 @@ impl Bin {
 /// How many times this process loaded a program's graph from its files.
 static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-impl crate::layer::Loaded for Graph {
-    fn parsed(&self) -> impl Iterator<Item = crate::layer::Source<'_>> {
-        self.parsed_sources()
-            .map(|(source, items)| crate::layer::Source {
-                path: source.path(),
-                modules: source.modules(),
-                text: source.text(),
-                diagnostic: source.diagnostic(),
-                items,
-            })
-    }
-
-    fn imports_rust(&self) -> bool {
-        self.declares_rust_import()
-    }
-
-    fn is_script(&self) -> bool {
-        self.entry_package().is_script()
-    }
-}
-
 impl Graph {
     /// How many times this process loaded a program's graph from its
     /// files, for `RAWR_VERBOSE`'s account of a save.
@@ -1554,6 +1533,27 @@ impl Graph {
         self.units
             .iter()
             .map(|unit| (&self.sources[unit.source.index()], &unit.parsed))
+    }
+
+    /// This graph as a layer reads its facts: each source loading parsed,
+    /// and what the entry package's manifest declares.
+    #[must_use]
+    pub fn loaded(&self) -> crate::layer::Loaded<'_> {
+        let sources = self
+            .parsed_sources()
+            .map(|(source, items)| crate::layer::Source {
+                path: source.path(),
+                modules: source.modules(),
+                text: source.text(),
+                diagnostic: source.diagnostic(),
+                items,
+            })
+            .collect();
+        crate::layer::Loaded::new(
+            sources,
+            self.declares_rust_import(),
+            self.entry_package().is_script(),
+        )
     }
 
     /// Every source with its items, as loading parsed them.

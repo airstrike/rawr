@@ -11,7 +11,7 @@ fn facts(source: &str) -> Facts {
     let graph =
         crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
     std::fs::remove_file(path).unwrap();
-    Facts::of(&graph)
+    Facts::of(&graph.loaded())
 }
 
 #[test]
@@ -49,10 +49,10 @@ fn a_reload_recomputes_only_the_edited_files_facts() {
     let load = |sheet: &mut crate::layer::Sheet| {
         let mut answers = crate::project::cargo::Answers::new();
         let target = crate::project::Target::discover(&root, &mut answers).unwrap();
-        sheet.update(
-            &crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
-                .unwrap(),
-        )
+        let graph =
+            crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
+                .unwrap();
+        sheet.update(&graph.loaded())
     };
     let update = |recomputed, changed| crate::layer::Update {
         recomputed,

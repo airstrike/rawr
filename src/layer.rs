@@ -22,18 +22,44 @@ pub struct Facts {
 }
 
 /// A loaded program, as a layer reads its [`Facts`]: its sources with the
-/// items loading parsed, and what its manifest declares. A loaded package
-/// graph is one.
-pub trait Loaded {
+/// items loading parsed, and what its manifest declares. The package tier
+/// builds one from a loaded graph.
+#[derive(Clone, Debug)]
+pub struct Loaded<'g> {
+    sources: Vec<Source<'g>>,
+    rust_import: bool,
+    script: bool,
+}
+
+impl<'g> Loaded<'g> {
+    /// A loaded program of `sources`, which imports Rust when `rust_import`
+    /// and is a cargo script when `script`.
+    pub(crate) const fn new(sources: Vec<Source<'g>>, rust_import: bool, script: bool) -> Self {
+        Self {
+            sources,
+            rust_import,
+            script,
+        }
+    }
+
     /// Each source loading parsed.
-    fn parsed(&self) -> impl Iterator<Item = Source<'_>>;
+    #[must_use]
+    pub fn sources(&self) -> &[Source<'g>] {
+        &self.sources
+    }
 
     /// Whether the crate imports Rust: Cargo dependencies or native modules.
-    fn imports_rust(&self) -> bool;
+    #[must_use]
+    pub const fn imports_rust(&self) -> bool {
+        self.rust_import
+    }
 
     /// Whether the program is a cargo script, whose manifest is its
     /// frontmatter.
-    fn is_script(&self) -> bool;
+    #[must_use]
+    pub const fn is_script(&self) -> bool {
+        self.script
+    }
 }
 
 /// One source a loaded program parsed, as a layer reads it.
@@ -184,7 +210,7 @@ pub struct Update {
 impl Facts {
     /// The facts of a loaded program.
     #[must_use]
-    pub fn of(loaded: &impl Loaded) -> Self {
+    pub fn of(loaded: &Loaded<'_>) -> Self {
         let mut sheet = Sheet::default();
         sheet.update(loaded);
         sheet.facts
@@ -241,10 +267,10 @@ impl Sheet {
     /// Bring the sheet to a newly loaded graph of the same program: a file
     /// whose text is unchanged keeps its cell; a new or edited one is
     /// computed from the items loading parsed; a file gone drops its cell.
-    pub fn update(&mut self, loaded: &impl Loaded) -> Update {
+    pub fn update(&mut self, loaded: &Loaded<'_>) -> Update {
         let mut recomputed = 0;
         let mut cells = BTreeMap::new();
-        for source in loaded.parsed() {
+        for source in loaded.sources() {
             // An inline module shares its file's path: its module path
             // tells the two apart.
             let mut key = source.path.as_os_str().to_owned();
