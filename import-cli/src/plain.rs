@@ -1189,7 +1189,7 @@ fn prepare_round(
             &policy,
             expected,
             &limits,
-            |facade| rawr_package::import::Brand::replay(facade).map_err(Error::other),
+            |facade| rawr_package::import::Brand::replay(facade.bytes()).map_err(Error::other),
         );
         let warm = match warm {
             Ok(warm) => warm,
@@ -1271,7 +1271,7 @@ fn prepare_round(
                             let compiled = rawr_package::Compiler::new(checker)
                                 .compile_imported_with_applications(
                                     contract,
-                                    facade,
+                                    facade.bytes(),
                                     snapshot,
                                     &applications,
                                     &cells,
@@ -1508,7 +1508,8 @@ fn prepare_round(
                     facade,
                     checked: cached,
                 } = completed;
-                let brand = rawr_package::import::Brand::replay(&facade).map_err(Error::other)?;
+                let brand =
+                    rawr_package::import::Brand::replay(facade.bytes()).map_err(Error::other)?;
                 let demand = cached
                     .replay_demand(brand, contract.value().value(), expected, &limits)
                     .map_err(Error::cache)?;

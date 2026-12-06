@@ -54,11 +54,11 @@ impl Brand {
         Self { facade }
     }
 
-    /// Reconstruct the Rawr ownership brand from a validated cached facade node.
+    /// Reconstruct the Rawr ownership brand from the bytes of a validated
+    /// facade plan.
     #[cfg(not(target_arch = "wasm32"))]
     #[doc(hidden)]
-    pub fn replay(facade: &rawr_import::surface::facade::cached::Cached) -> Result<Self, Error> {
-        let facade = facade.bytes();
+    pub fn replay(facade: &[u8]) -> Result<Self, Error> {
         let mut retained = Vec::new();
         retained
             .try_reserve_exact(facade.len())
@@ -201,8 +201,8 @@ impl super::Compiler<'_> {
     /// Compile against a contract with the proof-backed applications its
     /// program's imported calls need (D650). Each was proved locally from
     /// intrinsic facts; a call none answers fails with the call to prove.
-    /// `facade` is the contract's cached facade node, whose plan the check
-    /// reads instead of generating it a second time, and the program is
+    /// `facade` is the plan of the contract's cached facade node, which the
+    /// check reads instead of generating it a second time, and the program is
     /// loaded through `cells`, so a check that remembers its parses parses
     /// each source once across its rounds (#1618). A check against the API
     /// the check `kept` installed shares its registry (#1755). What Cargo
@@ -213,7 +213,7 @@ impl super::Compiler<'_> {
     pub fn compile_imported_with_applications(
         &self,
         contract: &rawr_import::Contract<rawr_import::Classified>,
-        facade: &rawr_import::surface::facade::cached::Cached,
+        facade: &[u8],
         snapshot: crate::reload::source::Snapshot,
         applications: &[rawr_import::surface::application::Application],
         cells: &super::Cells,
@@ -226,7 +226,7 @@ impl super::Compiler<'_> {
             snapshot,
             &limits,
             applications,
-            Some(facade.bytes()),
+            Some(facade),
             Some(cells),
             Some(kept),
             answers,
