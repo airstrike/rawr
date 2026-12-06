@@ -412,6 +412,19 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "the pipeline pairs them with that graph alone")]
+    fn classified_parts_seal_no_contract_with_another_graph() {
+        let limits = crate::limits::Limits::standard();
+        let policy = Policy::standard();
+        let graph = crate::test_fixture::support_outcomes();
+        let product = Product::capture(&graph, &policy, &limits).expect("classify owned graph");
+        let parts = product
+            .replay(&graph, &policy)
+            .expect("replay owned classification");
+        let _ = parts.into_contract(crate::test_fixture::graph());
+    }
+
+    #[test]
     fn owned_classification_parts_generate_the_same_facade_before_contract_publication() {
         let limits = crate::limits::Limits::standard();
         let policy = Policy::standard();

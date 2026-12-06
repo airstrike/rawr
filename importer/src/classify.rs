@@ -391,6 +391,9 @@ pub(crate) struct ClassifiedParts {
     /// decoded from the store, or shared, have none.
     encoded: Option<Box<[u8]>>,
     pub(crate) fingerprint: contract::fingerprint::Fingerprint,
+    /// The semantic content of the API graph the parts classify, the only
+    /// graph they seal a contract with.
+    semantic_api: api::Fingerprint,
     allocation: contract::Usage,
     /// What a facade reads of each outcome, by digest (`resolved`), when
     /// the classification that gave the parts read them from its items.
@@ -5511,6 +5514,7 @@ impl<P: api::Phase> api::Graph<P> {
                 canonical: canonical.len(),
                 encoded: Some(canonical),
                 fingerprint,
+                semantic_api: self.semantic_fingerprint(),
                 allocation,
                 resolved: Some(resolved),
             },
@@ -5610,6 +5614,7 @@ impl ClassifiedParts {
             canonical: self.canonical,
             encoded: None,
             fingerprint: self.fingerprint,
+            semantic_api: self.semantic_api,
             resolved: self.resolved.clone(),
             allocation: crate::contract::Usage {
                 items: reseat(self.allocation.items, then.items, now.items)?,
@@ -5637,7 +5642,18 @@ impl ClassifiedParts {
         }
     }
 
+    /// The contract these parts seal with `graph`, the graph whose
+    /// semantic content they classify.
+    ///
+    /// # Panics
+    ///
+    /// When `graph`'s semantic content is another: a wiring bug.
     pub(crate) fn into_contract(self, graph: api::Graph<api::Extracted>) -> Contract<Classified> {
+        assert!(
+            graph.semantic_fingerprint() == self.semantic_api,
+            "classified parts are classified, decoded or shared for one graph's semantic \
+             content, and the pipeline pairs them with that graph alone"
+        );
         Contract::seal(
             graph,
             self.definitions,
@@ -5727,6 +5743,7 @@ impl ClassifiedParts {
                 canonical: bytes.len(),
                 encoded: None,
                 fingerprint: contract::fingerprint::Fingerprint(Sha256::digest(bytes).into()),
+                semantic_api: graph.semantic_fingerprint(),
                 allocation,
                 resolved: None,
             })
