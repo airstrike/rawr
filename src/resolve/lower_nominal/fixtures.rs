@@ -380,17 +380,21 @@ pub(crate) struct Reads {
 /// What `w`'s results read of `program`, its modules `v` and `w` held as
 /// crate-source modules.
 #[cfg(feature = "rust-import")]
-pub(crate) fn demand_reads(engine: &Engine, mut program: resolve::Program) -> Reads {
+pub(crate) fn demand_reads(engine: &Engine, program: resolve::Program) -> Reads {
     let mut held = None;
-    for script in program.scripts.iter_mut() {
-        let modules = &mut script.namespace.modules;
-        if let [module] = &mut modules[..] {
-            if module.as_str() == "w" {
-                held = Some(script.source);
-            }
-            *module = format!("__rawr_crate__{module}").into();
+    let program = program.renamed_scripts(|script| {
+        let namespace = script.namespace();
+        let [module] = namespace.modules() else {
+            return None;
+        };
+        if module.as_str() == "w" {
+            held = Some(script.source());
         }
-    }
+        Some(resolve::Namespace::from_parts(
+            namespace.package().clone(),
+            Box::new([format!("__rawr_crate__{module}").into()]),
+        ))
+    });
     let held = held.unwrap();
     let runtime =
         crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);

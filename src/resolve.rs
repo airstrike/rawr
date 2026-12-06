@@ -748,6 +748,22 @@ impl Program {
 }
 
 impl Program {
+    /// The program with each script's module `rename` gives in place of
+    /// its own, as a test holds a module as a crate's source without the
+    /// package graph that would name it so.
+    #[cfg(all(test, feature = "rust-import"))]
+    pub(crate) fn renamed_scripts(
+        mut self,
+        mut rename: impl FnMut(&Script) -> Option<Namespace>,
+    ) -> Self {
+        for script in &mut self.scripts {
+            if let Some(namespace) = rename(script) {
+                script.namespace = namespace;
+            }
+        }
+        self
+    }
+
     /// What the program holds, written out, which a test compares.
     #[cfg(test)]
     pub(crate) fn written(&self) -> String {
