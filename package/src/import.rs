@@ -15,9 +15,9 @@ mod unresolved;
 pub use kept::Kept;
 
 /// The digest of the sources this build of rawr was compiled from, its
-/// lowering's own among them: a check cached by another build lowered the
-/// program with other code, so its native uses may not be this build's.
-#[doc(hidden)]
+/// lowering's own among them, which keys the records a check keeps. A
+/// check cached by another build lowered the program with other code, so
+/// its native uses may not be this build's.
 pub const BUILD: &str = env!("RAWR_BUILD_DIGEST");
 
 /// Same-pass compilation against metadata owned by the retained native compiler.
@@ -55,9 +55,9 @@ impl Brand {
     }
 
     /// Reconstruct the Rawr ownership brand from the bytes of a validated
-    /// facade plan.
+    /// facade plan, as a check does when it replays a cached facade node
+    /// instead of compiling it again.
     #[cfg(not(target_arch = "wasm32"))]
-    #[doc(hidden)]
     pub fn replay(facade: &[u8]) -> Result<Self, Error> {
         let mut retained = Vec::new();
         retained
@@ -214,7 +214,6 @@ impl super::Compiler<'_> {
     /// the check `kept` installed shares its registry (#1755). What Cargo
     /// answers is kept in the check's `answers`.
     #[cfg(not(target_arch = "wasm32"))]
-    #[doc(hidden)]
     #[allow(clippy::too_many_arguments)]
     pub fn compile_imported_with_applications(
         &self,
