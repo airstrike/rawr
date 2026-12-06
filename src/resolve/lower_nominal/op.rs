@@ -2002,7 +2002,7 @@ pub(super) fn crosses_self(definition: &method::Definition) -> bool {
 
 /// The float methods without arguments, each with the runtime's function
 /// that computes it as Rust does.
-pub(super) const FLOAT_UNARY_METHODS: &[(&str, &str)] = &[
+pub(crate) const FLOAT_UNARY_METHODS: &[(&str, &str)] = &[
     ("abs", "abs"),
     ("sqrt", "sqrt"),
     ("floor", "floor"),
@@ -2211,7 +2211,7 @@ pub(super) const COUNTED_KEY: rawr_runtime::INT = -12;
 /// The runtime type key of a builtin value: the witness code of its type
 /// (`builtin_code`). One match on the value's tag, after the script-type
 /// arms, so script dispatch pays nothing for it.
-pub(super) fn builtin_type_key(value: &Dynamic) -> Option<rawr_runtime::INT> {
+pub(crate) fn builtin_type_key(value: &Dynamic) -> Option<rawr_runtime::INT> {
     Some(match &value.union() {
         Union::Int(..) => -2,
         Union::Variant(..) if wide_value(value).is_some() => -2,

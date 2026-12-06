@@ -309,12 +309,12 @@ impl Clone for Meter {
 }
 
 #[cfg(test)]
-pub(super) fn reset_model_clones() {
+pub(crate) fn reset_model_clones() {
     MODEL_CLONES.with(|clones| clones.set(0));
 }
 
 #[cfg(test)]
-pub(super) fn model_clones() -> usize {
+pub(crate) fn model_clones() -> usize {
     MODEL_CLONES.with(std::cell::Cell::get)
 }
 

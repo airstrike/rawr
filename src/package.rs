@@ -15,6 +15,8 @@ pub mod import;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub mod instances;
 pub(crate) mod island;
+#[cfg(test)]
+mod lowering_tests;
 mod manifest;
 pub(crate) mod resolution;
 #[cfg(test)]

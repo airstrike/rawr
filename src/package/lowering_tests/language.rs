@@ -3851,7 +3851,7 @@ fn language_generic_traits() {
 
 #[test]
 fn language_builtin_runtime_type_keys() {
-    use super::builtin_type_key;
+    use crate::resolve::lower_nominal::builtin_type_key;
     use rawr_runtime::Dynamic;
     let keys = [
         builtin_type_key(&Dynamic::from(5_i64)),
@@ -7999,7 +7999,7 @@ fn language_every_accepted_float_method_runs() {
             other => panic!("`{other}` is accepted on floats but this test does not know it"),
         }
     };
-    let mut calls: Vec<(String, Expected)> = super::FLOAT_UNARY_METHODS
+    let mut calls: Vec<(String, Expected)> = crate::resolve::lower_nominal::FLOAT_UNARY_METHODS
         .iter()
         .map(|(name, _)| {
             let name = name.to_string();
@@ -14045,7 +14045,7 @@ fn carries_generic_debug(engine: &Engine, source: &str) -> bool {
         .unwrap_or_else(|error| panic!("{error}"));
     ast.shared_support()
         .iter_fn()
-        .any(|(_, metadata)| metadata.name.as_str() == super::DEBUG_GENERIC)
+        .any(|(_, metadata)| metadata.name.as_str() == crate::resolve::lower_nominal::DEBUG_GENERIC)
 }
 
 const WITHOUT_DEBUG: &str = "pub fn run(n: i64) -> i64 { n + 1 } run(1)";

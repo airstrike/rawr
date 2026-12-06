@@ -122,49 +122,17 @@ mod unmovable;
 mod walk;
 mod wide;
 
-#[cfg(test)]
-mod argument_count_tests;
-#[cfg(test)]
-mod block_items_tests;
 #[cfg(all(test, feature = "rust-import"))]
 mod collected_tests;
 mod compare;
 #[cfg(test)]
-mod comparison_tests;
-#[cfg(test)]
-mod copies_tests;
-#[cfg(test)]
-mod derive_shape_tests;
-#[cfg(test)]
 mod divergence_tests;
 #[cfg(test)]
-mod inference_tests;
-#[cfg(test)]
-mod language_tests;
-#[cfg(test)]
-mod macro_tests;
+pub(crate) mod fixtures;
 #[cfg(test)]
 mod placeholder_tests;
 #[cfg(test)]
-mod privacy_tests;
-#[cfg(all(test, feature = "rust-import"))]
-mod reveal_tests;
-#[cfg(test)]
-mod rust_meaning_tests;
-#[cfg(test)]
-mod rustc_code_tests;
-#[cfg(test)]
-mod std_impl_tests;
-#[cfg(test)]
-mod std_method_tests;
-#[cfg(test)]
-mod std_table_tests;
-#[cfg(test)]
-mod str_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod trait_instance_tests;
 
 use super::borrowck::{
     self,
@@ -243,7 +211,7 @@ use imported::UseArguments;
 pub(crate) use imported::{reveal, Dropped, ImportedOutput, NativeImpl};
 use imported::{ImplArguments, ImplUse};
 #[cfg(test)]
-use inference::{inference_metrics, reset_inference_metrics};
+pub(crate) use inference::{inference_metrics, reset_inference_metrics};
 use inference::{Checkpoint, Inference, Patch};
 use iterator::{collect_try, COLLECT_OPTION, COLLECT_RESULT};
 #[cfg(feature = "rust-import")]
@@ -260,7 +228,7 @@ use lvalue::{opens_compound, Lvalue, PlaceStep, Writeback};
 #[cfg(feature = "rust-import")]
 use models::ScriptTraitImpl;
 #[cfg(test)]
-use models::{model_clones, reset_model_clones};
+pub(crate) use models::{model_clones, reset_model_clones};
 use models::{Models, Nominal, ScriptFunction};
 #[cfg(any(test, feature = "debugging"))]
 pub(crate) use naming::DEBUG_DECLARED;
@@ -281,18 +249,18 @@ use naming::{
 pub(crate) use naming::{literal, updated};
 use obligation::Obligation;
 #[cfg(test)]
-use op::builtin_type_key;
+pub(crate) use op::builtin_type_key;
 #[cfg(test)]
 use op::matches_runtime_model;
 #[cfg(feature = "rust-import")]
 use op::ImportedOperation;
+pub(crate) use op::FLOAT_UNARY_METHODS;
 use op::{
     builtin_code, builtin_path_type, copied_input, copied_places, entry_key, impl_self_ty,
     move_into_call, moved_input, ordering_discriminant, owner_arguments, owner_id, owner_key,
     probe_rank, receiver_rank, script_type, witness_code, ExecutableOp, InstantiatedHostSignature,
     IntrinsicOperation, Keys, Op, PreludeOp, ProjectionOperation, WitnessedOp,
-    FLOAT_BINARY_METHODS, FLOAT_UNARY_METHODS, SHAPED_HASHED, SHAPED_OPTION, SHAPED_RESULT,
-    SHAPED_TOTAL, SHAPED_TUPLES,
+    FLOAT_BINARY_METHODS, SHAPED_HASHED, SHAPED_OPTION, SHAPED_RESULT, SHAPED_TOTAL, SHAPED_TUPLES,
 };
 use operator::{compound_operator, kind_code, unsigned_negation, unsigned_order};
 use pattern::{PatternBinding, Prelude};

@@ -121,12 +121,12 @@ std::thread_local! {
 }
 
 #[cfg(test)]
-pub(super) fn reset_inference_metrics() {
+pub(crate) fn reset_inference_metrics() {
     INFERENCE_METRICS.with(|metrics| metrics.set((0, 0)));
 }
 
 #[cfg(test)]
-pub(super) fn inference_metrics() -> (usize, usize) {
+pub(crate) fn inference_metrics() -> (usize, usize) {
     INFERENCE_METRICS.with(std::cell::Cell::get)
 }
 
