@@ -714,65 +714,14 @@ rawr's own unit in the shared runtime directory.
   model and the pipeline under that landed name. The plan's
   `importer/bridge/` paths (Phases 5 and 6) become `importer/generate/`.
 
-## Choices for the root
+## Decided placements
 
-1. **Rawr's home and the location helpers.** `location`'s helpers
-   (`rawr_directory`, `rawr_directory_here`, `outputs_here`,
-   `checkouts_here`, `build_directory`, `build_target`,
-   `rawr_profile_configs`, `member_path`, `resolutions`, `copy`) read
-   `cargo::config::Environment::capture`. `store::home` reads its test
-   override (`TEST_HOME`, `isolate_for_tests`) and then
-   `rawr_location::env::home_in`. rawr-package calls the helpers, and
-   rawr-resolve calls `expand::call::Call::adopt_shared`, whose
-   `shared_path` reads `store::home(host::cargo_home())`. Alternatives:
-   (a) `rawr-location` gains the helpers, the home and the environment
-   capture they read, so every importer crate and rawr crate can reach
-   them; (b) the model gains them, and the vocabulary's `adopt_shared` takes
-   rawr's home from its caller; (c) every caller is handed the paths:
-   rawr-package receives them from its entry points, and `adopt_shared`
-   takes the home as a parameter. The plan's Phase 9 names (a) and (b). (a)
-   keeps one home lookup for both stacks but grows a leaf crate with Cargo
-   configuration reading. (b) keeps `rawr-location` small but puts a Cargo
-   environment reader into what runners link. (c) adds no dependency but
-   threads paths through rawr-package's entry points and rawr-resolve.
-2. **The `rustc-driver`-gated code left in vocabulary and model modules.**
-   About 80 `cfg(feature = "rustc-driver")` gates sit in model-bound files
-   (`api.rs`, `api/recorded.rs`, `classify.rs`, `classify/items.rs`,
-   `contract.rs`, `surface.rs`, `surface/facade/{contribution, headers,
-   sites}.rs`, `profile/contract.rs`) and about 20 in vocabulary-bound
-   files (`api/keyed.rs`, `surface/identity.rs`, `expand.rs`,
-   `expand/{call, kept}.rs`). The feature is the pipeline's. Phase 8 and
-   Phase 10 move up what only the pipeline calls. What remains, such as
-   the classification evidence lane (`EvidenceCapability`,
-   `ClassificationEvidence`, and `contract`'s reader taking an
-   `EvidenceStage`), and `expand::kept::{Retired, retire}`, needs one of:
-   (a) it moves up too, with inherent methods turned into pipeline
-   functions; (b) the vocabulary and the model get a feature of their own,
-   named for what it gates, which the pipeline's `rustc-driver` turns on
-   and runners never do; (c) the gate goes and runners compile the code.
-   (a) keeps runners small and the crates featureless but cuts through the
-   engine's evidence lane. (b) keeps the code in place at the cost of a
-   feature on crates D1172.2 says runners link with none. (c) is simplest
-   and costs runner build time.
-3. **`metrics`.** D1172.1 moves it down into the model. After Phase 8 no
-   model-bound module names it: only pipeline and generator code does
-   (`api::cached`, `classify::cached`, `bindings`, `node`, `process`,
-   `runner`). Its
-   `monotonic_ns` reads `rustix::time`, a host dependency the model doesn't
-   have. Alternatives: (a) it stays in the pipeline, amending D1172.1's
-   list; (b) it moves down as D1172.1 says, with `rustix` as a
-   `cfg(not(target_arch = "wasm32"))` dependency of the model.
-4. **`supervisor::Owner`.** D1172.1 puts supervisor's keys in the model.
-   `Owner` allocates revisions and epochs and issues activation
-   capabilities; `supervisor::bootstrap` adds four methods to it that read
-   `runner::Manifest<Built, B>`, `process::{Owner, Candidate}` and
-   `node::read_set::Prepared`. No model-bound module names `Owner`;
-   import-cli, the pipeline and rawr-package's resident tests do.
-   Alternatives: (a) `Owner` stays with the keys, and `bootstrap`'s methods
-   become pipeline functions taking `&mut Owner`; (b) `Owner` moves up to
-   the pipeline with `bootstrap`, and rawr-package's resident test names
-   the pipeline (it moves to import-cli's tests at Phase 5 anyway). (a)
-   keeps D1172.1's grouping. (b) keeps `bootstrap` as `Owner`'s methods.
+The map's four open placements were decided by an Oracle and recorded as D1177:
+
+1. Rawr's home, the `_here` helpers and `copy::program` go to `rawr-location`; the vocabulary's `Call::shared_path` and `Call::adopt_shared` take the home as a parameter.
+2. The model and the vocabulary get no feature of their own; each `rustc-driver` gate moves up, goes under the model's `test-fixtures` (the evidence lane), or is dropped.
+3. `metrics` stays in the pipeline, whole.
+4. `supervisor::Owner` stays in the model; `bootstrap` becomes methods of the pipeline's `runner::Manifest<runner::Built, B>`.
 
 ## Baseline and results
 
