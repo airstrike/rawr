@@ -77,32 +77,32 @@ pub(crate) fn one_file(
 
 #[cfg(feature = "rust-import")]
 pub(crate) fn snapshot(
-    engine: &Engine,
+    compiler: super::Compiler<'_>,
     snapshot: &super::snapshot::Snapshot,
 ) -> Result<crate::AST, Error> {
-    snapshot_program(engine, snapshot, Reuse::Fresh, |_| ())
+    snapshot_program(compiler, snapshot, Reuse::Fresh, |_| ())
         .map(|(executable, ())| executable.into_hosted_ast())
 }
 
 /// The program `snapshot` holds, compiled as a runner compiles its start
 /// ([`snapshot_generation_plain`]), with the [`program::Positions`] that
 /// place its steps in its files: code a debugger evaluates checks in the
-/// program as the run checked it (#2292). On a compiler that retains a
+/// program as the run checked it (#2292). On a compiler that lends a
 /// native surface, that is a save's covered compile, so a use the
 /// runner's build lacks is refused where it is written (#2406). A source
 /// whose text `parses` holds the parse of is read from it; nothing the
 /// compile does is kept.
 #[cfg(feature = "rust-import")]
 pub(crate) fn snapshot_with_positions(
-    engine: &Engine,
+    compiler: super::Compiler<'_>,
     snapshot: &super::snapshot::Snapshot,
     parses: Option<&super::Parses>,
 ) -> Result<(crate::AST, program::Positions), Error> {
-    if let Some(native) = engine.imported_native() {
-        return captured::positioned(engine, native, snapshot, parses);
+    if let Some(native) = compiler.native() {
+        return captured::positioned(compiler, native, snapshot, parses);
     }
     let reuse = parses.map_or(Reuse::Fresh, Reuse::Read);
-    snapshot_program(engine, snapshot, reuse, |_| ())
+    snapshot_program(compiler, snapshot, reuse, |_| ())
         .map(|(executable, ())| executable.into_ast_with_positions())
 }
 
@@ -110,12 +110,12 @@ pub(crate) fn snapshot_with_positions(
 /// host profile. A compile lent `cache` reads and keeps there.
 #[cfg(feature = "rust-import")]
 pub(crate) fn snapshot_generation_plain(
-    engine: &Engine,
+    compiler: super::Compiler<'_>,
     snapshot: &super::snapshot::Snapshot,
     mut cache: Option<&mut super::import::resident::Cache>,
 ) -> Result<crate::reload::Candidate, Error> {
     let reuse = cache.as_deref_mut().map_or(Reuse::Fresh, Reuse::Kept);
-    let (executable, (source, declared)) = snapshot_program(engine, snapshot, reuse, |graph| {
+    let (executable, (source, declared)) = snapshot_program(compiler, snapshot, reuse, |graph| {
         // A crate built for its tests runs them in place of its `main`.
         let declared = graph
             .entry_package()
@@ -132,23 +132,26 @@ pub(crate) fn snapshot_generation_plain(
     }
     let parses = cache.and_then(|cache| cache.parses());
     Ok(
-        crate::reload::Candidate::from_package_plain(executable, source, engine, snapshot, parses)
-            .with_tests(tests),
+        crate::reload::Candidate::from_package_plain(
+            executable, source, compiler, snapshot, parses,
+        )
+        .with_tests(tests),
     )
 }
 
 /// The program `snapshot` holds, lowered as a runner lowers it: the
-/// dependencies' macro calls expanded, and on a compiler that retains a
+/// dependencies' macro calls expanded, and on a compiler that lends a
 /// native surface, lowered against it, which reveals each opaque return
 /// type (`fn view() -> impl Widget`) before a crate's generic call takes
 /// it. `read` takes what it needs of the loaded graph first.
 #[cfg(feature = "rust-import")]
 fn snapshot_program<T>(
-    engine: &Engine,
+    compiler: super::Compiler<'_>,
     snapshot: &super::snapshot::Snapshot,
     reuse: Reuse<'_>,
     read: impl FnOnce(&Graph) -> T,
 ) -> Result<(program::Executable, T), Error> {
+    let engine = compiler.engine();
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = project::cargo::Answers::new();
     let (mut graph, cache) = match reuse {
@@ -166,20 +169,21 @@ fn snapshot_program<T>(
         .and_then(|()| resolve::package::resolve(graph, engine.host_registry()))
         .map_err(|failure| Error::resolution(sources.clone(), failure))?;
     let kept = cache.map(super::import::resident::Cache::lowerings);
-    snapshot_executable(engine, kept, program, &sources).map(|executable| (executable, read))
+    snapshot_executable(compiler, kept, program, &sources).map(|executable| (executable, read))
 }
 
 #[cfg(feature = "rust-import")]
 fn snapshot_executable(
-    engine: &Engine,
+    compiler: super::Compiler<'_>,
     kept: Option<&mut resolve::lower_nominal::Lowerings>,
     program: resolve::Program,
     sources: &[crate::diagnostic::Source],
 ) -> Result<program::Executable, Error> {
+    let engine = compiler.engine();
     // Initial, neutral and ordinary checked outputs overlap resident candidates
     // too. Their executable and captured support share this one contribution;
     // converting a neutral executable into its AST must retain live support.
-    if let Some(native) = engine.imported_native() {
+    if let Some(native) = compiler.native() {
         let resource = |error| Error::import(super::import::Error::Surface(error));
         let mut attempt = super::import::runner::account::support::Pending::transform(
             native.attempt().map_err(resource)?,

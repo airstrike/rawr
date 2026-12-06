@@ -7,7 +7,7 @@ use rawr_import::surface::identity;
 
 fn failure(engine: &Engine, source: &str) -> Error {
     match Output::transform_plain(
-        engine,
+        package::Compiler::new(engine),
         &native_snapshot(source),
         &mut host::TestImportAllocation::default(),
         None,
@@ -285,7 +285,8 @@ fn capture_and_lowering_allocation_refusals_precede_native_miss_classification()
     let snapshot = native_snapshot("pub fn sample() -> i64 { native::new_function() }");
     // What the whole path charges before it classifies the miss.
     let mut probe = host::TestImportAllocation::default();
-    let missed = Output::transform_plain(&engine, &snapshot, &mut probe, None);
+    let missed =
+        Output::transform_plain(package::Compiler::new(&engine), &snapshot, &mut probe, None);
     assert!(matches!(missed, Err(Error::NativeMiss(_))));
     let (items, bytes) = probe.usage();
     for mut allocation in [
@@ -293,14 +294,24 @@ fn capture_and_lowering_allocation_refusals_precede_native_miss_classification()
         host::TestImportAllocation::new(items - 1, bytes),
         host::TestImportAllocation::new(items, bytes - 1),
     ] {
-        let error = match Output::transform_plain(&engine, &snapshot, &mut allocation, None) {
+        let error = match Output::transform_plain(
+            package::Compiler::new(&engine),
+            &snapshot,
+            &mut allocation,
+            None,
+        ) {
             Ok(_) => panic!("bounded metadata account must refuse this compilation"),
             Err(error) => error,
         };
         assert!(matches!(error, Error::Resource(_)), "{error}");
     }
     let mut enough = host::TestImportAllocation::new(items, bytes);
-    let missed = Output::transform_plain(&engine, &snapshot, &mut enough, None);
+    let missed = Output::transform_plain(
+        package::Compiler::new(&engine),
+        &snapshot,
+        &mut enough,
+        None,
+    );
     assert!(matches!(missed, Err(Error::NativeMiss(_))));
 }
 

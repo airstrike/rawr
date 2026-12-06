@@ -317,7 +317,7 @@ fn lowered(
     snapshot: &package::snapshot::Snapshot,
 ) -> String {
     let output = package::compile::captured::Output::transform_plain(
-        engine,
+        package::Compiler::new(engine),
         snapshot,
         &mut host::TestImportAllocation::default(),
         cache,
@@ -462,7 +462,7 @@ fn crate_ops(
     snapshot: &package::snapshot::Snapshot,
 ) -> std::collections::BTreeSet<String> {
     let output = package::compile::captured::Output::transform_plain(
-        engine,
+        package::Compiler::new(engine),
         snapshot,
         &mut host::TestImportAllocation::default(),
         Some(cache),

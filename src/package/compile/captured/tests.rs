@@ -132,7 +132,7 @@ fn a_body_edit_lowers_only_that_body() {
     let compile = |label: &str, cache: &mut package::import::resident::Cache| {
         let mut allocation = host::TestImportAllocation::default();
         Output::transform_plain(
-            &engine,
+            package::Compiler::new(&engine),
             &snapshot(&source(label)),
             &mut allocation,
             Some(cache),
@@ -160,7 +160,7 @@ fn a_body_edit_walks_no_declaration_again() {
     let compile = |label: &str, cache: &mut package::import::resident::Cache| {
         let mut allocation = host::TestImportAllocation::default();
         Output::transform_plain(
-            &engine,
+            package::Compiler::new(&engine),
             &snapshot(&source(label)),
             &mut allocation,
             Some(cache),
@@ -184,7 +184,13 @@ fn snapshot_pass_retains_candidate_and_native_uses_together() {
     let text = source("Foo");
     let snapshot = snapshot(&text);
     let mut allocation = host::TestImportAllocation::default();
-    let output = Output::transform_plain(&engine, &snapshot, &mut allocation, None).unwrap();
+    let output = Output::transform_plain(
+        package::Compiler::new(&engine),
+        &snapshot,
+        &mut allocation,
+        None,
+    )
+    .unwrap();
     assert_eq!(output.candidate.source().entry_source().text(), text);
     assert_eq!(output.imported.uses.len(), 1);
     let use_ = &output.imported.uses[0];
@@ -201,7 +207,7 @@ fn snapshot_pass_retains_candidate_and_native_uses_together() {
 fn body_edit_keeps_native_requirements_but_retains_fresh_source() {
     let engine = compiler();
     let first = Output::transform_plain(
-        &engine,
+        package::Compiler::new(&engine),
         &snapshot(&source("Foo")),
         &mut host::TestImportAllocation::default(),
         None,
@@ -209,7 +215,7 @@ fn body_edit_keeps_native_requirements_but_retains_fresh_source() {
     .unwrap();
     let edited = source("Bar");
     let next = Output::transform_plain(
-        &engine,
+        package::Compiler::new(&engine),
         &snapshot(&edited),
         &mut host::TestImportAllocation::default(),
         None,
@@ -224,7 +230,7 @@ fn body_edit_keeps_native_requirements_but_retains_fresh_source() {
 fn resource_refusal_is_not_a_source_or_native_preparation_miss() {
     let engine = compiler();
     let error = match Output::transform_plain(
-        &engine,
+        package::Compiler::new(&engine),
         &snapshot(&source("Foo")),
         &mut host::TestImportAllocation::new(0, 0),
         None,
@@ -240,7 +246,7 @@ fn type_error_keeps_the_actual_snapshot_diagnostic() {
     let engine = compiler();
     let text = source("Foo").replace("native::echo(7)", "native::echo(true)");
     let error = match Output::transform_plain(
-        &engine,
+        package::Compiler::new(&engine),
         &snapshot(&text),
         &mut host::TestImportAllocation::default(),
         None,
@@ -611,7 +617,7 @@ pub fn main() {{ let _ = shown(); }}
     let compile = |label: &str, cache: &mut package::import::resident::Cache| {
         let mut allocation = host::TestImportAllocation::default();
         let output = Output::transform_plain(
-            &engine,
+            package::Compiler::new(&engine),
             &snapshot(&source(label)),
             &mut allocation,
             Some(cache),
@@ -663,8 +669,13 @@ fn show<T: shapes::Shape<Message>>(shape: T) -> shapes::Boxed<Message> { shape.b
 pub fn main() { let _ = show(shapes::square()); }
 ";
     let mut allocation = host::TestImportAllocation::default();
-    let output = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None)
-        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+    let output = Output::transform_plain(
+        package::Compiler::new(&engine),
+        &snapshot(source),
+        &mut allocation,
+        None,
+    )
+    .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
     let paths = output
         .imported
         .uses
@@ -700,8 +711,13 @@ impl shapes::Shape<Message> for Circle {}
 pub fn main() { let _: shapes::Boxed<Message> = shapes::Shape::boxed(Circle); }
 ";
     let mut allocation = host::TestImportAllocation::default();
-    let output = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None)
-        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+    let output = Output::transform_plain(
+        package::Compiler::new(&engine),
+        &snapshot(source),
+        &mut allocation,
+        None,
+    )
+    .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
     let disc = Definition::authenticated([0x69; 32]);
     let uses = output
         .imported
@@ -750,8 +766,13 @@ pub fn main() {
 }
 ";
     let mut allocation = host::TestImportAllocation::default();
-    let output = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None)
-        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+    let output = Output::transform_plain(
+        package::Compiler::new(&engine),
+        &snapshot(source),
+        &mut allocation,
+        None,
+    )
+    .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
     let paths = output
         .imported
         .uses
@@ -787,7 +808,12 @@ fn size<T: shapes::Shape<Message>>(shape: T) -> u32 {
 pub fn main() { let _ = size(shapes::square()); }
 ";
     let mut allocation = host::TestImportAllocation::default();
-    if let Err(error) = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None) {
+    if let Err(error) = Output::transform_plain(
+        package::Compiler::new(&engine),
+        &snapshot(source),
+        &mut allocation,
+        None,
+    ) {
         panic!("the fixture compiles: {error:?}");
     }
 }
@@ -828,8 +854,13 @@ fn a_module_that_inherits_macros_is_parsed_once() {
     let mut cache = package::import::resident::Cache::new();
     let mut compile = |label: &str| {
         let mut allocation = host::TestImportAllocation::default();
-        Output::transform_plain(&engine, &snapshot(label), &mut allocation, Some(&mut cache))
-            .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+        Output::transform_plain(
+            package::Compiler::new(&engine),
+            &snapshot(label),
+            &mut allocation,
+            Some(&mut cache),
+        )
+        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
         cache.parsed()
     };
     let started = compile("Foo");

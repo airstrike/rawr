@@ -7,7 +7,7 @@ pub(crate) mod tests;
 pub(crate) mod native_tests;
 
 use super::Reuse;
-use crate::{diagnostic, host, package, program, reload, resolve, Engine, Scope, Span};
+use crate::{diagnostic, host, package, program, reload, resolve, Scope, Span};
 use rawr_import::classify::representability::convert;
 use rawr_import::runner::manifest::{self, coverage};
 use sha2::{Digest as _, Sha256};
@@ -83,23 +83,24 @@ impl Output {
     /// reads and keeps there.
     #[cfg(test)]
     pub(crate) fn transform_plain<A: host::ImportAllocation>(
-        engine: &Engine,
+        compiler: package::Compiler<'_>,
         snapshot: &package::snapshot::Snapshot,
         allocation: &mut A,
         cache: Option<&mut package::import::resident::Cache>,
     ) -> Result<Self, Error> {
-        Self::transform_settling(engine, snapshot, allocation, cache, Settling::ByCheck)
+        Self::transform_settling(compiler, snapshot, allocation, cache, Settling::ByCheck)
     }
 
     /// [`Self::transform_plain`], a failure in a from-source body the
     /// check settles growing what runs from source as `settling` says.
     pub(crate) fn transform_settling<A: host::ImportAllocation>(
-        engine: &Engine,
+        compiler: package::Compiler<'_>,
         snapshot: &package::snapshot::Snapshot,
         allocation: &mut A,
         mut cache: Option<&mut package::import::resident::Cache>,
         settling: Settling,
     ) -> Result<Self, Error> {
+        let engine = compiler.engine();
         // The compile's steps, said once it ends, a round that stops at a
         // miss included (#2698).
         let _steps = super::steps::Collect::begin("load");
@@ -125,7 +126,7 @@ impl Output {
             None
         };
         let lowered = lower(
-            engine,
+            compiler,
             snapshot,
             allocation,
             reuse,
@@ -147,7 +148,7 @@ impl Output {
         let candidate = reload::Candidate::from_package_plain(
             lowered.executable,
             read,
-            engine,
+            compiler,
             snapshot,
             parses,
         );
@@ -277,7 +278,7 @@ struct Lowered<T> {
 /// `reuse` lends, with the native uses its lowering inferred. A lookup
 /// with native provenance that misses is [`Error::NativeMiss`].
 fn lower<A: host::ImportAllocation, T>(
-    engine: &Engine,
+    compiler: package::Compiler<'_>,
     snapshot: &package::snapshot::Snapshot,
     allocation: &mut A,
     reuse: Reuse<'_>,
@@ -289,6 +290,7 @@ fn lower<A: host::ImportAllocation, T>(
         &resolve::Error,
     ) -> Option<(std::path::PathBuf, String, usize)>,
 ) -> Result<Lowered<T>, Error> {
+    let engine = compiler.engine();
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = crate::project::cargo::Answers::new();
     super::steps::next("load");
@@ -401,9 +403,7 @@ fn lower<A: host::ImportAllocation, T>(
     let (executable, imported) = resolve::lower_package_with_uses(
         engine,
         cache.map(package::import::resident::Cache::lowerings),
-        engine
-            .imported_native()
-            .map(|native| *native.carrier().identity()),
+        compiler.native().map(|native| *native.carrier().identity()),
         program,
         allocation,
         Some(&Scope::new()),
@@ -711,14 +711,14 @@ fn first_used(
 }
 
 /// The program `snapshot` holds, compiled as a save compiles it against
-/// `native`, the engine's retained native surface ([`Output::transform_plain`]
+/// `native`, the native surface `compiler` lends ([`Output::transform_plain`]
 /// then [`Output::cover`]), with the [`program::Positions`] that place its
 /// steps in its files. A source whose text `parses` holds the parse of is
 /// read from it, and nothing the compile does is kept. A use `native`'s
 /// carrier doesn't cover is the error [`Unbound::running`] reports: code
 /// a debugger evaluates in a paused run can't make a use its build lacks.
 pub(crate) fn positioned(
-    engine: &Engine,
+    compiler: package::Compiler<'_>,
     native: &package::import::runner::account::Native,
     snapshot: &package::snapshot::Snapshot,
     parses: Option<&package::Parses>,
@@ -729,7 +729,7 @@ pub(crate) fn positioned(
     );
     let reuse = parses.map_or(Reuse::Fresh, Reuse::Read);
     let lowered = match lower(
-        engine,
+        compiler,
         snapshot,
         &mut attempt,
         reuse,

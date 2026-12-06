@@ -30,19 +30,35 @@ use crate::{diagnostic, parse, program, Engine, Scope, AST};
 #[derive(Clone, Copy, Debug)]
 pub struct Compiler<'engine> {
     engine: &'engine Engine,
+    /// The native metadata a runner's compiles lower against, which a
+    /// use its carrier doesn't cover is refused by.
+    #[cfg(feature = "rust-import")]
+    native: Option<&'engine crate::package::import::runner::account::Native>,
 }
 
 impl<'engine> Compiler<'engine> {
-    /// A compiler for `engine`.
+    /// A compiler for `engine`, lending the native metadata it retains.
     #[must_use]
     pub const fn new(engine: &'engine Engine) -> Self {
-        Self { engine }
+        Self {
+            engine,
+            #[cfg(feature = "rust-import")]
+            native: engine.imported_native(),
+        }
     }
 
     /// The engine this compiler compiles for.
     #[must_use]
     pub const fn engine(&self) -> &'engine Engine {
         self.engine
+    }
+
+    /// The native metadata its compiles lower against, when it lends one.
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn native(
+        &self,
+    ) -> Option<&'engine crate::package::import::runner::account::Native> {
+        self.native
     }
 
     /// Compile `scripts`, joined, at `optimization_level`, its constants
@@ -885,7 +901,7 @@ impl<'engine> Compiler<'engine> {
         &self,
         snapshot: &crate::package::snapshot::Snapshot,
     ) -> Result<AST, crate::package::Error> {
-        crate::package::compile::snapshot(self.engine, snapshot)
+        crate::package::compile::snapshot(*self, snapshot)
     }
 
     /// Compile one immutable snapshot as a run compiles it, with the
@@ -902,7 +918,7 @@ impl<'engine> Compiler<'engine> {
         snapshot: &crate::package::snapshot::Snapshot,
         parses: Option<&crate::package::Parses>,
     ) -> Result<(AST, program::Positions), crate::package::Error> {
-        crate::package::compile::snapshot_with_positions(self.engine, snapshot, parses)
+        crate::package::compile::snapshot_with_positions(*self, snapshot, parses)
     }
 
     /// Compile one immutable snapshot as `rawr run` compiles a program with
@@ -942,7 +958,7 @@ impl<'engine> Compiler<'engine> {
         snapshot: &crate::package::snapshot::Snapshot,
         cache: Option<&mut crate::package::import::resident::Cache>,
     ) -> Result<(crate::reload::Candidate, AST), crate::package::Error> {
-        crate::package::compile::snapshot_generation_plain(self.engine, snapshot, cache)
+        crate::package::compile::snapshot_generation_plain(*self, snapshot, cache)
             .map(crate::reload::Candidate::with_top_level)
     }
 

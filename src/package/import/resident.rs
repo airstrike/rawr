@@ -165,7 +165,7 @@ impl Engine {
                 captured::Settling::ByCheck
             };
             let output = captured::Output::transform_settling(
-                self,
+                package::Compiler::new(self),
                 current,
                 &mut attempt,
                 cache.as_deref_mut(),
