@@ -57,7 +57,7 @@ pub(crate) const RUNTIME_ALIAS: &str = "__rawr_runtime";
 pub(crate) const RUNTIME_PACKAGE: &str = "rawr-runtime";
 /// rawr's compiler crates between the runtime and `rawr`, which `rawr`
 /// depends on and a runner reaches only through it (D1168.3).
-pub(crate) const COMPILER_PACKAGES: &[&str] = &["rawr-resolve"];
+pub(crate) const COMPILER_PACKAGES: &[&str] = &["rawr-resolve", "rawr-lower"];
 
 type EnvironmentValue = (Box<str>, Box<str>);
 

@@ -15,7 +15,7 @@ import sys
 catalog = json.load(open(sys.argv[1]))
 repo = sys.argv[2]
 resolve = open(f"{repo}/resolve/src/lib.rs").read()
-nominal = open(f"{repo}/src/resolve/lower_nominal.rs").read()
+nominal = open(f"{repo}/lower/src/lib.rs").read()
 
 items = catalog["items"]
 impls = catalog["implementations"]
@@ -84,7 +84,7 @@ print(f"stable std traits a program may implement that the list lacks: {len(impl
 print("  " + ", ".join(f"{n}({r})" for n, r in implementable))
 
 # 2. STD_TRAIT_FUNCTIONS
-section("STD_TRAIT_FUNCTIONS (src/resolve/lower_nominal.rs)")
+section("STD_TRAIT_FUNCTIONS (lower/src/lib.rs)")
 body = re.search(r"const STD_TRAIT_FUNCTIONS: &\[\(&str, &\[&str\]\)\] = &\[(.*?)\n\];", nominal, re.S)
 for name, functions in re.findall(r'\("(\w+)", &\[([^\]]*)\]\)', body.group(1)):
     listed = set(re.findall(r'"(\w+)"', functions))
@@ -108,7 +108,7 @@ for name, functions in re.findall(r'\("(\w+)", &\[([^\]]*)\]\)', body.group(1)):
 # step 1 (#742) replaced them with src/std_table.
 
 # 5. builtin_inherent_method
-section("builtin_inherent_method (lower_nominal.rs) for Option, Result, Vec, String")
+section("builtin_inherent_method (lower/src/lib.rs) for Option, Result, Vec, String")
 inherent = collections.defaultdict(dict)
 for implementation in impls:
     if implementation["trait_path"] is None:
