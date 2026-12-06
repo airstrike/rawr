@@ -15,7 +15,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use super::{keyed, layout, ledger, model, Captured, Error, Graph, Result};
+use super::{keyed, layout, ledger, model, Error, Graph, Result};
 
 /// Where a graph's selected ledgers sit in its canonical body.
 #[derive(Clone, Default)]
@@ -96,7 +96,7 @@ impl Places {
     }
 
     /// The selected ledger of `graph`, whose body these places are in.
-    pub(super) fn encode(&self, graph: &Graph<Captured>) -> Result<Vec<u8>> {
+    pub(super) fn encode(&self, graph: &Graph) -> Result<Vec<u8>> {
         if length(&self.definitions) != Some(graph.definitions.len())
             || length(&self.implementations) != Some(graph.implementations.len())
             || self.exports.len() != graph.exports.len()

@@ -42,7 +42,7 @@ pub fn contract() -> &'static rawr_import::Contract<rawr_import::Classified> {
     CONTRACT.with(|value| *value)
 }
 
-pub fn graphs(count: usize) -> Vec<rawr_import::api::Graph<rawr_import::api::Extracted>> {
+pub fn graphs(count: usize) -> Vec<rawr_import::api::Graph> {
     let root = std::env::temp_dir().join(format!(
         "rawr-p2-contract-{}-{}",
         std::process::id(),

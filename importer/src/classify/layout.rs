@@ -47,10 +47,7 @@ impl Order {
 
 /// The order of `plans`, `graph`'s classified definitions in digest order,
 /// by their definitions' spans.
-pub(super) fn definitions<P: api::Phase>(
-    graph: &api::Graph<P>,
-    plans: &[DefinitionPlan],
-) -> Result<Order, Error> {
+pub(super) fn definitions(graph: &api::Graph, plans: &[DefinitionPlan]) -> Result<Order, Error> {
     let definitions = collect(graph.definitions())?;
     let surface = graph.surface_definitions();
     if plans.len() != definitions.len() || surface.len() != definitions.len() {
@@ -74,7 +71,7 @@ pub(super) fn definitions<P: api::Phase>(
 
 /// The order of `graph`'s support edges, by the spans of the definitions
 /// and implementations that required them.
-pub(super) fn support<P: api::Phase>(graph: &api::Graph<P>) -> Result<Order, Error> {
+pub(super) fn support(graph: &api::Graph) -> Result<Order, Error> {
     let definitions = collect(graph.definitions())?;
     let implementations = collect(graph.implementations())?;
     let support = collect(graph.support())?;
@@ -114,7 +111,7 @@ pub(super) struct Implementations(Box<[(identity::Implementation, u32)]>);
 
 impl Implementations {
     /// The identities of `graph`'s implementations.
-    pub(super) fn of<P: api::Phase>(graph: &api::Graph<P>) -> Result<Self, Error> {
+    pub(super) fn of(graph: &api::Graph) -> Result<Self, Error> {
         let mut identities = Vec::new();
         identities
             .try_reserve_exact(graph.implementations().len())

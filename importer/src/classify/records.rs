@@ -499,7 +499,7 @@ impl Sources {
     /// Whether any key was new.
     pub(crate) fn wheel_keys(
         &self,
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         keys: &mut rawr_location::env::Keys,
     ) -> bool {
         use rawr_location::env::Kind;
@@ -543,7 +543,7 @@ impl Sources {
 
     /// The entries a classification of `graph` may read: the crate's of
     /// each unit it reaches, and the project's.
-    fn entries(&self, graph: &api::Graph<impl api::Phase>) -> BTreeSet<Entry> {
+    fn entries(&self, graph: &api::Graph) -> BTreeSet<Entry> {
         graph
             .definition_units()
             .into_iter()
@@ -559,7 +559,7 @@ impl Sources {
     /// one of them ([`Self::keeping`]). The others are left as they were
     /// read: `core`'s entry alone holds gigabytes, and a round that reaches
     /// a few more items of another crate reads none of it again.
-    pub(crate) fn load(&self, loaded: &mut Loaded, graph: &api::Graph<impl api::Phase>) {
+    pub(crate) fn load(&self, loaded: &mut Loaded, graph: &api::Graph) {
         let entries = self.entries(graph);
         let wanted = loaded.wanted.missing(graph);
         if !wanted.is_empty() {
@@ -583,7 +583,7 @@ impl Sources {
     /// `graph`, as [`Self::publish`] places them: a definition's in its
     /// crate's, and a path's in the crate of the definition it reaches or
     /// its root's. The project's entry is always one.
-    fn keeping(&self, graph: &api::Graph<impl api::Phase>, wanted: &Wanted) -> BTreeSet<Entry> {
+    fn keeping(&self, graph: &api::Graph, wanted: &Wanted) -> BTreeSet<Entry> {
         let owners = Owners::of(self, &Items::default(), graph);
         let mut keeping = wanted
             .definitions()
@@ -621,12 +621,7 @@ impl Sources {
 
     /// Publish each entry's part of `items`, a classification of `graph`:
     /// the records it classified anew.
-    pub(crate) fn publish(
-        &self,
-        items: &Items,
-        graph: &api::Graph<impl api::Phase>,
-        loaded: &mut Loaded,
-    ) {
+    pub(crate) fn publish(&self, items: &Items, graph: &api::Graph, loaded: &mut Loaded) {
         let owners = Owners::of(self, items, graph);
         let fresh = items.fresh_owners(
             |id| owners.definition(id),
@@ -655,7 +650,7 @@ impl Sources {
         &self,
         contributions: &Contributions,
         items: &Items,
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         loaded: &mut Loaded,
     ) {
         let owners = Owners::of(self, items, graph);
@@ -751,7 +746,7 @@ struct Owners<'g> {
 impl<'g> Owners<'g> {
     /// The entry of each unit of `graph`, of each definition `items` holds,
     /// and of each root alias of `graph`.
-    fn of(sources: &'g Sources, items: &Items, graph: &'g api::Graph<impl api::Phase>) -> Self {
+    fn of(sources: &'g Sources, items: &Items, graph: &'g api::Graph) -> Self {
         let mut owners = Self {
             units: HashMap::new(),
             surface: BTreeMap::new(),

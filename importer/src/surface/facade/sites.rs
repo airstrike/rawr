@@ -67,7 +67,7 @@ pub(super) struct Sites {
 /// The sites of `graph`'s paths; with `earlier`, each path's taken from
 /// there where it reads the same, and kept.
 pub(super) fn sites(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     earlier: Option<&[&Kept]>,
 ) -> Result<Sites, crate::surface::Error> {
     let mut sites = Sites {
@@ -114,7 +114,7 @@ pub(super) fn sites(
 /// The digest of what `export`'s sites read of `graph`: the path, the
 /// definition it names, and the one that definition names when it is a
 /// type alias.
-fn read(graph: &api::Graph<impl api::Phase>, export: &ledger::Export) -> Digest {
+fn read(graph: &api::Graph, export: &ledger::Export) -> Digest {
     api::reads::paused(|| {
         let mut digest = Sha256::new();
         digest.update(DOMAIN);
@@ -134,10 +134,7 @@ fn read(graph: &api::Graph<impl api::Phase>, export: &ledger::Export) -> Digest 
 }
 
 /// The sites `export` gives.
-fn sited(
-    graph: &api::Graph<impl api::Phase>,
-    export: &ledger::Export,
-) -> Result<Sited, crate::surface::Error> {
+fn sited(graph: &api::Graph, export: &ledger::Export) -> Result<Sited, crate::surface::Error> {
     let alias = alias_site(graph, export)?;
     let source = match alias {
         Some(_) => projection_source_site(graph, export)?,

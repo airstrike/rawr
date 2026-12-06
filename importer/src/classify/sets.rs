@@ -513,7 +513,7 @@ mod tests {
     use super::super::{Authority, Outcome, Policy, SHARING};
     use crate::api;
 
-    fn fixtures() -> [api::Graph<api::Extracted>; 6] {
+    fn fixtures() -> [api::Graph; 6] {
         [
             crate::test_fixture::iced_profile(),
             crate::test_fixture::graph(),
@@ -527,7 +527,7 @@ mod tests {
     /// `graph` classified, each target's ledgers shared or each path's
     /// classified on its own.
     fn classified(
-        graph: &api::Graph<api::Extracted>,
+        graph: &api::Graph,
         sharing: bool,
     ) -> (super::super::ClassifiedParts, super::super::items::Items) {
         let limits = crate::limits::Limits::standard();

@@ -583,7 +583,7 @@ fn acquire<K: node::Value>(
 fn replay(
     kept: Option<&mut crate::classify::kept::Kept>,
     generic: &Owned<Generic>,
-    graph: &crate::api::Graph<impl crate::api::Phase>,
+    graph: &crate::api::Graph,
     policy: &crate::classify::Policy,
 ) -> Result<crate::classify::ClassifiedParts, crate::classify::Error> {
     match kept {

@@ -14,7 +14,7 @@ use crate::api::{self, model};
 /// The identities of the opaque types the functions in `graph` give,
 /// directly or as the associated type an implementation's method returns,
 /// as `impl Fn(B) -> O` is of iced's `Function::with` for every `Fn`.
-pub fn identities<P: api::Phase>(graph: &api::Graph<P>) -> BTreeSet<[u8; 32]> {
+pub fn identities(graph: &api::Graph) -> BTreeSet<[u8; 32]> {
     let mut found = BTreeSet::new();
     for definition in graph.definitions() {
         match definition.kind() {

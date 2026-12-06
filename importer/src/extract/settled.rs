@@ -46,7 +46,7 @@ impl Settled {
         context: &api::Context,
         allocation: &mut Allocation,
         seal: SealMode<'_>,
-    ) -> Result<api::Graph<api::Captured>> {
+    ) -> Result<api::Graph> {
         allocation.category(EvidenceCategory::Raw);
         let count = invocations.len();
         let raw = allocation.lend(|account| {

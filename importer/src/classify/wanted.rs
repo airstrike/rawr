@@ -33,7 +33,7 @@ pub struct Wanted {
 
 impl Wanted {
     /// The items of `graph` these lack.
-    pub fn missing(&self, graph: &api::Graph<impl api::Phase>) -> Self {
+    pub fn missing(&self, graph: &api::Graph) -> Self {
         let definitions = graph
             .definition_ids()
             .filter(|id| !self.definitions.contains(*id))

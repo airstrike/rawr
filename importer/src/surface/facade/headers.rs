@@ -57,8 +57,8 @@ impl Unit {
 
 /// The headers of one plan's facades: each unit taken from `earlier`
 /// where it reads the same, else written and gathered for a later plan.
-pub(super) struct Writer<'a, 'g, P: api::Phase> {
-    models: written::Models<'g, P>,
+pub(super) struct Writer<'a, 'g> {
+    models: written::Models<'g>,
     /// Each impl and each function that gives an opaque type, with its
     /// own digest: the units every facade has besides its traits.
     items: Vec<(Unit, api::reads::Digest)>,
@@ -92,10 +92,10 @@ struct Keeping<'a> {
     gathered: recorded::Gathered<Unit, Key, Arc<Headed>>,
 }
 
-impl<'a, 'g, P: api::Phase> Writer<'a, 'g, P> {
+impl<'a, 'g> Writer<'a, 'g> {
     /// The headers of `graph`'s facades; with `earlier`, taking each unit
     /// kept there that reads the same.
-    pub(super) fn new(graph: &'g api::Graph<P>, earlier: Option<Vec<&'a Kept>>) -> Self {
+    pub(super) fn new(graph: &'g api::Graph, earlier: Option<Vec<&'a Kept>>) -> Self {
         let items = api::reads::paused(|| {
             let implementations =
                 graph
@@ -253,10 +253,7 @@ fn gives_opaque(definition: &model::Definition) -> bool {
 }
 
 /// The headers `unit` gives the facade `headers` writes.
-fn write<P: api::Phase>(
-    headers: &written::Headers<'_, '_, P>,
-    unit: &Unit,
-) -> Result<Headed, crate::surface::Error> {
+fn write(headers: &written::Headers<'_, '_>, unit: &Unit) -> Result<Headed, crate::surface::Error> {
     Ok(match unit {
         Unit::Trait { path, trait_id } => Headed::Trait(
             headers

@@ -23,7 +23,7 @@ impl Drop for Project {
 
 /// The facade fixture under two aliases, extracted once per test thread. Its
 /// capture leaves every fixture it compiles byte-identical.
-fn facade_graph() -> &'static rawr_import::api::Graph<rawr_import::api::Extracted> {
+fn facade_graph() -> &'static rawr_import::api::Graph {
     // It holds read sets, whose validators stay on the thread that made
     // them, so each test thread makes its own, once.
     thread_local! {
@@ -337,10 +337,7 @@ fn type_constants_schedule_exact_named_alias_identities() {
     ));
 }
 
-fn type_constant<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
-    name: &str,
-) -> &'a model::Kind {
+fn type_constant<'a>(graph: &'a rawr_import::api::Graph, name: &str) -> &'a model::Kind {
     graph
         .definitions()
         .find(|definition| definition.display_path().last() == Some(name))
@@ -386,7 +383,7 @@ fn implementation_relevance_uses_exact_compiler_candidates() {
     assert_exact_implementation_relevance(graph);
 }
 
-fn assert_field_forms(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_field_forms(graph: &rawr_import::api::Graph) {
     let kind = |name| {
         graph
             .definitions()
@@ -541,7 +538,7 @@ fn duplicate_crate_names_keep_distinct_artifact_and_compiler_identities() {
     );
 }
 
-fn assert_impl_shapes(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_impl_shapes(graph: &rawr_import::api::Graph) {
     let primitive = implementation(graph, "PrimitiveImpl");
     assert!(matches!(primitive.self_type(), model::Type::Primitive(name) if &**name == "u32"));
     // A selected trait's impl for a scalar keeps its methods, each a
@@ -613,9 +610,7 @@ fn assert_impl_shapes(graph: &rawr_import::api::Graph<rawr_import::api::Extracte
     }
 }
 
-fn assert_selected_alias_implementations(
-    graph: &rawr_import::api::Graph<rawr_import::api::Extracted>,
-) {
+fn assert_selected_alias_implementations(graph: &rawr_import::api::Graph) {
     let alias_trait = implementation(graph, "AliasTrait");
     assert!(
         matches!(alias_trait.self_type(), model::Type::Definition { id, .. }
@@ -637,9 +632,7 @@ fn assert_selected_alias_implementations(
     assert!(associated_names(graph, inherent).contains("inherent_value"));
 }
 
-fn assert_selected_surface_implementations(
-    graph: &rawr_import::api::Graph<rawr_import::api::Extracted>,
-) {
+fn assert_selected_surface_implementations(graph: &rawr_import::api::Graph) {
     for (leaf, method) in [
         ("FieldLeaf", "field_leaf"),
         ("VariantLeaf", "variant_leaf"),
@@ -668,7 +661,7 @@ fn assert_selected_surface_implementations(
     }));
 }
 
-fn assert_semantic_edge_cases(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_semantic_edge_cases(graph: &rawr_import::api::Graph) {
     assert!(graph.exports().any(|outcome| matches!(
         outcome,
         ledger::Path::Imported(export)
@@ -804,10 +797,7 @@ fn assert_semantic_edge_cases(graph: &rawr_import::api::Graph<rawr_import::api::
     );
 }
 
-fn array_length<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
-    name: &str,
-) -> &'a model::Const {
+fn array_length<'a>(graph: &'a rawr_import::api::Graph, name: &str) -> &'a model::Const {
     let definition = graph
         .definitions()
         .find(|definition| definition.display_path().last() == Some(name))
@@ -821,7 +811,7 @@ fn array_length<'a>(
     length
 }
 
-fn assert_constant_alias_evidence(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_constant_alias_evidence(graph: &rawr_import::api::Graph) {
     assert!(matches!(
         array_length(graph, "four"),
         model::Const::Literal { ty, value } if ty.as_ref() == "const" && value.as_ref() == "4"
@@ -851,7 +841,7 @@ fn assert_constant_alias_evidence(graph: &rawr_import::api::Graph<rawr_import::a
 }
 
 fn assert_projected_constant_alias(
-    graph: &rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &rawr_import::api::Graph,
     function_name: &str,
     expected_parameter_index: u32,
 ) {
@@ -894,7 +884,7 @@ fn assert_projected_constant_alias(
     ));
 }
 
-fn assert_inherent_constant_alias(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_inherent_constant_alias(graph: &rawr_import::api::Graph) {
     let function = graph
         .definitions()
         .find(|definition| definition.display_path().last() == Some("inherent_array"))
@@ -956,7 +946,7 @@ fn assert_inherent_constant_alias(graph: &rawr_import::api::Graph<rawr_import::a
     ));
 }
 
-fn assert_opaque_parameter_ownership(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_opaque_parameter_ownership(graph: &rawr_import::api::Graph) {
     let first = assert_projected_opaque(graph, "opaque_projection");
     let sibling = assert_projected_opaque(graph, "sibling_opaque_projection");
     assert_ne!(first, sibling, "sibling opaques retain distinct owners");
@@ -988,9 +978,7 @@ fn assert_opaque_parameter_ownership(graph: &rawr_import::api::Graph<rawr_import
     assert!(matches!(signature.output(), model::Type::Projection { .. }));
 }
 
-fn assert_anonymous_associated_support(
-    graph: &rawr_import::api::Graph<rawr_import::api::Extracted>,
-) {
+fn assert_anonymous_associated_support(graph: &rawr_import::api::Graph) {
     const PREFIX: &str = "{anonymous-associated-type:";
     let definitions = graph
         .definitions()
@@ -1067,7 +1055,7 @@ fn assert_anonymous_associated_support(
     }));
 }
 
-fn assert_full_trait_contract(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_full_trait_contract(graph: &rawr_import::api::Graph) {
     let contract = graph
         .definitions()
         .find(|definition| definition.display_path().last() == Some("VtableContract"))
@@ -1129,7 +1117,7 @@ fn assert_full_trait_contract(graph: &rawr_import::api::Graph<rawr_import::api::
     assert!(is_contract_object(signature.output()));
 }
 
-fn assert_opaque_outlives_ownership(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_opaque_outlives_ownership(graph: &rawr_import::api::Graph) {
     let (first, first_lifetime) = opaque_outlives_bound(graph, "opaque_outlives");
     let (sibling, sibling_lifetime) = opaque_outlives_bound(graph, "sibling_opaque_outlives");
     assert_ne!(
@@ -1175,9 +1163,7 @@ fn assert_opaque_outlives_ownership(graph: &rawr_import::api::Graph<rawr_import:
     )));
 }
 
-fn assert_exact_implementation_relevance(
-    graph: &rawr_import::api::Graph<rawr_import::api::Extracted>,
-) {
+fn assert_exact_implementation_relevance(graph: &rawr_import::api::Graph) {
     let implementation_keys = graph
         .implementations()
         .map(|implementation| implementation.key())
@@ -1312,7 +1298,7 @@ fn assert_exact_implementation_relevance(
 }
 
 fn opaque_outlives_bound<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &'a rawr_import::api::Graph,
     function_name: &str,
 ) -> (
     &'a rawr_import::api::identity::Definition,
@@ -1334,7 +1320,7 @@ fn opaque_outlives_bound<'a>(
 }
 
 fn assert_projected_opaque<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &'a rawr_import::api::Graph,
     function_name: &str,
 ) -> &'a rawr_import::api::identity::Definition {
     let function = graph
@@ -1402,10 +1388,7 @@ fn assert_projected_opaque<'a>(
     id
 }
 
-fn function_output<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
-    name: &str,
-) -> &'a model::Type {
+fn function_output<'a>(graph: &'a rawr_import::api::Graph, name: &str) -> &'a model::Type {
     let definition = graph
         .definitions()
         .find(|definition| definition.display_path().last() == Some(name))
@@ -1439,7 +1422,7 @@ fn contains_object_projection(ty: &model::Type) -> bool {
     }
 }
 
-fn assert_declared_bounds(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
+fn assert_declared_bounds(graph: &rawr_import::api::Graph) {
     let definition = graph
         .definitions()
         .find(|definition| definition.display_path().last() == Some("DeclaredBounds"))
@@ -1485,7 +1468,7 @@ fn assert_declared_bounds(graph: &rawr_import::api::Graph<rawr_import::api::Extr
 }
 
 fn implementation<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &'a rawr_import::api::Graph,
     trait_name: &str,
 ) -> &'a model::Implementation {
     graph
@@ -1498,7 +1481,7 @@ fn implementation<'a>(
 }
 
 fn associated_names<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &'a rawr_import::api::Graph,
     implementation: &'a model::Implementation,
 ) -> BTreeSet<&'a str> {
     implementation
@@ -1508,7 +1491,7 @@ fn associated_names<'a>(
 }
 
 fn trait_bound_name<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &'a rawr_import::api::Graph,
     bound: &'a model::Bound,
 ) -> Option<&'a str> {
     match bound {
@@ -1518,7 +1501,7 @@ fn trait_bound_name<'a>(
 }
 
 fn definition_name<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &'a rawr_import::api::Graph,
     id: &rawr_import::api::identity::Definition,
 ) -> Option<&'a str> {
     graph
@@ -1527,11 +1510,7 @@ fn definition_name<'a>(
         .and_then(|definition| definition.display_path().last())
 }
 
-fn imported<P: rawr_import::api::Phase>(
-    graph: &rawr_import::api::Graph<P>,
-    alias: &str,
-    path: &[&str],
-) -> bool {
+fn imported(graph: &rawr_import::api::Graph, alias: &str, path: &[&str]) -> bool {
     graph.exports().any(|outcome| {
         matches!(outcome, ledger::Path::Imported(export)
             if export.key().root_alias() == alias && export.key().path().eq(path.iter().copied()))

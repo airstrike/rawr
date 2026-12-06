@@ -107,7 +107,7 @@ impl Product {
         &self,
         identity: super::Identity,
         version: super::Version,
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
     ) -> Result<super::contract::Parts, Error> {
         super::contract::Parts::decode(&self.canonical, identity, version, graph)
     }
@@ -128,7 +128,7 @@ impl Product {
         &self,
         identity: super::Identity,
         version: super::Version,
-        graph: &crate::api::Graph<crate::api::Extracted>,
+        graph: &crate::api::Graph,
     ) -> Result<super::Contract, Error> {
         super::Contract::decode(&self.canonical, identity, version, graph)
     }
@@ -178,7 +178,7 @@ mod tests {
 
         fn classify(
             &self,
-            _graph: &crate::api::Graph<crate::api::Extracted>,
+            _graph: &crate::api::Graph,
             _output: &mut crate::profile::contract::Builder<'_>,
         ) -> Result<(), crate::profile::Error> {
             Ok(())

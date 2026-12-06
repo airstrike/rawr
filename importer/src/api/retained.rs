@@ -7,8 +7,7 @@
 use crate::node;
 
 /// Build the captured graph from what `Basis` names, only when asked.
-pub(crate) type Materialize =
-    Box<dyn FnOnce(Basis<'_>) -> crate::Result<super::Graph<super::Captured>> + Send>;
+pub(crate) type Materialize = Box<dyn FnOnce(Basis<'_>) -> crate::Result<super::Graph> + Send>;
 
 /// What a captured graph is built from.
 pub(crate) enum Basis<'a> {
@@ -20,7 +19,7 @@ pub(crate) enum Basis<'a> {
     /// build, which this build's context and invocations frame; the stored
     /// `product` when they don't.
     Kept {
-        graph: &'a super::Graph<super::Captured>,
+        graph: &'a super::Graph,
         product: &'a super::cached::Product,
     },
 }
@@ -29,7 +28,7 @@ pub(crate) enum Basis<'a> {
 // Ready is the usual result and is matched at once; boxing it would allocate per hit.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Lazy {
-    Ready(super::Graph<super::Captured>),
+    Ready(super::Graph),
     Pending(Materialize),
 }
 
@@ -45,7 +44,7 @@ pub struct Continuation {
 /// A continuation whose graph has been built for classification.
 pub(crate) struct Materialized {
     pub(crate) product: node::staging::Owned<super::cached::Product>,
-    pub(crate) graph: super::Graph<super::Captured>,
+    pub(crate) graph: super::Graph,
     pub(crate) publication: Publication,
 }
 
@@ -184,8 +183,8 @@ pub struct Deferred {
 // One per owner, matched at once; boxing the graph would only add an allocation.
 #[allow(clippy::large_enum_variant)]
 enum Held {
-    Built(super::Graph<super::Captured>),
-    Building(std::thread::JoinHandle<Result<super::Graph<super::Captured>, node::Error>>),
+    Built(super::Graph),
+    Building(std::thread::JoinHandle<Result<super::Graph, node::Error>>),
 }
 
 /// The API graph a long-running `rawr run` owner keeps between saves: the
@@ -296,8 +295,8 @@ impl Kept {
 fn frame(
     product: &node::staging::Owned<super::cached::Product>,
     materialize: Materialize,
-    kept: &super::Graph<super::Captured>,
-) -> Result<super::Graph<super::Captured>, node::Error> {
+    kept: &super::Graph,
+) -> Result<super::Graph, node::Error> {
     Ok(materialize(Basis::Kept {
         graph: kept,
         product: product.value(),
@@ -309,7 +308,7 @@ fn frame(
 fn build(
     product: &node::staging::Owned<super::cached::Product>,
     graph: Lazy,
-) -> Result<super::Graph<super::Captured>, node::Error> {
+) -> Result<super::Graph, node::Error> {
     match graph {
         Lazy::Ready(graph) => Ok(graph),
         Lazy::Pending(materialize) => rebuild(product.value(), materialize),
@@ -320,7 +319,7 @@ fn build(
 fn rebuild(
     product: &super::cached::Product,
     materialize: Materialize,
-) -> Result<super::Graph<super::Captured>, node::Error> {
+) -> Result<super::Graph, node::Error> {
     let began = std::time::Instant::now();
     let resolved = product.resolve()?;
     let graph = materialize(Basis::Stored(resolved.as_ref().unwrap_or(product)))?;
@@ -329,7 +328,7 @@ fn rebuild(
 }
 
 impl Publication {
-    pub(crate) fn callback_observations(&self, graph: &super::Graph<super::Captured>) -> [u8; 96] {
+    pub(crate) fn callback_observations(&self, graph: &super::Graph) -> [u8; 96] {
         match &self.source {
             Source::Owner { input, .. } => {
                 graph.callback_observations(input.fingerprint().as_bytes())
@@ -368,7 +367,7 @@ impl Publication {
 
     pub(crate) fn publish(
         self,
-        graph: super::Graph<super::Captured>,
+        graph: super::Graph,
         api: node::Validated<super::cached::Product>,
     ) -> Result<super::fresh::Fresh, node::Error> {
         self.check(&api)?;

@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{identity, model, Graph, Phase};
+use super::{identity, model, Graph};
 
 thread_local! {
     /// Whether this thread's reads are noted.
@@ -76,7 +76,7 @@ pub(crate) enum Read {
 impl Noted {
     /// Each read, by identity in `graph`, the graph they were made of, each
     /// once, in order.
-    pub(crate) fn reads<P: Phase>(self, graph: &Graph<P>) -> Vec<Read> {
+    pub(crate) fn reads(self, graph: &Graph) -> Vec<Read> {
         let mut definitions = self.definitions;
         definitions.sort_unstable();
         definitions.dedup();
@@ -263,7 +263,7 @@ impl std::io::Write for DigestWriter<'_> {
     }
 }
 
-impl<P: Phase> Graph<P> {
+impl Graph {
     fn digests(&self) -> &Digests {
         &self.lookup.digests
     }

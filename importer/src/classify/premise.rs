@@ -69,10 +69,7 @@ pub(super) fn note(memo: impl FnOnce() -> Memo) {
 
 /// Run `work`, one item's classification of `graph`, and give the keys it
 /// read, each once, in order.
-pub(super) fn record<T, P: api::Phase>(
-    graph: &api::Graph<P>,
-    work: impl FnOnce() -> T,
-) -> (T, Vec<Key>) {
+pub(super) fn record<T>(graph: &api::Graph, work: impl FnOnce() -> T) -> (T, Vec<Key>) {
     let mut saved = Saved(Some(MEMOS.take()));
     let (done, noted) = api::reads::record(work);
     let memos = MEMOS.replace(

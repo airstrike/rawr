@@ -813,7 +813,7 @@ mod tests {
     use super::super::{Authority, Policy};
     use crate::api;
 
-    fn fixtures() -> [api::Graph<api::Extracted>; 4] {
+    fn fixtures() -> [api::Graph; 4] {
         [
             crate::test_fixture::iced_profile(),
             crate::test_fixture::graph(),
@@ -1033,10 +1033,7 @@ mod tests {
     /// `graph` sealed again without the definition at `dropped` and the
     /// paths to it, when the rest still seals and classifies: the API of a
     /// demand round before a later one reached that definition.
-    fn without_definition(
-        graph: &api::Graph<api::Extracted>,
-        dropped: usize,
-    ) -> Option<api::Graph<api::Extracted>> {
+    fn without_definition(graph: &api::Graph, dropped: usize) -> Option<api::Graph> {
         let id = graph.definition_at(dropped)?.id().clone();
         let names = |path: &crate::api::ledger::Path| match path {
             crate::api::ledger::Path::Imported(export) => *export.target() == id,
@@ -1063,7 +1060,6 @@ mod tests {
             &mut allocation,
         )
         .ok()
-        .map(api::Graph::publish)
     }
 
     /// A graph with a definition an earlier one lacked classifies that

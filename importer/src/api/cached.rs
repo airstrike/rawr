@@ -11,9 +11,7 @@ use crate::node::{self, Parent};
 use crate::{context::Context, metrics};
 
 use super::retained::Basis;
-use super::{
-    header, Captured, Graph, StoredGraph, Usage, CANONICALIZER_VERSION, HEADER_BYTES, MAGIC,
-};
+use super::{header, Graph, StoredGraph, Usage, CANONICALIZER_VERSION, HEADER_BYTES, MAGIC};
 
 /// One canonical captured API graph without a current input-proof capability.
 ///
@@ -43,8 +41,8 @@ pub(crate) fn evaluate(
     policy: &[u8; 32],
     build: &node::Validated<BuildProduct>,
     sink: &dyn metrics::Sink,
-    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph<Captured>>,
-) -> Result<(node::Validated<Product>, Graph<Captured>), node::Error> {
+    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph>,
+) -> Result<(node::Validated<Product>, Graph), node::Error> {
     let parents = [Parent::validated(build)];
     evaluate_with_parents(context, request, policy, &parents, sink, materialize)
 }
@@ -58,8 +56,8 @@ pub(crate) fn evaluate_owner(
     owner: &node::Validated<crate::cargo::resolution::owner::Product>,
     retention: &node::read_set::Retention,
     sink: &dyn metrics::Sink,
-    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph<Captured>>,
-) -> Result<(node::Validated<Product>, Graph<Captured>), node::Error> {
+    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph>,
+) -> Result<(node::Validated<Product>, Graph), node::Error> {
     let recipe = recipe(context, request, policy, &[Parent::validated(owner)])?;
     let mut materialize = Some(materialize);
     let mut current = None;
@@ -80,7 +78,7 @@ pub(crate) fn retain_owner<O>(
     owner: node::Validated<crate::cargo::resolution::owner::Product>,
     retention: &node::read_set::Retention,
     memo: impl FnOnce() -> Option<[u8; 32]>,
-    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph<Captured>> + Send + 'static,
+    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph> + Send + 'static,
     finish: impl FnOnce(
         node::Validated<crate::cargo::resolution::owner::Product>,
         node::staging::Owned<Product>,
@@ -112,7 +110,7 @@ pub(crate) fn retain_under<O>(
     parent: Parent,
     retention: &node::read_set::Retention,
     memo: impl FnOnce() -> Option<[u8; 32]>,
-    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph<Captured>> + Send + 'static,
+    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph> + Send + 'static,
     finish: impl FnOnce(
         node::staging::Owned<Product>,
         node::read_set::Retention,
@@ -183,8 +181,8 @@ fn evaluate_with_parents(
     policy: &[u8; 32],
     parents: &[Parent],
     sink: &dyn metrics::Sink,
-    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph<Captured>>,
-) -> Result<(node::Validated<Product>, Graph<Captured>), node::Error> {
+    materialize: impl FnOnce(Basis<'_>) -> crate::Result<Graph>,
+) -> Result<(node::Validated<Product>, Graph), node::Error> {
     let recipe = recipe(context, request, policy, parents)?;
     let mut materialize = Some(materialize);
     let mut current = None;
@@ -198,10 +196,10 @@ fn evaluate_with_parents(
 // its exact graph while moving only the semantic storage into the node value.
 fn capture<F>(
     materialize: &mut Option<F>,
-    current: &mut Option<Graph<Captured>>,
+    current: &mut Option<Graph>,
 ) -> Result<Product, node::Error>
 where
-    F: FnOnce(Basis<'_>) -> crate::Result<Graph<Captured>>,
+    F: FnOnce(Basis<'_>) -> crate::Result<Graph>,
 {
     let materialize = materialize
         .take()
@@ -216,11 +214,11 @@ where
 
 fn current_graph<F>(
     materialize: &mut Option<F>,
-    current: Option<Graph<Captured>>,
+    current: Option<Graph>,
     product: &Product,
-) -> Result<Graph<Captured>, node::Error>
+) -> Result<Graph, node::Error>
 where
-    F: FnOnce(Basis<'_>) -> crate::Result<Graph<Captured>>,
+    F: FnOnce(Basis<'_>) -> crate::Result<Graph>,
 {
     match current {
         Some(graph) => Ok(graph),
@@ -255,7 +253,7 @@ fn recipe(
 
 impl Product {
     #[cfg(test)]
-    pub(crate) fn capture(mut graph: Graph<Captured>) -> crate::Result<Self> {
+    pub(crate) fn capture(mut graph: Graph) -> crate::Result<Self> {
         Ok(Self {
             form: Form::Captured {
                 stored: graph.take_stored()?,
@@ -299,7 +297,7 @@ impl Product {
         invocations: Vec<super::Invocation>,
         limits: &crate::limits::Limits,
         allocation: &mut crate::extract::Allocation,
-    ) -> crate::Result<Graph<Captured>> {
+    ) -> crate::Result<Graph> {
         let stored = self.stored().map_err(|source| crate::Error::Node {
             operation: "replay stored API",
             source: Box::new(source),
@@ -497,7 +495,7 @@ mod tests {
     use crate::extract::Allocation;
     use crate::limits::Limits;
 
-    fn graph(context: &Context, account: &mut crate::api::Account) -> Graph<crate::api::Captured> {
+    fn graph(context: &Context, account: &mut crate::api::Account) -> Graph {
         Graph::seal(
             context,
             Vec::new(),
@@ -516,7 +514,7 @@ mod tests {
         std::env::temp_dir().join(format!("rawr-api-cached-{}", std::process::id()))
     }
 
-    fn capture(graph: Graph<crate::api::Captured>) -> Product {
+    fn capture(graph: Graph) -> Product {
         Product::capture(graph).expect("the fixture product captures")
     }
 
@@ -536,7 +534,7 @@ mod tests {
             .expect("a decoded product reads its parts")
     }
 
-    fn replay(product: &Product, limits: &Limits) -> crate::Result<Graph<crate::api::Captured>> {
+    fn replay(product: &Product, limits: &Limits) -> crate::Result<Graph> {
         product.replay(
             &Context::fixture(),
             Vec::new(),

@@ -156,7 +156,7 @@ pub fn undeclared_external(policy: Undeclared) -> Result<Decision> {
 }
 
 pub(crate) fn publish(
-    graph: api::Graph<api::Captured>,
+    graph: api::Graph,
     baseline: input::Baseline,
     limits: &cargo::Limits,
 ) -> Result<api::fresh::Fresh> {

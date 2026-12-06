@@ -1378,10 +1378,10 @@ fn assert_suffix_hits(recorder: crate::metrics::recorder::Recorder, runner_reuse
 
 struct ApiProfile;
 impl crate::profile::trusted::Operations for ApiProfile {
-    fn classify<P: crate::api::Phase>(
+    fn classify(
         &self,
-        _: &crate::api::Graph<P>,
-        _: &mut crate::profile::contract::Builder<'_, P>,
+        _: &crate::api::Graph,
+        _: &mut crate::profile::contract::Builder<'_>,
     ) -> std::result::Result<(), crate::profile::Error> {
         Ok(())
     }

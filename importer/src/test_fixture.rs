@@ -2,17 +2,14 @@ use crate::api::{self, identity, ledger, model};
 
 const ICED_SOURCE: &str = "git+https://github.com/iced-rs/iced?rev=be88873d38544455e26c7a104eb757da2cbbac6b#be88873d38544455e26c7a104eb757da2cbbac6b";
 /// Return a deterministic extracted graph for cross-crate proof tests.
-pub fn graph() -> api::Graph<api::Extracted> {
+pub fn graph() -> api::Graph {
     graph_with_support(false)
 }
 
 /// `graph` sealed again with only the exports `keep` keeps: the API an
 /// earlier demand round had, before a later one named more paths.
 #[cfg(test)]
-pub(crate) fn with_exports(
-    graph: &api::Graph<api::Extracted>,
-    keep: impl Fn(usize) -> bool,
-) -> api::Graph<api::Extracted> {
+pub(crate) fn with_exports(graph: &api::Graph, keep: impl Fn(usize) -> bool) -> api::Graph {
     let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
@@ -31,23 +28,22 @@ pub(crate) fn with_exports(
         &mut allocation,
     )
     .expect("the fixture's parts seal again")
-    .publish()
 }
 
 /// Return classifier evidence with both complete and rejected recursive support.
-pub fn support_outcomes() -> api::Graph<api::Extracted> {
+pub fn support_outcomes() -> api::Graph {
     graph_with_support(true)
 }
 
 /// Return classifier evidence whose canonical support edge order revisits one provenance.
 #[doc(hidden)]
-pub fn interleaved_support_outcomes() -> api::Graph<api::Extracted> {
+pub fn interleaved_support_outcomes() -> api::Graph {
     graph_with_support_order(true, true)
 }
 
 /// Return the smallest classifier fixture with one exact implementation ledger
 /// and one exact associated outcome.
-pub fn classification_implementation_outcomes() -> api::Graph<api::Extracted> {
+pub fn classification_implementation_outcomes() -> api::Graph {
     let target = definition("a0", identity::Namespace::Type);
     let implementation = definition("a1", identity::Namespace::Type);
     let associated = definition("a2", identity::Namespace::Value);
@@ -130,23 +126,22 @@ pub fn classification_implementation_outcomes() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("implementation-outcome classifier fixture seals")
-    .publish()
 }
 
 /// Return a deterministic graph containing exact pinned iced profile anchors.
-pub fn iced_profile() -> api::Graph<api::Extracted> {
+pub fn iced_profile() -> api::Graph {
     iced_profile_graph(true, IcedElementCase::Primary).expect("pinned iced profile fixture seals")
 }
 
 /// Return the pinned iced anchors under one explicitly selected universe.
 #[doc(hidden)]
-pub fn iced_profile_with_universe(universe: [u8; 32]) -> api::Graph<api::Extracted> {
+pub fn iced_profile_with_universe(universe: [u8; 32]) -> api::Graph {
     iced_profile_graph_with_universe(true, IcedElementCase::Primary, universe)
         .expect("selected iced profile fixture seals")
 }
 
 /// Return pinned iced anchors whose `Text` has no `Widget` implementation.
-pub fn iced_profile_without_widget_impl() -> api::Graph<api::Extracted> {
+pub fn iced_profile_without_widget_impl() -> api::Graph {
     iced_profile_graph(false, IcedElementCase::Primary)
         .expect("pinned iced profile fixture without a Text Widget impl seals")
 }
@@ -181,7 +176,7 @@ pub enum IcedElementCase {
 }
 
 /// Return one exact public-Element fixture outcome.
-pub fn iced_profile_element_case(case: IcedElementCase) -> api::Result<api::Graph<api::Extracted>> {
+pub fn iced_profile_element_case(case: IcedElementCase) -> api::Result<api::Graph> {
     iced_profile_graph(true, case)
 }
 
@@ -249,10 +244,7 @@ pub fn runner_foreign_facade_plan() -> Box<[u8]> {
 /// names no toolchain's.
 const ICED_UNIVERSE: [u8; 32] = *b"rawr.test_fixture.iced.universe!";
 
-fn iced_profile_graph(
-    retain_text_widget: bool,
-    case: IcedElementCase,
-) -> api::Result<api::Graph<api::Extracted>> {
+fn iced_profile_graph(retain_text_widget: bool, case: IcedElementCase) -> api::Result<api::Graph> {
     iced_profile_graph_with_universe(retain_text_widget, case, ICED_UNIVERSE)
 }
 
@@ -263,7 +255,7 @@ fn iced_profile_graph_with_universe(
     retain_text_widget: bool,
     case: IcedElementCase,
     universe: [u8; 32],
-) -> api::Result<api::Graph<api::Extracted>> {
+) -> api::Result<api::Graph> {
     let widget = package_definition("iced_core", "10", identity::Namespace::Type, ICED_SOURCE);
     let element = package_definition("iced_core", "11", identity::Namespace::Type, ICED_SOURCE);
     let dial = package_definition(
@@ -698,7 +690,6 @@ fn iced_profile_graph_with_universe(
         anonymous,
         &mut allocation,
     )
-    .map(api::Graph::publish)
 }
 
 fn iced_abi_definitions(
@@ -891,26 +882,23 @@ fn abi_support_struct(id: identity::Definition, display: &[&str], start: u32) ->
     )
 }
 
-fn graph_with_support(retain_support: bool) -> api::Graph<api::Extracted> {
+fn graph_with_support(retain_support: bool) -> api::Graph {
     graph_with_support_order(retain_support, false)
 }
 
-fn graph_with_support_order(
-    retain_support: bool,
-    interleave_provenance: bool,
-) -> api::Graph<api::Extracted> {
-    captured_graph_with_support_order(retain_support, interleave_provenance).publish()
+fn graph_with_support_order(retain_support: bool, interleave_provenance: bool) -> api::Graph {
+    captured_graph_with_support_order(retain_support, interleave_provenance)
 }
 
 #[cfg(test)]
-pub(crate) fn captured_support_outcomes() -> api::Graph<api::Captured> {
+pub(crate) fn captured_support_outcomes() -> api::Graph {
     captured_graph_with_support_order(true, false)
 }
 
 fn captured_graph_with_support_order(
     retain_support: bool,
     interleave_provenance: bool,
-) -> api::Graph<api::Captured> {
+) -> api::Graph {
     let pair = definition("01", identity::Namespace::Type);
     let choice = definition("02", identity::Namespace::Type);
     let maximum = definition("03", identity::Namespace::Value);
@@ -1099,7 +1087,7 @@ fn captured_graph_with_support_order(
 }
 
 /// Return one graph spanning the remaining closed representability families.
-pub fn representability_families() -> api::Graph<api::Extracted> {
+pub fn representability_families() -> api::Graph {
     let alias = definition("10", identity::Namespace::Type);
     let method = definition("11", identity::Namespace::Value);
     let generic = definition("12", identity::Namespace::Value);
@@ -1229,13 +1217,12 @@ pub fn representability_families() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("representability-family fixture seals")
-    .publish()
 }
 
 /// A crate whose root exports a derive macro, `fixture::Serialize`, an
 /// attribute macro, `fixture::main`, from a proc-macro crate, and a value
 /// rejected with the derive kind, as the extraction reports them.
-pub fn derive_exports() -> api::Graph<api::Extracted> {
+pub fn derive_exports() -> api::Graph {
     let export = |name: &str, namespace| {
         identity::Export::new(
             "fixture".into(),
@@ -1279,12 +1266,11 @@ pub fn derive_exports() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("derive fixture seals")
-    .publish()
 }
 
 /// A free function taking and returning core's `Option`:
 /// `fixture::pick(Option<i64>) -> Option<Option<bool>>`.
-pub fn option_function() -> api::Graph<api::Extracted> {
+pub fn option_function() -> api::Graph {
     let option = sysroot_definition("30", identity::Namespace::Type, "core");
     let pick = definition("31", identity::Namespace::Value);
     let of = |ty: model::Type| model::Type::Definition {
@@ -1352,12 +1338,11 @@ pub fn option_function() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("option fixture seals")
-    .publish()
 }
 
 /// A free function taking and returning core's `Result`:
 /// `fixture::check(Result<i64, String>) -> Result<Option<bool>, i64>`.
-pub fn result_function() -> api::Graph<api::Extracted> {
+pub fn result_function() -> api::Graph {
     let result = sysroot_definition("40", identity::Namespace::Type, "core");
     let option = sysroot_definition("41", identity::Namespace::Type, "core");
     let string = sysroot_definition("42", identity::Namespace::Type, "alloc");
@@ -1440,14 +1425,13 @@ pub fn result_function() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("result fixture seals")
-    .publish()
 }
 
 /// Two free functions generic over `F: Future`, as tokio's
 /// `LocalKey::scope` is: `fixture::run<F: Future>(f: F) -> F::Output` and
 /// `fixture::scope<F: Future>(f: F) -> Wrap<F>`, whose output names `F`
 /// itself.
-pub fn future_parameter_functions() -> api::Graph<api::Extracted> {
+pub fn future_parameter_functions() -> api::Graph {
     let future = sysroot_definition("90", identity::Namespace::Type, "core");
     let output = sysroot_definition("91", identity::Namespace::Type, "core");
     let wrap = definition("92", identity::Namespace::Type);
@@ -1602,7 +1586,6 @@ pub fn future_parameter_functions() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("future parameter fixture seals")
-    .publish()
 }
 
 /// Two crates' functions that give one opaque type, each leaving out
@@ -1611,7 +1594,7 @@ pub fn future_parameter_functions() -> api::Graph<api::Extracted> {
 /// future: F)`, which gives the same opaque type at `A, F`. A script future
 /// fills each `F`, so `wait` leaves out the opaque type's capture 0 and
 /// `hold` its capture 1.
-pub fn opaque_left_out_functions() -> api::Graph<api::Extracted> {
+pub fn opaque_left_out_functions() -> api::Graph {
     let future = sysroot_definition("c0", identity::Namespace::Type, "core");
     let output = sysroot_definition("c1", identity::Namespace::Type, "core");
     let wait = definition("c2", identity::Namespace::Value);
@@ -1751,7 +1734,6 @@ pub fn opaque_left_out_functions() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("opaque left-out fixture seals")
-    .publish()
 }
 
 /// Free functions that take a closure, as iced's `sipper` does:
@@ -1761,7 +1743,7 @@ pub fn opaque_left_out_functions() -> api::Graph<api::Extracted> {
 /// one through a supertrait, as sipper's `Sipper` is one (#1149), and
 /// `fixture::ready<F, R>(make: F) -> i64` with `F: FnOnce() -> R`, whose
 /// closure returns a value (#545).
-pub fn future_closure_functions() -> api::Graph<api::Extracted> {
+pub fn future_closure_functions() -> api::Graph {
     let future = sysroot_definition("a0", identity::Namespace::Type, "core");
     let fn_once = sysroot_definition("a1", identity::Namespace::Type, "core");
     let output = sysroot_definition("a2", identity::Namespace::Type, "core");
@@ -1936,7 +1918,6 @@ pub fn future_closure_functions() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("future closure fixture seals")
-    .publish()
 }
 
 /// The item shapes upstream iced examples reach (T204):
@@ -1947,7 +1928,7 @@ pub fn future_closure_functions() -> api::Graph<api::Extracted> {
 /// - `fixture::checksum(&[u8]) -> u64`, as image's `save_buffer` takes;
 /// - `async fn fixture::list() -> Result<(Listing, Vec<Entry>), Listing>`,
 ///   as changelog's `Changelog::list`.
-pub fn native_shapes() -> api::Graph<api::Extracted> {
+pub fn native_shapes() -> api::Graph {
     let option = sysroot_definition("70", identity::Namespace::Type, "core");
     let result = sysroot_definition("71", identity::Namespace::Type, "core");
     let vec = sysroot_definition("72", identity::Namespace::Type, "alloc");
@@ -2261,12 +2242,11 @@ pub fn native_shapes() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("native shapes fixture seals")
-    .publish()
 }
 
 /// Return the generic free function from the family fixture as an installable
 /// facade, without the classifier-only primitive receiver method.
-pub fn representability_generic() -> api::Graph<api::Extracted> {
+pub fn representability_generic() -> api::Graph {
     let graph = representability_families();
     let generic = definition("12", identity::Namespace::Value);
     let mut allocation = api::Account::new();
@@ -2290,7 +2270,6 @@ pub fn representability_generic() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("generic free-function fixture seals")
-    .publish()
 }
 
 /// Return a trait `Shape` with an associated type `Out` and `count` unit
@@ -2300,11 +2279,7 @@ pub fn representability_generic() -> api::Graph<api::Extracted> {
 #[doc(hidden)]
 pub fn projected_implementations(
     count: u32,
-) -> (
-    api::Graph<api::Extracted>,
-    identity::Definition,
-    identity::Definition,
-) {
+) -> (api::Graph, identity::Definition, identity::Definition) {
     let shape = definition("shape", identity::Namespace::Type);
     let out = definition("shape-out", identity::Namespace::Type);
     let associated_type = |id: &identity::Definition, owner, display: &[&str], default, at| {
@@ -2412,8 +2387,7 @@ pub fn projected_implementations(
         Vec::new(),
         &mut allocation,
     )
-    .expect("projected implementations fixture seals")
-    .publish();
+    .expect("projected implementations fixture seals");
     (graph, shape, out)
 }
 

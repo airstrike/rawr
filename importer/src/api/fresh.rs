@@ -1,6 +1,6 @@
 //! A published API value beside what proves it current.
 
-use super::{Captured, Extracted, Graph};
+use super::Graph;
 use crate::node;
 
 /// A published API value beside what proves it current: the proof of the
@@ -10,7 +10,7 @@ use crate::node;
 /// Publication makes one from a captured graph, and classification turns a
 /// graph's into the contract's that holds the same graph. The value never
 /// leaves it but through such a transformation; readers borrow it.
-pub struct Fresh<T = Graph<Extracted>> {
+pub struct Fresh<T = Graph> {
     value: T,
     input: crate::input::proof::Proof,
     api: Option<node::Chain>,
@@ -19,9 +19,9 @@ pub struct Fresh<T = Graph<Extracted>> {
 impl Fresh {
     /// `graph`, published under `input`, the proof of its build inputs,
     /// with no API node: an extraction the node store didn't evaluate.
-    pub(crate) fn published(graph: Graph<Captured>, input: crate::input::proof::Proof) -> Self {
+    pub(crate) fn published(graph: Graph, input: crate::input::proof::Proof) -> Self {
         Self {
-            value: graph.publish(),
+            value: graph,
             input,
             api: None,
         }
@@ -31,13 +31,13 @@ impl Fresh {
     /// current node of the store `context` opens.
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn evaluated<K: node::Value>(
-        graph: Graph<Captured>,
+        graph: Graph,
         input: crate::input::proof::Proof,
         context: crate::context::Context,
         api: &node::Validated<K>,
     ) -> Self {
         Self {
-            value: graph.publish(),
+            value: graph,
             input,
             api: Some(node::Chain::validated(context, api)),
         }
@@ -47,14 +47,14 @@ impl Fresh {
     /// `retention` keeps.
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn evaluated_retained<K: node::Value>(
-        graph: Graph<Captured>,
+        graph: Graph,
         input: crate::input::proof::Proof,
         context: crate::context::Context,
         api: &node::Validated<K>,
         retention: node::read_set::Retention,
     ) -> Result<Self, node::Error> {
         Ok(Self {
-            value: graph.publish(),
+            value: graph,
             input,
             api: Some(node::Chain::validated_retained(context, api, retention)?),
         })
@@ -64,7 +64,7 @@ impl Fresh {
     /// evaluation of the graph gave.
     #[cfg(any(test, feature = "test-fixtures"))]
     #[must_use]
-    pub fn fixture(graph: Graph<Extracted>, api: Option<node::Chain>) -> Self {
+    pub fn fixture(graph: Graph, api: Option<node::Chain>) -> Self {
         Self {
             value: graph,
             input: crate::input::proof::Proof::fixture(),

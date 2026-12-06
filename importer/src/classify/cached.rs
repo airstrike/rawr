@@ -58,7 +58,7 @@ impl api::fresh::Fresh {
 
 /// Keep owned generic/facade results private until their complete union passes.
 fn classify_facade(
-    graph: api::Graph<api::Extracted>,
+    graph: api::Graph,
     parent: &node::Chain,
     policy: &Policy,
     limits: &crate::limits::Limits,
@@ -107,7 +107,7 @@ fn classify_facade(
 }
 
 fn classify(
-    graph: api::Graph<api::Extracted>,
+    graph: api::Graph,
     parent: &node::Chain,
     policy: &Policy,
     limits: &crate::limits::Limits,
@@ -171,7 +171,7 @@ struct Captured {
 
 impl Product {
     pub(crate) fn capture(
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         policy: &Policy,
         limits: &crate::limits::Limits,
     ) -> Result<Self, Error> {
@@ -181,7 +181,7 @@ impl Product {
     /// [`capture`](Self::capture), taking each item's classification from
     /// `earlier` where the item reads the same in `graph`.
     pub(crate) fn capture_from(
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         policy: &Policy,
         limits: &crate::limits::Limits,
         earlier: &[&super::items::Items],
@@ -213,7 +213,7 @@ impl Product {
 
     pub(crate) fn replay(
         &self,
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         policy: &Policy,
     ) -> Result<ClassifiedParts, Error> {
         match &self.captured {

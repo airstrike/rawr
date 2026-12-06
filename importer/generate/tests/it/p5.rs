@@ -111,7 +111,7 @@ impl profile::Definition<Checked> for Definition {
 
     fn classify(
         &self,
-        graph: &rawr_import::api::Graph<rawr_import::api::Extracted>,
+        graph: &rawr_import::api::Graph,
         output: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         let anchor = graph

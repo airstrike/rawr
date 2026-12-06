@@ -11,10 +11,10 @@ use rawr_import::profile::{self, contract, demand, trusted};
 struct Operations;
 
 impl trusted::Operations for Operations {
-    fn classify<P: rawr_import::api::Phase>(
+    fn classify(
         &self,
-        _graph: &rawr_import::api::Graph<P>,
-        _output: &mut contract::Builder<'_, P>,
+        _graph: &rawr_import::api::Graph,
+        _output: &mut contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         Ok(())
     }

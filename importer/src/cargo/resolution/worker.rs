@@ -203,7 +203,7 @@ impl crate::profile::Definition<CachedProfileChecked> for CachedProfileDefinitio
 
     fn classify(
         &self,
-        _graph: &crate::api::Graph<crate::api::Extracted>,
+        _graph: &crate::api::Graph,
         _output: &mut crate::profile::contract::Builder<'_>,
     ) -> Result<(), crate::profile::Error> {
         Ok(())

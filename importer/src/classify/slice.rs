@@ -196,7 +196,7 @@ fn slice_element(implementation: &model::Implementation) -> Option<(u32, &model:
 /// type names what neither impl gives, or the blanket impl bounds `I` by
 /// more than the bound it applies through and its sizedness.
 fn compose(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     blanket: &model::Implementation,
     application: &Application<'_>,
     signature: &model::Signature,
@@ -363,7 +363,7 @@ fn compose(
 
 /// Whether `trait_id` is one of the sizedness traits rustc gives every
 /// parameter, as `MetaSized` of a `?Sized` one.
-fn sizedness(graph: &api::Graph<impl api::Phase>, trait_id: &api::identity::Definition) -> bool {
+fn sizedness(graph: &api::Graph, trait_id: &api::identity::Definition) -> bool {
     matches!(
         super::definition_name(graph, trait_id),
         Some("Sized" | "MetaSized" | "PointeeSized")
@@ -413,7 +413,7 @@ fn contains(ty: &model::Type, needle: &model::Type) -> bool {
 
 /// The associated types `implementation` gives, by name.
 fn given<'graph>(
-    graph: &'graph api::Graph<impl api::Phase>,
+    graph: &'graph api::Graph,
     implementation: &model::Implementation,
 ) -> Vec<(&'graph str, &'graph model::Type)> {
     implementation
@@ -448,11 +448,7 @@ type Resolve<'a> =
 /// `ty` with each projection `resolve` gives a type for, by its trait, its
 /// associated type's name and its arguments, read as that type, itself
 /// projected again. `None` when an associated type has no name.
-fn project(
-    graph: &api::Graph<impl api::Phase>,
-    ty: &model::Type,
-    resolve: &Resolve<'_>,
-) -> Option<model::Type> {
+fn project(graph: &api::Graph, ty: &model::Type, resolve: &Resolve<'_>) -> Option<model::Type> {
     let each = |ty: &model::Type| project(graph, ty, resolve);
     let arguments = |arguments: &[model::Argument]| {
         arguments

@@ -414,11 +414,11 @@ fn arithmetic() -> Error {
     Error::Allocation
 }
 
-/// A context reads its graph through a [`api::Captured`] view that shares
-/// the graph's ledgers but not its read set, so workers on other threads
+/// A context reads its graph through a shared view ([`api::Graph::share`])
+/// of the graph's ledgers that holds no read set, so workers on other threads
 /// share it while the read set stays on the thread that owns the graph.
 struct Context<'graph> {
-    graph: &'graph api::Graph<api::Captured>,
+    graph: &'graph api::Graph,
     support: SupportLedger,
     item_limit: usize,
     byte_limit: usize,
@@ -529,7 +529,7 @@ struct Definitions<'items> {
 /// What makes a [`Context`] that classifies items of a graph beside others
 /// (`Context::worker`), on any thread.
 struct Seed<'graph> {
-    graph: &'graph api::Graph<api::Captured>,
+    graph: &'graph api::Graph,
     authority: Authority,
     shared: std::sync::Arc<Shared<'graph>>,
 }
@@ -626,7 +626,7 @@ struct ProjectionCase {
 
 impl ProjectionCases {
     fn read(
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         trait_id: &api::identity::Definition,
         name: &str,
         instances: &[usize],
@@ -666,7 +666,7 @@ struct SurfaceDefinitions<'graph> {
 }
 
 impl<'graph> SurfaceDefinitions<'graph> {
-    fn new(graph: &'graph api::Graph<impl api::Phase>) -> Self {
+    fn new(graph: &'graph api::Graph) -> Self {
         let by_index = graph.surface_definitions();
         let mut sorted = (0..by_index.len() as u32).collect::<Box<[_]>>();
         // Stable, so of two definitions with one identity the first is found.
@@ -729,7 +729,7 @@ impl Authority {
     reason = "the private capability is consumed only by explicitly governed evidence attempts"
 )]
 pub(crate) struct EvidenceCapability {
-    graph: api::Graph<api::Extracted>,
+    graph: api::Graph,
 }
 
 /// Allocation-free scalar decomposition of one completed classification transaction.
@@ -1056,7 +1056,7 @@ impl From<Error> for Failure {
 }
 
 impl<'graph> Context<'graph> {
-    fn new(graph: &'graph api::Graph<api::Captured>, authority: Authority) -> Result<Self, Error> {
+    fn new(graph: &'graph api::Graph, authority: Authority) -> Result<Self, Error> {
         let mut context = Self::worker(graph, authority, std::sync::Arc::default());
         context.retained_items.set(graph.allocation().items);
         context.retained_bytes.set(graph.allocation().bytes);
@@ -1082,7 +1082,7 @@ impl<'graph> Context<'graph> {
     /// `shared`, retaining nothing yet: what it retains is added to the
     /// classification's (`absorb`), and it holds no support ledger.
     fn worker(
-        graph: &'graph api::Graph<api::Captured>,
+        graph: &'graph api::Graph,
         authority: Authority,
         shared: std::sync::Arc<Shared<'graph>>,
     ) -> Self {
@@ -4444,7 +4444,7 @@ impl DefinitionPlan {
 }
 
 fn recount_retained_usage(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     definitions: &[DefinitionPlan],
     outcomes: &[OutcomeRecord],
     support: &SupportLedger,
@@ -4478,7 +4478,7 @@ fn recount_retained_usage(
     reason = "the scalar evidence recount receives each immutable Contract ledger separately"
 )]
 pub(crate) fn classification_evidence(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     definitions: &[DefinitionPlan],
     outcomes: &[OutcomeRecord],
     support: &SupportLedger,
@@ -5232,7 +5232,7 @@ impl Serialize for Laid<'_, ImplementationRecord> {
     }
 }
 
-impl api::Graph<api::Extracted> {
+impl api::Graph {
     /// Consume an authenticated Graph into the private scalar-only evidence lane.
     #[cfg(any(test, feature = "test-fixtures"))]
     #[allow(
@@ -5263,7 +5263,7 @@ impl api::Graph<api::Extracted> {
     }
 }
 
-impl<P: api::Phase> api::Graph<P> {
+impl api::Graph {
     fn classify_parts(
         &self,
         policy: &Policy,
@@ -5530,7 +5530,7 @@ impl<P: api::Phase> api::Graph<P> {
 /// spliced from its fragment: what a classification's bytes must be.
 #[cfg(test)]
 pub(crate) fn encoded_whole(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     parts: &ClassifiedParts,
     policy: &Policy,
 ) -> Vec<u8> {
@@ -5591,7 +5591,7 @@ pub(crate) fn encoded_whole(
 /// `plans`, by digest.
 #[cfg(test)]
 pub(crate) fn resolved_digests(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     outcomes: &[OutcomeRecord],
     plans: &[DefinitionPlan],
 ) -> Result<std::sync::Arc<[[u8; 32]]>, Error> {
@@ -5633,10 +5633,7 @@ impl ClassifiedParts {
     /// What a facade reads of each outcome, by digest, in outcome order:
     /// as the classification read them, or encoded now from `graph`, the
     /// graph classified.
-    pub(crate) fn resolved(
-        &self,
-        graph: &api::Graph<impl api::Phase>,
-    ) -> Result<std::sync::Arc<[[u8; 32]]>, Error> {
+    pub(crate) fn resolved(&self, graph: &api::Graph) -> Result<std::sync::Arc<[[u8; 32]]>, Error> {
         match &self.resolved {
             Some(resolved) => Ok(std::sync::Arc::clone(resolved)),
             None => resolved::digests(graph, &self.outcomes, &self.definitions),
@@ -5649,7 +5646,7 @@ impl ClassifiedParts {
     /// # Panics
     ///
     /// When `graph`'s semantic content is another: a wiring bug.
-    pub(crate) fn into_contract(self, graph: api::Graph<api::Extracted>) -> Contract<Classified> {
+    pub(crate) fn into_contract(self, graph: api::Graph) -> Contract<Classified> {
         assert!(
             graph.semantic_fingerprint() == self.semantic_api,
             "classified parts are classified, decoded or shared for one graph's semantic \
@@ -5670,11 +5667,7 @@ impl ClassifiedParts {
     /// content-addressed, read back under their digest, and were encoded
     /// canonically when captured, so they are trusted as they are: they are
     /// decoded once, never encoded again to prove them canonical.
-    pub(super) fn decode(
-        bytes: &[u8],
-        graph: &api::Graph<impl api::Phase>,
-        policy: &Policy,
-    ) -> Result<Self, Error> {
+    pub(super) fn decode(bytes: &[u8], graph: &api::Graph, policy: &Policy) -> Result<Self, Error> {
         (|| {
             let mut stored: StoredCanonical =
                 serde_json::from_slice(bytes).map_err(|_| Error::Canonical)?;
@@ -5877,10 +5870,7 @@ impl StoredImplementation {
 }
 
 impl SupportLedger {
-    fn decode(
-        stored: Box<[StoredSupportOutcome]>,
-        graph: &api::Graph<impl api::Phase>,
-    ) -> Result<Self, Error> {
+    fn decode(stored: Box<[StoredSupportOutcome]>, graph: &api::Graph) -> Result<Self, Error> {
         if stored.len() != graph.support().len() {
             return Err(Error::Canonical);
         }
@@ -6097,7 +6087,7 @@ struct Names<'graph> {
 
 impl<'names> Names<'names> {
     fn new<'graph: 'names>(context: &Context<'graph>, plans: &'names [DefinitionPlan]) -> Self {
-        let graph: &'names api::Graph<_> = context.graph;
+        let graph: &'names api::Graph = context.graph;
         let models = graph
             .definitions()
             .zip(graph.surface_definitions())
@@ -6201,22 +6191,13 @@ fn drop_unnameable_fields(context: &Context<'_>, plans: &mut [DefinitionPlan]) -
 
 /// `ty` as Rust writes it in a message: each definition by its own name,
 /// each parameter by the name `generics` gives it, and lifetimes elided.
-fn written(
-    graph: &api::Graph<impl api::Phase>,
-    generics: &model::Generics,
-    ty: &model::Type,
-) -> String {
+fn written(graph: &api::Graph, generics: &model::Generics, ty: &model::Type) -> String {
     let mut text = String::new();
     write_type(graph, generics, ty, &mut text);
     text
 }
 
-fn write_type(
-    graph: &api::Graph<impl api::Phase>,
-    generics: &model::Generics,
-    ty: &model::Type,
-    text: &mut String,
-) {
+fn write_type(graph: &api::Graph, generics: &model::Generics, ty: &model::Type, text: &mut String) {
     let name = |id: &api::identity::Definition| {
         graph
             .definition_index(id)
@@ -15625,7 +15606,7 @@ impl<'graph> Context<'graph> {
 /// parameters, in order, and nothing else, as `pub type Text<'a, Theme =
 /// crate::Theme> = core::widget::Text<'a, Theme>;` does.
 fn passing_target<'graph>(
-    graph: &'graph api::Graph<impl api::Phase>,
+    graph: &'graph api::Graph,
     definition: &model::Definition,
 ) -> Option<&'graph model::Definition> {
     let model::Kind::TypeAlias { ty, generics } = definition.kind() else {
@@ -15672,7 +15653,7 @@ fn passing_target<'graph>(
 /// it. Rust code writes such a type through the alias, so the alias's path
 /// declares the type, as the generated code spells it.
 fn sole_passing_aliases<'graph>(
-    graph: &'graph api::Graph<impl api::Phase>,
+    graph: &'graph api::Graph,
     exported: &Exported<'_>,
 ) -> Vec<Passing<'graph>> {
     graph
@@ -15709,7 +15690,7 @@ std::thread_local! {
 /// when no implementation, or more than one, fits, or the trait takes
 /// arguments besides its self type.
 pub(crate) fn associated_at(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     trait_id: &api::identity::Definition,
     name: &str,
     this: &model::Type,
@@ -15771,11 +15752,7 @@ pub(crate) fn associated_at(
 
 /// `ty` with each projection on a concrete type in it read by
 /// [`Self::associated_at`]. `None` when one can't be read.
-fn normalize_at(
-    graph: &api::Graph<impl api::Phase>,
-    ty: &model::Type,
-    depth: usize,
-) -> Option<model::Type> {
+fn normalize_at(graph: &api::Graph, ty: &model::Type, depth: usize) -> Option<model::Type> {
     let argument = |argument: &model::Argument| -> Option<model::Argument> {
         Some(match argument {
             model::Argument::Type(ty) => model::Argument::Type(normalize_at(graph, ty, depth)?),
@@ -15826,7 +15803,7 @@ fn normalize_at(
 }
 
 fn definition_name<'g>(
-    graph: &'g api::Graph<impl api::Phase>,
+    graph: &'g api::Graph,
     definition: &api::identity::Definition,
 ) -> Option<&'g str> {
     graph
@@ -15841,7 +15818,7 @@ fn definition_name<'g>(
 /// impl's self type at those concrete types, as iced's `impl<A, B>
 /// image::Renderer for fallback::Renderer<A, B>` is at its backends.
 pub(crate) fn projection_candidates(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     trait_id: &api::identity::Definition,
     instances: &[usize],
 ) -> Vec<model::Type> {
@@ -15972,7 +15949,7 @@ fn type_parameter_indices(ty: &model::Type, found: &mut BTreeSet<u32>) {
 /// through the impl (#1981). `None` when the trait has no such impl, or
 /// its call names a parameter of the impl's that no argument gives.
 pub(crate) fn blanket_call(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     trait_id: &api::identity::Definition,
     arguments: &[model::Argument],
 ) -> Option<(Vec<model::Type>, model::Type)> {
@@ -16091,15 +16068,12 @@ pub(crate) fn blanket_call(
 
 /// The crate type aliases that are the only name of the type they name, by
 /// definition index (`Context::instance_aliases`).
-pub(crate) fn instance_aliases(graph: &api::Graph<impl api::Phase>) -> Box<[usize]> {
+pub(crate) fn instance_aliases(graph: &api::Graph) -> Box<[usize]> {
     instance_aliases_among(graph, &exported_by_root(graph))
 }
 
 /// [`instance_aliases`], with the definitions `exported` by each root.
-fn instance_aliases_among(
-    graph: &api::Graph<impl api::Phase>,
-    exported: &Exported<'_>,
-) -> Box<[usize]> {
+fn instance_aliases_among(graph: &api::Graph, exported: &Exported<'_>) -> Box<[usize]> {
     graph
         .definitions()
         .enumerate()
@@ -16140,7 +16114,7 @@ fn instance_aliases_among(
 /// same graph re-exports, as `iced_test` re-exports iced's renderers, is
 /// still unnamed in the crate that doesn't.
 fn exported_by_root(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
 ) -> BTreeMap<&str, std::collections::BTreeSet<rawr_identity::Definition>> {
     let mut exported = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
     for path in graph.exports() {
@@ -16598,7 +16572,7 @@ fn receiver_lent_for_call(signature: &model::Signature) -> bool {
 /// type, as `Self::Item` of `map<F: Fn(Self::Item) -> R>`, is the
 /// associated type the implementation gives, as rustc normalizes it there.
 fn provided_signature(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     implementation: &model::Implementation,
     definition: &model::Definition,
     signature: &model::Signature,
@@ -16687,7 +16661,7 @@ fn provided_signature(
 /// projection the implementation's where-clause equates to a type read as
 /// that type, as `F::Output` is `R` where `F: Fn(I::Item) -> R`.
 fn own_projections(
-    graph: &api::Graph<impl api::Phase>,
+    graph: &api::Graph,
     ty: &model::Type,
     implementation: &model::Implementation,
     given: &[(&str, &model::Type)],
@@ -22107,10 +22081,7 @@ mod tests {
         );
     }
 
-    fn definition_in(
-        graph: &crate::api::Graph<crate::api::Extracted>,
-        name: &str,
-    ) -> crate::api::identity::Definition {
+    fn definition_in(graph: &crate::api::Graph, name: &str) -> crate::api::identity::Definition {
         graph
             .definitions()
             .find(|definition| definition.display_path().last() == Some(name))

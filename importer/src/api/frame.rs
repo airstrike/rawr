@@ -13,7 +13,7 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::{selected, semantic, Account, Captured, Fingerprint, Graph, Raw};
+use super::{selected, semantic, Account, Fingerprint, Graph, Raw};
 use super::{Context, Error, Invocation, Result};
 
 /// Where a canonical encoding's body begins, and the schema its head names.
@@ -176,7 +176,7 @@ fn splice(mut head: Vec<u8>, fields: &[u8]) -> Result<Vec<u8>> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Graph<Captured> {
+impl Graph {
     /// This graph's ledgers under `context` and `invocations`: the graph a
     /// replay of its stored content gives for that build, when its semantic
     /// content is the one they name. `None` when it is not, or when this
@@ -238,7 +238,6 @@ impl Graph<Captured> {
             universe: self.universe,
             transaction: self.transaction,
             retained: self.retained,
-            phase: std::marker::PhantomData,
             lookup: std::sync::Arc::clone(&self.lookup),
         };
         graph.validate_cardinality(account)?;

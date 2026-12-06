@@ -14,10 +14,10 @@ use super::{contract, demand, Error, Identity, Version};
 /// must be immutable and covered by the supplied semantic identity and version.
 pub trait Operations {
     /// Classify authenticated owned graph data without current input authority.
-    fn classify<P: crate::api::Phase>(
+    fn classify(
         &self,
-        graph: &crate::api::Graph<P>,
-        output: &mut contract::Builder<'_, P>,
+        graph: &crate::api::Graph,
+        output: &mut contract::Builder<'_>,
     ) -> Result<(), Error>;
     /// Select demand using only captured checked data and owned contract data.
     fn demand(
@@ -117,9 +117,9 @@ impl<T: Operations> Adapter<T> {
         output.seal(self.lifecycle)
     }
 
-    pub(crate) fn classify_parts<P: crate::api::Phase>(
+    pub(crate) fn classify_parts(
         &self,
-        graph: &crate::api::Graph<P>,
+        graph: &crate::api::Graph,
     ) -> Result<contract::Parts, Error> {
         let mut output = contract::Builder::new(self.identity, self.version, graph);
         self.operations.classify(graph, &mut output)?;
@@ -232,10 +232,10 @@ mod tests {
 
     struct Empty;
     impl Operations for Empty {
-        fn classify<P: crate::api::Phase>(
+        fn classify(
             &self,
-            _graph: &crate::api::Graph<P>,
-            _output: &mut contract::Builder<'_, P>,
+            _graph: &crate::api::Graph,
+            _output: &mut contract::Builder<'_>,
         ) -> Result<(), Error> {
             Ok(())
         }

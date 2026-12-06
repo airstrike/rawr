@@ -1632,7 +1632,7 @@ fn event_projection(
 }
 
 fn exact_model_definition<'graph>(
-    graph: &'graph crate::api::Graph<crate::api::Extracted>,
+    graph: &'graph crate::api::Graph,
     identity: &rawr_identity::Definition,
 ) -> Result<&'graph crate::api::model::Definition, Error> {
     let mut candidates = graph

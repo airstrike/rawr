@@ -64,7 +64,7 @@ impl profile::Definition<Checked> for Definition {
     }
     fn classify(
         &self,
-        _: &crate::api::Graph<crate::api::Extracted>,
+        _: &crate::api::Graph,
         _: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         self.0.fetch_add(1, Ordering::Relaxed);
@@ -87,10 +87,10 @@ impl profile::Definition<Checked> for Definition {
     }
 }
 impl profile::trusted::Operations for &Definition {
-    fn classify<P: crate::api::Phase>(
+    fn classify(
         &self,
-        graph: &crate::api::Graph<P>,
-        output: &mut profile::contract::Builder<'_, P>,
+        graph: &crate::api::Graph,
+        output: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         let _ = (graph, output);
         self.0.fetch_add(1, Ordering::Relaxed);

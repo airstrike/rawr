@@ -54,7 +54,7 @@ impl Records {
     }
 
     /// Read each entry a classification of `graph` may read, once.
-    fn load(&mut self, graph: &api::Graph<impl api::Phase>) {
+    fn load(&mut self, graph: &api::Graph) {
         self.sources();
         self.sources.load(&mut self.loaded, graph);
         if self.sources.wheel_keys(graph, &mut self.wheel_keys) {
@@ -81,7 +81,7 @@ impl Kept {
         &mut self,
         generic: &cached::Product,
         digest: node::Digest,
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         policy: &Policy,
     ) -> Result<ClassifiedParts, Error> {
         if let Some(items) = generic.items()
@@ -146,7 +146,7 @@ impl Kept {
     /// Read each kept entry of records and contributions a classification
     /// of `graph` may read, once.
     #[cfg_attr(not(feature = "rustc-driver"), allow(unused_variables))]
-    fn load(&mut self, graph: &api::Graph<impl api::Phase>) {
+    fn load(&mut self, graph: &api::Graph) {
         #[cfg(feature = "rustc-driver")]
         if let Some(records) = &mut self.records {
             records.load(graph);
@@ -157,7 +157,7 @@ impl Kept {
     /// plan's, then each crate's kept ones, read now if not yet.
     pub(crate) fn earlier_contributions(
         &mut self,
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
     ) -> Vec<&crate::surface::facade::Contributions> {
         self.load(graph);
         let kept = self.contributions.as_deref().into_iter();
@@ -178,7 +178,7 @@ impl Kept {
     pub(crate) fn keep_contributions(
         &mut self,
         contributions: crate::surface::facade::Contributions,
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
     ) {
         #[cfg(feature = "rustc-driver")]
         if let (Some(records), Some(items)) = (&mut self.records, &self.items) {
@@ -198,10 +198,7 @@ impl Kept {
     /// classification is stored nowhere, so the parts the last replay kept
     /// are another classification's: they are dropped first, and a round
     /// never holds the last round's parts beside its own (#2698).
-    pub(crate) fn earlier(
-        &mut self,
-        graph: &api::Graph<impl api::Phase>,
-    ) -> Vec<&super::items::Items> {
+    pub(crate) fn earlier(&mut self, graph: &api::Graph) -> Vec<&super::items::Items> {
         self.held = None;
         self.load(graph);
         let kept = self.items.as_deref().into_iter();

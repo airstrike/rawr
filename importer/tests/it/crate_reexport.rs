@@ -14,7 +14,7 @@ use rawr_import::cargo::{Builder, Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
 
-type Graph = rawr_import::api::Graph<rawr_import::api::Extracted>;
+type Graph = rawr_import::api::Graph;
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 

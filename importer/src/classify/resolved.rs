@@ -61,8 +61,8 @@ pub(super) fn digest(
 /// The digest of each of `outcomes`, `graph`'s classified with `plans`,
 /// when the items' fragments aren't at hand: each outcome, and each plan
 /// one names, encoded once.
-pub(super) fn digests<P: crate::api::Phase>(
-    graph: &crate::api::Graph<P>,
+pub(super) fn digests(
+    graph: &crate::api::Graph,
     outcomes: &[OutcomeRecord],
     plans: &[DefinitionPlan],
 ) -> Result<std::sync::Arc<[Digest]>, Error> {

@@ -166,10 +166,10 @@ pub struct Contract {
 }
 
 /// Graph-bound profile classification builder.
-pub struct Builder<'graph, P: crate::api::Phase = crate::api::Extracted> {
+pub struct Builder<'graph> {
     identity: Identity,
     version: Version,
-    graph: &'graph crate::api::Graph<P>,
+    graph: &'graph crate::api::Graph,
     evidence: Vec<Evidence>,
     aliases: Vec<AliasTarget>,
     sources: Vec<ProjectionSourceSite>,
@@ -235,7 +235,7 @@ impl Parts {
         bytes: &[u8],
         identity: Identity,
         version: Version,
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
     ) -> Result<Self, Error> {
         Self::decode_with(
             bytes,
@@ -368,7 +368,7 @@ impl Contract {
         bytes: &[u8],
         identity: Identity,
         version: Version,
-        graph: &crate::api::Graph<crate::api::Extracted>,
+        graph: &crate::api::Graph,
     ) -> Result<Self, Error> {
         Ok(Parts::decode(bytes, identity, version, graph)?.into_contract())
     }
@@ -838,11 +838,11 @@ impl Projection {
     }
 }
 
-impl<'graph, P: crate::api::Phase> Builder<'graph, P> {
+impl<'graph> Builder<'graph> {
     pub(crate) fn new(
         identity: Identity,
         version: Version,
-        graph: &'graph crate::api::Graph<P>,
+        graph: &'graph crate::api::Graph,
     ) -> Self {
         Self {
             identity,
@@ -932,10 +932,7 @@ impl<'graph, P: crate::api::Phase> Builder<'graph, P> {
     }
 }
 
-fn evidence_matches_graph(
-    evidence: &Evidence,
-    graph: &crate::api::Graph<impl crate::api::Phase>,
-) -> bool {
+fn evidence_matches_graph(evidence: &Evidence, graph: &crate::api::Graph) -> bool {
     let index = usize::try_from(evidence.index).unwrap_or(usize::MAX);
     let digest = match evidence.kind {
         Kind::Definition => graph
@@ -975,7 +972,7 @@ fn copy_string(value: &str) -> Result<Box<str>, Error> {
     Ok(output.into_boxed_str())
 }
 
-impl Builder<'_, crate::api::Extracted> {
+impl Builder<'_> {
     pub(crate) fn seal(self) -> Result<Contract, Error> {
         Ok(self.seal_parts()?.into_contract())
     }

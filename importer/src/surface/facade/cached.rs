@@ -121,7 +121,7 @@ pub(crate) struct Product {
 
 impl Product {
     pub(crate) fn capture_parts(
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
         parts: &crate::classify::ClassifiedParts,
     ) -> Result<Self, node::Error> {
         let bytes = Plan::encode_parts(graph, parts)
@@ -133,7 +133,7 @@ impl Product {
     /// contribution from `earlier` where one of the same outcome is kept,
     /// and giving each one the plan applied.
     pub(crate) fn capture_parts_from(
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
         parts: &crate::classify::ClassifiedParts,
         earlier: &[&super::contribution::Contributions],
     ) -> Result<(Self, super::contribution::Contributions), node::Error> {

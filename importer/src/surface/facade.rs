@@ -539,9 +539,7 @@ impl Macro {
 
 /// The `macro_rules!` macros `graph` exports, each with its root alias,
 /// sorted by root and path.
-pub fn macros(
-    graph: &crate::api::Graph<impl crate::api::Phase>,
-) -> Result<Vec<(Box<str>, Macro)>, super::Error> {
+pub fn macros(graph: &crate::api::Graph) -> Result<Vec<(Box<str>, Macro)>, super::Error> {
     // The crate macros by their definitions, found once: an export's
     // target is looked up in them, never in every definition.
     let mut rules = graph
@@ -599,9 +597,7 @@ pub struct Derive {
 /// The derive macros `graph` exports, sorted by root and path. A derive's
 /// crate is a proc macro, so its export has no definition: the extraction
 /// rejects it as a public path of the derive-macro kind.
-pub fn derives(
-    graph: &crate::api::Graph<impl crate::api::Phase>,
-) -> Result<Vec<Derive>, super::Error> {
+pub fn derives(graph: &crate::api::Graph) -> Result<Vec<Derive>, super::Error> {
     let mut derives = Vec::new();
     for export in graph.exports() {
         let crate::api::ledger::Path::Rejected {
@@ -645,9 +641,7 @@ pub struct StdReexport {
 /// The paths at which `graph`'s crates re-export an item of the standard
 /// library, sorted by root and path. A re-export is the item it names, so
 /// Rawr resolves the path as that item's std path.
-pub fn std_reexports(
-    graph: &crate::api::Graph<impl crate::api::Phase>,
-) -> Result<Vec<StdReexport>, super::Error> {
+pub fn std_reexports(graph: &crate::api::Graph) -> Result<Vec<StdReexport>, super::Error> {
     let mut sysroot = graph
         .definitions()
         .filter(|definition| matches!(definition.kind(), crate::api::model::Kind::Sysroot { .. }))
@@ -1369,7 +1363,7 @@ impl Plan {
     }
 
     pub(crate) fn encode_parts(
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
         parts: &crate::classify::ClassifiedParts,
     ) -> Result<Box<[u8]>, super::Error> {
         Self::encode_outcomes(graph, parts.outcomes(), None).map(|(bytes, _)| bytes)
@@ -1379,7 +1373,7 @@ impl Plan {
     /// contribution from `earlier` where one of the same outcome is kept,
     /// and giving each one this plan applied.
     pub(crate) fn encode_parts_from(
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
         parts: &crate::classify::ClassifiedParts,
         earlier: &[&contribution::Contributions],
     ) -> Result<(Box<[u8]>, contribution::Contributions), super::Error> {
@@ -1393,7 +1387,7 @@ impl Plan {
     /// each outcome by digest, an outcome whose contribution is kept there
     /// takes it, and the plan's contributions are given.
     fn encode_outcomes<'a>(
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
         outcomes: impl ExactSizeIterator<Item = crate::classify::Outcome<'a>>,
         earlier: Option<(&[&contribution::Contributions], &[[u8; 32]])>,
     ) -> Result<(Box<[u8]>, Option<contribution::Contributions>), super::Error> {
@@ -3126,7 +3120,7 @@ impl AliasParameter {
 /// The definition `graph` declares at `id`: one, as the graph keeps its
 /// definitions sorted by identity.
 fn definition<'graph>(
-    graph: &'graph crate::api::Graph<impl crate::api::Phase>,
+    graph: &'graph crate::api::Graph,
     id: &crate::api::identity::Definition,
 ) -> Option<&'graph crate::api::model::Definition> {
     graph
@@ -3135,7 +3129,7 @@ fn definition<'graph>(
 }
 
 fn alias_site(
-    graph: &crate::api::Graph<impl crate::api::Phase>,
+    graph: &crate::api::Graph,
     export: &crate::api::ledger::Export,
 ) -> Result<Option<AliasSite>, super::Error> {
     let Some(alias) = definition(graph, export.target()) else {
@@ -3155,7 +3149,7 @@ fn alias_site(
 }
 
 fn abi_site(
-    graph: &crate::api::Graph<impl crate::api::Phase>,
+    graph: &crate::api::Graph,
     export: &crate::api::ledger::Export,
 ) -> Result<Option<AbiSite>, super::Error> {
     let Some(definition) = definition(graph, export.target()) else {
@@ -3165,7 +3159,7 @@ fn abi_site(
 }
 
 fn operation_site(
-    graph: &crate::api::Graph<impl crate::api::Phase>,
+    graph: &crate::api::Graph,
     export: &crate::api::ledger::Export,
 ) -> Result<Option<OperationSite>, super::Error> {
     let Some(definition) = definition(graph, export.target()) else {
@@ -3260,7 +3254,7 @@ fn abi_site_from_definition(
 }
 
 fn projection_source_site(
-    graph: &crate::api::Graph<impl crate::api::Phase>,
+    graph: &crate::api::Graph,
     export: &crate::api::ledger::Export,
 ) -> Result<Option<ProjectionSourceSite>, super::Error> {
     let Some(alias) = definition(graph, export.target()) else {

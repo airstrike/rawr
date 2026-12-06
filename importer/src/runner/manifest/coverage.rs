@@ -1177,7 +1177,6 @@ mod tests {
             &mut allocation,
         )
         .unwrap()
-        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &crate::limits::Limits::standard(),

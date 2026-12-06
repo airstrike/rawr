@@ -18,8 +18,7 @@ type Four = (
 );
 
 pub(super) trait Source: Sized {
-    type Phase: crate::api::Phase;
-    fn graph(&self) -> &crate::api::Graph<Self::Phase>;
+    fn graph(&self) -> &crate::api::Graph;
     fn callback_observations(&self) -> [u8; 96];
     fn context(&self) -> &crate::context::Context;
     fn retention(&self) -> Result<&node::read_set::Retention, node::Error>;
@@ -63,8 +62,7 @@ impl Current {
     }
 }
 impl Source for Current {
-    type Phase = crate::api::Extracted;
-    fn graph(&self) -> &crate::api::Graph<Self::Phase> {
+    fn graph(&self) -> &crate::api::Graph {
         self.graph.value()
     }
     fn callback_observations(&self) -> [u8; 96] {
@@ -113,8 +111,7 @@ impl Source for Current {
 
 #[cfg(feature = "rustc-driver")]
 impl Source for crate::api::retained::Materialized {
-    type Phase = crate::api::Captured;
-    fn graph(&self) -> &crate::api::Graph<Self::Phase> {
+    fn graph(&self) -> &crate::api::Graph {
         &self.graph
     }
     fn callback_observations(&self) -> [u8; 96] {

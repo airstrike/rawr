@@ -109,7 +109,7 @@ impl<C: profile::Checked> profile::Definition<C> for Definition {
     }
     fn classify(
         &self,
-        _: &crate::api::Graph<crate::api::Extracted>,
+        _: &crate::api::Graph,
         _: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         Ok(())
@@ -133,10 +133,10 @@ impl<C: profile::Checked> profile::Definition<C> for Definition {
     }
 }
 impl profile::trusted::Operations for &Definition {
-    fn classify<P: crate::api::Phase>(
+    fn classify(
         &self,
-        _: &crate::api::Graph<P>,
-        _: &mut profile::contract::Builder<'_, P>,
+        _: &crate::api::Graph,
+        _: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         Ok(())
     }

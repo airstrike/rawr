@@ -229,7 +229,7 @@ pub trait Definition<C: Checked>: Send + Sync + 'static {
     /// Select exact compiler evidence used by this profile.
     fn classify(
         &self,
-        graph: &crate::api::Graph<crate::api::Extracted>,
+        graph: &crate::api::Graph,
         output: &mut contract::Builder<'_>,
     ) -> Result<(), Error>;
 
@@ -607,7 +607,7 @@ impl Default for Proof {
 /// Transform an extracted graph into one graph-bound profile contract.
 pub fn classify<C: Checked, D: Definition<C>>(
     definition: &D,
-    graph: &crate::api::Graph<crate::api::Extracted>,
+    graph: &crate::api::Graph,
 ) -> Result<Contract, Error> {
     let identity = definition.identity();
     let version = definition.version();

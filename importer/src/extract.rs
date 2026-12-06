@@ -54,7 +54,7 @@ pub(crate) struct DirectPublication {
 pub(crate) enum Publication {
     Direct(DirectPublication),
     Cached {
-        graph: api::Graph<api::Captured>,
+        graph: api::Graph,
         input: crate::input::Baseline,
         context: crate::context::Context,
         api: crate::node::Validated<api::cached::Product>,
@@ -254,7 +254,7 @@ pub(crate) fn materialize_owner(
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let context = context(
         metadata,
         build_unit,
@@ -301,9 +301,7 @@ pub(crate) fn retain_from_owner_parts(
     input: crate::input::stored::Completed,
     policy: &Policy,
     memo: impl FnOnce(&[u8; 32]) -> Option<[u8; 32]>,
-    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph<api::Captured>>
-        + Send
-        + 'static,
+    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
 ) -> Result<api::retained::Continuation> {
     let policy_identity = policy.cache_identity()?;
     api::cached::retain_owner(
@@ -336,7 +334,7 @@ pub(crate) fn materialize_shared(
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let mut allocation = Allocation::new(limits);
     let document = protocol::decode_accounted(document, limits, &mut allocation)?;
     let invocations = Invocations::seal_document_with_allocation(&document, allocation)?
@@ -394,9 +392,7 @@ pub(crate) fn retain_shared(
     proof: crate::input::proof::Proof,
     policy: &Policy,
     limits: &cargo::Limits,
-    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph<api::Captured>>
-        + Send
-        + 'static,
+    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
 ) -> Result<api::retained::Continuation> {
     let node_error = |operation: &'static str| {
         move |source| Error::Node {
@@ -526,7 +522,6 @@ impl FacadeSurfaceEvidenceCapability {
         } = publication.into_direct()?;
         let graph = canonicalize_document(document, invocations, policy, &context, limits)?;
         input.prove(limits)?;
-        let graph = graph.publish();
         let contract = graph
             .classify(&crate::classify::Policy::standard(), limits)
             .map_err(|error| extraction("bindings-surface-classification", &error.to_string()))?;
@@ -586,7 +581,6 @@ impl ClassificationEvidenceCapability {
         } = self.publication.into_direct()?;
         let graph = canonicalize_document(document, invocations, policy, &context, limits)?;
         input.prove(limits)?;
-        let graph = graph.publish();
         let evidence = graph
             .into_classification_evidence()
             .measure(&crate::classify::Policy::standard())
@@ -2684,7 +2678,7 @@ pub(crate) fn canonicalize(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let Invocations {
         authority,
         mut allocation,
@@ -2717,7 +2711,7 @@ fn materialize_document(
     context: &api::Context,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let resolved;
     let stored = match basis {
         api::retained::Basis::Sidecars => {
@@ -2896,7 +2890,7 @@ fn canonicalize_document(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     canonicalize_document_borrowed(document, invocations, &policy, context, limits, None)
 }
 
@@ -2907,7 +2901,7 @@ fn canonicalize_document_borrowed(
     context: &api::Context,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let Invocations {
         authority,
         mut allocation,
@@ -2989,7 +2983,7 @@ fn canonicalize_fragments(
     allocation: &mut Allocation,
     seal: SealMode<'_>,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     (|| {
         allocation.category(EvidenceCategory::Candidate);
         validate_resolution_context(&fragments, context, allocation)?;
@@ -4020,7 +4014,7 @@ impl Candidate {
         limits: &cargo::Limits,
         allocation: &mut Allocation,
         seal: SealMode<'_>,
-    ) -> Result<api::Graph<api::Captured>> {
+    ) -> Result<api::Graph> {
         let (settled, invocations) = self.settle(policy, limits, allocation)?;
         settled.seal(invocations, context, allocation, seal)
     }

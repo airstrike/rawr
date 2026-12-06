@@ -33,7 +33,7 @@ impl Phase for Classified {}
 /// # }
 /// ```
 pub struct Contract<P: Phase> {
-    graph: api::Graph<api::Extracted>,
+    graph: api::Graph,
     support: std::sync::Arc<crate::classify::SupportLedger>,
     definitions: std::sync::Arc<[crate::classify::DefinitionPlan]>,
     outcomes: std::sync::Arc<[crate::classify::OutcomeRecord]>,
@@ -142,7 +142,7 @@ pub struct Allocation {
 impl Contract<Classified> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn seal(
-        graph: api::Graph<api::Extracted>,
+        graph: api::Graph,
         definitions: std::sync::Arc<[crate::classify::DefinitionPlan]>,
         outcomes: std::sync::Arc<[crate::classify::OutcomeRecord]>,
         support: std::sync::Arc<crate::classify::SupportLedger>,
@@ -168,7 +168,7 @@ impl Contract<Classified> {
 
     /// Borrow the authoritative raw graph consumed by classification.
     #[must_use]
-    pub const fn raw_graph(&self) -> &api::Graph<api::Extracted> {
+    pub const fn raw_graph(&self) -> &api::Graph {
         &self.graph
     }
 
@@ -627,7 +627,7 @@ impl Contract<Classified> {
 impl Usage {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn classified(
-        graph: &crate::api::Graph<impl crate::api::Phase>,
+        graph: &crate::api::Graph,
         definitions: &[crate::classify::DefinitionPlan],
         outcomes: &[crate::classify::OutcomeRecord],
         support: &crate::classify::SupportLedger,

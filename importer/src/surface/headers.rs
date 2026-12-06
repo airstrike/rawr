@@ -98,8 +98,8 @@ pub struct ImplBound {
 /// facade declaring `declared` can write. `opaque` gives the number of
 /// parameters the facade declares each opaque type with: an opaque type's
 /// impl by its bounds is kept only where it writes the type at as many.
-pub fn headers<P: api::Phase>(
-    graph: &api::Graph<P>,
+pub fn headers(
+    graph: &api::Graph,
     declared: &BTreeSet<[u8; 32]>,
     opaque: &BTreeMap<[u8; 32], usize>,
     traits: &[(Box<str>, [u8; 32])],
@@ -154,10 +154,7 @@ fn note(key: impl FnOnce() -> Key) {
 
 /// Run `work`, one header's of `graph`, and give the keys it read, each
 /// once, in order.
-pub(crate) fn record<T, P: api::Phase>(
-    graph: &api::Graph<P>,
-    work: impl FnOnce() -> T,
-) -> (T, Vec<Key>) {
+pub(crate) fn record<T>(graph: &api::Graph, work: impl FnOnce() -> T) -> (T, Vec<Key>) {
     let mut saved = Saved(Some(NOTED.take()));
     let (done, noted) = api::reads::record(work);
     let own = NOTED.replace(
@@ -192,8 +189,8 @@ impl Drop for Saved {
 /// What every facade's headers read of a graph by identity, read once for
 /// a plan: each definition by its semantic identity, and each
 /// parameterless type alias.
-pub(crate) struct Models<'g, P: api::Phase> {
-    graph: &'g api::Graph<P>,
+pub(crate) struct Models<'g> {
+    graph: &'g api::Graph,
     /// Each definition's index, by its semantic identity.
     models: BTreeMap<[u8; 32], usize>,
     /// Each parameterless type alias's target, with the alias's identity.
@@ -202,10 +199,10 @@ pub(crate) struct Models<'g, P: api::Phase> {
     instances: std::cell::OnceCell<Box<[usize]>>,
 }
 
-impl<'g, P: api::Phase> Models<'g, P> {
+impl<'g> Models<'g> {
     /// What `graph` gives every facade's headers. Its reads are no
     /// header's own: each header notes the identities it looks up.
-    pub(crate) fn new(graph: &'g api::Graph<P>) -> Self {
+    pub(crate) fn new(graph: &'g api::Graph) -> Self {
         api::reads::paused(|| {
             let identities = graph.surface_definitions();
             let models = identities
@@ -238,7 +235,7 @@ impl<'g, P: api::Phase> Models<'g, P> {
         &'f self,
         declared: &'f BTreeSet<[u8; 32]>,
         opaque: &'f BTreeMap<[u8; 32], usize>,
-    ) -> Headers<'g, 'f, P> {
+    ) -> Headers<'g, 'f> {
         Headers {
             models: self,
             declared,
@@ -271,8 +268,8 @@ impl<'g, P: api::Phase> Models<'g, P> {
 /// types it can write. `opaque` gives the number of parameters the facade
 /// declares each opaque type with: an opaque type's impl by its bounds is
 /// kept only where it writes the type at as many.
-pub(crate) struct Headers<'g, 'f, P: api::Phase> {
-    models: &'f Models<'g, P>,
+pub(crate) struct Headers<'g, 'f> {
+    models: &'f Models<'g>,
     declared: &'f BTreeSet<[u8; 32]>,
     opaque: &'f BTreeMap<[u8; 32], usize>,
     /// The declared parameterless aliases' targets, each with the alias's
@@ -289,7 +286,7 @@ fn identity(id: &api::identity::Definition) -> [u8; 32] {
 /// A digest that stands for a yes, beside [`api::reads::ABSENT`] for a no.
 const PRESENT: api::reads::Digest = [1; 32];
 
-impl<'g, P: api::Phase> Headers<'g, '_, P> {
+impl<'g> Headers<'g, '_> {
     /// What this facade and its graph give `key`.
     pub(crate) fn digest(&self, key: &Key) -> api::reads::Digest {
         let graph = self.models.graph;
@@ -332,7 +329,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
     }
 
     /// The graph this facade's headers read.
-    pub(crate) const fn graph(&self) -> &'g api::Graph<P> {
+    pub(crate) const fn graph(&self) -> &'g api::Graph {
         self.models.graph
     }
 

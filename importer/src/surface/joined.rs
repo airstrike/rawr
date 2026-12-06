@@ -243,7 +243,7 @@ std::thread_local! {
 
 impl Index {
     /// Read `graph`'s trait impls once.
-    pub(crate) fn of(graph: &api::Graph<api::Extracted>) -> Self {
+    pub(crate) fn of(graph: &api::Graph) -> Self {
         #[cfg(test)]
         SCANS.with(|scans| scans.set(scans.get() + 1));
         let mut by_trait = BTreeMap::<_, Vec<_>>::new();
@@ -293,7 +293,7 @@ impl Index {
 /// traits the runner's class implements, and the program's impls the
 /// build carries for its mirrors.
 pub(crate) struct Impls<'g> {
-    graph: &'g api::Graph<api::Extracted>,
+    graph: &'g api::Graph,
     index: &'g Index,
     /// Each impl of the program's the build carries for a type that no
     /// proxy names: rawr's copy of a native root's crate holds it as

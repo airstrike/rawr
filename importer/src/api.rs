@@ -1,4 +1,4 @@
-//! Phase-indexed canonical normal-build Rust API evidence.
+//! Canonical normal-build Rust API evidence.
 
 use std::sync::Arc;
 
@@ -51,29 +51,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// writes. A stored API's schema folds it in (`schema`).
 pub const CANONICALIZER_VERSION: u32 = 26;
 
-/// Uninhabited marker proving compiler sidecars were captured and canonicalized.
-pub enum Captured {}
-
-/// Uninhabited marker reserved for freshness-proven normal-build extraction.
-///
-/// ```compile_fail
-/// let _ = rawr_import::api::Extracted {};
-/// ```
-pub enum Extracted {}
-
-mod phase {
-    pub trait Sealed {}
-}
-
-/// A closed compiler-evidence phase used by [`Graph`].
-pub trait Phase: phase::Sealed {}
-
-impl phase::Sealed for Captured {}
-impl Phase for Captured {}
-
-impl phase::Sealed for Extracted {}
-impl Phase for Extracted {}
-
 /// A SHA-256 identity of canonical semantic API evidence.
 ///
 /// ```compile_fail
@@ -82,18 +59,22 @@ impl Phase for Extracted {}
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Fingerprint([u8; 32]);
 
-/// A phase-indexed immutable API proof bundle.
+/// An immutable API graph. It promises what its own transformations
+/// establish: ledgers that hold together, fingerprints that hash its bytes,
+/// and its own stored form. Where its ledgers came from, and whether the
+/// inputs they were extracted from are current, is the pipeline's
+/// publication (`api::fresh::Fresh`).
 ///
 /// ```compile_fail
-/// let _ = rawr_import::api::Graph::<rawr_import::api::Extracted> {};
+/// let _ = rawr_import::api::Graph {};
 /// ```
 ///
 /// ```compile_fail
-/// # fn clone_graph(graph: &rawr_import::api::Graph<rawr_import::api::Extracted>) {
-/// let _: rawr_import::api::Graph<rawr_import::api::Extracted> = graph.clone();
+/// # fn clone_graph(graph: &rawr_import::api::Graph) {
+/// let _: rawr_import::api::Graph = graph.clone();
 /// # }
 /// ```
-pub struct Graph<P: Phase> {
+pub struct Graph {
     // The ledgers are shared, never copied: an owner that keeps a graph
     // between saves hands each save the same ledgers (#1822).
     invocations: Arc<[Invocation]>,
@@ -115,7 +96,6 @@ pub struct Graph<P: Phase> {
     universe: Option<[u8; 32]>,
     transaction: Usage,
     retained: Usage,
-    phase: std::marker::PhantomData<fn() -> P>,
     /// What the graph's ledgers give at the first ask, shared with the
     /// graph's copies.
     lookup: Arc<Memo>,
@@ -697,7 +677,7 @@ pub fn intrinsic_usage<'a>(
     Some((usage.items, usage.bytes))
 }
 
-impl<P: Phase> Graph<P> {
+impl Graph {
     /// Borrow the preselected Rawr-owned resolution universe identity, when present.
     #[doc(hidden)]
     #[must_use]
@@ -927,14 +907,14 @@ impl Fingerprint {
     }
 }
 
-impl<P: Phase> Graph<P> {
-    /// This graph as captured, sharing its ledgers, its stored bytes and
-    /// its lookup, without its phase's evidence: a long-running owner hands
-    /// each save the graph it kept without copying it (`retained::Kept`,
-    /// #1822), and classification's workers share it while the evidence's
-    /// read set stays on the owner's thread.
-    pub(crate) fn share(&self) -> Graph<Captured> {
-        Graph {
+impl Graph {
+    /// This graph again, sharing its ledgers, its stored bytes and its
+    /// lookup: a long-running owner hands each save the graph it kept
+    /// without copying it (`retained::Kept`, #1822), and classification's
+    /// workers share it while the read set stays on the owner's thread.
+    #[must_use]
+    pub fn share(&self) -> Self {
+        Self {
             invocations: Arc::clone(&self.invocations),
             definitions: Arc::clone(&self.definitions),
             exports: Arc::clone(&self.exports),
@@ -951,14 +931,13 @@ impl<P: Phase> Graph<P> {
             universe: self.universe,
             transaction: self.transaction,
             retained: self.retained,
-            phase: std::marker::PhantomData,
             lookup: Arc::clone(&self.lookup),
         }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Graph<Captured> {
+impl Graph {
     /// The graph's stored form, taken once: the content store keeps it,
     /// and the graph is charged without it from then on.
     ///
@@ -1204,7 +1183,6 @@ impl Graph<Captured> {
             universe,
             transaction: Usage { items: 0, bytes: 0 },
             retained: Usage { items: 0, bytes: 0 },
-            phase: std::marker::PhantomData,
             lookup: Arc::default(),
         };
         graph.validate_cardinality(account)?;
@@ -1236,32 +1214,6 @@ impl Graph<Captured> {
             .usage();
         account.admit()?;
         Ok(graph)
-    }
-
-    /// The graph, published once the build inputs it was extracted from
-    /// are proved current: the proof stays with the pipeline
-    /// (`api::fresh::Fresh`).
-    pub(crate) fn publish(self) -> Graph<Extracted> {
-        Graph {
-            invocations: self.invocations,
-            definitions: self.definitions,
-            exports: self.exports,
-            implementations: self.implementations,
-            scalar_predicate_proofs: self.scalar_predicate_proofs,
-            support: self.support,
-            anonymous: self.anonymous,
-            index: self.index,
-            canonical: self.canonical,
-            fingerprint: self.fingerprint,
-            semantic_fingerprint: self.semantic_fingerprint,
-            head: self.head,
-            stored: self.stored,
-            universe: self.universe,
-            transaction: self.transaction,
-            retained: self.retained,
-            phase: std::marker::PhantomData,
-            lookup: self.lookup,
-        }
     }
 
     fn validate_cardinality(&self, account: &mut Account) -> Result<()> {
@@ -1488,7 +1440,7 @@ fn retains_support_provenance(
     }
 }
 
-impl<P: Phase> Graph<P> {
+impl Graph {
     /// A hash names one definition, so the sorted search runs only when two
     /// identities share one.
     pub(crate) fn definition_index(&self, id: &identity::Definition) -> Option<usize> {
@@ -2024,10 +1976,7 @@ mod tests {
         )
     }
 
-    fn seal_with_context(
-        context: &Context,
-        allocation: &mut Account,
-    ) -> super::Result<Graph<super::Captured>> {
+    fn seal_with_context(context: &Context, allocation: &mut Account) -> super::Result<Graph> {
         Graph::seal(
             context,
             vec![invocation("unit-a"), invocation("unit-b")],
@@ -2041,7 +1990,7 @@ mod tests {
         )
     }
 
-    fn seal(allocation: &mut Account) -> super::Result<Graph<super::Captured>> {
+    fn seal(allocation: &mut Account) -> super::Result<Graph> {
         seal_with_context(&Context::fixture(), allocation)
     }
 
@@ -2163,8 +2112,6 @@ mod tests {
         .expect("raw canonical graph seals with its context universe");
 
         assert_eq!(captured.resolution_universe(), Some(&expected));
-        let extracted = captured.publish();
-        assert_eq!(extracted.resolution_universe(), Some(&expected));
     }
 
     #[test]

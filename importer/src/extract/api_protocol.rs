@@ -65,7 +65,6 @@ fn an_unsized_struct_is_refused() {
         [],
     )]);
     let contract = graph(std::slice::from_ref(&root), Policy::empty())
-        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),
@@ -118,7 +117,6 @@ fn a_static_slice_of_values_is_refused() {
             [],
         )]);
         let contract = graph(std::slice::from_ref(&root), Policy::empty())
-            .publish()
             .classify(
                 &crate::classify::Policy::standard(),
                 &cargo::Limits::standard(),
@@ -212,7 +210,6 @@ fn a_member_of_an_opaque_std_traits_impl_is_called_through_its_std_path() {
         [],
     )]);
     let contract = graph(std::slice::from_ref(&root), Policy::empty())
-        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),
@@ -1544,7 +1541,6 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
     assert_eq!(excluded.canonical_bytes(), changed.canonical_bytes());
     assert_eq!(excluded.fingerprint(), changed.fingerprint());
     let standard_contract = excluded
-        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),
@@ -1558,7 +1554,6 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
         Some(crate::classify::representability::Representability::Excluded(_))
     ));
     let changed_contract = changed
-        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),
@@ -2765,7 +2760,7 @@ fn sysroot_ingress_rejects_forged_kind_owner_and_authority_evidence() {
     );
 }
 
-fn graph(fragments: &[Value], policy: Policy) -> api::Graph<api::Captured> {
+fn graph(fragments: &[Value], policy: Policy) -> api::Graph {
     let limits = cargo::Limits::standard();
     canonicalize(
         &document(fragments),
@@ -3514,7 +3509,7 @@ fn canonicalize_recorded(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-) -> Result<(api::Graph<api::Captured>, Allocation)> {
+) -> Result<(api::Graph, Allocation)> {
     let Invocations {
         authority,
         mut allocation,
