@@ -1683,6 +1683,7 @@ mod tests {
                                 supervisor
                                     .revision()
                                     .expect("the full-DAG runner revision seals"),
+                                crate::bridge::generate::VERSION,
                             )
                             .expect("the full-DAG generation request seals");
                         let generated = crate::bridge::generate::runner(request)

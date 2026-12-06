@@ -51,6 +51,7 @@ fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
                 crate::input::proof::Proof::fixture_runner_harness(&root.0).expect("harness"),
                 generated,
                 owner.revision().expect("revision"),
+                crate::bridge::generate::VERSION,
             )
             .expect("owned request");
         witnesses.store(0, Ordering::Relaxed);
@@ -700,6 +701,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
                     native,
                     super::prepare_retained(&adapter, &prefix.profile, &prefix.checked).unwrap(),
                     owner.revision().unwrap(),
+                    crate::bridge::generate::VERSION,
                 )
                 .unwrap()
         } else {
@@ -710,6 +712,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
                         .unwrap()
                         .1,
                     owner.revision().unwrap(),
+                    crate::bridge::generate::VERSION,
                 )
                 .unwrap()
         };
@@ -759,7 +762,7 @@ fn pair_request_rejects_arbitrary_runner_before_callbacks() {
     // outside a rawr bug, which panics naming the invariant (#538, D664).
     let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         symbolic
-            .request_retained(native, pair, revision)
+            .request_retained(native, pair, revision, crate::bridge::generate::VERSION)
             .map(|_| ())
             .map_err(|_| ())
     }))
@@ -812,7 +815,12 @@ fn stale_entries_after_the_check_report_stale() {
         .unwrap()
         .with_trusted_runner(false, &checked.facade, checked.contract.value())
         .unwrap()
-        .request_retained(native(), pair, owner.revision().unwrap())
+        .request_retained(
+            native(),
+            pair,
+            owner.revision().unwrap(),
+            crate::bridge::generate::VERSION,
+        )
         .unwrap();
     changed.store(true, Ordering::Relaxed);
     let error = crate::bridge::generate::runner(request)
@@ -858,6 +866,7 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
             crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap(),
             pair,
             owner.revision().unwrap(),
+            crate::bridge::generate::VERSION,
         )
         .unwrap();
     changed.store(true, Ordering::Relaxed);

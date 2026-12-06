@@ -30,6 +30,18 @@ mod opaques;
 mod place;
 mod program;
 
+/// The generated runner's version: the source this module writes (the
+/// runner's templates, its adapters and the bindings it emits for each
+/// root), which each request's keys and its runner manifest's carrier hold.
+/// Bump it when a change alters any file the generated runner holds. A bump
+/// rebuilds runners and nothing upstream of them: classification
+/// (`CLASSIFIER_VERSION`) and the bindings plan (the facade's `SCHEMA`)
+/// keep their own versions and stay (#1766). An installed rawr's request
+/// key also carries the rawr sources' digest (#1712), so there this
+/// version matters for a development checkout. Only the generator and the
+/// binaries that generate name it: below them it is the request's value.
+pub const VERSION: crate::generator::Version = crate::generator::Version::new(542);
+
 const TOP_LEVEL_SOURCE: &[u8] = include_bytes!("generate/top_level.rs");
 /// The runner's build script. It names only itself as its input: the
 /// manifest carrier is included by the source ([`MANIFEST_CARRIER`]), whose
@@ -8667,9 +8679,18 @@ impl Product {
 ///
 /// The request's sources can't be rendered, or a cache entry it read went
 /// stale.
+///
+/// # Panics
+///
+/// `key` is for another generator than this one ([`VERSION`]).
 pub fn runner<B: crate::surface::Runner>(
     key: super::GenerationRequestKey<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
+    assert_eq!(
+        key.generator(),
+        VERSION,
+        "a binary that generates keys its requests for the generator it links"
+    );
     // A launch is building its runner from here, a build hit included:
     // its sources are generated first.
     crate::progress::stage(3, "generating your program's runner");
@@ -8688,12 +8709,7 @@ pub fn runner<B: crate::surface::Runner>(
                 None => ("uncached", None),
             },
         };
-        let rendering = super::rendering_key(
-            &key.request,
-            &key.native,
-            key.profile.value(),
-            key.semantic(),
-        );
+        let rendering = key.rendering_key();
         let hex = |bytes: &[u8]| {
             bytes
                 .iter()
@@ -8840,6 +8856,7 @@ fn assemble<B: crate::surface::Runner>(
         coverage,
         Box::from(product.source_map),
         actual.source_map.0,
+        key.generator(),
     );
     generated.validate(&files).unwrap_or_else(|error| {
         panic!("rawr's generated runner manifest matches its files: {error}")
@@ -33547,8 +33564,9 @@ mod tests {
             "ordinary callbacks remain effectful on every use"
         );
         assert_eq!(
-            super::super::build_request_key(&trusted, &native, &profile).expect("owned build key"),
-            super::super::build_request_key(&ordinary, &native, &profile)
+            super::super::build_request_key(&trusted, &native, &profile, super::VERSION)
+                .expect("owned build key"),
+            super::super::build_request_key(&ordinary, &native, &profile, super::VERSION)
                 .expect("ordinary build key"),
         );
 

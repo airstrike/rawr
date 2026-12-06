@@ -80,7 +80,12 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
     let request = demand
-        .request(proof, rawr_import::profile::Proof::neutral(), revision)
+        .request(
+            proof,
+            rawr_import::profile::Proof::neutral(),
+            revision,
+            rawr_import::bridge::generate::VERSION,
+        )
         .expect("the concrete request seals");
     let manifest =
         rawr_import::bridge::generate::runner(request).expect("the concrete runner generates");

@@ -180,7 +180,9 @@ universe`, and `pub use error::Error;`. It builds for wasm32 with no
   the pipeline with the runner's build.
 - `bridge`, declaring only the keys: `BuildRequestKey` and `Meaning`,
   which `runner::manifest`, `supervisor`, `surface` and `surface::kept`
-  read, and the reader of the installed generator version (Phase 4).
+  read.
+- `generator`, holding `Version`, the generator version a request's keys
+  and a runner's carrier hold (Phase 4, D1179).
 
 **Symbols moved in (Phase 8 unless marked).**
 
@@ -304,8 +306,10 @@ workspace conventions move down to the pipeline's `runner::workspace`
 first (Phase 4). `generate::lends` renders lending calls; the lends
 policy it reads moves down to the vocabulary's `lends`.
 
-**Symbols it gains.** `GENERATOR_VERSION`, which the generator's binaries
-install at startup and write into the generated main (Phase 4).
+**Symbols it gains.** `VERSION`, the generator's `generator::Version`,
+which only it and import-cli name: import-cli passes it to
+`Demand::request_retained`, and `runner` refuses a request keyed for
+another (Phase 4, D1179).
 `GenerationRequestKey::generate`, as a free function (Phase 4). The
 generator's fixtures (`bridge::fixture_runner_harness`,
 `fixture_generation`, `fixture_lifecycle_generation`,
@@ -320,7 +324,7 @@ generator's fixtures (`bridge::fixture_runner_harness`,
 
 **Root file end state.** `importer/generate/src/lib.rs` is today's
 `bridge/generate.rs` with its children as the crate's modules, plus
-`GENERATOR_VERSION` and the generation functions moved from `bridge.rs`.
+`VERSION` and the generation functions moved from `bridge.rs`.
 It is a parent that holds logic, as `generate.rs` is today; Phase 6 splits
 it only if Phase 2's trigger fires. It does not join `HOST_PACKAGES`.
 
@@ -361,7 +365,7 @@ driver carries.
 | `applicability` | pipeline | — |
 | `bindings` | pipeline | — |
 | `blocking` | pipeline | — |
-| `bridge` | model: `BuildRequestKey`, `Meaning`, the version reader; pipeline: `GenerationRequestKey`, `request`, `profile`, the key functions; generator: `generate`, `source_map`, `GENERATOR_VERSION`; vocabulary: the lends policy and `CLASS_TRAITS` | 4, 5, 8 |
+| `bridge` | model: `BuildRequestKey`, `Meaning`; pipeline: `GenerationRequestKey`, `request`, `profile`, the key functions; generator: `generate` (with `VERSION`), `source_map`; vocabulary: the lends policy and `CLASS_TRAITS` | 4, 5, 8 |
 | `cache` | pipeline | — |
 | `cargo` | pipeline | — |
 | `checked` | pipeline | — |
@@ -376,6 +380,7 @@ driver carries.
 | `expand` | vocabulary: the data, `call`, `kept`, `request`; pipeline: the launchers | 10 |
 | `extract` | model: `Allocation`, `PROTOCOL`; pipeline: the rest | 8 |
 | `file_digest` | pipeline | — |
+| `generator` | model: `Version` | — |
 | `hex` | vocabulary | 11 |
 | `host` | model: the identity; pipeline: the rest | 8 |
 | `input` | model: `proof::Watch`; pipeline: the rest | 8 |
@@ -449,7 +454,7 @@ a free function, data at startup.
 |---|---|---|---|
 | `process::runner` (the hot swap) | `GenerationRequestKey::generate` | move up: import-cli generates and hands the hot swap the manifest, or a closure that makes it | 4 |
 | `runner::{build, build::cached, build::ahead, piece, mirror, runtime}`, `cargo` (`resident_optimized`), `deps::{project, named}`, `store::eviction` | `generate::member::{DIRECTORY, executable, is_runner_package, rebase, resident_optimized, fill_lock, exclusions}`, `generate::{sync_sources, item, TABLES_PATH, TABLE_DIGESTS_PATH, DIGESTS_EXTENSION, PROGRAM_DIRECTORY, is_member_manifest, is_build_script, is_crate_root}`, `generate::cached::SCHEMA` | move down into the pipeline's `runner::workspace` (`member` as its child); `generate::item` reads a generated source's items, which `runner::piece` reads, so it moves down too | 4 |
-| `runner::manifest` (the carrier's check), `bridge` (`build_key`, `rendering_key`, `keys`), `generate::cached` | `GENERATOR_VERSION` through `bridge::generator_version` | data at startup, installed as `host::Embedded` is and written into the generated main; a read before install is an error, never a default; tests and fixtures install it, rawr's `resident/tests.rs` and the account tests included | 4 |
+| `runner::manifest` (the carrier's check), `bridge` (`build_key`, `rendering_key`, `keys`), `generate::cached`, the runner's and the overlay's store schemas | `GENERATOR_VERSION` through `bridge::generator_version` | a value in the request key (D1179): the model's `generator::Version`, which `Demand::request` and `request_retained` take; the keys, the overlay's authority and the manifest read the key's; the carrier writes its five words and its readers compare the model's four; the store schemas fold no generator word | 4 |
 | `bridge` (`keys`, `change_from`) | `generate::{semantic_digest, facade_item_path}` | move down into the pipeline's `bridge` | 4 |
 | `bridge` (`GenerationRequestKey::generate`) | `generate::{materialize, cached::materialize, cached::materialize_historical}` | the method becomes a free function in the generator | 4 |
 | rawr-lower (`collect`, `surface`), `surface::joined` | `bridge::{slot_lends, closure_lends, CLASS_TRAITS}`, `#[doc(hidden)]` re-exports of `generate`'s | move down to the vocabulary's `lends` and `class` as plain `pub`, with the predicates they reach | 4 |

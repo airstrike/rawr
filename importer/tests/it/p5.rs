@@ -270,8 +270,14 @@ pub fn generation_request(
             native,
             rawr_import::node::Evaluated::fixture(profile, chain.clone()),
             revision,
+            rawr_import::bridge::generate::VERSION,
         ),
-        None => demand.request(native, profile, revision),
+        None => demand.request(
+            native,
+            profile,
+            revision,
+            rawr_import::bridge::generate::VERSION,
+        ),
     }
     .expect("the profile generation request seals");
     (request, snapshot_transport(&limits, &entry, source))

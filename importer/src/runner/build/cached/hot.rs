@@ -77,6 +77,15 @@ impl Fixture {
         &mut self,
         source: &[u8],
     ) -> (Manifest<Generated, ()>, crate::supervisor::snapshot::Bytes) {
+        self.generation_by(source, crate::bridge::generate::VERSION)
+    }
+
+    /// [`generation`](Self::generation), its request keyed for `generator`.
+    fn generation_by(
+        &mut self,
+        source: &[u8],
+        generator: crate::generator::Version,
+    ) -> (Manifest<Generated, ()>, crate::supervisor::snapshot::Bytes) {
         let context = context(&self.root);
         // Reacquire current lineage in the new graph instead of transplanting
         // the prior graph's receipt. This fixture may only reuse its toolchain.
@@ -168,9 +177,17 @@ impl Fixture {
             snapshot,
             self.owner.revision().unwrap(),
             &limits,
+            generator,
         )
         .unwrap();
-        let manifest = crate::bridge::generate::runner(request).unwrap();
+        let manifest = if generator == crate::bridge::generate::VERSION {
+            crate::bridge::generate::runner(request)
+        } else {
+            // This generator's entry refuses another's request; the overlay
+            // materializes as that generator's would.
+            crate::bridge::generate::cached::materialize(request)
+        }
+        .unwrap();
         assert_eq!(
             manifest.chain.as_ref().unwrap().parent().action(),
             profile.parent().action(),
@@ -859,6 +876,41 @@ fn hot_profile_rejection_restores_exact_pins_and_success_replaces_the_current_pr
     assert_eq!(store.fixture_pin_counts().unwrap(), guards);
     prepared.admit(|| Ok(())).unwrap();
     assert_ne!(pins(&store), before);
+}
+
+/// A runner and an overlay one generator published are a miss under the
+/// next, whose bind retires them: the keys hold the generator, and the
+/// store's schemas don't (D1179).
+#[test]
+fn another_generators_runner_and_overlay_miss_and_go_at_the_next_bind() {
+    let mut fixture = Fixture::new();
+    let next = crate::generator::Version::new(crate::bridge::generate::VERSION.get() + 1);
+    let store = fixture.context.open_store().unwrap();
+    let held = |kind: node::Kind, action: node::ActionKey| {
+        store
+            .root()
+            .join("actions")
+            .join(kind.directory())
+            .join(node::STORAGE_DIRECTORY)
+            .join(action.directory())
+            .exists()
+    };
+    let (cold, _) = fixture.generation(b"before");
+    let overlay = cold.overlay.as_ref().unwrap().action();
+    let mut live = fixture.build(cold);
+    let runner = live.chain.as_ref().unwrap().parent().action();
+    live.pin_live_last_good().unwrap();
+    let (cold, _) = fixture.generation_by(b"before", next);
+    assert_ne!(cold.overlay.as_ref().unwrap().action(), overlay);
+    let mut next = fixture.build(cold);
+    assert_ne!(next.chain.as_ref().unwrap().parent().action(), runner);
+    assert!(held(node::Kind::Runner, runner));
+    assert!(held(node::Kind::Overlay, overlay));
+    // The program the first runner ran has ended.
+    drop(live);
+    next.pin_live_last_good().unwrap();
+    assert!(!held(node::Kind::Runner, runner));
+    assert!(!held(node::Kind::Overlay, overlay));
 }
 
 #[test]

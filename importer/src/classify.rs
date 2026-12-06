@@ -42,8 +42,8 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// of an API. Bump it when a change alters a classified outcome or its
 /// encoding. A bump classifies each API again, and with the contract's
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
-/// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
-/// plan change the facade's `SCHEMA` (#1766).
+/// A runner-only change bumps the generator's `VERSION` instead, and a
+/// bindings plan change the facade's `SCHEMA` (#1766).
 const CLASSIFIER_VERSION: u32 = 352;
 
 /// The contract schema and classifier version every contract fingerprint

@@ -15,16 +15,6 @@ pub mod request;
 pub(crate) mod source_map;
 
 const REQUEST_SCHEMA: u32 = 12;
-/// The generated runner's version: the source this module writes (the
-/// runner's templates, its adapters and the bindings it emits for each
-/// root), the build request key and the runner manifest's carrier. Bump it
-/// when a change alters any file the generated runner holds. A bump
-/// rebuilds runners and nothing upstream of them: classification
-/// (`CLASSIFIER_VERSION`) and the bindings plan (the facade's `SCHEMA`)
-/// keep their own versions and stay (#1766). An installed rawr's request
-/// key also carries the rawr sources' digest (#1712), so there this
-/// version matters for a development checkout and the store's eviction.
-const GENERATOR_VERSION: u32 = 542;
 
 /// The generator's entry, which turns a request into its runner's sealed
 /// files: a hot swap takes it from its caller, which links the generator.
@@ -65,6 +55,8 @@ pub struct GenerationRequestKey<B> {
     /// The request's semantic digest ([`semantic_digest`]), which its build
     /// request key and its rendering key share.
     semantic: [u8; 32],
+    /// The generator the request is for, which its keys hold.
+    generator: crate::generator::Version,
 }
 
 impl BuildRequestKey {
@@ -83,14 +75,16 @@ impl BuildRequestKey {
 #[cfg(not(target_arch = "wasm32"))]
 impl<B: crate::surface::Runner> Demand<Sealed, B> {
     /// Consume an exact demand and complete normal-build evidence into one
-    /// generation request. No executable authority exists at this stage.
+    /// generation request for `generator`. No executable authority exists at
+    /// this stage.
     pub fn request(
         self,
         native: crate::input::proof::Proof,
         profile: crate::profile::Proof,
         revision: crate::supervisor::Revision,
+        generator: crate::generator::Version,
     ) -> Result<GenerationRequestKey<B>, request::Error> {
-        self.request_profile(native, profile.into(), revision)
+        self.request_profile(native, profile.into(), revision, generator)
     }
 
     /// [`request`](Self::request), under a profile proof beside its
@@ -100,8 +94,9 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
         native: crate::input::proof::Proof,
         profile: crate::node::Evaluated<crate::profile::Proof>,
         revision: crate::supervisor::Revision,
+        generator: crate::generator::Version,
     ) -> Result<GenerationRequestKey<B>, request::Error> {
-        self.request_profile(native, profile.into(), revision)
+        self.request_profile(native, profile.into(), revision, generator)
     }
 
     fn request_profile(
@@ -109,10 +104,11 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
         native: crate::input::proof::Proof,
         profile: profile::Profile,
         revision: crate::supervisor::Revision,
+        generator: crate::generator::Version,
     ) -> Result<GenerationRequestKey<B>, request::Error> {
         let request = self.into_request();
         request.require_runner_profile(profile.node_chain())?;
-        let (build, semantic) = keys(&request, &native, profile.value())?;
+        let (build, semantic) = keys(&request, &native, profile.value(), generator)?;
         Ok(GenerationRequestKey {
             request,
             native,
@@ -120,6 +116,7 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
             revision,
             build,
             semantic,
+            generator,
         })
     }
 }
@@ -132,10 +129,11 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
         native: crate::input::proof::Proof,
         pair: crate::composition::profile::Pair,
         revision: crate::supervisor::Revision,
+        generator: crate::generator::Version,
     ) -> Result<GenerationRequestKey<B>, request::Error> {
         let request = self.into_request();
         request.require_retained_runner_profile(&pair)?;
-        let (build, semantic) = keys(&request, &native, pair.proof.value())?;
+        let (build, semantic) = keys(&request, &native, pair.proof.value(), generator)?;
         let profile = if matches!(&pair.demand, crate::node::staging::Owned::Current(_))
             && matches!(&pair.generated, crate::node::staging::Owned::Current(_))
         {
@@ -153,6 +151,7 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
             revision,
             build,
             semantic,
+            generator,
         })
     }
 }
@@ -183,16 +182,20 @@ fn node_failure(error: crate::Error) -> crate::node::Error {
     }
 }
 
-/// `request`'s build request key, with its semantic digest
+/// `request`'s build request key for `generator`, with its semantic digest
 /// ([`semantic_digest`]), computed once for both of its keys.
 #[cfg(not(target_arch = "wasm32"))]
 fn keys<B: crate::surface::Runner>(
     request: &crate::surface::Request<B>,
     native: &crate::input::proof::Proof,
     profile: &crate::profile::Proof,
+    generator: crate::generator::Version,
 ) -> Result<(BuildRequestKey, [u8; 32]), request::Error> {
     let semantic = semantic_digest(request)?;
-    Ok((build_key(request, native, profile, &semantic)?, semantic))
+    Ok((
+        build_key(request, native, profile, &semantic, generator)?,
+        semantic,
+    ))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -200,8 +203,9 @@ pub(crate) fn build_request_key<B: crate::surface::Runner>(
     request: &crate::surface::Request<B>,
     native: &crate::input::proof::Proof,
     profile: &crate::profile::Proof,
+    generator: crate::generator::Version,
 ) -> Result<BuildRequestKey, request::Error> {
-    keys(request, native, profile).map(|(build, _)| build)
+    keys(request, native, profile, generator).map(|(build, _)| build)
 }
 
 /// What the generated sources of a runner for `request` read of it beside
@@ -264,18 +268,20 @@ pub(crate) fn facade_item_path(plan: &crate::surface::adapter::Plan) -> String {
     segments.join("::")
 }
 
-/// `request`'s build request key, with its `semantic` digest.
+/// `request`'s build request key for `generator`, with its `semantic`
+/// digest.
 #[cfg(not(target_arch = "wasm32"))]
 fn build_key<B: crate::surface::Runner>(
     request: &crate::surface::Request<B>,
     native: &crate::input::proof::Proof,
     profile: &crate::profile::Proof,
     semantic: &[u8; 32],
+    generator: crate::generator::Version,
 ) -> Result<BuildRequestKey, request::Error> {
     let mut digest = Sha256::new();
     digest.update(b"rawr.import.build-request/v2");
     digest.update(REQUEST_SCHEMA.to_le_bytes());
-    digest.update(GENERATOR_VERSION.to_le_bytes());
+    digest.update(generator.get().to_le_bytes());
     // The sources of the rawr the runner compiles: a runner is generated
     // and built again for another build of rawr, not kept from it, even
     // when its generated files and the Cargo view naming rawr are the same
@@ -290,47 +296,6 @@ fn build_key<B: crate::surface::Runner>(
     digest.update(u64::try_from(limits.0).unwrap_or(u64::MAX).to_le_bytes());
     digest.update(u64::try_from(limits.1).unwrap_or(u64::MAX).to_le_bytes());
     Ok(BuildRequestKey(digest.finalize().into()))
-}
-
-/// What rendering a runner's sources reads: the build request's parts but
-/// the native build, of which rendering reads only the harness's manifest
-/// and lock and the path packages a runner may name. A native edit that
-/// leaves them as they were, as a private field's does, renders the same
-/// sources, which the overlay this keys keeps (#1821). `semantic` is the
-/// request's semantic digest, which the build request key holds too.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn rendering_key<B: crate::surface::Runner>(
-    request: &crate::surface::Request<B>,
-    native: &crate::input::proof::Proof,
-    profile: &crate::profile::Proof,
-    semantic: &[u8; 32],
-) -> [u8; 32] {
-    let mut digest = Sha256::new();
-    digest.update(b"rawr.import.rendering/v1");
-    digest.update(REQUEST_SCHEMA.to_le_bytes());
-    digest.update(GENERATOR_VERSION.to_le_bytes());
-    digest.update(crate::host::carried_digest());
-    digest.update(request.contract.as_bytes());
-    digest.update(request.fingerprint.as_bytes());
-    digest.update(native.runner_harness_digest());
-    for (package, directory) in native.runner_path_packages() {
-        for text in [package, directory] {
-            digest.update(u64::try_from(text.len()).unwrap_or(u64::MAX).to_le_bytes());
-            digest.update(text.as_bytes());
-        }
-    }
-    digest.update(profile.owner_fingerprint());
-    digest.update(semantic);
-    digest.update([u8::from(crate::universe::enabled())]);
-    // A runner with the browser debugger has a `main` of its own; one
-    // without it keeps the key it always had.
-    if crate::universe::debugged() {
-        digest.update(b"browser-debugger");
-    }
-    let limits = request.allocation.limits();
-    digest.update(u64::try_from(limits.0).unwrap_or(u64::MAX).to_le_bytes());
-    digest.update(u64::try_from(limits.1).unwrap_or(u64::MAX).to_le_bytes());
-    digest.finalize().into()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -356,6 +321,51 @@ impl<B> GenerationRequestKey<B> {
         self.build
     }
 
+    /// The generator this request is for, whose version its keys hold.
+    #[must_use]
+    pub const fn generator(&self) -> crate::generator::Version {
+        self.generator
+    }
+
+    /// What rendering this request's runner sources reads: the build
+    /// request's parts but the native build, of which rendering reads only
+    /// the harness's manifest and lock and the path packages a runner may
+    /// name. A native edit that leaves them as they were, as a private
+    /// field's does, renders the same sources, which the overlay this keys
+    /// keeps (#1821).
+    pub(crate) fn rendering_key(&self) -> [u8; 32]
+    where
+        B: crate::surface::Runner,
+    {
+        let (request, native) = (&self.request, &self.native);
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.import.rendering/v1");
+        digest.update(REQUEST_SCHEMA.to_le_bytes());
+        digest.update(self.generator.get().to_le_bytes());
+        digest.update(crate::host::carried_digest());
+        digest.update(request.contract.as_bytes());
+        digest.update(request.fingerprint.as_bytes());
+        digest.update(native.runner_harness_digest());
+        for (package, directory) in native.runner_path_packages() {
+            for text in [package, directory] {
+                digest.update(u64::try_from(text.len()).unwrap_or(u64::MAX).to_le_bytes());
+                digest.update(text.as_bytes());
+            }
+        }
+        digest.update(self.profile.value().owner_fingerprint());
+        digest.update(self.semantic);
+        digest.update([u8::from(crate::universe::enabled())]);
+        // A runner with the browser debugger has a `main` of its own; one
+        // without it keeps the key it always had.
+        if crate::universe::debugged() {
+            digest.update(b"browser-debugger");
+        }
+        let limits = request.allocation.limits();
+        digest.update(u64::try_from(limits.0).unwrap_or(u64::MAX).to_le_bytes());
+        digest.update(u64::try_from(limits.1).unwrap_or(u64::MAX).to_le_bytes());
+        digest.finalize().into()
+    }
+
     /// What the API this request was classified from means, whichever
     /// rawr home its tables were read from (`api::semantic::Home`).
     #[must_use]
@@ -368,7 +378,7 @@ impl<B> GenerationRequestKey<B> {
     pub fn meaning(&self) -> Meaning {
         let mut digest = Sha256::new();
         digest.update(b"rawr.import.runner-meaning/v1");
-        digest.update(GENERATOR_VERSION.to_le_bytes());
+        digest.update(self.generator.get().to_le_bytes());
         digest.update(crate::host::carried_digest());
         digest.update(self.request.api.as_bytes());
         digest.update(self.request.snapshot.as_bytes());
@@ -397,11 +407,6 @@ impl<B> GenerationRequestKey<B> {
         self.revision
     }
 
-    /// The request's semantic digest, which its keys share.
-    pub(crate) const fn semantic(&self) -> &[u8; 32] {
-        &self.semantic
-    }
-
     pub(crate) const fn application_semantic(&self) -> &[u8; 32] {
         self.profile.value().application_semantic()
     }
@@ -428,12 +433,13 @@ impl<B> GenerationRequestKey<B> {
     {
         let native = &self.native;
         let profile = self.profile.value();
+        let generator = self.generator;
         let own = self.request.fingerprint;
         // The widened request's keys, computed once for the widening and
         // for the request it gives.
         let mut widened = None;
         self.request = kept.widen(self.request, |request| {
-            let (build, semantic) = keys(request, native, profile).ok()?;
+            let (build, semantic) = keys(request, native, profile, generator).ok()?;
             widened = Some((build, semantic));
             Some(build)
         });
@@ -503,7 +509,8 @@ pub fn fixture_runner_harness(
     crate::input::proof::Proof::fixture_runner_harness_manifest(project).map_err(request::misread)
 }
 
-/// Build one deterministic generated-owner request under a supplied test DAG parent.
+/// Build one deterministic generated-owner request for `generator` under a
+/// supplied test DAG parent.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
 pub fn fixture_generation(
@@ -512,13 +519,14 @@ pub fn fixture_generation(
     snapshot: crate::surface::Snapshot,
     revision: crate::supervisor::Revision,
     limits: &crate::cargo::Limits,
+    generator: crate::generator::Version,
 ) -> Result<GenerationRequestKey<()>, request::Error> {
     let mut request = crate::surface::Request::fixture((), limits);
     request.snapshot = snapshot;
     let native =
         crate::input::proof::Proof::fixture_runner_harness(project).map_err(request::misread)?;
     let profile = crate::profile::Proof::neutral_with_application(*snapshot.as_bytes());
-    let (build, semantic) = keys(&request, &native, &profile)?;
+    let (build, semantic) = keys(&request, &native, &profile, generator)?;
     Ok(GenerationRequestKey {
         request,
         native,
@@ -526,10 +534,12 @@ pub fn fixture_generation(
         revision,
         build,
         semantic,
+        generator,
     })
 }
 
-/// Build one deterministic non-iced lifecycle request under a test DAG parent.
+/// Build one deterministic non-iced lifecycle request for `generator` under
+/// a test DAG parent.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
 pub fn fixture_lifecycle_generation<B: crate::surface::Runner>(
@@ -539,6 +549,7 @@ pub fn fixture_lifecycle_generation<B: crate::surface::Runner>(
     snapshot: crate::surface::Snapshot,
     revision: crate::supervisor::Revision,
     limits: &crate::cargo::Limits,
+    generator: crate::generator::Version,
 ) -> Result<GenerationRequestKey<B>, request::Error> {
     fixture_lifecycle_generation_application(
         chain,
@@ -548,6 +559,7 @@ pub fn fixture_lifecycle_generation<B: crate::surface::Runner>(
         *snapshot.as_bytes(),
         revision,
         limits,
+        generator,
     )
 }
 
@@ -555,6 +567,7 @@ pub fn fixture_lifecycle_generation<B: crate::surface::Runner>(
 /// while its already-checked native application demand remains identical.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
+#[allow(clippy::too_many_arguments)]
 fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
     chain: crate::node::Chain,
     project: &std::path::Path,
@@ -563,6 +576,7 @@ fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
     application: [u8; 32],
     revision: crate::supervisor::Revision,
     limits: &crate::cargo::Limits,
+    generator: crate::generator::Version,
 ) -> Result<GenerationRequestKey<B>, request::Error> {
     let mut request = crate::surface::Request::fixture(brand, limits);
     request.snapshot = snapshot;
@@ -570,7 +584,7 @@ fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
         crate::input::proof::Proof::fixture_runner_harness(project).map_err(request::misread)?;
     let profile = crate::profile::Proof::fixture_lifecycle_application(application)
         .map_err(request::misread)?;
-    let (build, semantic) = keys(&request, &native, &profile)?;
+    let (build, semantic) = keys(&request, &native, &profile, generator)?;
     Ok(GenerationRequestKey {
         request,
         native,
@@ -578,6 +592,7 @@ fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
         revision,
         build,
         semantic,
+        generator,
     })
 }
 
@@ -590,11 +605,12 @@ pub fn fixture_generation_from_demand<B: crate::surface::Runner>(
     profile: crate::profile::Proof,
     project: &std::path::Path,
     revision: crate::supervisor::Revision,
+    generator: crate::generator::Version,
 ) -> Result<GenerationRequestKey<B>, request::Error> {
     let request = demand.into_request();
     let native =
         crate::input::proof::Proof::fixture_runner_harness(project).map_err(request::misread)?;
-    let (build, semantic) = keys(&request, &native, &profile)?;
+    let (build, semantic) = keys(&request, &native, &profile, generator)?;
     Ok(GenerationRequestKey {
         request,
         native,
@@ -602,11 +618,8 @@ pub fn fixture_generation_from_demand<B: crate::surface::Runner>(
         revision,
         build,
         semantic,
+        generator,
     })
-}
-
-pub(crate) const fn generator_version() -> u32 {
-    GENERATOR_VERSION
 }
 
 /// The request schema every build request key carries.
@@ -617,6 +630,9 @@ pub(crate) const fn request_schema() -> u32 {
 #[cfg(all(test, feature = "test-fixtures"))]
 mod tests {
     use super::build_request_key;
+
+    /// A generator these tests key requests for: they generate nothing.
+    const GENERATOR: crate::generator::Version = crate::generator::Version::new(7);
 
     struct Brand(&'static [u8]);
 
@@ -640,14 +656,16 @@ mod tests {
         first.snapshot = crate::surface::Snapshot::from_rawr_digest([1; 32]);
         body_edit.snapshot = crate::surface::Snapshot::from_rawr_digest([2; 32]);
         assert_eq!(
-            build_request_key(&first, &native, &profile).expect("the first key seals"),
-            build_request_key(&body_edit, &native, &profile).expect("the body-edit key seals")
+            build_request_key(&first, &native, &profile, GENERATOR).expect("the first key seals"),
+            build_request_key(&body_edit, &native, &profile, GENERATOR)
+                .expect("the body-edit key seals")
         );
 
         let facade_edit = crate::surface::Request::fixture(Brand(b"facade-b"), &limits);
         assert_ne!(
-            build_request_key(&first, &native, &profile).expect("the first key reseals"),
-            build_request_key(&facade_edit, &native, &profile).expect("the facade-edit key seals")
+            build_request_key(&first, &native, &profile, GENERATOR).expect("the first key reseals"),
+            build_request_key(&facade_edit, &native, &profile, GENERATOR)
+                .expect("the facade-edit key seals")
         );
     }
 
@@ -662,8 +680,44 @@ mod tests {
         assert_ne!(first.fingerprint(), edited.fingerprint());
         assert_eq!(first.owner_fingerprint(), edited.owner_fingerprint());
         assert_eq!(
-            build_request_key(&request, &native, &first).expect("the first owner key seals"),
-            build_request_key(&request, &native, &edited).expect("the edited owner key seals"),
+            build_request_key(&request, &native, &first, GENERATOR)
+                .expect("the first owner key seals"),
+            build_request_key(&request, &native, &edited, GENERATOR)
+                .expect("the edited owner key seals"),
         );
+    }
+
+    /// Two requests that differ only in their generator share no key: a
+    /// runner, an overlay or a kept demand one generator wrote is never
+    /// found for the other's request (D1179).
+    #[test]
+    fn requests_for_another_generator_have_other_keys_and_meaning() {
+        let limits = crate::cargo::Limits::standard();
+        let key = |generator| {
+            let request = crate::surface::Request::fixture((), &limits);
+            let native = crate::input::proof::Proof::fixture();
+            let profile = crate::profile::Proof::neutral();
+            let (build, semantic) = super::keys(&request, &native, &profile, generator)
+                .expect("the fixture request's keys seal");
+            super::GenerationRequestKey {
+                request,
+                native,
+                profile: profile.into(),
+                revision: crate::supervisor::Owner::new()
+                    .revision()
+                    .expect("a new owner's first revision is in range"),
+                build,
+                semantic,
+                generator,
+            }
+        };
+        let next = crate::generator::Version::new(GENERATOR.get() + 1);
+        let (current, other) = (key(GENERATOR), key(next));
+        assert_eq!(current.generator(), GENERATOR);
+        assert_eq!(current.semantic, other.semantic);
+        assert_ne!(current.build_request_key(), other.build_request_key());
+        assert_ne!(current.rendering_key(), other.rendering_key());
+        assert_ne!(current.meaning(), other.meaning());
+        assert_eq!(key(GENERATOR).meaning(), current.meaning());
     }
 }

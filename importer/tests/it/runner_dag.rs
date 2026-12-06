@@ -262,6 +262,7 @@ fn execute_runner(project: &std::path::Path, snapshot: u8, start: bool) -> Count
             snapshot,
             supervisor.revision().expect("the runner revision seals"),
             &rawr_import::cargo::Limits::standard(),
+            rawr_import::bridge::generate::VERSION,
         )
         .expect("the lifecycle-owner fixture request seals");
         execute_request(
@@ -281,6 +282,7 @@ fn execute_runner(project: &std::path::Path, snapshot: u8, start: bool) -> Count
             snapshot,
             supervisor.revision().expect("the runner revision seals"),
             &rawr_import::cargo::Limits::standard(),
+            rawr_import::bridge::generate::VERSION,
         )
         .expect("the generated-owner fixture request seals");
         execute_request(
@@ -696,6 +698,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
         cold_snapshot,
         supervisor.revision().expect("the cold revision seals"),
         &rawr_import::cargo::Limits::standard(),
+        rawr_import::bridge::generate::VERSION,
     )
     .expect("the cold generated-owner request seals");
     let build = cold_request.build_request_key();
@@ -729,6 +732,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
             .revision()
             .expect("the revoked hot revision seals"),
         &rawr_import::cargo::Limits::standard(),
+        rawr_import::bridge::generate::VERSION,
     )
     .expect("the revoked Rawr-only request seals");
     assert_eq!(aborted_request.build_request_key(), build);
@@ -760,6 +764,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
             .revision()
             .expect("the admitted hot revision seals"),
         &rawr_import::cargo::Limits::standard(),
+        rawr_import::bridge::generate::VERSION,
     )
     .expect("the admitted Rawr-only request seals");
     assert_eq!(hot_request.build_request_key(), build);

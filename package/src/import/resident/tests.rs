@@ -559,6 +559,7 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
         rawr_import::profile::Proof::neutral(),
         &root.0,
         supervisor.revision().unwrap(),
+        rawr_import::bridge::generate::VERSION,
     )
     .unwrap();
     let generated = rawr_import::bridge::generate::runner(request).unwrap();

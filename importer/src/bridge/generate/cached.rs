@@ -108,28 +108,24 @@ fn node_error(error: node::Error) -> super::request::Error {
     super::request::Error::Node(Box::new(error))
 }
 
-/// The overlay's own inputs, under its profile parent: what rendering its
-/// sources reads ([`super::super::rendering_key`]), not the build request,
-/// which carries the native build. The product holds nothing else of the
-/// request: its assembly adds the build request key. So a native edit that
-/// leaves what rendering reads as it was, as a private field's does, finds
-/// the overlay its last rendering kept and renders and stores nothing
-/// (#1821).
+/// The overlay's own inputs, under its profile parent: the request's
+/// generator and what rendering its sources reads
+/// ([`super::super::GenerationRequestKey::rendering_key`]), not the build
+/// request, which carries the native build. The product holds nothing else
+/// of the request: its assembly adds the build request key. So a native
+/// edit that leaves what rendering reads as it was, as a private field's
+/// does, finds the overlay its last rendering kept and renders and stores
+/// nothing (#1821).
 fn authority<B: crate::surface::Runner>(
     key: &super::super::GenerationRequestKey<B>,
 ) -> Result<Box<[u8]>, super::request::Error> {
-    let rendering = super::super::rendering_key(
-        &key.request,
-        &key.native,
-        key.profile.value(),
-        key.semantic(),
-    );
+    let rendering = key.rendering_key();
     let mut authority = Vec::new();
     authority
         .try_reserve_exact(DOMAIN.len().saturating_add(4 + rendering.len()))
         .map_err(|_| super::request::Error::Allocation)?;
     authority.extend_from_slice(DOMAIN);
-    authority.extend_from_slice(&super::super::generator_version().to_le_bytes());
+    authority.extend_from_slice(&key.generator().get().to_le_bytes());
     authority.extend_from_slice(&rendering);
     Ok(authority.into_boxed_slice())
 }
@@ -450,6 +446,7 @@ mod tests {
             revision,
             build: crate::bridge::BuildRequestKey::fixture([0x4f; 32]),
             semantic: [0x5e; 32],
+            generator: super::super::VERSION,
         }
     }
 

@@ -1538,7 +1538,12 @@ fn prepare_round(
         rawr_import::composition::profile::prepare_retained(&adapter, &profile_contract, &cached)
             .map_err(Error::cache)?;
     let request = demand
-        .request_retained(native, profile, revision)
+        .request_retained(
+            native,
+            profile,
+            revision,
+            rawr_import::bridge::generate::VERSION,
+        )
         .map_err(Error::cache)?;
     // The last runner, while it covers this program's native items
     // (#1743); else a runner of the program's own demand.

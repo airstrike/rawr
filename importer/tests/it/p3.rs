@@ -259,8 +259,14 @@ where
             proof,
             rawr_import::node::Evaluated::fixture(profile, chain.clone()),
             revision,
+            rawr_import::bridge::generate::VERSION,
         ),
-        None => demand.request(proof, profile, revision),
+        None => demand.request(
+            proof,
+            profile,
+            revision,
+            rawr_import::bridge::generate::VERSION,
+        ),
     }
     .expect("the exact generation request seals");
     (request, snapshot_transport_with(&entry, source))

@@ -25,10 +25,13 @@ pub use read_set::{Fragment, ReadSetProof};
 pub(crate) const STORAGE_SCHEMA: u16 = 4;
 pub(crate) const STORAGE_DIRECTORY: &str = "0004";
 
-/// An executed value's schema with the versions its execution key carries
-/// folded in. A store entry whose schema differs from the current one was
-/// written by a rawr whose classifier, generator, protocol or codec differs,
-/// so no current lookup can reach it and the store evicts it (#577).
+/// An executed value's schema with the format versions its execution key
+/// carries folded in. A store entry whose schema differs from the current
+/// one was written by a rawr whose classifier, protocol or codec differs, so
+/// no current lookup can reach it and the store evicts it (#577). A version
+/// that only says what an entry is for, as the generator's, is no format:
+/// the key holds it and the schema doesn't, so its old entries go by the
+/// bind, settle, idle and size rules (D1179).
 pub(crate) const fn reader_schema(codec: u32, versions: &[u32]) -> u32 {
     let mut hash = fold(0x811c_9dc5, &codec.to_le_bytes());
     let mut index = 0;

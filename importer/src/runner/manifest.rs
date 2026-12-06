@@ -9,6 +9,12 @@ pub mod coverage;
 const SCHEMA: u32 = 7;
 const WIRE_VERSION: u32 = 2;
 const RUNTIME_VERSION: u32 = 9;
+/// The generator's word among the five that end a carrier.
+const GENERATOR_WORD: usize = 2;
+/// The generator a fixture's manifest and carrier name: a carrier is read
+/// whatever generator wrote it.
+#[cfg(any(test, feature = "test-fixtures"))]
+const FIXTURE_GENERATOR: crate::generator::Version = crate::generator::Version::new(0);
 
 /// One normalized generated file.
 #[derive(Clone)]
@@ -127,9 +133,11 @@ impl GeneratedManifest {
             coverage::Inventory::empty(),
             source_map,
             source_map_digest,
+            FIXTURE_GENERATOR,
         )
     }
 
+    /// The manifest of the files `generator` wrote, which its carrier names.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_coverage(
         build: BuildRequestKey,
@@ -138,6 +146,7 @@ impl GeneratedManifest {
         coverage: coverage::Inventory,
         source_map: Box<[u8]>,
         source_map_digest: [u8; 32],
+        generator: crate::generator::Version,
     ) -> Self {
         Self {
             build,
@@ -148,7 +157,7 @@ impl GeneratedManifest {
             source_map_digest,
             schema: SCHEMA,
             wire: WIRE_VERSION,
-            generator: crate::bridge::generator_version(),
+            generator: generator.get(),
             runtime: RUNTIME_VERSION,
             profile: crate::profile::version(),
         }
@@ -248,10 +257,11 @@ impl GeneratedManifest {
     }
 
     /// Validate every manifest/file/table invariant before cache publication.
+    /// The generator is the request's, which its keys hold, so only the
+    /// model's versions are checked.
     pub fn validate(&self, files: &[File]) -> Result<(), Error> {
         if self.schema != SCHEMA
             || self.wire != WIRE_VERSION
-            || self.generator != crate::bridge::generator_version()
             || self.runtime != RUNTIME_VERSION
             || self.profile != crate::profile::version()
         {
@@ -287,15 +297,15 @@ impl GeneratedManifest {
     }
 }
 
-/// The schema, wire, generator, runtime and profile versions that end a
-/// carrier, in that order.
-#[doc(hidden)]
+/// The model's versions a carrier ends with, in order: schema, wire,
+/// runtime and profile. The generator's word sits between wire and runtime
+/// ([`GENERATOR_WORD`]); it is part of the carrier's identity, and no reader
+/// compares it, since the keys that found the runner hold it.
 #[must_use]
-pub const fn carrier_versions() -> [u32; 5] {
+pub(crate) const fn carrier_versions() -> [u32; 4] {
     [
         SCHEMA,
         WIRE_VERSION,
-        crate::bridge::generator_version(),
         RUNTIME_VERSION,
         crate::profile::version(),
     ]
@@ -334,7 +344,9 @@ pub fn carrier_fixture_covering(
     bytes.extend_from_slice(&(coverage.bytes().len() as u64).to_le_bytes());
     bytes.extend_from_slice(coverage.bytes());
     bytes.extend_from_slice(&0_u64.to_le_bytes());
-    for version in carrier_versions() {
+    let mut versions = carrier_versions().to_vec();
+    versions.insert(GENERATOR_WORD, FIXTURE_GENERATOR.get());
+    for version in versions {
         bytes.extend_from_slice(&version.to_le_bytes());
     }
     bytes
@@ -355,10 +367,16 @@ impl Carrier {
         if bytes.len() > crate::protocol::DIAGNOSTIC_BYTES || take(&mut bytes, 8)? != b"RAWRGM01" {
             return Err(Error::Carrier);
         }
-        // The versions end the carrier: one made by another generator says
-        // so before its body is read in a format it may not share.
-        let versions =
-            original.rchunks_exact(4).take(5).rev().map(|version| {
+        // The versions end the carrier: one in another model's format says
+        // so before its body is read in a format it may not share. Its
+        // generator's word is not a format.
+        let versions = original
+            .rchunks_exact(4)
+            .take(5)
+            .rev()
+            .enumerate()
+            .filter(|(word, _)| *word != GENERATOR_WORD)
+            .map(|(_, version)| {
                 u32::from_le_bytes([version[0], version[1], version[2], version[3]])
             });
         if original.len() < 8 + 20 || !versions.eq(carrier_versions()) {
@@ -403,13 +421,12 @@ impl Carrier {
         let _ = take(&mut bytes, source_map)?;
         let schema = take_u32(&mut bytes)?;
         let wire = take_u32(&mut bytes)?;
-        let generator = take_u32(&mut bytes)?;
+        let _generator = take_u32(&mut bytes)?;
         let runtime = take_u32(&mut bytes)?;
         let profile = take_u32(&mut bytes)?;
         if !bytes.is_empty()
             || schema != SCHEMA
             || wire != WIRE_VERSION
-            || generator != crate::bridge::generator_version()
             || runtime != RUNTIME_VERSION
             || profile != crate::profile::version()
             || repeats_identity(&entries)
@@ -631,8 +648,8 @@ mod tests {
         ));
 
         let mut bytes = carrier_fixture(&[]);
-        let generator = bytes.len() - 12;
-        bytes[generator] ^= 1;
+        let wire = bytes.len() - 16;
+        bytes[wire] ^= 1;
         assert!(matches!(
             Carrier::transform(&bytes),
             Err(super::Error::Schema)
@@ -643,5 +660,20 @@ mod tests {
         let inventory = 8 + 32 + 8 + 8 + 8;
         bytes[inventory..inventory + 4].copy_from_slice(&0_u32.to_le_bytes());
         assert!(Carrier::transform(&bytes).is_err());
+    }
+
+    /// A carrier another generator wrote authenticates, under an identity
+    /// of its own: the keys that found its runner hold the generator, and
+    /// the carrier's format is the model's (D1179).
+    #[test]
+    fn a_carrier_of_another_generator_authenticates_under_its_own_identity() {
+        let bytes = carrier_fixture(&[([5; 32], [7; 32], 2)]);
+        let mut other = bytes.clone();
+        let generator = other.len() - 12;
+        other[generator] ^= 1;
+        let current = Carrier::transform(&bytes).expect("the fixture's carrier authenticates");
+        let other = Carrier::transform(&other).expect("another generator's carrier authenticates");
+        assert!(other.contains(&[5; 32], &[7; 32], 2));
+        assert_ne!(current.identity(), other.identity());
     }
 }

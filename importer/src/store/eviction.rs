@@ -1030,9 +1030,10 @@ fn generation(
 }
 
 /// The schema each executed kind's current value has. Every bundle is one of
-/// these values' executions, and each schema folds in the versions its key
-/// carries, so a bundle of these kinds with another schema is one no current
-/// lookup reaches (#577).
+/// these values' executions, and each schema folds in the format versions
+/// its key carries, so a bundle of these kinds with another schema is one no
+/// current lookup reaches (#577). A runner another generator wrote has the
+/// current schema and goes by the bind, idle and size rules (D1179).
 fn current_execution(kind: Kind) -> Option<u32> {
     #[cfg(feature = "rustc-driver")]
     use crate::node::Value as _;
@@ -1047,9 +1048,11 @@ fn current_execution(kind: Kind) -> Option<u32> {
 }
 
 /// The schemas each plain kind's current values have. These kinds have no
-/// bundle, and each schema folds in the versions its action key carries, so
-/// an action of these kinds with another schema is one no current lookup
-/// reaches. A kind that holds several value types has each one's (#630,
+/// bundle, and each schema folds in the format versions its action key
+/// carries, so an action of these kinds with another schema is one no
+/// current lookup reaches. An overlay another generator wrote has the
+/// current schema and goes by the settle, bind, idle and size rules
+/// (D1179). A kind that holds several value types has each one's (#630,
 /// #631).
 fn current_plain(kind: Kind) -> Option<&'static [u32]> {
     use crate::node::Value as _;

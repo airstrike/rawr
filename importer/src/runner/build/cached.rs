@@ -20,10 +20,13 @@ const COMMAND_SCHEMA: u32 = 8;
 /// The generated runner's package.
 const RUNNER: &str = "rawr-generated-runner";
 
-/// The runner's store schema: its codec with every version its execution key
-/// carries, through the build request (generator, request schema, contract
-/// schema and classifier), the generated carrier, the command and the
-/// attested toolchain (#577).
+/// The runner's store schema: its codec with every format version its
+/// execution key carries, through the build request (request schema,
+/// contract schema and classifier), the generated carrier's model versions,
+/// the command and the attested toolchain (#577). The generator's version is
+/// no format: the build request key and the manifest's digest hold it, so
+/// another generator's runner is never found, and the bind, idle and size
+/// rules retire it (D1179).
 pub(crate) const EXECUTION_SCHEMA: u32 = {
     let carrier = crate::runner::manifest::carrier_versions();
     let contract = crate::classify::contract_versions();
@@ -37,7 +40,6 @@ pub(crate) const EXECUTION_SCHEMA: u32 = {
             carrier[1],
             carrier[2],
             carrier[3],
-            carrier[4],
             contract[0],
             contract[1],
             crate::bridge::request_schema(),

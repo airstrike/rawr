@@ -24,6 +24,7 @@ pub mod classify;
 pub mod contract;
 mod error;
 pub mod expand;
+pub mod generator;
 mod hex;
 pub mod lends;
 pub mod limits;

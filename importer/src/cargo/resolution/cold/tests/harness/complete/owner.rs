@@ -1214,6 +1214,7 @@ fn derived_suffix(
             native,
             generated,
             crate::supervisor::Owner::new().revision().unwrap(),
+            crate::bridge::generate::VERSION,
         )
         .unwrap();
     semantic[6] = *request.build_request_key().as_bytes();

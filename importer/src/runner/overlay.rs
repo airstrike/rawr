@@ -2,20 +2,18 @@
 
 use crate::node;
 
-/// The overlay's store schema: its codec with the versions its action key
-/// carries through the generator and the rendering key (request schema,
-/// contract schema and classifier), so an overlay an older generator wrote
-/// has another schema and the store evicts it (#630).
+/// The overlay's store schema: its codec with the format versions its
+/// action key carries through the rendering key (request schema, contract
+/// schema and classifier), so an overlay an older rawr wrote in another
+/// format has another schema and the store evicts it (#630). The generator's
+/// version is no format: the overlay's authority and the rendering key hold
+/// it, so another generator's overlay is never found, and the settle, bind,
+/// idle and size rules retire it (D1179).
 pub(crate) const SCHEMA: u32 = {
     let contract = crate::classify::contract_versions();
     node::reader_schema(
-        2,
-        &[
-            crate::bridge::generator_version(),
-            crate::bridge::request_schema(),
-            contract[0],
-            contract[1],
-        ],
+        3,
+        &[crate::bridge::request_schema(), contract[0], contract[1]],
     )
 };
 
