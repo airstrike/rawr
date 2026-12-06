@@ -34,7 +34,7 @@ pub(super) struct Models {
     pub(super) at: Position,
     /// Native closure copies retain the original whole-candidate contribution.
     #[cfg(feature = "rust-import")]
-    pub(super) _imported_owner: Option<crate::package::import::runner::account::support::Owner>,
+    pub(super) _imported_owner: Option<crate::keep::Keep>,
     #[cfg(test)]
     pub(super) _meter: Meter,
 }

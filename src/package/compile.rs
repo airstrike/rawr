@@ -188,7 +188,7 @@ fn snapshot_executable(
         let mut attempt = super::import::runner::account::support::Pending::transform(
             native.attempt().map_err(resource)?,
         );
-        let (mut executable, _uses) = resolve::lower_package_with_uses(
+        let (executable, _uses) = resolve::lower_package_with_uses(
             engine,
             kept,
             Some(*native.carrier().identity()),
@@ -204,7 +204,7 @@ fn snapshot_executable(
                 Error::compilation(sources.into(), evidence, error)
             }
         })?;
-        executable.retain_imported(attempt.finish());
+        attempt.finish().require(executable.kept());
         return Ok(executable);
     }
     resolve::lower_package_with_engine(

@@ -186,7 +186,7 @@ pub struct Registry {
     facades: Shared<BTreeMap<ImmutableString, Facade>>,
     witness: witness::Authority,
     #[cfg(feature = "rust-import")]
-    imported_receipt: Option<Shared<crate::package::import::runner::account::Receipt>>,
+    imported_receipt: Option<crate::keep::Keep>,
 }
 
 /// One exact static operation required by an executable's private lowering.
@@ -1034,16 +1034,13 @@ impl Registry {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn retain_imported(
-        mut self,
-        receipt: crate::package::import::runner::account::Receipt,
-    ) -> Result<Self, Error> {
+    pub(crate) fn retain_imported(mut self, receipt: crate::keep::Keep) -> Result<Self, Error> {
         if self.imported_receipt.is_some() {
             return Err(Error::profile(
                 "runtime already retains an imported allocation",
             ));
         }
-        self.imported_receipt = Some(Shared::new(receipt));
+        self.imported_receipt = Some(receipt);
         Ok(self)
     }
 

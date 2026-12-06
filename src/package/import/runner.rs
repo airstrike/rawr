@@ -75,7 +75,7 @@ impl<'engine> Runtime<'engine> {
                 "generated runtime authentication is incomplete",
             ));
         }
-        registry.retain_imported(self.allocation.finish())
+        registry.retain_imported(self.allocation.finish().into_keep())
     }
 }
 

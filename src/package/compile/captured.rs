@@ -747,8 +747,8 @@ pub(crate) fn positioned(
     };
     covered(&lowered.imported, &lowered.sources, native.carrier())
         .map_err(|unbound| unbound.running())?;
-    let mut executable = lowered.executable;
-    executable.retain_imported(attempt.finish());
+    let executable = lowered.executable;
+    attempt.finish().require(executable.kept());
     Ok(executable.into_ast_with_positions())
 }
 

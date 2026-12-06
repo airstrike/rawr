@@ -41,7 +41,7 @@ pub struct Executable {
     ast: AST,
     /// The same contribution also follows closure-captured compiler support.
     #[cfg(feature = "rust-import")]
-    imported_owner: Option<crate::package::import::runner::account::support::Owner>,
+    kept: Option<crate::keep::Keep>,
 }
 
 pub(crate) struct Callable {
@@ -283,7 +283,7 @@ impl Executable {
                 optimization_level,
             )
         })?;
-        executable.imported_owner = owner;
+        executable.kept = owner;
         Ok((executable, imported))
     }
 
@@ -345,7 +345,7 @@ impl Executable {
                 helper_locations,
                 ast: lowering.ast,
                 #[cfg(feature = "rust-import")]
-                imported_owner: None,
+                kept: None,
             },
             evidence,
         ))
@@ -594,16 +594,11 @@ impl Executable {
         }
     }
 
+    /// What keeps the imported support it was lowered with alive, which
+    /// that support's completion must name.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn retain_imported(
-        &mut self,
-        completed: crate::package::import::runner::account::support::Completed,
-    ) {
-        completed.require(
-            self.imported_owner
-                .as_ref()
-                .expect("private imported lowering retains its original support owner"),
-        );
+    pub(crate) fn kept(&self) -> Option<&crate::keep::Keep> {
+        self.kept.as_ref()
     }
 }
 

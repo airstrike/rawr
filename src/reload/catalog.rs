@@ -58,10 +58,10 @@ impl Catalog {
 
     #[cfg(feature = "rust-import")]
     pub(crate) fn retain_imported(
-        &mut self,
+        &self,
         receipt: crate::package::import::runner::account::support::Completed,
     ) {
-        self.executable.retain_imported(receipt);
+        receipt.require(self.executable.kept());
     }
 
     /// Authorize the executable against the engine that compiled it and

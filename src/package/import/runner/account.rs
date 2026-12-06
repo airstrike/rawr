@@ -190,6 +190,14 @@ impl Attempt {
     }
 }
 
+impl Receipt {
+    /// The keep-alive a runtime registry holds of this receipt: one per
+    /// receipt, which every next generation's registry clones.
+    pub(crate) fn into_keep(self) -> crate::keep::Keep {
+        crate::keep::Keep::new(Arc::new(self))
+    }
+}
+
 impl ImportAllocation for Attempt {
     fn retain_checked(&mut self, items: Option<usize>, bytes: Option<usize>) -> Result<(), Error> {
         // A refusal is terminal for the whole shared account. Every later

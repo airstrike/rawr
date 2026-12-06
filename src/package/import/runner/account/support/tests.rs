@@ -13,7 +13,7 @@ fn unfinished_construction_releases_its_attempt() {
     let pending = Pending::transform(native.attempt().unwrap());
     let owner = pending.support_owner().unwrap();
     assert_eq!(native.owners(), baseline + 1);
-    assert!(owner.0.get().is_none());
+    assert!(pending.receipt.get().is_none());
     drop(owner);
     drop(pending);
     assert_eq!(native.owners(), baseline);
@@ -27,8 +27,10 @@ fn completed_clones_share_one_receipt_until_the_last_retires() {
     pending.retain_checked(Some(1), Some(41)).unwrap();
     let executable = pending.support_owner().unwrap();
     let closure = executable.clone();
-    pending.finish().require(&executable);
-    assert!(executable.0.get().is_some());
+    let receipt = std::sync::Arc::clone(&pending.receipt);
+    pending.finish().require(Some(&executable));
+    assert!(receipt.get().is_some());
+    drop(receipt);
     assert_eq!(native.owners(), baseline + 1);
     drop(executable);
     assert_eq!(native.owners(), baseline + 1);

@@ -72,7 +72,7 @@ pub(crate) trait ImportAllocation {
     ) -> Result<(), rawr_import::surface::Error>;
 
     /// Only private candidate construction supplies retained support ownership.
-    fn support_owner(&self) -> Option<crate::package::import::runner::account::support::Owner> {
+    fn support_owner(&self) -> Option<crate::keep::Keep> {
         None
     }
 }

@@ -88,7 +88,7 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
   `reload::installation::Bootstrap`, which go up (Phase 8).
 - `program`, without `compile` (to `rawr-package`, D1169.6),
   `Executable::from_package_resolved`, `from_package_with_uses`, `located`,
-  `retain_imported`, and every read of `resolve::Program` (Phase 8 and
+  and every read of `resolve::Program` (Phase 8 and
   Phase 11). See "program's parts".
 
 **Symbols moved in (Phase 5).**
@@ -118,6 +118,21 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
 - `inspect::Unreadable`, `inspect::Undebuggable` and
   `inspect::name_undebuggable_with`, which generated adapters call, into
   `eval::debugger`.
+- A runtime keep-alive, `keep::Keep`, in a module of its own (Phase 8,
+  D1170.7). It replaced `package::import::runner::account::support::Owner`
+  and `account::Receipt` wherever a runtime or lowering type held them:
+  `host::runtime::Registry.imported_receipt`, `Executable`'s `kept`, the
+  lowering's `Models`, and `host::ImportAllocation::support_owner`'s result.
+  `Keep` is a newtype over a private `Arc<dyn Send + Sync>`, made by
+  `Keep::new(Arc<T>)`. Its only method is `same_as`, which compares the two
+  `Arc`s by pointer. `rawr-package` makes one `Keep` per original allocation
+  (`support::Pending::transform`, `account::Receipt::into_keep`) and clones
+  it, so `same_as` names the allocation, not a wrapper.
+  `support::Completed::require(executable.kept())` is the identity check
+  `Executable::retain_imported` was. `Keep` is not generic: nothing calls a
+  method through it, so a type parameter would only spread through
+  `Authority` and its holders and compile again in every crate that names
+  them.
 
 **Symbols still to move in.**
 
@@ -126,20 +141,6 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
 - The lowering's `Output` (`entry::Output`, with `Location`) and
   `closure::Callable` into `program::executable`, as runtime data
   (Phase 8, D1170.2).
-- A runtime keep-alive, `Keep`, in a runtime module of its own rather than
-  `program` (Phase 8, D1170.7). It replaces
-  `package::import::runner::account::support::Owner` and `account::Receipt`
-  wherever a runtime or lowering type holds them:
-  `host::runtime::Registry.imported_receipt`, `Executable`, the lowering's
-  `Models`, and `host::ImportAllocation::support_owner`'s result. `Keep` is
-  a newtype over a private `Arc<dyn Send + Sync>`. Its only method is
-  `same_as(&self, other: &Keep) -> bool`, which compares the two `Arc`s by
-  pointer. `rawr-package` creates one `Keep` per original allocation and
-  clones it, so `same_as` names the allocation, not a wrapper.
-  `Executable` holds `Option<Keep>`, and `retain_imported`'s identity check
-  calls `same_as`. `Keep` is not generic: nothing calls a method through
-  it, so a type parameter would only spread through `Authority` and its
-  holders and compile again in every crate that names them.
 - `host::ImportAllocation` keeps its place in `host` and returns a
   runtime-owned error, `host::Error::Allocation` (Phase 9, D1170.7).
 
@@ -473,8 +474,8 @@ accessor.
 | `host` | `package::crate_source::REGISTRY` | move down (`naming`) | 5 |
 | `host::image::entry` | `package::import::runner::{Error, shape, imported_type, signature, item_definition, ty, impl_header}` | move up: `host::image` goes to `rawr-package`; the registry asks a `host::Source` trait object for a root's entries | 9 |
 | `host`, `host::facade`, `host::runtime` | `host::image::Held` (fields of the registry, the facade and the runtime registry) | inversion: the runtime's `host::Source` trait object, which `rawr-package`'s `host::image` fills | 9 |
-| `host::runtime` (`Registry.imported_receipt`) | `package::import::runner::account::Receipt` | inversion: the field holds `Keep` (D1170.7) | 8 |
-| `host` (`ImportAllocation::support_owner`) | `package::import::runner::account::support::Owner` | inversion: it returns `Option<Keep>` (D1170.7) | 8 |
+| `host::runtime` (`Registry.imported_receipt`) | `package::import::runner::account::Receipt` | done: the field holds `Keep` (D1170.7) | 8 |
+| `host` (`ImportAllocation::support_owner`) | `package::import::runner::account::support::Owner` | done: it returns `Option<Keep>` (D1170.7) | 8 |
 | `capability` | `resolve::{item, std_path, type_ref, Error, Expansion, LocatedError, attribute::unknown, full_type_name}`, `package::{expansion_path, snapshot::Snapshot}` | move up: derive resolution goes to `resolve::derive` | 8 |
 | `item` | `signature::Fingerprint` | none: runtime | — |
 | `island` | `reload::installation::Bootstrap` | inversion: `publish` takes the runtime parts of a bootstrap (proof bundle) | 8 |
@@ -486,7 +487,7 @@ accessor.
 | `program::executable` | `lower_nominal::{Output, closure::Callable}` | move down (`program::executable`, D1170.2) | 8 |
 | `program::executable` | `lower_nominal::{reveal, with_uses, ImportedOutput, Lowerings}`, `package::compile::steps`, `package::import` | move up: the constructors that drive the lowering go to `rawr-package`, and the runtime assembles an `Executable` from the bundle they mint | 11 |
 | `program::executable` | `resolve::Program` (`from_resolved_at`, `collect_callables`) | move up: `collect_callables` goes to `resolve::model`, and the runtime's assembly takes the bundle instead of a `Program` (D1170.2) | 8 |
-| `program::executable` | `package::import::runner::account::support::{Owner, Completed}` | inversion: `Keep` | 8 |
+| `program::executable` | `package::import::runner::account::support::{Owner, Completed}` | done: `Executable` keeps `Option<Keep>`, and `retain_imported` became `support::Completed::require(executable.kept())` in `rawr-package` (D1170.7) | 8 |
 | `program::executable` | `inspect::Located` | move down (`Located` to `rawr-package`) and move up (`located` to `rawr-package`) | 8 |
 | `program::executable` | `lower_nominal::private_function_name` | move down (`naming`) | 5 |
 | `program::signatures` | `resolve::item::Function` (`Signature::from_resolved`) | move up (`resolve::model`, D1170.2) | 8 |
@@ -561,7 +562,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 |---|---|---|---|
 | `entry`, `imported` | `package::compile::steps::next` | move down | 11 |
 | `imported`, `demand`, `interface`, `dispatch`, `models`, `body`, `provided` | `package::crate_source::{is_binding, is_inherent, is_name, is_provided, provided, provided::SELF_TYPE}` | move down (`naming`) | 5 |
-| `models` (`Models._imported_owner`), `kept` (`Recording::support_owner`) | `package::import::runner::account::support::Owner` | inversion: they hold `Keep` (D1170.7) | 8 |
+| `models` (`Models._imported_owner`), `kept` (`Recording::support_owner`) | `package::import::runner::account::support::Owner` | done: they hold `Keep` (D1170.7) | 8 |
 | `interface`, `disk` | `Engine::imported_native()` (`is_some`, `carrier().identity()`) | done: the lowering's entries take the carrier's identity, `Option<[u8; 32]>`, from `package::Compiler` and lend it to the `Lowerings` (D1170.7, D1174.4) | 7 |
 | `kept` | `package::Graph`, `resolve::package::{resolve_kept, resolve_captured, Failure}` | move up: the function that resolves a graph goes to `rawr-package` | 11 |
 | `kept` (`Lowerings.resolutions`) | `resolve::package::Resolutions` | move up: the field goes to a `rawr-package` holder beside `Lowerings` (D1170.3) | 11 |

@@ -1763,7 +1763,7 @@ impl host::ImportAllocation for Recording<'_> {
         Ok(())
     }
 
-    fn support_owner(&self) -> Option<crate::package::import::runner::account::support::Owner> {
+    fn support_owner(&self) -> Option<crate::keep::Keep> {
         self.inner.support_owner()
     }
 }

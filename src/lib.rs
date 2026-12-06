@@ -159,6 +159,9 @@ pub mod inspect;
 #[doc(hidden)]
 pub mod island;
 pub mod item;
+/// A keep-alive the runtime holds for a higher tier.
+#[cfg(feature = "rust-import")]
+pub mod keep;
 pub mod layer;
 mod live;
 mod macro_rules;

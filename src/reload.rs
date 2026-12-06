@@ -127,7 +127,7 @@ impl Candidate {
 
     #[cfg(feature = "rust-import")]
     pub(crate) fn retain_imported(
-        mut self,
+        self,
         receipt: crate::package::import::runner::account::support::Completed,
     ) -> Self {
         self.catalog.retain_imported(receipt);
