@@ -1,12 +1,11 @@
 use super::{account, Cache, Error, Outcome, Owner};
-use crate::package::compile::captured::tests::{
-    compiler, native_snapshot, preview_runtime, snapshot, source,
-};
+use crate::package::compile::captured::fixtures::{compiler, preview_runtime};
+use crate::package::compile::captured::tests::{native_snapshot, snapshot, source};
 
 fn retained() -> Owner {
     Owner::new(
         compiler(),
-        account::Native::transform(account::tests::carrier()),
+        account::Native::transform(account::fixtures::carrier()),
     )
 }
 
@@ -50,10 +49,10 @@ fn native_miss_and_source_error_release_attempts_without_retry_classification() 
 #[test]
 fn a_saves_every_native_miss_is_refused_never_prepared() {
     let mut engine = compiler();
-    crate::package::compile::captured::native_tests::structure(&mut engine);
+    crate::package::compile::captured::fixtures::structure(&mut engine);
     let owner = Owner::new(
         engine,
-        account::Native::transform(account::tests::carrier()),
+        account::Native::transform(account::fixtures::carrier()),
     );
     let mut cache = Cache::new();
     let before = owners(&owner);
@@ -231,7 +230,7 @@ mod top_level {
         evaluate_program(&mut program).unwrap();
         let native = owner
             .native()
-            .reconstruct(&account::tests::carrier_bytes(&[]))
+            .reconstruct(&account::fixtures::carrier_bytes(&[]))
             .unwrap();
         let replacement = Owner::new(compiler(), native);
         drop(program);
@@ -332,7 +331,7 @@ mod top_level {
         ] {
             let owner = Owner::new(
                 Engine::new(),
-                account::Native::transform(account::tests::carrier()),
+                account::Native::transform(account::fixtures::carrier()),
             );
             let ast = crate::package::Compiler::new(owner.engine())
                 .compile(source)
@@ -623,10 +622,10 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
 #[test]
 fn a_save_that_misses_a_resident_row_is_refused_at_its_operation() {
     let mut engine = compiler();
-    crate::package::compile::captured::native_tests::structure(&mut engine);
+    crate::package::compile::captured::fixtures::structure(&mut engine);
     let owner = Owner::new(
         engine,
-        account::Native::transform(account::tests::carrier()),
+        account::Native::transform(account::fixtures::carrier()),
     );
     let mut cache = Cache::new();
     let source = "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }";

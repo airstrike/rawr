@@ -1109,7 +1109,7 @@ fn main() {
 }
 ";
         let (answers, printed) = evaluated_on(
-            crate::package::compile::captured::tests::compiler(),
+            crate::package::compile::captured::fixtures::compiler(),
             Some(echo_native()),
             program,
             (6, 0),
@@ -1161,7 +1161,7 @@ fn main() {
         line: usize,
         codes: &[&str],
     ) -> (Vec<Value>, String) {
-        use crate::package::compile::captured::tests::native_facade;
+        use crate::package::compile::captured::fixtures::native_facade;
         use rawr_import::classify::representability::convert::{Builtin, Type};
         let probe = Probe::register(&mut engine, (line, 0), codes);
         let owner = crate::package::import::resident::Owner::new(engine, echo_native());
@@ -1220,7 +1220,7 @@ fn main() {
     #[test]
     fn code_calls_a_crates_item_through_the_runners_bindings() {
         let (answers, printed) = evaluated_in_runner(
-            crate::package::compile::captured::tests::compiler(),
+            crate::package::compile::captured::fixtures::compiler(),
             ECHOED,
             4,
             &["native::echo(count) + 1"],
@@ -1259,8 +1259,8 @@ fn main() {
     #[cfg(feature = "rust-import")]
     #[test]
     fn code_reading_a_field_the_program_never_reads_is_refused_before_it_runs() {
-        let mut engine = crate::package::compile::captured::tests::compiler();
-        crate::package::compile::captured::native_tests::structure(&mut engine);
+        let mut engine = crate::package::compile::captured::fixtures::compiler();
+        crate::package::compile::captured::fixtures::structure(&mut engine);
         let (answers, printed) = evaluated_in_runner(
             engine,
             ECHOED,
@@ -1276,8 +1276,8 @@ fn main() {
     #[cfg(feature = "rust-import")]
     #[test]
     fn a_refused_field_read_names_the_whole_read() {
-        let mut engine = crate::package::compile::captured::tests::compiler();
-        crate::package::compile::captured::native_tests::structure(&mut engine);
+        let mut engine = crate::package::compile::captured::fixtures::compiler();
+        crate::package::compile::captured::fixtures::structure(&mut engine);
         let (answers, printed) = evaluated_in_runner(
             engine,
             ECHOED,
@@ -1301,7 +1301,7 @@ fn main() {
     #[test]
     fn code_calling_a_generic_at_a_type_the_build_lacks_is_refused_before_it_runs() {
         let (answers, printed) = evaluated_in_runner(
-            crate::package::compile::captured::tests::compiler(),
+            crate::package::compile::captured::fixtures::compiler(),
             ECHOED,
             4,
             &["count += 1; native::echo(true)"],

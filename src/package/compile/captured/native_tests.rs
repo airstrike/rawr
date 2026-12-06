@@ -1,6 +1,7 @@
 //! Terminal lookup classification through the actual package compiler.
 
-use super::tests::{compiler, native_snapshot};
+use super::fixtures::{compiler, structure};
+use super::tests::native_snapshot;
 use super::{Error, Output};
 use crate::package;
 use rawr_runtime::{host, Engine, Shared};
@@ -95,67 +96,6 @@ fn rawr_typos_shadowed_aliases_wrong_kinds_and_type_errors_remain_source_errors(
         failure(&engine, "pub fn sample( {"),
         Error::Source(_)
     ));
-}
-
-/// Register on `engine` the `structure` crate's facade: its tuple struct
-/// `Cell(i64)` and its struct `Meter { count: i64 }`, which the program
-/// can't construct, with no structural adapter. `Cell`'s constructor's
-/// selector.
-pub(crate) fn structure(engine: &mut Engine) -> rawr_identity::Selector {
-    let constructor =
-        rawr_identity::Selector::StructConstructor(rawr_identity::Form::Tuple { arity: 1 });
-    let field = serde_json::from_str(r#"{"StructField":{"index":0,"name":"0"}}"#).unwrap();
-    let count = serde_json::from_str(r#"{"StructField":{"index":0,"name":"count"}}"#).unwrap();
-    let mut builder =
-        host::facade::Builder::new("structure", host::facade::Abi::new(1).unwrap()).unwrap();
-    builder
-        .imported_type(
-            "Cell",
-            host::type_def::import::Identity::new([61; 32]),
-            &[],
-            Box::default(),
-            Box::default(),
-            Shared::new(host::type_def::Shape::Struct {
-                form: host::type_def::Form::Tuple,
-                constructor: Some(constructor.clone()),
-                fields: Box::from([host::type_def::Field::new(
-                    "0".into(),
-                    host::type_ref::Type::builtin(host::type_ref::Builtin::I64),
-                    field,
-                )]),
-                constructible: true,
-                unsupported: None,
-                layout: None,
-            }),
-            &mut host::TestImportAllocation::default(),
-        )
-        .unwrap();
-    builder
-        .imported_type(
-            "Meter",
-            host::type_def::import::Identity::new([65; 32]),
-            &[],
-            Box::default(),
-            Box::default(),
-            Shared::new(host::type_def::Shape::Struct {
-                form: host::type_def::Form::Record,
-                constructor: None,
-                fields: Box::from([host::type_def::Field::new(
-                    "count".into(),
-                    host::type_ref::Type::builtin(host::type_ref::Builtin::I64),
-                    count,
-                )]),
-                constructible: false,
-                unsupported: None,
-                layout: None,
-            }),
-            &mut host::TestImportAllocation::default(),
-        )
-        .unwrap();
-    engine
-        .register_host_facade(builder.finish().unwrap())
-        .unwrap();
-    constructor
 }
 
 /// A member a crate type the running build holds natively lacks there, as

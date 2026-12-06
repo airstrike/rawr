@@ -9,6 +9,8 @@
 //! keeps its first cause.
 
 #[cfg(test)]
+pub(crate) mod fixtures;
+#[cfg(test)]
 pub(crate) mod tests;
 
 pub(crate) mod support;

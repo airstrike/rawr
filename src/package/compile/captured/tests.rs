@@ -1,91 +1,9 @@
+use super::fixtures::compiler;
 use super::{Error, Output};
 use crate::package;
 use rawr_identity::{Definition, Selector};
 use rawr_import::classify::representability::convert::{Builtin, Type};
-use rawr_runtime::{capability, host, Engine};
-
-#[derive(Clone)]
-struct ResultValue;
-#[derive(Clone)]
-struct Element;
-#[derive(Clone)]
-struct Task;
-#[derive(Clone)]
-struct Theme;
-
-fn iced_facade() -> host::facade::Definition {
-    let mut builder =
-        host::facade::Builder::new("iced", host::facade::Abi::new(1).unwrap()).unwrap();
-    builder.type_::<ResultValue>("Result", &[], &[]).unwrap();
-    builder.type_::<Task>("Task", &["Message"], &[]).unwrap();
-    builder.type_::<Theme>("Theme", &[], &[]).unwrap();
-    builder
-        .type_::<Element>("Element", &["Message"], &[])
-        .unwrap();
-    let mut run = host::signature::Builder::new();
-    run.type_parameter("State", &[]).unwrap();
-    run.type_parameter(
-        "Message",
-        &[
-            capability::Kind::Clone,
-            capability::Kind::Send,
-            capability::Kind::Static,
-        ],
-    )
-    .unwrap();
-    run.type_parameter("Update", &[]).unwrap();
-    run.type_parameter("View", &[]).unwrap();
-    run.parameter(host::type_ref::Type::parameter("Update").unwrap());
-    run.parameter(host::type_ref::Type::parameter("View").unwrap());
-    run.output(host::type_ref::Type::registered("Result").unwrap());
-    builder
-        .item(host::item::Definition::intrinsic_function("run", run.finish()).unwrap())
-        .unwrap();
-    builder.finish().unwrap()
-}
-
-pub(crate) fn preview_runtime() -> host::runtime::Registry {
-    let mut builder = host::runtime::Builder::new(iced_facade());
-    builder
-        .bind_type_attestation("iced::Element", |value, expected| {
-            expected
-                .attest(value.is::<Element>() && expected.argument_name(0).as_deref() == Some("()"))
-        })
-        .unwrap();
-    let mut runtime = host::runtime::Registry::new();
-    runtime.install(builder.finish()).unwrap();
-    runtime
-}
-
-pub(crate) fn compiler() -> Engine {
-    let facade = iced_facade();
-    let mut engine = Engine::new();
-    engine.register_host_facade(facade).unwrap();
-    engine.register_host_facade(native_facade()).unwrap();
-    engine
-}
-
-/// The `native` crate's facade: its imported `fn echo<T>(value: T) -> T`
-/// and its module `panel`.
-pub(crate) fn native_facade() -> host::facade::Definition {
-    let mut native =
-        host::facade::Builder::new("native", host::facade::Abi::new(1).unwrap()).unwrap();
-    let mut echo = host::signature::Builder::new();
-    echo.type_parameter("T", &[]).unwrap();
-    echo.parameter(host::type_ref::Type::parameter("T").unwrap());
-    echo.output(host::type_ref::Type::parameter("T").unwrap());
-    native
-        .item(
-            host::item::Definition::function("echo", echo.finish())
-                .unwrap()
-                .imported(Selector::Function {
-                    item: Definition::authenticated([41; 32]),
-                }),
-        )
-        .unwrap();
-    native.module("panel").unwrap();
-    native.finish().unwrap()
-}
+use rawr_runtime::{host, Engine};
 
 pub(crate) fn source(label: &str) -> String {
     format!(

@@ -1,6 +1,8 @@
 //! Executable and native-use evidence from the same immutable snapshot pass.
 
 #[cfg(test)]
+pub(crate) mod fixtures;
+#[cfg(test)]
 pub(crate) mod tests;
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! reveal reads.
 
 use crate::package;
-use crate::package::compile::captured::tests::compiler;
+use crate::package::compile::captured::fixtures::compiler;
 use rawr_runtime::{host, Engine};
 
 /// The package: a screen whose struct has a private field, a widget

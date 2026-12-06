@@ -18,7 +18,7 @@ impl Bindings for Plain {
         engine
             .register_host_facade(future::facade::definition().map_err(std::io::Error::other)?)
             .map_err(std::io::Error::other)?;
-        let native = account::Native::transform(account::tests::carrier());
+        let native = account::Native::transform(account::fixtures::carrier());
         Ok((Owner::new(engine, native), Box::default()))
     }
 

@@ -3,7 +3,7 @@ use crate::package::import::runner::account::{self, Axis, Refusal};
 use rawr_runtime::host::ImportAllocation as _;
 
 fn native() -> account::Native {
-    account::Native::transform(account::tests::carrier())
+    account::Native::transform(account::fixtures::carrier())
 }
 
 #[test]

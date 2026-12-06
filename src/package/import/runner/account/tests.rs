@@ -1,22 +1,9 @@
+use super::fixtures::{carrier, carrier_bytes, carrier_entries};
 use super::{Attempt, Axis, Native, Receipt, Refusal};
 use crate::package::import::resident::Owner;
 use crate::package::import::runner;
-use rawr_import::runner::manifest::Carrier;
 use rawr_runtime::{host, host::ImportAllocation as _, Engine};
 use std::sync::{Arc, Barrier};
-
-/// Versioned empty metadata fixture, never a live native admission.
-pub(crate) fn carrier() -> Carrier {
-    carrier_entries(&[])
-}
-
-fn carrier_entries(entries: &[([u8; 32], [u8; 32], u32)]) -> Carrier {
-    Carrier::transform(&carrier_bytes(entries)).unwrap()
-}
-
-pub(crate) fn carrier_bytes(entries: &[([u8; 32], [u8; 32], u32)]) -> Vec<u8> {
-    rawr_import::runner::manifest::carrier_fixture(entries)
-}
 
 #[test]
 fn reconstructed_native_shares_the_latch_without_a_baseline_chain() {
