@@ -2270,7 +2270,7 @@ mod tests {
         let source = program.source().entry();
         let identity = program.source().identity_at(source);
         let mut first = super::Lowerings::new();
-        first.store_checks(super::Disk::new(home.clone()));
+        first.store_checks(super::Disk::new(home.clone(), "a build"));
         let mut checks = super::Checks::open(&engine, &mut first, &program, &models).unwrap();
         let key = checks.key(source, &program, std::iter::empty());
         checks.keep(
@@ -2283,7 +2283,7 @@ mod tests {
         );
         drop(checks);
         let mut second = super::Lowerings::new();
-        second.store_checks(super::Disk::new(home.clone()));
+        second.store_checks(super::Disk::new(home.clone(), "a build"));
         let mut checks = super::Checks::open(&engine, &mut second, &program, &models).unwrap();
         assert!(checks.reuse(identity, key, &models).is_some());
         let _ = std::fs::remove_dir_all(&home);

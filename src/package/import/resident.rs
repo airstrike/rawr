@@ -299,7 +299,10 @@ impl Cache {
     #[must_use]
     pub fn in_directory(directory: &std::path::Path) -> Self {
         let mut lowerings = crate::lower_nominal::Lowerings::new();
-        lowerings.store(crate::lower_nominal::Disk::new(directory.join("lowered")));
+        lowerings.store(crate::lower_nominal::Disk::new(
+            directory.join("lowered"),
+            crate::package::import::BUILD,
+        ));
         Self {
             parses: package::Cells::new(directory.join("parse")).remember(),
             lowerings,

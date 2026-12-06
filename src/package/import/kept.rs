@@ -85,7 +85,7 @@ impl Kept {
     #[doc(hidden)]
     pub fn keep_checks_in(&mut self, directory: std::path::PathBuf) {
         self.lowerings
-            .store_checks(crate::lower_nominal::Disk::new(directory));
+            .store_checks(crate::lower_nominal::Disk::new(directory, super::BUILD));
     }
 
     /// What its checks keep of each source's check, which the next check

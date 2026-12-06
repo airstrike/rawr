@@ -77,15 +77,15 @@ pub(super) struct Entry<'a> {
 }
 
 impl Disk {
-    /// Files in `directory`, for this build of rawr. Any runner of the
-    /// project with this build reads the files another wrote (#1725): each
-    /// file's key holds what its lowering read of the runner's native
-    /// surface.
-    pub(crate) fn new(directory: PathBuf) -> Self {
+    /// Files in `directory`, for the build of rawr whose digest is `build`
+    /// (the package tier's `import::BUILD`). Any runner of the project with
+    /// this build reads the files another wrote (#1725): each file's key
+    /// holds what its lowering read of the runner's native surface.
+    pub(crate) fn new(directory: PathBuf, build: &str) -> Self {
         let mut stamp = Sha256::new();
         stamp.update(FORMAT.to_le_bytes());
         stamp.update(env!("CARGO_PKG_VERSION").as_bytes());
-        stamp.update(env!("RAWR_BUILD_DIGEST").as_bytes());
+        stamp.update(build.as_bytes());
         Self {
             directory,
             stamp: stamp.finalize().into(),

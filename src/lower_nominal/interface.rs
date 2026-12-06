@@ -2867,7 +2867,7 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("rawr-interface-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        (directory.clone(), Disk::new(directory))
+        (directory.clone(), Disk::new(directory, "a build"))
     }
 
     /// An item's digest an interface reuses is the one it would write
