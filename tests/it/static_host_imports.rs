@@ -1,6 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::host::{facade, item, signature, type_ref};
 use rawr_runtime::{Engine, capability};
 
@@ -30,7 +29,7 @@ fn static_import_failures_are_positioned_resolution_errors() {
     let unknown = Compiler::new(&engine).compile("use iced::widget::Missing;").unwrap_err();
     assert!(matches!(
         unknown.kind(),
-        compile::Kind::Resolution(resolve::Error::UnknownImport { path, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::UnknownImport { path, .. })
             if path == "iced::widget::Missing"
     ));
     // rustc marks the whole import of an item its module lacks.
@@ -41,7 +40,7 @@ fn static_import_failures_are_positioned_resolution_errors() {
     let invalid_group = Compiler::new(&engine).compile("use iced::Center::{x};").unwrap_err();
     assert!(matches!(
         invalid_group.kind(),
-        compile::Kind::Resolution(resolve::Error::UnknownImport { path, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::UnknownImport { path, .. })
             if path == "iced::Center"
     ));
     assert!(invalid_group.to_string().contains("expected type, found constant `Center` in `iced`"), "{invalid_group}");
@@ -52,7 +51,7 @@ fn static_import_failures_are_positioned_resolution_errors() {
     let duplicate = Compiler::new(&engine).compile("use iced::Result;\nstruct Result;").unwrap_err();
     assert!(matches!(
         duplicate.kind(),
-        compile::Kind::Resolution(resolve::Error::Redefined { name, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::Redefined { name, .. })
             if name == "Result"
     ));
     assert!(duplicate.to_string().starts_with("error[E0255]: the name `Result` is defined multiple times"), "{duplicate}");
@@ -74,7 +73,7 @@ fn facade_type_arity_ignores_erased_lifetimes_but_checks_type_arguments() {
         .unwrap_err();
     assert!(matches!(
         error.kind(),
-        compile::Kind::Resolution(resolve::Error::InvalidTypeArguments {
+        compile::Kind::Resolution(rawr_resolve::Error::InvalidTypeArguments {
             ty,
             expected: 1,
             actual: 2,
@@ -93,7 +92,7 @@ fn derives_use_explicit_host_capabilities_and_legacy_types_remain_opaque() {
     let error = Compiler::new(&engine).compile("#[derive(Clone)] struct Wrapper { value: Opaque }").unwrap_err();
     assert!(matches!(
         error.kind(),
-        compile::Kind::Resolution(resolve::Error::InvalidDerive {
+        compile::Kind::Resolution(rawr_resolve::Error::InvalidDerive {
             capability,
             ..
         }) if capability == "Clone"

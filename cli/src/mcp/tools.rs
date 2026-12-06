@@ -470,7 +470,7 @@ pub(crate) fn absolute(root: &Path, path: Option<&str>) -> PathBuf {
 pub(crate) fn place(
     root: &Path,
     path: Option<&str>,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Result<Place, String> {
     locate(root, absolute(root, path), &Options::default(), answers)
 }
@@ -493,7 +493,7 @@ fn locate(
     root: &Path,
     path: PathBuf,
     options: &Options,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Result<Place, String> {
     let target = crate::base::discover(Some(&path), answers)
         .map_err(|report| crate::diagnostic::lines(&crate::diagnostic::shape(&report, root)))?;

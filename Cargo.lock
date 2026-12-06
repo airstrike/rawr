@@ -4509,6 +4509,7 @@ dependencies = [
  "rawr-identity",
  "rawr-import",
  "rawr-location",
+ "rawr-resolve",
  "rawr-runtime",
  "rawr-toml-edit",
  "rmp-serde",
@@ -4537,6 +4538,7 @@ dependencies = [
  "rawr",
  "rawr-location",
  "rawr-notify",
+ "rawr-resolve",
  "rawr-runtime",
  "rawr-toml-edit",
  "rawr-tui",
@@ -4634,6 +4636,7 @@ dependencies = [
  "rawr-host-sources",
  "rawr-import",
  "rawr-location",
+ "rawr-resolve",
  "rawr-runtime",
  "rawr-watch",
  "serde_json",
@@ -4701,6 +4704,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "rawr",
+ "rawr-resolve",
  "rawr-runtime",
  "rawr-snippet",
  "rawr-toml-edit",
@@ -4714,6 +4718,18 @@ dependencies = [
 [[package]]
 name = "rawr-reload"
 version = "0.5.24"
+
+[[package]]
+name = "rawr-resolve"
+version = "0.5.24"
+dependencies = [
+ "rawr-identity",
+ "rawr-import",
+ "rawr-runtime",
+ "serde",
+ "serde_json",
+ "smallvec",
+]
 
 [[package]]
 name = "rawr-runtime"
@@ -4800,6 +4816,7 @@ dependencies = [
  "rawr",
  "rawr-import",
  "rawr-notify",
+ "rawr-resolve",
  "rawr-runtime",
  "rustix 1.1.4",
 ]
@@ -4812,6 +4829,7 @@ dependencies = [
  "getrandom 0.3.4",
  "js-sys",
  "rawr",
+ "rawr-resolve",
  "rawr-runtime",
  "rawr-snippet",
  "wasm-bindgen",

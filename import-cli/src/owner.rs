@@ -38,7 +38,7 @@ struct Initial {
 /// settle against the build-script outputs of the project's runner build
 /// ([`settle_checked`]).
 pub fn check(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     graph: Option<rawr::package::Graph>,
     profile: &dyn crate::Profile,
 ) -> Result<(PathBuf, rawr_import::bindings::Settlement), Unchecked> {
@@ -134,9 +134,9 @@ fn unchecked(error: crate::Error, source: diagnostic::Source) -> Unchecked {
 /// crate or doesn't load. What Cargo answers is kept in `answers`.
 fn checked_now(
     location: &Path,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Option<rawr_cli::cargo::Status> {
-    let target = rawr::project::Target::discover(location, answers).ok()?;
+    let target = rawr_resolve::project::Target::discover(location, answers).ok()?;
     let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, answers).ok()?;
     rawr_cli::cargo::begin(&graph).map(rawr_cli::cargo::Pending::finish)
 }
@@ -197,7 +197,7 @@ impl Companion {
 pub fn settle_checked(
     mut checked: Result<(PathBuf, rawr_import::bindings::Settlement), Unchecked>,
     cargo: Option<&rawr_cli::cargo::Status>,
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     profile: &dyn crate::Profile,
 ) -> Result<PathBuf, Option<diagnostic::Report>> {
     let reported = |unchecked: Unchecked| unchecked.report(cargo);
@@ -217,7 +217,7 @@ pub fn settle_checked(
 /// is a program that ended with a failing exit: it printed its own error as
 /// it ran.
 pub fn run(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     graph: Option<rawr::package::Graph>,
     lifecycle: rawr_import::process::Lifecycle,
     profile: &dyn crate::Profile,
@@ -271,13 +271,13 @@ fn events(
 /// whose copy fails to build as `cargo check` fails shows cargo's errors
 /// alone, and fails with no report of its own (`Err(None)`).
 pub fn run_program(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     graph: Option<rawr::package::Graph>,
     profile: &dyn crate::Profile,
     arguments: &[std::ffi::OsString],
     cargo: Option<rawr_cli::cargo::Deferred>,
     handed: Option<rawr_cli::events::Handed>,
-    answers: rawr::project::cargo::Answers,
+    answers: rawr_resolve::project::cargo::Answers,
 ) -> Result<i32, Option<diagnostic::Report>> {
     // Ctrl-C at the terminal ends the program with SIGINT, as a shell
     // reports it.
@@ -311,7 +311,7 @@ pub fn run_program(
     const ABORTED: i32 = 128 + 6;
     let aborts = |graph: Option<&rawr::package::Graph>| {
         graph.is_some_and(|graph| {
-            graph.entry_package().panic() == rawr::project::cargo::Panic::Abort
+            graph.entry_package().panic() == rawr_resolve::project::cargo::Panic::Abort
         })
     };
     let mut abort = aborts(graph.as_ref());
@@ -385,12 +385,12 @@ pub fn run_program(
             // A save that changed the program's files; a build touching
             // them without changing them is no save.
             let answers = kept.cargo();
-            let ended = rawr::project::Target::discover(location(target), answers)
+            let ended = rawr_resolve::project::Target::discover(location(target), answers)
                 .ok()
                 .and_then(|target| contents(&target, &cells, answers));
             loop {
                 waiting.wait();
-                let now = rawr::project::Target::discover(location(target), answers)
+                let now = rawr_resolve::project::Target::discover(location(target), answers)
                     .ok()
                     .and_then(|target| contents(&target, &cells, answers));
                 if now.is_none() || now != ended {
@@ -399,10 +399,10 @@ pub fn run_program(
             }
             start_again(reload.as_ref());
         }
-        let next = match rawr::project::Target::discover(location(target), kept.cargo()) {
+        let next = match rawr_resolve::project::Target::discover(location(target), kept.cargo()) {
             Ok(next) => next,
             Err(error) => {
-                ran = Err(rawr::resolve::report::from_project(&error).into());
+                ran = Err(rawr_resolve::report::from_project(&error).into());
                 continue;
             }
         };
@@ -460,12 +460,12 @@ fn start_again(reload: Option<&rawr_cli::events::reload::Stream>) {
 /// to build as `cargo check` fails show cargo's errors alone, and fail
 /// with no report of their own (`Err(None)`).
 pub fn run_tests(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     graph: rawr::package::Graph,
     profile: &dyn crate::Profile,
     arguments: &[std::ffi::OsString],
     cargo: Option<rawr_cli::cargo::Deferred>,
-    answers: rawr::project::cargo::Answers,
+    answers: rawr_resolve::project::cargo::Answers,
 ) -> Result<i32, Option<diagnostic::Report>> {
     let program = rawr_import::process::Arguments {
         name: rawr_cli::supervise::program_name(target),
@@ -541,9 +541,9 @@ fn output(stream: rawr_import::process::Stream, bytes: &[u8]) -> bool {
 /// The contents of the program's files: its sources, its native modules
 /// and its manifests, loaded through `cells`. `None` when it doesn't load.
 fn contents(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     cells: &rawr::package::Cells,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Option<Vec<(PathBuf, Option<Vec<u8>>)>> {
     let graph = load(target, cells, answers).ok()?;
     Some(rawr_cli::supervise::contents(&graph))
@@ -553,9 +553,9 @@ fn contents(
 /// `cells` while its text is the same, and parsed otherwise (#1762). What
 /// Cargo answers is kept in `answers`.
 fn load(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     cells: &rawr::package::Cells,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Result<rawr::package::Graph, rawr::package::Error> {
     rawr::package::Graph::load_with_cells(&rawr_runtime::Engine::new(), target, cells, answers)
 }
@@ -566,7 +566,7 @@ fn load(
 /// They are `kept`'s, so a preparation that reads the same cells shares
 /// them (#1849), and a test build's parses stay apart from the program's.
 fn cells(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     profile: &dyn crate::Profile,
     kept: &mut crate::Kept,
 ) -> std::rc::Rc<rawr::package::Cells> {
@@ -574,7 +574,7 @@ fn cells(
 }
 
 /// Where the program is: the crate's root, or its single file.
-fn location(target: &rawr::project::Target) -> PathBuf {
+fn location(target: &rawr_resolve::project::Target) -> PathBuf {
     target.project().map_or_else(
         || target.source().path().to_path_buf(),
         |project| project.location().to_path_buf(),
@@ -621,7 +621,7 @@ impl Origin {
 /// it for the build directory's lock (#2655).
 #[allow(clippy::too_many_arguments)]
 fn session(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     origin: Origin,
     lifecycle: rawr_import::process::Lifecycle,
     profile: &dyn crate::Profile,
@@ -749,20 +749,20 @@ fn session(
                     .begin_compile()
                     .map_err(|error| framework(error, source.clone()))?;
                 let scope = rawr_import::supervisor::snapshot::attempt::Scope::begin();
-                let next_target = match rawr::project::Target::discover(&target_path, kept.cargo())
-                {
-                    Ok(target) => target,
-                    Err(error) => {
-                        lane.cancel_compile(started)
-                            .map_err(|error| framework(error, source.clone()))?;
-                        settle_failure(
-                            &mut lane,
-                            &mut adapter,
-                            rawr::resolve::report::from_project(&error),
-                        )?;
-                        continue;
-                    }
-                };
+                let next_target =
+                    match rawr_resolve::project::Target::discover(&target_path, kept.cargo()) {
+                        Ok(target) => target,
+                        Err(error) => {
+                            lane.cancel_compile(started)
+                                .map_err(|error| framework(error, source.clone()))?;
+                            settle_failure(
+                                &mut lane,
+                                &mut adapter,
+                                rawr_resolve::report::from_project(&error),
+                            )?;
+                            continue;
+                        }
+                    };
                 let work = resident::Work::now(cells);
                 let _fallback_inputs = match resident::attempt(
                     &mut lane,
@@ -1439,7 +1439,7 @@ fn reaped(
 /// Prepare, build and install the program's first generation on a new
 /// lane, started when `started` (a run or a preview) and not otherwise.
 pub fn initial(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     graph: Option<rawr::package::Graph>,
     lifecycle: rawr_import::process::Lifecycle,
     started: bool,
@@ -1479,7 +1479,7 @@ pub fn initial(
 /// as for a browser: the build is the whole run, and nothing starts.
 #[allow(clippy::type_complexity)]
 fn initial_watched_program(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     origin: Origin,
     target_path: &Path,
     lifecycle: rawr_import::process::Lifecycle,
@@ -1650,7 +1650,7 @@ fn ran(
 }
 
 fn open_lane(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     lifecycle: rawr_import::process::Lifecycle,
     program: Option<&rawr_import::process::Arguments>,
     profile: &dyn crate::Profile,
@@ -1671,7 +1671,7 @@ fn open_lane(
 /// how its profile builds it. A run and a test run of one program, or two
 /// of a project's binaries, are different targets.
 fn build_target(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     profile: &dyn crate::Profile,
 ) -> rawr_import::store::Target {
     let mut name = Vec::from(target.source().path().as_os_str().as_encoded_bytes());
@@ -1685,7 +1685,7 @@ fn build_target(
 
 fn prepare_on_lane(
     lane: &mut Lane,
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     origin: Origin,
     profile: &dyn crate::Profile,
     source: &diagnostic::Source,
@@ -1696,7 +1696,7 @@ fn prepare_on_lane(
     let mut restarts = crate::Restarts::default();
     // What Cargo answers a discovery of the saved files, when no owner
     // keeps the answers.
-    let mut own_answers = rawr::project::cargo::Answers::new();
+    let mut own_answers = rawr_resolve::project::cargo::Answers::new();
     let Origin {
         mut graph,
         mut prepared,
@@ -1844,7 +1844,7 @@ enum Pass<T> {
     /// and `target` the program as it is saved.
     Saved {
         changed: PathBuf,
-        target: rawr::project::Target,
+        target: rawr_resolve::project::Target,
     },
     /// It runs again from the same files: a cache entry it read went
     /// stale (#613).
@@ -1856,8 +1856,8 @@ impl<T> Pass<T> {
     /// as it is saved, found again with `answers`.
     fn saved(
         changed: &Path,
-        target: &rawr::project::Target,
-        answers: &mut rawr::project::cargo::Answers,
+        target: &rawr_resolve::project::Target,
+        answers: &mut rawr_resolve::project::cargo::Answers,
     ) -> Result<Self, Unchecked> {
         Ok(Self::Saved {
             changed: changed.to_path_buf(),
@@ -1871,9 +1871,9 @@ impl<T> Pass<T> {
 /// what the passes before it kept, as a reload does; `told` hears which
 /// file changed each time, so a writer that keeps rewriting one is seen.
 fn held_pass<T>(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     mut told: impl FnMut(&Path),
-    mut pass: impl FnMut(&rawr::project::Target) -> Result<Pass<T>, Unchecked>,
+    mut pass: impl FnMut(&rawr_resolve::project::Target) -> Result<Pass<T>, Unchecked>,
 ) -> Result<T, Unchecked> {
     let mut saved = None;
     loop {
@@ -1900,18 +1900,18 @@ fn prepare_again(changed: &Path) {
 
 /// The program as it is on disk now.
 fn discover(
-    target: &rawr::project::Target,
-    answers: &mut rawr::project::cargo::Answers,
-) -> Result<rawr::project::Target, diagnostic::Report> {
-    rawr::project::Target::discover(location(target), answers)
-        .map_err(|error| rawr::resolve::report::from_project(&error))
+    target: &rawr_resolve::project::Target,
+    answers: &mut rawr_resolve::project::cargo::Answers,
+) -> Result<rawr_resolve::project::Target, diagnostic::Report> {
+    rawr_resolve::project::Target::discover(location(target), answers)
+        .map_err(|error| rawr_resolve::report::from_project(&error))
 }
 
 /// The Cargo answers `kept` holds, or `own` when no owner keeps them.
 fn answers<'a>(
     kept: &'a mut Option<&mut crate::Kept>,
-    own: &'a mut rawr::project::cargo::Answers,
-) -> &'a mut rawr::project::cargo::Answers {
+    own: &'a mut rawr_resolve::project::cargo::Answers,
+) -> &'a mut rawr_resolve::project::cargo::Answers {
     match kept {
         Some(kept) => kept.cargo(),
         None => own,
@@ -1925,9 +1925,10 @@ fn refresh_initial(
     source: &diagnostic::Source,
     mut kept: Option<&mut crate::Kept>,
 ) -> Result<Initial, Unchecked> {
-    let mut own_answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(target_path, answers(&mut kept, &mut own_answers))
-        .map_err(|error| rawr::resolve::report::from_project(&error))?;
+    let mut own_answers = rawr_resolve::project::cargo::Answers::new();
+    let target =
+        rawr_resolve::project::Target::discover(target_path, answers(&mut kept, &mut own_answers))
+            .map_err(|error| rawr_resolve::report::from_project(&error))?;
     prepare_on_lane(lane, &target, Origin::default(), profile, source, kept)
 }
 
@@ -1987,7 +1988,7 @@ fn warn(warnings: Vec<rawr_watch::Error>) {
 /// A project that builds as Rawr builds it, or the error saying what to
 /// change.
 pub fn same_build(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     versions: &mut crate::project::Versions,
 ) -> Result<(), diagnostic::Report> {
     let Some(root) = project(target) else {
@@ -2004,7 +2005,7 @@ pub fn same_build(
 /// The program's package root, where Cargo builds its runner: the crate's
 /// root, or a script's directory in rawr's area (D608 point 6), created
 /// here on a script's first run. `None` for another single file.
-fn project(target: &rawr::project::Target) -> Option<PathBuf> {
+fn project(target: &rawr_resolve::project::Target) -> Option<PathBuf> {
     if let Some(project) = target.project() {
         return Some(project.root().as_path().to_path_buf());
     }
@@ -2018,7 +2019,9 @@ fn project(target: &rawr::project::Target) -> Option<PathBuf> {
 }
 
 /// The program's entry source, for a diagnostic with nothing more precise.
-pub fn fallback(target: &rawr::project::Target) -> Result<diagnostic::Source, diagnostic::Report> {
+pub fn fallback(
+    target: &rawr_resolve::project::Target,
+) -> Result<diagnostic::Source, diagnostic::Report> {
     diagnostic::Source::new(
         target.source().path().to_string_lossy().into_owned(),
         target.source().text(),
@@ -2136,8 +2139,8 @@ mod tests {
         let main = root.join("src/main.rs");
         std::fs::write(&main, "// rawr\nfn main() {}\n").unwrap();
         let saved = "// rawr\nfn main() { println!(\"saved\"); }\n";
-        let mut answers = rawr::project::cargo::Answers::new();
-        let target = rawr::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
 
         let mut passes = 0;
         let mut told = Vec::new();

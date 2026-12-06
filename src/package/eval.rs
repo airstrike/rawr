@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::{diagnostic, EvalAltResult};
 
 /// Why compiling source and running it failed: the compile's failure, the

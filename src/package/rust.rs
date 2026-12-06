@@ -417,7 +417,7 @@ impl Graph {
         if let (Some(app), Some(_)) = (app, entry.entry()) {
             paths.push(Demanded::selected(format!(
                 "{app}::{}::start",
-                crate::resolve::lower_nominal::ENTRY_MODULE
+                crate::lower_nominal::ENTRY_MODULE
             )));
         }
         // Each marked static native code holds, which marked code reads
@@ -1324,7 +1324,7 @@ fn app_crate(
             continue;
         };
         let declared_by_rawr = !declared_by_rust(entry, module.modules());
-        let widened = crate::project::polyglot::widened(
+        let widened = rawr_resolve::project::polyglot::widened(
             module.text(),
             declared_by_rawr,
             module.path(),
@@ -1334,7 +1334,7 @@ fn app_crate(
         // ancestor, whose every item rustc lets it name, as the root's
         // (#1467).
         let copy = if entry.is_bridge(module.modules()) {
-            crate::project::polyglot::root_items_public(&widened)
+            rawr_resolve::project::polyglot::root_items_public(&widened)
         } else if let Some(names) = named.get(
             &module
                 .modules()
@@ -1342,14 +1342,14 @@ fn app_crate(
                 .map(ToString::to_string)
                 .collect::<Vec<_>>(),
         ) {
-            crate::project::polyglot::named_items_public(&widened, names)
+            rawr_resolve::project::polyglot::named_items_public(&widened, names)
         } else {
             widened
         };
         // Under a marked root, a native type is named by its path whatever
         // module declares it (#1932).
         let copy = if entry.native_root().is_none() {
-            crate::project::polyglot::modules_public(&copy)
+            rawr_resolve::project::polyglot::modules_public(&copy)
         } else {
             copy
         };
@@ -1450,7 +1450,7 @@ fn bin_crate(
         };
         files.push((
             copies.join(relative),
-            crate::project::polyglot::widened(module.text(), false, module.path(), package),
+            rawr_resolve::project::polyglot::widened(module.text(), false, module.path(), package),
         ));
     }
     files.extend(build_script(cargo, &directory, features)?);
@@ -1533,8 +1533,8 @@ fn build_script(
         })
     };
     let original = read(script)?;
-    let text = crate::project::polyglot::widened(&original, false, script, package);
-    let text = match crate::project::polyglot::main_renamed(&text, "__rawr_package_main") {
+    let text = rawr_resolve::project::polyglot::widened(&original, false, script, package);
+    let text = match rawr_resolve::project::polyglot::main_renamed(&text, "__rawr_package_main") {
         Some(renamed) => format!(
             "{renamed}\n{}",
             BUILD_SCRIPT.replace(
@@ -1549,7 +1549,7 @@ fn build_script(
     let there = directory.join(BUILD_DIRECTORY);
     let mut pending = vec![(Vec::<String>::new(), original)];
     while let Some((modules, text)) = pending.pop() {
-        for declaration in crate::project::polyglot::declarations(&text, features) {
+        for declaration in rawr_resolve::project::polyglot::declarations(&text, features) {
             if declaration.explicit_path || declaration.disabled {
                 continue;
             }
@@ -1568,7 +1568,7 @@ fn build_script(
             let text = read(&path)?;
             files.push((
                 there.join(file),
-                crate::project::polyglot::widened(&text, false, &path, package),
+                rawr_resolve::project::polyglot::widened(&text, false, &path, package),
             ));
             let mut child = modules.clone();
             child.extend(declaration.path);
@@ -1787,8 +1787,8 @@ fn native_root(
     shadow: Option<&super::island::Shadow>,
     instances: &[super::instances::Entry],
 ) -> String {
-    let text = crate::project::polyglot::widened(root.text(), false, root.path(), package);
-    let public = crate::project::polyglot::root_items_public(&text);
+    let text = rawr_resolve::project::polyglot::widened(root.text(), false, root.path(), package);
+    let public = rawr_resolve::project::polyglot::root_items_public(&text);
     let public = public.replace("#![forbid(unsafe_code)]", "#![deny(unsafe_code)]");
     let (objects, handles) = shadow.map_or((&[][..], &[][..]), |shadow| {
         (&shadow.objects[..], &shadow.handles[..])
@@ -3192,8 +3192,8 @@ preview = ["dep:rawr-macros"]
         for (path, text) in files {
             std::fs::write(root.join(path), text).unwrap();
         }
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                 .unwrap();

@@ -1,7 +1,7 @@
 //! Compiling and authorizing a program, and why that fails.
 
 use crate::package::Compiler;
-use crate::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::program;
 use rawr_runtime::{Engine, Shared};
 use std::error::Error as StdError;

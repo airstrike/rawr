@@ -527,7 +527,7 @@ pub(super) fn attempt(
     watch_request: &rawr::reload::scheduler::Request,
     started: Option<rawr_import::process::hot::Started>,
     revision: rawr_import::supervisor::Revision,
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     baseline: &Manifests,
     native_baseline: &rawr_watch::native::Baseline,
     refresh_required: bool,
@@ -535,7 +535,7 @@ pub(super) fn attempt(
     scope: &Scope,
     parser: &rawr_runtime::Engine,
     cells: &rawr::package::Cells,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
     diagnostic: &rawr_runtime::diagnostic::Source,
 ) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
     let native_change = adapter.resident_change(native_baseline);

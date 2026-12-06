@@ -19,8 +19,8 @@ fn owners(owner: &Owner) -> usize {
 /// functions, not only the `Debug` ops a debugger reads through.
 fn has_own_support(ast: &rawr_runtime::AST) -> bool {
     ast.shared_support().iter_fn().any(|(_, metadata)| {
-        metadata.name.as_str() != crate::resolve::lower_nominal::DEBUG_GENERIC
-            && metadata.name.as_str() != crate::resolve::lower_nominal::DEBUG_DECLARED
+        metadata.name.as_str() != crate::lower_nominal::DEBUG_GENERIC
+            && metadata.name.as_str() != crate::lower_nominal::DEBUG_DECLARED
     })
 }
 

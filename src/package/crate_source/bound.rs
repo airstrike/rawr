@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::project::polyglot::{self, ModuleItem, Token};
+use rawr_resolve::project::polyglot::{self, ModuleItem, Token};
 use rawr_runtime::naming::BINDING;
 use rawr_runtime::ImmutableString;
 
@@ -737,7 +737,7 @@ fn refuses_output(binding: &Binding) -> bool {
     let Some(output) = rawr_runtime::parser::item::type_of_text(&binding.output) else {
         return false;
     };
-    let output = crate::resolve::type_ref::shape(&output);
+    let output = rawr_resolve::type_ref::shape(&output);
     let receiver = binding.parameters.iter().any(|parameter| {
         let ty = parameter
             .split_once(": ")
@@ -747,7 +747,7 @@ fn refuses_output(binding: &Binding) -> bool {
             Some(Type::Reference { mutable: true, .. })
         )
     });
-    crate::resolve::unsupported_mutable_output(&output, receiver).is_some()
+    rawr_resolve::unsupported_mutable_output(&output, receiver).is_some()
 }
 
 /// Whether the parameter `written`, `name: Type`, borrows for `'static`.
@@ -3220,7 +3220,7 @@ mod tests {
                     known!(const N: usize, T => [T; N]);\n\
                     #[test]\n\
                     fn checked() {}\n";
-        let forwarders = super::forwarders(text, &crate::project::polyglot::placed(text));
+        let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
         assert!(
             forwarders.contains("Class__variable<'__rawr_self>(__a0: &'__rawr_self Class, __a1: &str) -> Option<&'__rawr_self u8>"),
             "{forwarders}"

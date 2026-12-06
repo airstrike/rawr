@@ -54,10 +54,8 @@ impl super::Graph {
                 index += 1;
                 continue;
             };
-            let prelude = crate::resolve::extern_prelude::Prelude::new(
-                package.dependency_aliases(),
-                &project,
-            );
+            let prelude =
+                rawr_resolve::extern_prelude::Prelude::new(package.dependency_aliases(), &project);
             let features = package.features().clone();
             let parsed = &mut self.units[index].parsed;
             let mut calls = parsed.take_calls();
@@ -72,7 +70,7 @@ impl super::Graph {
                     return Err(Failure {
                         primary: source,
                         secondary: None,
-                        error: crate::resolve::Error::Syntax {
+                        error: rawr_resolve::Error::Syntax {
                             message: "recursion limit reached while expanding a macro".into(),
                             label: ImmutableString::new(),
                             help: None,
@@ -84,7 +82,7 @@ impl super::Graph {
                     continue;
                 };
                 // A macro Rawr writes itself, by its name, is the lowering's.
-                if crate::resolve::tokio_macro(&path, host).is_some() {
+                if rawr_resolve::tokio_macro(&path, host).is_some() {
                     continue;
                 }
                 let name = call.path.last().cloned().unwrap_or_default();
@@ -124,7 +122,7 @@ impl super::Graph {
                             // rustc expands every module's call the graph
                             // holds in one run.
                             Err(missed) => {
-                                if let crate::resolve::Error::MacroExpansionRequired {
+                                if let rawr_resolve::Error::MacroExpansionRequired {
                                     call, ..
                                 } = &missed
                                 {
@@ -152,7 +150,7 @@ impl super::Graph {
                 .map_err(|error| Failure {
                     primary: source,
                     secondary: None,
-                    error: crate::resolve::Error::Syntax {
+                    error: rawr_resolve::Error::Syntax {
                         message: error.0.to_string().into(),
                         label: ImmutableString::new(),
                         help: None,
@@ -205,7 +203,7 @@ impl super::Graph {
         let items = self.units[index].parsed.items();
         // A block's module is named by its segment, as the resolver names
         // it (`resolve::block::module_segment`).
-        let ordinals = crate::resolve::block::ordinals(items);
+        let ordinals = rawr_resolve::block::ordinals(items);
         let declared = items
             .iter()
             .zip(ordinals)
@@ -214,7 +212,7 @@ impl super::Graph {
                 rawr_runtime::item::Parsed::Module(module) => Some((
                     module.inline?,
                     module.span,
-                    crate::resolve::block::module_segment(&module.name.text, ordinal),
+                    rawr_resolve::block::module_segment(&module.name.text, ordinal),
                 )),
                 _ => None,
             })
@@ -223,7 +221,7 @@ impl super::Graph {
             let failed = |message: String| Failure {
                 primary: parent,
                 secondary: None,
-                error: crate::resolve::Error::Syntax {
+                error: rawr_resolve::Error::Syntax {
                     message: message.into(),
                     label: ImmutableString::new(),
                     help: None,
@@ -262,7 +260,7 @@ impl super::Graph {
 fn crate_path(
     parsed: &rawr_runtime::parse::Unit,
     call: &MacroCall,
-    prelude: &crate::resolve::extern_prelude::Prelude,
+    prelude: &rawr_resolve::extern_prelude::Prelude,
 ) -> Option<String> {
     let (first, rest) = call.path.split_first()?;
     let at = call.name.start();
@@ -302,7 +300,7 @@ fn expansion_kept(
     path: &str,
     project: &std::path::Path,
     named: &mut rawr_import::expand::kept::Named,
-) -> Result<(String, Vec<Option<u32>>), crate::resolve::Error> {
+) -> Result<(String, Vec<Option<u32>>), rawr_resolve::Error> {
     use rawr_import::expand::call as expand;
     let tokens = rawr_runtime::tokenizer::rust::lex_rust(
         &rawr_runtime::Engine::new_raw(),
@@ -341,7 +339,7 @@ fn expansion_kept(
             named.name(&source);
             Ok((expansion.to_owned(), locations))
         }
-        None => Err(crate::resolve::Error::MacroExpansionRequired {
+        None => Err(rawr_resolve::Error::MacroExpansionRequired {
             path: path.into(),
             call: serde_json::to_vec(&call_of).unwrap_or_default().into(),
             reference: call.name,

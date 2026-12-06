@@ -496,7 +496,7 @@ fn binding_text(
         ];
         let mut arguments: Vec<&mut Dynamic> = arguments.iter_mut().collect();
         if let Ok(text) = context.call_fn_raw(
-            crate::resolve::lower_nominal::DEBUG_DECLARED,
+            crate::lower_nominal::DEBUG_DECLARED,
             false,
             false,
             &mut arguments,
@@ -550,7 +550,7 @@ pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, 
     let mut receiver = value.clone();
     let mut formatter = Dynamic::from(rawr_runtime::ImmutableString::from(""));
     let dispatched = context.call_fn_raw(
-        crate::resolve::lower_nominal::DEBUG_DISPATCHER,
+        crate::lower_nominal::DEBUG_DISPATCHER,
         true,
         true,
         &mut [&mut receiver, &mut formatter],
@@ -559,7 +559,7 @@ pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, 
         Err(error) if matches!(*error, EvalAltResult::ErrorFunctionNotFound(..)) => {
             let mut receiver = value.clone();
             context.call_fn_raw(
-                crate::resolve::lower_nominal::DEBUG_GENERIC,
+                crate::lower_nominal::DEBUG_GENERIC,
                 true,
                 false,
                 &mut [&mut receiver],

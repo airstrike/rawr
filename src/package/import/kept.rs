@@ -12,7 +12,7 @@ use rawr_runtime::{host, Shared};
 #[derive(Default)]
 pub struct Kept {
     installed: Option<Installed>,
-    lowerings: crate::resolve::lower_nominal::Lowerings,
+    lowerings: crate::lower_nominal::Lowerings,
     /// What finds the directory the crates' indexes are kept in (D1120.4),
     /// which a check calls only when it reads a crate's index.
     crate_indexes: Option<fn() -> Option<std::path::PathBuf>>,
@@ -85,12 +85,12 @@ impl Kept {
     #[doc(hidden)]
     pub fn keep_checks_in(&mut self, directory: std::path::PathBuf) {
         self.lowerings
-            .store_checks(crate::resolve::lower_nominal::Disk::new(directory));
+            .store_checks(crate::lower_nominal::Disk::new(directory));
     }
 
     /// What its checks keep of each source's check, which the next check
     /// reuses.
-    pub(super) fn lowerings(&mut self) -> &mut crate::resolve::lower_nominal::Lowerings {
+    pub(super) fn lowerings(&mut self) -> &mut crate::lower_nominal::Lowerings {
         &mut self.lowerings
     }
 

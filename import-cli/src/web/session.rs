@@ -45,7 +45,7 @@ pub(super) struct Session {
     builds: mpsc::Sender<Ask>,
     /// What Cargo answered each save's load, for as long as the session
     /// serves.
-    answers: rawr::project::cargo::Answers,
+    answers: rawr_resolve::project::cargo::Answers,
 }
 
 /// What the builder hears.
@@ -76,7 +76,7 @@ impl Session {
         path: Option<&PathBuf>,
         options: &rawr_cli::web::Options,
     ) -> Result<Option<Self>, Failure> {
-        let mut answers = rawr::project::cargo::Answers::new();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
         let loaded = rawr_cli::base::load(path, rawr_cli::base::Build::Program, &mut answers)?;
         rawr_cli::cells::keep("rawr-import", &loaded.cells, &loaded.graph);
         // A package builds in its target directory, a script in its
@@ -88,11 +88,11 @@ impl Session {
                 let package = base::package(&build::home())?;
                 (package.clone(), package)
             }
-            rawr::project::Target::Project(project) => (
+            rawr_resolve::project::Target::Project(project) => (
                 project.location().to_path_buf(),
                 project.root().as_path().to_path_buf(),
             ),
-            target @ rawr::project::Target::File(source) => (
+            target @ rawr_resolve::project::Target::File(source) => (
                 source.path().to_path_buf(),
                 rawr::package::Graph::root_of(target),
             ),
@@ -288,7 +288,7 @@ fn builder(
 /// --target wasm32-unknown-unknown` builds it.
 fn features(
     graph: &rawr::package::Graph,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Result<Enabled, Error> {
     graph
         .entry_features_on(build::TARGET, answers)
@@ -410,7 +410,7 @@ mod tests {
             std::fs::copy(fixture.join(file), to).unwrap();
         }
         let app = root.join("app");
-        let mut answers = rawr::project::cargo::Answers::new();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
         let Ok(loaded) =
             rawr_cli::base::load(Some(&app), rawr_cli::base::Build::Program, &mut answers)
         else {

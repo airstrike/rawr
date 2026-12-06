@@ -105,8 +105,8 @@ impl ModuleText<'_> {
         // `&T` and `&mut T` alone: a from-source item's other use of it is
         // refused with its reason (D1143.1).
         if self.kept {
-            let tokens = crate::project::polyglot::placed(self.selected);
-            let items = crate::project::polyglot::module_items(self.selected, &tokens);
+            let tokens = rawr_resolve::project::polyglot::placed(self.selected);
+            let items = rawr_resolve::project::polyglot::module_items(self.selected, &tokens);
             if let Some(refusal) = Refusal::of(&tokens, &items, &included) {
                 return Err(refusal);
             }
@@ -204,17 +204,17 @@ impl ModuleText<'_> {
 /// alone, at their places in the file it shares with its parent.
 pub(super) fn selected_text(text: &str, found: &super::CrateModule) -> String {
     let selected = match &found.features {
-        Some(features) => crate::project::polyglot::cfg_resolved(
+        Some(features) => rawr_resolve::project::polyglot::cfg_resolved(
             text,
             &rawr_runtime::features::Enabled::of_names(features.iter().map(String::as_str))
-                .with_target(crate::project::cargo::host_target().clone()),
+                .with_target(rawr_resolve::project::cargo::host_target().clone()),
         ),
         None => text.to_owned(),
     };
     // A crate root's inner attributes are its crate's, which the crate's
     // native build reads: its program module holds items.
     let selected = if found.module.is_empty() && found.inline.is_none() {
-        crate::project::polyglot::without_inner_attributes(&selected)
+        rawr_resolve::project::polyglot::without_inner_attributes(&selected)
     } else {
         selected
     };

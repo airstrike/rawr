@@ -15,6 +15,13 @@ fn runtime(key: &str) -> String {
         .expect("rawr-runtime's build script gives its digests to its dependents")
 }
 
+/// The digest rawr-resolve's build script hands rawr's (its `links`
+/// metadata).
+fn resolve() -> String {
+    env::var("DEP_RAWR_RESOLVE_DIGEST")
+        .expect("rawr-resolve's build script gives its digest to its dependents")
+}
+
 /// The sources of a parse's cell encoding, beside the runtime's parser
 /// sources. A parse cell carries their digest, so a `rawr` built from other
 /// sources never decodes it (`src/package/cell.rs`).
@@ -55,15 +62,15 @@ fn parser_digest() {
 
 /// The sources of rawr's own build, below its package, that a lowering a
 /// runner keeps comes from: rawr's, and those of the crates of its
-/// workspace it links when they are there. The runtime's come in as its own
-/// build's digest. A kept lowering carries their digest, so a runner
-/// linking a rawr built from other sources never decodes it
-/// (`src/resolve/lower_nominal/disk.rs`, #1725).
+/// workspace it links when they are there. The runtime's and the resolver's
+/// come in as their own builds' digests. A kept lowering carries their
+/// digest, so a runner linking a rawr built from other sources never decodes
+/// it (`src/lower_nominal/disk.rs`, #1725).
 const BUILD_SOURCES: &[&str] = &["src", "importer/src", "codegen/src"];
 
-/// A digest of rawr's own build: the runtime's build digest, rawr's sources,
-/// in path order, its enabled features, its target and profile, and the
-/// compiler that builds it.
+/// A digest of rawr's own build: the runtime's and the resolver's build
+/// digests, rawr's sources, in path order, its enabled features, its target
+/// and profile, and the compiler that builds it.
 fn build_digest() {
     let mut files = Vec::new();
     for source in BUILD_SOURCES {
@@ -84,6 +91,7 @@ fn build_digest() {
         digest = (digest ^ bytes.len() as u64).wrapping_mul(0x0100_0000_01b3);
     };
     mix(runtime("DIGEST").as_bytes());
+    mix(resolve().as_bytes());
     for file in files {
         mix(file.to_string_lossy().as_bytes());
         mix(&std::fs::read(&file).expect("cannot read a rawr source"));

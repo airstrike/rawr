@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rawr::package::Graph;
-use rawr::project;
 use rawr_import::api::ledger;
 use rawr_import::cargo::Limits;
 use rawr_import::cargo::config::{Environment, Role};
 use rawr_import::process::Native;
+use rawr_resolve::project;
 use rawr_runtime::Engine;
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -46,7 +46,7 @@ impl Drop for Project {
 fn unchanged_rust_library_flows_from_manifest_to_extracted_graph() {
     let mut lane = rawr_import::store::test_lane();
     let project = Project::new();
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target = project::Target::discover(&project.root, &mut answers).expect("the zero-Rawr project is discoverable");
     let graph = Graph::load(&Engine::new(), &target, &mut answers).expect("the Rawr package graph validates");
     let limits = Limits::standard();

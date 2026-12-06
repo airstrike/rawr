@@ -60,8 +60,9 @@ fn a_crates_derive_expands_through_the_pinned_nightly() {
 fn expand_in(root: &Path) {
     crate::support::driver();
     use rawr_import::expand::{directory, expand, Basis, Item};
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target =
+        rawr_resolve::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();
     let graph =
         rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
     let limits = graph.rust_limits();

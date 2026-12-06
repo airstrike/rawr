@@ -9,8 +9,7 @@
 
 use crate::package::{eval, Compiler};
 use crate::program::signatures::{self, Signatures, Ty};
-use crate::resolve;
-use crate::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::ast::ScriptFuncDef;
 use rawr_runtime::diagnostic::{self, code, Report};
 use rawr_runtime::eval::Caches;
@@ -479,7 +478,7 @@ fn check(
         .finish();
         return Err(failure(
             report,
-            resolve::Error::UnknownFunction {
+            rawr_resolve::Error::UnknownFunction {
                 name: want.name.clone(),
                 imports: Box::default(),
                 reference: rawr_runtime::Span::NONE,
@@ -513,7 +512,7 @@ fn check(
         };
         return Err(failure(
             report.finish(),
-            resolve::Error::TypeMismatch {
+            rawr_resolve::Error::TypeMismatch {
                 expected: expected.into(),
                 actual: found.into(),
                 expression: signature.span(),
@@ -534,7 +533,7 @@ fn check(
 }
 
 /// A handle's E0425 or E0308, `error` at `position`, printed as `report`.
-fn failure(report: Report, error: resolve::Error, position: Position) -> eval::Error {
+fn failure(report: Report, error: rawr_resolve::Error, position: Position) -> eval::Error {
     compile::Error::from(error)
         .at(position)
         .with_report(report)

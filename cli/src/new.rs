@@ -903,11 +903,11 @@ mod tests {
         assert!(!target.join(".cargo").exists());
         let source = std::fs::read_to_string(target.join("src/main.rs")).unwrap();
         assert_eq!(source, super::PLAIN_SOURCE);
-        assert!(rawr::project::is_marked(&source));
+        assert!(rawr_resolve::project::is_marked(&source));
         assert!(!source.contains("iced"));
-        let mut answers = rawr::project::cargo::Answers::new();
-        let target = rawr::project::Target::discover(&target, &mut answers).unwrap();
-        assert!(matches!(target, rawr::project::Target::Project(_)));
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&target, &mut answers).unwrap();
+        assert!(matches!(target, rawr_resolve::project::Target::Project(_)));
         let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
             .unwrap();
         assert!(!graph.declares_rust_import());

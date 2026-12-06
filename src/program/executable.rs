@@ -1,6 +1,5 @@
 //! Immutable compiler proof bundle pairing stable metadata with lowering.
 
-use crate::resolve;
 use rawr_runtime::{capability, host, item, signature, type_def};
 use rawr_runtime::{Engine, ImmutableString, Scope, AST};
 use std::collections::BTreeMap;
@@ -229,21 +228,21 @@ impl fmt::Debug for Executable {
 impl Executable {
     pub(crate) fn from_package_resolved(
         engine: &Engine,
-        program: resolve::Program,
+        program: rawr_resolve::Program,
         scope: Option<&Scope>,
         optimization_level: rawr_runtime::OptimizationLevel,
-    ) -> Result<Self, resolve::LoweringFailure> {
+    ) -> Result<Self, rawr_resolve::LoweringFailure> {
         Self::from_resolved_at(engine, program, scope, optimization_level)
     }
 
     fn from_resolved_at(
         engine: &Engine,
-        program: resolve::Program,
+        program: rawr_resolve::Program,
         scope: Option<&Scope>,
         optimization_level: rawr_runtime::OptimizationLevel,
-    ) -> Result<Self, resolve::LoweringFailure> {
+    ) -> Result<Self, rawr_resolve::LoweringFailure> {
         Self::from_lowering(engine, &program, |program, model| {
-            resolve::lower_nominal::lower(engine, program, model, scope, optimization_level)
+            crate::lower_nominal::lower(engine, program, model, scope, optimization_level)
                 .map(|output| (output, ()))
         })
         .map(|(executable, ())| executable)
@@ -256,16 +255,16 @@ impl Executable {
     #[cfg(feature = "rust-import")]
     pub(crate) fn from_package_with_uses<A: host::ImportAllocation>(
         engine: &Engine,
-        kept: Option<&mut resolve::lower_nominal::Lowerings>,
+        kept: Option<&mut crate::lower_nominal::Lowerings>,
         carrier: Option<[u8; 32]>,
-        program: resolve::Program,
+        program: rawr_resolve::Program,
         allocation: &mut A,
         scope: Option<&Scope>,
         optimization_level: rawr_runtime::OptimizationLevel,
-    ) -> Result<(Self, resolve::lower_nominal::ImportedOutput), resolve::ImportedFailure> {
+    ) -> Result<(Self, crate::lower_nominal::ImportedOutput), rawr_resolve::ImportedFailure> {
         let mut kept = kept.map(|kept| kept.lend(carrier));
-        crate::resolve::steps::next("lower › reveal");
-        let revealed = resolve::lower_nominal::Revealed::new(
+        rawr_resolve::steps::next("lower › reveal");
+        let revealed = crate::lower_nominal::Revealed::new(
             engine,
             program,
             &engine.host_registry().share(),
@@ -275,7 +274,7 @@ impl Executable {
         let owner = allocation.support_owner();
         let program = revealed.program();
         let (mut executable, imported) = Self::from_lowering(engine, program, |_, model| {
-            resolve::lower_nominal::with_uses(
+            crate::lower_nominal::with_uses(
                 engine,
                 kept,
                 &revealed,
@@ -291,28 +290,27 @@ impl Executable {
 
     fn from_lowering<T, E>(
         engine: &Engine,
-        program: &resolve::Program,
+        program: &rawr_resolve::Program,
         lower: impl FnOnce(
-            &resolve::Program,
+            &rawr_resolve::Program,
             &rawr_runtime::program::model::Model,
-        ) -> Result<(resolve::lower_nominal::Output, T), E>,
+        ) -> Result<(crate::lower_nominal::Output, T), E>,
     ) -> Result<(Self, T), E> {
         let origin = engine.origin();
         let package = program.package().into();
         let source = program.source().entry();
         let sources = program.source().table().clone();
         let generation = rawr_runtime::program::GenerationId::issue();
-        crate::resolve::steps::next("lower › runtime model");
-        let model = crate::resolve::model::new(generation, program);
+        rawr_resolve::steps::next("lower › runtime model");
+        let model = rawr_resolve::model::new(generation, program);
         // A type that names a marked type's mirror names the marked type,
         // as the lowering's types do (#1484).
         #[cfg(feature = "rust-import")]
-        let model =
-            crate::resolve::model::mirroring(model, program, &engine.host_registry().share());
-        let schemas = resolve::model::manifest(program);
+        let model = rawr_resolve::model::mirroring(model, program, &engine.host_registry().share());
+        let schemas = rawr_resolve::model::manifest(program);
         let mut callables = collect_callables(program);
         let (lowering, evidence) = lower(program, &model)?;
-        crate::resolve::steps::next("lower › callables");
+        rawr_resolve::steps::next("lower › callables");
         for closure in lowering.closures {
             insert_callable(
                 &mut callables,
@@ -623,7 +621,7 @@ impl Callable {
     }
 }
 
-fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable> {
+fn collect_callables(program: &rawr_resolve::Program) -> BTreeMap<item::Key, Callable> {
     let definitions: BTreeMap<_, _> = program
         .types()
         .iter()
@@ -633,7 +631,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
 
     for shell in program.items() {
         match &shell.kind {
-            resolve::item::Kind::Function(function) => {
+            rawr_resolve::item::Kind::Function(function) => {
                 let key = shell
                     .key
                     .clone()
@@ -658,7 +656,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
                         source: shell.source,
                         value,
                         arity: function.parameters.len(),
-                        this: crate::resolve::lower_nominal::this_parameter(function),
+                        this: crate::lower_nominal::this_parameter(function),
                         dispatch: Dispatch::Function(if program.source().is_aggregate() {
                             rawr_runtime::naming::private_function_name(&key)
                         } else {
@@ -671,7 +669,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
                     },
                 );
             }
-            resolve::item::Kind::Enum(item) => {
+            rawr_resolve::item::Kind::Enum(item) => {
                 let definition = definitions[&item.definition];
                 let owner = type_def::Identity::Script(definition.key().clone());
                 let capabilities = definition.capabilities().fingerprint();
@@ -713,10 +711,10 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
                     );
                 }
             }
-            resolve::item::Kind::Use(_)
-            | resolve::item::Kind::Struct(_)
-            | resolve::item::Kind::Impl(_)
-            | resolve::item::Kind::Trait(_) => {}
+            rawr_resolve::item::Kind::Use(_)
+            | rawr_resolve::item::Kind::Struct(_)
+            | rawr_resolve::item::Kind::Impl(_)
+            | rawr_resolve::item::Kind::Trait(_) => {}
         }
     }
 
@@ -800,7 +798,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
 fn retain_locations(
     callables: &mut BTreeMap<item::Key, Callable>,
     sources: &rawr_runtime::program::source::Table,
-    locations: Box<[crate::resolve::lower_nominal::Location]>,
+    locations: Box<[crate::lower_nominal::Location]>,
 ) -> BTreeMap<rawr_runtime::program::source::Key, Box<[Location]>> {
     let mut grouped: BTreeMap<item::Key, (rawr_runtime::program::source::Id, Vec<Location>)> =
         BTreeMap::new();

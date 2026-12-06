@@ -765,7 +765,7 @@ impl Crates {
                 let mut types = Vec::new();
                 if let Some(text) = &text {
                     let header = &text[impl_.header.clone()];
-                    let tokens = crate::project::polyglot::placed(header);
+                    let tokens = rawr_resolve::project::polyglot::placed(header);
                     let written =
                         super::super::written::Written::of(header, &tokens, &impl_.parameters);
                     for path in written.paths {

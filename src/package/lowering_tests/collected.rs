@@ -1,11 +1,10 @@
 //! Same-pass executable lowering and imported-use parity checks.
 
+use crate::lower_nominal::fixtures::{program, selector};
+use crate::lower_nominal::ImportedOutput;
 use crate::package::Compiler;
-use crate::resolve;
-use crate::resolve::imported_use::ImportedUse;
-use crate::resolve::lower_nominal::fixtures::{program, selector};
-use crate::resolve::lower_nominal::ImportedOutput;
 use rawr_import::classify::representability::convert;
+use rawr_resolve::imported_use::ImportedUse;
 use rawr_runtime::host::{facade, item, signature, type_ref};
 use rawr_runtime::{host, Dynamic, Engine, Shared};
 
@@ -90,9 +89,9 @@ fn call_facade() -> facade::Definition {
 
 fn lower(
     engine: &Engine,
-    program: resolve::Program,
+    program: rawr_resolve::Program,
     allocation: &mut impl host::ImportAllocation,
-) -> Result<(crate::program::Executable, ImportedOutput), resolve::ImportedFailure> {
+) -> Result<(crate::program::Executable, ImportedOutput), rawr_resolve::ImportedFailure> {
     crate::program::Executable::from_package_with_uses(
         engine,
         None,
@@ -107,7 +106,7 @@ fn lower(
 fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, ImportedOutput) {
     let registry = engine.host_registry().share();
     let mut symbolic_allocation = host::TestImportAllocation::default();
-    let symbolic = crate::resolve::lower_nominal::Revealed::new(
+    let symbolic = crate::lower_nominal::Revealed::new(
         engine,
         program(engine, source),
         &registry,
@@ -115,7 +114,7 @@ fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, Importe
         None,
     )
     .and_then(|revealed| {
-        crate::resolve::lower_nominal::imported(
+        crate::lower_nominal::imported(
             engine,
             &revealed,
             &registry,
@@ -326,7 +325,7 @@ fn executable_use_collection_preserves_original_cumulative_allocation() {
     ] {
         assert!(matches!(
             lower(&engine, program(&engine, CALLS), &mut allocation),
-            Err(resolve::ImportedFailure::Surface(
+            Err(rawr_resolve::ImportedFailure::Surface(
                 rawr_import::surface::Error::Allocation
             ))
         ));
@@ -335,7 +334,7 @@ fn executable_use_collection_preserves_original_cumulative_allocation() {
     host::ImportAllocation::retain_checked(&mut original, Some(1), Some(1)).unwrap();
     assert!(matches!(
         lower(&engine, program(&engine, CALLS), &mut original),
-        Err(resolve::ImportedFailure::Surface(
+        Err(rawr_resolve::ImportedFailure::Surface(
             rawr_import::surface::Error::Allocation
         ))
     ));
@@ -357,12 +356,12 @@ fn executable_use_collection_preserves_positioned_lowering_diagnostics() {
         resolved,
         &mut host::TestImportAllocation::default(),
     ) {
-        Err(resolve::ImportedFailure::Lowering(failure)) => failure,
+        Err(rawr_resolve::ImportedFailure::Lowering(failure)) => failure,
         _ => panic!("a type error must remain a lowering diagnostic"),
     };
     let (evidence, error) = failure.into_parts();
     assert!(
-        matches!(evidence, resolve::LoweringEvidence::Original(source) if source == original_source)
+        matches!(evidence, rawr_resolve::LoweringEvidence::Original(source) if source == original_source)
     );
     assert!(!error.position().is_none());
     let ordinary = Compiler::new(&engine)
@@ -471,7 +470,7 @@ fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
         program(&engine, source),
         &mut host::TestImportAllocation::default(),
     ) {
-        Err(resolve::ImportedFailure::Lowering(failure)) => failure.into_error(),
+        Err(rawr_resolve::ImportedFailure::Lowering(failure)) => failure.into_error(),
         _ => panic!("collection cannot replace structural adapter admission"),
     };
     assert!(failure
@@ -615,12 +614,15 @@ fn executable_use_collection_rejects_imported_entry_errors_before_legacy_fallbac
     for (source, expected) in [
         (
             "use native::increment; increment(true)",
-            resolve::Category::TypeMismatch,
+            rawr_resolve::Category::TypeMismatch,
         ),
-        ("native::increment(true)", resolve::Category::TypeMismatch),
+        (
+            "native::increment(true)",
+            rawr_resolve::Category::TypeMismatch,
+        ),
         (
             "use native::make; make()",
-            resolve::Category::InvalidHostOperation,
+            rawr_resolve::Category::InvalidHostOperation,
         ),
     ] {
         let resolved = program(&engine, source);
@@ -630,16 +632,16 @@ fn executable_use_collection_rejects_imported_entry_errors_before_legacy_fallbac
             resolved,
             &mut host::TestImportAllocation::default(),
         ) {
-            Err(resolve::ImportedFailure::Lowering(failure)) => failure,
+            Err(rawr_resolve::ImportedFailure::Lowering(failure)) => failure,
             _ => {
                 panic!("an invalid imported entry cannot become unchecked legacy output: {source}")
             }
         };
         let (evidence, error) = failure.into_parts();
         assert!(
-            matches!(evidence, resolve::LoweringEvidence::Original(source) if source == original_source)
+            matches!(evidence, rawr_resolve::LoweringEvidence::Original(source) if source == original_source)
         );
-        let crate::resolve::compile::Kind::Resolution(resolution) = error.kind() else {
+        let rawr_resolve::compile::Kind::Resolution(resolution) = error.kind() else {
             panic!("expected a typed imported diagnostic for {source}: {error:?}");
         };
         assert_eq!(resolution.category(), expected, "{source}: {error:?}");

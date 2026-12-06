@@ -1,6 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::host::{facade, item, signature, type_ref};
 use rawr_runtime::{Engine, capability, receiver};
 
@@ -37,7 +36,7 @@ fn overload_resolution_reports_positioned_no_match_and_ambiguity() {
     assert!(
         matches!(
             no_match.kind(),
-            compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+            compile::Kind::Resolution(rawr_resolve::Error::InvalidHostOperation { item, reason, .. })
                 if item == "keyed::Value::key" && reason.contains("no form of it takes")
         ),
         "{no_match:?}"
@@ -57,7 +56,7 @@ fn overload_resolution_reports_positioned_no_match_and_ambiguity() {
         .unwrap_err();
     assert!(matches!(
         ambiguity.kind(),
-        compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::InvalidHostOperation { item, reason, .. })
             if item == "keyed::Value::key" && reason.contains("forms of it take these arguments")
     ));
     assert!(!ambiguity.primary_span().is_none());
@@ -115,7 +114,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
     assert!(
         matches!(
             literal.kind(),
-            compile::Kind::Resolution(resolve::Error::TypeMismatch { expected, actual, .. })
+            compile::Kind::Resolution(rawr_resolve::Error::TypeMismatch { expected, actual, .. })
                 if expected == "constrained::Value<Message>" && actual == "bool"
         ),
         "{literal:?}"
@@ -133,7 +132,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
     assert!(
         matches!(
             ambiguity.kind(),
-            compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+            compile::Kind::Resolution(rawr_resolve::Error::InvalidHostOperation { item, reason, .. })
                 if item == "constrained::Value::key" && reason.contains("forms of it take these arguments")
         ),
         "{ambiguity:?}"
@@ -162,7 +161,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
     assert!(
         matches!(
             ambiguity.kind(),
-            compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+            compile::Kind::Resolution(rawr_resolve::Error::InvalidHostOperation { item, reason, .. })
                 if item == "constrained::Value::key" && reason.contains("forms of it take these arguments")
         ),
         "{ambiguity:?}"
@@ -181,7 +180,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
         .unwrap_err();
     assert!(matches!(
         no_match.kind(),
-        compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::InvalidHostOperation { item, reason, .. })
             if item == "constrained::Value::key" && reason.contains("no form of it takes")
     ));
     assert!(!no_match.primary_span().is_none());

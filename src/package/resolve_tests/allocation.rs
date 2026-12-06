@@ -1,7 +1,7 @@
 //! A program's executable item values, whatever order resolution
 //! allocates its items in (`resolve`).
 
-use crate::resolve::{resolve_with, AllocationOrder, Namespace};
+use rawr_resolve::{resolve_with, AllocationOrder, Namespace};
 use rawr_runtime::{host, Engine};
 
 #[test]

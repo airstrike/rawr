@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::{Address, Declaration, Export, Target};
 use crate::package::graph;
-use crate::resolve::extern_prelude::Prelude;
+use rawr_resolve::extern_prelude::Prelude;
 use rawr_runtime::{type_def, ImmutableString, Span};
 
 pub(super) struct Tables {
@@ -169,7 +169,7 @@ enum Answer {
 /// written above an item keeps the resolutions that read the item.
 #[derive(Clone, PartialEq)]
 struct Declared {
-    reach: crate::resolve::Reach,
+    reach: rawr_resolve::Reach,
     target: Target,
 }
 

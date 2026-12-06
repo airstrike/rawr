@@ -34,7 +34,7 @@ pub fn child() -> Option<ExitCode> {
     let code = match base::load(
         Some(&path),
         base::Build::Program,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     ) {
         Ok(loaded) => crate::run_once(loaded),
         Err(report) => crate::failure(&report),
@@ -49,7 +49,7 @@ pub fn child() -> Option<ExitCode> {
 /// directory (the workspace's, for a member), or the
 /// file's path without `.rs` for a single file.
 #[must_use]
-pub fn program_name(target: &rawr::project::Target) -> OsString {
+pub fn program_name(target: &rawr_resolve::project::Target) -> OsString {
     let Some(project) = target.project() else {
         return target.source().path().with_extension("").into_os_string();
     };
@@ -59,7 +59,7 @@ pub fn program_name(target: &rawr::project::Target) -> OsString {
     let binary = project.package().and_then(|package| {
         package
             .target_at(project.source().path())
-            .filter(|target| target.kind() == rawr::project::cargo::Kind::Binary)
+            .filter(|target| target.kind() == rawr_resolve::project::cargo::Kind::Binary)
             .or_else(|| package.run_binary())
             .map(|binary| binary.name().to_owned())
     });
@@ -104,7 +104,7 @@ pub fn contents(graph: &rawr::package::Graph) -> Vec<(PathBuf, Option<Vec<u8>>)>
 
 /// Where the program is, for the process that runs it: the crate's root,
 /// or the single file.
-fn location(target: &rawr::project::Target) -> PathBuf {
+fn location(target: &rawr_resolve::project::Target) -> PathBuf {
     target.project().map_or_else(
         || target.source().path().to_path_buf(),
         |project| project.location().to_path_buf(),
@@ -150,7 +150,7 @@ pub fn run(
     let location = location(&loaded.target);
     let name = program_name(&loaded.target);
     // What Cargo answers each save's load, for as long as the run lasts.
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let mut watcher = Watcher::open(&loaded.graph);
     let mut started_from = contents(&loaded.graph);
     // Shells attach to the run here (D1053.2).

@@ -1,7 +1,6 @@
 //! The typed signatures of a program's free functions, which an app checks
 //! a typed handle against once, when it looks the function up (D514).
 
-use crate::resolve;
 use rawr_runtime::{host, ImmutableString, Span};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -34,7 +33,7 @@ pub(crate) struct Signature {
 }
 
 impl Signature {
-    pub(crate) fn from_resolved(function: &resolve::item::Function) -> Self {
+    pub(crate) fn from_resolved(function: &rawr_resolve::item::Function) -> Self {
         let start = function.header.span.start();
         let end = match &function.output {
             Some(output) => span_of(output).end(),

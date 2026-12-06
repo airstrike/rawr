@@ -3,7 +3,7 @@
 #[cfg(feature = "rust-import")]
 pub(crate) mod captured;
 
-use crate::{project, resolve};
+use rawr_resolve::project;
 use rawr_runtime::{Engine, Scope};
 
 use super::{Error, Graph};
@@ -48,12 +48,12 @@ pub(crate) fn one_file(
     (unit, features): (rawr_runtime::parse::Unit, &rawr_runtime::features::Enabled),
     (identity, text): (&str, &str),
     (scope, optimization_level): (Option<&Scope>, rawr_runtime::OptimizationLevel),
-) -> Result<crate::program::Executable, resolve::compile::Error> {
+) -> Result<crate::program::Executable, rawr_resolve::compile::Error> {
     for item in unit.items() {
         if let rawr_runtime::item::Parsed::Module(module) = item
             && module.inline.is_none()
         {
-            return Err(resolve::Error::UnsupportedNominalSyntax {
+            return Err(rawr_resolve::Error::UnsupportedNominalSyntax {
                 construct: "file modules require project/package compilation".into(),
                 source: module.span,
             }
@@ -176,8 +176,8 @@ fn snapshot_program<T>(
 #[cfg(feature = "rust-import")]
 fn snapshot_executable(
     compiler: super::Compiler<'_>,
-    kept: Option<&mut resolve::lower_nominal::Lowerings>,
-    program: resolve::Program,
+    kept: Option<&mut crate::lower_nominal::Lowerings>,
+    program: rawr_resolve::Program,
     sources: &[rawr_runtime::diagnostic::Source],
 ) -> Result<crate::program::Executable, Error> {
     let engine = compiler.engine();
@@ -199,8 +199,8 @@ fn snapshot_executable(
             engine.optimization_level(),
         )
         .map_err(|failure| match failure {
-            resolve::ImportedFailure::Surface(error) => resource(error),
-            resolve::ImportedFailure::Lowering(failure) => {
+            rawr_resolve::ImportedFailure::Surface(error) => resource(error),
+            rawr_resolve::ImportedFailure::Lowering(failure) => {
                 let (evidence, error) = failure.into_parts();
                 Error::compilation(sources.into(), evidence, error)
             }

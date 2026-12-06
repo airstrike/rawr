@@ -37,7 +37,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::package::snapshot::Snapshot;
-use crate::splice::{self, Spliced};
+use rawr_resolve::splice::{self, Spliced};
 use rawr_runtime::ast::{ASTNode, Expr, Stmt};
 use rawr_runtime::diagnostic::{self, Report, Source};
 use rawr_runtime::engine::{KEYWORD_HELD, KEYWORD_SLOT_OF, KEYWORD_THIS, KEYWORD_THROUGH};

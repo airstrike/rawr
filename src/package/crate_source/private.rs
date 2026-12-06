@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::project::polyglot::{ModuleItem, Token};
+use rawr_resolve::project::polyglot::{ModuleItem, Token};
 
 /// What touches one concrete private type of a module, other than its
 /// own impls and the module's from-source items.
@@ -326,7 +326,7 @@ fn impl_owner<'t>(header: &[(Token<'t>, usize)]) -> Option<&'t str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::polyglot;
+    use rawr_resolve::project::polyglot;
 
     fn verdict(text: &str) -> (Vec<String>, Vec<(String, String)>) {
         let tokens = polyglot::placed(text);

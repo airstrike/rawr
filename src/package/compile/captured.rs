@@ -7,7 +7,7 @@ pub(crate) mod tests;
 pub(crate) mod native_tests;
 
 use super::Reuse;
-use crate::{package, reload, resolve};
+use crate::{package, reload};
 use rawr_import::classify::representability::convert;
 use rawr_import::runner::manifest::{self, coverage};
 use rawr_runtime::{diagnostic, host, Scope, Span};
@@ -17,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 /// required before this candidate can enter a resident reload transaction.
 pub(crate) struct Output {
     pub(crate) candidate: reload::Candidate,
-    pub(crate) imported: resolve::lower_nominal::ImportedOutput,
+    pub(crate) imported: crate::lower_nominal::ImportedOutput,
     /// The snapshot's sources, which a use the carrier misses is reported
     /// against.
     sources: Box<[diagnostic::Source]>,
@@ -104,13 +104,13 @@ impl Output {
         let engine = compiler.engine();
         // The compile's steps, said once it ends, a round that stops at a
         // miss included (#2698).
-        let _steps = crate::resolve::steps::Collect::begin("load");
+        let _steps = rawr_resolve::steps::Collect::begin("load");
         let reuse = cache.as_deref_mut().map_or(Reuse::Fresh, Reuse::Kept);
         #[cfg(not(target_arch = "wasm32"))]
         let settle = |(_, rounds): &(reload::source::Graph, package::import::Rounds),
                       sources: &[diagnostic::Source],
                       source: usize,
-                      error: &resolve::Error| {
+                      error: &rawr_resolve::Error| {
             if settling == Settling::ByCheck {
                 return None;
             }
@@ -122,7 +122,7 @@ impl Output {
         let settle = |_: &(reload::source::Graph,),
                       _: &[diagnostic::Source],
                       _: usize,
-                      _: &resolve::Error| {
+                      _: &rawr_resolve::Error| {
             let _ = settling;
             None
         };
@@ -144,7 +144,7 @@ impl Output {
         let (read, rounds) = lowered.read;
         #[cfg(target_arch = "wasm32")]
         let (read,) = lowered.read;
-        crate::resolve::steps::next("make the candidate");
+        rawr_resolve::steps::next("make the candidate");
         let parses = cache.and_then(|cache| cache.parses());
         let candidate = reload::Candidate::from_package_plain(
             lowered.executable,
@@ -226,19 +226,19 @@ impl Output {
 /// iced's `container` module, whose `Style` the build holds, beside the
 /// function `container` it doesn't.
 fn unheld_import(
-    native: &resolve::native::Capture,
+    native: &rawr_resolve::native::Capture,
     host: &host::Registry,
     source: rawr_runtime::program::source::Id,
-    error: &resolve::Error,
+    error: &rawr_resolve::Error,
 ) -> bool {
     match error {
-        resolve::Error::UnknownImport { path, .. } => {
+        rawr_resolve::Error::UnknownImport { path, .. } => {
             let site = native.at(source);
             site.missing_binding(host, path)
                 || site.declared_binding(path)
                     && matches!(host.entry(path), Some(host::Entry::Module))
         }
-        resolve::Error::UnknownImports { imports } => imports
+        rawr_resolve::Error::UnknownImports { imports } => imports
             .iter()
             .any(|import| unheld_import(native, host, source, import)),
         _ => false,
@@ -248,16 +248,16 @@ fn unheld_import(
 /// What a miss of a structural row did, `used`, to the type `error`
 /// names, by the path the program reads it at: "lending this field
 /// mutably (`&mut`) of `iced_core::widget::tree::Tree`".
-fn resident_miss(used: &str, error: &resolve::Error) -> String {
+fn resident_miss(used: &str, error: &rawr_resolve::Error) -> String {
     match error {
-        resolve::Error::InvalidHostOperation { item, .. } => {
+        rawr_resolve::Error::InvalidHostOperation { item, .. } => {
             let item = host::path::public(item);
             // A type of a crate whose modules run from source is read
             // through the crate's hidden root: `__rawr_source_iced_core`.
             let item = item.strip_prefix("__rawr_source_").unwrap_or(&item);
             format!("{used} of `{item}`")
         }
-        resolve::Error::UnknownMember { owner, member, .. } => {
+        rawr_resolve::Error::UnknownMember { owner, member, .. } => {
             let owner = host::path::public(owner);
             let owner = owner.strip_prefix("__rawr_source_").unwrap_or(&owner);
             format!("{used} `{member}` of `{owner}`")
@@ -270,7 +270,7 @@ fn resident_miss(used: &str, error: &resolve::Error) -> String {
 /// `read` took of its package graph first.
 struct Lowered<T> {
     executable: crate::program::Executable,
-    imported: resolve::lower_nominal::ImportedOutput,
+    imported: crate::lower_nominal::ImportedOutput,
     sources: Box<[diagnostic::Source]>,
     read: T,
 }
@@ -288,13 +288,13 @@ fn lower<A: host::ImportAllocation, T>(
         &T,
         &[diagnostic::Source],
         usize,
-        &resolve::Error,
+        &rawr_resolve::Error,
     ) -> Option<(std::path::PathBuf, String, usize)>,
 ) -> Result<Lowered<T>, Error> {
     let engine = compiler.engine();
     // A compile lent no cache keeps what Cargo answers for itself alone.
-    let mut answers = crate::project::cargo::Answers::new();
-    crate::resolve::steps::next("load");
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    rawr_resolve::steps::next("load");
     let (loaded, mut cache) = match reuse {
         Reuse::Fresh => (
             package::Graph::load_snapshot(engine, snapshot, &mut answers),
@@ -316,9 +316,9 @@ fn lower<A: host::ImportAllocation, T>(
             Error::Source(error)
         }
     })?;
-    crate::resolve::steps::next("expand crate macros");
+    rawr_resolve::steps::next("expand crate macros");
     let expanded = graph.expand_crate_macros(engine.host_registry());
-    crate::resolve::steps::next("capture native uses");
+    rawr_resolve::steps::next("capture native uses");
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
     // The program modules that bind prepared items, whose failure only a
@@ -326,7 +326,7 @@ fn lower<A: host::ImportAllocation, T>(
     #[cfg(not(target_arch = "wasm32"))]
     let bindings = graph.entry_package().crate_source_bindings(graph.sources());
     let native = graph.native_capture(allocation)?;
-    crate::resolve::steps::next("resolve");
+    rawr_resolve::steps::next("resolve");
     let program = expanded
         .and_then(|()| {
             // A compile lent a cache reuses each unit's resolution an
@@ -352,8 +352,8 @@ fn lower<A: host::ImportAllocation, T>(
             // native miss is answered (#593, #1125).
             let missed = matches!(
                 failure.error,
-                resolve::Error::ExpansionRequired { .. }
-                    | resolve::Error::MacroExpansionRequired { .. }
+                rawr_resolve::Error::ExpansionRequired { .. }
+                    | rawr_resolve::Error::MacroExpansionRequired { .. }
             ) || native.matches(
                 rawr_runtime::program::source::Id::from_index(failure.primary.index()),
                 &failure.error,
@@ -407,12 +407,12 @@ fn lower<A: host::ImportAllocation, T>(
     // A failure at a crate item in a crate module run from source, which
     // the check settles (`settled_by_check`).
     #[cfg(not(target_arch = "wasm32"))]
-    let settled = |source, error: &resolve::Error| {
+    let settled = |source, error: &rawr_resolve::Error| {
         package::import::settled_by_check(bindings.as_ref(), source, error)
     };
     #[cfg(target_arch = "wasm32")]
-    let settled = |_: usize, _: &resolve::Error| false;
-    crate::resolve::steps::next("lower");
+    let settled = |_: usize, _: &rawr_resolve::Error| false;
+    rawr_resolve::steps::next("lower");
     let (executable, imported) = crate::program::Executable::from_package_with_uses(
         engine,
         cache.map(package::import::resident::Cache::lowerings),
@@ -423,25 +423,25 @@ fn lower<A: host::ImportAllocation, T>(
         engine.optimization_level(),
     )
     .map_err(|failure| match failure {
-        resolve::ImportedFailure::Surface(error) => Error::Resource(error),
-        resolve::ImportedFailure::Lowering(failure) => {
+        rawr_resolve::ImportedFailure::Surface(error) => Error::Resource(error),
+        rawr_resolve::ImportedFailure::Lowering(failure) => {
             let (evidence, mut error) = failure.into_parts();
             // A miss a proof could settle is still the miss here: this
             // compilation proves nothing, so the host's full preparation
             // does.
             #[cfg(feature = "rust-import")]
-            if let resolve::compile::Kind::Resolution(
-                resolve::Error::ImportedApplicationRequired {
+            if let rawr_resolve::compile::Kind::Resolution(
+                rawr_resolve::Error::ImportedApplicationRequired {
                     miss: Some(miss), ..
                 },
             ) = error.kind()
             {
-                error = resolve::compile::Error::from((**miss).clone()).at(error.position());
+                error = rawr_resolve::compile::Error::from((**miss).clone()).at(error.position());
             }
             let resident = match (&evidence, error.kind()) {
                 (
-                    resolve::LoweringEvidence::Original(source),
-                    resolve::compile::Kind::Resolution(error),
+                    rawr_resolve::LoweringEvidence::Original(source),
+                    rawr_resolve::compile::Kind::Resolution(error),
                 ) => native
                     .resident(*source, error)
                     .map(|used| resident_miss(used, error)),
@@ -452,13 +452,13 @@ fn lower<A: host::ImportAllocation, T>(
                 // expands it (#1125).
                 (
                     _,
-                    resolve::compile::Kind::Resolution(resolve::Error::MacroExpansionRequired {
-                        ..
-                    }),
+                    rawr_resolve::compile::Kind::Resolution(
+                        rawr_resolve::Error::MacroExpansionRequired { .. },
+                    ),
                 ) => true,
                 (
-                    resolve::LoweringEvidence::Original(source),
-                    resolve::compile::Kind::Resolution(error),
+                    rawr_resolve::LoweringEvidence::Original(source),
+                    rawr_resolve::compile::Kind::Resolution(error),
                 ) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     if (settled(source.index(), error) || package::import::grows_import(error))
@@ -497,7 +497,7 @@ fn lower<A: host::ImportAllocation, T>(
 /// of what each matched, or the first use it doesn't cover, placed in
 /// `sources`.
 fn covered(
-    imported: &resolve::lower_nominal::ImportedOutput,
+    imported: &crate::lower_nominal::ImportedOutput,
     sources: &[diagnostic::Source],
     carrier: &manifest::Carrier,
 ) -> Result<[u8; 32], Box<Unbound>> {
@@ -609,8 +609,8 @@ fn names_crate_type(ty: &convert::Type) -> bool {
 /// What `carrier` holds for `used`, a native use of `imported`, or `None`
 /// when it doesn't cover it.
 fn matched<'c>(
-    used: &crate::resolve::imported_use::ImportedUse,
-    imported: &resolve::lower_nominal::ImportedOutput,
+    used: &rawr_resolve::imported_use::ImportedUse,
+    imported: &crate::lower_nominal::ImportedOutput,
     carrier: &'c manifest::Carrier,
 ) -> Option<coverage::Matched<'c>> {
     // A dependency crate's item from that crate's root, as the carrier
@@ -655,8 +655,8 @@ fn matched<'c>(
 /// for no round. `None` when `carrier` holds it at no stand-in.
 #[cfg(not(target_arch = "wasm32"))]
 fn stands_in(
-    used: &crate::resolve::imported_use::ImportedUse,
-    imported: &resolve::lower_nominal::ImportedOutput,
+    used: &rawr_resolve::imported_use::ImportedUse,
+    imported: &crate::lower_nominal::ImportedOutput,
     carrier: &manifest::Carrier,
 ) -> Option<Box<[usize]>> {
     let path = host::path::public(&used.path);
@@ -699,7 +699,7 @@ fn stands_in(
 /// at, which are first used (D1152.5).
 #[cfg(not(target_arch = "wasm32"))]
 fn first_used(
-    used: &crate::resolve::imported_use::ImportedUse,
+    used: &rawr_resolve::imported_use::ImportedUse,
     positions: &[usize],
     registry: &host::Registry,
 ) -> Vec<package::crate_source::interpreted::FirstUsed> {

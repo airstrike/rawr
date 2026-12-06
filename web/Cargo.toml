@@ -19,6 +19,7 @@ getrandom = { version = "0.3", features = ["wasm_js"] }
 js-sys = "0.3.105"
 rawr = { path = ".." }
 rawr-runtime = { path = "../runtime" }
+rawr-resolve = { path = "../resolve" }
 # How a snippet becomes a program, shared with rawr-play.
 rawr-snippet = { path = "../play/snippet" }
 wasm-bindgen = "0.2.105"

@@ -24,12 +24,12 @@ mod tests;
 /// code a debugger evaluates compiles without it.
 pub struct Cache {
     parses: package::Cells,
-    lowerings: crate::resolve::lower_nominal::Lowerings,
+    lowerings: crate::lower_nominal::Lowerings,
     /// What its compiles resolved of each unit (#1876).
     resolutions: crate::package::resolution::Resolutions,
     /// What Cargo answered its compiles' loads, for as long as the runner
     /// holds the cache.
-    answers: crate::project::cargo::Answers,
+    answers: rawr_resolve::project::cargo::Answers,
     /// What the runner's successful compiles ran from source, which each
     /// later compile runs from source too (D1165.1): in memory alone, so a
     /// new runner starts from its program's own reach (D1165.2).
@@ -283,9 +283,9 @@ impl Cache {
     pub fn new() -> Self {
         Self {
             parses: package::Cells::in_memory(),
-            lowerings: crate::resolve::lower_nominal::Lowerings::new(),
+            lowerings: crate::lower_nominal::Lowerings::new(),
             resolutions: crate::package::resolution::Resolutions::new(),
-            answers: crate::project::cargo::Answers::new(),
+            answers: rawr_resolve::project::cargo::Answers::new(),
             carried: package::crate_source::Carried::default(),
             loaded: None,
         }
@@ -298,15 +298,13 @@ impl Cache {
     /// source `rawr` parsed from the parse `rawr` kept there (#1638).
     #[must_use]
     pub fn in_directory(directory: &std::path::Path) -> Self {
-        let mut lowerings = crate::resolve::lower_nominal::Lowerings::new();
-        lowerings.store(crate::resolve::lower_nominal::Disk::new(
-            directory.join("lowered"),
-        ));
+        let mut lowerings = crate::lower_nominal::Lowerings::new();
+        lowerings.store(crate::lower_nominal::Disk::new(directory.join("lowered")));
         Self {
             parses: package::Cells::new(directory.join("parse")).remember(),
             lowerings,
             resolutions: crate::package::resolution::Resolutions::new(),
-            answers: crate::project::cargo::Answers::new(),
+            answers: rawr_resolve::project::cargo::Answers::new(),
             carried: package::crate_source::Carried::default(),
             loaded: None,
         }
@@ -345,7 +343,7 @@ impl Cache {
     /// rather than reading the cells an earlier compile made (D1152.1).
     #[must_use]
     pub fn instances_bound(&self) -> usize {
-        crate::resolve::lower_nominal::instances_bound()
+        crate::lower_nominal::instances_bound()
     }
 
     /// How many sources' bodies its compiles read again to reveal what
@@ -393,7 +391,7 @@ impl Cache {
     }
 
     /// Its lowerings, which a compile reuses and keeps its own in.
-    pub(crate) fn lowerings(&mut self) -> &mut crate::resolve::lower_nominal::Lowerings {
+    pub(crate) fn lowerings(&mut self) -> &mut crate::lower_nominal::Lowerings {
         &mut self.lowerings
     }
 

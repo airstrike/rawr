@@ -1,0 +1,116 @@
+//! The steps of one compile against a runner's retained surface, each
+//! named as it begins (#2698).
+//!
+//! A compile that collects them ([`Collect`]) names its own steps, and
+//! each pass it calls into names the pieces of its own work with
+//! [`next`]: the resolver's whole-program passes, the lowering's models,
+//! reveal, interface, sources and assembly. Under `RAWR_VERBOSE=1` they
+//! are said once the compile ends, whether it lowered or stopped at a
+//! miss, so no piece of a save's time goes unnamed. A thread that
+//! collects none names nothing.
+
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+/// The steps a compile on this thread took so far, and the one it is in.
+struct Steps {
+    step: &'static str,
+    since: Instant,
+    took: Vec<(&'static str, Duration)>,
+}
+
+thread_local! {
+    static STEPS: RefCell<Option<Steps>> = const { RefCell::new(None) };
+}
+
+/// A compile's collection of its steps on this thread, from its first;
+/// said under `RAWR_VERBOSE=1` as it drops.
+#[must_use = "the steps are collected while it lives"]
+#[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+pub struct Collect {
+    /// The collection this one stands inside, which a nested compile
+    /// puts back as it ends.
+    outer: Option<Steps>,
+}
+
+#[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+impl Collect {
+    /// Collect this thread's steps, from `step`, which begins now.
+    pub fn begin(step: &'static str) -> Self {
+        let outer = STEPS.with_borrow_mut(|steps| {
+            steps.replace(Steps {
+                step,
+                since: Instant::now(),
+                took: Vec::new(),
+            })
+        });
+        Self { outer }
+    }
+}
+
+impl Drop for Collect {
+    fn drop(&mut self) {
+        let ended = STEPS.with_borrow_mut(|steps| std::mem::replace(steps, self.outer.take()));
+        let Some(mut ended) = ended else {
+            return;
+        };
+        if !std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            return;
+        }
+        ended.took.push((ended.step, ended.since.elapsed()));
+        let took = ended
+            .took
+            .iter()
+            .map(|(step, took)| format!("{step} {:.2} s", took.as_secs_f64()))
+            .collect::<Vec<_>>();
+        eprintln!("rawr runner: the compile's steps took: {}", took.join(", "));
+    }
+}
+
+/// End this thread's current step and begin `step`, when a compile on it
+/// collects its steps.
+pub fn next(step: &'static str) {
+    STEPS.with_borrow_mut(|steps| {
+        if let Some(steps) = steps {
+            let now = Instant::now();
+            steps
+                .took
+                .push((steps.step, now.duration_since(steps.since)));
+            steps.step = step;
+            steps.since = now;
+        }
+    });
+}
+
+/// The steps this thread's collection took so far, the current one
+/// last, by name.
+#[cfg(test)]
+fn named() -> Vec<&'static str> {
+    STEPS.with_borrow(|steps| {
+        steps.as_ref().map_or_else(Vec::new, |steps| {
+            steps
+                .took
+                .iter()
+                .map(|(step, _)| *step)
+                .chain([steps.step])
+                .collect()
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    /// A pass a compile calls names its work in that compile's steps,
+    /// and a thread that collects none names nothing.
+    #[test]
+    fn a_pass_names_its_work_among_the_steps_of_the_compile_that_calls_it() {
+        super::next("resolve");
+        assert!(super::named().is_empty());
+        let collect = super::Collect::begin("load");
+        super::next("resolve");
+        super::next("resolve › methods");
+        assert_eq!(super::named(), ["load", "resolve", "resolve › methods"]);
+        drop(collect);
+        assert!(super::named().is_empty());
+    }
+}

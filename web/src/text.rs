@@ -264,7 +264,7 @@ fn parse(
         Ok(unit) => Ok((unit, evidence)),
         Err(error) => Err(failure(
             evidence,
-            &rawr::resolve::compile::Error::from(error),
+            &rawr_resolve::compile::Error::from(error),
         )),
     }
 }
@@ -282,7 +282,7 @@ fn compile_unit(
 
 fn failure(
     evidence: rawr_runtime::diagnostic::Source,
-    error: &rawr::resolve::compile::Error,
+    error: &rawr_resolve::compile::Error,
 ) -> Failure {
     (error.report(evidence).ok(), error.to_string())
 }

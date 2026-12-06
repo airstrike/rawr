@@ -33,8 +33,8 @@ use super::{
     Address, BlockItems, Context, Export, Failure, PatternOwners, ResolvedQualifiedCalls, Resolver,
 };
 use crate::package::source;
-use crate::resolve::miss::{Family, Misses};
-use crate::resolve::{item, std_trait};
+use rawr_resolve::miss::{Family, Misses};
+use rawr_resolve::{item, std_trait};
 use rawr_runtime::resolved;
 use rawr_runtime::{program, ImmutableString, Span};
 
@@ -140,7 +140,7 @@ struct Trace {
     reads: Reads,
     written: Vec<std_trait::Written>,
     #[cfg(feature = "rust-import")]
-    miss: Option<crate::resolve::native::Miss>,
+    miss: Option<rawr_resolve::native::Miss>,
 }
 
 impl Resolutions {
@@ -426,7 +426,7 @@ impl Resolver<'_> {
         let recorded = self
             .native
             .as_deref()
-            .map(crate::resolve::native::Capture::recorded);
+            .map(rawr_resolve::native::Capture::recorded);
         let ((output, reads), written) = std_trait::writing(|| self.tables.recorded(resolve));
         let trace = Trace {
             reads,
@@ -471,7 +471,7 @@ impl Resolver<'_> {
 mod tests {
     use super::Resolutions;
     use crate::package::resolution;
-    use crate::resolve::Program;
+    use rawr_resolve::Program;
     use rawr_runtime::Engine;
 
     const MAIN: &str = r#"// rawr
@@ -550,7 +550,7 @@ pub fn outline(circle: &Circle) -> f64 {
             crate::package::Graph::load_snapshot(
                 engine,
                 &snapshot,
-                &mut crate::project::cargo::Answers::new(),
+                &mut rawr_resolve::project::cargo::Answers::new(),
             )
             .unwrap()
         };
@@ -693,8 +693,8 @@ pub fn outline(circle: &Circle) -> f64 {
             .unwrap();
         let mut kept = Resolutions::new();
         let resolve = |kept: &mut Resolutions| {
-            let mut answers = crate::project::cargo::Answers::new();
-            let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+            let mut answers = rawr_resolve::project::cargo::Answers::new();
+            let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
             let graph = crate::package::Graph::load(&engine, &target, &mut answers).unwrap();
             let mut allocation = rawr_runtime::host::TestImportAllocation::default();
             let native = graph.native_capture(&mut allocation).unwrap();

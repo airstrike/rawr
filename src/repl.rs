@@ -9,7 +9,7 @@
 //! drops a body's locals; a temporary, a `let _` or a moved value drops
 //! where Rust drops it. An entry that fails is not kept.
 
-use crate::splice::{self, Spliced};
+use rawr_resolve::splice::{self, Spliced};
 use rawr_runtime::diagnostic::{self, Report, Source};
 use rawr_runtime::{Dynamic, Engine, ImmutableString, Position, Scope, AST};
 

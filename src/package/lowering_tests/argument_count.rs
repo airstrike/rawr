@@ -3,7 +3,7 @@
 //! definition (#544, D664).
 
 use crate::package::Compiler;
-use crate::resolve::{Callee, Category, Error};
+use rawr_resolve::{Callee, Category, Error};
 use rawr_runtime::Engine;
 
 /// The resolution error, and the report as `rawr` prints it, of compiling
@@ -13,7 +13,7 @@ fn rejected(source: &str) -> (Error, String) {
         .compile(source)
         .map(|_| ())
         .expect_err("rustc rejects this program");
-    let crate::resolve::compile::Kind::Resolution(resolution) = error.kind() else {
+    let rawr_resolve::compile::Kind::Resolution(resolution) = error.kind() else {
         panic!("{error}");
     };
     (resolution.clone(), error.to_string())

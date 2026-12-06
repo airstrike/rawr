@@ -1,7 +1,7 @@
 use rawr_runtime::{Engine, EvalAltResult, INT, ParseErrorType};
 
 use rawr::package::Compiler;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::Array;
 
 #[test]

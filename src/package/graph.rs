@@ -12,7 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::package::{error, manifest, source, Error};
-use crate::project;
+use rawr_resolve::project;
 use rawr_runtime::item;
 use rawr_runtime::{diagnostic, parse, Engine, ImmutableString, Position, Span};
 
@@ -346,7 +346,7 @@ pub struct Graph {
     /// Each crate derive whose expansion was loaded beside its item, by the
     /// derive's source and span: the macro the expansion came from (#593)
     /// and the helper attributes it declares (#2516).
-    expanded: BTreeMap<(source::Id, Span), crate::resolve::derive::Loaded>,
+    expanded: BTreeMap<(source::Id, Span), rawr_resolve::derive::Loaded>,
     /// Each item whose kept expansion is of its text before an edit
     /// (#1040), with the derives that are due again.
     #[cfg(feature = "rust-import")]
@@ -1028,7 +1028,7 @@ impl Package {
         native.is_some_and(|native| marked.is_none_or(|marked| native > marked))
             || (self.entry.is_some()
                 && path.len() > 1
-                && path[0].as_ref() == crate::resolve::lower_nominal::ENTRY_MODULE)
+                && path[0].as_ref() == crate::lower_nominal::ENTRY_MODULE)
     }
 
     /// Whether `path`, from the crate root, names native code: a native
@@ -1330,8 +1330,8 @@ impl Graph {
     pub(crate) fn native_capture(
         &self,
         allocation: &mut impl rawr_runtime::host::ImportAllocation,
-    ) -> Result<std::rc::Rc<crate::resolve::native::Capture>, rawr_import::surface::Error> {
-        crate::resolve::native::Capture::new(self.entry_package().dependency_aliases(), allocation)
+    ) -> Result<std::rc::Rc<rawr_resolve::native::Capture>, rawr_import::surface::Error> {
+        rawr_resolve::native::Capture::new(self.entry_package().dependency_aliases(), allocation)
     }
 
     /// Return whether the application package declares native Rust imports.
@@ -1538,10 +1538,10 @@ impl Graph {
     /// This graph as a layer reads its facts: each source loading parsed,
     /// and what the entry package's manifest declares.
     #[must_use]
-    pub fn loaded(&self) -> crate::layer::Loaded<'_> {
+    pub fn loaded(&self) -> rawr_resolve::layer::Loaded<'_> {
         let sources = self
             .parsed_sources()
-            .map(|(source, items)| crate::layer::Source {
+            .map(|(source, items)| rawr_resolve::layer::Source {
                 path: source.path(),
                 modules: source.modules(),
                 text: source.text(),
@@ -1549,7 +1549,7 @@ impl Graph {
                 items,
             })
             .collect();
-        crate::layer::Loaded::new(
+        rawr_resolve::layer::Loaded::new(
             sources,
             self.declares_rust_import(),
             self.entry_package().is_script(),
@@ -1585,7 +1585,7 @@ impl Graph {
     /// Each crate derive whose expansion was loaded beside its item, by the
     /// derive's source and span as written: the macro it came from and the
     /// helper attributes it declares.
-    pub(crate) fn expanded(&self) -> crate::resolve::derive::Expanded {
+    pub(crate) fn expanded(&self) -> rawr_resolve::derive::Expanded {
         self.expanded
             .iter()
             .map(|(&(source, span), loaded)| {
@@ -1692,7 +1692,7 @@ struct Builder<'a> {
     /// Those macros' definitions as written, which a native module's
     /// copy is built with.
     inherited_text: Vec<ImmutableString>,
-    expanded: BTreeMap<(source::Id, Span), crate::resolve::derive::Loaded>,
+    expanded: BTreeMap<(source::Id, Span), rawr_resolve::derive::Loaded>,
     #[cfg(feature = "rust-import")]
     stale: Vec<rawr_import::expand::Item>,
     /// The kept expansion sources the load read (`load_expansion`).
@@ -1998,7 +1998,7 @@ impl<'a> Builder<'a> {
         // An unmarked root that declares a marked module is native Rust
         // (D501): Rawr reads only its `mod` declarations, as the root of the
         // marked modules, and the native build compiles the rest.
-        let marked = crate::project::is_marked(&text);
+        let marked = rawr_resolve::project::is_marked(&text);
         let read = if !marked && self.reaches_marked(package, &module_root, &text).is_some() {
             let declarations =
                 super::island::root_text(&text, has_bin, &self.packages[package.0].features);
@@ -2007,7 +2007,7 @@ impl<'a> Builder<'a> {
             let uses = self
                 .engine
                 .parse_unit_with(
-                    &crate::project::polyglot::uses_text(&text),
+                    &rawr_resolve::project::polyglot::uses_text(&text),
                     &self.packages[package.0].features,
                 )
                 .map(|unit| unit.items().into())
@@ -2849,7 +2849,7 @@ impl<'a> Builder<'a> {
         let Ok(text) = self.read_to_string(&library) else {
             return Ok(());
         };
-        let marked = if crate::project::is_marked(&text) {
+        let marked = if rawr_resolve::project::is_marked(&text) {
             Some(library.clone())
         } else {
             self.reaches_marked(package, module_root, &text)
@@ -2961,7 +2961,7 @@ impl<'a> Builder<'a> {
                 None,
             )
         })?;
-        if crate::project::is_marked(&text)
+        if rawr_resolve::project::is_marked(&text)
             || self.reaches_marked(package, module_root, &text).is_some()
         {
             return Ok(None);
@@ -2994,9 +2994,10 @@ impl<'a> Builder<'a> {
         let mut pending = vec![(modules.to_vec(), text.to_owned())];
         let mut seen = std::collections::BTreeSet::new();
         while let Some((modules, text)) = pending.pop() {
-            for declaration in
-                crate::project::polyglot::declarations(&text, &self.packages[package.0].features)
-            {
+            for declaration in rawr_resolve::project::polyglot::declarations(
+                &text,
+                &self.packages[package.0].features,
+            ) {
                 if declaration.explicit_path || declaration.disabled {
                     continue;
                 }
@@ -3019,7 +3020,7 @@ impl<'a> Builder<'a> {
                 let Ok(text) = self.read_to_string(path) else {
                     continue;
                 };
-                if crate::project::is_marked(&text) {
+                if rawr_resolve::project::is_marked(&text) {
                     return Some(path.clone());
                 }
                 pending.push((child, text));
@@ -3167,14 +3168,14 @@ impl<'a> Builder<'a> {
         // A block's module is named by its segment
         // (`resolve::block::module_segment`), so that each block's module
         // of a name is a module of its own.
-        let ordinals = crate::resolve::block::ordinals(parsed.items());
+        let ordinals = rawr_resolve::block::ordinals(parsed.items());
         let declarations = parsed
             .items()
             .iter()
             .zip(ordinals)
             .filter_map(|(item, ordinal)| match item {
                 item::Parsed::Module(module) => {
-                    let segment = crate::resolve::block::module_segment(&module.name.text, ordinal);
+                    let segment = rawr_resolve::block::module_segment(&module.name.text, ordinal);
                     Some((module.clone(), segment))
                 }
                 item::Parsed::Use(_)
@@ -3343,7 +3344,7 @@ impl<'a> Builder<'a> {
         let Some(project) = self.packages.first().map(|package| package.root.clone()) else {
             return Ok(());
         };
-        let item_path = crate::resolve::derive::expansion_path(modules, &derived.item).to_string();
+        let item_path = rawr_resolve::derive::expansion_path(modules, &derived.item).to_string();
         let path = rawr_import::expand::source_path(&project, &item_path, &derived.written);
         if !self.is_file(&path) {
             return Ok(());
@@ -3404,7 +3405,7 @@ impl<'a> Builder<'a> {
         self.units.push(Unit { source: id, parsed });
         self.expanded.insert(
             (item_source, derived.attribute),
-            crate::resolve::derive::Loaded { resolved, helpers },
+            rawr_resolve::derive::Loaded { resolved, helpers },
         );
         Ok(())
     }
@@ -3427,7 +3428,7 @@ impl<'a> Builder<'a> {
             .filter(|source| source.package() == name.as_str())
             .map(|source| Marked {
                 modules: source.modules().to_vec(),
-                bindings: crate::project::polyglot::bindings(source.text(), features),
+                bindings: rawr_resolve::project::polyglot::bindings(source.text(), features),
             })
             .collect::<Vec<_>>();
         let native = self.packages[package.0]
@@ -3457,7 +3458,7 @@ impl<'a> Builder<'a> {
         let mut re_exports = Vec::new();
         let mut below = super::island::Below::new();
         for module in &self.packages[package.0].rust_modules {
-            for reference in crate::project::polyglot::references(&module.text, features) {
+            for reference in rawr_resolve::project::polyglot::references(&module.text, features) {
                 if reference.disabled {
                     continue;
                 }
@@ -3564,7 +3565,7 @@ impl<'a> Builder<'a> {
     /// Rust's.
     fn module_at(&self, path: PathBuf) -> ModuleFile {
         match self.read_to_string(&path) {
-            Ok(text) if crate::project::is_marked(&text) => ModuleFile::Marked(path, text),
+            Ok(text) if rawr_resolve::project::is_marked(&text) => ModuleFile::Marked(path, text),
             _ => ModuleFile::Rust(path),
         }
     }
@@ -3812,7 +3813,7 @@ impl<'a> Builder<'a> {
         declared: Declared,
     ) -> Result<(), Error> {
         let declarations =
-            crate::project::polyglot::declarations(text, &self.packages[package.0].features);
+            rawr_resolve::project::polyglot::declarations(text, &self.packages[package.0].features);
         let mut evidence = None;
         for child in declarations {
             // `#[path]` is Rust's choice; a `#[cfg]`-disabled one is
@@ -4263,7 +4264,7 @@ fn keep_span(text: &str, span: Span) -> String {
 /// `use` declarations bind.
 struct Marked {
     modules: Vec<ImmutableString>,
-    bindings: Vec<crate::project::polyglot::Binding>,
+    bindings: Vec<rawr_resolve::project::polyglot::Binding>,
 }
 
 /// A marked root's module tree as native paths see it: where a path from

@@ -713,8 +713,8 @@ pub(crate) fn program_items<'a>(
     let mut keys = std::collections::BTreeSet::new();
     for (path, text) in sources {
         keys.insert(item_key(path, text));
-        let tokens = crate::project::polyglot::placed(text);
-        for item in crate::project::polyglot::module_items(text, &tokens) {
+        let tokens = rawr_resolve::project::polyglot::placed(text);
+        for item in rawr_resolve::project::polyglot::module_items(text, &tokens) {
             if let Some(own) = text.get(item.bytes.clone()) {
                 keys.insert(item_key(path, own));
             }
@@ -727,8 +727,8 @@ pub(crate) fn program_items<'a>(
 /// `path`, that holds byte `at`, else of the whole source.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn program_item(path: &std::path::Path, text: &str, at: usize) -> Option<String> {
-    let tokens = crate::project::polyglot::placed(text);
-    let own = crate::project::polyglot::module_items(text, &tokens)
+    let tokens = rawr_resolve::project::polyglot::placed(text);
+    let own = rawr_resolve::project::polyglot::module_items(text, &tokens)
         .into_iter()
         .find(|item| item.bytes.contains(&at))
         .and_then(|item| text.get(item.bytes))

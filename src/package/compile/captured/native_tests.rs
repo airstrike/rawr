@@ -2,7 +2,7 @@
 
 use super::tests::{compiler, native_snapshot};
 use super::{Error, Output};
-use crate::{package, resolve};
+use crate::package;
 use rawr_runtime::{host, Engine, Shared};
 
 fn failure(engine: &Engine, source: &str) -> Error {
@@ -49,7 +49,7 @@ fn terminal_native_miss_preserves_the_original_resolution_diagnostic() {
     let graph = package::Graph::load_snapshot(
         &engine,
         &snapshot,
-        &mut crate::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .unwrap();
     assert!(crate::package::resolution::resolve(graph, engine.host_registry()).is_ok());
@@ -328,20 +328,20 @@ fn an_unheld_crate_import_reported_anywhere_requests_preparation() {
     let graph = package::Graph::load_snapshot(
         &engine,
         &snapshot,
-        &mut crate::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .unwrap();
     let native = graph
         .native_capture(&mut host::TestImportAllocation::default())
         .unwrap();
     let source = rawr_runtime::program::source::Id::from_index(0);
-    let import = |path: &str| resolve::Error::UnknownImport {
+    let import = |path: &str| rawr_resolve::Error::UnknownImport {
         path: path.into(),
         reference: rawr_runtime::Span::new(
             rawr_runtime::Position::new(9, 3),
             rawr_runtime::Position::new(9, 9),
         ),
-        missing: resolve::Unresolved::Path,
+        missing: rawr_resolve::Unresolved::Path,
     };
     assert!(super::unheld_import(
         &native,

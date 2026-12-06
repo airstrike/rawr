@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::{attribute_close, first, ident, public, raw, split, top_colon, Bound, Owner};
-use crate::project::polyglot::{self, ModuleItem, Token};
+use rawr_resolve::project::polyglot::{self, ModuleItem, Token};
 
 /// The private types of a module that a forwarder may take or give as
 /// their wrappers, and those the forwarders written so far do.
@@ -643,7 +643,7 @@ fn fields(
     let _ = writeln!(
         written,
         "{cfgs}pub fn {}({}) -> {name} {{ {} }}",
-        crate::resolve::lower_nominal::literal(name, &names),
+        crate::lower_nominal::literal(name, &names),
         parameters.join(", "),
         wrap(format!("super::{name} {{ {} }}", literal.join(", "))),
     );
@@ -654,7 +654,7 @@ fn fields(
         let _ = writeln!(
             written,
             "{cfgs}pub fn {}(mut base: {name}, value: {ty}) -> {name} {{ base{inner}.{field_name} = {value}; base }}",
-            crate::resolve::lower_nominal::updated(name, field_name),
+            crate::lower_nominal::updated(name, field_name),
         );
     }
 }

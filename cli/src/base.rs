@@ -6,9 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use rawr::layer::{Claims, Sheet};
 use rawr::package::Cells;
-use rawr::project;
+use rawr_resolve::layer::{Claims, Sheet};
+use rawr_resolve::project;
 use rawr_runtime::{diagnostic, CallFnOptions, Dynamic, Engine, Scope};
 
 /// A program as the command loaded it: the one parse every later step of
@@ -34,7 +34,7 @@ pub fn discover(
         Some(path) => project::Target::discover(path, answers),
         None => project::Target::current(answers),
     }
-    .map_err(|error| rawr::resolve::report::from_project(&error))
+    .map_err(|error| rawr_resolve::report::from_project(&error))
 }
 
 /// How a command builds the program it loads: as `cargo build` does, or
@@ -150,7 +150,7 @@ pub fn uses(claims: &Claims) -> String {
             claims
                 .sections
                 .iter()
-                .map(|section| rawr::layer::section_reason(section)),
+                .map(|section| rawr_resolve::layer::section_reason(section)),
         )
         .collect::<Vec<_>>()
         .join(" or ")

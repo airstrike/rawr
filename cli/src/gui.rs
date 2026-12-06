@@ -37,12 +37,11 @@ pub fn open(path: Option<&PathBuf>, pid: Option<u32>) -> ExitCode {
 }
 
 fn run(path: Option<&PathBuf>, pid: Option<u32>) -> Result<ExitCode, String> {
-    let target = crate::base::discover(path, &mut rawr::project::cargo::Answers::new()).map_err(
-        |report| {
+    let target = crate::base::discover(path, &mut rawr_resolve::project::cargo::Answers::new())
+        .map_err(|report| {
             let here = std::env::current_dir().unwrap_or_default();
             crate::diagnostic::lines(&crate::diagnostic::shape(&report, &here))
-        },
-    )?;
+        })?;
     let root = session::root(&target);
     let runs = session::Runs::of(&root).map_err(|error| error.to_string())?;
     let rawr = std::env::current_exe().map_err(|error| error.to_string())?;

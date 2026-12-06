@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::{Engine, INT, Scope};
 
 #[test]
@@ -23,7 +23,7 @@ fn test_constant_scope() {
 
     assert!(matches!(
         Compiler::new(&engine).run_with_scope(&mut scope, "x = 1").expect_err("expects error").compile().map(compile::Error::kind),
-        Some(compile::Kind::Resolution(rawr::resolve::Error::ImmutableBinding { binding, .. })) if binding == "x"
+        Some(compile::Kind::Resolution(rawr_resolve::Error::ImmutableBinding { binding, .. })) if binding == "x"
     ));
 
     // A value pushed with `push` is a mutable local.

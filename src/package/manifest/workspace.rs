@@ -26,13 +26,13 @@ pub(crate) struct Inherited {
 }
 
 /// The fields `manifest` inherits from its workspace, from Cargo's
-/// description of it ([`crate::project::cargo::Workspace`]), kept in
+/// description of it ([`rawr_resolve::project::cargo::Workspace`]), kept in
 /// `answers`.
 pub(crate) fn inherited(
     manifest: &Path,
-    answers: &mut crate::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Result<Inherited, String> {
-    let workspace = crate::project::cargo::Workspace::of(manifest, answers)
+    let workspace = rawr_resolve::project::cargo::Workspace::of(manifest, answers)
         .map_err(|error| format!("`cargo metadata` failed: {error}"))?;
     let package = workspace
         .package_json(manifest)

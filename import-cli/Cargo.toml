@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 rawr = { path = "..", features = ["rust-import"] }
 rawr-runtime = { path = "../runtime" }
+rawr-resolve = { path = "../resolve" }
 rawr-cli = { path = "../cli" }
 rawr-import = { path = "../importer", features = ["rustc-driver"] }
 # The sources this binary carries, which `main` hands to rawr-import.

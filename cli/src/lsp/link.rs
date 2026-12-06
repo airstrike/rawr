@@ -125,9 +125,10 @@ impl Server {
             return None;
         }
         let path = path.to_path_buf();
-        let Ok(target) =
-            crate::base::discover(Some(&path), &mut rawr::project::cargo::Answers::new())
-        else {
+        let Ok(target) = crate::base::discover(
+            Some(&path),
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        ) else {
             self.unserved.insert(directory);
             return None;
         };

@@ -41,7 +41,7 @@ pub trait Profile {
     /// passes the API graph it `kept`.
     fn prepare(
         &self,
-        target: &rawr::project::Target,
+        target: &rawr_resolve::project::Target,
         graph: Option<rawr::package::Graph>,
         revision: rawr_import::supervisor::Revision,
         scope: &rawr_import::supervisor::snapshot::attempt::Scope,
@@ -88,7 +88,7 @@ pub struct Kept {
     loaded: Option<(PathBuf, rawr::package::Graph)>,
     copies: rawr::package::Copies,
     /// What Cargo answered the owner's discoveries, loads and checks.
-    cargo: rawr::project::cargo::Answers,
+    cargo: rawr_resolve::project::cargo::Answers,
     /// The native items of the runner the session runs on, once it built
     /// or took one: a save's check asks it whether it holds each crate
     /// generic use (D1120.2). A start has none, so what it runs depends on
@@ -100,7 +100,7 @@ impl Kept {
     /// What an owner keeps, starting from what Cargo answered its first
     /// load.
     #[must_use]
-    pub fn with_cargo(cargo: rawr::project::cargo::Answers) -> Self {
+    pub fn with_cargo(cargo: rawr_resolve::project::cargo::Answers) -> Self {
         Self {
             cargo,
             ..Self::default()
@@ -123,7 +123,7 @@ impl Kept {
     }
 
     /// What Cargo answered the owner's discoveries, loads and checks.
-    pub fn cargo(&mut self) -> &mut rawr::project::cargo::Answers {
+    pub fn cargo(&mut self) -> &mut rawr_resolve::project::cargo::Answers {
         &mut self.cargo
     }
 
@@ -195,7 +195,7 @@ impl Kept {
         (
             &rawr_runtime::Engine,
             &mut rawr::package::import::Kept,
-            &mut rawr::project::cargo::Answers,
+            &mut rawr_resolve::project::cargo::Answers,
         ),
         &mut rawr::package::Copies,
     ) {

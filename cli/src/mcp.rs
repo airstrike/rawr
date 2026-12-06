@@ -50,7 +50,7 @@ pub(crate) struct Server {
     /// What Cargo answered the calls' discoveries, for as long as the
     /// server runs. Each call runs on its own thread and discovers its
     /// program there, so the calls share the answers behind one lock.
-    answers: std::sync::Mutex<rawr::project::cargo::Answers>,
+    answers: std::sync::Mutex<rawr_resolve::project::cargo::Answers>,
 }
 
 /// What the main loop hears.
@@ -85,7 +85,9 @@ struct Loop<'scope, 'env> {
 
 impl Server {
     /// The calls' Cargo answers, for one discovery.
-    pub(crate) fn answers(&self) -> std::sync::MutexGuard<'_, rawr::project::cargo::Answers> {
+    pub(crate) fn answers(
+        &self,
+    ) -> std::sync::MutexGuard<'_, rawr_resolve::project::cargo::Answers> {
         self.answers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -147,7 +149,7 @@ pub fn serve_on(
         root,
         out,
         heard,
-        answers: std::sync::Mutex::new(rawr::project::cargo::Answers::new()),
+        answers: std::sync::Mutex::new(rawr_resolve::project::cargo::Answers::new()),
     };
     // Each call runs on a thread of this scope, and the scope ends once
     // every call has seen its cancel and returned.

@@ -138,7 +138,7 @@ impl<'t> Tokens<'t> {
                     .nth(position.position()?.checked_sub(1)?)
                     .map(|(at, _)| at)?;
                 let start = start + within;
-                let length = crate::resolve::lower_nominal::token_length(&text[start..]);
+                let length = crate::lower_nominal::token_length(&text[start..]);
                 Some(Piece {
                     token: token.clone(),
                     span: start..start + length.max(1),

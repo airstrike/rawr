@@ -616,7 +616,7 @@ impl Profile {
 /// target to select: theirs is the whole package's check.
 fn selection(graph: &rawr::package::Graph) -> Vec<OsString> {
     match graph.entry_package().cargo_target() {
-        Some(target) if target.kind() == rawr::project::cargo::Kind::Binary => {
+        Some(target) if target.kind() == rawr_resolve::project::cargo::Kind::Binary => {
             vec!["--bin".into(), target.name().into()]
         }
         _ => Vec::new(),

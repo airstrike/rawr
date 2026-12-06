@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::Graph;
 use crate::package::island::Seen;
-use crate::project;
+use rawr_resolve::project;
 use rawr_runtime::{Engine, ImmutableString};
 
 /// A copy of the import CLI's test crate `name` under the build directory,
@@ -32,7 +32,7 @@ impl Fixture {
     }
 
     fn graph(&self) -> Graph {
-        let mut answers = crate::project::cargo::Answers::new();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
         let target = project::Target::discover(&self.root, &mut answers).unwrap();
         Graph::load(&Engine::new(), &target, &mut answers).unwrap()
     }
@@ -154,7 +154,7 @@ fn a_snapshot_holds_a_file_with_inline_modules_once() {
                 fn main() { println!(\"{}\", outer::inner::f()); }\n";
     fs::write(&file, text).unwrap();
     fs::write(root.join("other.rs"), "fn main() {}\n").unwrap();
-    let mut answers = crate::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target = project::Target::discover(&file, &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     assert_eq!(graph.sources().len(), 3);
@@ -163,7 +163,7 @@ fn a_snapshot_holds_a_file_with_inline_modules_once() {
     let reloaded = Graph::load_snapshot(
         &Engine::new(),
         &snapshot,
-        &mut crate::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .unwrap();
     assert_eq!(reloaded.sources().len(), 3);
@@ -204,7 +204,7 @@ fn a_macro_defined_before_a_mod_is_in_scope_in_its_files() {
     for (path, text) in files {
         fs::write(root.join(path), text).unwrap();
     }
-    let mut answers = crate::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target = project::Target::discover(&root, &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     let printed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
@@ -250,7 +250,7 @@ fn a_laid_out_block_call_keeps_the_file_s_own_text() {
                 let built = staged::play(2);\n        (*given, built)\n    }};\n}\n\
                 fn main() {\n    let play = 1;\n    println!(\"counted {:?}\", counted!(play));\n}\n";
     fs::write(&file, text).unwrap();
-    let mut answers = crate::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target = project::Target::discover(&file, &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     assert_eq!(graph.entry_source().text(), text);
@@ -336,7 +336,7 @@ fn a_body_edit_makes_no_crate_modules_text_again() {
         &[(shapes.into(), "parts|shapes|twice".to_owned())],
     ));
     let load = || {
-        let mut answers = crate::project::cargo::Answers::new();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
         let target = project::Target::discover(&root, &mut answers).unwrap();
         let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
         graph.entry_package().crate_source_roots.len()

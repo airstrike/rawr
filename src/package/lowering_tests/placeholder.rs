@@ -69,7 +69,7 @@ fn a_generic_parameter_named_twice_is_rustcs_e0403() {
         "The name 'T' is already used for a generic parameter"
     );
     assert_eq!((line, column), (Some(1), Some(10)));
-    let error = crate::resolve::Error::DuplicateMember {
+    let error = rawr_resolve::Error::DuplicateMember {
         owner: rawr_runtime::ImmutableString::new(),
         member: "T".into(),
         declaration: rawr_runtime::Span::NONE,
@@ -90,13 +90,13 @@ fn a_generic_call_with_an_unknown_type_is_rustcs_e0282() {
         "Type annotations needed: cannot infer the type of the type parameter 'T'"
     );
     assert_eq!((line, column), (Some(2), Some(31)));
-    let error = crate::resolve::Error::TypeAnnotationsNeeded {
+    let error = rawr_resolve::Error::TypeAnnotationsNeeded {
         parameter: "T".into(),
         reference: rawr_runtime::Span::NONE,
     };
     assert_eq!(
         error.category(),
-        crate::resolve::Category::TypeAnnotationsNeeded
+        rawr_resolve::Category::TypeAnnotationsNeeded
     );
     assert!(error.to_string().ends_with("(E0282)"), "{error}");
 }

@@ -65,11 +65,11 @@ pub(crate) struct Targeted {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Host<'a> {
     /// Those Cargo's unit graph of the target being built links.
-    Built(&'a crate::project::cargo::Unit),
+    Built(&'a rawr_resolve::project::cargo::Unit),
     /// Every table's, when Cargo was not asked, for a build in this mode:
     /// a runner's snapshot, whose parent resolved the program against
     /// Cargo's answer. The runner reads only the dependencies' names.
-    Unasked(crate::project::cargo::Mode),
+    Unasked(rawr_resolve::project::cargo::Mode),
 }
 
 impl Cargo {
@@ -82,7 +82,7 @@ impl Cargo {
         path: PathBuf,
         text: String,
         root: &Path,
-        answers: Option<&mut crate::project::cargo::Answers>,
+        answers: Option<&mut rawr_resolve::project::cargo::Answers>,
     ) -> Result<Option<Self>, Error> {
         let document = Document::parse(text.as_str()).map_err(|error| Error {
             message: error.to_string().into(),
@@ -252,7 +252,7 @@ impl Cargo {
             );
         }
         let dev_dependencies = std::mem::take(&mut self.dev_dependencies);
-        if mode == crate::project::cargo::Mode::Test {
+        if mode == rawr_resolve::project::cargo::Mode::Test {
             join(&mut self.dependencies, &dev_dependencies, crates, true);
             for (target, holds) in &targets {
                 join(
@@ -452,13 +452,16 @@ console_log = "1.0"
                 .collect::<Vec<_>>()
         };
         assert_eq!(aliases(&cargo), ["iced"]);
-        let unit = crate::project::cargo::Unit::linking(&["iced", "open", "tracing_subscriber"]);
+        let unit =
+            rawr_resolve::project::cargo::Unit::linking(&["iced", "open", "tracing_subscriber"]);
         assert_eq!(
             aliases(&cargo.clone().on_host(super::Host::Built(&unit))),
             ["iced", "tracing_subscriber", "open"]
         );
         assert_eq!(
-            aliases(&cargo.on_host(super::Host::Unasked(crate::project::cargo::Mode::Build))),
+            aliases(&cargo.on_host(super::Host::Unasked(
+                rawr_resolve::project::cargo::Mode::Build
+            ))),
             ["iced", "tracing_subscriber", "open", "console_log"]
         );
     }
@@ -487,7 +490,7 @@ tokio = { version = "1", features = ["rt"] }
         .unwrap()
         .unwrap();
         let features = |lines: &[&str]| {
-            let unit = crate::project::cargo::Unit::linking_for(&["tokio"], lines);
+            let unit = rawr_resolve::project::cargo::Unit::linking_for(&["tokio"], lines);
             let cargo = cargo.clone().on_host(super::Host::Built(&unit));
             let [tokio] = &*cargo.dependencies else {
                 panic!("one tokio: {:?}", cargo.dependencies);
@@ -533,7 +536,7 @@ iced_winit = { version = "0.14", features = ["webgl"] }
         .unwrap()
         .unwrap();
         let winit = |lines: &[&str]| {
-            let unit = crate::project::cargo::Unit::linking_for(&["iced_winit"], lines);
+            let unit = rawr_resolve::project::cargo::Unit::linking_for(&["iced_winit"], lines);
             let cargo = cargo.clone().on_host(super::Host::Built(&unit));
             let [winit] = &*cargo.dependencies else {
                 panic!("one iced_winit: {:?}", cargo.dependencies);

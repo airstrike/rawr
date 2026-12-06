@@ -1,13 +1,13 @@
 //! The facts of programs the package tier loads (`layer`).
 
-use crate::layer::Facts;
+use rawr_resolve::layer::Facts;
 
 fn facts(source: &str) -> Facts {
     let id = std::process::id();
     let path = std::env::temp_dir().join(format!("rawr-layer-facts-{id}-{}.rs", source.len()));
     std::fs::write(&path, source).unwrap();
-    let mut answers = crate::project::cargo::Answers::new();
-    let target = crate::project::Target::discover(&path, &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(&path, &mut answers).unwrap();
     let graph =
         crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
     std::fs::remove_file(path).unwrap();
@@ -45,16 +45,16 @@ fn a_reload_recomputes_only_the_edited_files_facts() {
     let view = |text: &str| {
         std::fs::write(root.join("src/view.rs"), format!("// rawr\n{text}")).unwrap();
     };
-    let mut sheet = crate::layer::Sheet::default();
-    let load = |sheet: &mut crate::layer::Sheet| {
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+    let mut sheet = rawr_resolve::layer::Sheet::default();
+    let load = |sheet: &mut rawr_resolve::layer::Sheet| {
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                 .unwrap();
         sheet.update(&graph.loaded())
     };
-    let update = |recomputed, changed| crate::layer::Update {
+    let update = |recomputed, changed| rawr_resolve::layer::Update {
         recomputed,
         changed,
     };

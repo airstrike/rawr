@@ -79,7 +79,7 @@ impl Options {
     pub fn program(
         &self,
         path: PathBuf,
-        answers: &mut rawr::project::cargo::Answers,
+        answers: &mut rawr_resolve::project::cargo::Answers,
     ) -> Result<PathBuf, String> {
         let path = match &self.package {
             Some(name) => rawr_location::package(&path, name).ok_or_else(|| {
@@ -95,7 +95,8 @@ impl Options {
         } else {
             path.parent().unwrap_or(&path)
         };
-        rawr::project::Target::binary(start, name, answers).map_err(|error| error.to_string())
+        rawr_resolve::project::Target::binary(start, name, answers)
+            .map_err(|error| error.to_string())
     }
 
     /// The feature flags, as `rawr run` takes them.

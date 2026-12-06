@@ -3,7 +3,7 @@
 //! `use` the item sees names (#758).
 
 use super::{sees, Address, BlockItems, Target};
-use crate::resolve::item;
+use rawr_resolve::item;
 use rawr_runtime::{std_table, ImmutableString, Span};
 
 /// The blocks and `use`s of a unit, as the item declared in the block
@@ -21,7 +21,7 @@ impl Around<'_> {
             return false;
         };
         self.blocks.iter().any(|(block, declared)| {
-            crate::resolve::block::encloses(*block, here) && declared.contains_key(name)
+            rawr_resolve::block::encloses(*block, here) && declared.contains_key(name)
         }) || self.uses.iter().flatten().any(|used| {
             used.header.scope.is_some()
                 && sees(used.header.scope, self.scope)
@@ -43,7 +43,7 @@ impl Around<'_> {
             .blocks
             .range(..=here)
             .rev()
-            .filter(|(block, _)| crate::resolve::block::encloses(**block, here))
+            .filter(|(block, _)| rawr_resolve::block::encloses(**block, here))
             .find_map(|(_, declared)| declared.get(name))?;
         match target {
             Target::Trait(address) => Some(address),

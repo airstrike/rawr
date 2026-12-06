@@ -13,7 +13,7 @@
 //! runs a native root's `main` (`island::take_entry`).
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-use crate::resolve::lower_nominal::ENTRY_MODULE;
+use crate::lower_nominal::ENTRY_MODULE;
 
 /// The attribute above a top-level `async fn main` in `text`, as written,
 /// when its path names a `main` macro of a crate (`#[tokio::main]`,

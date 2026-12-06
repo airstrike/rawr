@@ -102,9 +102,8 @@ mod host;
 /// Reading a running program's values for a debugger.
 #[cfg(feature = "debugging")]
 pub mod inspect;
-pub mod layer;
-/// Resolved inherent method metadata.
-pub mod method;
+/// The nominal lowering of a resolved program.
+mod lower_nominal;
 /// Static Rawr source and local-package graphs.
 pub mod package;
 /// `?play`'s runner: prepared once, each snippet in a fork of it.
@@ -112,16 +111,10 @@ pub mod package;
 pub mod play;
 /// A compiled program's executable and its authority.
 pub mod program;
-/// Canonical Rawr source and project discovery.
-pub mod project;
 /// Immutable candidates for script-native program replacement.
 pub mod reload;
 /// A REPL session: its entries run as the statements of one body.
 pub mod repl;
-/// Rawr item-name and header-type resolution.
-pub mod resolve;
-/// Code compiled into a program at one place and run on its own.
-mod splice;
 /// A crate's own interpreter: a marked file loaded against the generated
 /// bindings the crate links, and reloaded in process (#1387).
 #[cfg(feature = "rust-import")]

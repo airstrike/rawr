@@ -470,8 +470,11 @@ impl Flags {
     }
 
     /// What `tokens`, a body's that declares `parameters`, flags.
-    fn of(tokens: &[(crate::project::polyglot::Token<'_>, usize)], parameters: &[String]) -> Self {
-        use crate::project::polyglot::Token;
+    fn of(
+        tokens: &[(rawr_resolve::project::polyglot::Token<'_>, usize)],
+        parameters: &[String],
+    ) -> Self {
+        use rawr_resolve::project::polyglot::Token;
         let mut flags = Self::default();
         for (at, (token, _)) in tokens.iter().enumerate() {
             let Token::Ident(name, _) = token else {
@@ -957,7 +960,7 @@ impl Walk<'_> {
     ) -> Option<Row> {
         let text = self.crates.text(module.package, file)?;
         let written = text.get(bytes)?;
-        let tokens = crate::project::polyglot::placed(written);
+        let tokens = rawr_resolve::project::polyglot::placed(written);
         let mut row = Row {
             level: self.level,
             flags: Flags::of(&tokens, parameters),

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::project::polyglot::Token;
+use rawr_resolve::project::polyglot::Token;
 
 mod receiver;
 
@@ -330,7 +330,7 @@ mod tests {
     use super::{Use, Written};
 
     fn written(text: &str, parameters: &[&str]) -> Written {
-        let tokens = crate::project::polyglot::placed(text);
+        let tokens = rawr_resolve::project::polyglot::placed(text);
         let parameters = parameters
             .iter()
             .map(|name| (*name).to_owned())

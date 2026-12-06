@@ -317,7 +317,7 @@ impl Total {
         let graph = Graph::load_snapshot(
             &engine,
             &snapshot,
-            &mut crate::project::cargo::Answers::new(),
+            &mut rawr_resolve::project::cargo::Answers::new(),
         )
         .unwrap();
         let (ast, tests, _) = crate::package::Compiler::new(&engine)

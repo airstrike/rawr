@@ -1,0 +1,2291 @@
+//! The lowerings a runner's compiler keeps from one save to the next
+//! (#1646).
+//!
+//! A source's bodies are lowered again only when something their lowering
+//! reads changed: the source's own text, the instances its own bodies'
+//! calls take, or what it reads of the program (`Interface`): what every
+//! source reads, and the other sources' declarations its text reaches by
+//! name, their bodies and inert attributes aside (#1718). A line, a
+//! comment, a lint or a declaration a save adds, or a declaration written
+//! over more lines, keeps the lowering of each source that doesn't name
+//! what changed. What a source's lowering read outside the program while
+//! it compiled (a file `include_str!` reads, a variable `env!` reads) is
+//! kept with it, and the lowering is reused only while each reads the
+//! same.
+//!
+//! Another module's struct is read without its private fields of a plain
+//! type (#1885), so a save that adds one to a screen's state keeps the
+//! lowering of each module that only names the state. What such a
+//! lowering holds of the struct, its schema in an op, a pattern or a
+//! native call's proof, is renewed from the program when it is reused
+//! (`Lowered::renewed`), and what reads its fields whole, a struct
+//! pattern or a derived `Default`, is kept as a read (`Read::Fields`), so
+//! a reused lowering is the one a fresh compile makes.
+//!
+//! A kept lowering also holds each adapter its ops call, a witnessed op's
+//! among them, and is reused only while the runner admitted each one: a
+//! runner whose files another runner wrote may lack one, and the part is
+//! lowered again, which prepares it (#1734).
+//!
+//! Reveal's readings of each body for the templates it calls are kept the
+//! same way, under what each pass over the program reads of it: the
+//! instances the body's own calls take, not its source's other bodies',
+//! and another module's struct without its private fields, which the
+//! body can't name, so a save that adds one to a screen's state reads
+//! again only the bodies of the module that declares it (#1755). A
+//! template's instances aren't in the key: a reading keeps those of each
+//! template its calls bind and is reused while each is as it was, so an
+//! instance round reads again only the bodies whose calls bind a template
+//! that gained one. A demand read keeps only the instances it looked up,
+//! so a save that adds instances of a template it calls at other types,
+//! as a new widget's `Element::from`, keeps it (D1166.3).
+//!
+//! An owner's check of the program, which checks it again on each save,
+//! keeps the same way what each source's check found: the crates' items
+//! its bodies use and the facades they depend on (`Checks`). It is kept by
+//! the source's identity, not its place in the program, and its key is
+//! what the source's lowering reads, so a save that changes one source's
+//! private field lowers again only that source and those that name the
+//! type, and a round that opens more modules lowers again only the
+//! sources whose reads changed. An application the registry admits is a
+//! read of the call it answers (`Read::Application`), so a proof of one
+//! call lowers again only the sources that make that call (#2698).
+//!
+//! The kept expansion sources a lowering read are reads of their own
+//! (`Read::Expansion`), kept with the lowering in memory and on disk. Each
+//! lowering a compile makes or reuses names them in its lowerings'
+//! [`Named`], so a check that reuses a lowering names each source the
+//! lowering read as a check that lowers it again does, and a passing check
+//! keeps them (`rawr_import::expand::kept::prune`).
+//!
+//! Each key is made of named inputs (`Parts`), and each kept result keeps
+//! them, so under `RAWR_VERBOSE` a compile says, for each family, how
+//! many it reused and the first input that differed for each that missed
+//! (D1167.1).
+
+use super::constant::{included, Place};
+use super::disk::{self, Disk};
+use super::entry::{Body, Lowered};
+use super::imported::ImplUse;
+use super::interface::{framed, Calls, Instances, Interface, Looked, Native, Remembered, Written};
+use super::models::{Models, Nominal};
+use super::op::ExecutableOp;
+use super::parts::{Input, Parts};
+use super::splice::Parsed;
+use super::ty::Ty;
+use super::Parser;
+use rawr_import::expand::kept::Named;
+use rawr_resolve::imported_use::ImportedUse;
+use rawr_resolve::miss::{self, Family, Misses};
+use rawr_resolve::Program;
+use rawr_runtime::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
+use rawr_runtime::program::source;
+use rawr_runtime::ImmutableString;
+use rawr_runtime::{host, Engine, Scope, Span};
+use sha2::{Digest as _, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+/// The part of a source a kept lowering is.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Part {
+    /// Its functions' and methods' bodies.
+    Bodies,
+    /// The root's statements outside its items.
+    Script,
+}
+
+/// The allocation one `retain_checked` charged.
+pub(super) type Charge = (Option<usize>, Option<usize>);
+
+/// What a lowering read outside the program while it compiled, a file
+/// `include_str!` or `include_bytes!` read, a variable `env!` read, or
+/// what it read of the program beside its key: a struct's fields whole,
+/// which another module's lowering keys without its private fields of a
+/// plain type (`interface::lowered`, #1885). A kept lowering is reused
+/// only while each of its reads reads the same.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub(super) enum Read {
+    File {
+        path: std::path::PathBuf,
+        /// The digest of the bytes it read.
+        bytes: [u8; 32],
+    },
+    Variable {
+        place: Place,
+        name: Box<str>,
+        value: Option<Box<str>>,
+    },
+    /// The kept source of rustc's expansion of a crate macro's call
+    /// (#1125), which a build of another artifact of the macro's crate
+    /// retires (#2152): a lowering that read it is reused only while it
+    /// is there and the same, and each lowering that read it names it
+    /// (`Outside::name`), so a passing check keeps it.
+    Expansion {
+        path: std::path::PathBuf,
+        /// The digest of the text it read.
+        bytes: [u8; 32],
+    },
+    /// The fields of the program's struct `identity`, as its schema
+    /// writes them: a struct pattern's discards, a derived `Default`'s
+    /// fields.
+    Fields {
+        identity: rawr_runtime::type_def::Identity,
+        schema: rawr_runtime::program::schema::Fingerprint,
+    },
+    /// Whether the program's struct `identity` has a field `name`, which
+    /// the method probe asks (`own_member`).
+    Field {
+        identity: rawr_runtime::type_def::Identity,
+        name: Box<str>,
+        found: bool,
+    },
+    /// The proof-backed application the registry admits for the imported
+    /// call `key`, by the digest of its item's contract (D650).
+    Application { key: [u8; 32], item: [u8; 32] },
+}
+
+impl Read {
+    /// The read of `bytes` from the file at `path`.
+    pub(super) fn file(path: std::path::PathBuf, bytes: &[u8]) -> Self {
+        Self::File {
+            path,
+            bytes: Sha256::digest(bytes).into(),
+        }
+    }
+
+    /// The read of `text` from the kept expansion source at `path`.
+    pub(super) fn expansion(path: std::path::PathBuf, text: &str) -> Self {
+        Self::Expansion {
+            path,
+            bytes: Sha256::digest(text).into(),
+        }
+    }
+
+    /// The read of the variable `name` at `place`, which was `value`.
+    pub(super) fn variable(place: Place, name: &str, value: Option<&str>) -> Self {
+        Self::Variable {
+            place,
+            name: name.into(),
+            value: value.map(Into::into),
+        }
+    }
+
+    /// The read of the fields of the program's type `definition`.
+    pub(super) fn fields(definition: &rawr_runtime::type_def::Definition) -> Self {
+        Self::Fields {
+            identity: rawr_runtime::type_def::Identity::Script(definition.key().clone()),
+            schema: definition.schema().clone(),
+        }
+    }
+
+    /// The read of whether the program's struct `definition` has a field
+    /// `name`, which it `found`.
+    pub(super) fn field(
+        definition: &rawr_runtime::type_def::Definition,
+        name: &str,
+        found: bool,
+    ) -> Self {
+        Self::Field {
+            identity: rawr_runtime::type_def::Identity::Script(definition.key().clone()),
+            name: name.into(),
+            found,
+        }
+    }
+
+    /// The read of the application `item` the registry admits for the
+    /// imported call `key`.
+    pub(super) fn application(key: [u8; 32], item: &host::item::Definition) -> Self {
+        Self::Application {
+            key,
+            item: application_digest(item),
+        }
+    }
+
+    /// Whether reading again, from `models`, reads the same.
+    fn holds(&self, models: &Models) -> bool {
+        match self {
+            Self::File { path, bytes } => included(&models.access, path)
+                .is_ok_and(|read| <[u8; 32]>::from(Sha256::digest(read)) == *bytes),
+            Self::Variable { place, name, value } => {
+                place.variable(models, name).as_deref() == value.as_deref()
+            }
+            Self::Expansion { path, bytes } => std::fs::read(path)
+                .is_ok_and(|read| <[u8; 32]>::from(Sha256::digest(read)) == *bytes),
+            Self::Fields { identity, schema } => {
+                models.schema(identity).is_some_and(|now| now == *schema)
+            }
+            Self::Field {
+                identity,
+                name,
+                found,
+            } => match models.by_identity.get(identity) {
+                Some(Nominal::Struct { item, .. }) => {
+                    item.fields.iter().any(|field| *field.name.text == **name) == *found
+                }
+                _ => false,
+            },
+            Self::Application { key, item } => models
+                .host
+                .applied(key)
+                .is_some_and(|(applied, _)| application_digest(applied) == *item),
+        }
+    }
+}
+
+/// The digest of an application's item's contract (`item::Fingerprint`).
+fn application_digest(item: &host::item::Definition) -> [u8; 32] {
+    let mut written = Written(Sha256::new());
+    // A fingerprint's `Debug` can't fail to write.
+    let _ = write!(written, "{:?}", item.fingerprint());
+    written.0.finalize().into()
+}
+
+impl Parser<'_> {
+    /// Note that the lowering read `read` outside the program, in its
+    /// pass's log: a pass that keeps what it lowers keeps it with it.
+    pub(super) fn read(&mut self, read: Read) {
+        if let Some(imported) = self.imported.as_mut() {
+            imported.reads.push(read);
+        }
+    }
+
+    /// Note that the lowering read the fields of the program's type
+    /// `definition` whole (`Read::Fields`).
+    pub(super) fn read_fields(&mut self, definition: &rawr_runtime::type_def::Definition) {
+        self.read(Read::fields(definition));
+    }
+}
+
+/// What one part's lowering made, under the key it was made at.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct Kept {
+    key: [u8; 32],
+    /// The key's named inputs (D1167.1).
+    #[serde(default)]
+    parts: Parts,
+    pub(super) lowered: Box<[Lowered]>,
+    pub(super) uses: Box<[ImportedUse]>,
+    pub(super) dependencies: BTreeSet<host::facade::Dependency>,
+    /// Each adapter its ops call, a witnessed op's among them (#1734).
+    adapters: Box<[host::structural::Definition]>,
+    /// Each proof-backed application its ops call. Its identity covers
+    /// the crates the proof reads, so an edit to one of them names
+    /// another, which the next runner admits in its place.
+    applications: Box<[[u8; 32]]>,
+    pub(super) outside: Outside,
+    /// Each instance its bodies' calls looked up, with its digest as they
+    /// read it (`Instances::looked`): it is reused only while each is the
+    /// same, whatever instances their templates gain at other types,
+    /// which its key leaves out (D1167.2).
+    #[serde(default)]
+    looked: Box<[Looked]>,
+    /// What the compile parsed of the part's text (#1877). A runner's
+    /// file holds none: its first compile parses the text again.
+    #[serde(skip)]
+    parsed: Option<Parsed>,
+}
+
+impl Kept {
+    /// Whether `registry`'s runner admitted each adapter and application
+    /// the kept ops call.
+    fn admitted(&self, registry: &host::Registry) -> bool {
+        self.adapters
+            .iter()
+            .all(|adapter| registry.admits_structural(adapter))
+            && self
+                .applications
+                .iter()
+                .all(|application| registry.admits_application(application))
+    }
+}
+
+/// What one part's lowering did outside the program as it lowered it.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub(super) struct Outside {
+    /// The allocations it charged, in order.
+    pub(super) charges: Box<[Charge]>,
+    reads: Box<[Read]>,
+}
+
+impl Outside {
+    /// The allocations a lowering charged, and what it read.
+    pub(super) fn new(charges: Vec<Charge>, reads: Vec<Read>) -> Self {
+        Self {
+            charges: charges.into_boxed_slice(),
+            reads: reads.into_boxed_slice(),
+        }
+    }
+
+    /// What the lowering read outside the program.
+    pub(super) fn reads(&self) -> &[Read] {
+        &self.reads
+    }
+
+    /// Whether each of its reads reads the same again, from `models`.
+    fn holds(&self, models: &Models) -> bool {
+        self.reads.iter().all(|read| read.holds(models))
+    }
+
+    /// What the first of its reads that reads otherwise now reads, by
+    /// what it is (D1167.1).
+    fn changed(&self, models: &Models) -> &'static str {
+        match self.reads.iter().find(|read| !read.holds(models)) {
+            Some(Read::File { .. }) => "a file it included",
+            Some(Read::Variable { .. }) => "a variable it read",
+            Some(Read::Expansion { .. }) => "a crate macro's kept expansion",
+            Some(Read::Fields { .. }) => "a struct's fields it read whole",
+            Some(Read::Field { .. }) => "whether a struct has a field",
+            Some(Read::Application { .. }) => "an application the registry admits",
+            None => "nothing it read outside the program",
+        }
+    }
+
+    /// Name in `named` each kept expansion source the lowering read.
+    pub(super) fn name(&self, named: &mut Named) {
+        name(&self.reads, named);
+    }
+
+    /// Charge `allocation` again what the lowering charged.
+    pub(super) fn charge(
+        &self,
+        allocation: &mut dyn host::ImportAllocation,
+    ) -> Result<(), rawr_import::surface::Error> {
+        self.charges.iter().try_for_each(|&(items, bytes)| {
+            allocation
+                .retain_checked(items, bytes)
+                .map_err(rawr_resolve::imported_refusal)
+        })
+    }
+}
+
+/// Name in `named` each kept expansion source among `reads`.
+pub(super) fn name(reads: &[Read], named: &mut Named) {
+    for read in reads {
+        if let Read::Expansion { path, .. } = read {
+            named.name(path);
+        }
+    }
+}
+
+/// What reveal's reading of one body found (`instance_round`,
+/// `body_templates`).
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
+pub(super) struct Found {
+    /// Each call of a template the body makes: the template, the types
+    /// the call gives, and the call's span.
+    pub(super) calls: Vec<(rawr_runtime::item::Key, Vec<Ty>, Span)>,
+    pub(super) impl_uses: Vec<ImplUse>,
+    /// Whether the body, read with its parameters erased, touches a
+    /// crate's types (`reaches_host`).
+    pub(super) reaches: bool,
+    /// Each template whose instances the reading read: each its calls
+    /// bind, the calls it keeps no record of among them (`called_templates`).
+    pub(super) templates: BTreeSet<rawr_runtime::item::Key>,
+    /// Each instance a demand read looked up, by its template and its
+    /// types' names: it reads these of its templates' instances, not each
+    /// template's whole list (D1166.3).
+    #[serde(default)]
+    pub(super) bound: super::demand::BoundInstances,
+    /// Each opened impl of a crate trait a settled use of the trait fits,
+    /// with the parameters it fixes: a demand read's seed (decision 3).
+    #[serde(default)]
+    pub(super) seeds: Vec<super::demand::Seed>,
+    /// What a demand read of a template at fixed types found (D1166.3).
+    #[serde(default)]
+    pub(super) demand: Option<super::demand::Read>,
+}
+
+/// What reveal's reading of one body found, kept under its key with what
+/// the reading did outside the program.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+struct Scanned {
+    found: Found,
+    outside: Outside,
+    /// The digest of each of `found`'s templates' instances as the
+    /// reading read them (`Instances`): it is reused only while each is
+    /// the same.
+    instances: Box<[(rawr_runtime::item::Key, Option<[u8; 32]>)]>,
+    /// Each instance a demand read looked up, with its digest as the read
+    /// read it (`Instances::looked`): it is reused only while each is the
+    /// same (D1166.3).
+    #[serde(default)]
+    looked: Box<[Looked]>,
+    /// What else it read of the program, beyond what its key names
+    /// (`Pass::stamp`): it is reused only while that is the same.
+    #[serde(default)]
+    stamp: [u8; 32],
+    /// Whether this reveal read or reused it: one it didn't is gone once
+    /// it succeeds.
+    #[serde(skip)]
+    used: bool,
+}
+
+/// What a compiler keeps of its lowerings from one compile of a program to
+/// the next: a runner's, in its compile cache (`resident::Cache`), or an
+/// owner's check's (`import::Kept`). Its owner lends it to each compile.
+pub(crate) struct Lowerings {
+    kept: BTreeMap<(source::Id, Part), Kept>,
+    /// Reveal's readings, by their keys.
+    scanned: BTreeMap<[u8; 32], Vec<Scanned>>,
+    /// What the last interfaces made: the outlines of the sources' texts,
+    /// the digests of the items (#1878) and of the instances, and the
+    /// walks over the items.
+    remembered: Remembered,
+    /// What the last interface read of the native surface, by how many
+    /// facades were registered when it was read: a runner's image doesn't
+    /// change while it runs (#1725).
+    native: Option<(usize, rawr_runtime::Shared<Native>)>,
+    /// The identity of the native carrier of the compile they are lent
+    /// to, `None` for a compile with no carrier, as a check's.
+    carrier: Option<[u8; 32]>,
+    /// How many sources this compiler's compiles lowered rather than
+    /// reusing what an earlier compile lowered.
+    lowered: usize,
+    /// Each body's lowering, by its key (`Session::body_key`), which a
+    /// part lowered again reuses for each body whose own text and reads
+    /// are as they were (D1152.2).
+    bodies: Bodies,
+    /// Under `RAWR_VERBOSE`, the inputs of each body's key the compiles
+    /// before made, by the body's identity (`BodyKey`), which a body that
+    /// misses is told apart from (D1167.1).
+    body_parts: BTreeMap<Box<str>, Parts>,
+    /// How many bodies this compiler's compiles lowered rather than
+    /// reusing what an earlier compile lowered.
+    bodies_lowered: usize,
+    /// How many sources' bodies this compiler's reveals read rather than
+    /// reusing what an earlier reveal read.
+    revealed: usize,
+    /// What each source's check of the program found (`Checks`), by the
+    /// source's identity: a round that opens more modules moves the
+    /// others' places in the program, not their identities.
+    checks: BTreeMap<Box<str>, Checked>,
+    /// Where each source's check is kept beyond the process, in rawr's
+    /// home: a crate module's check at one configuration is made once for
+    /// every start of every project (#2698).
+    checks_disk: Option<Disk>,
+    /// How many sources this compiler's checks lowered rather than
+    /// reusing what an earlier check found.
+    checked: usize,
+    /// Where a runner keeps them for the next runner (#1638).
+    disk: Option<Disk>,
+    /// Under `RAWR_VERBOSE`, the inputs of each reading's key and stamp
+    /// as the reveals before read them, by the reading's identity, which
+    /// a reading that misses is told apart from (D1167.1).
+    readings_read: BTreeMap<[u8; 32], Vec<Parts>>,
+    /// The kept expansion sources each lowering its compiles made or
+    /// reused read, which its owner prunes by once a check passes.
+    named: Named,
+    /// The instances this compiler's successful compiles added, which each
+    /// later compile adds again (D1165.1): a from-source crate item belongs
+    /// to the runner, its instances included.
+    carried: Vec<super::CarriedInstance>,
+    /// The instances the last compile's rounds added, carried once that
+    /// compile succeeds.
+    added: Option<Vec<super::CarriedInstance>>,
+    /// Each crate operation this compiler's successful compiles registered,
+    /// by its name, which each later compile registers too (D1165.1): a
+    /// value a native holder keeps may call it, as a held container's
+    /// class calls the `container::rounded_box` it was styled by.
+    carried_ops: BTreeMap<ImmutableString, ExecutableOp>,
+    /// The crate operations the last compile registered, carried once that
+    /// compile succeeds.
+    registered: Option<BTreeMap<ImmutableString, ExecutableOp>>,
+}
+
+impl Lowerings {
+    /// No lowering kept yet.
+    pub(crate) const fn new() -> Self {
+        Self {
+            kept: BTreeMap::new(),
+            scanned: BTreeMap::new(),
+            remembered: Remembered::new(),
+            native: None,
+            carrier: None,
+            lowered: 0,
+            bodies: BTreeMap::new(),
+            body_parts: BTreeMap::new(),
+            bodies_lowered: 0,
+            revealed: 0,
+            checks: BTreeMap::new(),
+            checks_disk: None,
+            checked: 0,
+            disk: None,
+            readings_read: BTreeMap::new(),
+            named: Named::new(),
+            carried: Vec::new(),
+            added: None,
+            carried_ops: BTreeMap::new(),
+            registered: None,
+        }
+    }
+
+    /// The instances this compiler's earlier successful compiles added
+    /// (D1165.1).
+    pub(crate) fn carried(&self) -> &[super::CarriedInstance] {
+        &self.carried
+    }
+
+    /// Carry the instances the last compile's rounds added to the next
+    /// compiles, now that the compile succeeded (D1165.1).
+    pub(crate) fn carry(&mut self) {
+        if let Some(registered) = self.registered.take() {
+            self.carried_ops.extend(registered);
+        }
+        let Some(added) = self.added.take() else {
+            return;
+        };
+        for demand in added {
+            if !self.carried.contains(&demand) {
+                self.carried.push(demand);
+            }
+        }
+    }
+
+    /// These lowerings, lent to a compile against `carrier`, its
+    /// compiler's native carrier's identity, or `None` for a compile with
+    /// no carrier: what each source reads and each file may name holds it.
+    pub(crate) fn lend(&mut self, carrier: Option<[u8; 32]>) -> &mut Self {
+        self.carrier = carrier;
+        let disks = [self.disk.as_mut(), self.checks_disk.as_mut()];
+        for disk in disks.into_iter().flatten() {
+            disk.serve(carrier);
+        }
+        self
+    }
+
+    /// Keep each lowering and reading in `disk` as well, where this
+    /// compiler's first compile finds what an earlier runner kept.
+    pub(crate) fn store(&mut self, disk: Disk) {
+        self.disk = Some(disk);
+    }
+
+    /// Keep each source's check in `disk` as well, where a check finds
+    /// what an earlier one in any process kept under the same key.
+    pub(crate) fn store_checks(&mut self, disk: Disk) {
+        self.checks_disk.get_or_insert(disk);
+    }
+
+    /// How many sources this compiler's compiles lowered so far.
+    pub(crate) fn lowered(&self) -> usize {
+        self.lowered
+    }
+
+    /// How many bodies this compiler's compiles lowered so far, rather
+    /// than reusing an earlier compile's lowering of the body.
+    pub(crate) fn bodies_lowered(&self) -> usize {
+        self.bodies_lowered
+    }
+
+    /// How many times this compiler's interfaces walked the program's
+    /// declarations so far, rather than reusing an earlier walk (D1152.2).
+    pub(crate) fn walks_made(&self) -> usize {
+        self.remembered.walks_made()
+    }
+
+    /// How many sources' bodies this compiler's reveals read so far.
+    pub(crate) fn revealed(&self) -> usize {
+        self.revealed
+    }
+
+    /// How many sources this compiler's checks lowered so far.
+    pub(crate) fn checked(&self) -> usize {
+        self.checked
+    }
+
+    /// The kept expansion sources its compiles read since its owner last
+    /// pruned by them.
+    pub(crate) fn named(&mut self) -> &mut Named {
+        &mut self.named
+    }
+
+    /// Count `sources` a check of the program lowered, rather than
+    /// reusing an earlier check's lowering.
+    pub(super) fn count_checked(&mut self, sources: usize) {
+        self.checked += sources;
+    }
+}
+
+impl Default for Lowerings {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One reveal's use of its compiler's kept readings (`Scanned`). What it
+/// keeps goes back to the compiler's lowerings when it drops: on a failed
+/// reveal, with what the earlier reveal kept of the bodies it didn't reach.
+pub(super) struct Readings<'e> {
+    engine: &'e Engine,
+    lowerings: &'e mut Lowerings,
+    /// The pass over the program under way; `None` when nothing is kept.
+    pass: Option<Pass>,
+    /// The readings under each key, one for each set of instances the
+    /// templates its calls bind had when it was read: a later round, or a
+    /// later save's same round, finds the one it reads again.
+    earlier: BTreeMap<[u8; 32], Vec<Scanned>>,
+    kept: BTreeMap<[u8; 32], Vec<Scanned>>,
+    read: BTreeSet<source::Id>,
+    /// Whether this is the compiler's first reveal, which reads what an
+    /// earlier runner kept on disk (#1638).
+    first: bool,
+    /// The sources whose readings it read from disk.
+    loaded: BTreeSet<source::Id>,
+    /// The keys of each source's readings this reveal.
+    keys: BTreeMap<source::Id, BTreeSet<[u8; 32]>>,
+    /// Under `RAWR_VERBOSE`, the inputs of each reading this reveal read,
+    /// by its identity (`Lowerings::readings_read`).
+    parts: BTreeMap<[u8; 32], Vec<Parts>>,
+    /// What this reveal's readings reused and missed (D1167.1).
+    misses: Misses,
+    /// What this reveal's demand reads reused and missed.
+    demand_misses: Misses,
+    /// The instances this reveal's rounds added (D1165.1), which the
+    /// lowerings carry once the compile succeeds.
+    added: Vec<super::CarriedInstance>,
+}
+
+/// A source's readings on disk hold each one's own key (`Readings::read`).
+const READINGS: [u8; 32] = [0; 32];
+
+/// What a reveal's pass over the program reads of it.
+struct Pass {
+    interface: Interface,
+    /// The instance each body's calls take, which its reading reads.
+    calls: Calls,
+    /// Each template's instances, which a reading reads of each template
+    /// its calls bind.
+    instances: Instances,
+    /// Each source's inputs so far: what its bodies' readings read of it.
+    sources: BTreeMap<source::Id, Parts>,
+    /// Each source's inputs so far as a demand read reads it: its text and
+    /// what its bodies read of the program, not where it is in it.
+    texts: BTreeMap<source::Id, Parts>,
+}
+
+/// What a reveal's pass reads its bodies for.
+#[derive(Clone, Copy)]
+pub(super) enum Purpose<'a> {
+    /// The templates each calls (`instance_round`).
+    Calls,
+    /// Whether it touches a crate's types with its parameters erased
+    /// (`body_templates`).
+    Erased,
+    /// A template's native uses at the runner's fixed types
+    /// (`demand::read`), kept by the template and those types alone.
+    Demand(&'a super::demand::Node),
+}
+
+impl<'e> Readings<'e> {
+    /// The readings of a reveal lent `lowerings`, a compiler's that
+    /// compiles or checks the program again on each save.
+    pub(super) fn open(engine: &'e Engine, lowerings: &'e mut Lowerings) -> Self {
+        lowerings.remembered.begin();
+        let earlier = std::mem::take(&mut lowerings.scanned);
+        Self {
+            engine,
+            lowerings,
+            pass: None,
+            first: earlier.is_empty(),
+            earlier,
+            kept: BTreeMap::new(),
+            read: BTreeSet::new(),
+            loaded: BTreeSet::new(),
+            keys: BTreeMap::new(),
+            parts: BTreeMap::new(),
+            misses: Misses::new(Family::Reading),
+            demand_misses: Misses::new(Family::Demand),
+            added: Vec::new(),
+        }
+    }
+
+    /// The instances the compiler's earlier successful compiles added,
+    /// which this reveal's rounds add again (D1165.1).
+    pub(super) fn carried(&self) -> &[super::CarriedInstance] {
+        self.lowerings.carried()
+    }
+
+    /// Record the instances a round added (D1165.1).
+    pub(super) fn add(&mut self, added: impl IntoIterator<Item = super::CarriedInstance>) {
+        self.added.extend(added);
+    }
+
+    /// Begin a pass over `program` as it is now, whose bodies' readings
+    /// read `models`.
+    pub(super) fn begin(&mut self, program: &Program, models: &Models) {
+        let lowerings = &mut *self.lowerings;
+        let instances = Instances::new(
+            self.engine,
+            (program, &models.instances),
+            &mut lowerings.remembered,
+            lowerings.disk.as_mut(),
+        );
+        self.pass = interface(self.engine, lowerings, program, models)
+            .zip(Calls::new(&models.instances))
+            .zip(instances)
+            .map(|((interface, calls), instances)| Pass {
+                interface,
+                calls,
+                instances,
+                sources: BTreeMap::new(),
+                texts: BTreeMap::new(),
+            });
+    }
+
+    /// What reading `body` finds (`read`): what an earlier reading under
+    /// the same key found, when each of its reads outside the program
+    /// reads the same, charged again to `allocation`. A compiler's first
+    /// reveal finds the earlier readings of a source in its file.
+    pub(super) fn read(
+        &mut self,
+        body: Reading<'_>,
+        models: &Models,
+        allocation: &mut dyn host::ImportAllocation,
+        read: impl FnOnce(
+            &mut dyn host::ImportAllocation,
+            &mut Vec<Read>,
+        ) -> Result<Found, rawr_import::surface::Error>,
+    ) -> Result<Found, rawr_import::surface::Error> {
+        let Some(pass) = &mut self.pass else {
+            let mut reads = Vec::new();
+            let found = read(allocation, &mut reads);
+            name(&reads, &mut self.lowerings.named);
+            return found;
+        };
+        let (key, parts) = pass.key(body);
+        let stamped = pass.stamp(body);
+        let stamp = if stamped == Parts::new() {
+            [0; 32]
+        } else {
+            stamped.key(b"rawr.reveal.demand.stamp/v2")
+        };
+        if self.first && self.loaded.insert(body.source) {
+            let entry = disk::Entry {
+                identity: body.program.source().identity_at(body.source),
+                kind: disk::Kind::Readings,
+                key: &READINGS,
+            };
+            let stored = self
+                .lowerings
+                .disk
+                .as_mut()
+                .and_then(|disk| disk.read::<Vec<([u8; 32], Scanned)>>(self.engine, entry));
+            for (key, scanned) in stored.into_iter().flatten() {
+                self.earlier.entry(key).or_default().push(scanned);
+            }
+        }
+        self.keys.entry(body.source).or_default().insert(key);
+        if let Some(earlier) = self.earlier.remove(&key) {
+            self.kept.entry(key).or_insert(earlier);
+        }
+        let found = self
+            .kept
+            .get_mut(&key)
+            .into_iter()
+            .flatten()
+            .find(|scanned| {
+                scanned.stamp == stamp
+                    && scanned
+                        .instances
+                        .iter()
+                        .all(|(template, instances)| pass.instances.of(template) == *instances)
+                    && pass.instances.holds(&scanned.looked)
+            });
+        let misses = match body.purpose {
+            Purpose::Demand(_) => &mut self.demand_misses,
+            Purpose::Calls | Purpose::Erased => &mut self.misses,
+        };
+        if let Some(scanned) = found.filter(|scanned| scanned.outside.holds(models)) {
+            misses.reused();
+            scanned.outside.charge(allocation)?;
+            scanned.outside.name(&mut self.lowerings.named);
+            scanned.used = true;
+            return Ok(scanned.found.clone());
+        }
+        if miss::verbose() {
+            let identity = match body.purpose {
+                Purpose::Demand(_) => key,
+                Purpose::Calls | Purpose::Erased => {
+                    let mut digest = Sha256::new();
+                    framed(&mut digest, body.program.source().identity_at(body.source));
+                    framed(&mut digest, &format!("{:?}", body.key));
+                    digest.update([u8::from(matches!(body.purpose, Purpose::Erased))]);
+                    digest.finalize().into()
+                }
+            };
+            let now = parts.and(&stamped);
+            let under_key = self.kept.get(&key).into_iter().flatten();
+            let input = match under_key.clone().find(|scanned| scanned.stamp == stamp) {
+                Some(scanned) => {
+                    if scanned
+                        .instances
+                        .iter()
+                        .any(|(template, instances)| pass.instances.of(template) != *instances)
+                    {
+                        "the instances of a template its calls bind".to_owned()
+                    } else if !pass.instances.holds(&scanned.looked) {
+                        "an instance it looked up".to_owned()
+                    } else {
+                        scanned.outside.changed(models).to_owned()
+                    }
+                }
+                None => self
+                    .lowerings
+                    .readings_read
+                    .get(&identity)
+                    .and_then(|earlier| earlier.iter().max_by_key(|earlier| earlier.shared(&now)))
+                    .and_then(|earlier| earlier.first_difference(&now))
+                    .map_or_else(
+                        || "nothing kept of it".to_owned(),
+                        |input| input.to_string(),
+                    ),
+            };
+            misses.missed(&input, &format_args!("{:?}", body.key));
+            let read = self.parts.entry(identity).or_default();
+            if !read.contains(&now) {
+                read.push(now);
+            }
+        }
+        let mut recording = Recording {
+            inner: allocation,
+            charges: Vec::new(),
+        };
+        let mut reads = Vec::new();
+        let found = read(&mut recording, &mut reads);
+        name(&reads, &mut self.lowerings.named);
+        let found = found?;
+        self.read.insert(body.source);
+        let instances = found
+            .templates
+            .iter()
+            .map(|template| (template.clone(), pass.instances.of(template)))
+            .collect();
+        let scanned = Scanned {
+            found: found.clone(),
+            outside: Outside::new(recording.charges, reads),
+            instances,
+            looked: pass.instances.looked(&found.bound),
+            stamp,
+            used: true,
+        };
+        let kept = self.kept.entry(key).or_default();
+        match kept
+            .iter_mut()
+            .find(|kept| kept.instances == scanned.instances && kept.looked == scanned.looked)
+        {
+            Some(kept) => *kept = scanned,
+            None => kept.push(scanned),
+        }
+        Ok(found)
+    }
+
+    /// Name each kept expansion source among `reads`, what a reading
+    /// nothing keeps read.
+    pub(super) fn name(&mut self, reads: &[Read]) {
+        name(reads, &mut self.lowerings.named);
+    }
+
+    /// The reveal of `program` succeeded: what the earlier one kept and
+    /// this one didn't reuse is gone. Each source it read a body of again
+    /// keeps its readings on disk.
+    pub(super) fn succeeded(&mut self, program: &Program) {
+        self.earlier.clear();
+        self.lowerings.added = Some(std::mem::take(&mut self.added));
+        for kept in self.kept.values_mut() {
+            kept.retain(|scanned| scanned.used);
+            for scanned in kept.iter_mut() {
+                scanned.used = false;
+            }
+        }
+        let Some(disk) = self.lowerings.disk.as_mut() else {
+            return;
+        };
+        for source in &self.read {
+            let readings = self.keys.get(source).into_iter().flatten().flat_map(|key| {
+                self.kept
+                    .get(key)
+                    .into_iter()
+                    .flatten()
+                    .map(move |scanned| (key, scanned))
+            });
+            let entry = disk::Entry {
+                identity: program.source().identity_at(*source),
+                kind: disk::Kind::Readings,
+                key: &READINGS,
+            };
+            disk.write(self.engine, entry, &readings.collect::<Vec<_>>());
+        }
+    }
+}
+
+impl Drop for Readings<'_> {
+    fn drop(&mut self) {
+        let mut kept = std::mem::take(&mut self.earlier);
+        kept.append(&mut self.kept);
+        self.lowerings.scanned = kept;
+        self.lowerings
+            .readings_read
+            .append(&mut std::mem::take(&mut self.parts));
+        self.lowerings.revealed += self.read.len();
+    }
+}
+
+/// A body a reveal's pass reads (`Readings::read`).
+#[derive(Clone, Copy)]
+pub(super) struct Reading<'a> {
+    pub(super) program: &'a Program,
+    /// The source the body is in.
+    pub(super) source: source::Id,
+    /// The function's or the method's key.
+    pub(super) key: &'a rawr_runtime::item::Key,
+    pub(super) purpose: Purpose<'a>,
+}
+
+impl Pass {
+    /// The key of `body`'s reading, with its named inputs: what it reads
+    /// of the program, of its source, and the instances its own calls
+    /// take, so a round that gives another body's calls their instances
+    /// keeps it (#1755).
+    fn key(&mut self, body: Reading<'_>) -> ([u8; 32], Parts) {
+        let Reading {
+            program,
+            source,
+            key,
+            purpose,
+        } = body;
+        // A demand read is named by what it reads, never by where its
+        // template is in the program (D1166.3).
+        if let Purpose::Demand(node) = purpose {
+            let mut written = Written(Sha256::new());
+            written.0.update(b"rawr.reveal.demand/v2");
+            written.0.update(node.types());
+            let _ = write!(written, "{key:?}");
+            return (written.0.finalize().into(), Parts::new());
+        }
+        let interface = &self.interface;
+        let of_source = self.sources.entry(source).or_insert_with(|| {
+            Parts::new()
+                .written(Input::Identity, |digest| {
+                    framed(digest, program.source().identity_at(source));
+                })
+                .written(Input::Text, |digest| {
+                    framed(digest, program.source().text_at(source));
+                })
+                .with(Input::Index, index(source))
+                .and(interface.revealed(source))
+        });
+        let parts = of_source
+            .clone()
+            .with(Input::BodyCalls, self.calls.of(key))
+            .written(Input::Purpose, |digest| {
+                digest.update([match purpose {
+                    Purpose::Calls => 0,
+                    Purpose::Erased | Purpose::Demand(_) => 1,
+                }]);
+            })
+            .written(Input::Item, |digest| framed(digest, &format!("{key:?}")));
+        // An instance of a crate-source module's template reads the
+        // program's types its types name (D1167.2).
+        let parts = match interface.instance(key) {
+            Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
+            None => parts,
+        };
+        (parts.key(b"rawr.reveal.source/v6"), parts)
+    }
+
+    /// What `body`'s reading reads of the program beyond its key and the
+    /// instances it binds, by its named inputs. A demand read reads its
+    /// template's source and what its bodies read of the crate-source
+    /// modules (`Interface::opened`), the declarations and impls of the
+    /// program's types among its fixed types (`Interface::types`), and its
+    /// node's other reads (`demand::Node`): a save that changes another of
+    /// the program's declarations, as a `use` of `row` where one of
+    /// `container` was, keeps it. Other readings read nothing beyond.
+    fn stamp(&mut self, body: Reading<'_>) -> Parts {
+        let Purpose::Demand(node) = body.purpose else {
+            return Parts::new();
+        };
+        let interface = &self.interface;
+        let program = body.program;
+        let text = self.texts.entry(body.source).or_insert_with(|| {
+            Parts::new()
+                .written(Input::Text, |digest| {
+                    framed(digest, program.source().text_at(body.source));
+                })
+                .and(interface.opened(body.source))
+        });
+        text.clone()
+            .and(&node.reads())
+            .written(Input::FixedTypeDeclarations, |digest| {
+                for name in node.declaring() {
+                    digest.update(interface.types(name).unwrap_or_default());
+                }
+            })
+    }
+}
+
+/// The inputs of a part of `source` its own text gives: the source at its
+/// place, its text and its bodies `bodies`, each by its key and place.
+fn own(program: &Program, source: source::Id, bodies: &[Body<'_>]) -> Parts {
+    let mut written = Written(Sha256::new());
+    for body in bodies {
+        body.write_key(&mut written);
+    }
+    Parts::new()
+        .written(Input::Identity, |digest| {
+            framed(digest, program.source().identity_at(source));
+        })
+        .written(Input::Text, |digest| {
+            framed(digest, program.source().text_at(source));
+        })
+        .with(Input::Bodies, written.0.finalize().into())
+}
+
+/// The digest of `source`'s place in the program.
+fn index(source: source::Id) -> [u8; 32] {
+    Sha256::digest(source.index().to_le_bytes()).into()
+}
+
+/// One compile's use of its compiler's kept lowerings. What it keeps goes
+/// back to them when it drops: on a failed compile, with what the earlier
+/// compile kept of the sources it didn't reach.
+pub(super) struct Session<'e> {
+    engine: &'e Engine,
+    lowerings: &'e mut Lowerings,
+    /// What each source's lowering reads of the program, and each
+    /// template's instances, which a lowering reads of each instance its
+    /// calls look up; `None` when nothing is kept.
+    interface: Option<(Interface, Instances)>,
+    /// The instance each body's calls take, which a body lowered again in
+    /// its part reads of its own calls alone (`body_key`).
+    calls: Option<Calls>,
+    /// The level the compile optimizes the text it lowers at.
+    level: rawr_runtime::OptimizationLevel,
+    earlier: BTreeMap<(source::Id, Part), Kept>,
+    kept: BTreeMap<(source::Id, Part), Kept>,
+    lowered: BTreeSet<source::Id>,
+    /// Whether this is the compiler's first compile, which reads what an
+    /// earlier runner kept on disk (#1638).
+    first: bool,
+    earlier_bodies: Bodies,
+    bodies: Bodies,
+    /// The identity of each source a part of which this compile reused
+    /// whole, whose bodies' kept lowerings it keeps for a later compile
+    /// that lowers the part again (`succeeded`).
+    reused: BTreeSet<Box<str>>,
+    bodies_lowered: usize,
+    /// The inputs of each body's key this compile made, by the body's
+    /// identity, under `RAWR_VERBOSE` (`Lowerings::body_parts`).
+    body_parts: BTreeMap<Box<str>, Parts>,
+    /// What this compile's bodies reused and missed.
+    body_misses: Misses,
+    /// The named inputs of each part's key this compile made (D1167.1).
+    parts: std::cell::RefCell<BTreeMap<(source::Id, Part), Parts>>,
+    /// What this compile's parts reused and missed.
+    misses: Misses,
+}
+
+/// Each kept body's lowering, by its key (`Session::body_key`), with the
+/// identity of its source.
+type Bodies = BTreeMap<[u8; 32], (Box<str>, Kept)>;
+
+/// The key a body of a part lowered again is kept under
+/// (`Session::body_key`), with its named inputs and the body's identity,
+/// its item or instance in its source, which a miss is told by.
+pub(super) struct BodyKey {
+    digest: [u8; 32],
+    parts: Parts,
+    identity: Box<str>,
+    /// The identity of the body's source.
+    source: Box<str>,
+}
+
+/// The key `part` of `source` is kept under (`Session::key`).
+#[derive(Clone, Copy)]
+pub(super) struct Key<'a> {
+    part: Part,
+    source: source::Id,
+    /// The source's path, which names its file on disk.
+    identity: &'a str,
+    digest: [u8; 32],
+}
+
+impl Key<'_> {
+    fn entry(&self) -> disk::Entry<'_> {
+        disk::Entry {
+            identity: self.identity,
+            kind: disk::Kind::Part(self.part),
+            key: &self.digest,
+        }
+    }
+}
+
+impl<'e> Session<'e> {
+    /// The session of a compile lent `lowerings`, a compiler's that
+    /// compiles the program again on each save.
+    pub(super) fn open(
+        engine: &'e Engine,
+        lowerings: &'e mut Lowerings,
+        program: &Program,
+        models: &Models,
+        scope: Option<&Scope>,
+        optimization_level: rawr_runtime::OptimizationLevel,
+    ) -> Self {
+        let earlier = std::mem::take(&mut lowerings.kept);
+        let earlier_bodies = std::mem::take(&mut lowerings.bodies);
+        let interface = scope
+            .is_none_or(Scope::is_empty)
+            .then(|| {
+                let interface = interface(engine, lowerings, program, models)?;
+                let instances = Instances::new(
+                    engine,
+                    (program, &models.instances),
+                    &mut lowerings.remembered,
+                    lowerings.disk.as_mut(),
+                )?;
+                Some((interface, instances))
+            })
+            .flatten();
+        let calls = interface
+            .as_ref()
+            .and_then(|_| Calls::new(&models.instances));
+        Self {
+            engine,
+            lowerings,
+            interface,
+            calls,
+            level: optimization_level,
+            first: earlier.is_empty(),
+            earlier,
+            kept: BTreeMap::new(),
+            lowered: BTreeSet::new(),
+            earlier_bodies,
+            bodies: BTreeMap::new(),
+            reused: BTreeSet::new(),
+            bodies_lowered: 0,
+            body_parts: BTreeMap::new(),
+            body_misses: Misses::new(Family::Body),
+            parts: std::cell::RefCell::new(BTreeMap::new()),
+            misses: Misses::new(Family::Lowering),
+        }
+    }
+
+    /// The key of `part` of `source`, whose bodies are `bodies`: `None`
+    /// when nothing is kept. Their texts are the source's, by where each
+    /// body is, so none is built for the key (#1850).
+    pub(super) fn key<'p>(
+        &self,
+        part: Part,
+        source: source::Id,
+        program: &'p Program,
+        bodies: &[Body<'_>],
+    ) -> Option<Key<'p>> {
+        let (interface, _) = self.interface.as_ref()?;
+        let parts = own(program, source, bodies)
+            .written(Input::Level, |digest| {
+                // A level's `Debug` can't fail to write.
+                framed(digest, &format!("{:?}", self.level));
+            })
+            .written(Input::Part, |digest| {
+                digest.update([u8::from(part == Part::Script)]);
+            })
+            .with(Input::Index, index(source))
+            .and(interface.of(source));
+        let digest = parts.key(b"rawr.lowering.source/v8");
+        self.parts.borrow_mut().insert((source, part), parts);
+        Some(Key {
+            part,
+            source,
+            identity: program.source().identity_at(source),
+            digest,
+        })
+    }
+
+    /// What the earlier compile kept of its part under `key`, when each
+    /// of its reads outside the program reads the same and the runner
+    /// admitted each adapter it calls (#1734). A compiler's first compile
+    /// finds it in the part's file.
+    pub(super) fn reuse(&mut self, key: Key<'_>, models: &Models) -> Option<&Kept> {
+        let place = (key.source, key.part);
+        let earlier = match self.earlier.remove(&place) {
+            Some(kept) => Some(kept),
+            None if self.first => self
+                .lowerings
+                .disk
+                .as_mut()
+                .and_then(|disk| disk.read::<Kept>(self.engine, key.entry())),
+            None => None,
+        };
+        let parts = self.parts.borrow();
+        let input = match &earlier {
+            None => Some("nothing kept at its place".to_owned()),
+            Some(kept) if kept.key != key.digest => Some(
+                parts
+                    .get(&place)
+                    .and_then(|now| kept.parts.first_difference(now))
+                    .map_or_else(|| "its key".to_owned(), |input| input.to_string()),
+            ),
+            Some(kept) if !self.holds(&kept.looked) => {
+                Some("an instance its bodies' calls look up".to_owned())
+            }
+            Some(kept) if !kept.outside.holds(models) => {
+                Some(kept.outside.changed(models).to_owned())
+            }
+            Some(kept) if !kept.admitted(&models.host) => {
+                Some("an adapter or application the runner lacks".to_owned())
+            }
+            Some(_) => None,
+        };
+        drop(parts);
+        if let Some(input) = input {
+            self.misses.missed(&input, &key.identity);
+            return None;
+        }
+        self.misses.reused();
+        let kept = earlier?;
+        kept.outside.name(&mut self.lowerings.named);
+        self.reused.insert(key.identity.into());
+        Some(self.kept.entry(place).or_insert(kept))
+    }
+
+    /// Whether each instance of `looked` is as a kept lowering read it.
+    fn holds(&self, looked: &[Looked]) -> bool {
+        self.interface
+            .as_ref()
+            .is_some_and(|(_, instances)| instances.holds(looked))
+    }
+
+    /// Each instance `lowered`'s calls looked up, with its digest now.
+    fn looked(&self, lowered: &[Lowered]) -> Box<[Looked]> {
+        let Some((_, instances)) = &self.interface else {
+            return Box::default();
+        };
+        let bound = lowered
+            .iter()
+            .flat_map(|lowered| lowered.instances.looked.iter().cloned())
+            .collect();
+        instances.looked(&bound)
+    }
+
+    /// Keep what a part of `source` lowered to under `key`, when there is
+    /// one, in memory and in its file.
+    pub(super) fn keep(
+        &mut self,
+        source: source::Id,
+        key: Option<Key<'_>>,
+        lowered: &[Lowered],
+        uses: &[ImportedUse],
+        dependencies: &BTreeSet<host::facade::Dependency>,
+        outside: Outside,
+    ) {
+        self.lowered.insert(source);
+        outside.name(&mut self.lowerings.named);
+        let Some(key) = key else {
+            return;
+        };
+        let kept = Kept {
+            key: key.digest,
+            parts: self
+                .parts
+                .borrow()
+                .get(&(source, key.part))
+                .cloned()
+                .unwrap_or_default(),
+            lowered: lowered.to_vec().into_boxed_slice(),
+            uses: uses.to_vec().into_boxed_slice(),
+            dependencies: dependencies.clone(),
+            adapters: adapters(lowered),
+            applications: applications(lowered),
+            outside,
+            looked: self.looked(lowered),
+            parsed: None,
+        };
+        if let Some(disk) = self.lowerings.disk.as_mut() {
+            disk.write(self.engine, key.entry(), &kept);
+        }
+        self.kept.insert((source, key.part), kept);
+    }
+
+    /// What a compile parsed of the text of `part` of `source`, which this
+    /// compile reused or kept (#1877).
+    pub(super) fn parsed(&self, source: source::Id, part: Part) -> Option<&Parsed> {
+        self.kept.get(&(source, part))?.parsed.as_ref()
+    }
+
+    /// Keep `parsed`, this compile's parse of the text of `part` of
+    /// `source`, with the part, when this compile reused or kept it.
+    pub(super) fn keep_parsed(&mut self, source: source::Id, part: Part, parsed: Parsed) {
+        if let Some(kept) = self.kept.get_mut(&(source, part)) {
+            kept.parsed = Some(parsed);
+        }
+    }
+
+    /// The key of `body`, one of the bodies of `part` of `source` whose
+    /// key is `part_key` (`Session::key`), at the instance `instance` when
+    /// it is one: what the part's key writes, but for the other bodies'
+    /// texts. So a body whose own text and place are as they were, in a
+    /// part whose text outside its bodies is as it was, keeps its lowering
+    /// when another body of the part changes (D1152.2). Its ops and
+    /// patterns are numbered by its identity, which its item writes, not
+    /// by the bodies before it (D1167.4). A function's or method's body
+    /// reads the instances its own calls take, not its source's other
+    /// bodies' calls, so a save that adds an instance to a crate-source
+    /// module keeps each other body's lowering (D1167.2). `None` when
+    /// nothing is kept.
+    pub(super) fn body_key(
+        &self,
+        part_key: Option<Key<'_>>,
+        outline: &[u8; 32],
+        body: super::entry::Body<'_>,
+        text: &str,
+        instance: Option<&rawr_runtime::item::Key>,
+    ) -> Option<BodyKey> {
+        let part_key = part_key?;
+        let (interface, _) = self.interface.as_ref()?;
+        let item = instance.or_else(|| body.key());
+        let parts = Parts::new()
+            .written(Input::Item, |digest| {
+                // A key's `Debug` can't fail to write.
+                framed(digest, &format!("{item:?}"));
+            })
+            .written(Input::Body, |digest| {
+                let mut written = Written(Sha256::new());
+                body.write_key(&mut written);
+                digest.update(written.0.finalize());
+                framed(digest, text);
+            })
+            .with(Input::Outline, *outline)
+            .written(Input::Level, |digest| {
+                // A level's `Debug` can't fail to write.
+                framed(digest, &format!("{:?}", self.level));
+            })
+            .written(Input::Part, |digest| {
+                digest.update([u8::from(part_key.part == Part::Script)]);
+            })
+            .with(Input::Index, index(part_key.source));
+        let read = interface.of(part_key.source);
+        let parts = match (item, &self.calls) {
+            (Some(item), Some(calls)) => parts
+                .and(&read.without(Input::Calls))
+                .with(Input::BodyCalls, calls.of(item)),
+            _ => parts.and(read),
+        };
+        Some(BodyKey {
+            digest: parts.key(b"rawr.lowering.body/v5"),
+            identity: format!("{item:?} in {}", part_key.identity).into(),
+            source: part_key.identity.into(),
+            parts,
+        })
+    }
+
+    /// Each crate operation an earlier successful compile registered that
+    /// `ops`, the compile's own by their names, lack (D1165.1). The crate
+    /// operations among both are what this compile registers, which the
+    /// runner carries once it succeeds.
+    pub(super) fn carried_ops<'o>(
+        &mut self,
+        ops: impl Iterator<Item = (&'o ImmutableString, &'o ExecutableOp)>,
+    ) -> Vec<(ImmutableString, ExecutableOp)> {
+        let mut registered = ops
+            .filter(|(_, op)| matches!(op, ExecutableOp::Intrinsic { .. }))
+            .map(|(name, op)| (name.clone(), op.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let mut carried = Vec::new();
+        for (name, op) in &self.lowerings.carried_ops {
+            if !registered.contains_key(name) {
+                registered.insert(name.clone(), op.clone());
+                carried.push((name.clone(), op.clone()));
+            }
+        }
+        self.lowerings.registered = Some(registered);
+        carried
+    }
+
+    /// What the earlier compile kept of a body under `key`, when each of
+    /// its reads outside the program reads the same and the runner
+    /// admitted each adapter it calls (`Session::reuse`).
+    pub(super) fn reuse_body(&mut self, key: &BodyKey, models: &Models) -> Option<&Kept> {
+        let earlier = self
+            .earlier_bodies
+            .remove(&key.digest)
+            .map(|(_, kept)| kept);
+        let input = match &earlier {
+            None => self
+                .lowerings
+                .body_parts
+                .get(&key.identity)
+                .and_then(|kept| kept.first_difference(&key.parts))
+                .map_or_else(
+                    || "nothing kept of it".to_owned(),
+                    |input| input.to_string(),
+                ),
+            Some(kept) if !self.holds(&kept.looked) => "an instance its calls look up".to_owned(),
+            Some(kept) if !kept.outside.holds(models) => kept.outside.changed(models).to_owned(),
+            Some(kept) if !kept.admitted(&models.host) => {
+                "an adapter or application the runner lacks".to_owned()
+            }
+            Some(_) => String::new(),
+        };
+        if rawr_resolve::miss::verbose() {
+            self.body_parts
+                .insert(key.identity.clone(), key.parts.clone());
+        }
+        let Some(kept) = earlier.filter(|_| input.is_empty()) else {
+            self.body_misses.missed(&input, &key.identity);
+            return None;
+        };
+        self.body_misses.reused();
+        kept.outside.name(&mut self.lowerings.named);
+        let (_, kept) = self
+            .bodies
+            .entry(key.digest)
+            .or_insert((key.source.clone(), kept));
+        Some(kept)
+    }
+
+    /// Keep what a body lowered to under `key`.
+    pub(super) fn keep_body(
+        &mut self,
+        key: Option<BodyKey>,
+        lowered: &Lowered,
+        uses: &[ImportedUse],
+        dependencies: &BTreeSet<host::facade::Dependency>,
+        outside: Outside,
+    ) {
+        self.bodies_lowered += 1;
+        let Some(key) = key else {
+            return;
+        };
+        let lowered = std::slice::from_ref(lowered);
+        let looked = self.looked(lowered);
+        let kept = Kept {
+            key: key.digest,
+            parts: Parts::new(),
+            lowered: lowered.to_vec().into_boxed_slice(),
+            uses: uses.to_vec().into_boxed_slice(),
+            dependencies: dependencies.clone(),
+            adapters: adapters(lowered),
+            applications: applications(lowered),
+            outside,
+            looked,
+            parsed: None,
+        };
+        self.bodies.insert(key.digest, (key.source, kept));
+    }
+
+    /// The compile succeeded: what the earlier one kept and this one
+    /// didn't reuse is gone, but for the bodies of each part it reused
+    /// whole, which a later compile that lowers the part again reuses
+    /// body by body, and what its interfaces made is on disk.
+    pub(super) fn succeeded(&mut self) {
+        self.earlier.clear();
+        let reused = &self.reused;
+        self.earlier_bodies
+            .retain(|_, (source, _)| reused.contains(source));
+        store_interfaces(self.engine, self.lowerings);
+    }
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        let mut kept = std::mem::take(&mut self.earlier);
+        kept.append(&mut self.kept);
+        self.lowerings.kept = kept;
+        self.lowerings.lowered += self.lowered.len();
+        let mut bodies = std::mem::take(&mut self.earlier_bodies);
+        bodies.append(&mut self.bodies);
+        self.lowerings.bodies = bodies;
+        self.lowerings.bodies_lowered += self.bodies_lowered;
+        self.lowerings.body_parts.append(&mut self.body_parts);
+    }
+}
+
+/// What one source's check found (`imported`): the crates' items its
+/// bodies use, the facades they depend on, and what the check did outside
+/// the program, under the key it was checked at.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct Checked {
+    key: [u8; 32],
+    /// The key's named inputs (D1167.1).
+    #[serde(default)]
+    parts: Parts,
+    pub(super) uses: Box<[ImportedUse]>,
+    pub(super) dependencies: BTreeSet<host::facade::Dependency>,
+    pub(super) outside: Outside,
+    /// Each instance its bodies' calls looked up, with its digest as they
+    /// read it: it is reused only while each is the same (D1167.2).
+    #[serde(default)]
+    looked: Box<[Looked]>,
+}
+
+/// One check's use of its compiler's kept checks: a source is lowered
+/// again only when something its check reads changed, as a runner's
+/// compile lowers a source again (`Session`). What it keeps goes back to
+/// the compiler's lowerings when it drops: on a failed check, with what
+/// the earlier check kept of the sources it didn't reach.
+pub(super) struct Checks<'e> {
+    engine: &'e Engine,
+    lowerings: &'e mut Lowerings,
+    /// What each source's check reads of the program.
+    interface: Interface,
+    /// Each template's instances, which a check reads of each instance
+    /// its calls look up.
+    instances: Instances,
+    earlier: BTreeMap<Box<str>, Checked>,
+    kept: BTreeMap<Box<str>, Checked>,
+    /// The named inputs of each source's key this check made, by the
+    /// source's identity (D1167.1).
+    parts: std::cell::RefCell<BTreeMap<Box<str>, Parts>>,
+    /// What this check's sources reused and missed.
+    misses: Misses,
+}
+
+impl<'e> Checks<'e> {
+    /// The checks of a check lent `lowerings`; `None` when what the
+    /// sources read can't be written.
+    pub(super) fn open(
+        engine: &'e Engine,
+        lowerings: &'e mut Lowerings,
+        program: &Program,
+        models: &Models,
+    ) -> Option<Self> {
+        let interface = interface(engine, lowerings, program, models)?;
+        let instances = Instances::new(
+            engine,
+            (program, &models.instances),
+            &mut lowerings.remembered,
+            lowerings.disk.as_mut(),
+        )?;
+        let earlier = std::mem::take(&mut lowerings.checks);
+        Some(Self {
+            engine,
+            lowerings,
+            interface,
+            instances,
+            earlier,
+            kept: BTreeMap::new(),
+            parts: std::cell::RefCell::new(BTreeMap::new()),
+            misses: Misses::new(Family::Check),
+        })
+    }
+
+    /// The key `source` is checked at, whose bodies are `bodies`, in the
+    /// order the check lowers them: each its item's key (`None` for the
+    /// source's statements outside its items) and the body, whose text is
+    /// the source's by where it is (`Session::key`).
+    pub(super) fn key<'b>(
+        &self,
+        source: source::Id,
+        program: &Program,
+        bodies: impl Iterator<Item = (Option<&'b rawr_runtime::item::Key>, &'b Body<'b>)>,
+    ) -> [u8; 32] {
+        let mut written = Written(Sha256::new());
+        for (key, body) in bodies {
+            // A key's `Debug` can't fail to write.
+            let _ = write!(written, "{key:?}");
+            body.write_key(&mut written);
+        }
+        let identity = program.source().identity_at(source);
+        let parts = Parts::new()
+            .written(Input::Identity, |digest| framed(digest, identity))
+            .written(Input::Text, |digest| {
+                framed(digest, program.source().text_at(source));
+            })
+            .with(Input::Bodies, written.0.finalize().into())
+            .and(self.interface.of(source));
+        let key = parts.key(b"rawr.check.source/v5");
+        self.parts.borrow_mut().insert(identity.into(), parts);
+        key
+    }
+
+    /// What the earlier check found of the source `identity` under `key`,
+    /// when each of its reads outside the program reads the same.
+    pub(super) fn reuse(
+        &mut self,
+        identity: &str,
+        key: [u8; 32],
+        models: &Models,
+    ) -> Option<&Checked> {
+        let parts = self.parts.borrow();
+        let now = parts.get(identity);
+        let earlier = self.earlier.remove(identity);
+        let input = earlier.as_ref().map(|earlier| {
+            match now.and_then(|now| earlier.parts.first_difference(now)) {
+                Some(input) => input.to_string(),
+                None if earlier.key != key => "its key".to_owned(),
+                None if !self.instances.holds(&earlier.looked) => {
+                    "an instance its bodies' calls look up".to_owned()
+                }
+                None => earlier.outside.changed(models).to_owned(),
+            }
+        });
+        drop(parts);
+        let earlier = earlier
+            .filter(|earlier| earlier.key == key)
+            .or_else(|| {
+                let entry = disk::Entry {
+                    identity,
+                    kind: disk::Kind::Check,
+                    key: &key,
+                };
+                self.lowerings
+                    .checks_disk
+                    .as_mut()?
+                    .read::<Checked>(self.engine, entry)
+            })
+            .filter(|earlier| {
+                earlier.key == key
+                    && self.instances.holds(&earlier.looked)
+                    && earlier.outside.holds(models)
+            });
+        let Some(earlier) = earlier else {
+            let input = input.unwrap_or_else(|| "nothing kept of it".to_owned());
+            self.misses.missed(&input, &identity);
+            return None;
+        };
+        self.misses.reused();
+        earlier.outside.name(&mut self.lowerings.named);
+        Some(self.kept.entry(identity.into()).or_insert(earlier))
+    }
+
+    /// Keep what the check of the source `identity` found under `key`,
+    /// whose bodies' calls looked up the instances `looked`.
+    pub(super) fn keep(
+        &mut self,
+        identity: &str,
+        key: [u8; 32],
+        uses: Vec<ImportedUse>,
+        dependencies: BTreeSet<host::facade::Dependency>,
+        outside: Outside,
+        looked: Option<&super::demand::BoundInstances>,
+    ) {
+        let checked = Checked {
+            key,
+            parts: self
+                .parts
+                .borrow()
+                .get(identity)
+                .cloned()
+                .unwrap_or_default(),
+            uses: uses.into_boxed_slice(),
+            dependencies,
+            outside,
+            looked: looked.map_or_else(Box::default, |looked| self.instances.looked(looked)),
+        };
+        if let Some(disk) = self.lowerings.checks_disk.as_mut() {
+            let entry = disk::Entry {
+                identity,
+                kind: disk::Kind::Check,
+                key: &key,
+            };
+            disk.write(self.engine, entry, &checked);
+        }
+        self.kept.insert(identity.into(), checked);
+    }
+
+    /// The check succeeded: what the earlier one kept and this one didn't
+    /// reuse is gone, and what its interfaces made is on disk.
+    pub(super) fn succeeded(&mut self) {
+        self.earlier.clear();
+        store_interfaces(self.engine, self.lowerings);
+    }
+}
+
+/// A compile or a check lent `lowerings` succeeded: their disk, a
+/// runner's, holds what its interfaces made for the next runner (#1899).
+fn store_interfaces(engine: &Engine, lowerings: &mut Lowerings) {
+    lowerings
+        .remembered
+        .succeeded(engine, lowerings.disk.as_mut());
+}
+
+impl Drop for Checks<'_> {
+    fn drop(&mut self) {
+        let mut kept = std::mem::take(&mut self.earlier);
+        kept.append(&mut self.kept);
+        self.lowerings.checks = kept;
+    }
+}
+
+/// Each adapter the ops of `lowered` call, once.
+fn adapters(lowered: &[Lowered]) -> Box<[host::structural::Definition]> {
+    let mut adapters = BTreeSet::new();
+    for op in lowered.iter().flat_map(|lowered| &lowered.ops) {
+        op.adapters(&mut adapters);
+    }
+    adapters.into_iter().cloned().collect()
+}
+
+fn applications(lowered: &[Lowered]) -> Box<[[u8; 32]]> {
+    let mut applications = BTreeSet::new();
+    for op in lowered.iter().flat_map(|lowered| &lowered.ops) {
+        op.applications(&mut applications);
+    }
+    applications.into_iter().copied().collect()
+}
+
+impl Lowered {
+    /// This kept lowering for a new generation of the program: what an op
+    /// or a pattern holds of the generation it was made in made again.
+    /// `None` when one can't be, and the body is lowered again.
+    pub(super) fn renewed(&self, models: &Models) -> Option<Self> {
+        let mut lowered = self.clone();
+        lowered.ops = self
+            .ops
+            .iter()
+            .map(|op| op.renewed(models))
+            .collect::<Option<_>>()?;
+        lowered.patterns = self
+            .patterns
+            .iter()
+            .map(|pattern| models.renewed_pattern(pattern))
+            .collect::<Option<_>>()?;
+        Some(lowered)
+    }
+}
+
+/// An allocation that remembers what it charged, which a kept lowering
+/// charges again when it is reused.
+pub(super) struct Recording<'a> {
+    pub(super) inner: &'a mut dyn host::ImportAllocation,
+    pub(super) charges: Vec<Charge>,
+}
+
+impl host::ImportAllocation for Recording<'_> {
+    fn retain_checked(
+        &mut self,
+        items: Option<usize>,
+        bytes: Option<usize>,
+    ) -> Result<(), host::Error> {
+        self.inner.retain_checked(items, bytes)?;
+        self.charges.push((items, bytes));
+        Ok(())
+    }
+
+    fn support_owner(&self) -> Option<rawr_runtime::keep::Keep> {
+        self.inner.support_owner()
+    }
+}
+
+/// What each source's lowering reads of `program`; `None` when it can't
+/// be written. `lowerings` keep what its interfaces made, and what they
+/// read of the native surface.
+fn interface(
+    engine: &Engine,
+    lowerings: &mut Lowerings,
+    program: &Program,
+    models: &Models,
+) -> Option<Interface> {
+    let registered = Engine::registered_facades();
+    let kept = lowerings
+        .native
+        .take()
+        .filter(|(at, native)| *at == registered && native.is_of(program.own()));
+    let native = kept.map_or_else(
+        || {
+            rawr_runtime::Shared::new(Native::outlined(program, &models.host, |image, held| {
+                outline(engine, lowerings.disk.as_mut(), image, held)
+            }))
+        },
+        |(_, native)| native,
+    );
+    let interface = Interface::new(
+        engine,
+        program,
+        models,
+        &mut lowerings.remembered,
+        lowerings.disk.as_mut(),
+        &native,
+        lowerings.carrier,
+    );
+    lowerings.native = Some((registered, native));
+    interface
+}
+
+/// The outline of `image`'s facades at `held`: the one an earlier runner
+/// of the same image kept in `disk` at its key, or one made and kept there
+/// (#1755).
+fn outline(
+    engine: &Engine,
+    mut disk: Option<&mut Disk>,
+    image: &dyn host::source::Image,
+    held: &[usize],
+) -> host::outline::Outline {
+    let key = image.outline_key(held);
+    let entry = disk::Entry {
+        identity: "",
+        kind: disk::Kind::Outline,
+        key: key.as_bytes(),
+    };
+    let kept = disk
+        .as_deref_mut()
+        .and_then(|disk| disk.read::<host::outline::Outline>(engine, entry));
+    kept.unwrap_or_else(|| {
+        let outline = image.outline(held);
+        if let Some(disk) = disk {
+            disk.write(engine, entry, &outline);
+        }
+        outline
+    })
+}
+
+impl ExecutableOp {
+    /// Each adapter the op calls into `adapters`: its own, or a witnessed
+    /// op's template's, which each instance calls.
+    fn adapters<'o>(&'o self, adapters: &mut BTreeSet<&'o host::structural::Definition>) {
+        match self {
+            Self::Imported { proof } => {
+                adapters.insert(proof.definition());
+            }
+            Self::Witnessed(op) => op.template.adapters(adapters),
+            _ => {}
+        }
+    }
+
+    /// Each proof-backed application the op calls into `applications`:
+    /// its own, or a witnessed op's template's.
+    fn applications<'o>(&'o self, applications: &mut BTreeSet<&'o [u8; 32]>) {
+        match self {
+            Self::Intrinsic { proof } => applications.extend(proof.application()),
+            Self::Witnessed(op) => op.template.applications(applications),
+            _ => {}
+        }
+    }
+
+    /// This op for a new generation of the program: each program type it
+    /// holds as the program has it now, a struct that gained a private
+    /// field among them (#1885), a default value made again in its model,
+    /// a witnessed op with no instance yet. `None` when a type it holds is
+    /// gone or the default can't be made.
+    fn renewed(&self, models: &Models) -> Option<Self> {
+        let schema = |identity: &rawr_runtime::type_def::Identity| models.schema(identity);
+        Some(match self {
+            Self::Struct { definition, .. } => match models.nominal(definition)? {
+                Nominal::Struct { definition, item } => Self::Struct {
+                    definition: definition.clone(),
+                    item: item.clone(),
+                },
+                Nominal::Enum { .. } => return None,
+            },
+            Self::Enum {
+                definition,
+                variant,
+                ..
+            } => match models.nominal(definition)? {
+                Nominal::Enum { definition, item } => Self::Enum {
+                    definition: definition.clone(),
+                    item: item.clone(),
+                    variant: *variant,
+                },
+                Nominal::Struct { .. } => return None,
+            },
+            Self::MatchSubject { definition, .. } => match models.nominal(definition)? {
+                Nominal::Enum { definition, item } => Self::MatchSubject {
+                    definition: definition.clone(),
+                    item: item.clone(),
+                },
+                Nominal::Struct { .. } => return None,
+            },
+            Self::Clone { definition } => Self::Clone {
+                definition: models.nominal(definition)?.definition().clone(),
+            },
+            Self::Debug { definition } => Self::Debug {
+                definition: models.nominal(definition)?.definition().clone(),
+            },
+            Self::Equal { definition } => Self::Equal {
+                definition: models.nominal(definition)?.definition().clone(),
+            },
+            Self::Validate { definition } => Self::Validate {
+                definition: models.nominal(definition)?.definition().clone(),
+            },
+            Self::Default { definition, .. } => {
+                let definition = models.nominal(definition)?.definition().clone();
+                Self::Default {
+                    value: models
+                        .runtime
+                        .materialize_default(
+                            &rawr_runtime::type_def::Identity::Script(definition.key().clone()),
+                            definition.schema(),
+                        )
+                        .ok()?,
+                    definition,
+                }
+            }
+            Self::Intrinsic { proof } => Self::Intrinsic {
+                proof: proof.renewed(&schema)?,
+            },
+            Self::Imported { proof } => Self::Imported {
+                proof: proof.renewed(&schema)?,
+            },
+            Self::Projection { proof } => Self::Projection {
+                proof: Box::new(proof.renewed(&schema)?),
+            },
+            Self::Sequence(constructor) => Self::Sequence(constructor.renewed(&schema)?),
+            Self::CallableObject(coercion) => Self::CallableObject(coercion.renewed(&schema)?),
+            Self::StandIn(_) | Self::BoxedCallable => self.clone(),
+            Self::Witnessed(op) => Self::Witnessed(Box::new(super::op::WitnessedOp::new(
+                op.template.renewed(models)?,
+                op.witnesses,
+            ))),
+            Self::Symbolic { .. }
+            | Self::Prelude(_)
+            | Self::Kinded { .. }
+            | Self::Shaped { .. } => self.clone(),
+        })
+    }
+}
+
+impl Models {
+    /// `pattern` with each program type it checks a part against as the
+    /// program has it now (`ExecutableOp::renewed`).
+    fn renewed_pattern(&self, pattern: &NominalPattern) -> Option<NominalPattern> {
+        let each = |patterns: &[NominalPattern]| -> Option<Box<[NominalPattern]>> {
+            patterns
+                .iter()
+                .map(|pattern| self.renewed_pattern(pattern))
+                .collect()
+        };
+        let boxed = |pattern: &NominalPattern| Some(Box::new(self.renewed_pattern(pattern)?));
+        Some(match pattern {
+            NominalPattern::Binding { name, expected } => NominalPattern::Binding {
+                name: name.clone(),
+                expected: self.renewed_payload(expected)?,
+            },
+            NominalPattern::Part { name, expected } => NominalPattern::Part {
+                name: name.clone(),
+                expected: self.renewed_payload(expected)?,
+            },
+            NominalPattern::Discard { expected } => NominalPattern::Discard {
+                expected: self.renewed_payload(expected)?,
+            },
+            NominalPattern::Enum(pattern) => NominalPattern::Enum(NominalEnumPattern {
+                schema: self.schema(&pattern.identity)?,
+                payload: each(&pattern.payload)?,
+                ..pattern.clone()
+            }),
+            NominalPattern::Option(pattern) => NominalPattern::Option(match pattern {
+                Some(pattern) => Some(boxed(pattern)?),
+                None => None,
+            }),
+            NominalPattern::Result(pattern) => NominalPattern::Result(match pattern {
+                Ok(pattern) => Ok(boxed(pattern)?),
+                Err(pattern) => Err(boxed(pattern)?),
+            }),
+            NominalPattern::Cow { owned, payload } => NominalPattern::Cow {
+                owned: *owned,
+                payload: boxed(payload)?,
+            },
+            NominalPattern::Tuple(members) => NominalPattern::Tuple(each(members)?),
+            NominalPattern::Struct(members) => NominalPattern::Struct(each(members)?),
+            NominalPattern::Slice {
+                before,
+                rest,
+                after,
+            } => NominalPattern::Slice {
+                before: each(before)?,
+                rest: match rest {
+                    Some(rest) => Some(boxed(rest)?),
+                    None => None,
+                },
+                after: each(after)?,
+            },
+            NominalPattern::Or(alternatives) => NominalPattern::Or(each(alternatives)?),
+            NominalPattern::At {
+                name,
+                pattern,
+                part,
+            } => NominalPattern::At {
+                name: name.clone(),
+                pattern: boxed(pattern)?,
+                part: *part,
+            },
+            NominalPattern::Literal(_) | NominalPattern::Range { .. } => pattern.clone(),
+        })
+    }
+
+    /// `payload` as the program has it now (`ExecutableOp::renewed`).
+    fn renewed_payload(&self, payload: &NominalPayloadType) -> Option<NominalPayloadType> {
+        Some(match payload {
+            NominalPayloadType::Script { identity, .. } => NominalPayloadType::Script {
+                identity: identity.clone(),
+                schema: self.schema(identity)?,
+            },
+            NominalPayloadType::Unit | NominalPayloadType::Host(_) | NominalPayloadType::Any => {
+                payload.clone()
+            }
+        })
+    }
+}
+
+impl Models {
+    /// The program's type `definition` names, by its key, as the program
+    /// has it now.
+    fn nominal(&self, definition: &rawr_runtime::type_def::Definition) -> Option<&Nominal> {
+        self.by_identity
+            .get(&rawr_runtime::type_def::Identity::Script(
+                definition.key().clone(),
+            ))
+    }
+
+    /// The schema the program's type `identity` has now.
+    fn schema(
+        &self,
+        identity: &rawr_runtime::type_def::Identity,
+    ) -> Option<rawr_runtime::program::schema::Fingerprint> {
+        Some(
+            self.by_identity
+                .get(identity)?
+                .definition()
+                .schema()
+                .clone(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{adapters, applications, Kept, Outside};
+    use crate::lower_nominal::entry::{Hidden, Lowered};
+    use crate::lower_nominal::op::{ExecutableOp, WitnessedOp};
+    use rawr_runtime::host::{self, facade, structural};
+    use std::collections::BTreeSet;
+
+    /// A kept part whose one op is a witnessed op over a template that
+    /// calls `adapter`.
+    fn witnessed(adapter: &structural::Definition) -> Kept {
+        let proof = structural::Proof::transform(
+            adapter.clone(),
+            Box::default(),
+            host::runtime::type_ref::Type::unit(),
+            None,
+            rawr_runtime::Span::NONE,
+        )
+        .expect("an adapter of no operands takes none");
+        let op = ExecutableOp::Witnessed(Box::new(WitnessedOp::new(
+            ExecutableOp::Imported { proof },
+            1,
+        )));
+        let lowered = [Lowered {
+            source: String::new(),
+            locations: Vec::new(),
+            ops: vec![op],
+            patterns: Vec::new(),
+            closures: Vec::new(),
+            declared: Vec::new(),
+            hidden: Hidden::default(),
+            instances: crate::lower_nominal::instance::Uses::default(),
+        }];
+        Kept {
+            key: [0; 32],
+            parts: super::Parts::new(),
+            adapters: adapters(&lowered),
+            applications: applications(&lowered),
+            lowered: lowered.into(),
+            uses: Box::default(),
+            dependencies: BTreeSet::new(),
+            outside: Outside::new(Vec::new(), Vec::new()),
+            looked: Box::default(),
+            parsed: None,
+        }
+    }
+
+    #[test]
+    fn a_kept_witnessed_op_is_reused_only_while_the_runner_admits_its_template_s_adapter() {
+        let definition = facade::Builder::new("structure", facade::Abi::new(1).unwrap())
+            .unwrap()
+            .finish()
+            .unwrap();
+        let owner = facade::Dependency::new(
+            &host::path::Path::parse("structure").unwrap(),
+            definition.fingerprint().clone(),
+        );
+        let mut engine = rawr_runtime::Engine::new();
+        engine.register_host_facade(definition).unwrap();
+        let adapter = structural::Definition::new(
+            owner,
+            "structure::Cell".into(),
+            [12; 32],
+            [13; 32],
+            [14; 32],
+            0,
+            [15; 32],
+            structural::Kind::Field { copy: true },
+        );
+        let kept = witnessed(&adapter);
+        assert!(
+            !kept.admitted(engine.host_registry()),
+            "a runner that lacks the adapter lowers the part again"
+        );
+        engine
+            .host_registry_mut()
+            .admit_structural(adapter, &mut host::TestImportAllocation::default())
+            .unwrap();
+        assert!(kept.admitted(engine.host_registry()));
+    }
+
+    /// A demand read is kept by its template and its fixed types (D1166.3):
+    /// a later reveal of the same program reuses it, and one whose
+    /// template's source changed reads it again.
+    #[test]
+    fn a_kept_demand_read_is_reused_until_its_templates_source_changes() {
+        let engine = rawr_runtime::Engine::new();
+        let mut lowerings = super::Lowerings::new();
+        // What a reveal of `text` finds of `f` at no fixed types, given a
+        // fresh read finds `fresh`.
+        let mut reveal = |text: &str, fresh: &str| {
+            let program =
+                rawr_resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
+                    .unwrap();
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+            let models = super::Models::new(
+                &program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
+            let key = program
+                .items()
+                .iter()
+                .find_map(|shell| shell.key.clone().filter(|key| key.name() == "f"))
+                .unwrap();
+            let node = crate::lower_nominal::demand::Node::new(
+                (&Default::default(), &models),
+                &key,
+                &[],
+                &[],
+                [0; 32],
+            );
+            let mut readings = super::Readings::open(&engine, &mut lowerings);
+            readings.begin(&program, &models);
+            let reading = super::Reading {
+                program: &program,
+                source: program.source().entry(),
+                key: &key,
+                purpose: super::Purpose::Demand(&node),
+            };
+            let found = readings
+                .read(
+                    reading,
+                    &models,
+                    &mut host::TestImportAllocation::default(),
+                    |_, _| {
+                        Ok(super::Found {
+                            templates: BTreeSet::from([key.renamed(fresh.into())]),
+                            ..super::Found::default()
+                        })
+                    },
+                )
+                .unwrap();
+            readings.succeeded(&program);
+            found
+                .templates
+                .into_iter()
+                .map(|key| key.name().to_string())
+                .collect::<Vec<_>>()
+        };
+        let text = "fn f() {}\nfn main() {}\n";
+        assert_eq!(reveal(text, "first"), ["first"]);
+        assert_eq!(reveal(text, "second"), ["first"], "nothing it read changed");
+        let edited = "fn f() { let _ = 1; }\nfn main() {}\n";
+        assert_eq!(
+            reveal(edited, "third"),
+            ["third"],
+            "its source's text changed"
+        );
+    }
+
+    #[test]
+    fn a_reused_check_keeps_the_expansion_sources_its_lowering_read() {
+        let project =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/tests"))
+                .join(format!("rawr-kept-reuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        let directory = rawr_import::expand::directory(&project);
+        std::fs::create_dir_all(&directory).unwrap();
+        let read = directory.join("call-a.rs");
+        let unread = directory.join("call-b.rs");
+        let text = "// call a1 {}\n((3) * 2)\n";
+        for path in [&read, &unread] {
+            std::fs::write(path, text).unwrap();
+        }
+        let engine = rawr_runtime::Engine::new();
+        let program =
+            rawr_resolve::resolve(engine.parse_unit("").unwrap(), engine.host_registry()).unwrap();
+        let runtime =
+            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+        let models = super::Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
+        let mut lowerings = super::Lowerings::new();
+        let source = program.source().entry();
+        // An earlier check lowered the source, reading `read`; this one
+        // reuses what it found and lowers nothing.
+        let mut checks = super::Checks::open(&engine, &mut lowerings, &program, &models).unwrap();
+        let key = checks.key(source, &program, std::iter::empty());
+        let identity = program.source().identity_at(source);
+        checks.earlier.insert(
+            identity.into(),
+            super::Checked {
+                key,
+                parts: super::Parts::new(),
+                uses: Box::default(),
+                dependencies: BTreeSet::new(),
+                outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
+                looked: Box::default(),
+            },
+        );
+        assert!(checks.reuse(identity, key, &models).is_some());
+        drop(checks);
+        rawr_import::expand::kept::prune(&project, lowerings.named()).unwrap();
+        assert!(read.is_file(), "the reused lowering's source stays");
+        assert!(!unread.exists());
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// A check keeps what it found of a source in rawr's home, where
+    /// another compiler's check, in another process, reuses it (#2698).
+    #[test]
+    fn a_check_reuses_what_another_compilers_check_kept_in_rawrs_home() {
+        let home = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/tests"))
+            .join(format!("rawr-kept-checks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let engine = rawr_runtime::Engine::new();
+        let program =
+            rawr_resolve::resolve(engine.parse_unit("").unwrap(), engine.host_registry()).unwrap();
+        let runtime =
+            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+        let models = super::Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
+        let source = program.source().entry();
+        let identity = program.source().identity_at(source);
+        let mut first = super::Lowerings::new();
+        first.store_checks(super::Disk::new(home.clone()));
+        let mut checks = super::Checks::open(&engine, &mut first, &program, &models).unwrap();
+        let key = checks.key(source, &program, std::iter::empty());
+        checks.keep(
+            identity,
+            key,
+            Vec::new(),
+            BTreeSet::new(),
+            Outside::new(Vec::new(), Vec::new()),
+            None,
+        );
+        drop(checks);
+        let mut second = super::Lowerings::new();
+        second.store_checks(super::Disk::new(home.clone()));
+        let mut checks = super::Checks::open(&engine, &mut second, &program, &models).unwrap();
+        assert!(checks.reuse(identity, key, &models).is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

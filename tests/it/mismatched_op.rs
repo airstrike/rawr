@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
-use rawr::resolve::Error;
-use rawr::resolve::compile;
+use rawr_resolve::Error;
+use rawr_resolve::compile;
 use rawr_runtime::{Engine, EvalAltResult, INT};
 
 #[test]

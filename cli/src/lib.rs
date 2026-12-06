@@ -178,9 +178,12 @@ fn binary_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, String> {
         Some(index) => PathBuf::from(&arguments[index]),
         None => std::env::current_dir().map_err(|error| error.to_string())?,
     };
-    let binary =
-        rawr::project::Target::binary(&start, &name, &mut rawr::project::cargo::Answers::new())
-            .map_err(|error| error.to_string())?;
+    let binary = rawr_resolve::project::Target::binary(
+        &start,
+        &name,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .map_err(|error| error.to_string())?;
     Ok(arguments
         .into_iter()
         .enumerate()
@@ -649,7 +652,7 @@ fn program(
     let loaded = base::load(
         path,
         base::Build::Program,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .and_then(|loaded| served(loaded, arguments, handed.as_ref()));
     match loaded {
@@ -667,7 +670,7 @@ fn on_web(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
     match base::load(
         path,
         base::Build::Program,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .and_then(|loaded| served(loaded, arguments, None))
     {
@@ -690,7 +693,7 @@ fn test(path: Option<&PathBuf>, arguments: &[OsString], options: &harness::Optio
     match base::load(
         path,
         base::Build::Test,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .and_then(|loaded| served(loaded, arguments, None))
     {
@@ -798,7 +801,7 @@ pub fn run_once(loaded: base::Loaded) -> ExitCode {
             program_stderr(&rawr_runtime::diagnostic::hooked(&report, "main"));
             // A profile's `panic = "abort"` aborts the process, as the
             // binary Cargo builds with it does.
-            if panic == rawr::project::cargo::Panic::Abort {
+            if panic == rawr_resolve::project::cargo::Panic::Abort {
                 #[cfg(unix)]
                 rawr_runtime::teller::finish();
                 std::process::abort();
@@ -927,7 +930,7 @@ fn doctor(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
             ),
         }
     }
-    match base::discover(path, &mut rawr::project::cargo::Answers::new()) {
+    match base::discover(path, &mut rawr_resolve::project::cargo::Answers::new()) {
         Ok(target) => println!("program: {}", target.source().path().display()),
         Err(report) => {
             println!("program: none found");

@@ -1,6 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::host::{self, facade, item, signature, type_ref};
 use rawr_runtime::{Engine, Position, capability, receiver};
 
@@ -131,7 +130,7 @@ fn a_call_of_a_module_without_its_function_names_the_import() {
     assert!(
         matches!(
             error.kind(),
-            compile::Kind::Resolution(resolve::Error::UnknownImport { path, .. })
+            compile::Kind::Resolution(rawr_resolve::Error::UnknownImport { path, .. })
                 if path == "api::widget::picker"
         ),
         "{error}"
@@ -658,7 +657,7 @@ pub fn finish() -> Value { builder().finish() }
     let error = Compiler::new(&engine).compile_executable(named).unwrap_err();
     assert!(matches!(
         error.kind(),
-        compile::Kind::Resolution(resolve::Error::UnknownType { name, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::UnknownType { name, .. })
             if name == "hidden::Builder"
     ));
     // rustc points at the segment that fails, as E0603 and E0425 do.
@@ -668,7 +667,7 @@ pub fn finish() -> Value { builder().finish() }
     let error = Compiler::new(&engine).compile_executable(imported).unwrap_err();
     assert!(matches!(
         error.kind(),
-        compile::Kind::Resolution(resolve::Error::UnknownImport { path, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::UnknownImport { path, .. })
             if path == "hidden::Builder"
     ));
     // rustc marks the whole import of an item its module lacks.

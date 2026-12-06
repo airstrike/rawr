@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::diagnostic::{Error, ExternalPosition, LabelKind, Report, Source, code};
 use rawr_runtime::{Engine, Position, Span};
 
@@ -72,7 +72,7 @@ fn duplicate_item_adapter_preserves_both_exact_spans() {
     assert_eq!(report.labels().len(), 2);
     assert_eq!(report.labels()[0].span(), error.primary_span());
     assert_eq!(report.labels()[1].span(), error.secondary_span().unwrap());
-    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr::resolve::Error::DuplicateItem { .. })));
+    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr_resolve::Error::DuplicateItem { .. })));
 }
 
 #[test]

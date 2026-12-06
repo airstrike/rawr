@@ -5,7 +5,7 @@
 //! makes `bf16`. A binding's signature then names the type, never a
 //! projection rawr's check would have to read through the crate.
 
-use crate::project::polyglot::{ModuleItem, Token};
+use rawr_resolve::project::polyglot::{ModuleItem, Token};
 
 /// How many projections deep a value is normalized: each step replaces a
 /// projection with an impl's value, which may be a projection again.
@@ -257,7 +257,7 @@ fn defaults(written: &str, name: &str, own: &Own) -> Vec<Option<String>> {
         let path = written.replacen("core::", "std::", 1);
         rawr_runtime::std_table::stable_trait(&path)
     } else {
-        crate::resolve::std_trait::anywhere(name)
+        rawr_resolve::std_trait::anywhere(name)
     };
     definition
         .and_then(rawr_runtime::std_table::item)

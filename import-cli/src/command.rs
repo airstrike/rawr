@@ -215,7 +215,7 @@ fn program(
     handed: Option<rawr_cli::events::Handed>,
 ) -> ExitCode {
     // What Cargo answered the load, which the run's owner keeps.
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let loaded = match rawr_cli::base::load(path, rawr_cli::base::Build::Program, &mut answers) {
         Ok(loaded) => loaded,
         Err(report) => return failure(&report),
@@ -297,7 +297,7 @@ fn tests(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
         }
     };
     // What Cargo answered the load, which the run's owner keeps.
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let loaded = match rawr_cli::base::load(path, rawr_cli::base::Build::Test, &mut answers) {
         Ok(loaded) => loaded,
         Err(report) => return failure(&report),

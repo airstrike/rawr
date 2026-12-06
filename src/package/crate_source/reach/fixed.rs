@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Node, Walk};
 use crate::package::crate_source::index::package::Kind;
 use crate::package::crate_source::index::scope::{Canonical, ImplId, ItemId, ModuleId, Resolved};
-use crate::project::polyglot::{self, Token};
+use rawr_resolve::project::polyglot::{self, Token};
 
 /// What starts the key of a trait object's plan among a module's impls
 /// (`dyn#Operation`), which no `impl#N` does.
@@ -1291,7 +1291,7 @@ fn written(text: &str, tokens: &[(Token<'_>, usize)]) -> Written {
 #[cfg(test)]
 mod tests {
     use super::{written, Written};
-    use crate::project::polyglot;
+    use rawr_resolve::project::polyglot;
 
     /// A written type is read as a path with its arguments, its lifetimes
     /// left out, and a reference or a trait object is no path.

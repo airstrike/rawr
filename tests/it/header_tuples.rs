@@ -1,6 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::host::{self, signature as host_signature, type_ref as host_type};
 use rawr_runtime::item::{self, type_ref};
 use rawr_runtime::{Engine, ParseErrorType};
@@ -34,7 +33,7 @@ fn tuple_members_resolve_normally_and_report_inner_failures() {
 
     assert!(matches!(
         error.kind(),
-        compile::Kind::Resolution(resolve::Error::UnknownType { name, .. }) if name == "Missing"
+        compile::Kind::Resolution(rawr_resolve::Error::UnknownType { name, .. }) if name == "Missing"
     ));
     assert_eq!(error.primary_span().start().position(), Some(40));
 }
@@ -46,7 +45,7 @@ fn singleton_tuple_types_are_positioned_unsupported_syntax() {
     assert!(
         matches!(
             error.kind(),
-            compile::Kind::Resolution(resolve::Error::TypeMismatch { expected, .. }) if expected == "i64"
+            compile::Kind::Resolution(rawr_resolve::Error::TypeMismatch { expected, .. }) if expected == "i64"
         ),
         "{error:?}"
     );

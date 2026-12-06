@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::api::files;
 
 use crate::package::eval;
-use crate::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::parser::ParseResult;
 use rawr_runtime::tokenizer::Token;
 use rawr_runtime::types::dynamic::Variant;
@@ -88,7 +88,7 @@ impl<'engine> Compiler<'engine> {
                 // in the walker and in anything compiled from the AST.
                 let positions = executable.positions();
                 let mut ast = executable.into_hosted_ast();
-                crate::resolve::lower_nominal::relocate(&mut ast, &mut |position| {
+                crate::lower_nominal::relocate(&mut ast, &mut |position| {
                     positions.located(position)
                 });
                 ast
@@ -340,7 +340,7 @@ impl<'engine> Compiler<'engine> {
     /// Compile one in-memory source this Engine already parsed (with
     /// [`Engine::parse_unit`]), naming its diagnostics by `source`: a host
     /// that judged the program from that parse (its
-    /// [`crate::layer::Facts::of_unit`]) compiles the same parse, in its
+    /// [`rawr_resolve::layer::Facts::of_unit`]) compiles the same parse, in its
     /// configuration: no feature and no target option holds.
     ///
     /// # Errors
@@ -830,9 +830,7 @@ impl<'engine> Compiler<'engine> {
             self.engine.freeze_exports(executable.host_dependencies());
             let positions = executable.positions();
             let (mut ast, signatures) = executable.into_hosted_parts();
-            crate::resolve::lower_nominal::relocate(&mut ast, &mut |position| {
-                positions.located(position)
-            });
+            crate::lower_nominal::relocate(&mut ast, &mut |position| positions.located(position));
             (ast, signatures)
         })
         .map_err(|error| error.rendered(identity, text))
@@ -853,7 +851,7 @@ impl<'engine> Compiler<'engine> {
                 source
             });
         // A script is a source outside any Cargo package.
-        let features = crate::project::cargo::outside_package();
+        let features = rawr_resolve::project::cargo::outside_package();
         let unit = self.engine.parse_unit_with(&source, &features)?;
         let identity = evidence
             .as_ref()
@@ -950,7 +948,7 @@ impl<'engine> Compiler<'engine> {
         snapshot: &crate::package::snapshot::Snapshot,
         parses: Option<&crate::package::Parses>,
     ) -> Result<(AST, crate::program::Positions), crate::package::Error> {
-        let mut answers = crate::project::cargo::Answers::new();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
         match parses {
             Some(parses) => crate::package::Graph::load_snapshot_reading(
                 self.engine,
@@ -984,8 +982,8 @@ impl<'engine> Compiler<'engine> {
     /// What Cargo answers is kept in `answers`.
     pub fn compile_package_executable(
         &self,
-        target: &crate::project::Target,
-        answers: &mut crate::project::cargo::Answers,
+        target: &rawr_resolve::project::Target,
+        answers: &mut rawr_resolve::project::cargo::Answers,
     ) -> Result<crate::program::Executable, crate::package::Error> {
         crate::package::compile::executable(self.engine, target, answers)
     }

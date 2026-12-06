@@ -19,8 +19,10 @@ pub fn run(path: Option<PathBuf>, pid: Option<u32>) -> ExitCode {
         Ok(path) => std::fs::canonicalize(&path).unwrap_or(path),
         Err(error) => return failed(&error),
     };
-    let target = match crate::base::discover(Some(&path), &mut rawr::project::cargo::Answers::new())
-    {
+    let target = match crate::base::discover(
+        Some(&path),
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    ) {
         Ok(target) => target,
         Err(report) => {
             crate::diagnostic::emit(&report);

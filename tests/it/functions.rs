@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
-use rawr::resolve::Category;
-use rawr::resolve::compile;
+use rawr_resolve::Category;
+use rawr_resolve::compile;
 use rawr_runtime::{Dynamic, Engine, FuncRegistration, INT, Module, NativeCallContext, ParseErrorType, Shared};
 
 #[test]

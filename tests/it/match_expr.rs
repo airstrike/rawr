@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 #[cfg(feature = "internals")]
 use rawr_runtime::{ASTNode, Expr};
 use rawr_runtime::{Engine, INT, Scope};
@@ -70,7 +70,7 @@ fn test_match_errors() {
     // As in Rust, a match on a number must cover every value, and a guarded
     // catch-all arm doesn't count.
     for script in ["let x = 1; match x { 1 => 123 }", "let x = 1; match x { 1 => 123, _ if true => 42 }"] {
-        assert!(matches!(Compiler::new(&engine).compile(script).unwrap_err().kind(), compile::Kind::Resolution(rawr::resolve::Error::NonExhaustive { .. })));
+        assert!(matches!(Compiler::new(&engine).compile(script).unwrap_err().kind(), compile::Kind::Resolution(rawr_resolve::Error::NonExhaustive { .. })));
     }
 }
 
@@ -171,7 +171,7 @@ fn test_match_ranges() {
             .compile_with_scope(&scope, "match x { 10..20 => 'q', 42.0 => 'x', _ => '-' }")
             .unwrap_err()
             .kind(),
-        compile::Kind::Resolution(rawr::resolve::Error::PatternMismatch { .. })
+        compile::Kind::Resolution(rawr_resolve::Error::PatternMismatch { .. })
     ));
     assert_eq!(
         Compiler::new(&engine)

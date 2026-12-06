@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::{Array, Dynamic, Engine, INT};
 use std::iter::FromIterator;
 
@@ -209,7 +209,7 @@ fn test_array_chaining() {
 
 #[test]
 fn test_array_index_types() {
-    use rawr::resolve::Error;
+    use rawr_resolve::Error;
 
     let engine = Engine::new();
 

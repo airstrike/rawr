@@ -18,7 +18,7 @@ use rawr_import::classify::representability::convert::Type;
 use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;
 use super::index::scope::Crates;
-use crate::resolve::imported_use::ImportedUse;
+use rawr_resolve::imported_use::ImportedUse;
 use rawr_runtime::{ImmutableString, Span};
 
 /// One use a round settled that the next round runs from source: its
@@ -266,8 +266,8 @@ pub(crate) fn by_signature(
 /// parameters, in its generics or its `where` clause, by a trait
 /// `asks_beyond_class` names.
 fn bounds_beyond_class(text: &str) -> bool {
-    use crate::project::polyglot::Token;
-    let tokens = crate::project::polyglot::placed(text);
+    use rawr_resolve::project::polyglot::Token;
+    let tokens = rawr_resolve::project::polyglot::placed(text);
     let Some(at) = tokens
         .iter()
         .position(|(token, _)| matches!(token, Token::Ident("fn", _)))
@@ -339,7 +339,7 @@ fn bounds_beyond_class(text: &str) -> bool {
                 Token::Punct(b'>' | b')') => depth -= 1,
                 Token::Punct(b',') if depth == 0 => break,
                 Token::Ident(bound, _)
-                    if depth == 0 && crate::resolve::lower_nominal::asks_beyond_class(bound) =>
+                    if depth == 0 && crate::lower_nominal::asks_beyond_class(bound) =>
                 {
                     return true;
                 }

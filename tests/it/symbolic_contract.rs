@@ -4,12 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::{package, project, reload};
+use rawr::{package, reload};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::classify;
 use rawr_import::extract;
 use rawr_import::process::Native;
+use rawr_resolve::project;
 use rawr_runtime::Engine;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -402,7 +403,7 @@ fn request(root: &Path, limits: &Limits) -> Request {
 }
 
 fn snapshot(engine: &Engine, source: &Path) -> reload::source::Snapshot {
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target = project::Target::discover(source, &mut answers).expect("fixture target discovers");
     let graph = package::Graph::load(engine, &target, &mut answers).expect("fixture package graph loads");
     let source = reload::source::Graph::from_package(&graph);

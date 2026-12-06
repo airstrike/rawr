@@ -1,6 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::{Engine, ParseErrorType, host};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +18,7 @@ fn compile_pass_fixtures_resolve_with_source_spans() {
         assert!(unit.items().iter().all(|item| !item.span().is_none()), "compile-pass fixture `{name}` contains an item without a source span");
 
         let item_spans = unit.items().iter().map(|item| item.span().to_string()).collect::<Vec<_>>().join(",");
-        let program = resolve::resolve(unit, &fixture_registry()).unwrap_or_else(|error| panic!("compile-pass fixture `{name}` did not resolve: {error}"));
+        let program = rawr_resolve::resolve(unit, &fixture_registry()).unwrap_or_else(|error| panic!("compile-pass fixture `{name}` did not resolve: {error}"));
 
         assert_eq!(program.source().text(), source);
 

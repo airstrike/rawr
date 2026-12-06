@@ -256,7 +256,7 @@ impl Parsed {
                 evidence = diagnostic(&program).ok_or_else(unreadable)?;
                 let compiled = engine
                     .parse_unit(&program)
-                    .map_err(rawr::resolve::compile::Error::from)
+                    .map_err(rawr_resolve::compile::Error::from)
                     .and_then(|unit| {
                         Compiler::new(&engine).compile_unit_with_positions(unit, evidence.clone())
                     });

@@ -105,7 +105,7 @@ impl Sources {
                 files: vec![(entry.clone(), text)],
                 entry,
                 on_disk: true,
-                features: crate::project::cargo::outside_package(),
+                features: rawr_resolve::project::cargo::outside_package(),
             });
         }
         let directory = entry.parent().unwrap_or(Path::new("/")).to_path_buf();
@@ -122,7 +122,7 @@ impl Sources {
             entry,
             files: sorted(files),
             on_disk: true,
-            features: crate::project::cargo::outside_package(),
+            features: rawr_resolve::project::cargo::outside_package(),
         })
     }
 
@@ -144,7 +144,7 @@ impl Sources {
             entry,
             files: sorted(files),
             on_disk: false,
-            features: crate::project::cargo::outside_package(),
+            features: rawr_resolve::project::cargo::outside_package(),
         }
     }
 

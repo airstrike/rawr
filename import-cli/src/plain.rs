@@ -146,7 +146,7 @@ impl crate::Profile for Plain {
 
     fn prepare(
         &self,
-        target: &rawr::project::Target,
+        target: &rawr_resolve::project::Target,
         mut graph: Option<rawr::package::Graph>,
         revision: rawr_import::supervisor::Revision,
         scope: &rawr_import::supervisor::snapshot::attempt::Scope,
@@ -693,7 +693,7 @@ fn opens_a_handle(failure: &str) -> bool {
 /// Resolve, extract, check and seal a program's runner with no host profile.
 fn prepare(
     build: rawr_cli::base::Build,
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     graph: Option<rawr::package::Graph>,
     revision: rawr_import::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
@@ -731,7 +731,7 @@ enum Round {
 )]
 fn prepare_resolving(
     build: rawr_cli::base::Build,
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     mut graph: Option<rawr::package::Graph>,
     revision: rawr_import::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
@@ -807,7 +807,7 @@ fn again(reason: impl std::fmt::Display) {
 )]
 fn prepare_round(
     build: rawr_cli::base::Build,
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     graph: Option<rawr::package::Graph>,
     revision: rawr_import::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
@@ -837,7 +837,7 @@ fn prepare_round(
     let graph = graph.or(loaded);
     // What Cargo answers the load and each round's check, the owner's when
     // one prepares.
-    let mut own_answers = rawr::project::cargo::Answers::new();
+    let mut own_answers = rawr_resolve::project::cargo::Answers::new();
     let mut graph = match graph {
         Some(graph) => graph,
         None => {

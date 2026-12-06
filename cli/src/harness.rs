@@ -32,7 +32,7 @@ struct Base {
     engine: Engine,
     scope: Scope<'static>,
     ast: AST,
-    target: rawr::project::Target,
+    target: rawr_resolve::project::Target,
     positions: Arc<rawr::program::Positions>,
 }
 

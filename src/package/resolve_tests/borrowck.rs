@@ -71,13 +71,14 @@ fn same_code(code: &str, recorded: &str) -> bool {
 }
 
 fn load(path: &Path) -> Result<crate::package::Graph, Verdict> {
-    let mut answers = crate::project::cargo::Answers::new();
-    let target =
-        crate::project::Target::discover(path, &mut answers).map_err(|error| Verdict::Other {
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(path, &mut answers).map_err(|error| {
+        Verdict::Other {
             code: "load".into(),
             line: 0,
             message: error.to_string(),
-        })?;
+        }
+    })?;
     crate::package::Graph::load(&Engine::new(), &target, &mut answers)
         .map_err(|error| verdict(&error))
 }
@@ -226,10 +227,9 @@ fn borrowck_differential() {
             continue;
         }
         let file = corpus().join(&path);
-        crate::resolve::borrowck::UNMODELED.with(|notes| notes.borrow_mut().clear());
+        rawr_resolve::borrowck::UNMODELED.with(|notes| notes.borrow_mut().clear());
         let rawr = frontend(&file);
-        let unmodeled =
-            crate::resolve::borrowck::UNMODELED.with(|notes| !notes.borrow().is_empty());
+        let unmodeled = rawr_resolve::borrowck::UNMODELED.with(|notes| !notes.borrow().is_empty());
         let outcome = match (&rawr, &rustc) {
             (Verdict::Other { .. }, _) => "not lowered by rawr",
             (Verdict::Borrow { code, line }, Recorded::Rejected(errors)) => {
@@ -317,13 +317,13 @@ fn borrowck_probe() {
     files.sort();
     let mut lines = String::new();
     for path in files {
-        crate::resolve::borrowck::UNMODELED.with(|notes| notes.borrow_mut().clear());
+        rawr_resolve::borrowck::UNMODELED.with(|notes| notes.borrow_mut().clear());
         let verdict = std::panic::catch_unwind(|| frontend(&path)).unwrap_or(Verdict::Other {
             code: "panic".into(),
             line: 0,
             message: String::new(),
         });
-        let unmodeled = crate::resolve::borrowck::UNMODELED.with(|notes| {
+        let unmodeled = rawr_resolve::borrowck::UNMODELED.with(|notes| {
             notes
                 .borrow()
                 .iter()

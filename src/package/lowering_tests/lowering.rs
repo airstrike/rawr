@@ -1,15 +1,12 @@
 //! Tests of the lowering's parent that compile their programs.
 
-use crate::package::Compiler;
-use crate::resolve;
-use crate::resolve::lower_nominal::fixtures::RequiredValue;
+use crate::lower_nominal::fixtures::RequiredValue;
 #[cfg(feature = "rust-import")]
-use crate::resolve::lower_nominal::fixtures::{
-    imported_facade, imported_program, symbolic_imported,
-};
-use crate::resolve::lower_nominal::{
+use crate::lower_nominal::fixtures::{imported_facade, imported_program, symbolic_imported};
+use crate::lower_nominal::{
     inference_metrics, model_clones, reset_inference_metrics, reset_model_clones,
 };
+use crate::package::Compiler;
 use rawr_runtime::host::{facade, item, signature, type_ref};
 use rawr_runtime::{host, receiver, Dynamic, Engine, OptimizationLevel, Shared};
 use std::fmt::Write as _;
@@ -37,7 +34,7 @@ pub fn run() {
     assert!(
         matches!(
             error.kind(),
-            crate::resolve::compile::Kind::Resolution(crate::resolve::Error::InvalidHostOperation {
+            rawr_resolve::compile::Kind::Resolution(rawr_resolve::Error::InvalidHostOperation {
                 reason,
                 ..
             }) if reason.contains("constructing it is not supported in Rawr yet")
@@ -114,7 +111,7 @@ fn counted() -> imported::Choice {
     let graph = crate::package::Graph::load_snapshot(
         &engine,
         &snapshot,
-        &mut crate::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .unwrap();
     let program = crate::package::resolution::resolve(graph, engine.host_registry())
@@ -310,7 +307,7 @@ fn user_cannot_spell_compiler_private_argument_temporaries() {
 
     assert!(matches!(
         error.kind(),
-        crate::resolve::compile::Kind::Resolution(resolve::Error::UnsupportedNominalSyntax {
+        rawr_resolve::compile::Kind::Resolution(rawr_resolve::Error::UnsupportedNominalSyntax {
             construct,
             ..
         }) if construct.message() == "compiler-private nominal intrinsic is not supported"

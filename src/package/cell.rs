@@ -1189,8 +1189,8 @@ pub fn main() -> iced::Result {
             "// rawr\n#[preview(name = \"Wide\", size = (400, 200))]\npub fn wide(n: &(i64, Option<String>)) -> i64 { let x = 3; 0 }\n",
         )
         .unwrap();
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let engine = rawr_runtime::Engine::new();
         let mut load = |cells: &Cells| {
             crate::package::Graph::load_with_cells(&engine, &target, cells, &mut answers)
@@ -1224,8 +1224,9 @@ pub fn main() -> iced::Result {
             include_str!("../../examples/scripts/cart.rs"),
         )
         .unwrap();
-        let mut answers = crate::project::cargo::Answers::new();
-        let cart = crate::project::Target::discover(root.join("cart.rs"), &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let cart =
+            rawr_resolve::project::Target::discover(root.join("cart.rs"), &mut answers).unwrap();
         let cells = Cells::new(root.join("cart"));
         let parsed =
             crate::package::Graph::load_with_cells(&engine, &cart, &cells, &mut answers).unwrap();

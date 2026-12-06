@@ -20,7 +20,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::package::manifest::rust::{Dependency, GitReference, Source};
-use crate::project::polyglot::{self, Token};
+use rawr_resolve::project::polyglot::{self, Token};
 use rawr_runtime::features::Enabled;
 use rawr_runtime::ImmutableString;
 
@@ -1121,7 +1121,7 @@ impl Graph {
             return Some(Rc::clone(text));
         }
         let features = Enabled::of_names(self.features(package).iter().map(String::as_str))
-            .with_target(crate::project::cargo::host_target().clone());
+            .with_target(rawr_resolve::project::cargo::host_target().clone());
         let read = stamp(file);
         let text: Rc<str> =
             polyglot::cfg_resolved(&std::fs::read_to_string(file).ok()?, &features).into();

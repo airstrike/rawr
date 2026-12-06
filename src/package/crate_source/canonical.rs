@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use super::index::package::{Kind, Package, Visibility};
-use crate::project::polyglot::{self, Token};
+use rawr_resolve::project::polyglot::{self, Token};
 use rawr_runtime::naming::{ITEMS, REGISTRY};
 
 /// The copy's format: a change to the text it generates takes a new one,

@@ -7551,8 +7551,8 @@ fn loaded_package(
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let mut answers = crate::project::cargo::Answers::new();
-    let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
     let graph = crate::package::Graph::load(&Engine::new(), &target, &mut answers)
         .unwrap_or_else(|error| panic!("{error}"));
     (root, graph)

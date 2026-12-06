@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::{Engine, Scope};
 
 #[derive(Clone)]
@@ -38,7 +38,7 @@ fn unavailable_item_lowering_is_a_positioned_compile_error() {
     let error = Compiler::new(&engine).compile("let answer = 42;\npub fn pending() { if true { 42 } }").unwrap_err();
 
     // As in Rust, an `if` without `else` has type `()`.
-    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr::resolve::Error::TypeMismatch { .. })));
+    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr_resolve::Error::TypeMismatch { .. })));
     assert_eq!(error.position().line(), Some(2));
     assert!(error.to_string().contains("expected `()`, found integer"), "{error}");
 }
@@ -50,7 +50,7 @@ fn canonical_compile_reports_duplicate_items_and_unknown_header_types() {
     let duplicate = Compiler::new(&engine).compile("struct Counter;\nstruct Counter;").unwrap_err();
     assert!(matches!(
         duplicate.kind(),
-        compile::Kind::Resolution(rawr::resolve::Error::DuplicateItem { name, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::DuplicateItem { name, .. })
             if name == "Counter"
     ));
     assert_eq!(duplicate.position().line(), Some(2));
@@ -58,7 +58,7 @@ fn canonical_compile_reports_duplicate_items_and_unknown_header_types() {
     let unknown = Compiler::new(&engine).compile("struct Envelope {\n    message: Missing,\n}").unwrap_err();
     assert!(matches!(
         unknown.kind(),
-        compile::Kind::Resolution(rawr::resolve::Error::UnknownType { name, .. })
+        compile::Kind::Resolution(rawr_resolve::Error::UnknownType { name, .. })
             if name == "Missing"
     ));
     assert_eq!(unknown.position().line(), Some(2));

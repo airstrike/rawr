@@ -212,8 +212,8 @@ fn resident_cold_retry_observes_fresh_sources_without_a_hot_begin() {
     let request = adapter.observe_and_start(Instant::now()).unwrap().unwrap();
     let mut lane = super::super::Lane::new(&fixture.root).unwrap();
     let revision = lane.revision().unwrap();
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(&fixture.root, &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(&fixture.root, &mut answers).unwrap();
     fixture.write("src/main.rs", "pub fn main( {");
     let source = rawr_runtime::diagnostic::Source::new("main.rs", "pub fn main( {").unwrap();
     let result = super::attempt(
@@ -481,8 +481,8 @@ impl Fixture {
     }
 
     fn graph(&self) -> rawr::package::Graph {
-        let mut answers = rawr::project::cargo::Answers::new();
-        let target = rawr::project::Target::discover(&self.root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&self.root, &mut answers).unwrap();
         rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap()
     }
 

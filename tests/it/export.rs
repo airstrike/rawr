@@ -2,7 +2,7 @@
 //! called from typed scripts through `Engine::compile` and `call_fn`.
 
 use rawr::package::Compiler;
-use rawr::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::{Engine, Exports, Scope};
 
 #[derive(Clone)]
@@ -154,7 +154,7 @@ fn export_rejects_the_wrong_receiver() {
 fn export_unknown_members_read_like_rustc() {
     let engine = engine();
     let error = Compiler::new(&engine).compile("use shop::Order;\nfn f(order: Order) -> i64 {\n    order.itmes\n}\n").unwrap_err();
-    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr::resolve::Error::UnknownMember { .. })));
+    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr_resolve::Error::UnknownMember { .. })));
     let display = error.to_string();
     assert!(display.starts_with("error[E0609]: no field `itmes` on type `Order`\n --> <script>:3:11"), "{display}");
     assert_eq!(format!("{error:?}"), display);

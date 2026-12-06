@@ -133,7 +133,7 @@ impl Snapshot {
     #[must_use]
     pub fn marked_root(&self) -> bool {
         self.read(&self.entry)
-            .is_some_and(crate::project::marker::is_marked)
+            .is_some_and(rawr_resolve::project::marker::is_marked)
     }
 
     pub(crate) fn read(&self, path: &Path) -> Option<&str> {

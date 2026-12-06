@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use rawr::layer::{Claims, Facts};
+use rawr_resolve::layer::{Claims, Facts};
 use rawr_runtime::diagnostic;
 use toml_edit::{DocumentMut, Item, Table};
 
@@ -545,19 +545,19 @@ mod tests {
         }
     }
 
-    fn facts(source: &str) -> rawr::layer::Facts {
+    fn facts(source: &str) -> rawr_resolve::layer::Facts {
         let path = std::env::temp_dir().join(format!(
             "rawr-claimed-{}-{}.rs",
             std::process::id(),
             source.len()
         ));
         std::fs::write(&path, source).unwrap();
-        let mut answers = rawr::project::cargo::Answers::new();
-        let target = rawr::project::Target::discover(&path, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&path, &mut answers).unwrap();
         let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
             .unwrap();
         std::fs::remove_file(path).unwrap();
-        rawr::layer::Facts::of(&graph.loaded())
+        rawr_resolve::layer::Facts::of(&graph.loaded())
     }
 
     #[test]

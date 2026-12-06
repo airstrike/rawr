@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::project::polyglot::{module_items, placed, ModuleItem, Token};
+use rawr_resolve::project::polyglot::{module_items, placed, ModuleItem, Token};
 
 /// The crate module's file `text` with only its generic items, its `use`
 /// declarations and its `macro_rules!` definitions at their places
@@ -82,9 +82,9 @@ pub(crate) fn text<S: AsRef<str>>(
 /// iced's `layout` has `mod limits; pub use limits::Limits;`, needn't
 /// resolve from the program module.
 pub(crate) fn without_reexports(text: &str) -> String {
-    let tokens = crate::project::polyglot::placed(text);
+    let tokens = rawr_resolve::project::polyglot::placed(text);
     let mut kept = text.to_owned();
-    for item in crate::project::polyglot::module_items(text, &tokens) {
+    for item in rawr_resolve::project::polyglot::module_items(text, &tokens) {
         if item.keyword != "use" || !super::bound::public(&tokens, &item) {
             continue;
         }
@@ -108,10 +108,10 @@ pub(crate) fn without_reexports(text: &str) -> String {
 /// at `use iced_winit::core;`.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn reexports(text: &str) -> (String, String) {
-    let tokens = crate::project::polyglot::placed(text);
+    let tokens = rawr_resolve::project::polyglot::placed(text);
     let mut public = String::new();
     let mut every = String::new();
-    for item in crate::project::polyglot::module_items(text, &tokens) {
+    for item in rawr_resolve::project::polyglot::module_items(text, &tokens) {
         if item.keyword != "use" {
             continue;
         }
@@ -143,8 +143,8 @@ pub(crate) fn in_own_item(text: &str, at: usize) -> bool {
     if text.rfind(APPENDED).is_some_and(|start| at >= start) {
         return false;
     }
-    let tokens = crate::project::polyglot::placed(text);
-    crate::project::polyglot::module_items(text, &tokens)
+    let tokens = rawr_resolve::project::polyglot::placed(text);
+    rawr_resolve::project::polyglot::module_items(text, &tokens)
         .into_iter()
         .any(|item| item.keyword != "use" && item.bytes.contains(&at))
 }
@@ -162,8 +162,8 @@ pub(crate) fn in_own_item(text: &str, at: usize) -> bool {
     allow(dead_code, reason = "only a Cargo package's check refuses bindings")
 )]
 pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
-    let tokens = crate::project::polyglot::placed(text);
-    let item = crate::project::polyglot::module_items(text, &tokens)
+    let tokens = rawr_resolve::project::polyglot::placed(text);
+    let item = rawr_resolve::project::polyglot::module_items(text, &tokens)
         .into_iter()
         .find(|item| item.keyword == "use" && item.bytes.contains(&at))?;
     refused_import_in(text, &tokens, &item.bytes, at)
@@ -174,11 +174,11 @@ pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
 /// its text.
 fn refused_import_in(
     text: &str,
-    tokens: &[(crate::project::polyglot::Token<'_>, usize)],
+    tokens: &[(rawr_resolve::project::polyglot::Token<'_>, usize)],
     bytes: &std::ops::Range<usize>,
     at: usize,
 ) -> Option<String> {
-    use crate::project::polyglot::Token;
+    use rawr_resolve::project::polyglot::Token;
     // A glob rawr appends after the module's text ([`APPENDED`]), as its
     // registry's, is never the module's own import to refuse.
     if text.rfind(APPENDED).is_some_and(|start| at >= start) {
@@ -241,10 +241,10 @@ fn refused_import_in(
 /// The byte range of each name in a group of the `use` at `bytes`, by
 /// `tokens`: `B` and `C` of `use a::{B, c::C};`'s `c::C`, and `c::C` itself.
 fn group_names(
-    tokens: &[(crate::project::polyglot::Token<'_>, usize)],
+    tokens: &[(rawr_resolve::project::polyglot::Token<'_>, usize)],
     bytes: &std::ops::Range<usize>,
 ) -> Vec<std::ops::Range<usize>> {
-    use crate::project::polyglot::Token;
+    use rawr_resolve::project::polyglot::Token;
     let mut names = Vec::new();
     // Where the name open in each group so far starts.
     let mut open: Vec<Option<usize>> = Vec::new();
@@ -284,7 +284,7 @@ fn group_names(
 /// its other imports, and a binding that needed the refused one fails and
 /// is refused on its own.
 pub(crate) fn without_refused_imports(text: &str, refused: &dyn Fn(&str) -> bool) -> String {
-    let tokens = crate::project::polyglot::placed(text);
+    let tokens = rawr_resolve::project::polyglot::placed(text);
     let blank = |kept: &mut String, bytes: std::ops::Range<usize>| {
         let spaces = text[bytes.clone()]
             .chars()
@@ -296,7 +296,7 @@ pub(crate) fn without_refused_imports(text: &str, refused: &dyn Fn(&str) -> bool
         kept.replace_range(bytes, &spaces);
     };
     let mut kept = text.to_owned();
-    for item in crate::project::polyglot::module_items(text, &tokens) {
+    for item in rawr_resolve::project::polyglot::module_items(text, &tokens) {
         if item.keyword != "use" {
             continue;
         }
@@ -338,11 +338,11 @@ pub(crate) fn without_unheld_reexports(
     text: &str,
     unheld: &std::collections::BTreeSet<String>,
 ) -> String {
-    use crate::project::polyglot::Token;
+    use rawr_resolve::project::polyglot::Token;
     if unheld.is_empty() {
         return text.to_owned();
     }
-    let tokens = crate::project::polyglot::placed(text);
+    let tokens = rawr_resolve::project::polyglot::placed(text);
     let blank = |kept: &mut String, bytes: std::ops::Range<usize>| {
         let spaces = text[bytes.clone()]
             .chars()
@@ -367,7 +367,7 @@ pub(crate) fn without_unheld_reexports(
         last.filter(|name| !matches!(*name, "self" | "_"))
     };
     let mut kept = text.to_owned();
-    for item in crate::project::polyglot::module_items(text, &tokens) {
+    for item in rawr_resolve::project::polyglot::module_items(text, &tokens) {
         if item.keyword != "use" {
             continue;
         }
@@ -410,9 +410,9 @@ pub(crate) fn without_unheld_reexports(
 /// crate restricts would name what no other crate can (harfrust's
 /// `pub(crate) use cache::LookupCache;`). A glob stays.
 pub(crate) fn without_unused_imports(text: &str) -> String {
-    use crate::project::polyglot::Token;
-    let tokens = crate::project::polyglot::placed(text);
-    let items = crate::project::polyglot::module_items(text, &tokens);
+    use rawr_resolve::project::polyglot::Token;
+    let tokens = rawr_resolve::project::polyglot::placed(text);
+    let items = rawr_resolve::project::polyglot::module_items(text, &tokens);
     let uses = items
         .iter()
         .filter(|item| item.keyword == "use")

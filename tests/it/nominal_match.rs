@@ -1,6 +1,6 @@
 use rawr::package::Compiler;
-use rawr::resolve::Category;
-use rawr::resolve::compile;
+use rawr_resolve::Category;
+use rawr_resolve::compile;
 #[cfg(feature = "internals")]
 use rawr_runtime::{ASTNode, EnumCase, Expr, Stmt};
 use rawr_runtime::{Dynamic, Engine, Position, Scope, host};

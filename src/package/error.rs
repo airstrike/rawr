@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use crate::resolve::compile;
+use rawr_resolve::compile;
 use rawr_runtime::{diagnostic, ImmutableString, ParseError, Span};
 
 /// Stable package-compilation failure family.
@@ -68,10 +68,10 @@ enum Kind {
     Resolution {
         primary: usize,
         secondary: Option<usize>,
-        error: crate::resolve::Error,
+        error: rawr_resolve::Error,
     },
     Compilation {
-        evidence: crate::resolve::LoweringEvidence,
+        evidence: rawr_resolve::LoweringEvidence,
         error: compile::Error,
     },
     #[cfg(feature = "rust-import")]
@@ -200,7 +200,7 @@ impl Error {
 
     pub(crate) fn compilation(
         sources: Box<[diagnostic::Source]>,
-        evidence: crate::resolve::LoweringEvidence,
+        evidence: rawr_resolve::LoweringEvidence,
         error: compile::Error,
     ) -> Self {
         Self {
@@ -330,7 +330,7 @@ impl Error {
     #[must_use]
     pub fn rust_expansions(&self) -> Vec<rawr_import::expand::Item> {
         let Kind::Resolution {
-            error: crate::resolve::Error::ExpansionRequired { items, .. },
+            error: rawr_resolve::Error::ExpansionRequired { items, .. },
             ..
         } = &self.kind
         else {
@@ -393,7 +393,7 @@ impl Error {
             },
             _ => return None,
         };
-        let crate::resolve::Error::MacroExpansionRequired { call, .. } = error else {
+        let rawr_resolve::Error::MacroExpansionRequired { call, .. } = error else {
             return None;
         };
         serde_json::from_slice(call).ok()
@@ -511,7 +511,7 @@ impl Error {
     /// single-file compiler's refusal of a file module.
     pub(crate) fn into_file_error(self) -> compile::Error {
         let refused = |span: Span| {
-            compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
+            compile::Error::from(rawr_resolve::Error::UnsupportedNominalSyntax {
                 construct: "file modules require project/package compilation".into(),
                 source: span,
             })
@@ -520,9 +520,9 @@ impl Error {
             Kind::Parse { error, .. } => error.into(),
             Kind::Resolution { error, .. } => error.into(),
             Kind::Compilation { evidence, error } => match evidence {
-                crate::resolve::LoweringEvidence::Original(_) => error,
-                crate::resolve::LoweringEvidence::Generated { span, .. } => error.at(span.start()),
-                crate::resolve::LoweringEvidence::Unmapped(_) => {
+                rawr_resolve::LoweringEvidence::Original(_) => error,
+                rawr_resolve::LoweringEvidence::Generated { span, .. } => error.at(span.start()),
+                rawr_resolve::LoweringEvidence::Unmapped(_) => {
                     error.at(rawr_runtime::Position::NONE)
                 }
             },
@@ -531,13 +531,13 @@ impl Error {
             }
             Kind::Module {
                 message, primary, ..
-            } => compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
-                construct: crate::resolve::Unsupported::said(message),
+            } => compile::Error::from(rawr_resolve::Error::UnsupportedNominalSyntax {
+                construct: rawr_resolve::Unsupported::said(message),
                 source: primary.span,
             }),
             Kind::Manifest { message, span, .. } => {
-                compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
-                    construct: crate::resolve::Unsupported::said(message),
+                compile::Error::from(rawr_resolve::Error::UnsupportedNominalSyntax {
+                    construct: rawr_resolve::Unsupported::said(message),
                     source: span,
                 })
             }
@@ -593,19 +593,19 @@ impl Error {
                 primary,
                 secondary,
                 error,
-            } => crate::resolve::report::resolution_report_with_sources(
+            } => rawr_resolve::report::resolution_report_with_sources(
                 self.sources[*primary].clone(),
                 secondary.map(|source| self.sources[source].clone()),
                 error,
             ),
             Kind::Compilation { evidence, error } => match evidence {
-                crate::resolve::LoweringEvidence::Original(source) => {
+                rawr_resolve::LoweringEvidence::Original(source) => {
                     error.report(self.sources[source.index()].clone())
                 }
-                crate::resolve::LoweringEvidence::Generated { source, span } => {
+                rawr_resolve::LoweringEvidence::Generated { source, span } => {
                     error.report_at(self.sources[source.index()].clone(), *span)
                 }
-                crate::resolve::LoweringEvidence::Unmapped(reason) => {
+                rawr_resolve::LoweringEvidence::Unmapped(reason) => {
                     Ok(error.report_unpositioned(reason.clone()))
                 }
             },
@@ -647,8 +647,8 @@ impl Error {
 /// A failure with no position in the file, as the single-file compiler
 /// reports it.
 fn refused_message(message: String) -> compile::Error {
-    compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
-        construct: crate::resolve::Unsupported::said(message),
+    compile::Error::from(rawr_resolve::Error::UnsupportedNominalSyntax {
+        construct: rawr_resolve::Unsupported::said(message),
         source: Span::NONE,
     })
 }
@@ -730,7 +730,7 @@ mod tests {
         );
         let failure = Error::compilation(
             sources,
-            crate::resolve::LoweringEvidence::Unmapped(
+            rawr_resolve::LoweringEvidence::Unmapped(
                 "generated diagnostic has no origin proof".into(),
             ),
             error.into(),

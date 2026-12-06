@@ -585,7 +585,7 @@ impl Snapshot {
     pub fn reread(&self, editable: impl Fn(&Path) -> bool) -> Option<Self> {
         let decided = |text: &str| {
             (
-                crate::project::marker::is_marked(text),
+                rawr_resolve::project::marker::is_marked(text),
                 package::entry::attribute(text),
             )
         };
@@ -597,7 +597,8 @@ impl Snapshot {
             }
             let contents = fs::read(&file.path).ok()?;
             if file.path == self.entry
-                && !std::str::from_utf8(&contents).is_ok_and(crate::project::marker::is_marked)
+                && !std::str::from_utf8(&contents)
+                    .is_ok_and(rawr_resolve::project::marker::is_marked)
             {
                 return None;
             }
@@ -901,8 +902,8 @@ mod tests {
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("Cargo.toml"), "[package]\nname = \"roles\"\n").unwrap();
         fs::write(root.join("src/main.rs"), "// rawr\npub fn main() {}\n").unwrap();
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                 .unwrap();
@@ -966,8 +967,8 @@ mod tests {
                 "[package]\nname = \"app\"\n[workspace]\n",
             );
             write(project.join("src/main.rs"), "// rawr\npub fn main() {}\n");
-            let mut answers = crate::project::cargo::Answers::new();
-            let target = crate::project::Target::discover(&project, &mut answers).unwrap();
+            let mut answers = rawr_resolve::project::cargo::Answers::new();
+            let target = rawr_resolve::project::Target::discover(&project, &mut answers).unwrap();
             let graph =
                 crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                     .unwrap();
@@ -1073,8 +1074,8 @@ mod tests {
             "// rawr\npub fn edge() -> i64 { 1 }\n",
         )
         .unwrap();
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                 .unwrap();
@@ -1101,8 +1102,8 @@ mod tests {
         fs::write(root.join("Cargo.toml"), "[package]\nname = \"inline\"\n").unwrap();
         let main = "// rawr\nmod toast {\n    pub fn edge() -> i64 { 1 }\n}\npub fn main() {}\n";
         fs::write(root.join("src/main.rs"), main).unwrap();
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                 .unwrap();
@@ -1139,8 +1140,8 @@ mod tests {
         let _cleanup = Cleanup(root.clone());
         fs::write(root.join("Cargo.toml"), "[package]\nname = \"refused\"\n").unwrap();
         fs::write(root.join("src/main.rs"), "// rawr\npub fn main() {}\n").unwrap();
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                 .unwrap();
@@ -1183,8 +1184,8 @@ mod tests {
         let _cleanup = Cleanup(root.clone());
         fs::write(root.join("Cargo.toml"), "[package]\nname = \"reread\"\n").unwrap();
         fs::write(root.join("src/main.rs"), "// rawr\npub fn main() {}\n").unwrap();
-        let mut answers = crate::project::cargo::Answers::new();
-        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
         let graph =
             crate::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
                 .unwrap();

@@ -117,7 +117,7 @@ impl<'source> Script<'source> {
             Err(_) => return None,
         };
         let block = lead.frontmatter?;
-        let marked = rawr::project::marker::is_marked(source);
+        let marked = rawr_resolve::project::marker::is_marked(source);
         let start = if marked {
             source[lead.source..]
                 .find('\n')
