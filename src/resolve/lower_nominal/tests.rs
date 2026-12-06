@@ -115,7 +115,7 @@ fn two_functions_crate_opaque_outputs_are_two_types() {
         .clone();
     let engine = Engine::new_raw();
     let program = resolve::resolve(engine.parse_unit("").unwrap(), &host::Registry::new()).unwrap();
-    let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
     let models = Models::new(
         &program,
         runtime,
@@ -200,7 +200,7 @@ fn spelled_two_ways(test: impl FnOnce(&Models, [Ty; 3])) {
     );
     let engine = Engine::new_raw();
     let program = resolve::resolve(engine.parse_unit("").unwrap(), &registry).unwrap();
-    let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
     let models = Models::new(&program, runtime, Shared::new(registry), &engine);
     test(&models, [public, source, other]);
 }
@@ -1884,8 +1884,8 @@ fn recursive_member_schema_changes_invalidate_retained_values() {
         .unwrap();
     let old_generation = crate::program::GenerationId::issue();
     let new_generation = crate::program::GenerationId::issue();
-    let old_runtime = crate::program::model::new(old_generation, &old);
-    let new_runtime = crate::program::model::new(new_generation, &new);
+    let old_runtime = crate::resolve::model::new(old_generation, &old);
+    let new_runtime = crate::resolve::model::new(new_generation, &new);
     let old_models = Models::new(
         &old,
         old_runtime,

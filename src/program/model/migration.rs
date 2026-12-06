@@ -801,8 +801,8 @@ mod tests {
     fn rewritten(old: &str, new: &str, name: &str, fields: Vec<Dynamic>) -> (String, Vec<Dynamic>) {
         let (old, new) = (resolved(old), resolved(new));
         let (running, next) = (
-            super::super::new(GenerationId::issue(), &old),
-            super::super::new(GenerationId::issue(), &new),
+            crate::resolve::model::new(GenerationId::issue(), &old),
+            crate::resolve::model::new(GenerationId::issue(), &new),
         );
         let definition = definition(&old, name);
         let identity = type_def::Identity::Script(definition.key().clone());
@@ -862,8 +862,8 @@ mod tests {
         let old = resolved("struct Held2698 { level: i64 }\nfn main() {}\n");
         let new = resolved("struct Held2698 { level: i64, step: i64 }\nfn main() {}\n");
         let (running, next) = (
-            super::super::new(GenerationId::issue(), &old),
-            super::super::new(GenerationId::issue(), &new),
+            crate::resolve::model::new(GenerationId::issue(), &old),
+            crate::resolve::model::new(GenerationId::issue(), &new),
         );
         let definition = definition(&old, "Held2698");
         let identity = type_def::Identity::Script(definition.key().clone());

@@ -114,7 +114,7 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
     let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
     let program =
         resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
-    let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
     let models =
         super::models::Models::new(&program, runtime, engine.host_registry().share(), &engine);
     let native = super::interface::Native::new(&program, &models.host);
@@ -253,7 +253,7 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
         }
     }
     let held = held.unwrap();
-    let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
+    let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
     let models =
         super::models::Models::new(&program, runtime, engine.host_registry().share(), &engine);
     let native = super::interface::Native::new(&program, &models.host);

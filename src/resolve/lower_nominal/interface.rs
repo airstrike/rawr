@@ -2793,7 +2793,7 @@ mod tests {
         disk: Option<&mut Disk>,
     ) -> Interface {
         let program = program(engine, text);
-        let runtime = crate::program::model::new(crate::program::GenerationId::issue(), &program);
+        let runtime = crate::resolve::model::new(crate::program::GenerationId::issue(), &program);
         let models = Models::new(&program, runtime, engine.host_registry().share(), engine);
         let native = Native::new(&program, &models.host);
         Interface::new(engine, &program, &models, remembered, disk, &native, None).unwrap()

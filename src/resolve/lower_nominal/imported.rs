@@ -38,8 +38,8 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     mut kept: Option<&mut kept::Lowerings>,
     refused: &dyn Fn(&Error) -> bool,
 ) -> Result<ImportedOutput, crate::resolve::ImportedFailure> {
-    let runtime = crate::program::model::mirroring(
-        crate::program::model::new(crate::program::GenerationId::issue(), program),
+    let runtime = crate::resolve::model::mirroring(
+        crate::resolve::model::new(crate::program::GenerationId::issue(), program),
         program,
         host,
     );
@@ -573,8 +573,8 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
             continue;
         }
         crate::package::compile::steps::next("reveal › opaque outputs");
-        let runtime = crate::program::model::mirroring(
-            crate::program::model::new(crate::program::GenerationId::issue(), program),
+        let runtime = crate::resolve::model::mirroring(
+            crate::resolve::model::new(crate::program::GenerationId::issue(), program),
             program,
             host,
         );
@@ -1517,8 +1517,8 @@ pub(super) fn body_templates<A: crate::host::ImportAllocation>(
             break;
         }
         crate::package::compile::steps::next("reveal › erased bodies round");
-        let runtime = crate::program::model::mirroring(
-            crate::program::model::new(crate::program::GenerationId::issue(), program),
+        let runtime = crate::resolve::model::mirroring(
+            crate::resolve::model::new(crate::program::GenerationId::issue(), program),
             program,
             host,
         );
@@ -2138,8 +2138,8 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         .collect::<BTreeSet<_>>();
     {
         crate::package::compile::steps::next("reveal › instance round: models and interface");
-        let runtime = crate::program::model::mirroring(
-            crate::program::model::new(crate::program::GenerationId::issue(), program),
+        let runtime = crate::resolve::model::mirroring(
+            crate::resolve::model::new(crate::program::GenerationId::issue(), program),
             program,
             host,
         );

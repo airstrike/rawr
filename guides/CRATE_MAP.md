@@ -347,7 +347,7 @@ The `extern crate` aliases live in generated code (see "Generated code").
 | `path` | runtime | `item` and `type_def` build `program::Path`. |
 | `schema` | runtime | `KindParts.schema`, `host::projection`, `host::structural` and `future::runtime` hold `schema::Fingerprint`. `Manifest::from_program` moved up to `resolve::model::manifest`. |
 | `construction` | runtime | `types::nominal` returns `construction::Error`. |
-| `model` | runtime | `types::nominal`, `host::runtime`, `place::statics` and `island` read `Model` and `model::island`, and `Model` stores resolved types in its fields. `Model::new` and `Model::mirroring` move up to `resolve::model`. |
+| `model` | runtime | `types::nominal`, `host::runtime`, `place::statics` and `island` read `Model` and `model::island`, and `Model` stores resolved types in its fields. `Model::new` and `Model::mirroring` moved up to `resolve::model` (done): the runtime's `Model::new` takes the declared types (`Declared`, `Layout`, `Field`, `Variant`) and the universe's `Crossed` names, then `with_associated`, `with_members`, `with_inputs` and `with_mirrored`, so the members read from the partly built model come after it. |
 | `hosted` | runtime | It names only `host`, `future::facade` and `origin`. `AST.host` then needs no cut. |
 | `authority` | runtime | `island::Shared` holds `Authority`. |
 | `executable` | runtime: the type, its readers and its assembly | `Authority` holds an `Executable`. The runtime assembles it from the one bundle the compile pipeline mints. `collect_callables` moves up to `resolve::model`, and the constructors that drive the lowering go to `rawr-package`. |
@@ -477,7 +477,7 @@ accessor.
 | `parse` | `resolve::resolve` | done: it was a doc link; `Unit`'s doc says the compiler resolves it | 8 |
 | `host::item` | `resolve::macro_rules::Rules` | move down | 5 |
 | `host::runtime::type_ref`, `program::model`, `program::model::island`, `program::signatures` | `resolve::type_ref::{Type, Target, Argument, is_native_trait, substitute_parameters}` | move down (`resolved`) | 5 |
-| `program::model` | `resolve::{Program, item::Kind}` (`Model::new`, `Model::mirroring`) | move up: both become free functions in `resolve::model`, which builds a `Model` from the parts it read (D1170.2) | 8 |
+| `program::model` | `resolve::{Program, item::Kind}` (`Model::new`, `Model::mirroring`) | done: `resolve::model::{new, mirroring}` build a `Model` from the parts they read, over the runtime's staged constructor (D1170.2) | 8 |
 | `program::model`, `crossing` | `lower_nominal::{counted, cell, range, is_cell}` | move down | 5 |
 | `host::value` | `lower_nominal::equal_value` | move down | 5 |
 | `host` | `package::crate_source::REGISTRY` | move down (`naming`) | 5 |
@@ -544,7 +544,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 | `host::family` | `classify::representability::ownership` | the contract crate | 9 |
 | `host::facade` | `classify::representability::signature::Outputs` | move up: the function that reads it converts a facade plan and goes to `rawr-package` | 9 |
 | `host::defined` | `surface::opaque::declared` | the contract crate (a function of `&str`) | 9 |
-| `program::model` (`Model::new`) | `universe::enabled` | move up with `Model::new` (`resolve::model`) | 8 |
+| `program::model` (`Model::new`) | `universe::enabled` | done: moved up with `Model::new` (`resolve::model::new`'s `crossing`) | 8 |
 | `crossing` | `universe::set` | move up: `rawr-package` calls it where the runtime called it, or the runtime keeps its own flag that `rawr-package` reads | 9 |
 
 ### `rawr-resolve`'s edges
@@ -596,7 +596,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 
 The runtime names 24 distinct importer paths, 103 times, in 13 files: 101
 in `host`, 1 in `crossing` and 1 in a `future` test. A read in
-`program::model` (`universe::enabled`) goes up with `Model::new` in
+`program::model` (`universe::enabled`) went up with `Model::new` in
 Phase 8. The rest fall into three groups.
 
 1. **The facade plan's image** (`surface::facade::image::{Image, Facade,

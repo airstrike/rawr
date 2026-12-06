@@ -8635,7 +8635,7 @@ mod tests {
                     .map(|field| value_for_type(program, &field.ty))
                     .collect();
                 let identity = type_def::Identity::Script(definition.key().clone());
-                let model = program::model::new(program::GenerationId::issue(), program);
+                let model = crate::resolve::model::new(program::GenerationId::issue(), program);
                 let proof = model
                     .prove_struct(&identity, definition.schema(), fields)
                     .unwrap();
@@ -8657,7 +8657,7 @@ mod tests {
                 let identity = type_def::Identity::Script(definition.key().clone());
                 let variant =
                     crate::types::nominal::variant::Id::from_name(&item.variants[variant].name);
-                let model = program::model::new(program::GenerationId::issue(), program);
+                let model = crate::resolve::model::new(program::GenerationId::issue(), program);
                 let proof = model
                     .prove_enum(&identity, definition.schema(), &variant, Default::default())
                     .unwrap();
