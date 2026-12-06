@@ -534,11 +534,6 @@ impl Proof {
         &self.aliases
     }
 
-    /// Borrow generated support-only extension ABI proofs.
-    pub const fn extension_abis(&self) -> &[contract::ExtensionAbi] {
-        &self.abis
-    }
-
     /// Borrow generated support-only operation endpoint proofs.
     pub(crate) const fn operation_endpoints(&self) -> &[contract::OperationEndpoint] {
         &self.endpoints

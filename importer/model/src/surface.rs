@@ -531,12 +531,6 @@ impl Snapshot {
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
-
-    /// Independently inspect retained snapshot entry and file ownership.
-    #[must_use]
-    pub const fn driver_retained_usage(&self) -> (usize, usize) {
-        (self.1.items, self.1.bytes)
-    }
 }
 
 impl SnapshotBuilder {
@@ -914,18 +908,6 @@ impl<'contract, B> Compiler<'contract, B> {
                 .get_or_init(|| self_members(self.contract))
                 .contains(&implementation)
         })
-    }
-
-    /// Bind the exact selected profile projection rule used only to prove a
-    /// mapper-bearing invocation. This does not install a facade projection.
-    pub fn with_event_projection_rules(
-        mut self,
-        rules: crate::profile::contract::EventProjectionRules,
-    ) -> Result<Self, Error> {
-        if self.event_projection.replace(rules).is_some() {
-            return Err(Error::InstanceMismatch);
-        }
-        Ok(self)
     }
 
     /// Retain one checked symbolic consuming-builder replay. No native receiver
@@ -2247,12 +2229,6 @@ impl<B> Demand<Sealed, B> {
     #[must_use]
     pub fn canonical_bytes(&self) -> &[u8] {
         &self.canonical
-    }
-
-    /// Inspect the cumulative sealed lineage at the driver audit boundary.
-    #[must_use]
-    pub const fn driver_retained_usage(&self) -> (usize, usize) {
-        self._allocation.driver_usage()
     }
 }
 

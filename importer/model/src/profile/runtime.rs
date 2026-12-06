@@ -31,19 +31,6 @@ pub trait Runtime: Send + 'static {
 }
 
 impl Prepare<'_> {
-    /// Bind read-only preparation context to already-sealed generation evidence.
-    pub const fn from_generation(
-        key: crate::supervisor::GenerationKey,
-        snapshot: crate::surface::Snapshot,
-        profile: &super::Proof,
-    ) -> Prepare<'_> {
-        Prepare {
-            key,
-            snapshot,
-            profile,
-        }
-    }
-
     /// Return the complete generation identity.
     #[must_use]
     pub const fn key(&self) -> crate::supervisor::GenerationKey {

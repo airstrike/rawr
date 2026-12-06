@@ -1893,38 +1893,6 @@ impl Plan {
         Ok(plan)
     }
 
-    /// Verify one complete intended facade surface without installing or
-    /// publishing it into a production engine.
-    #[cfg(feature = "test-fixtures")]
-    pub fn verify_exact_surface(
-        bytes: &[u8],
-        root: &str,
-        expected_types: &[&str],
-        expected_items: &[&str],
-        rejected_paths: &[&str],
-    ) -> Result<(), super::Error> {
-        let plan = Self::decode(bytes)?;
-        let mut facades = plan.facades().filter(|facade| facade.root() == root);
-        let facade = facades.next().ok_or(super::Error::InstanceMismatch)?;
-        if facades.next().is_some()
-            || facade.types().len() != expected_types.len()
-            || facade.items().len() != expected_items.len()
-            || expected_types
-                .iter()
-                .any(|path| !facade.types().any(|ty| ty.path() == *path))
-            || expected_items
-                .iter()
-                .any(|path| !facade.items().any(|item| item.path() == *path))
-            || rejected_paths.iter().any(|path| {
-                facade.types().any(|ty| ty.path() == *path)
-                    || facade.items().any(|item| item.path() == *path)
-            })
-        {
-            return Err(super::Error::InstanceMismatch);
-        }
-        Ok(())
-    }
-
     /// Iterate exact facade roots in canonical order.
     pub fn facades(&self) -> impl ExactSizeIterator<Item = &Facade> {
         self.facades.iter()

@@ -619,21 +619,6 @@ impl Contract<Classified> {
             .contains_selector(outcome.identity().selector(), selected.selector())
             .then_some(selected))
     }
-
-    /// Check one exact selector against an alias-bound classified identity
-    /// without allocating the selected identity.
-    #[must_use]
-    pub fn accepts(
-        &self,
-        base: &rawr_import_vocabulary::surface::identity::Identity,
-        selector: &rawr_identity::Selector,
-    ) -> bool {
-        self.outcome(base).is_some_and(|outcome| {
-            outcome
-                .representability()
-                .contains_selector(outcome.identity().selector(), selector)
-        })
-    }
 }
 
 impl Usage {
@@ -788,11 +773,6 @@ impl Allocation {
     /// what an earlier check retained charges again.
     #[must_use]
     pub const fn retained_usage(&self) -> (usize, usize) {
-        (self.usage.items, self.usage.bytes)
-    }
-
-    #[must_use]
-    pub const fn driver_usage(&self) -> (usize, usize) {
         (self.usage.items, self.usage.bytes)
     }
 

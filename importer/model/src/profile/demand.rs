@@ -250,11 +250,6 @@ impl Demand {
         self.sources.iter()
     }
 
-    /// Iterate demanded support-only extension ABI proofs.
-    pub fn extension_abis(&self) -> impl ExactSizeIterator<Item = &contract::ExtensionAbi> {
-        self.abis.iter()
-    }
-
     /// Iterate demanded support-only operation endpoints.
     pub fn operation_endpoints(
         &self,

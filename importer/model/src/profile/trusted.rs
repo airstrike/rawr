@@ -167,10 +167,6 @@ impl<'a> Contract<'a> {
     pub fn projections(self) -> impl ExactSizeIterator<Item = &'a contract::Projection> {
         self.value.projections()
     }
-    /// Borrow owned extension abis data.
-    pub fn extension_abis(self) -> impl ExactSizeIterator<Item = &'a contract::ExtensionAbi> {
-        self.value.extension_abis()
-    }
     /// Borrow owned operation endpoints data.
     pub fn operation_endpoints(
         self,
@@ -210,10 +206,6 @@ impl<'a> Demand<'a> {
     /// Borrow owned projections data.
     pub fn projections(self) -> impl ExactSizeIterator<Item = &'a contract::Projection> {
         self.value.projections()
-    }
-    /// Borrow owned extension abis data.
-    pub fn extension_abis(self) -> impl ExactSizeIterator<Item = &'a contract::ExtensionAbi> {
-        self.value.extension_abis()
     }
     /// Borrow owned operation endpoints data.
     pub fn operation_endpoints(

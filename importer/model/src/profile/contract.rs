@@ -417,11 +417,6 @@ impl Contract {
         self.sources.iter()
     }
 
-    /// Iterate exact support-only extension ABI proofs.
-    pub fn extension_abis(&self) -> impl ExactSizeIterator<Item = &ExtensionAbi> {
-        self.abis.iter()
-    }
-
     /// Iterate exact support-only operation endpoints.
     pub fn operation_endpoints(&self) -> impl ExactSizeIterator<Item = &OperationEndpoint> {
         self.endpoints.iter()
@@ -656,11 +651,6 @@ impl ProjectionSourceSite {
     /// Borrow the exact Widget trait definition identity.
     pub const fn widget_trait_evidence(&self) -> &[u8; 32] {
         self.widget_trait.digest()
-    }
-    /// Return the Widget implementation evidence that authorizes the
-    /// generated hook (the projection is the Widget's own `_boxed`).
-    pub const fn implementation(&self) -> Evidence {
-        self.widget
     }
     /// Borrow the exact target AliasTarget selector.
     pub const fn target_selector(&self) -> &[u8; 32] {
