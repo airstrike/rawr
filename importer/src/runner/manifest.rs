@@ -90,7 +90,11 @@ impl File {
 }
 
 impl Entry {
-    pub(crate) const fn new(identity: [u8; 32], signature: [u8; 32], arguments: u32) -> Self {
+    /// The row of the operation `identity`, whose generated call has
+    /// `signature` and takes `arguments` positional values. A row alone
+    /// holds no invariant: the manifest that holds it is validated whole.
+    #[must_use]
+    pub const fn new(identity: [u8; 32], signature: [u8; 32], arguments: u32) -> Self {
         Self {
             identity,
             signature,

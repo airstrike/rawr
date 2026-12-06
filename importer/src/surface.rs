@@ -238,8 +238,10 @@ pub struct Demand<P: Phase, B> {
     phase: std::marker::PhantomData<fn() -> P>,
 }
 
-/// Consumed demand parts available only to the generated-bridge transform.
-pub(crate) struct Request<B> {
+/// A sealed demand's parts, consumed into one generation request: the
+/// generator reads its plans, uses and surface identity through the plain
+/// readers below and holds nothing else of it.
+pub struct Request<B> {
     pub(crate) _brand: B,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) runner: Option<runner::Inputs>,
@@ -253,6 +255,26 @@ pub(crate) struct Request<B> {
     pub(crate) canonical: Box<[u8]>,
     pub(crate) fingerprint: Fingerprint,
     pub(crate) allocation: crate::contract::Allocation,
+}
+
+impl<B> Request<B> {
+    /// The adapters' plans, in the order the runner's table holds them.
+    #[must_use]
+    pub fn plans(&self) -> &[adapter::Plan] {
+        &self.plans
+    }
+
+    /// The sorted, deduplicated symbolic uses the plans serve.
+    #[must_use]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// The bridge-surface identity, independent of Rawr body bytes.
+    #[must_use]
+    pub const fn fingerprint(&self) -> Fingerprint {
+        self.fingerprint
+    }
 }
 
 #[cfg(feature = "test-fixtures")]

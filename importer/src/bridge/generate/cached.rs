@@ -205,7 +205,7 @@ impl Product {
         if crate::progress::verbose() {
             crate::process::say("rawr-import: no kept overlay; rendering the runner's sources");
         }
-        let signatures = super::Signatures::of(&key.request.plans).map_err(transform)?;
+        let signatures = super::Signatures::of(key.request.plans()).map_err(transform)?;
         let rendered = super::render(&key.request, &key.native, key.profile.value(), &signatures)
             .map_err(transform)?;
         let expected = super::expected(&key.request, &rendered, &signatures).map_err(transform)?;
@@ -237,7 +237,7 @@ impl Product {
         key: super::super::GenerationRequestKey<B>,
         chain: node::Chain,
     ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, super::request::Error> {
-        let signatures = super::Signatures::of(&key.request.plans)?;
+        let signatures = super::Signatures::of(key.request.plans())?;
         let parts = self.parts();
         let expected = super::expected_kept(&key.request, &parts, &self.digests, &signatures)?;
         if expected.aggregate != self.aggregate || expected.entries != self.entries {
@@ -457,7 +457,7 @@ mod tests {
         let source =
             crate::bridge::generate::encode_sources(&[("src/main.rs".into(), SOURCE.to_vec())])
                 .expect("the overlay runner sources frame");
-        let signatures = crate::bridge::generate::Signatures::of(&key.request.plans)
+        let signatures = crate::bridge::generate::Signatures::of(key.request.plans())
             .expect("the overlay runner plans sign");
         let expected = crate::bridge::generate::expected_parts(
             &key.request,

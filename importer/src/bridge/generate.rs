@@ -8742,7 +8742,7 @@ pub fn runner<B: crate::surface::Runner>(
 pub(crate) fn materialize<B: crate::surface::Runner>(
     key: super::GenerationRequestKey<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-    let signatures = Signatures::of(&key.request.plans)?;
+    let signatures = Signatures::of(key.request.plans())?;
     let product = render(&key.request, &key.native, key.profile.value(), &signatures)?;
     let actual = expected(&key.request, &product, &signatures)?;
     assemble(key, product.parts(), actual, None, &signatures)
@@ -8797,9 +8797,9 @@ fn assemble<B: crate::surface::Runner>(
     let _type_paths = TypePaths::install(facade.as_ref());
     let mut entries = Vec::new();
     entries
-        .try_reserve_exact(key.request.plans.len())
+        .try_reserve_exact(key.request.plans().len())
         .map_err(|_| request::Error::Allocation)?;
-    for (plan, signature) in key.request.plans.iter().zip(signatures.iter()) {
+    for (plan, signature) in key.request.plans().iter().zip(signatures.iter()) {
         entries.push(crate::runner::manifest::Entry::new(
             *plan.identity().as_bytes(),
             *signature,
@@ -8817,7 +8817,7 @@ fn assemble<B: crate::surface::Runner>(
     )?;
     // Each variant's matchers, after the entries the inventory pairs with
     // plans one to one.
-    for (plan, signature) in key.request.plans.iter().zip(signatures.iter()) {
+    for (plan, signature) in key.request.plans().iter().zip(signatures.iter()) {
         for matcher in matchers(plan) {
             entries.push(crate::runner::manifest::Entry::new(
                 matcher.identity(plan),
@@ -8898,12 +8898,12 @@ fn render<B: crate::surface::Runner>(
     let mut sources = Vec::new();
     let mut spans = Vec::new();
     spans
-        .try_reserve_exact(request.plans.len())
+        .try_reserve_exact(request.plans().len())
         .map_err(|_| request::Error::Allocation)?;
     let members = render_source(
-        &request.plans,
+        request.plans(),
         signatures,
-        request.fingerprint,
+        request.fingerprint(),
         profile,
         request.compile_snapshot(),
         request.facade_plan(),
@@ -8954,7 +8954,7 @@ fn expected<B>(
     product: &Product,
     signatures: &Signatures,
 ) -> Result<Expected, request::Error> {
-    if product.spans.len() != request.plans.len() {
+    if product.spans.len() != request.plans().len() {
         return Err(request::drift("adapter span cardinality"));
     }
     expected_parts(
@@ -9029,7 +9029,7 @@ fn expected_digested<B>(
 ) -> Result<Expected, request::Error> {
     let mut entry_hasher = Sha256::new();
     entry_hasher.update(b"rawr.import.generated-entries/v1");
-    for (plan, signature) in request.plans.iter().zip(signatures.iter()) {
+    for (plan, signature) in request.plans().iter().zip(signatures.iter()) {
         entry_hasher.update(plan.identity().as_bytes());
         entry_hasher.update(signature);
         entry_hasher.update(arguments(plan)?.to_le_bytes());

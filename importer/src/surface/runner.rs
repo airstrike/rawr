@@ -63,14 +63,18 @@ impl<B> Demand<Sealed, B> {
 }
 
 impl<B: Runner> Request<B> {
-    pub(crate) fn compile_snapshot(&self) -> bool {
+    /// Whether the runner compiles the program's snapshot: the owned
+    /// inputs' choice, or else the runner's callback.
+    pub fn compile_snapshot(&self) -> bool {
         match &self.runner {
             Some(inputs) => inputs.compile_snapshot,
             None => self._brand.compile_snapshot(),
         }
     }
 
-    pub(crate) fn facade_plan(&self) -> Option<&[u8]> {
+    /// The facade's bindings plan the runner renders: the owned inputs'
+    /// copy, or else the runner's callback's.
+    pub fn facade_plan(&self) -> Option<&[u8]> {
         match &self.runner {
             Some(inputs) => Some(&inputs.facade),
             None => self._brand.facade_plan(),

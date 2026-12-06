@@ -52,14 +52,14 @@ impl<B> Serialize for Borrowed<'_, B> {
         // rather than searched for at each span (#1832).
         let plans: BTreeMap<[u8; 32], &surface::adapter::Plan> = self
             .request
-            .plans
+            .plans()
             .iter()
             // The first of an identity, as a search finds it.
             .rev()
             .map(|plan| (*plan.identity().as_bytes(), plan))
             .collect();
         let mut entries = BTreeMap::<[u8; 32], Vec<&surface::Entry>>::new();
-        for entry in &self.request.entries {
+        for entry in self.request.entries() {
             entries
                 .entry(*entry.identity().as_bytes())
                 .or_default()
@@ -67,7 +67,7 @@ impl<B> Serialize for Borrowed<'_, B> {
         }
         let entries_of = |identity: &[u8; 32]| entries.get(identity).map_or(&[][..], Vec::as_slice);
         let mut count = 0_usize;
-        for plan in &self.request.plans {
+        for plan in self.request.plans() {
             count = count.saturating_add(match plan.builder_steps() {
                 Some(steps) => steps.len(),
                 None => entries_of(plan.identity().as_bytes()).len(),
