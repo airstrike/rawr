@@ -1,5 +1,6 @@
 //! Promotion of parsed Rawr units into opaque resolved programs.
 
+pub(crate) mod assembly;
 pub(crate) mod attribute;
 pub(crate) mod block;
 pub(crate) mod borrowck;

@@ -1497,23 +1497,18 @@ impl<'a> Resolver<'a> {
         let natives = self
             .resolve_natives(root_types.as_ref())
             .map_err(|failure| self.passed().unwrap_or(failure))?;
+        let declarations = std::mem::take(&mut self.type_declarations);
+        let evidence = std::mem::take(&mut self.evidence);
+        let editions = std::mem::take(&mut self.editions);
+        #[cfg(feature = "rust-import")]
+        let mirrors = std::mem::take(&mut self.mirrors);
+        #[cfg(feature = "rust-import")]
+        let own = std::mem::take(&mut self.own);
         // A unit the pass went on past left its types declared and no
         // shell of them.
-        crate::resolve::steps::next("resolve › definitions");
         let went_past = self
             .tolerated
             .is_some_and(|(_, others)| !others.borrow().is_empty());
-        let definitions = finish_definitions(
-            std::mem::take(&mut self.type_declarations),
-            &shells,
-            self.host,
-            &self.expanded,
-            went_past,
-        )
-        .map_err(|error| {
-            self.passed()
-                .unwrap_or_else(|| Failure::from_located(error))
-        })?;
         let unimported = |error: LocatedError| {
             let failure = Failure::from_located(error);
             let placement =
@@ -1546,23 +1541,6 @@ impl<'a> Resolver<'a> {
             }
             _ => Err(failure),
         };
-        crate::resolve::steps::next("resolve › methods");
-        let methods = super::resolve_methods(
-            &mut shells,
-            &definitions,
-            self.host,
-            &mut super::Past::new(&mut keep),
-        );
-        if let Some(passed) = self.passed() {
-            return Err(passed);
-        }
-        let (methods, builtin_methods, checked_defaults, std_traits) = methods
-            .map_err(unimported)?
-            .expect("a pass that went past an item keeps its failure");
-        crate::resolve::steps::next("resolve › functions");
-        super::elided_lifetimes(&shells).map_err(unimported)?;
-        super::resolve_functions(&mut shells).map_err(unimported)?;
-        crate::resolve::steps::next("resolve › assembling the program");
         scripts.sort_by_key(|(source, ..)| source.index());
         let source_maps = scripts
             .iter()
@@ -1587,21 +1565,17 @@ impl<'a> Resolver<'a> {
             .map(|package| package.features().clone())
             .unwrap_or_default();
         let workspace = entry.and_then(|package| package.workspace().cloned());
-        let program = Program {
+        let parts = super::assembly::Parts {
             #[cfg(feature = "rust-import")]
-            native: self.native,
-            package: self.package,
+            native: self.native.clone(),
+            package: self.package.clone(),
             source: program::Source::from_graph(
                 program::source::Id::from_index(self.entry_source.index()),
                 source_maps,
-                self.evidence,
+                evidence,
             ),
-            items: shells.into_boxed_slice(),
-            types: definitions.into_boxed_slice(),
-            methods: methods.into_boxed_slice(),
-            builtin_methods: builtin_methods.into_boxed_slice(),
-            checked_defaults: checked_defaults.into_boxed_slice(),
-            std_traits,
+            items: shells,
+            declarations,
             qualified_functions: qualified_calls.functions,
             qualified_owners: qualified_calls.owners,
             qualified_aliases: qualified_calls.aliases,
@@ -1611,31 +1585,41 @@ impl<'a> Resolver<'a> {
             trait_names,
             entry_crate,
             #[cfg(feature = "rust-import")]
-            mirrors: self.mirrors,
+            mirrors,
             #[cfg(feature = "rust-import")]
             native_root: self.native_root,
             #[cfg(feature = "rust-import")]
-            own: self.own,
+            own,
             crates: prelude,
             features,
-            editions: self.editions,
+            editions,
             workspace,
             aliases,
             scripts,
-            instances: super::Instances {
-                #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-                natives,
-                ..super::Instances::default()
-            },
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            natives,
             lexical,
-            placements,
+            placements: placements.clone(),
             macros,
         };
-        super::validate_invocation_storage(&program).map_err(Failure::from_located)?;
-        super::infinite::Layouts::of(&program)
-            .reject()
-            .map_err(Failure::from_located)?;
-        Ok(program)
+        let passes = super::assembly::Passes {
+            host: self.host,
+            expanded: &self.expanded,
+            went_past,
+            keep: &mut keep,
+        };
+        Program::assemble(parts, passes).map_err(|unfinished| match unfinished {
+            super::assembly::Unfinished::Definitions(error) => self
+                .passed()
+                .unwrap_or_else(|| Failure::from_located(error)),
+            super::assembly::Unfinished::Items(error) => {
+                self.passed().unwrap_or_else(|| unimported(error))
+            }
+            super::assembly::Unfinished::WentPast => self
+                .passed()
+                .expect("a pass that went past a unit or an item keeps its failure"),
+            super::assembly::Unfinished::Invalid(error) => Failure::from_located(error),
+        })
     }
 
     /// The first failure of a unit or an item the pass went on past
@@ -6524,49 +6508,6 @@ fn qualify_bounds(
         }
         generic.bounds = bounds.into_boxed_slice();
     }
-}
-
-/// The definitions of `declarations`, each with the schema and the
-/// capabilities its item in `items` gives. When the pass `went_past` a
-/// unit, a type of that unit has no item, and has no definition either:
-/// the pass fails with the unit's failure.
-fn finish_definitions(
-    declarations: Vec<type_def::Declaration>,
-    items: &[item::Shell],
-    host: &rawr_runtime::host::Registry,
-    expanded: &crate::resolve::derive::Expanded,
-    went_past: bool,
-) -> Result<Vec<type_def::Definition>, LocatedError> {
-    let mut schemas = BTreeMap::new();
-    let capabilities = crate::resolve::derive::resolve(items, host, expanded)?;
-    for shell in items {
-        match &shell.kind {
-            item::Kind::Struct(item) => {
-                schemas.insert(item.definition, super::model::struct_schema(item));
-            }
-            item::Kind::Enum(item) => {
-                schemas.insert(item.definition, super::model::enum_schema(item));
-            }
-            item::Kind::Use(_)
-            | item::Kind::Impl(_)
-            | item::Kind::Trait(_)
-            | item::Kind::Function(_) => {}
-        }
-    }
-    Ok(declarations
-        .into_iter()
-        .filter_map(|declaration| {
-            let Some(schema) = schemas.remove(&declaration.id()) else {
-                assert!(
-                    went_past,
-                    "each predeclared package type resolves exactly one schema: {declaration:?}"
-                );
-                return None;
-            };
-            let capability_set = capabilities[&declaration.id()];
-            Some(declaration.resolve(schema, capability_set))
-        })
-        .collect())
 }
 
 impl Failure {
