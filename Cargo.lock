@@ -1106,7 +1106,8 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 name = "custom_root"
 version = "0.1.0"
 dependencies = [
- "rawr",
+ "rawr-package",
+ "rawr-runtime",
 ]
 
 [[package]]
@@ -4500,38 +4501,24 @@ dependencies = [
 name = "rawr"
 version = "0.5.24"
 dependencies = [
- "ahash",
- "annotate-snippets",
- "arbitrary",
- "bitflags 2.13.1",
  "document-features",
- "futures-core",
- "getrandom 0.3.4",
  "image-webp",
  "js-sys",
- "libc",
- "num-traits",
- "once_cell",
- "proc-macro2",
+ "rawr-identity",
  "rawr-import",
- "rawr-toml-edit",
- "rawr_codegen",
+ "rawr-import-model",
+ "rawr-import-vocabulary",
+ "rawr-location",
+ "rawr-lower",
+ "rawr-package",
+ "rawr-resolve",
+ "rawr-runtime",
  "rmp-serde",
- "rust_decimal",
  "rustyline",
- "self_cell",
- "serde",
  "serde_json",
- "sha2",
  "smallvec",
- "smartstring",
- "stacker",
- "syn 2.0.119",
- "thin-vec",
  "thiserror 2.0.19",
- "unicode-xid",
  "wasm-bindgen",
- "web-time",
 ]
 
 [[package]]
@@ -4550,6 +4537,9 @@ dependencies = [
  "rawr",
  "rawr-location",
  "rawr-notify",
+ "rawr-package",
+ "rawr-resolve",
+ "rawr-runtime",
  "rawr-toml-edit",
  "rawr-tui",
  "rawr-watch",
@@ -4577,11 +4567,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawr-host-sources"
+version = "0.5.24"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "rawr-hot"
 version = "0.5.24"
 dependencies = [
  "futures-channel",
  "futures-core",
+]
+
+[[package]]
+name = "rawr-identity"
+version = "0.5.24"
+dependencies = [
+ "serde",
+ "sha2",
 ]
 
 [[package]]
@@ -4601,11 +4606,14 @@ dependencies = [
  "percent-encoding",
  "rawr-canonical",
  "rawr-directory",
+ "rawr-identity",
  "rawr-import",
+ "rawr-import-model",
+ "rawr-import-vocabulary",
  "rawr-location",
+ "rawr-std-table",
  "rawr-toml",
  "rawr-toml-edit",
- "rmp-serde",
  "rustix 1.1.4",
  "semver",
  "serde",
@@ -4626,10 +4634,71 @@ dependencies = [
  "nix 0.27.1",
  "rawr",
  "rawr-cli",
+ "rawr-host-sources",
  "rawr-import",
+ "rawr-import-generate",
+ "rawr-import-model",
+ "rawr-import-vocabulary",
  "rawr-location",
+ "rawr-package",
+ "rawr-resolve",
+ "rawr-runtime",
  "rawr-watch",
  "serde_json",
+ "thiserror 2.0.19",
+]
+
+[[package]]
+name = "rawr-import-driver"
+version = "0.5.24"
+dependencies = [
+ "libc",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "serde_stacker",
+ "sha2",
+]
+
+[[package]]
+name = "rawr-import-generate"
+version = "0.5.24"
+dependencies = [
+ "rawr-identity",
+ "rawr-import",
+ "rawr-import-model",
+ "rawr-import-vocabulary",
+ "rawr-location",
+ "rawr-std-table",
+ "rawr-toml-edit",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "rawr-import-model"
+version = "0.5.24"
+dependencies = [
+ "memchr",
+ "rawr-identity",
+ "rawr-import-vocabulary",
+ "rawr-std-table",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+]
+
+[[package]]
+name = "rawr-import-vocabulary"
+version = "0.5.24"
+dependencies = [
+ "rawr-identity",
+ "rawr-std-table",
+ "serde",
+ "serde_json",
+ "sha2",
  "thiserror 2.0.19",
 ]
 
@@ -4638,14 +4707,34 @@ name = "rawr-location"
 version = "0.5.24"
 dependencies = [
  "rawr-toml-edit",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
 ]
 
 [[package]]
 name = "rawr-lock-bench"
 version = "0.1.0"
 dependencies = [
- "rawr",
- "rawr-import",
+ "rawr-import-model",
+ "rawr-package",
+ "rawr-runtime",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "rawr-lower"
+version = "0.5.24"
+dependencies = [
+ "ahash",
+ "rawr-identity",
+ "rawr-import-vocabulary",
+ "rawr-resolve",
+ "rawr-runtime",
+ "rawr-toml-edit",
+ "rmp-serde",
+ "serde",
  "serde_json",
  "sha2",
 ]
@@ -4679,6 +4768,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawr-package"
+version = "0.5.24"
+dependencies = [
+ "ahash",
+ "futures-core",
+ "once_cell",
+ "rawr-identity",
+ "rawr-import-model",
+ "rawr-import-vocabulary",
+ "rawr-location",
+ "rawr-lower",
+ "rawr-resolve",
+ "rawr-runtime",
+ "rawr-std-table",
+ "rawr-toml-edit",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+]
+
+[[package]]
 name = "rawr-play"
 version = "0.5.24"
 dependencies = [
@@ -4690,6 +4802,9 @@ dependencies = [
  "hyper-util",
  "libc",
  "rawr",
+ "rawr-package",
+ "rawr-resolve",
+ "rawr-runtime",
  "rawr-snippet",
  "rawr-toml-edit",
  "reqwest",
@@ -4704,11 +4819,56 @@ name = "rawr-reload"
 version = "0.5.24"
 
 [[package]]
+name = "rawr-resolve"
+version = "0.5.24"
+dependencies = [
+ "rawr-identity",
+ "rawr-import-vocabulary",
+ "rawr-runtime",
+ "serde",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
+name = "rawr-runtime"
+version = "0.5.24"
+dependencies = [
+ "ahash",
+ "annotate-snippets",
+ "arbitrary",
+ "bitflags 2.13.1",
+ "document-features",
+ "getrandom 0.3.4",
+ "libc",
+ "num-traits",
+ "once_cell",
+ "proc-macro2",
+ "rawr-identity",
+ "rawr-std-table",
+ "rawr_codegen",
+ "rust_decimal",
+ "self_cell",
+ "serde",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "smartstring",
+ "stacker",
+ "syn 2.0.119",
+ "thin-vec",
+ "thiserror 2.0.19",
+ "unicode-xid",
+ "web-time",
+]
+
+[[package]]
 name = "rawr-snippet"
 version = "0.1.0"
-dependencies = [
- "rawr",
-]
+
+[[package]]
+name = "rawr-std-table"
+version = "0.5.24"
 
 [[package]]
 name = "rawr-toml"
@@ -4750,8 +4910,11 @@ name = "rawr-watch"
 version = "0.5.24"
 dependencies = [
  "rawr",
- "rawr-import",
+ "rawr-import-model",
  "rawr-notify",
+ "rawr-package",
+ "rawr-resolve",
+ "rawr-runtime",
  "rustix 1.1.4",
 ]
 
@@ -4762,7 +4925,9 @@ dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
  "js-sys",
- "rawr",
+ "rawr-package",
+ "rawr-resolve",
+ "rawr-runtime",
  "rawr-snippet",
  "wasm-bindgen",
  "web-sys",
@@ -4774,7 +4939,8 @@ version = "0.5.24"
 dependencies = [
  "proc-macro2",
  "quote",
- "rawr",
+ "rawr-package",
+ "rawr-runtime",
  "syn 2.0.119",
  "trybuild",
 ]
@@ -4957,7 +5123,8 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 name = "rules"
 version = "0.1.0"
 dependencies = [
- "rawr",
+ "rawr-package",
+ "rawr-runtime",
 ]
 
 [[package]]

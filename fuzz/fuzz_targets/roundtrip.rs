@@ -13,8 +13,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rawr::grain::{Compiler, Program, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::grain::{Compiler, Program, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 /// Both sides must be budgeted identically, or a script that runs out of
 /// operations on one and not the other reads as a divergence.
@@ -53,7 +53,9 @@ fn rendered(value: &Dynamic) -> String {
 /// A run reduced to something two of them can be compared on, scope included:
 /// a VM that produced the right value while leaving the scope a different
 /// shape has still got it wrong, and that is how the slot model fails.
-fn outcome(run: impl FnOnce(&mut Scope) -> Result<Dynamic, Box<rawr::EvalAltResult>>) -> String {
+fn outcome(
+    run: impl FnOnce(&mut Scope) -> Result<Dynamic, Box<rawr_runtime::EvalAltResult>>,
+) -> String {
     let mut scope = Scope::new();
     let result = run(&mut scope);
     let scope: Vec<String> = scope
@@ -70,9 +72,9 @@ fn outcome(run: impl FnOnce(&mut Scope) -> Result<Dynamic, Box<rawr::EvalAltResu
         Err(err)
             if matches!(
                 *err,
-                rawr::EvalAltResult::ErrorTooManyOperations(..)
-                    | rawr::EvalAltResult::ErrorStackOverflow(..)
-                    | rawr::EvalAltResult::ErrorTooManyVariables(..)
+                rawr_runtime::EvalAltResult::ErrorTooManyOperations(..)
+                    | rawr_runtime::EvalAltResult::ErrorStackOverflow(..)
+                    | rawr_runtime::EvalAltResult::ErrorTooManyVariables(..)
             ) =>
         {
             "budget".to_string()
@@ -83,7 +85,7 @@ fn outcome(run: impl FnOnce(&mut Scope) -> Result<Dynamic, Box<rawr::EvalAltResu
 
 fuzz_target!(|source: String| {
     let engine = engine();
-    let Ok(ast) = engine.compile(&source) else {
+    let Ok(ast) = rawr_package::Compiler::new(&engine).compile(&source) else {
         return;
     };
 

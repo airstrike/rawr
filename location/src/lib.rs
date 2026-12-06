@@ -5,12 +5,20 @@
 //! project, and `<target>/rawr/members/<path>` for a workspace member
 //! ([`rawr_directory`]). A target directory several workspaces share keeps
 //! each one's under `<target>/rawr/projects/<name>-<key>`. `cargo clean`
-//! removes it.
+//! removes it. What Rawr shares across projects lives in its home's envs
+//! ([`env`]).
+
+pub mod canonical;
+pub mod copy;
+pub mod env;
+mod here;
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use toml_edit::DocumentMut;
+
+pub use here::{checkouts_here, outputs_here, rawr_directory_here, resolutions};
 
 /// The project's Cargo target directory: `CARGO_TARGET_DIR`, then
 /// `CARGO_BUILD_TARGET_DIR`, then `build.target-dir` from the Cargo config files
@@ -63,8 +71,9 @@ fn configured_target_directory<'a>(
 }
 
 /// The project's Cargo build directory, where Cargo keeps intermediate
-/// artifacts: `CARGO_BUILD_BUILD_DIR`, then `build.build-dir` from the Cargo
-/// config files, else the target directory. `{workspace-root}` and
+/// artifacts: `CARGO_BUILD_BUILD_DIR`, then the scripts' shared one for a
+/// lone script's package in Rawr's area ([`SCRIPTS`]), then
+/// `build.build-dir` from the Cargo config files, else the target directory. `{workspace-root}` and
 /// `{cargo-cache-home}` expand as Cargo expands them; a path with any other
 /// template is Cargo's to place, and the target directory stands for it.
 pub fn build_directory<'a>(
@@ -86,6 +95,12 @@ pub fn build_directory<'a>(
             return path;
         }
         return target_directory(project, environment, cargo_home);
+    }
+    // Every lone script builds in one directory of Rawr's area for
+    // scripts, so Cargo compiles a crate once for all of them (D608.6).
+    let scripts = env::home().join(SCRIPTS);
+    if project.parent() == Some(scripts.as_path()) {
+        return scripts.join(BUILD);
     }
     let configs = project
         .ancestors()
@@ -212,12 +227,14 @@ fn configured(path: &Path, key: &str) -> Option<String> {
 /// `<target>/rawr/members/<path>` for a member elsewhere in a workspace,
 /// `<path>` being the member's directory under the workspace root. Members
 /// share the workspace's target directory, as under Cargo, and each keeps
-/// its own runner, crate and store.
+/// its own runner, crate and store. Each call counts toward
+/// [`resolutions`].
 pub fn rawr_directory<'a>(
     project: &Path,
     environment: impl Fn(&str) -> Option<&'a str>,
     cargo_home: Option<&Path>,
 ) -> PathBuf {
+    here::resolved_one();
     rawr_directory_in(&target_directory(project, environment, cargo_home), project)
 }
 
@@ -255,24 +272,37 @@ pub fn rawr_directory_in(target: &Path, project: &Path) -> PathBuf {
 /// another worktree of its repository (#2423).
 #[must_use]
 pub fn shared_path(rawr: &Path, project: &Path) -> Option<PathBuf> {
-    let member = member_path(project);
-    let keyed = Path::new(PROJECTS)
-        .join(project_key(&physical(&workspace_root(project))))
-        .join(
-            member
-                .as_deref()
-                .map_or_else(PathBuf::new, |member| Path::new(MEMBERS).join(member)),
-        );
+    let keyed = keyed_path(project);
     if rawr.ends_with(&keyed) {
         Some(keyed)
     } else {
-        member
+        member_path(project)
+    }
+}
+
+/// What tells `project` apart from every other project in a build
+/// directory they all share, as an env's is (D1153.3):
+/// `projects/<name>-<key>`, with `members/<path>` after it for a member,
+/// the path its Rawr directory has in a shared target directory.
+#[must_use]
+pub fn keyed_path(project: &Path) -> PathBuf {
+    let keyed = Path::new(PROJECTS).join(project_key(&physical(&workspace_root(project))));
+    match member_path(project) {
+        Some(member) => keyed.join(MEMBERS).join(member),
+        None => keyed,
     }
 }
 
 /// The directory under a Rawr directory that holds each member's products
 /// ([`rawr_directory_in`]).
 const MEMBERS: &str = "members";
+
+/// Rawr's area for lone scripts in its home: each script's package, and
+/// their one build directory, [`BUILD`].
+const SCRIPTS: &str = "scripts";
+
+/// The build directory every lone script shares in [`SCRIPTS`].
+const BUILD: &str = "build";
 
 /// The directory under `<target>/rawr` that holds each workspace's products
 /// when the target directory is not the workspace's own.
@@ -284,14 +314,15 @@ fn project_key(root: &Path) -> String {
     let name = root
         .file_name()
         .map_or_else(|| "root".into(), |name| name.to_string_lossy());
-    let digest = root
-        .as_os_str()
-        .as_encoded_bytes()
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-        });
+    let digest = fnv(root.as_os_str().as_encoded_bytes());
     format!("{name}-{digest:016x}")
+}
+
+/// The FNV-1a digest of `bytes`, the same in every process.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// `path` past its symlinks: the path itself when it exists, else its

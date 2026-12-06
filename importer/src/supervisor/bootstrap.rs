@@ -1,16 +1,17 @@
 //! Side-effect-free staged transform from built manifest to admitted process.
 
-impl super::Owner {
-    /// Allocate one epoch, authenticate its artifact, prepare the exact
-    /// snapshot, consume activation authority, and return only after admission.
-    /// The runner's read set is walked once, just before admission.
-    pub fn bootstrap<B>(
-        &mut self,
-        manifest: crate::runner::Manifest<crate::runner::Built, B>,
-        snapshot: super::snapshot::Bytes,
+impl<B> crate::runner::Manifest<crate::runner::Built, B> {
+    /// Allocate one epoch from `owner`, authenticate this artifact, prepare
+    /// the exact snapshot, consume activation authority, and return only
+    /// after admission. The runner's read set is walked once, just before
+    /// admission.
+    pub fn bootstrap(
+        self,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
     ) -> Result<crate::process::Candidate<crate::process::Admitted, B>, Error> {
-        self.bootstrap_checked(manifest, snapshot, process, Check::BeforeAdmission)
+        self.bootstrap_checked(owner, snapshot, process, Check::BeforeAdmission)
     }
 
     /// [`Self::bootstrap`], whose admitted runner then observes the inputs
@@ -20,16 +21,16 @@ impl super::Owner {
     /// nothing runs the program until this returns.
     ///
     /// With [`Current::Watched`], nothing walks it (#1755).
-    pub fn bootstrap_observed<B>(
-        &mut self,
-        manifest: crate::runner::Manifest<crate::runner::Built, B>,
-        snapshot: super::snapshot::Bytes,
+    pub fn bootstrap_observed(
+        self,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
         observation: &[u8],
         current: Current,
     ) -> Result<crate::process::Candidate<crate::process::Admitted, B>, Error> {
         let mut admitted =
-            self.bootstrap_checked(manifest, snapshot, process, Check::AfterObservation)?;
+            self.bootstrap_checked(owner, snapshot, process, Check::AfterObservation)?;
         if let Err(failure) = admitted.observe_initial(observation, current) {
             return match admitted.shutdown() {
                 Ok(()) => Err(Error::Process(failure)),
@@ -42,20 +43,20 @@ impl super::Owner {
         Ok(admitted)
     }
 
-    fn bootstrap_checked<B>(
-        &mut self,
-        mut manifest: crate::runner::Manifest<crate::runner::Built, B>,
-        snapshot: super::snapshot::Bytes,
+    fn bootstrap_checked(
+        mut self,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
         check: Check,
     ) -> Result<crate::process::Candidate<crate::process::Admitted, B>, Error> {
-        if !snapshot.matches(manifest.request.snapshot) {
-            return Err(Error::Snapshot(super::snapshot::Error::Mismatch));
+        if !snapshot.matches(self.request.snapshot()) {
+            return Err(Error::Snapshot(
+                rawr_import_model::supervisor::snapshot::Error::Mismatch,
+            ));
         }
-        manifest
-            .bind_startup_snapshot(&snapshot)
-            .map_err(Error::Node)?;
-        let read_set = manifest.take_prepared_read_set();
+        self.bind_startup_snapshot(&snapshot).map_err(Error::Node)?;
+        let read_set = self.take_prepared_read_set();
         if let Some(mut read_set) = read_set {
             let mut admitted = read_set
                 .with_startup_pin(|read_set| {
@@ -63,7 +64,7 @@ impl super::Owner {
                         Check::BeforeAdmission => Some(read_set),
                         Check::AfterObservation => None,
                     };
-                    self.bootstrap_current(manifest, snapshot, process, checked)
+                    self.bootstrap_current(owner, snapshot, process, checked)
                 })
                 .map_err(Error::Node)??;
             if let Err(failure) = admitted.restore_prepared_read_set(read_set) {
@@ -74,19 +75,19 @@ impl super::Owner {
             }
             return Ok(admitted);
         }
-        self.bootstrap_current(manifest, snapshot, process, None)
+        self.bootstrap_current(owner, snapshot, process, None)
     }
 
-    fn bootstrap_current<B>(
-        &mut self,
-        manifest: crate::runner::Manifest<crate::runner::Built, B>,
-        snapshot: super::snapshot::Bytes,
+    fn bootstrap_current(
+        self,
+        owner: &mut rawr_import_model::supervisor::Owner,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         process: &crate::process::Owner,
         read_set: Option<&crate::node::read_set::Prepared>,
     ) -> Result<crate::process::Candidate<crate::process::Admitted, B>, Error> {
-        let epoch = self.epoch()?;
-        let spawned = manifest.spawn(epoch, process)?;
-        let activation = self.activation(spawned.key())?;
+        let epoch = owner.epoch()?;
+        let spawned = self.spawn(epoch, process)?;
+        let activation = owner.activation(spawned.key())?;
         let prepared = spawned.prepare(snapshot)?;
         let activated = prepared.activate(activation)?;
         admit_current(read_set, || activated.admit())
@@ -142,9 +143,9 @@ pub enum Error {
         cleanup: Box<crate::process::RunnerError>,
     },
     #[error(transparent)]
-    Supervisor(#[from] super::Error),
+    Supervisor(#[from] rawr_import_model::supervisor::Error),
     #[error(transparent)]
     Process(#[from] crate::process::RunnerError),
     #[error(transparent)]
-    Snapshot(#[from] super::snapshot::Error),
+    Snapshot(#[from] rawr_import_model::supervisor::snapshot::Error),
 }

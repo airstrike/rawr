@@ -55,7 +55,7 @@ fn step(reply: Reply) -> Step {
             Expected::new(
                 "/fixture/cargo".into(),
                 command(),
-                process::Limits::fixed(32, 16),
+                rawr_import_vocabulary::limits::process::Limits::fixed(32, 16),
             )
         },
         |_| reply,
@@ -63,7 +63,10 @@ fn step(reply: Reply) -> Step {
 }
 
 fn launch(command: &process::Command) -> crate::Result<process::Output> {
-    process::Cargo::fixture().run(command, process::Limits::fixed(32, 16))
+    process::Cargo::fixture().run(
+        command,
+        rawr_import_vocabulary::limits::process::Limits::fixed(32, 16),
+    )
 }
 
 #[test]
@@ -115,7 +118,7 @@ fn ordinary_native_replay_and_preflight_share_the_exact_boundary() {
                 Expected::new(
                     "/fixture/rustc".into(),
                     expected,
-                    process::Limits::fixed(32, 16),
+                    rawr_import_vocabulary::limits::process::Limits::fixed(32, 16),
                 )
             },
             |_| Reply::stdout(b"rustc".to_vec()),
@@ -125,7 +128,10 @@ fn ordinary_native_replay_and_preflight_share_the_exact_boundary() {
         assert_eq!(
             native
                 .production()
-                .run(&command(), process::Limits::fixed(32, 16))
+                .run(
+                    &command(),
+                    rawr_import_vocabulary::limits::process::Limits::fixed(32, 16)
+                )
                 .unwrap()
                 .checked(process::Program::Cargo)
                 .unwrap()
@@ -143,7 +149,10 @@ fn ordinary_native_replay_and_preflight_share_the_exact_boundary() {
         assert_eq!(
             native
                 .production()
-                .run(&preflight(), process::Limits::fixed(32, 16))
+                .run(
+                    &preflight(),
+                    rawr_import_vocabulary::limits::process::Limits::fixed(32, 16)
+                )
                 .unwrap()
                 .checked(process::Program::Rustc)
                 .unwrap()
@@ -189,7 +198,7 @@ fn every_sealed_field_is_compared_before_response_and_failure_stays_latched() {
     {
         let mut actual = command();
         let mut executable = PathBuf::from("/fixture/cargo");
-        let mut limits = process::Limits::fixed(32, 16);
+        let (mut stdout, mut stderr) = (32, 16);
         match case {
             0 => executable.push("wrong"),
             1 => actual.program = process::Program::Rustc,
@@ -197,15 +206,16 @@ fn every_sealed_field_is_compared_before_response_and_failure_stays_latched() {
             3 => actual.arguments = vec!["metadata".into()].into_boxed_slice(),
             4 => actual.current_dir.push("wrong"),
             5 => actual.environment[0].1 = "changed".into(),
-            6 => limits.stdout += 1,
-            _ => limits.stderr += 1,
+            6 => stdout += 1,
+            _ => stderr += 1,
         }
+        let limits = rawr_import_vocabulary::limits::process::Limits::fixed(stdout, stderr);
         let expectation = Step::new(
             |_| {
                 Expected::new(
                     "/fixture/cargo".into(),
                     command(),
-                    process::Limits::fixed(32, 16),
+                    rawr_import_vocabulary::limits::process::Limits::fixed(32, 16),
                 )
             },
             |_| panic!("a mismatched command must not construct response bytes"),
@@ -232,7 +242,7 @@ fn nested_reentrant_and_panicking_callbacks_cannot_escape_the_scope() {
             Expected::new(
                 "/fixture/cargo".into(),
                 command(),
-                process::Limits::fixed(32, 16),
+                rawr_import_vocabulary::limits::process::Limits::fixed(32, 16),
             )
         },
         |_| {
@@ -264,7 +274,7 @@ fn nested_reentrant_and_panicking_callbacks_cannot_escape_the_scope() {
     assert!(super::execute(
         std::path::Path::new("/unused"),
         &command(),
-        process::Limits::fixed(0, 0)
+        rawr_import_vocabulary::limits::process::Limits::fixed(0, 0)
     )
     .is_none());
 }
@@ -288,12 +298,34 @@ fn bounded_streams_and_nonzero_exit_use_the_actual_output_contract() {
         ));
     })
     .unwrap();
-    for (stdout, stderr, resource) in [(33, 17, "child stdout"), (0, 17, "child stderr")] {
-        root.script(vec![step(Reply::exit(0, vec![0; stdout], vec![0; stderr], vec![File::new("not-written".into(), vec![0])]))]).run(|| {
-            assert!(matches!(launch(&command()), Err(crate::Error::Limit { resource: actual, .. }) if actual == resource));
-        }).unwrap();
-        assert!(!root.0.join("not-written").exists());
-    }
+    root.script(vec![step(Reply::exit(
+        0,
+        vec![0; 33],
+        vec![0; 17],
+        vec![File::new("not-written".into(), vec![0])],
+    ))])
+    .run(|| {
+        assert!(matches!(
+            launch(&command()),
+            Err(crate::Error::Limit {
+                resource: "child stdout",
+                ..
+            })
+        ));
+    })
+    .unwrap();
+    assert!(!root.0.join("not-written").exists());
+    // A stderr past its bound is its tail, and the child's own result.
+    let mut long = vec![b'e'; 17];
+    long[16] = b'!';
+    root.script(vec![step(Reply::exit(0, Vec::new(), long, Vec::new()))])
+        .run(|| {
+            let output = launch(&command()).unwrap();
+            assert!(output.success);
+            assert_eq!(output.stderr.len(), 16);
+            assert_eq!(output.stderr.last(), Some(&b'!'));
+        })
+        .unwrap();
 }
 
 #[test]
@@ -385,7 +417,7 @@ fn attempt_binding_changes_only_declared_path_positions_and_stays_immutable() {
             Expected::new(
                 "/fixture/cargo".into(),
                 make(paths.attempt()),
-                process::Limits::fixed(32, 16),
+                rawr_import_vocabulary::limits::process::Limits::fixed(32, 16),
             )
         },
         |_| Reply::stdout(Vec::new()),
@@ -396,7 +428,7 @@ fn attempt_binding_changes_only_declared_path_positions_and_stays_immutable() {
             Expected::new(
                 "/fixture/cargo".into(),
                 make(paths.attempt()),
-                process::Limits::fixed(32, 16),
+                rawr_import_vocabulary::limits::process::Limits::fixed(32, 16),
             )
         },
         |_| Reply::stdout(Vec::new()),

@@ -1,5 +1,6 @@
 //! This test simulates an external command object that is driven by a script.
-use rawr::{Engine, INT, Output, Scope};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, INT, Output, Scope};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// Simulate a command object.
@@ -47,7 +48,7 @@ fn test_side_effects_command() {
     engine.register_fn("value", |command: &mut API| command.lock().unwrap().get());
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -78,7 +79,7 @@ fn test_side_effects_print() {
         }
     });
 
-    engine.run(r#"print!("{}", 40 + 2);"#).unwrap();
+    Compiler::new(&engine).run(r#"print!("{}", 40 + 2);"#).unwrap();
 
     assert_eq!(*result.read().unwrap(), "42");
 }

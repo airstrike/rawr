@@ -36,12 +36,12 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::ast::{ASTNode, Expr, Stmt};
-use crate::diagnostic::{self, Report, Source};
-use crate::engine::{KEYWORD_HELD, KEYWORD_SLOT_OF, KEYWORD_THIS, KEYWORD_THROUGH};
-use crate::package::snapshot::Snapshot;
-use crate::splice::{self, Spliced};
-use crate::{Dynamic, EvalContext, ImmutableString, Position, Scope};
+use rawr_package::snapshot::Snapshot;
+use rawr_resolve::splice::{self, Spliced};
+use rawr_runtime::ast::{ASTNode, Expr, Stmt};
+use rawr_runtime::diagnostic::{self, Report, Source};
+use rawr_runtime::engine::{KEYWORD_HELD, KEYWORD_SLOT_OF, KEYWORD_THIS, KEYWORD_THROUGH};
+use rawr_runtime::{Dynamic, EvalContext, ImmutableString, Position, Scope};
 
 /// The name an evaluation's errors give its code.
 const IDENTITY: &str = "<eval>";
@@ -53,10 +53,13 @@ const IDENTITY: &str = "<eval>";
 pub struct Program {
     snapshot: Snapshot,
     entry: Source,
-    positions: Arc<crate::program::Positions>,
+    positions: Arc<rawr_package::program::Positions>,
     /// Read for each file the code isn't written into, which then isn't
     /// parsed again; nothing an evaluation does is kept in them.
-    parses: Option<crate::package::Parses>,
+    parses: Option<rawr_package::Parses>,
+    /// The compile that placed the program, when one did: code evaluated
+    /// in it compiles against the native metadata that compile lent.
+    located: Option<Arc<rawr_package::inspect::Located>>,
 }
 
 impl Program {
@@ -66,14 +69,36 @@ impl Program {
     pub const fn new(
         snapshot: Snapshot,
         entry: Source,
-        positions: Arc<crate::program::Positions>,
+        positions: Arc<rawr_package::program::Positions>,
     ) -> Self {
         Self {
             snapshot,
             entry,
             positions,
             parses: None,
+            located: None,
         }
+    }
+
+    /// The program `located` places, when it kept the files it compiled
+    /// from (#490).
+    #[must_use]
+    pub fn of(located: &Arc<rawr_package::inspect::Located>) -> Option<Self> {
+        let program = Self::from_located(located, located.snapshot()?.clone());
+        Some(program.reading(located.parses().cloned()))
+    }
+
+    /// The program `located` places, which compiled from `snapshot`: the
+    /// files of a generation compiled before a debugger was registered,
+    /// which the host kept beside it (#2308).
+    #[must_use]
+    pub fn from_located(located: &Arc<rawr_package::inspect::Located>, snapshot: Snapshot) -> Self {
+        Self::new(
+            snapshot,
+            located.entry().clone(),
+            Arc::clone(located.positions()),
+        )
+        .with_located(Arc::clone(located))
     }
 
     /// The text of `file`, one of the program's files, as it compiled it.
@@ -83,8 +108,27 @@ impl Program {
 
     /// The program, which compiled from `parses`.
     #[must_use]
-    pub(crate) fn reading(self, parses: Option<crate::package::Parses>) -> Self {
+    pub(crate) fn reading(self, parses: Option<rawr_package::Parses>) -> Self {
         Self { parses, ..self }
+    }
+
+    /// The program, which `located` placed.
+    #[must_use]
+    pub(crate) fn with_located(self, located: Arc<rawr_package::inspect::Located>) -> Self {
+        Self {
+            located: Some(located),
+            ..self
+        }
+    }
+
+    /// The compiler code evaluated in the program compiles with: `engine`,
+    /// the engine it runs on, lending the native metadata the program
+    /// compiled against.
+    fn compiler<'a>(&'a self, engine: &'a rawr_runtime::Engine) -> rawr_package::Compiler<'a> {
+        match &self.located {
+            Some(located) => located.compiler(engine),
+            None => rawr_package::Compiler::new(engine),
+        }
     }
 }
 
@@ -165,7 +209,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
     let base = NonNull::from(context.scope_mut()).cast::<Scope<'static>>();
     let frames = super::script_frames(context);
     let global = context.global_runtime_state();
-    let stack = global.debugger.call_stack();
+    let stack = global.debugger().call_stack();
     let (Some(&index), Some(&within)) = (frames.get(frame), frames.get(frame - 1)) else {
         let last = frames.len().saturating_sub(1);
         // The debugger's stack has no call made before it attached (D1075).
@@ -174,8 +218,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
              {last}: a call made before the debugger attached isn't on it"
         ));
     };
-    let shown =
-        |symbol: &str| crate::resolve::lower_nominal::function_display_name(symbol).to_owned();
+    let shown = |symbol: &str| rawr_runtime::naming::function_display_name(symbol).to_owned();
     let function = &stack[index];
     let call = &stack[index + 1];
     let (name, callee) = (shown(&function.fn_name), shown(&stack[within].fn_name));
@@ -192,12 +235,12 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
     let this_name = function
         .bindings
         .as_ref()
-        .and_then(|bindings| bindings.this_name.clone());
+        .and_then(|bindings| bindings.this_name().cloned());
     let borrowed = |held: &str| {
         format!("error: `{held}` is borrowed by the call to `{callee}`, which is still running")
     };
-    let held = match lent.held {
-        Some(crate::eval::Held::Local(place)) => {
+    let held = match lent.held() {
+        Some(rawr_runtime::eval::Held::Local(place)) => {
             // SAFETY: as for `super::entries`, a shared reference inside
             // this step's callback; only the entries' addresses are read.
             let lent: &Scope = unsafe { scope.as_ref() };
@@ -220,7 +263,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
                 name: local.clone(),
             })
         }
-        Some(crate::eval::Held::This) => this_name.as_ref().map(|this| Held {
+        Some(rawr_runtime::eval::Held::This) => this_name.as_ref().map(|this| Held {
             index: None,
             why: borrowed(this),
             name: this.clone(),
@@ -228,7 +271,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
         None => None,
     };
     let unkept = this_name
-        .filter(|_| lent.this.is_none() && held.as_ref().is_none_or(|held| held.index.is_some()))
+        .filter(|_| lent.this().is_none() && held.as_ref().is_none_or(|held| held.index.is_some()))
         .map(|this| {
             let why = format!(
                 "error: `{this}` can't be reached while `{callee}` runs: rawr doesn't keep it \
@@ -241,7 +284,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
         caller: Some(Caller {
             scope,
             end,
-            this: lent.this,
+            this: lent.this(),
             held,
             unkept,
         }),
@@ -252,7 +295,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
 /// `call`: the innermost one around it, so code written before it is in
 /// the scope the call is made in.
 fn call_statement(
-    global: &crate::GlobalRuntimeState,
+    global: &rawr_runtime::GlobalRuntimeState,
     function: &str,
     call: Position,
 ) -> Option<Position> {
@@ -260,7 +303,7 @@ fn call_statement(
         .lib
         .iter()
         .flat_map(|lib| lib.iter_script_fn())
-        .map(|(.., function)| crate::Shared::clone(function))
+        .map(|(.., function)| rawr_runtime::Shared::clone(function))
         .collect();
     // A closure runs the body its pointer holds.
     let mut index = 0;
@@ -394,8 +437,8 @@ fn evaluate(
     // generic call takes the types the run's lowering revealed, and a use
     // the runner's build lacks is refused where it is written (#2406). It
     // reads the generation's parses and keeps nothing in the run's caches.
-    let compiled = context
-        .engine()
+    let compiled = program
+        .compiler(context.engine())
         .compile_package_snapshot_with_positions(&snapshot, program.parses.as_ref());
     let (ast, positions) = compiled.map_err(|error| match error.report() {
         Ok(report) => splice.rendered(&report, &identity),
@@ -440,7 +483,7 @@ fn evaluate(
     // The paused generation's registry binds the code's requirements as a
     // run's binds the program's (`Hosted::bind`): one it lacks is refused
     // before any statement runs, not when its call is reached.
-    if let (Some(registry), Some(hosted)) = (global.host_runtime.as_deref(), ast.host()) {
+    if let (Some(registry), Some(hosted)) = (global.host_runtime(), ast.host()) {
         hosted.validate(registry).map_err(|error| {
             format!(
                 "error: {error}: the running build was not compiled with this use\n  \
@@ -536,10 +579,14 @@ fn evaluate(
 /// written where Rust takes an expression rather than a statement: the
 /// token before it is none of those a statement follows (`{`, `}`, `;`,
 /// an attribute's `]`), such as a match arm's `=>` or a closure's `|`.
-fn expression_end(engine: &crate::Engine, text: &str, span: crate::Span) -> Option<usize> {
-    use crate::tokenizer::Token;
+fn expression_end(
+    engine: &rawr_runtime::Engine,
+    text: &str,
+    span: rawr_runtime::Span,
+) -> Option<usize> {
+    use rawr_runtime::tokenizer::Token;
     let start = span.start();
-    let (before, _) = crate::resolve::lower_nominal::lex_rust(engine, text)
+    let (before, _) = rawr_runtime::tokenizer::rust::lex_rust(engine, text)
         .into_iter()
         .take_while(|(token, position)| *token != Token::EOF && *position < start)
         .last()?;
@@ -601,8 +648,9 @@ mod tests {
         codes: &[&str],
     ) -> (Vec<Value>, String) {
         evaluated_on(
-            crate::Engine::new(),
-            crate::Shared::new,
+            rawr_runtime::Engine::new(),
+            #[cfg(feature = "rust-import")]
+            None,
             program,
             (line, frame),
             codes,
@@ -613,28 +661,43 @@ mod tests {
     /// it once the debugger is registered: the program compiles as a run
     /// compiles it on that engine.
     fn evaluated_on(
-        mut engine: crate::Engine,
-        finish: impl FnOnce(crate::Engine) -> crate::Shared<crate::Engine>,
+        mut engine: rawr_runtime::Engine,
+        #[cfg(feature = "rust-import")] native: Option<
+            rawr_package::import::runner::account::Native,
+        >,
         program: &str,
         at: (usize, usize),
         codes: &[&str],
     ) -> (Vec<Value>, String) {
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
         let probe = Probe::register(&mut engine, at, codes);
-        let engine = finish(engine);
-        let (ast, positions) = engine
+        #[cfg(feature = "rust-import")]
+        let (engine, owner) = match native {
+            Some(native) => {
+                let owner = rawr_package::import::resident::Owner::new(engine, native);
+                (owner.engine().clone(), Some(owner))
+            }
+            None => (rawr_runtime::Shared::new(engine), None),
+        };
+        #[cfg(not(feature = "rust-import"))]
+        let engine = rawr_runtime::Shared::new(engine);
+        let compiler = rawr_package::Compiler::new(&engine);
+        #[cfg(feature = "rust-import")]
+        let compiler = owner.as_ref().map_or(compiler, |owner| owner.compiler());
+        let (ast, positions) = compiler
             .compile_package_snapshot_with_positions(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         // The entry as a run's debugger has it: with the expansions of the
         // macro calls among its items laid out past the file's own lines.
-        let (candidate, _) = engine
+        let (candidate, _) = compiler
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
-        let entry = candidate
-            .located()
-            .expect("a run compiled under a debugger is located")
-            .entry
-            .clone();
+        let placed = Arc::clone(
+            candidate
+                .located()
+                .expect("a run compiled under a debugger is located"),
+        );
+        let entry = placed.entry().clone();
         let positions = Arc::new(positions);
         let located = Arc::clone(&positions);
         let located_entry = entry.clone();
@@ -642,23 +705,24 @@ mod tests {
             let (file, span) = located.locate_position(&located_entry, position)?;
             Some((file.identity().to_owned(), span.start().line()?))
         });
-        *probe.shared.lock().unwrap() = Some((Program::new(snapshot, entry, positions), stops));
-        let mut scope = crate::Scope::new();
+        let program = Program::new(snapshot, entry, positions).with_located(placed);
+        *probe.shared.lock().unwrap() = Some((program, stops));
+        let mut scope = rawr_runtime::Scope::new();
         let _ = engine
-            .eval_ast_with_scope::<crate::Dynamic>(&mut scope, &ast)
+            .eval_ast_with_scope::<rawr_runtime::Dynamic>(&mut scope, &ast)
             .unwrap();
         let main = ast
             .iter_fn_def()
             .map(|function| function.name.clone())
             .find(|name| {
-                crate::resolve::lower_nominal::function_display_name(name)
+                rawr_runtime::naming::function_display_name(name)
                     .rsplit("::")
                     .next()
                     == Some("main")
             })
             .expect("the program has a `fn main`");
         let _ = engine
-            .call_fn::<crate::Dynamic>(&mut scope, &ast, main, ())
+            .call_fn::<rawr_runtime::Dynamic>(&mut scope, &ast, main, ())
             .unwrap_or_else(|error| panic!("{error}"));
         probe.finish()
     }
@@ -678,7 +742,7 @@ mod tests {
         /// `codes` in frame `frame` where the program first pauses at
         /// `line`.
         fn register(
-            engine: &mut crate::Engine,
+            engine: &mut rawr_runtime::Engine,
             (line, frame): (usize, usize),
             codes: &[&str],
         ) -> Self {
@@ -694,16 +758,16 @@ mod tests {
             #[allow(deprecated)]
             engine.register_debugger(
                 |_, mut debugger| {
-                    debugger.status = crate::eval::DebuggerStatus::STEP;
+                    debugger.set_status(rawr_runtime::eval::DebuggerStatus::STEP);
                     debugger
                 },
                 move |mut context, event, node, _, position| {
                     // The code's own steps call back too, inside the pause:
                     // as the inspector's `answering` does, they go on at once.
                     if done.load(Ordering::Acquire) {
-                        return Ok(crate::debugger::DebuggerCommand::StepInto);
+                        return Ok(rawr_runtime::debugger::DebuggerCommand::StepInto);
                     }
-                    let paused = matches!(event, crate::debugger::DebuggerEvent::Step)
+                    let paused = matches!(event, rawr_runtime::debugger::DebuggerEvent::Step)
                         && at.lock().unwrap().as_ref().is_some_and(|(_, stops)| {
                             stops
                                 .get(position, &node)
@@ -717,7 +781,7 @@ mod tests {
                             answering.lock().unwrap().push(answer);
                         }
                     }
-                    Ok(crate::debugger::DebuggerCommand::StepInto)
+                    Ok(rawr_runtime::debugger::DebuggerCommand::StepInto)
                 },
             );
             Self {
@@ -1045,12 +1109,8 @@ fn main() {
 }
 ";
         let (answers, printed) = evaluated_on(
-            crate::package::compile::captured::tests::compiler(),
-            |engine| {
-                engine
-                    .retain_imported_native(echo_native())
-                    .expect("a fresh compiler retains a native surface")
-            },
+            rawr_package::compile::captured::fixtures::compiler(),
+            Some(echo_native()),
             program,
             (6, 0),
             &["count + 1"],
@@ -1061,8 +1121,8 @@ fn main() {
 
     /// The selector of the `native` crate's `echo`.
     #[cfg(feature = "rust-import")]
-    fn echo() -> rawr_import::surface::identity::Selector {
-        use rawr_import::surface::identity::{Definition, Selector};
+    fn echo() -> rawr_identity::Selector {
+        use rawr_identity::{Definition, Selector};
         Selector::Function {
             item: Definition::authenticated([41; 32]),
         }
@@ -1071,9 +1131,10 @@ fn main() {
     /// A runner's native account whose build was compiled with one use of
     /// a crate, `native::echo::<i64>`: its carrier covers that use alone.
     #[cfg(feature = "rust-import")]
-    fn echo_native() -> crate::package::import::runner::account::Native {
-        use rawr_import::classify::representability::convert::{Builtin, Type};
-        use rawr_import::runner::manifest::{self, coverage};
+    fn echo_native() -> rawr_package::import::runner::account::Native {
+        use rawr_import_model::runner::manifest;
+        use rawr_import_model::runner::manifest::coverage;
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let selector = echo();
         let used = coverage::Use {
             path: "native::echo",
@@ -1085,30 +1146,29 @@ fn main() {
             impls: &[],
         };
         let carrier = manifest::carrier_fixture_covering(&[([42; 32], [43; 32], 1)], &[(0, used)]);
-        crate::package::import::runner::account::Native::transform(
+        rawr_package::import::runner::account::Native::transform(
             manifest::Carrier::transform(&carrier).expect("the fixture's carrier reads"),
         )
     }
 
     /// [`evaluated`] on `engine` as a runner runs `program`: its compiler
-    /// retains [`echo_native`], and the program runs bound to a runtime
+    /// owns [`echo_native`], and the program runs bound to a runtime
     /// whose one adapter is `echo::<i64>`'s, as the runner's build was
     /// compiled.
     #[cfg(feature = "rust-import")]
     fn evaluated_in_runner(
-        mut engine: crate::Engine,
+        mut engine: rawr_runtime::Engine,
         program: &str,
         line: usize,
         codes: &[&str],
     ) -> (Vec<Value>, String) {
-        use crate::package::compile::captured::tests::native_facade;
-        use rawr_import::classify::representability::convert::{Builtin, Type};
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
+        use rawr_package::compile::captured::fixtures::native_facade;
         let probe = Probe::register(&mut engine, (line, 0), codes);
-        let engine = engine
-            .retain_imported_native(echo_native())
-            .expect("a fresh compiler retains a native surface");
+        let owner = rawr_package::import::resident::Owner::new(engine, echo_native());
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
-        let (candidate, ast) = engine
+        let (candidate, ast) = owner
+            .compiler()
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = Arc::clone(
@@ -1118,10 +1178,10 @@ fn main() {
         );
         let lines = Arc::clone(&located);
         let stops = Stops::of(&ast, &move |position| lines.line(position));
-        let program = located.program().expect("a debugger's run keeps its files");
+        let program = Program::of(&located).expect("a debugger's run keeps its files");
         *probe.shared.lock().unwrap() = Some((program, stops));
-        let mut runtime = crate::host::runtime::Builder::new(native_facade());
-        let instance = rawr_import::surface::instance::key_with_items(
+        let mut runtime = rawr_runtime::host::runtime::Builder::new(native_facade());
+        let instance = rawr_import_vocabulary::surface::instance::key_with_items(
             &[Type::Builtin(Builtin::I64)],
             &[],
             &[],
@@ -1132,10 +1192,10 @@ fn main() {
                 Ok(args[0].take())
             })
             .unwrap();
-        let mut registry = crate::host::runtime::Registry::new();
+        let mut registry = rawr_runtime::host::runtime::Registry::new();
         registry.install(runtime.finish()).unwrap();
         let bootstrap = candidate
-            .bind(&engine, registry)
+            .bind(owner.engine(), registry)
             .unwrap_or_else(|error| panic!("{error}"));
         let _ = bootstrap
             .invoke_main()
@@ -1161,7 +1221,7 @@ fn main() {
     #[test]
     fn code_calls_a_crates_item_through_the_runners_bindings() {
         let (answers, printed) = evaluated_in_runner(
-            crate::package::compile::captured::tests::compiler(),
+            rawr_package::compile::captured::fixtures::compiler(),
             ECHOED,
             4,
             &["native::echo(count) + 1"],
@@ -1200,8 +1260,8 @@ fn main() {
     #[cfg(feature = "rust-import")]
     #[test]
     fn code_reading_a_field_the_program_never_reads_is_refused_before_it_runs() {
-        let mut engine = crate::package::compile::captured::tests::compiler();
-        crate::package::compile::captured::native_tests::structure(&mut engine);
+        let mut engine = rawr_package::compile::captured::fixtures::compiler();
+        rawr_package::compile::captured::fixtures::structure(&mut engine);
         let (answers, printed) = evaluated_in_runner(
             engine,
             ECHOED,
@@ -1217,8 +1277,8 @@ fn main() {
     #[cfg(feature = "rust-import")]
     #[test]
     fn a_refused_field_read_names_the_whole_read() {
-        let mut engine = crate::package::compile::captured::tests::compiler();
-        crate::package::compile::captured::native_tests::structure(&mut engine);
+        let mut engine = rawr_package::compile::captured::fixtures::compiler();
+        rawr_package::compile::captured::fixtures::structure(&mut engine);
         let (answers, printed) = evaluated_in_runner(
             engine,
             ECHOED,
@@ -1242,7 +1302,7 @@ fn main() {
     #[test]
     fn code_calling_a_generic_at_a_type_the_build_lacks_is_refused_before_it_runs() {
         let (answers, printed) = evaluated_in_runner(
-            crate::package::compile::captured::tests::compiler(),
+            rawr_package::compile::captured::fixtures::compiler(),
             ECHOED,
             4,
             &["count += 1; native::echo(true)"],

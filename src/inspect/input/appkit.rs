@@ -40,7 +40,7 @@ const FRAME: Duration = Duration::from_millis(17);
 /// from, and a window's update, which AppKit posts for each visible window
 /// after the events of a turn of its loop.
 fn shows() -> impl Iterator<Item = &'static CStr> {
-    crate::frames::appkit::CHANGES
+    rawr_runtime::frames::appkit::CHANGES
         .into_iter()
         .chain([c"NSWindowDidUpdateNotification"])
 }

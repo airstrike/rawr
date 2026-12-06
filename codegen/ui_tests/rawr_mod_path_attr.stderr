@@ -1,5 +1,5 @@
 error: expecting attribute name
-  --> ui_tests/rawr_mod_path_attr.rs:11:12
+  --> ui_tests/rawr_mod_path_attr.rs:11:16
    |
-11 | #[rawr_mod(rawr::name = "thing")]
-   |            ^^^^
+11 |     #[rawr_mod(rawr::name = "thing")]
+   |                ^^^^^^^^^^

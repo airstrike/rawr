@@ -18,6 +18,7 @@ use super::walk::{self, Ancestors};
 use super::Allocation;
 use crate::cargo;
 use crate::{Error, Result};
+use rawr_import_model::input::proof::Watch;
 
 pub(in crate::input) mod protected;
 
@@ -33,15 +34,6 @@ pub struct Proof {
     // historical codec deliberately retain their existing representation.
     #[serde(skip)]
     native: Option<super::native::Inputs>,
-}
-
-/// One filesystem identity whose changes can invalidate a native proof.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Watch {
-    /// Observe one exact file or currently absent path through its parent.
-    Exact(PathBuf),
-    /// Observe a recursively captured package or declared-input tree.
-    Tree(PathBuf),
 }
 
 /// Exact final-form harness bytes transformed into a generated runner crate.
@@ -598,7 +590,7 @@ impl Entry {
     /// each of its paths is.
     fn written(&self, outputs: &[PathBuf]) -> bool {
         let under = |path: &str| {
-            let path = crate::location::resolved(Path::new(path));
+            let path = rawr_location::resolved(Path::new(path));
             outputs.iter().any(|output| path.starts_with(output))
         };
         match self {
@@ -988,7 +980,7 @@ impl Proof {
     /// changed or gone. `None` when every entry is the same.
     ///
     /// What a build wrote is never named: an entry under `outputs`, the
-    /// directories builds write ([`crate::location::outputs_here`]), and
+    /// directories builds write ([`rawr_location::outputs_here`]), and
     /// the generated runner's own files, which each build places in an
     /// execution of its own under Rawr's store (#1890). Their place moves
     /// with every build, and what they hold follows from the inputs named.
@@ -2936,8 +2928,8 @@ mod tests {
         assert!(
             watched
                 == [
-                    super::Watch::Exact(spelled.clone()),
-                    super::Watch::Exact(root.join("shared/config.toml")),
+                    rawr_import_model::input::proof::Watch::Exact(spelled.clone()),
+                    rawr_import_model::input::proof::Watch::Exact(root.join("shared/config.toml")),
                 ]
         );
         let recipe = Recipe::path(Role::DeclaredInput, &spelled, &mut allocation).unwrap();
@@ -2984,8 +2976,8 @@ mod tests {
         assert!(
             watched
                 == [
-                    super::Watch::Exact(target),
-                    super::Watch::Exact(link.clone())
+                    rawr_import_model::input::proof::Watch::Exact(target),
+                    rawr_import_model::input::proof::Watch::Exact(link.clone())
                 ],
             "{watched:?}"
         );

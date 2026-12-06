@@ -30,17 +30,17 @@ pub fn child() -> Option<ExitCode> {
     let path = PathBuf::from(std::env::var_os(PROGRAM)?);
     // What the program prints reaches the run's session too (#2288).
     #[cfg(unix)]
-    rawr::teller::open(rawr::teller::Streams::Both);
+    rawr_runtime::teller::open(rawr_runtime::teller::Streams::Both);
     let code = match base::load(
         Some(&path),
         base::Build::Program,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     ) {
         Ok(loaded) => crate::run_once(loaded),
         Err(report) => crate::failure(&report),
     };
     #[cfg(unix)]
-    rawr::teller::finish();
+    rawr_runtime::teller::finish();
     Some(code)
 }
 
@@ -49,7 +49,7 @@ pub fn child() -> Option<ExitCode> {
 /// directory (the workspace's, for a member), or the
 /// file's path without `.rs` for a single file.
 #[must_use]
-pub fn program_name(target: &rawr::project::Target) -> OsString {
+pub fn program_name(target: &rawr_resolve::project::Target) -> OsString {
     let Some(project) = target.project() else {
         return target.source().path().with_extension("").into_os_string();
     };
@@ -59,7 +59,7 @@ pub fn program_name(target: &rawr::project::Target) -> OsString {
     let binary = project.package().and_then(|package| {
         package
             .target_at(project.source().path())
-            .filter(|target| target.kind() == rawr::project::cargo::Kind::Binary)
+            .filter(|target| target.kind() == rawr_resolve::project::cargo::Kind::Binary)
             .or_else(|| package.run_binary())
             .map(|binary| binary.name().to_owned())
     });
@@ -93,9 +93,9 @@ fn package_name(manifest: &Path) -> Option<String> {
 /// native modules and its manifests. A save changes them; a build that
 /// touches a file without changing it doesn't.
 #[must_use]
-pub fn contents(graph: &rawr::package::Graph) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    let source = rawr::reload::source::Graph::from_package(graph);
-    rawr::reload::source::Inputs::from_graph(&source)
+pub fn contents(graph: &rawr_package::Graph) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let source = rawr_package::reload::source::Graph::from_package(graph);
+    rawr_package::reload::source::Inputs::from_graph(&source)
         .paths()
         .iter()
         .map(|path| (path.clone(), std::fs::read(path).ok()))
@@ -104,7 +104,7 @@ pub fn contents(graph: &rawr::package::Graph) -> Vec<(PathBuf, Option<Vec<u8>>)>
 
 /// Where the program is, for the process that runs it: the crate's root,
 /// or the single file.
-fn location(target: &rawr::project::Target) -> PathBuf {
+fn location(target: &rawr_resolve::project::Target) -> PathBuf {
     target.project().map_or_else(
         || target.source().path().to_path_buf(),
         |project| project.location().to_path_buf(),
@@ -150,7 +150,7 @@ pub fn run(
     let location = location(&loaded.target);
     let name = program_name(&loaded.target);
     // What Cargo answers each save's load, for as long as the run lasts.
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let mut watcher = Watcher::open(&loaded.graph);
     let mut started_from = contents(&loaded.graph);
     // Shells attach to the run here (D1053.2).
@@ -283,7 +283,7 @@ fn start(location: &Path, name: &OsStr, arguments: &[OsString]) -> std::io::Resu
     }
     #[cfg(not(unix))]
     let _ = name;
-    rawr::project::cargo::features::Selection::selected().hand(&mut command);
+    rawr_runtime::features::Selection::selected().hand(&mut command);
     crate::color::hand(&mut command);
     #[cfg(unix)]
     crate::events::session::prepare(&mut command);
@@ -315,7 +315,7 @@ fn copy_stderr(mut pipe: impl std::io::Read) {
         if read == 0 {
             return;
         }
-        if !crate::events::session::output(rawr::Output::Stderr, &buffer[..read]) {
+        if !crate::events::session::output(rawr_runtime::Output::Stderr, &buffer[..read]) {
             let _ = std::io::stderr().lock().write_all(&buffer[..read]);
         }
     }
@@ -328,8 +328,8 @@ impl Watcher {
     /// A watcher over `graph`'s files, or `None` when the platform's
     /// watcher can't start: the program then runs once.
     #[must_use]
-    pub fn open(graph: &rawr::package::Graph) -> Option<Self> {
-        let source = rawr::reload::source::Graph::from_package(graph);
+    pub fn open(graph: &rawr_package::Graph) -> Option<Self> {
+        let source = rawr_package::reload::source::Graph::from_package(graph);
         rawr_watch::Adapter::open(&source, DEBOUNCE)
             .map(Self)
             .map_err(|error| eprintln!("rawr: saves won't restart the program: {error}"))

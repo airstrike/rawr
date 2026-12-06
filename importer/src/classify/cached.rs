@@ -2,34 +2,83 @@
 
 use crate::node;
 
-use super::{api, Authority, Classified, ClassifiedParts, Contract, Error, Policy};
+use rawr_import_model::api;
+use rawr_import_model::classify::{Authority, ClassifiedParts, Error, Policy};
+use rawr_import_model::contract::{Classified, Contract};
 
 const DOMAIN: &[u8] = b"rawr.generic.classification/v2";
 
+/// A contract under its API's evidence, beside its classification node, with
+/// the facade selected from it.
+type Selection = (
+    crate::api::fresh::Fresh<node::Evaluated<Contract<Classified>>>,
+    crate::surface::facade::cached::Cached,
+);
+
+impl crate::api::fresh::Fresh {
+    /// Classify the graph outside the node store: the contract under the
+    /// graph's evidence.
+    pub fn classify(
+        self,
+        policy: &Policy,
+        limits: &rawr_import_vocabulary::limits::Limits,
+    ) -> Result<crate::api::fresh::Fresh<Contract<Classified>>, Error> {
+        self.transform(|graph, _| graph.classify(policy, limits))
+    }
+
+    /// Classify the graph under its API node: the contract beside its
+    /// classification node, under the graph's evidence.
+    pub fn classify_evaluated(
+        self,
+        policy: &Policy,
+        limits: &rawr_import_vocabulary::limits::Limits,
+    ) -> crate::Result<crate::api::fresh::Fresh<node::Evaluated<Contract<Classified>>>> {
+        self.transform(|graph, api| {
+            let parent = api.ok_or(Error::Canonical)?;
+            classify(graph, parent, policy, limits)
+        })
+    }
+
+    /// Classify the graph under its API node and select the facade as one
+    /// pure batch before publishing their current receipts.
+    pub fn classify_with_facade(
+        self,
+        policy: &Policy,
+        limits: &rawr_import_vocabulary::limits::Limits,
+    ) -> crate::Result<Selection> {
+        let mut facade = None;
+        let contract = self.transform(|graph, api| {
+            let parent = api.ok_or(Error::Canonical)?;
+            let (contract, cached) = classify_facade(graph, parent, policy, limits)?;
+            facade = Some(cached);
+            Ok::<_, crate::Error>(contract)
+        })?;
+        let facade = facade.expect("a classification that succeeded selected its facade");
+        Ok((contract, facade))
+    }
+}
+
 /// Keep owned generic/facade results private until their complete union passes.
-pub(super) fn classify_facade(
-    graph: api::Graph<api::Extracted>,
+fn classify_facade(
+    graph: api::Graph,
+    parent: &node::Chain,
     policy: &Policy,
-    limits: &crate::limits::Limits,
-) -> Result<(Contract<Classified>, crate::surface::facade::Cached), Error> {
-    let parent = graph.node_chain().cloned().ok_or(Error::Canonical)?;
+    limits: &rawr_import_vocabulary::limits::Limits,
+) -> crate::Result<(
+    node::Evaluated<Contract<Classified>>,
+    crate::surface::facade::cached::Cached,
+)> {
     let Some(retention) = parent.retention() else {
         // Existing callers without carried historical bundle commitments keep
         // their current-validation path; no staged retention is inferred.
-        let contract = classify(graph, policy, limits)?;
-        let facade = crate::surface::facade::Plan::encode_cached(&contract).map_err(|error| {
-            Error::Node(Box::new(node::Error::Transform(
-                error.to_string().into_boxed_str(),
-            )))
-        })?;
+        let contract = classify(graph, parent, policy, limits)?;
+        let facade = crate::surface::facade::cached::Cached::encode(&contract)?;
         return Ok((contract, facade));
     };
     let context = parent.context();
-    let store = context
-        .open_store()
-        .map_err(|error| Error::Node(Box::new(error)))?;
-    let recipe = node::staging::Recipe::<Product>::from_chain(&parent, &authority(policy)?)
-        .map_err(|error| Error::Node(Box::new(error)))?;
+    let store = context.open_store().map_err(failure)?;
+    let recipe = node::staging::Recipe::<Product>::from_chain(parent, &authority(policy)?)
+        .map_err(failure)?;
     store
         .with_staged_batch(retention, &crate::metrics::Current, |batch| {
             let generic = recipe.evaluate(batch, || {
@@ -41,7 +90,7 @@ pub(super) fn classify_facade(
                 .replay(&graph, policy)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             let authority =
-                crate::surface::facade::cached::authority(parts.fingerprint.as_bytes())?;
+                crate::surface::facade::cached::authority(parts.fingerprint().as_bytes())?;
             let facade_recipe =
                 node::staging::Recipe::<crate::surface::facade::cached::Product>::child(
                     context, &generic, &authority,
@@ -50,30 +99,42 @@ pub(super) fn classify_facade(
                 crate::surface::facade::cached::Product::capture_parts(&graph, &parts)
             })?;
             let (generic, facade) = node::staging::promote_pair(generic, facade, &store)?;
-            let chain = node::Chain::validated(context.clone(), &generic);
-            let contract = parts.into_contract(graph, Some(chain));
-            let facade = crate::surface::facade::Cached::from_validated(context.clone(), facade);
+            let contract =
+                node::Evaluated::validated(context.clone(), &generic, parts.into_contract(graph));
+            let facade =
+                crate::surface::facade::cached::Cached::from_validated(context.clone(), facade);
             Ok((contract, facade))
         })
-        .map_err(|error| Error::Node(Box::new(error)))
+        .map_err(failure)
 }
 
-pub(super) fn classify(
-    graph: api::Graph<api::Extracted>,
+fn classify(
+    graph: api::Graph,
+    parent: &node::Chain,
     policy: &Policy,
-    limits: &crate::limits::Limits,
-) -> Result<Contract<Classified>, Error> {
-    let parent = graph.node_chain().cloned().ok_or(Error::Canonical)?;
+    limits: &rawr_import_vocabulary::limits::Limits,
+) -> crate::Result<node::Evaluated<Contract<Classified>>> {
     let authority = authority(policy)?;
     let product = parent
         .direct_artifact::<Product>(&authority, || {
             Product::capture(&graph, policy, limits)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
-        .map_err(|error| Error::Node(Box::new(error)))?;
-    let chain = parent.child(&product);
+        .map_err(failure)?;
     let parts = product.value().replay(&graph, policy)?;
-    Ok(parts.into_contract(graph, Some(chain)))
+    Ok(node::Evaluated::child(
+        parent,
+        &product,
+        parts.into_contract(graph),
+    ))
+}
+
+/// A node failure of generic classification, in the pipeline's error.
+fn failure(source: node::Error) -> crate::Error {
+    crate::Error::Node {
+        operation: "generic classification",
+        source: Box::new(source),
+    }
 }
 
 pub(crate) fn authority(policy: &Policy) -> Result<Vec<u8>, Error> {
@@ -82,15 +143,20 @@ pub(crate) fn authority(policy: &Policy) -> Result<Vec<u8>, Error> {
         .try_reserve_exact(DOMAIN.len().saturating_add(12))
         .map_err(|_| Error::Allocation)?;
     authority.extend_from_slice(DOMAIN);
-    authority.extend_from_slice(&policy.schema.to_le_bytes());
-    authority.extend_from_slice(&policy.classifier.to_le_bytes());
-    authority.extend_from_slice(&policy.compiler_abi.to_le_bytes());
+    authority.extend_from_slice(&policy.schema().to_le_bytes());
+    authority.extend_from_slice(&policy.classifier().to_le_bytes());
+    authority.extend_from_slice(&policy.compiler_abi().to_le_bytes());
     Ok(authority)
 }
 
 /// Owned canonical classification, without a current contract or node chain.
 pub(crate) struct Product {
-    canonical: std::sync::Arc<[u8]>,
+    /// The canonical bytes, while the store hasn't kept them. A product
+    /// this process classified hands them to the store when it is published
+    /// and replays from its parts after, so the contract's bytes are not
+    /// held while its facade is generated (#2698). A decoded product keeps
+    /// them, as it replays from them.
+    canonical: std::sync::Mutex<Option<std::sync::Arc<Box<[u8]>>>>,
     /// The parts a capture classified, for the API it classified: a replay
     /// of the same API shares them instead of decoding the bytes again.
     captured: Option<Captured>,
@@ -98,18 +164,18 @@ pub(crate) struct Product {
 
 struct Captured {
     semantic: api::Fingerprint,
-    seed: api::Usage,
+    seed: rawr_import_vocabulary::api::Usage,
     parts: ClassifiedParts,
     /// Each item's classification, for a later classification of a grown
     /// API to take where the item reads the same (#1618).
-    items: std::sync::Arc<super::items::Items>,
+    items: std::sync::Arc<rawr_import_model::classify::Items>,
 }
 
 impl Product {
     pub(crate) fn capture(
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         policy: &Policy,
-        limits: &crate::limits::Limits,
+        limits: &rawr_import_vocabulary::limits::Limits,
     ) -> Result<Self, Error> {
         Self::capture_from(graph, policy, limits, &[])
     }
@@ -117,20 +183,22 @@ impl Product {
     /// [`capture`](Self::capture), taking each item's classification from
     /// `earlier` where the item reads the same in `graph`.
     pub(crate) fn capture_from(
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         policy: &Policy,
-        limits: &crate::limits::Limits,
-        earlier: &[&super::items::Items],
+        limits: &rawr_import_vocabulary::limits::Limits,
+        earlier: &[&rawr_import_model::classify::Items],
     ) -> Result<Self, Error> {
         let (parts, _, items) = graph.classify_items_on(
             policy,
             Authority::production(limits),
-            crate::parallel::workers(),
+            rawr_import_model::parallel::workers(),
             earlier,
         )?;
         let seed = graph.allocation();
+        let mut parts = parts;
+        let canonical = parts.take_encoded().ok_or(Error::Canonical)?;
         Ok(Self {
-            canonical: std::sync::Arc::clone(&parts.canonical),
+            canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(canonical))),
             captured: Some(Captured {
                 semantic: graph.semantic_fingerprint(),
                 seed,
@@ -141,21 +209,32 @@ impl Product {
     }
 
     /// Each item's classification, for a product this process classified.
-    pub(crate) fn items(&self) -> Option<&std::sync::Arc<super::items::Items>> {
+    pub(crate) fn items(&self) -> Option<&std::sync::Arc<rawr_import_model::classify::Items>> {
         self.captured.as_ref().map(|captured| &captured.items)
     }
 
     pub(crate) fn replay(
         &self,
-        graph: &api::Graph<impl api::Phase>,
+        graph: &api::Graph,
         policy: &Policy,
     ) -> Result<ClassifiedParts, Error> {
         match &self.captured {
             Some(captured) if captured.semantic == graph.semantic_fingerprint() => {
                 captured.parts.share(captured.seed, graph.allocation())
             }
-            _ => ClassifiedParts::decode(&self.canonical, graph, policy),
+            _ => {
+                let bytes = self.bytes().ok_or(Error::Canonical)?;
+                ClassifiedParts::decode(&bytes, graph, policy)
+            }
         }
+    }
+
+    /// The canonical bytes, while the product holds them.
+    fn bytes(&self) -> Option<std::sync::Arc<Box<[u8]>>> {
+        self.canonical
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -164,34 +243,75 @@ impl node::Value for Product {
     // The codec with the policy the action key carries, so an entry an older
     // classifier wrote has another schema and the store evicts it (#630).
     const SCHEMA: u32 = {
-        let contract = super::contract_versions();
-        node::reader_schema(4, &[contract[0], contract[1], super::COMPILER_ABI])
+        let contract = rawr_import_model::classify::contract_versions();
+        node::reader_schema(
+            4,
+            &[
+                contract[0],
+                contract[1],
+                rawr_import_model::classify::COMPILER_ABI,
+            ],
+        )
     };
     // The classification is its API's and its policy's alone (#1766).
     const CONTEXTUAL: bool = false;
     const PARTS: bool = true;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
-        if self.canonical.is_empty() {
+        let bytes = self.bytes().ok_or(node::Error::Codec(
+            "a published generic contract keeps no bytes",
+        ))?;
+        if bytes.is_empty() {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
-        Ok(Box::from(&*self.canonical))
+        Ok(bytes.as_ref().clone())
     }
 
     fn into_encoded(self) -> Result<Box<[u8]>, node::Error> {
         self.encode()
     }
 
+    // The store cuts the product's own encoding into parts, so the
+    // classification of a large graph is never held twice (#2698).
+    fn into_payload(self) -> Result<crate::store::Payload, node::Error> {
+        self.payload()
+    }
+
+    // A captured product's bytes go to the store, which drops them once
+    // its parts are kept; its parts replay it after.
+    fn payload(&self) -> Result<crate::store::Payload, node::Error> {
+        let mut canonical = self
+            .canonical
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bytes = match &*canonical {
+            Some(bytes) if self.captured.is_none() => std::sync::Arc::clone(bytes),
+            Some(_) => canonical.take().ok_or(node::Error::Codec(
+                "a published generic contract keeps no bytes",
+            ))?,
+            None => {
+                return Err(node::Error::Codec(
+                    "a published generic contract keeps no bytes",
+                ));
+            }
+        };
+        if bytes.is_empty() {
+            return Err(node::Error::Codec("cached generic contract is empty"));
+        }
+        Ok(crate::store::Payload::Shared(bytes))
+    }
+
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
         Self::decode_owned(bytes.into())
     }
 
-    fn decode_owned(canonical: Box<[u8]>) -> Result<Self, node::Error> {
-        if canonical.is_empty() {
+    // The store's bytes are the buffer the product keeps, never copied.
+    fn decode_owned(bytes: Box<[u8]>) -> Result<Self, node::Error> {
+        if bytes.is_empty() {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
         Ok(Self {
-            canonical: canonical.into(),
+            canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(bytes))),
             captured: None,
         })
     }
@@ -223,7 +343,7 @@ mod tests {
         fs::create_dir(&project).unwrap();
         fs::create_dir(&cargo_home).unwrap();
         let cargo_home = fs::canonicalize(cargo_home).unwrap();
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
         let context = crate::context::Context::capture(
             &project,
@@ -240,10 +360,12 @@ mod tests {
         let seed_recipe = context.direct::<Product>(b"owned-api-fixture").unwrap();
         let seed = crate::node::Evaluator::new(&store, &crate::metrics::Current)
             .direct(&seed_recipe, || {
-                Product::capture(&crate::test_fixture::support_outcomes(), &policy, &limits)
-                    .map_err(|error| {
-                        crate::node::Error::Transform(error.to_string().into_boxed_str())
-                    })
+                Product::capture(
+                    &rawr_import_model::test_fixture::support_outcomes(),
+                    &policy,
+                    &limits,
+                )
+                .map_err(|error| crate::node::Error::Transform(error.to_string().into_boxed_str()))
             })
             .unwrap();
         let retained = crate::node::read_set::Retention::from_validated(&seed, None).unwrap();
@@ -254,21 +376,26 @@ mod tests {
             1,
         )
         .unwrap();
-        let (cold, cold_facade) = crate::test_fixture::support_outcomes()
-            .with_node_chain_for_test(chain.clone())
-            .classify_with_facade(&policy, &limits)
-            .unwrap();
-        let (warm, warm_facade) = crate::test_fixture::support_outcomes()
-            .with_node_chain_for_test(chain)
-            .classify_with_facade(&policy, &limits)
-            .unwrap();
-        assert_eq!(cold.canonical_bytes(), warm.canonical_bytes());
+        let (cold, cold_facade) = crate::api::fresh::Fresh::fixture(
+            rawr_import_model::test_fixture::support_outcomes(),
+            Some(chain.clone()),
+        )
+        .classify_with_facade(&policy, &limits)
+        .unwrap();
+        let (warm, warm_facade) = crate::api::fresh::Fresh::fixture(
+            rawr_import_model::test_fixture::support_outcomes(),
+            Some(chain),
+        )
+        .classify_with_facade(&policy, &limits)
+        .unwrap();
+        assert_eq!(
+            cold.value().value().fingerprint(),
+            warm.value().value().fingerprint()
+        );
         assert_eq!(cold_facade.bytes(), warm_facade.bytes());
-        assert!(cold.node_chain().is_some());
-        assert!(warm.node_chain().is_some());
         assert!(
             warm_facade.node_chain().parent().read_set().len()
-                > warm.node_chain().unwrap().parent().read_set().len()
+                > warm.value().chain().parent().read_set().len()
         );
         drop(scope);
         assert_eq!(counts.misses.load(Ordering::Relaxed), 1);
@@ -278,41 +405,54 @@ mod tests {
 
     #[test]
     fn captured_graph_roundtrips_owned_classification_without_current_publication() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
-        let captured = crate::test_fixture::captured_support_outcomes();
-        let extracted = crate::test_fixture::support_outcomes();
+        let captured = rawr_import_model::test_fixture::captured_support_outcomes();
+        let extracted = rawr_import_model::test_fixture::support_outcomes();
         let captured_product = Product::capture(&captured, &policy, &limits).unwrap();
         let current_product = Product::capture(&extracted, &policy, &limits).unwrap();
-        assert_eq!(captured_product.canonical, current_product.canonical);
+        assert_eq!(captured_product.bytes(), current_product.bytes());
         let parts = captured_product.replay(&captured, &policy).unwrap();
-        let owned_facade = crate::surface::facade::Plan::encode_parts(&captured, &parts).unwrap();
+        let owned_facade =
+            rawr_import_model::surface::facade::Plan::encode_parts(&captured, &parts).unwrap();
         let current = extracted.classify(&policy, &limits).unwrap();
-        assert_eq!(parts.fingerprint, current.fingerprint());
+        assert_eq!(parts.fingerprint(), current.fingerprint());
         assert_eq!(
             owned_facade,
-            crate::surface::facade::Plan::encode(&current).unwrap()
+            rawr_import_model::surface::facade::Plan::encode(&current).unwrap()
         );
         // The captured branch only returns ClassifiedParts and facade bytes;
         // no input proof is supplied and no current contract/Chain is created.
     }
 
     #[test]
-    fn owned_classification_parts_generate_the_same_facade_before_contract_publication() {
-        let limits = crate::limits::Limits::standard();
+    #[should_panic(expected = "the pipeline pairs them with that graph alone")]
+    fn classified_parts_seal_no_contract_with_another_graph() {
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
-        let graph = crate::test_fixture::support_outcomes();
+        let graph = rawr_import_model::test_fixture::support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify owned graph");
         let parts = product
             .replay(&graph, &policy)
             .expect("replay owned classification");
-        let staged_bytes = crate::surface::facade::Plan::encode_parts(&graph, &parts)
+        let _ = parts.into_contract(rawr_import_model::test_fixture::graph());
+    }
+
+    #[test]
+    fn owned_classification_parts_generate_the_same_facade_before_contract_publication() {
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let policy = Policy::standard();
+        let graph = rawr_import_model::test_fixture::support_outcomes();
+        let product = Product::capture(&graph, &policy, &limits).expect("classify owned graph");
+        let parts = product
+            .replay(&graph, &policy)
+            .expect("replay owned classification");
+        let staged_bytes = rawr_import_model::surface::facade::Plan::encode_parts(&graph, &parts)
             .expect("generate facade without a current contract");
-        let contract = parts.into_contract(graph, None);
-        let current_bytes = crate::surface::facade::Plan::encode(&contract)
+        let contract = parts.into_contract(graph);
+        let current_bytes = rawr_import_model::surface::facade::Plan::encode(&contract)
             .expect("generate facade from the public contract");
         assert_eq!(staged_bytes, current_bytes);
-        assert!(contract.node_chain().is_none());
     }
 
     #[derive(Default)]
@@ -345,27 +485,26 @@ mod tests {
 
     #[test]
     fn generic_product_replays_the_exact_contract_and_rejects_truncated_bytes() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
-        let graph = crate::test_fixture::support_outcomes();
+        let graph = rawr_import_model::test_fixture::support_outcomes();
         let (parts, _) = graph
             .classify_parts(&policy, Authority::production(&limits))
             .expect("the source classification completes");
-        let expected = Box::<[u8]>::from(&*parts.canonical);
+        let expected = Box::<[u8]>::from(parts.encoded().expect("a fresh encoding"));
         let product = Product {
-            canonical: expected.clone().into(),
+            canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(expected.clone()))),
             captured: None,
         };
         let bytes = product.encode().expect("the generic product encodes");
         let decoded = Product::decode(&bytes).expect("the generic product decodes");
-        let replayed = ClassifiedParts::decode(&decoded.canonical, &graph, &policy)
+        let replayed = ClassifiedParts::decode(&decoded.encode().unwrap(), &graph, &policy)
             .expect("the generic product replays");
-        let contract = replayed.into_contract(graph, None);
-        assert_eq!(contract.canonical_bytes(), expected.as_ref());
+        let contract = replayed.into_contract(graph);
         let expected_fingerprint: [u8; 32] = sha2::Sha256::digest(expected).into();
         assert_eq!(contract.fingerprint().as_bytes(), &expected_fingerprint);
 
-        let graph = crate::test_fixture::support_outcomes();
+        let graph = rawr_import_model::test_fixture::support_outcomes();
         let truncated = std::sync::Arc::<[u8]>::from(&bytes[..bytes.len() - 1]);
         assert!(ClassifiedParts::decode(&truncated, &graph, &policy).is_err());
     }
@@ -374,22 +513,29 @@ mod tests {
     /// which are the ones the stored bytes decode to.
     #[test]
     fn a_captured_product_replays_its_own_parts() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
-        let graph = crate::test_fixture::support_outcomes();
+        let graph = rawr_import_model::test_fixture::support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify the graph");
         let shared = product.replay(&graph, &policy).expect("replay the capture");
         let decoded = Product::decode(&product.encode().expect("encode the product"))
             .expect("decode the product")
             .replay(&graph, &policy)
             .expect("replay the stored bytes");
-        assert!(std::sync::Arc::ptr_eq(
-            &shared.canonical,
-            &product.captured.as_ref().expect("captured").parts.canonical
-        ));
-        assert_eq!(shared.canonical, decoded.canonical);
-        assert_eq!(shared.fingerprint, decoded.fingerprint);
-        assert_eq!(shared.allocation, decoded.allocation);
+        // The parts keep no encoding beside them: the product holds the
+        // one it stores.
+        assert!(shared.encoded().is_none() && decoded.encoded().is_none());
+        assert!(product
+            .captured
+            .as_ref()
+            .expect("captured")
+            .parts
+            .encoded()
+            .is_none());
+        assert_eq!(shared.canonical_len(), product.encode().unwrap().len());
+        assert_eq!(shared.canonical_len(), decoded.canonical_len());
+        assert_eq!(shared.fingerprint(), decoded.fingerprint());
+        assert_eq!(shared.allocation(), decoded.allocation());
     }
 
     /// The store writes support edges by the span of the item that required
@@ -398,12 +544,12 @@ mod tests {
     /// them back in the graph's order.
     #[test]
     fn a_stored_classification_writes_support_in_source_order_and_reads_it_in_graph_order() {
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let policy = Policy::standard();
-        let graph = crate::test_fixture::interleaved_support_outcomes();
+        let graph = rawr_import_model::test_fixture::interleaved_support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify the graph");
         let stored: serde_json::Value =
-            serde_json::from_slice(&product.canonical).expect("the stored bytes are JSON");
+            serde_json::from_slice(&product.encode().unwrap()).expect("the stored bytes are JSON");
         let provenances = stored["support"]
             .as_array()
             .expect("support is a sequence")
@@ -426,11 +572,11 @@ mod tests {
             "each provenance's edges are adjacent"
         );
         let captured = &product.captured.as_ref().expect("captured").parts;
-        let decoded = ClassifiedParts::decode(&product.canonical, &graph, &policy)
+        let decoded = ClassifiedParts::decode(&product.encode().unwrap(), &graph, &policy)
             .expect("the stored bytes replay");
-        assert_eq!(decoded.support, captured.support);
-        assert_eq!(decoded.definitions, captured.definitions);
-        assert_eq!(decoded.outcomes, captured.outcomes);
+        assert_eq!(decoded.support_ledger(), captured.support_ledger());
+        assert_eq!(decoded.definition_plans(), captured.definition_plans());
+        assert_eq!(decoded.outcome_records(), captured.outcome_records());
     }
 
     #[test]
@@ -454,7 +600,7 @@ mod tests {
                 .expect("the generic fixture Cargo home is Unicode"),
         )])
         .expect("the generic fixture environment seals");
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let context =
             crate::context::Context::capture(&project, environment, "generic-test-target", &limits)
                 .expect("the generic fixture context seals");
@@ -467,19 +613,21 @@ mod tests {
         )
         .expect("the generic fixture metric scope opens");
 
-        let first = crate::test_fixture::support_outcomes()
-            .with_node_chain_for_test(parent.clone())
-            .classify(&Policy::standard(), &limits)
-            .expect("the first generic node publishes");
-        let expected = first.canonical_bytes().to_vec();
-        assert!(first.node_chain().is_some());
+        let first = crate::api::fresh::Fresh::fixture(
+            rawr_import_model::test_fixture::support_outcomes(),
+            Some(parent.clone()),
+        )
+        .classify_evaluated(&Policy::standard(), &limits)
+        .expect("the first generic node publishes");
+        let expected = first.value().value().fingerprint();
         drop(first);
-        let second = crate::test_fixture::support_outcomes()
-            .with_node_chain_for_test(parent)
-            .classify(&Policy::standard(), &limits)
-            .expect("the second generic node replays");
-        assert_eq!(second.canonical_bytes(), expected.as_slice());
-        assert!(second.node_chain().is_some());
+        let second = crate::api::fresh::Fresh::fixture(
+            rawr_import_model::test_fixture::support_outcomes(),
+            Some(parent),
+        )
+        .classify_evaluated(&Policy::standard(), &limits)
+        .expect("the second generic node replays");
+        assert_eq!(second.value().value().fingerprint(), expected);
         drop(second);
         drop(scope);
 
@@ -510,7 +658,7 @@ mod tests {
                 .expect("the interleaved fixture Cargo home is Unicode"),
         )])
         .expect("the interleaved fixture environment seals");
-        let limits = crate::limits::Limits::standard();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
         let context = crate::context::Context::capture(
             &project,
             environment,
@@ -520,7 +668,7 @@ mod tests {
         .expect("the interleaved fixture context seals");
         let parent =
             crate::node::Chain::fixture(context).expect("the interleaved parent validates");
-        let graph = crate::test_fixture::interleaved_support_outcomes();
+        let graph = rawr_import_model::test_fixture::interleaved_support_outcomes();
         let provenances = graph
             .support()
             .map(|outcome| outcome.provenance().clone())
@@ -529,9 +677,8 @@ mod tests {
         assert_eq!(provenances[0], provenances[2]);
         assert_ne!(provenances[0], provenances[1]);
 
-        graph
-            .with_node_chain_for_test(parent)
-            .classify(&Policy::standard(), &limits)
+        crate::api::fresh::Fresh::fixture(graph, Some(parent))
+            .classify_evaluated(&Policy::standard(), &limits)
             .expect("canonical interleaved support replays through the generic node");
         fs::remove_dir_all(root).expect("the interleaved fixture retires");
     }

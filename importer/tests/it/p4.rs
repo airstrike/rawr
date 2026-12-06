@@ -8,7 +8,7 @@ use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
-use rawr_import::surface::Snapshot;
+use rawr_import_model::surface::Snapshot;
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -22,12 +22,12 @@ impl Drop for Project {
 
 /// The generic fixture's contract, extracted and classified once per
 /// test thread, for tests that only read it.
-pub fn shared() -> &'static rawr_import::Contract<rawr_import::Classified> {
+pub fn shared() -> &'static rawr_import_model::Contract<rawr_import_model::Classified> {
     // It holds read sets, whose validators stay on the thread that made
     // them, so each test thread makes its own, once.
     thread_local! {
-        static CONTRACT: &'static rawr_import::Contract<rawr_import::Classified> = {
-            let value = contract().1;
+        static CONTRACT: &'static rawr_import_model::Contract<rawr_import_model::Classified> = {
+            let value = contract().1.into_value();
             Box::leak(Box::new(value))
         };
     }
@@ -37,7 +37,7 @@ pub fn shared() -> &'static rawr_import::Contract<rawr_import::Classified> {
 /// A contract of its own, for a test that consumes it into a native proof.
 pub fn contract() -> (
     Project,
-    rawr_import::Contract<rawr_import::Classified>,
+    rawr_import::api::fresh::Fresh<rawr_import_model::Contract<rawr_import_model::Classified>>,
     Limits,
 ) {
     let root = std::env::temp_dir().join(format!(
@@ -58,7 +58,7 @@ pub fn contract() -> (
         .expect("real generic API evidence canonicalizes");
     drop(lane);
     let contract = graph
-        .classify(&rawr_import::classify::Policy::standard(), &limits)
+        .classify(&rawr_import_model::classify::Policy::standard(), &limits)
         .expect("real generic API evidence classifies");
     (project, contract, limits)
 }
@@ -75,14 +75,12 @@ pub fn snapshot(limits: &Limits) -> Snapshot {
 }
 
 fn request(root: &Path, limits: &Limits) -> Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P4 environment is sealable");
-    let fixture = fs::canonicalize(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generic-api"),
-    )
-    .expect("the immutable generic fixture exists");
+    let fixture = fs::canonicalize(crate::shared::fixtures().join("generic-api"))
+        .expect("the immutable generic fixture exists");
     Request::builder(root, &root.join("target/rawr/cache"), limits)
         .expect("the P4 request builder seals")
         .environment(environment)

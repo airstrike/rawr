@@ -9,22 +9,25 @@
 //! extraction's results. A table whose build scripts gave the nightly other
 //! results than the project's build, whether this run extracted it, staged it
 //! or read it from the home, is a miss once: the nightly's run of the package
-//! is cleaned and extraction runs again (`rerun`, D742). A difference that
-//! survives that run is drift between the toolchains, which leaves the table
-//! local, as missing evidence does. The run says nothing of either: the
+//! is cleaned and extraction runs again (`rerun`, D742). The nightly then
+//! compiles each package with the project's build-script output in place of
+//! its own ([`replays`], D609.4), so a script that asks its toolchain what
+//! it supports gives the table the project's answer. A difference that
+//! survives that run is drift the replay can't carry, which leaves the
+//! table local, as missing evidence does. The run says nothing of either: the
 //! project's drift record keeps the outputs that differ, and only a build
 //! that fails names them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::extract::engine::home;
+use crate::extract::home;
 
+pub(crate) mod early;
 pub mod format;
 mod named;
 mod rerun;
@@ -37,8 +40,6 @@ const META: &str = "meta.json";
 /// Where the runner's build records its build scripts' results, in the
 /// runner's work directory.
 pub(crate) const RUNNER_SCRIPTS: &str = "build-scripts.json";
-/// An entry unused this long goes when another is published.
-const IDLE: Duration = format::ENTRY_IDLE;
 
 /// One build script's complete cfg/environment results and generated files.
 /// Paths to generated files compare relative to `OUT_DIR`, since the two
@@ -55,6 +56,12 @@ pub(crate) struct Script {
     pub(crate) cfgs: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
     pub(crate) files: BTreeMap<String, String>,
+    /// The features its package was built with, sorted, when its build
+    /// built the package's script at one set of them alone: a script's
+    /// outputs are a function of its package, version and features, so
+    /// its replay entry is keyed by all three ([`script_entry_of`]).
+    #[serde(default)]
+    pub(crate) features: Option<Vec<String>>,
 }
 
 impl Script {
@@ -74,6 +81,7 @@ impl Script {
             cfgs,
             env,
             files: tree_files(out_dir)?,
+            features: None,
         })
     }
 
@@ -169,6 +177,22 @@ pub(crate) fn difference(recorded: &[Script], project: Option<&[Script]>) -> Opt
     })
 }
 
+/// Whether a table recorded under `recorded` holds for a build whose
+/// scripts gave `current`: the same packages, and each recorded output
+/// matched as publication compares it ([`difference`]). A recorded output
+/// keeps only the generated files its compile read, so a file only the
+/// current build's run left, such as a native build's object, tells
+/// nothing.
+pub(crate) fn made_under(
+    recorded: &BTreeMap<String, Vec<Script>>,
+    current: &BTreeMap<String, Vec<Script>>,
+) -> bool {
+    recorded.len() == current.len()
+        && recorded.iter().all(|(package, outputs)| {
+            difference(outputs, current.get(package).map(Vec::as_slice)).is_none()
+        })
+}
+
 /// Normalize a complete path beneath the OUT_DIR Cargo actually observed.
 /// Other values stay literal: a Cargo-shaped path or an old relocated path
 /// is not evidence that the value belongs to this script's generated tree.
@@ -229,20 +253,6 @@ fn tree_files(root: &Path) -> std::io::Result<BTreeMap<String, String>> {
         .collect()
 }
 
-/// What a project's own `cargo check` gave its build scripts, read as soon
-/// as it ends. The files a script wrote stay in its `OUT_DIR` only until the
-/// next build of the same target directory runs it again, which may be a
-/// build on another toolchain while rawr still extracts.
-pub struct Observed(Option<BTreeMap<String, Vec<Script>>>);
-
-impl Observed {
-    /// Read the build scripts' results that cargo's JSON `messages` name.
-    #[must_use]
-    pub fn read(messages: &[u8]) -> Self {
-        Self(scripts_from_messages(messages))
-    }
-}
-
 /// Build-script results by package id, from cargo's JSON messages.
 pub(crate) fn scripts_from_messages(messages: &[u8]) -> Option<BTreeMap<String, Vec<Script>>> {
     scripts_in(&crate::cargo::messages::Messages::parse(messages))
@@ -256,6 +266,7 @@ fn scripts_in(
     if !messages.is_complete() {
         return None;
     }
+    let features = script_features(messages.iter());
     let mut scripts = BTreeMap::<String, Vec<Script>>::new();
     for message in messages.iter() {
         if message.reason() != Some("build-script-executed") {
@@ -267,7 +278,8 @@ fn scripts_in(
         let env = message
             .env()?
             .map(|(name, value)| (name.to_owned(), value.to_owned()));
-        let script = Script::new(cfgs, env, out_dir).ok()?;
+        let mut script = Script::new(cfgs, env, out_dir).ok()?;
+        script.features = features.get(package).cloned().flatten();
         let entry = scripts.entry(package.to_owned()).or_default();
         if !entry.contains(&script) {
             entry.push(script);
@@ -275,6 +287,36 @@ fn scripts_in(
         }
     }
     Some(scripts)
+}
+
+/// The features each package's build script was compiled with, by package
+/// id, from the `compiler-artifact` messages of its `custom-build` target:
+/// `None` for a package whose script the build compiled at more than one
+/// set of features, as proc-macro2 with and without `proc-macro`, whose
+/// runs can't be told apart by their messages.
+pub(crate) fn script_features<'m, 'a: 'm>(
+    messages: impl IntoIterator<Item = &'m crate::cargo::messages::Message<'a>>,
+) -> BTreeMap<String, Option<Vec<String>>> {
+    let mut features = BTreeMap::<String, Option<Vec<String>>>::new();
+    for message in messages {
+        if message.reason() != Some("compiler-artifact")
+            || message.target_kind() != Some("custom-build")
+        {
+            continue;
+        }
+        let (Some(package), Some(set)) = (message.package_id(), message.features()) else {
+            continue;
+        };
+        features
+            .entry(package.to_owned())
+            .and_modify(|kept| {
+                if kept.as_ref() != Some(&set) {
+                    *kept = None;
+                }
+            })
+            .or_insert(Some(set));
+    }
+    features
 }
 
 /// Keep the build scripts' results of the runner's build, from its decoded
@@ -493,7 +535,7 @@ pub(crate) fn meta(bindings: &Path, key: &str) -> Option<Meta> {
 /// The bindings directory of this rawr's extraction protocol under the home
 /// that `cargo_home` gives ([`format`]).
 pub(crate) fn directory(cargo_home: &Path) -> PathBuf {
-    format::bindings(&crate::store::home(cargo_home))
+    format::bindings(&rawr_location::env::home_in(cargo_home))
 }
 
 /// Where the project whose Rawr directory is `rawr` keeps the tables it
@@ -691,6 +733,10 @@ pub(crate) enum Settled {
         /// The bindings directory the table was read from: rawr's home,
         /// or the project's for a path closure.
         directory: PathBuf,
+        /// Where a table read from where this project staged it publishes:
+        /// rawr's home, or the project's own store for a path closure.
+        /// `None` for any other read, or when a memo gave it.
+        shared: Option<PathBuf>,
         key: String,
         crate_name: String,
         scripts: BTreeMap<String, Vec<Script>>,
@@ -773,6 +819,49 @@ impl Settled {
     }
 }
 
+/// How many of a round's or a settlement's entries extracted a table and
+/// how many read one, of them how many from where the project staged it,
+/// as a verbose run says (D1153.1).
+pub(crate) struct Tally {
+    extracted: usize,
+    read: usize,
+    staged: usize,
+}
+
+impl Tally {
+    /// The tally of `entries`, for the project whose Rawr directory is
+    /// `rawr`.
+    pub(crate) fn of(entries: &[Settled], rawr: &Path) -> Self {
+        let staged = staged(rawr);
+        let mut tally = Self {
+            extracted: 0,
+            read: 0,
+            staged: 0,
+        };
+        for entry in entries {
+            match entry {
+                Settled::Extracted { .. } => tally.extracted += 1,
+                Settled::Read { directory, .. } => {
+                    tally.read += 1;
+                    tally.staged += usize::from(*directory == staged);
+                }
+                Settled::Inventory { .. } | Settled::InventoryRead { .. } => {}
+            }
+        }
+        tally
+    }
+}
+
+impl std::fmt::Display for Tally {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} tables extracted and {} read, {} of them staged",
+            self.extracted, self.read, self.staged,
+        )
+    }
+}
+
 /// Each of `packages` with the build-script outputs `scripts` records for it.
 fn recorded<'a>(
     packages: &'a [Box<str>],
@@ -804,6 +893,9 @@ pub struct Settlement {
     /// The shared nightly build directory extraction reads (D700), where a
     /// stale run of a build script is cleaned (D742).
     pub(crate) nightly: Option<PathBuf>,
+    /// What the project's units compile with that their compiler units
+    /// don't name, which keys their records (`classify::records`).
+    pub(crate) flags: crate::classify::flags::Flags,
 }
 
 /// Why settling stops the run.
@@ -973,7 +1065,7 @@ impl Settlement {
     /// rawr's home, and in the project whose Rawr directory this settles
     /// for, for the rest.
     #[must_use]
-    pub fn classification(&self) -> crate::classify::Sources {
+    pub fn classification(&self) -> crate::classify::records::Sources {
         let mut crates = Vec::new();
         for entry in &self.entries {
             let krate = match entry {
@@ -1019,23 +1111,32 @@ impl Settlement {
                 crates.push(krate);
             }
         }
-        crate::classify::Sources::new(
+        crate::classify::records::Sources::new(
             crates,
             self.local_closures.clone(),
             self.rawr.as_deref(),
             self.bindings.as_deref(),
+            self.flags.clone(),
         )
     }
 
-    /// [`Settlement::settle`] after `rawr check`, whose project build is the
-    /// `cargo check` beside it, as [`Observed`] read it when it ended
-    /// (D609.4, #661).
+    /// [`Settlement::settle`] after `rawr check`, whose runner may not be
+    /// built: the project's outputs are its runner build's, else those its
+    /// runner's build scripts gave at the runner's profile, run ahead of
+    /// its build ([`early`]), once they have all run (D609.4, D1160.7). With
+    /// neither, nothing is settled, and the tables stay as they are.
     ///
     /// # Errors
     ///
     /// As [`Settlement::settle`].
-    pub fn settle_checked(self, observed: &Observed) -> Result<(), Error> {
-        self.settle_with(observed.0.clone())
+    pub fn settle_checked(self) -> Result<(), Error> {
+        let Some(rawr) = &self.rawr else {
+            return Ok(());
+        };
+        match runner_scripts(rawr).or_else(|| early::complete(rawr)) {
+            Some(stable) => self.settle_with(Some(stable)),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn settle_with(
@@ -1049,6 +1150,7 @@ impl Settlement {
             return Ok(());
         }
         let mut refused = None;
+        let rounds = Tally::of(&self.entries, &rawr);
         // The preparation loop settles a table once for each demand it
         // extracts, and each probe names the external crates its demand
         // reached: the entry keeps them all, as its table keeps every
@@ -1059,6 +1161,13 @@ impl Settlement {
                 entries.push(entry);
                 continue;
             };
+            // A round that read a table this start's probe extracted, from
+            // where it was staged, gives way to the extraction, which alone
+            // publishes it (D1153.1).
+            if matches!(kept, Settled::Read { .. }) && matches!(entry, Settled::Extracted { .. }) {
+                *kept = entry;
+                continue;
+            }
             if let (
                 Settled::Extracted {
                     publish: kept,
@@ -1080,6 +1189,12 @@ impl Settlement {
                 }
             }
         }
+        if crate::progress::verbose() {
+            crate::progress::say(&format!(
+                "rawr-import: settling the rounds' {rounds}, by table {}",
+                Tally::of(&entries, &rawr),
+            ));
+        }
         let verdicts = judge(&rawr, self.nightly.as_deref(), &entries, stable.as_ref());
         let rerun = reruns(&verdicts);
         let staged = staged(&rawr);
@@ -1091,6 +1206,25 @@ impl Settlement {
         };
         for entry in entries {
             if entry.reruns(&verdicts) {
+                if crate::progress::verbose() {
+                    // The first package that runs again, and what told its
+                    // nightly output from the project build's.
+                    let why = entry
+                        .recorded()
+                        .into_iter()
+                        .find(|(package, _)| verdicts.get(*package) == Some(&rerun::Verdict::Rerun))
+                        .map(|(package, recorded)| {
+                            let difference = difference(recorded, project(package))
+                                .unwrap_or(Difference::Missing);
+                            format!("`{}`: {difference}", package_name(package))
+                        })
+                        .unwrap_or_default();
+                    crate::progress::say(&format!(
+                        "rawr-import: the table {} is extracted again: the build script of {why} \
+                         runs again",
+                        entry.key(),
+                    ));
+                }
                 entry.evict(&staged);
                 continue;
             }
@@ -1100,26 +1234,53 @@ impl Settlement {
                     packages,
                     nightly,
                     mut publish,
+                    unshared,
                     ..
                 } => {
                     // A table stays with the project, and the run says
-                    // nothing, when its build inputs were not recorded
-                    // (the project's own crates and those that reach them
-                    // among them, D608.4), when the nightly's build-script
-                    // outputs are missing, or when a build script gave the
-                    // nightly other output than this project's build, which
-                    // the project's drift record keeps (`rerun`).
+                    // nothing unless it is verbose, when its build inputs
+                    // were not recorded (the project's own crates and those
+                    // that reach them among them, D608.4), when the
+                    // nightly's build-script outputs are missing, or when a
+                    // build script gave the nightly other output than this
+                    // project's build, which the project's drift record
+                    // keeps (`rerun`).
+                    let crate_name = &publish.meta.crate_name;
                     if publish.meta.inputs.is_none() {
+                        kept_local(
+                            &key,
+                            crate_name,
+                            &unshared.map_or_else(
+                                || "its build inputs were not captured".to_owned(),
+                                |unshared| unshared.to_string(),
+                            ),
+                        );
                         continue;
                     }
                     let Some(nightly) = nightly else {
+                        kept_local(
+                            &key,
+                            crate_name,
+                            "the nightly's build-script outputs are missing",
+                        );
                         continue;
                     };
-                    let differs = packages.iter().any(|package| match nightly.get(package) {
-                        Some(recorded) => difference(recorded, project(package)).is_some(),
-                        None => true,
-                    });
-                    if differs {
+                    let differs = packages
+                        .iter()
+                        .find_map(|package| match nightly.get(package) {
+                            Some(recorded) => difference(recorded, project(package))
+                                .map(|difference| (package, difference)),
+                            None => Some((package, Difference::Missing)),
+                        });
+                    if let Some((package, difference)) = differs {
+                        kept_local(
+                            &key,
+                            crate_name,
+                            &format!(
+                                "the build script of `{}` gave the nightly other output: {difference}",
+                                package_name(package),
+                            ),
+                        );
                         continue;
                     }
                     publish.meta.scripts = nightly;
@@ -1128,15 +1289,41 @@ impl Settlement {
                 }
                 Settled::Read {
                     directory,
+                    shared,
                     key,
                     crate_name,
                     scripts,
                     ..
                 } => {
-                    // This project's own extraction, with drift its rerun
-                    // confirmed or outputs it cannot compare: extracting
-                    // again would give it back.
+                    // This project's own extraction, read where it was
+                    // staged by a round after the one that extracted it, or
+                    // by a start that prepared again after it: it publishes
+                    // as the extraction would when its build scripts gave
+                    // the nightly what they give this project's build
+                    // (D609.4, D1153.1). One with drift its rerun confirmed,
+                    // or outputs it cannot compare, stays: extracting again
+                    // would give it back.
                     if directory == staged {
+                        let differs = scripts.iter().find_map(|(package, recorded)| {
+                            Some((package, difference(recorded, project(package))?))
+                        });
+                        match (shared, differs) {
+                            (Some(shared), None) => publish_staged(&key, shared, &staged),
+                            (None, _) => kept_local(
+                                &key,
+                                &crate_name,
+                                "it was read from the tables this project staged",
+                            ),
+                            (Some(_), Some((package, difference))) => kept_local(
+                                &key,
+                                &crate_name,
+                                &format!(
+                                    "the build script of `{}` gave the nightly other output: \
+                                     {difference}",
+                                    package_name(package),
+                                ),
+                            ),
+                        }
                         continue;
                     }
                     let differs = scripts.iter().find_map(|(package, recorded)| {
@@ -1216,7 +1403,7 @@ impl Settlement {
         }
         if let Some(bindings) = &self.bindings {
             let bindings = bindings.clone();
-            std::thread::spawn(move || home::prune(&bindings, IDLE));
+            std::thread::spawn(move || home::reclaim(&bindings));
         }
         if !rerun.is_empty() {
             return Err(Error::Rerun(rerun));
@@ -1305,9 +1492,152 @@ fn names(names: &[Box<str>]) -> String {
         .join(", ")
 }
 
+/// Under `RAWR_VERBOSE`, say that the table `key` of `crate_name` stays
+/// with the project, and why.
+fn kept_local(key: &str, crate_name: &str, why: &str) {
+    if crate::progress::verbose() {
+        crate::progress::say(&format!(
+            "rawr-import: the table {key} of `{crate_name}` stays with the project: {why}"
+        ));
+    }
+}
+
+/// The project build's output of each build script that ran once there, by
+/// the variable that gives it to the units of its package in the nightly's
+/// build ([`rawr_import_model::record::script_entry`]), with the output as JSON. The
+/// nightly compiles each such unit with it in place of its own run's
+/// (D609.4), so a script that asks its toolchain what it supports gives
+/// the nightly's table the project's answer. A package the project's build
+/// ran twice, or that two sources give at one version, is left to the
+/// nightly's own run.
+///
+/// A project whose runner hasn't been built yet takes what its runner's
+/// build scripts gave, run ahead of its build at its profile ([`early`],
+/// `runner::ahead`): the extraction first waits until they have given the
+/// scripts of `packages`, the packages whose scripts its crates' closures
+/// run, or have ended. A script the check
+/// hasn't given takes what the shared `nightly` directory's builds last
+/// took, so a first build compiles no unit again for want of an output;
+/// the settlement then compares the project's own. A project's outputs are
+/// kept there as the last taken.
+pub(crate) fn replays(
+    rawr: &Path,
+    nightly: &Path,
+    packages: &BTreeSet<&str>,
+) -> Vec<(String, String)> {
+    let last = nightly.join(LAST_REPLAYED);
+    let mut replays = fs::read(&last)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok())
+        .unwrap_or_default();
+    let project = runner_scripts(rawr).or_else(|| {
+        let waited = early::wait(rawr, packages);
+        if waited > 0 && crate::progress::verbose() {
+            eprintln!(
+                "rawr-import: the extraction waited for the project's cargo check to run {waited} \
+                 build scripts"
+            );
+        }
+        early::scripts(rawr)
+    });
+    if let Some(scripts) = project {
+        let mut project = BTreeMap::<String, Option<String>>::new();
+        // Each run by its package, version and features: two runs at one
+        // entry, as two sources give one version, are left to the
+        // nightly's own, and a run whose features its build left unsure
+        // gives no entry.
+        for (package, runs) in &scripts {
+            for run in runs {
+                let Some(entry) = run
+                    .features
+                    .as_deref()
+                    .and_then(|features| script_entry_of(package, features))
+                else {
+                    continue;
+                };
+                let script = serde_json::to_string(&rawr_import_model::record::Script {
+                    cfgs: run.cfgs.clone(),
+                    env: run.env.clone(),
+                })
+                .ok();
+                project
+                    .entry(entry)
+                    .and_modify(|kept| *kept = None)
+                    .or_insert(script);
+            }
+        }
+        for (entry, script) in project {
+            match script {
+                Some(script) => replays.insert(entry, script),
+                None => replays.remove(&entry),
+            };
+        }
+        write_last(&last, &replays);
+    }
+    replays.into_iter().collect()
+}
+
+/// Where a shared nightly directory keeps the build-script outputs its
+/// builds last took in place of their own ([`replays`]).
+const LAST_REPLAYED: &str = ".rawr-replayed.json";
+
+/// Replace the file at `path` with `replays`, whole. Best effort: an output
+/// not kept is taken from the project's build once it runs.
+fn write_last(path: &Path, replays: &BTreeMap<String, String>) {
+    let Ok(bytes) = serde_json::to_vec(replays) else {
+        return;
+    };
+    let temporary = path.with_extension(format!("json.{}", std::process::id()));
+    let written = path
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&temporary, bytes))
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+}
+
+/// The variable that gives the units of the Cargo package `package` (an
+/// id) built with `features` the project's output of its build script
+/// ([`rawr_import_model::record::script_entry`]).
+pub(crate) fn script_entry_of(package: &str, features: &[String]) -> Option<String> {
+    Some(rawr_import_model::record::script_entry(
+        package_name(package),
+        package_version(package)?,
+        features,
+    ))
+}
+
 fn runner_scripts(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {
     let bytes = fs::read(rawr.join("runner").join(RUNNER_SCRIPTS)).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// Publish the table this project staged under `key` to `shared`, its
+/// metadata as staged: the nightly's build-script outputs and the inputs
+/// the replay checks ([`stage`]).
+fn publish_staged(key: &str, shared: PathBuf, staged: &Path) {
+    let Some(opened) = open(staged, key) else {
+        return;
+    };
+    let mut publish = Publish {
+        bindings: shared,
+        table: opened.path().to_path_buf(),
+        meta: opened.meta.clone(),
+    };
+    // The staged entry's lease goes before publishing evicts it.
+    drop(opened);
+    if publish.meta.inputs.is_none() {
+        kept_local(
+            key,
+            &publish.meta.crate_name,
+            "its build inputs were not captured",
+        );
+        return;
+    }
+    publish.meta.retain_named(&publish.table);
+    publish_entry(key, &publish, staged);
 }
 
 /// Publish `publish`'s table where it settles, as that entry's own and only
@@ -1335,11 +1665,18 @@ fn publish_entry(key: &str, publish: &Publish, staged: &Path) {
             home::publish_moving(&publish.bindings, key, &publish.table, &[(META, &bytes)])
         }
     };
-    if published.is_ok() {
-        if !own {
-            let _ = fs::remove_file(&publish.table);
+    match published {
+        Ok(()) => {
+            if !own {
+                let _ = fs::remove_file(&publish.table);
+            }
+            home::evict(staged, key);
         }
-        home::evict(staged, key);
+        Err(error) => kept_local(
+            key,
+            &publish.meta.crate_name,
+            &format!("publishing it to rawr's home failed: {error}"),
+        ),
     }
 }
 
@@ -1352,6 +1689,17 @@ fn same_bytes(left: &Path, right: &Path) -> bool {
 
 /// A package's name, from its cargo package id: `…#name@version`, or
 /// `…/name?…#version` where the name is the source's last segment.
+/// The version a Cargo package id names, after its `#` as `name@version`
+/// or, when the source's last segment is the name, alone.
+fn package_version(package: &str) -> Option<&str> {
+    let (_, fragment) = package.rsplit_once('#')?;
+    Some(
+        fragment
+            .split_once('@')
+            .map_or(fragment, |(_, version)| version),
+    )
+}
+
 fn package_name(package: &str) -> &str {
     let (source, fragment) = package.rsplit_once('#').unwrap_or((package, package));
     match fragment.split_once('@') {
@@ -1363,16 +1711,17 @@ fn package_name(package: &str) -> &str {
     }
 }
 
-/// `rawr cache clean`: remove shared bindings and inventories unused for an
-/// hour, of every extraction protocol, and each protocol's directory that no
-/// installed rawr uses once it has gone an hour unused.
+/// `rawr cache clean`: remove the wheels nothing reaches and every entry
+/// of the rawr half's stores no live wheel names, of every extraction
+/// protocol (D1153.6), and each protocol's directory that no installed
+/// rawr uses once it has gone an hour unused.
 pub fn clean(cargo_home: &Path) {
-    format::clean(&crate::store::home(cargo_home));
+    format::clean(&rawr_location::env::home_in(cargo_home));
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
@@ -1424,6 +1773,7 @@ mod tests {
             cfgs: vec![cfg.to_owned()],
             env: Vec::new(),
             files: BTreeMap::from([("generated.rs".to_owned(), "digest".to_owned())]),
+            features: Some(Vec::new()),
         }
     }
 
@@ -1507,41 +1857,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(home::read(&bindings, "key").unwrap().1, b"second");
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn removal_by_last_use_skips_recent_and_leased_entries() {
-        if !home::alone("bindings::tests::removal_by_last_use_skips_recent_and_leased_entries") {
-            return;
-        }
-        let root = scratch("prune");
-        let bindings = root.join("bindings");
-        for key in ["idle", "leased", "recent"] {
-            home::publish(&bindings, key, &[("table.json", b"t")]).unwrap();
-        }
-        let old = SystemTime::now() - Duration::from_secs(90 * 24 * 60 * 60);
-        for key in ["idle", "leased"] {
-            fs::File::open(bindings.join(key))
-                .unwrap()
-                .set_modified(old)
-                .unwrap();
-        }
-        let (leased, _) = home::read(&bindings, "leased").unwrap();
-        fs::File::open(bindings.join("leased"))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-        home::prune(&bindings, Duration::from_secs(30 * 24 * 60 * 60));
-        let mut left = fs::read_dir(&bindings)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| !name.starts_with('.'))
-            .collect::<Vec<_>>();
-        left.sort();
-        assert_eq!(left, ["leased", "recent"]);
-        drop(leased);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1684,6 +1999,7 @@ mod tests {
         Settlement {
             entries: vec![extracted("first"), extracted("second")],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(first.clone()),
             nightly: None,
@@ -1703,6 +2019,7 @@ mod tests {
         assert_eq!(recorded[&package], [script("first")]);
         drop(entry);
         let read = || Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "demo".to_owned(),
             crate_name: "demo".to_owned(),
@@ -1713,6 +2030,7 @@ mod tests {
         Settlement {
             entries: vec![read()],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(first),
             nightly: None,
@@ -1729,6 +2047,7 @@ mod tests {
         let refused = Settlement {
             entries: vec![read()],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(second),
             nightly: None,
@@ -1738,6 +2057,125 @@ mod tests {
         .to_string();
         assert!(refused.contains("`demo`"), "{refused}");
         assert!(read_entry(&bindings, "demo").is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A start whose narrowed probe extracted a table reads it from where
+    /// it was staged too; the read, settled first, gives way to the
+    /// extraction, which publishes the table (D1153.1).
+    #[test]
+    fn a_staged_read_of_a_table_its_start_extracted_lets_the_table_publish() {
+        if !home::alone(
+            "bindings::tests::a_staged_read_of_a_table_its_start_extracted_lets_the_table_publish",
+        ) {
+            return;
+        }
+        let root = scratch("read-then-extracted");
+        let bindings = root.join("bindings");
+        let package = "registry+https://index#demo@1.0.0".to_owned();
+        let table = root.join("table");
+        fs::write(&table, b"units").unwrap();
+        let rawr = runner(
+            &root.join("project"),
+            &BTreeMap::from([(package.clone(), vec![script("first")])]),
+        );
+        let scripts = BTreeMap::from([(package.clone(), vec![script("first")])]);
+        let read = Settled::Read {
+            shared: None,
+            directory: super::staged(&rawr),
+            key: "demo".to_owned(),
+            crate_name: "demo".to_owned(),
+            scripts: scripts.clone(),
+            inputs: crate::input::bindings::Inputs::fixture(),
+        };
+        let extracted = Settled::Extracted {
+            key: "demo".to_owned(),
+            packages: vec![package.clone()],
+            inputs_packages: vec![package.clone()],
+            nightly: Some(scripts),
+            publish: Box::new(Publish {
+                bindings: bindings.clone(),
+                table,
+                meta: meta(BTreeMap::new()),
+            }),
+            unshared: None,
+        };
+        Settlement {
+            entries: vec![read, extracted],
+            local_closures: Box::default(),
+            flags: Default::default(),
+            bindings: Some(bindings.clone()),
+            rawr: Some(rawr),
+            nightly: None,
+        }
+        .settle()
+        .unwrap();
+        assert_eq!(read_entry(&bindings, "demo").unwrap().table, b"units");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A table this start extracted, read only where it was staged, as
+    /// by a start that prepared again after the round that extracted it,
+    /// publishes when its build scripts gave the nightly what they give the
+    /// project's build (D609.4, D1153.1).
+    #[test]
+    fn a_table_read_only_where_its_start_staged_it_publishes() {
+        if !home::alone("bindings::tests::a_table_read_only_where_its_start_staged_it_publishes") {
+            return;
+        }
+        let root = scratch("staged-alone");
+        let bindings = root.join("bindings");
+        let package = "registry+https://index#demo@1.0.0".to_owned();
+        let table = root.join("table");
+        fs::write(&table, b"units").unwrap();
+        let rawr = runner(
+            &root.join("project"),
+            &BTreeMap::from([(package.clone(), vec![script("first")])]),
+        );
+        let scripts = BTreeMap::from([(package.clone(), vec![script("first")])]);
+        let extracted = Settled::Extracted {
+            key: "demo".to_owned(),
+            packages: vec![package.clone()],
+            inputs_packages: vec![package.clone()],
+            nightly: Some(scripts.clone()),
+            publish: Box::new(Publish {
+                bindings: bindings.clone(),
+                table,
+                meta: meta(BTreeMap::new()),
+            }),
+            unshared: None,
+        };
+        let staged = super::staged(&rawr);
+        super::stage(
+            &staged,
+            &["demo"],
+            &[(&extracted, crate::input::bindings::Inputs::fixture())],
+        );
+        let read = |shared: Option<PathBuf>| Settled::Read {
+            shared,
+            directory: staged.clone(),
+            key: "demo".to_owned(),
+            crate_name: "demo".to_owned(),
+            scripts: scripts.clone(),
+            inputs: crate::input::bindings::Inputs::fixture(),
+        };
+        let settle = |read: Settled| {
+            Settlement {
+                entries: vec![read],
+                local_closures: Box::default(),
+                flags: Default::default(),
+                bindings: Some(bindings.clone()),
+                rawr: Some(rawr.clone()),
+                nightly: None,
+            }
+            .settle()
+            .unwrap();
+        };
+        // A read a memo gave names no destination, and stays.
+        settle(read(None));
+        assert!(read_entry(&bindings, "demo").is_none());
+        settle(read(Some(bindings.clone())));
+        assert_eq!(read_entry(&bindings, "demo").unwrap().table, b"units");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1787,6 +2225,7 @@ mod tests {
         Settlement {
             entries: vec![extracted],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr),
             nightly: None,
@@ -1962,6 +2401,7 @@ mod tests {
             Settlement {
                 entries: vec![entry],
                 local_closures: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
@@ -2057,6 +2497,7 @@ mod tests {
         // or removed, and nothing reaches the home.
         Settlement {
             entries: vec![Settled::Read {
+                shared: None,
                 directory: staged.clone(),
                 key: "demo".to_owned(),
                 crate_name: "demo".to_owned(),
@@ -2064,6 +2505,7 @@ mod tests {
                 inputs: crate::input::bindings::Inputs::fixture(),
             }],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(home.clone()),
             rawr: Some(rawr),
             nightly: None,
@@ -2122,6 +2564,7 @@ mod tests {
                     unshared: None,
                 }],
                 local_closures: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
@@ -2156,6 +2599,7 @@ mod tests {
                 unshared: None,
             }],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr.clone()),
             nightly: None,
@@ -2178,6 +2622,7 @@ mod tests {
                 unshared: None,
             }],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr),
             nightly: None,
@@ -2219,6 +2664,7 @@ mod tests {
             .unwrap();
             let error = Settlement {
                 entries: vec![Settled::Read {
+                    shared: None,
                     directory: bindings.clone(),
                     key: "key".to_owned(),
                     crate_name: "fixture".to_owned(),
@@ -2226,6 +2672,7 @@ mod tests {
                     inputs: crate::input::bindings::Inputs::fixture(),
                 }],
                 local_closures: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr),
                 nightly: None,
@@ -2263,6 +2710,7 @@ mod tests {
         .unwrap();
         let refused = Settlement {
             entries: vec![Settled::Read {
+                shared: None,
                 directory: bindings.clone(),
                 key: "key".to_owned(),
                 crate_name: "fixture".to_owned(),
@@ -2270,6 +2718,7 @@ mod tests {
                 inputs: crate::input::bindings::Inputs::fixture(),
             }],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(runner(&root, &BTreeMap::new())),
             nightly: None,
@@ -2409,6 +2858,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
                     unshared: None,
                 }],
                 local_closures: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
@@ -2499,15 +2949,16 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let rawr = root.join("rawr");
         let table = root.join("table");
         fs::write(&table, b"units").unwrap();
-        let settle = |entry: Settled, observed: &super::Observed| {
+        let settle = |entry: Settled, observed: &Option<BTreeMap<String, Vec<Script>>>| {
             Settlement {
                 entries: vec![entry],
                 local_closures: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
             }
-            .settle_checked(observed)
+            .settle_with(observed.clone())
         };
         let extracted = |key: &str| Settled::Extracted {
             key: key.to_owned(),
@@ -2522,13 +2973,14 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
             unshared: None,
         };
         // The first project publishes.
-        let first = super::Observed::read(&build("first", "match"));
+        let first = super::scripts_from_messages(&build("first", "match"));
         settle(extracted("shared"), &first).unwrap();
         let recorded = read_entry(&bindings, "shared").unwrap().meta.scripts;
         assert_eq!(recorded, nightly);
         // The second, in its own target directory, reads them.
-        let second = super::Observed::read(&build("second", "match"));
+        let second = super::scripts_from_messages(&build("second", "match"));
         let read = || Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "shared".to_owned(),
             crate_name: "per-build-paths".to_owned(),
@@ -2540,12 +2992,12 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         // A project whose script writes another `generated.rs` shares
         // nothing: its extraction is not published, and the shared table
         // is refused, naming the file.
-        let differs = super::Observed::read(&build("differs", "generated"));
+        let differs = super::scripts_from_messages(&build("differs", "generated"));
         let package = &packages[0];
         assert_eq!(
             super::difference(
                 &nightly[package],
-                differs.0.as_ref().unwrap().get(package).map(Vec::as_slice),
+                differs.as_ref().unwrap().get(package).map(Vec::as_slice),
             ),
             Some(super::Difference::File("generated.rs".to_owned()))
         );
@@ -2596,6 +3048,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let settlement = |entry: Settled| Settlement {
             entries: vec![entry],
             local_closures: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr.clone()),
             nightly: Some(nightly.clone()),
@@ -2629,6 +3082,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         // A shared table made where the script gave yet another output may
         // be a stale run: it goes, and the run prepares again.
         let read = |output: &str| Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "demo".to_owned(),
             crate_name: "fixture".to_owned(),
@@ -2734,6 +3188,233 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         assert!(stale.pending().is_empty());
         assert!(local.join(&local_key).exists());
         assert!(!shared.join(crate::extract::engine::hex(&[4; 32])).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A home table's scripts keep only the generated files its compile
+    /// read, so a file only this nightly's run left, as a native build's
+    /// object, still lets the driver read the table, while another `cfg`
+    /// doesn't.
+    #[test]
+    fn a_table_is_made_under_a_run_that_left_an_unread_file_too() {
+        let script = |cfgs: &[&str], files: &[(&str, &str)]| Script {
+            cfgs: cfgs.iter().map(|cfg| (*cfg).to_owned()).collect(),
+            env: Vec::new(),
+            files: files
+                .iter()
+                .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
+                .collect(),
+            features: None,
+        };
+        let package = "registry+https://github.com/rust-lang/crates.io-index#objc2@0.6.3";
+        let recorded = BTreeMap::from([(
+            package.to_owned(),
+            vec![script(&["stable"], &[("generated.rs", "a1")])],
+        )]);
+        let current = |cfgs: &[&str]| {
+            BTreeMap::from([(
+                package.to_owned(),
+                vec![script(cfgs, &[("generated.rs", "a1"), ("helper.o", "b2")])],
+            )])
+        };
+        assert!(super::made_under(&recorded, &current(&["stable"])));
+        assert!(!super::made_under(&recorded, &current(&["nightly"])));
+    }
+
+    /// One line of cargo's JSON output: `package`'s build script was
+    /// compiled with `features`.
+    fn compiled(package: &str, features: &[&str]) -> String {
+        serde_json::json!({
+            "reason": "compiler-artifact", "package_id": package,
+            "target": {"kind": ["custom-build"], "name": "build-script-build"},
+            "features": features, "filenames": []
+        })
+        .to_string()
+    }
+
+    /// One line of cargo's JSON output: `package`'s build script ran with
+    /// `out_dir` and gave `cfg`.
+    fn executed(package: &str, out_dir: &Path, cfg: &str) -> String {
+        serde_json::json!({
+            "reason": "build-script-executed", "package_id": package, "out_dir": out_dir,
+            "cfgs": [cfg], "env": [["WIDTH", "four"]], "linked_libs": [], "linked_paths": []
+        })
+        .to_string()
+    }
+
+    /// A project whose runner was never built takes the outputs its
+    /// `cargo check` gave as they came, in place of the nightly's last
+    /// (D609.4), and a check that ended or never ran keeps no one waiting.
+    #[test]
+    fn replays_read_the_check_s_outputs_before_the_runner_is_built() {
+        let root = scratch("early-replays");
+        let rawr = root.join("rawr");
+        let nightly = root.join("nightly");
+        fs::create_dir_all(&nightly).unwrap();
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
+        let package = "registry+https://index#demo@1.0.0";
+        let packages = BTreeSet::from([package]);
+        let entry = super::script_entry_of(package, &[]).unwrap();
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(r#"{"reason":"compiler-artifact","package_id":"other"}"#);
+        observer.line(&compiled(package, &[]));
+        observer.line(&executed(package, &out_dir, "project"));
+        let replays = super::replays(&rawr, &nightly, &packages);
+        drop(observer);
+        let (_, given) = replays.iter().find(|(name, _)| *name == entry).unwrap();
+        let given: rawr_import_model::record::Script = serde_json::from_str(given).unwrap();
+        assert_eq!(given.cfgs, ["project"]);
+        // A package the check never gives waits only while it runs.
+        let other = BTreeSet::from(["registry+https://index#other@1.0.0"]);
+        assert_eq!(super::early::wait(&rawr, &other), 0);
+        // The runner's own record, once built, is what replays take.
+        let built = BTreeMap::from([(package.to_owned(), vec![script("runner")])]);
+        runner(&root, &built);
+        assert!(super::early::Observer::before_runner(&rawr).is_none());
+        let replays = super::replays(&rawr, &nightly, &packages);
+        let (_, given) = replays.iter().find(|(name, _)| *name == entry).unwrap();
+        assert!(given.contains("runner"), "{given}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A build script's outputs are its package's at a version and a set of
+    /// features: one build's run at each of two sets gives two entries,
+    /// a unit at a third set finds none and takes its own run, and one
+    /// build that compiled the script at two sets leaves its runs unsure,
+    /// as proc-macro2's with and without `proc-macro` (#2698).
+    #[test]
+    fn a_script_s_entry_is_its_package_s_at_its_features() {
+        let root = scratch("early-features");
+        let nightly = root.join("nightly");
+        fs::create_dir_all(&nightly).unwrap();
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        let package = "registry+https://index#proc-macro2@1.0.107";
+        let packages = BTreeSet::from([package]);
+        let given = |rawr: &Path, features: &[&str], cfg: &str| {
+            let mut observer = super::early::Observer::before_runner(rawr).unwrap();
+            observer.line(&compiled(package, features));
+            observer.line(&executed(package, &out_dir, cfg));
+            let replays = super::replays(rawr, &nightly, &packages);
+            drop(observer);
+            replays.into_iter().collect::<BTreeMap<_, _>>()
+        };
+        let entry = |features: &[&str]| {
+            let features = features.iter().map(|feature| (*feature).to_owned());
+            super::script_entry_of(package, &features.collect::<Vec<_>>()).unwrap()
+        };
+        let wrapped = entry(&["default", "proc-macro"]);
+        let bare = entry(&[]);
+        assert_ne!(wrapped, bare);
+        given(
+            &root.join("one"),
+            &["proc-macro", "default"],
+            "wrap_proc_macro",
+        );
+        let replays = given(&root.join("two"), &[], "bare");
+        assert!(replays[&wrapped].contains("wrap_proc_macro"), "{replays:?}");
+        assert!(replays[&bare].contains("bare"), "{replays:?}");
+        assert!(
+            !replays.contains_key(&entry(&["proc-macro"])),
+            "{replays:?}"
+        );
+        // One build that compiled the script at two sets can't tell its
+        // runs apart, so neither run gives an entry.
+        let rawr = root.join("both");
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&compiled(package, &["default", "proc-macro"]));
+        observer.line(&compiled(package, &["span"]));
+        observer.line(&executed(package, &out_dir, "unsure"));
+        drop(observer);
+        assert!(super::early::scripts(&rawr).unwrap()[package]
+            .iter()
+            .all(|run| run.features.is_none()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `rawr check` settles against the outputs the runner's build scripts
+    /// gave ahead of its build only once they have all run: a check that
+    /// stopped short is no evidence, and the tables stay (D1160.7).
+    #[test]
+    fn a_check_settles_against_the_runner_s_early_outputs_only_once_complete() {
+        let root = scratch("early-complete");
+        let rawr = root.join("rawr");
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
+        let package = "registry+https://index#demo@1.0.0";
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&executed(package, &out_dir, "runner"));
+        drop(observer);
+        assert!(super::early::complete(&rawr).is_none(), "it stopped short");
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&executed(package, &out_dir, "runner"));
+        observer.complete();
+        drop(observer);
+        let complete = super::early::complete(&rawr).unwrap();
+        assert_eq!(complete[package][0].cfgs, ["runner"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A first extraction whose nightly took the project check's outputs
+    /// agrees with the runner build that follows: its table publishes and
+    /// the start extracts nothing again.
+    #[test]
+    fn a_table_whose_nightly_took_the_check_s_outputs_publishes_with_no_rerun() {
+        if !home::alone(
+            "bindings::tests::a_table_whose_nightly_took_the_check_s_outputs_publishes_with_no_rerun",
+        ) {
+            return;
+        }
+        let root = scratch("early-settles");
+        let rawr = root.join("rawr");
+        let nightly = root.join("nightly");
+        let bindings = root.join("bindings");
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
+        let package = "registry+https://index#demo@1.0.0";
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&compiled(package, &[]));
+        observer.line(&executed(package, &out_dir, "project"));
+        drop(observer);
+        let replays = super::replays(&rawr, &nightly, &BTreeSet::from([package]));
+        let [(_, given)] = replays.as_slice() else {
+            panic!("{replays:?}");
+        };
+        let given: rawr_import_model::record::Script = serde_json::from_str(given).unwrap();
+        // The nightly compiled with what it was given, and its script left
+        // the same file.
+        let taken = Script::new(given.cfgs, given.env, &out_dir).unwrap();
+        let project =
+            super::scripts_from_messages(executed(package, &out_dir, "project").as_bytes())
+                .unwrap();
+        runner(&root, &project);
+        let table = root.join("table");
+        fs::write(&table, b"units").unwrap();
+        let settlement = Settlement {
+            entries: vec![Settled::Extracted {
+                key: "early".to_owned(),
+                packages: vec![package.to_owned()],
+                inputs_packages: vec![package.to_owned()],
+                nightly: Some(BTreeMap::from([(package.to_owned(), vec![taken])])),
+                publish: Box::new(Publish {
+                    bindings: bindings.clone(),
+                    table,
+                    meta: meta(BTreeMap::new()),
+                }),
+                unshared: None,
+            }],
+            local_closures: Box::default(),
+            flags: Default::default(),
+            bindings: Some(bindings.clone()),
+            rawr: Some(rawr),
+            nightly: None,
+        };
+        settlement.settle().unwrap();
+        assert!(read_entry(&bindings, "early").is_some());
         fs::remove_dir_all(root).unwrap();
     }
 }

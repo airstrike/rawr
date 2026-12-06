@@ -1,6 +1,6 @@
 #[test]
 fn test_parse_json() {
-    let engine = rawr::Engine::new();
+    let engine = rawr_runtime::Engine::new();
 
     let map = engine
         .parse_json(
@@ -32,7 +32,7 @@ fn test_parse_json() {
 
 #[test]
 fn test_parse_json_scientific_notation() {
-    let engine = rawr::Engine::new();
+    let engine = rawr_runtime::Engine::new();
 
     let map = engine
         .parse_json(

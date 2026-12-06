@@ -86,9 +86,10 @@ impl Ready {
                 self.evaluation.cached.context.cargo_home(),
             )),
             rawr: Some(self.evaluation.cached.context.rawr().to_path_buf()),
-            nightly: Some(crate::deps::nightly_directory(&crate::store::home(
-                self.evaluation.cached.context.cargo_home(),
-            ))),
+            nightly: Some(crate::deps::nightly_directory(
+                &rawr_location::env::home_in(self.evaluation.cached.context.cargo_home()),
+            )),
+            flags: self.evaluation.compile_flags(),
         }
     }
 
@@ -107,10 +108,7 @@ impl Ready {
     pub(crate) const fn expansion(&self) -> &crate::extract::plan::Expansion {
         self.replay.capture.expansion()
     }
-    pub(crate) fn publish(
-        self,
-        limits: &Limits,
-    ) -> crate::Result<crate::api::Graph<crate::api::Extracted>> {
+    pub(crate) fn publish(self, limits: &Limits) -> crate::Result<crate::api::fresh::Fresh> {
         let Self {
             node,
             replay,
@@ -148,7 +146,10 @@ impl Ready {
         )
     }
 
-    pub(crate) fn retain_api(self, limits: &Limits) -> crate::Result<crate::api::Continuation> {
+    pub(crate) fn retain_api(
+        self,
+        limits: &Limits,
+    ) -> crate::Result<crate::api::retained::Continuation> {
         let Self {
             node,
             replay,
@@ -188,7 +189,7 @@ impl Ready {
             |policy| {
                 let sidecars = sidecars.semantic()?;
                 let mut allocation = crate::extract::Allocation::new(limits);
-                let context = crate::api::Context::from_resolution_parts(
+                let context = crate::extract::context(
                     &memo_decoded.metadata,
                     &memo_decoded.graph,
                     &memo_decoded.selected,
@@ -427,6 +428,49 @@ struct Left {
     /// probe: other instances than the request kept, or uses that have the
     /// crates written again.
     recorded: Option<Stopped>,
+    /// Which path gave `shared`.
+    answer: Option<Answer>,
+}
+
+/// Which path answered a resolution round, as a verbose run says with the
+/// tables it extracted and read (D1153.1).
+#[derive(Clone, Copy)]
+enum Answer {
+    /// An earlier run's resolution, remembered (`memo`).
+    Remembered,
+    /// The staged tables of the build an earlier round of the owner
+    /// completed (`carried`).
+    Carried,
+    /// Every selected crate's table, with no probe.
+    Hit,
+    /// A probe of the crates with no table, then every crate's table.
+    Narrowed,
+    /// A probe of every crate.
+    Probed,
+    /// The resolution the store kept, with no probe.
+    Stored,
+}
+
+impl Answer {
+    /// Say, when verbose, that this path answered with `settled`, for the
+    /// project whose Rawr directory is `rawr`.
+    fn say(self, settled: &[crate::bindings::Settled], rawr: &Path) {
+        if !crate::progress::verbose() {
+            return;
+        }
+        let path = match self {
+            Self::Remembered => "the resolution an earlier run remembered",
+            Self::Carried => "the tables an earlier round of its build staged",
+            Self::Hit => "every crate's table, with no probe",
+            Self::Narrowed => "a probe of the crates with no table",
+            Self::Probed => "a probe of every crate",
+            Self::Stored => "the resolution the store kept",
+        };
+        crate::progress::say(&format!(
+            "rawr-import: the resolution was answered by {path}: {}",
+            crate::bindings::Tally::of(settled, rawr),
+        ));
+    }
 }
 
 /// A sealed bundle's record as its build interpreted it: the bundle's
@@ -438,7 +482,7 @@ struct Built {
 }
 
 /// What a deferred API graph rebuild reads of its evaluation. The rebuild
-/// may run on `api::Kept`'s background thread, so it takes these copies in
+/// may run on `api::retained::Kept`'s background thread, so it takes these copies in
 /// place of the evaluation, whose read sets stay on the owner thread.
 struct Rebuild {
     toolchain: cargo::toolchain::Proof,
@@ -533,6 +577,7 @@ pub(in crate::cargo) fn prepare_cached_in(
     lane: &mut cargo::Lane,
     memos: &mut Memos,
 ) -> Result<Resolved, node::Error> {
+    crate::progress::phase("capturing the resolution's context");
     let context = scoped_context(&request, limits, scope)?;
     let preflight = preflight(request, context)?;
     let attestation = cargo::toolchain::cached(&preflight.context, sink)?;
@@ -564,8 +609,12 @@ pub(crate) enum Resolved {
 /// code uses of the marked modules, whose new names need their bodies
 /// (#1807).
 pub(crate) struct Stopped {
-    pub(crate) instances: crate::record::Record,
-    pub(crate) uses: Option<crate::uses::Uses>,
+    pub(crate) instances: rawr_import_model::record::Record,
+    pub(crate) uses: Option<rawr_import_model::uses::Uses>,
+    /// The rows of calls each unit's check wrote, by its package id, when
+    /// the build stopped for the crates whose cells were missing
+    /// (D1132.1).
+    pub(crate) calls: Option<Vec<(Box<str>, String)>>,
 }
 
 /// The marker a cold attempt stops with when shared bindings answer it.
@@ -626,9 +675,18 @@ fn evaluate(
         context,
         attestation,
     };
+    crate::progress::phase("opening the resolution's store");
     let store = cached.context.open_store()?;
+    // A build that stops for the rows of crates whose cells are missing
+    // is never answered by a kept product: its check writes them
+    // (D1132.1). It keeps no product of its own either.
+    let stopping = request.stops_for_calls();
+    let mut keyed = identity.as_bytes().to_vec();
+    if stopping {
+        keyed.extend_from_slice(b"rawr.resolution.calls/v1");
+    }
     let recipe = cached.context.discover_with_parents::<Product>(
-        identity.as_bytes(),
+        &keyed,
         &[node::Parent::validated(cached.attestation.as_ref())],
     )?;
     let accounts = node::account::Key::new()?;
@@ -642,6 +700,7 @@ fn evaluate(
     )?;
     // One capture of the request's authority answers every shared replay
     // of this evaluation: it runs the compiler for its identity.
+    crate::progress::phase("capturing the request's authority");
     let current = input::bindings::Current::capture(
         lane.compilers(),
         &request.project_root,
@@ -671,20 +730,28 @@ fn evaluate(
     // A shared resolution whose request, toolchain, files and entries are
     // as they were: no Cargo and no tables (`memo`).
     let attestation = state.cached.attestation.content().digest().as_bytes();
-    if let Some(remembered) = state.current.as_ref().and_then(|current| {
-        memo::recall(
-            state.cached.context.rawr(),
-            state.identity.as_bytes(),
-            &attestation,
-            current,
-            &mut memos.witnessed,
-        )
-    }) {
+    crate::progress::phase("recalling the remembered resolution");
+    if let Some(remembered) = state
+        .current
+        .as_ref()
+        .filter(|_| !stopping)
+        .and_then(|current| {
+            memo::recall(
+                state.cached.context.rawr(),
+                state.identity.as_bytes(),
+                &attestation,
+                current,
+                &mut memos.witnessed,
+            )
+        })
+    {
+        Answer::Remembered.say(&remembered.settled(), state.cached.context.rawr());
         return Ok(Resolved::Shared(Box::new(SharedReady {
             evaluation: state,
             parts: Parts::Remembered(Box::new(remembered)),
         })));
     }
+    crate::progress::phase("looking up the stored resolution");
     let validator = Rc::clone(&state);
     let mut left = Left::default();
     let node = match node::Evaluator::new(&store, sink).discover_bundled_budgeted(
@@ -698,12 +765,23 @@ fn evaluate(
                 return Ok(Resolved::Recorded(Box::new(stopped)));
             }
             return match left.shared {
-                Some(parts) => Ok(remembered(state, parts, &attestation)),
+                Some(parts) => {
+                    if let Some(answer) = left.answer {
+                        answer.say(&parts.settled, state.cached.context.rawr());
+                    }
+                    Ok(remembered(state, parts, &attestation))
+                }
                 None => Err(error),
             };
         }
     };
     let mut captured = state.captured.borrow_mut();
+    let answer = if captured.built.is_some() {
+        Answer::Probed
+    } else {
+        Answer::Stored
+    };
+    answer.say(&left.settled, state.cached.context.rawr());
     captured.enabled = false;
     let (wire, replay) = captured.replay.take().ok_or(node::Error::State(
         "admitted resolution lacks its successful replay",
@@ -750,6 +828,18 @@ fn remembered(state: Rc<Evaluation>, parts: Shared, attestation: &[u8; 32]) -> R
 }
 
 impl Evaluation {
+    /// What the project's units compile with that their compiler units
+    /// don't name, which keys their records (D1153.7).
+    fn compile_flags(&self) -> crate::classify::flags::Flags {
+        let request = &self.request;
+        request.config.compile_flags(
+            &request.project_root,
+            self.cached.attestation.value().proof().native_paths().1,
+            &request.target,
+            &request.profile,
+        )
+    }
+
     fn initial_accounts(&self) -> Accounts {
         Accounts {
             input: input::Allocation::for_replay(&self.limits),
@@ -815,8 +905,9 @@ impl Evaluation {
         // A resolution made before the nightly's stale build-script run is
         // cleaned holds that run's outputs: it is a miss, so the cold build
         // cleans and runs the script again (D742).
-        let nightly =
-            crate::deps::nightly_directory(&crate::store::home(self.cached.context.cargo_home()));
+        let nightly = crate::deps::nightly_directory(&rawr_location::env::home_in(
+            self.cached.context.cargo_home(),
+        ));
         if crate::bindings::Stale::of(&nightly).awaits(self.cached.context.rawr()) {
             return Err(node::Error::Transform(
                 "a build script's run in the nightly directory is stale".into(),
@@ -1007,6 +1098,7 @@ impl Evaluation {
                 .filter(|built| *built.root == *paths.root() && built.decoded.context() == context)
                 .map(|built| built.decoded)
         });
+        crate::progress::phase("replaying the stored resolution");
         let replaying = std::time::Instant::now();
         let replay = self
             .request
@@ -1062,12 +1154,17 @@ impl Evaluation {
                 // that node, as the next run reads it, so the store is asked
                 // first: a carried API in its place keys the check apart
                 // from the next run's (#400).
+                // A project whose runner was never built runs the runner's
+                // build scripts now, so an extraction compiles with their
+                // outputs (D609.4, D1148.4).
+                crate::runner::ahead::start(lane, &self.cached.context);
                 let attestation = self.cached.attestation.content().digest();
                 let mut tables = self.request.tables().clone();
                 if let Some(parts) =
                     self.carried_parts(&memos.carried, &attestation.as_bytes(), &mut tables)
                 {
                     left.shared = Some(parts);
+                    left.answer = Some(Answer::Carried);
                     return Err(node::Error::State(SHARED));
                 }
 
@@ -1133,8 +1230,9 @@ impl Evaluation {
         memos: &mut Memos,
     ) -> Result<node::Bundled<Product>, node::Error> {
         let graph = self.store.graph_budget();
+        crate::progress::phase("preparing the resolution's harness");
         let preparing = std::time::Instant::now();
-        let harness = self.request.prepare_harness_in(
+        let mut harness = self.request.prepare_harness_in(
             &layout,
             &self.cached,
             &self.limits,
@@ -1145,6 +1243,9 @@ impl Evaluation {
         crate::progress::timed("the resolution's harness was prepared", preparing.elapsed());
         // Every selected crate's table in the home: no nightly build and no
         // probe. The attempt is abandoned; the API is read from the tables.
+        // When the only crates that don't replay have no table, the probe
+        // extracts those alone, and the API is read from the tables then
+        // (D1153.1).
         let final_form = layout.final_form();
         let basis = carried::Basis {
             plan: &harness.extraction_plan,
@@ -1155,16 +1256,34 @@ impl Evaluation {
             manifest: final_form.manifest(),
             lock: final_form.lock(),
         };
-        if let Ok(parts) = self.shared_parts(&basis, &mut tables) {
-            left.shared = Some(parts);
-            return Err(node::Error::State(SHARED));
+        let mut narrowed = None;
+        if !self.request.stops_for_calls() {
+            crate::progress::phase("replaying the crates' shared bindings");
+            match self.shared_parts(&basis, &mut tables) {
+                Ok(parts) => {
+                    left.shared = Some(parts);
+                    left.answer = Some(Answer::Hit);
+                    return Err(node::Error::State(SHARED));
+                }
+                Err(Unreplayed::Missing(missing))
+                    if narrowing::first(self.cached.context.rawr(), &missing) =>
+                {
+                    narrowed = Some(missing);
+                }
+                Err(_) => {}
+            }
         }
+        // The whole plan, which a narrowed probe's tables are read under.
         let carrying = carried::Carried::of(
             &harness,
             final_form.manifest(),
             final_form.lock(),
             &self.limits,
         );
+        if let Some(missing) = &narrowed {
+            harness.extraction_plan.narrow(missing);
+        }
+        crate::progress::phase("preparing the dependencies' nightly check");
         let built = self.request.build_harness_in(
             &self.cached,
             &layout,
@@ -1172,6 +1291,23 @@ impl Evaluation {
             &self.limits,
             &self.limits,
         )?;
+        // A build whose crates' cells were missing stops after its check,
+        // and the prepared set is computed from the rows it wrote before
+        // anything is probed (D1132.1), as for new instances below.
+        if self.request.stops_for_calls() {
+            let calls = built
+                .recorded_calls()
+                .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
+            let (instances, uses) = built
+                .recorded(&self.limits)
+                .unwrap_or_else(|| (self.request.kept.clone().unwrap_or_default(), None));
+            left.recorded = Some(Stopped {
+                instances,
+                uses,
+                calls: Some(calls),
+            });
+            return Err(node::Error::State(NEW_INSTANCES));
+        }
         // A check that recorded new instances is checked again with them,
         // whose build this probe would not be (D869), and so is one whose
         // uses have the crates written with other bodies (#1807).
@@ -1190,7 +1326,11 @@ impl Evaluation {
                 .zip(uses.as_ref())
                 .is_some_and(|(bodies, uses)| bodies.rewritten(uses));
             if new_instances || rewritten {
-                left.recorded = Some(Stopped { instances, uses });
+                left.recorded = Some(Stopped {
+                    instances,
+                    uses,
+                    calls: None,
+                });
                 return Err(node::Error::State(NEW_INSTANCES));
             }
         }
@@ -1206,6 +1346,47 @@ impl Evaluation {
         if let Some(capture) = completed.capture.as_ref() {
             left.local_closures = capture.local_closures().into();
         }
+        // The probe staged the missing crates' tables: every crate's table
+        // answers now, and the attempt is abandoned as a hit's is. The
+        // probe's settlement publishes the tables it made.
+        if narrowed.is_some() {
+            let unanswered = || node::Error::Importer(Box::new(crate::Error::Unanswered));
+            // The carried plan leaves its demand out; the tables are read
+            // for this request's, as the probe extracted them.
+            let plan = carrying
+                .plan()
+                .carry(&self.limits)
+                .demand(&self.request.demand)
+                .map_err(|_| unanswered())?;
+            let mut parts = self
+                .shared_parts(&carrying.basis(&plan), &mut tables)
+                .map_err(|unreplayed| {
+                    if crate::progress::verbose() {
+                        let why = match unreplayed {
+                            Unreplayed::Changed => "a crate's inputs changed".to_owned(),
+                            Unreplayed::Unanswered => {
+                                "a table doesn't replay this demand".to_owned()
+                            }
+                            Unreplayed::Missing(missing) => {
+                                format!("{} crates still have no table", missing.len())
+                            }
+                        };
+                        eprintln!(
+                            "rawr-import: the narrowed probe's tables don't answer, so the \
+                             preparation starts again: {why}"
+                        );
+                    }
+                    unanswered()
+                })?;
+            // Settling keeps the first entry of each key: the tables the
+            // probe extracted publish, where the hit only read them staged.
+            let mut settled = std::mem::take(&mut left.settled);
+            settled.append(&mut parts.settled);
+            parts.settled = settled;
+            left.shared = Some(parts);
+            left.answer = Some(Answer::Narrowed);
+            return Err(node::Error::State(SHARED));
+        }
         let reprobe = completed
             .capture
             .as_mut()
@@ -1220,6 +1401,7 @@ impl Evaluation {
             ))?
             .complete()
             .as_bytes();
+        crate::progress::phase("sealing the resolution's bundle");
         let sealing = std::time::Instant::now();
         let root = Box::<Path>::from(layout.root());
         let (sealed, decoded) = self.seal_completed(completed, layout, accounts, graph)?;
@@ -1327,6 +1509,34 @@ impl Evaluation {
     }
 }
 
+/// Which narrowed probes this process tried (D1153.1).
+mod narrowing {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    /// Whether this is the first narrowed probe of the crates `missing`
+    /// names for the project whose Rawr directory is `rawr`. One whose
+    /// tables still don't answer starts the run again, and that run probes
+    /// every crate.
+    pub(super) fn first(rawr: &Path, missing: &[Box<str>]) -> bool {
+        static TRIED: Mutex<BTreeSet<Probe>> = Mutex::new(BTreeSet::new());
+        TRIED.lock().is_ok_and(|mut tried| {
+            tried.insert(Probe {
+                rawr: rawr.to_path_buf(),
+                missing: missing.into(),
+            })
+        })
+    }
+
+    /// One narrowed probe: the project and the crates it extracted.
+    #[derive(Eq, Ord, PartialEq, PartialOrd)]
+    struct Probe {
+        rawr: PathBuf,
+        missing: Box<[Box<str>]>,
+    }
+}
+
 fn read(path: &Path) -> Result<Vec<u8>, node::Error> {
     cargo::read_whole("resolution replay control", path).map_err(Into::into)
 }
@@ -1396,7 +1606,7 @@ pub(crate) struct Shared {
 struct Materials {
     document: Vec<u8>,
     external: Vec<crate::extract::ExternalBinding>,
-    context: crate::api::Context,
+    context: rawr_import_model::api::Context,
 }
 
 impl Evaluation {
@@ -1534,7 +1744,110 @@ enum Parts {
     Remembered(Box<memo::Memo>),
 }
 
+/// What a crate macro's expansion runs against when shared bindings
+/// answered the resolution, so no build of it was kept: its harness built
+/// again in a directory of the project's own, only when an expansion needs
+/// it (D609). The build reads the units the resolution's own check left in
+/// the nightly's directory, so it compiles none of the dependencies again.
+/// It outlives the resolution's API.
+#[derive(Clone)]
+pub struct Expander {
+    evaluation: Rc<Evaluation>,
+}
+
+/// Where an [`Expander`] builds, in the project's Rawr directory.
+const EXPANSION_DIRECTORY: &str = "expand/resolution";
+/// Beside it: the build of the resolution the directory holds
+/// ([`carried::key`]).
+const EXPANSION_KEY: &str = "expand/resolution.key";
+
+impl Expander {
+    /// The basis of this resolution's build: the one its directory holds
+    /// while it is of the same build and its files are there, else one
+    /// built now, which replaces it.
+    ///
+    /// # Errors
+    ///
+    /// The harness can't be prepared or built, or names no crate a macro
+    /// may come from.
+    pub fn basis(&self) -> crate::Result<rawr_import_vocabulary::expand::Basis> {
+        let evaluation = &self.evaluation;
+        let rawr = evaluation.cached.context.rawr();
+        let (root, record) = (rawr.join(EXPANSION_DIRECTORY), rawr.join(EXPANSION_KEY));
+        let attestation = evaluation.cached.attestation.content().digest();
+        let key = carried::key(&evaluation.request, &attestation.as_bytes())
+            .map(|key| crate::extract::engine::hex(&key))
+            .ok_or_else(|| crate::Error::Request {
+                reason: "a crate macro's expansion needs the resolution's Cargo view".into(),
+            })?;
+        if std::fs::read_to_string(&record).is_ok_and(|kept| kept == key)
+            && let Some(basis) = rawr_import_vocabulary::expand::Basis::kept(&root)
+        {
+            return Ok(basis);
+        }
+        let _ = std::fs::remove_file(&record);
+        let node = |operation| {
+            move |source| crate::Error::Node {
+                operation,
+                source: Box::new(source),
+            }
+        };
+        let budget = evaluation.store.graph_budget();
+        let layout = layout::Layout::directory(root.clone(), budget)
+            .map_err(node("an expansion's resolution directory"))?;
+        let limits = &evaluation.limits;
+        let harness = evaluation.request.prepare_harness_in(
+            &layout,
+            &evaluation.cached,
+            limits,
+            limits,
+            cargo::unit::Allocation::begin(limits),
+            &mut super::remembered::Remembered::default(),
+        )?;
+        let built = evaluation.request.build_harness_in(
+            &evaluation.cached,
+            &layout,
+            harness,
+            limits,
+            limits,
+        )?;
+        let cargo::Built { harness, build } = built;
+        let expansion = harness.extraction_plan.expansion(
+            &build,
+            &harness.initial,
+            &harness.metadata,
+            limits,
+            layout.budget(),
+        )?;
+        let basis = crate::expand::launch::basis(&expansion);
+        if basis.externs.is_empty() {
+            return Err(crate::Error::Request {
+                reason: "the resolution built no crate a macro may come from".into(),
+            });
+        }
+        basis.keep(&root).map_err(|source| crate::Error::Io {
+            operation: "keep an expansion's basis",
+            path: root.clone(),
+            source,
+        })?;
+        std::fs::write(&record, key).map_err(|source| crate::Error::Io {
+            operation: "record an expansion's resolution",
+            path: record,
+            source,
+        })?;
+        Ok(basis)
+    }
+}
+
 impl SharedReady {
+    /// What a crate macro's expansion runs against, built when one needs
+    /// it ([`Expander`]).
+    pub(crate) fn expander(&self) -> Expander {
+        Expander {
+            evaluation: Rc::clone(&self.evaluation),
+        }
+    }
+
     /// The replays of the shared tables this run read, for its owner's next
     /// round: none when an earlier run's resolution was remembered.
     pub(crate) fn take_tables(&mut self) -> Option<crate::extract::plan::replayed::Tables> {
@@ -1561,13 +1874,17 @@ impl SharedReady {
                 self.evaluation.cached.context.cargo_home(),
             )),
             rawr: Some(self.evaluation.cached.context.rawr().to_path_buf()),
-            nightly: Some(crate::deps::nightly_directory(&crate::store::home(
-                self.evaluation.cached.context.cargo_home(),
-            ))),
+            nightly: Some(crate::deps::nightly_directory(
+                &rawr_location::env::home_in(self.evaluation.cached.context.cargo_home()),
+            )),
+            flags: self.evaluation.compile_flags(),
         }
     }
 
-    pub(crate) fn retain_api(self, limits: &Limits) -> crate::Result<crate::api::Continuation> {
+    pub(crate) fn retain_api(
+        self,
+        limits: &Limits,
+    ) -> crate::Result<crate::api::retained::Continuation> {
         use sha2::{Digest as _, Sha256};
         let Self { evaluation, parts } = self;
         let stale = || crate::Error::Request {
@@ -1600,12 +1917,10 @@ impl SharedReady {
             Ok(materials) => &materials.context,
             Err(memo) => memo.context(),
         };
-        let semantic =
-            serde_json::to_vec(&crate::api::semantic::Context(context)).map_err(|error| {
-                crate::Error::Extraction {
-                    code: "semantic-api-context",
-                    reason: error.to_string().into_boxed_str(),
-                }
+        let semantic = serde_json::to_vec(&rawr_import_model::api::semantic::Context(context))
+            .map_err(|error| crate::Error::Extraction {
+                code: "semantic-api-context",
+                reason: error.to_string().into_boxed_str(),
             })?;
         let mut request = Sha256::new();
         request.update(b"rawr.bindings.api/v3");

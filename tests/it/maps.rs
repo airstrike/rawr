@@ -1,4 +1,4 @@
-use rawr::{Dynamic, Engine, EvalAltResult, INT, Map};
+use rawr_runtime::{Dynamic, Engine, EvalAltResult, INT, Map};
 
 #[test]
 /// A JSON object text converts into a Rust-side object map, and back.
@@ -23,7 +23,7 @@ fn test_map_json() {
         let mut outer = Map::new();
         outer.insert("a".into(), Dynamic::from_array(vec![Dynamic::from_map(inner)]));
 
-        assert_eq!(rawr::format_map_as_json(&outer), r#"{"a":[{"b":42}]}"#);
+        assert_eq!(rawr_runtime::format_map_as_json(&outer), r#"{"a":[{"b":42}]}"#);
     }
 
     engine.parse_json(json, true).unwrap();

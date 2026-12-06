@@ -1,13 +1,14 @@
-use rawr::{Dynamic, Engine, Output};
+use rawr_package::Compiler;
+use rawr_runtime::{Dynamic, Engine, Output};
 use std::sync::{Arc, RwLock};
 
 #[test]
 fn test_to_string() {
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<String>("let x: u8 = 42; x.to_string()").unwrap(), "42");
-    assert_eq!(engine.eval::<String>("let y: i32 = 42; y.to_string()").unwrap(), "42");
-    assert_eq!(engine.eval::<String>("let z: i16 = 42; z.to_string()").unwrap(), "42");
+    assert_eq!(Compiler::new(&engine).eval::<String>("let x: u8 = 42; x.to_string()").unwrap(), "42");
+    assert_eq!(Compiler::new(&engine).eval::<String>("let y: i32 = 42; y.to_string()").unwrap(), "42");
+    assert_eq!(Compiler::new(&engine).eval::<String>("let z: i16 = 42; z.to_string()").unwrap(), "42");
 }
 
 #[test]
@@ -25,8 +26,8 @@ fn test_print_debug() {
     });
 
     // Evaluate script
-    engine.run(r#"println!("{}", 40 + 2)"#).unwrap();
-    let ast = engine.compile(r#"let x = "hello!"; eprintln!("{x:?}")"#).unwrap();
+    Compiler::new(&engine).run(r#"println!("{}", 40 + 2)"#).unwrap();
+    let ast = Compiler::new(&engine).compile(r#"let x = "hello!"; eprintln!("{x:?}")"#).unwrap();
     let r = engine.eval_ast::<Dynamic>(&ast).unwrap();
 
     // The logbook captures each macro's text, its newline included.
@@ -58,10 +59,10 @@ fn test_print_custom_type() {
         }
     ";
 
-    assert_eq!(engine.eval::<String>(&format!("{types} let x = MyStruct {{ field: 42 }}; x.to_string()")).unwrap(), "hello: 42");
+    assert_eq!(Compiler::new(&engine).eval::<String>(&format!("{types} let x = MyStruct {{ field: 42 }}; x.to_string()")).unwrap(), "hello: 42");
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<String>(&format!(
                 r#"{types}
                     let x = (123, true, (), "world", MyStruct {{ field: 42 }});
@@ -73,7 +74,7 @@ fn test_print_custom_type() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<String>(&format!(
                 r#"{types}
                     let x = vec![MyStruct {{ field: 42 }}, MyStruct {{ field: 7 }}];

@@ -23,7 +23,7 @@ pub fn derive_custom_type_impl(input: DeriveInput) -> TokenStream {
     let mut field_accessors = Vec::new();
     let mut extras = Vec::new();
     let mut errors = Vec::new();
-    let mut root: Path = syn::parse_quote!(::rawr);
+    let mut root: Path = syn::parse_quote!(::rawr_runtime);
 
     for attr in input.attrs.iter().filter(|a| a.path().is_ident(ATTR)) {
         let config_list: Result<Punctuated<Expr, Token![,]>, _> =

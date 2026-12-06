@@ -127,13 +127,13 @@ fn name() -> Option<String> {
 /// restarts on.
 fn restart() -> ! {
     eprintln!("rawr: restarting the program, as its menu asked");
-    crate::process::leave(crate::process::RESTART)
+    rawr_runtime::process::leave(rawr_runtime::process::RESTART)
 }
 
 #[cfg(target_os = "macos")]
 /// End the run.
 fn exit() -> ! {
-    crate::process::leave(0)
+    rawr_runtime::process::leave(0)
 }
 
 /// Where a capture taken at `millis` since the epoch goes, in the

@@ -110,8 +110,12 @@ impl super::Evaluation {
             Ok(parts) => return Some(parts),
             // The carried round's key names Cargo's view, not the crates'
             // files: after an edit to the project the key holds, but the
-            // build is another, which its harness probes once (#1794).
-            Err(Unreplayed::Changed) => return None,
+            // build is another, which its harness probes once (#1794). A
+            // crate with no table, as one its settlement sent to be
+            // extracted again (D742), is extracted under a build of its own:
+            // the carried probe reads the artifacts the table was refused
+            // for, and grows no table that has no entry (D1153.1).
+            Err(Unreplayed::Changed | Unreplayed::Missing(_)) => return None,
             Err(Unreplayed::Unanswered) => {}
         }
         let rawr = self.cached.context.rawr();

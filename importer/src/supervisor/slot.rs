@@ -1,9 +1,12 @@
 //! Move-only whole-process last-good admission.
 
+use crate::process::hot;
+use crate::runner::{Generated, Manifest};
+
 /// The supervisor's current admitted runner, separate from in-process reload.
 pub struct Slot<B> {
     current: Option<crate::process::Candidate<crate::process::Admitted, B>>,
-    newest_miss: Option<super::Revision>,
+    newest_miss: Option<rawr_import_model::supervisor::Revision>,
 }
 
 /// Result of trying to install a cold candidate against the latest miss gate.
@@ -16,8 +19,10 @@ impl<B> Slot<B> {
     /// Borrow watch obligations from the actual owned native artifact.
     pub fn native_watch(
         &self,
-    ) -> Result<impl Iterator<Item = crate::input::proof::Watch> + '_, crate::process::RunnerError>
-    {
+    ) -> Result<
+        impl Iterator<Item = rawr_import_model::input::proof::Watch> + '_,
+        crate::process::RunnerError,
+    > {
         self.current
             .as_ref()
             .ok_or(crate::process::RunnerError::NoCurrent)?
@@ -50,9 +55,9 @@ impl<B> Slot<B> {
 
     pub fn prepare_resident(
         &mut self,
-        started: crate::process::hot::Started,
-        revision: super::Revision,
-        snapshot: &super::snapshot::Bytes,
+        started: hot::Started,
+        revision: rawr_import_model::supervisor::Revision,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
         freshness: super::snapshot::attempt::Freshness,
         observation: &[u8],
     ) -> Result<crate::process::resident::Outcome, crate::process::RunnerError> {
@@ -73,7 +78,7 @@ impl<B> Slot<B> {
     pub fn commit_resident(
         &mut self,
         prepared: crate::process::resident::Prepared,
-    ) -> Result<super::GenerationKey, crate::process::RunnerError> {
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, crate::process::RunnerError> {
         let result = self
             .current
             .as_mut()
@@ -146,7 +151,7 @@ impl<B> Slot<B> {
     /// any more, so the next save begins on the current owner, whose own
     /// compile says whether its build covers that save. A newer miss stays
     /// owed.
-    pub fn forget_miss(&mut self, revision: super::Revision) {
+    pub fn forget_miss(&mut self, revision: rawr_import_model::supervisor::Revision) {
         if self.newest_miss == Some(revision) {
             self.newest_miss = None;
         }
@@ -154,7 +159,7 @@ impl<B> Slot<B> {
 
     /// Borrow the complete identity of the current route.
     #[must_use]
-    pub fn key(&self) -> Option<super::GenerationKey> {
+    pub fn key(&self) -> Option<rawr_import_model::supervisor::GenerationKey> {
         self.current.as_ref().map(crate::process::Candidate::key)
     }
 
@@ -163,25 +168,22 @@ impl<B> Slot<B> {
     pub fn compile(
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
-        snapshot: super::snapshot::Bytes,
-    ) -> Result<crate::process::hot::Outcome<B>, crate::process::RunnerError>
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+        generator: crate::bridge::Generator<B>,
+    ) -> Result<hot::Outcome<B>, crate::process::RunnerError>
     where
-        B: crate::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
-        match self.prepare_compile(request, snapshot)? {
-            crate::process::hot::Preparation::Prepared(prepared) => self
-                .commit_compile(prepared)
-                .map(crate::process::hot::Outcome::Hit),
-            crate::process::hot::Preparation::Miss(miss) => {
-                Ok(crate::process::hot::Outcome::Miss(miss))
+        match self.prepare_compile(request, snapshot, generator)? {
+            hot::Preparation::Prepared(prepared) => {
+                self.commit_compile(prepared).map(hot::Outcome::Hit)
             }
+            hot::Preparation::Miss(miss) => Ok(hot::Outcome::Miss(miss)),
         }
     }
 
     /// Begin on the current live owner unless a cold replacement is already pending.
-    pub fn begin_compile(
-        &mut self,
-    ) -> Result<Option<crate::process::hot::Started>, crate::process::RunnerError> {
+    pub fn begin_compile(&mut self) -> Result<Option<hot::Started>, crate::process::RunnerError> {
         if self.newest_miss.is_some() {
             return Ok(None);
         }
@@ -199,7 +201,7 @@ impl<B> Slot<B> {
     /// Cancel the original early request, if this lane had a reusable owner.
     pub fn cancel_compile(
         &mut self,
-        started: Option<crate::process::hot::Started>,
+        started: Option<hot::Started>,
     ) -> Result<(), crate::process::RunnerError> {
         let Some(started) = started else {
             return Ok(());
@@ -219,25 +221,28 @@ impl<B> Slot<B> {
     pub fn prepare_compile(
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
-        snapshot: super::snapshot::Bytes,
-    ) -> Result<crate::process::hot::Preparation<B>, crate::process::RunnerError>
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+        generator: crate::bridge::Generator<B>,
+    ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
-        B: crate::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         let started = self.begin_compile()?;
-        self.prepare_started_compile(started, request, snapshot, None)
+        self.prepare_started_compile(started, request, snapshot, None, generator)
     }
 
-    /// Bind prepared inputs to the child request captured before parent work.
+    /// Bind prepared inputs to the child request captured before parent
+    /// work, its sources made by `generator`.
     pub fn prepare_started_compile(
         &mut self,
-        started: Option<crate::process::hot::Started>,
+        started: Option<hot::Started>,
         request: crate::bridge::GenerationRequestKey<B>,
-        snapshot: super::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: Option<&[u8]>,
-    ) -> Result<crate::process::hot::Preparation<B>, crate::process::RunnerError>
+        generator: crate::bridge::Generator<B>,
+    ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
-        B: crate::surface::Runner,
+        B: rawr_import_model::surface::Runner,
     {
         let revision = request.revision();
         let outcome = match started {
@@ -246,7 +251,7 @@ impl<B> Slot<B> {
                     .current
                     .as_mut()
                     .ok_or(crate::process::RunnerError::NoCurrent)?
-                    .prepare_started_compile(started, request, snapshot, observation);
+                    .prepare_started_compile(started, request, snapshot, observation, generator);
                 match result {
                     Ok(outcome) => outcome,
                     Err(error) => {
@@ -257,21 +262,72 @@ impl<B> Slot<B> {
                     }
                 }
             }
-            None => crate::process::hot::Preparation::Miss(crate::process::hot::Miss::new(
-                request, snapshot,
-            )),
+            None => hot::Preparation::Miss(hot::Miss::new(request, snapshot)),
         };
-        if matches!(outcome, crate::process::hot::Preparation::Miss(_)) {
+        if matches!(outcome, hot::Preparation::Miss(_)) {
             self.newest_miss = self.newest_miss.max(Some(revision));
         }
         Ok(outcome)
     }
 
+    /// Grow the current runner to `next` with a piece built under
+    /// `directory` (D1149).
+    pub fn grow(
+        &mut self,
+        next: &Manifest<Generated, B>,
+        directory: &std::path::Path,
+    ) -> Result<(), crate::process::RunnerError> {
+        let result = self
+            .current
+            .as_mut()
+            .ok_or(crate::process::RunnerError::NoCurrent)?
+            .grow(next, directory);
+        if result
+            .as_ref()
+            .is_err_and(crate::process::RunnerError::is_owner_lost)
+        {
+            drop(self.current.take());
+        }
+        // The running runner answers the miss itself now.
+        if result.is_ok() {
+            self.newest_miss = None;
+        }
+        result
+    }
+
+    /// Compile a save against the build [`Self::grow`] grew the current
+    /// runner to. A compile that fails gives the build back.
+    pub fn prepare_grown_compile(
+        &mut self,
+        started: hot::Started,
+        manifest: Manifest<Generated, B>,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+        observation: Option<&[u8]>,
+    ) -> Result<hot::Prepared<B>, hot::Ungrown<B>>
+    where
+        B: rawr_import_model::surface::Runner,
+    {
+        let Some(current) = self.current.as_mut() else {
+            return Err(hot::Ungrown {
+                error: crate::process::RunnerError::NoCurrent,
+                manifest: Box::new(manifest),
+            });
+        };
+        let result = current.prepare_grown_compile(started, manifest, snapshot, observation);
+        if result
+            .as_ref()
+            .is_err_and(|ungrown| ungrown.error.is_owner_lost())
+        {
+            drop(self.current.take());
+        }
+        result
+    }
+
     /// Commit one externally admitted same-process preparation.
     pub fn commit_compile(
         &mut self,
-        prepared: crate::process::hot::Prepared<B>,
-    ) -> Result<super::GenerationKey, crate::process::RunnerError> {
+        prepared: hot::Prepared<B>,
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, crate::process::RunnerError> {
         let result = self
             .current
             .as_mut()
@@ -290,7 +346,7 @@ impl<B> Slot<B> {
     /// the current generation.
     pub fn abort_compile(
         &mut self,
-        prepared: crate::process::hot::Prepared<B>,
+        prepared: hot::Prepared<B>,
     ) -> Result<(), crate::process::RunnerError> {
         let result = self
             .current
@@ -307,10 +363,10 @@ impl<B> Slot<B> {
     }
 
     /// Send one bounded message through the current admitted profile route.
-    pub fn message<M: crate::profile::message::Message>(
+    pub fn message<M: rawr_import_model::profile::message::Message>(
         &mut self,
         message: M,
-    ) -> Result<crate::profile::message::Envelope<M>, crate::process::RunnerError> {
+    ) -> Result<rawr_import_model::profile::message::Envelope<M>, crate::process::RunnerError> {
         self.current
             .as_mut()
             .ok_or(crate::process::RunnerError::NoCurrent)?
@@ -384,7 +440,7 @@ impl<B> Slot<B> {
     /// Validate a queued message against the current exact profile route.
     pub fn validate_message<M>(
         &self,
-        envelope: &crate::profile::message::Envelope<M>,
+        envelope: &rawr_import_model::profile::message::Envelope<M>,
     ) -> Result<(), crate::process::RunnerError> {
         self.current
             .as_ref()

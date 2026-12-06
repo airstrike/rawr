@@ -6,21 +6,21 @@
 //! support in the library — a tuple, a string slice, a field of a struct — and
 //! rawr finds it only in `global.lib`.
 
-use rawr::grain::format::WriteError;
-use rawr::grain::{Compiler, Vm};
-use rawr::{CallFnOptions, Dynamic, Engine, EvalAltResult, INT, Scope};
+use rawr_runtime::grain::format::WriteError;
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{CallFnOptions, Dynamic, Engine, EvalAltResult, INT, Scope};
 
 /// `max` and `min` on an `i64` are compiler-owned support, which is the part
 /// of the program only the library can answer.
 const PROGRAM: &str = "fn outer(n: i64) -> i64 { n.max(3) * 10 + n.min(3) }";
 
 fn walked(engine: &Engine, source: &str) -> INT {
-    let ast = engine.compile(source).unwrap();
+    let ast = rawr_package::Compiler::new(engine).compile(source).unwrap();
     engine.call_fn(&mut Scope::new(), &ast, "outer", (7 as INT,)).unwrap()
 }
 
 fn run(engine: &Engine, source: &str) -> INT {
-    let ast = engine.compile(source).unwrap();
+    let ast = rawr_package::Compiler::new(engine).compile(source).unwrap();
     let program = Compiler::new().compile(&ast);
     // The premise: the program really does lean on support the compiler left
     // to the engine, so the library has to be installed for the call to
@@ -42,7 +42,7 @@ fn a_call_reaches_support_the_compiler_left_to_the_engine() {
 #[test]
 fn the_main_chunk_still_runs_before_the_call() {
     let engine = Engine::new();
-    let ast = engine.compile("fn outer() -> i64 { 1 } let started: i64 = 9;").unwrap();
+    let ast = rawr_package::Compiler::new(&engine).compile("fn outer() -> i64 { 1 } let started: i64 = 9;").unwrap();
     let program = Compiler::new().compile(&ast);
 
     let mut scope = Scope::new();
@@ -59,7 +59,7 @@ fn the_main_chunk_still_runs_before_the_call() {
 #[test]
 fn eval_ast_off_skips_the_main_chunk() {
     let engine = Engine::new();
-    let ast = engine.compile("fn outer() -> i64 { 1 } let started: i64 = 9;").unwrap();
+    let ast = rawr_package::Compiler::new(&engine).compile("fn outer() -> i64 { 1 } let started: i64 = 9;").unwrap();
     let program = Compiler::new().compile(&ast);
 
     let mut scope = Scope::new();
@@ -73,7 +73,7 @@ fn eval_ast_off_skips_the_main_chunk() {
 #[test]
 fn an_error_inside_a_call_carries_the_program_source() {
     let engine = Engine::new();
-    let mut ast = engine.compile(r#"fn outer() -> i64 { panic!("boom") }"#).unwrap();
+    let mut ast = rawr_package::Compiler::new(&engine).compile(r#"fn outer() -> i64 { panic!("boom") }"#).unwrap();
     ast.set_source("handlers.rs");
     let program = Compiler::new().compile(&ast);
 
@@ -92,7 +92,7 @@ fn an_error_inside_a_call_carries_the_program_source() {
 #[test]
 fn a_program_of_handlers_is_writable() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = rawr_package::Compiler::new(&engine)
         .compile("fn on_open(count: i64, n: i64) -> i64 { count + n } fn on_close(count: i64) -> i64 { count * 0 }")
         .unwrap();
     let program = Compiler::new().compile(&ast);

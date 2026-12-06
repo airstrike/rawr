@@ -1,6 +1,6 @@
 use crate::p2;
 
-use rawr_import::surface::{Origin, Snapshot};
+use rawr_import_model::surface::{Origin, Snapshot};
 
 #[test]
 fn demand_is_snapshot_bound_but_surface_is_position_and_multiplicity_neutral() {
@@ -8,7 +8,7 @@ fn demand_is_snapshot_bound_but_surface_is_position_and_multiplicity_neutral() {
     let contract = p2::contract();
     let identity = p2::outcome(contract, "facade_a", &["integer_only"])
         .identity()
-        .clone();
+        .to_identity();
     let first_snapshot = snapshot("/app/Cargo.toml", b"integer_only()", &limits);
     let second_snapshot = snapshot("/app/Cargo.toml", b"integer_only();", &limits);
     assert_ne!(first_snapshot, second_snapshot);
@@ -79,13 +79,13 @@ fn snapshot(entry: &str, body: &[u8], limits: &rawr_import::cargo::Limits) -> Sn
 }
 
 fn demand(
-    contract: &rawr_import::Contract<rawr_import::Classified>,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     snapshot: Snapshot,
-    identity: rawr_import::surface::identity::Identity,
+    identity: rawr_import_vocabulary::surface::identity::Identity,
     origin: Origin,
     duplicate: bool,
     limits: &rawr_import::cargo::Limits,
-) -> rawr_import::Demand<rawr_import::Sealed, ()> {
+) -> rawr_import_model::Demand<rawr_import_model::Sealed, ()> {
     let mut compiler = contract
         .compiler((), snapshot, limits)
         .expect("the exact contract allocation transfers");

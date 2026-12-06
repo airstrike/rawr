@@ -1,37 +1,35 @@
 use std::path::PathBuf;
 
 use super::{Bindings, Error, Outcome, Universe};
-use crate::host::facade::Definition;
-use crate::host::runtime::{self, Registry};
-use crate::package::import::runner::account;
-use crate::{future, Access, Dynamic, Engine, Shared};
+use rawr_package::import::resident::Owner;
+use rawr_package::import::runner::{self, account};
+use rawr_runtime::host::facade::Definition;
+use rawr_runtime::host::runtime::{self, Registry};
+use rawr_runtime::{future, Access, Dynamic, Engine};
 
 /// Bindings with no crate in them: std alone, as a runner with no
 /// dependencies has.
 struct Plain;
 
 impl Bindings for Plain {
-    fn engine(&self, access: Access) -> std::io::Result<(Shared<Engine>, Box<[Definition]>)> {
+    fn engine(&self, access: Access) -> std::io::Result<(Owner, Box<[Definition]>)> {
         let mut engine = Engine::new();
         engine.set_access(access);
         engine
             .register_host_facade(future::facade::definition().map_err(std::io::Error::other)?)
             .map_err(std::io::Error::other)?;
-        let native = account::Native::transform(account::tests::carrier());
-        let engine = engine
-            .retain_imported_native(native)
-            .map_err(std::io::Error::other)?;
-        Ok((engine, Box::default()))
+        let native = account::Native::transform(account::fixtures::carrier());
+        Ok((Owner::new(engine, native), Box::default()))
     }
 
     fn runtime(
         &self,
-        engine: &Engine,
+        owner: &Owner,
         definitions: &[Definition],
     ) -> Result<Registry, runtime::Error> {
         let mut registry = Registry::new();
         registry.install(future::facade::runtime().map_err(runtime::Error::profile)?)?;
-        let mut native = engine.begin_imported_runtime()?;
+        let mut native = runner::Runtime::begin(owner)?;
         native.authenticate_structural(definitions, &[])?;
         native.finish(registry)
     }
@@ -275,14 +273,17 @@ fn main() {
 }
 
 /// A `main` that panics prints Rust's panic to the program's stderr, where
-/// a page shows it (#1160).
+/// a page shows it (#1160). Its place in the program's files comes from the
+/// generation's positions, which a build keeps under `debugging`, as every
+/// runner's does: without it a panic names no place.
+#[cfg(feature = "debugging")]
 #[test]
 fn a_panicking_main_prints_its_panic_to_the_programs_stderr() {
     let mut universe = Universe::new(&Plain, Access::none()).unwrap();
     let printed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let sink = std::sync::Arc::clone(&printed);
     assert!(universe.on_output(move |stream, text| {
-        if stream == crate::Output::Stderr {
+        if stream == rawr_runtime::Output::Stderr {
             sink.lock().unwrap().push_str(text);
         }
     }));
@@ -333,7 +334,7 @@ fn grown_gauge() -> String {
 /// The running generation's `make`, as native code holds a callable it
 /// was given.
 fn kept_maker() -> future::Callable {
-    crate::island::callable("make").unwrap()
+    rawr_runtime::island::callable("make").unwrap()
 }
 
 /// A save compiles while nothing holds a value of the type it changes,
@@ -707,7 +708,7 @@ fn main() {}
 
 /// `tick` of the value `state` holds, as native code lends a proxy's value
 /// `&mut` to a script function.
-fn tick(program: &super::Program, state: &mut crate::crossing::Proxy) -> i64 {
+fn tick(program: &super::Program, state: &mut rawr_runtime::crossing::Proxy) -> i64 {
     let mut arguments = [state.lend_mut()];
     let ticked = program.call("tick", &mut arguments).unwrap();
     let [value] = arguments;
@@ -728,7 +729,7 @@ fn a_held_value_keeps_its_fields_across_saves_that_add_reorder_and_remove(univer
     let entry = PathBuf::from("/universe-tally/src/main.rs");
     let program = universe.program(entry, TALLY, Vec::new()).unwrap();
     let outcomes = program.outcomes();
-    let mut state = crate::crossing::Proxy::new(program.call("start", &mut []).unwrap());
+    let mut state = rawr_runtime::crossing::Proxy::new(program.call("start", &mut []).unwrap());
     for count in 1..=3 {
         assert_eq!(tick(&program, &mut state), count);
     }
@@ -781,7 +782,7 @@ fn a_new_field_without_a_default_refuses_a_save_a_held_value_would_take(universe
         .program(entry, source.as_str(), Vec::new())
         .unwrap();
     let outcomes = program.outcomes();
-    let mut state = crate::crossing::Proxy::new(program.call("start", &mut []).unwrap());
+    let mut state = rawr_runtime::crossing::Proxy::new(program.call("start", &mut []).unwrap());
     assert_eq!(tick(&program, &mut state), 1);
     let labeled = source
         .replace("pub ticks: i64,", "pub ticks: i64,\n    pub label: Label,")
@@ -825,7 +826,7 @@ fn main() {}
     let entry = PathBuf::from("/universe-mode/src/main.rs");
     let program = universe.program(entry, MODE, Vec::new()).unwrap();
     let outcomes = program.outcomes();
-    let state = crate::crossing::Proxy::new(program.call("off", &mut []).unwrap());
+    let state = rawr_runtime::crossing::Proxy::new(program.call("off", &mut []).unwrap());
     let named = |program: &super::Program| {
         program
             .call("named", &mut [state.lend()])

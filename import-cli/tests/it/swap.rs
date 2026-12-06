@@ -6,7 +6,7 @@
 //! program runs. Build the driver first, as for `islands`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::support::{copy, start, Scratch};
 
@@ -90,6 +90,50 @@ fn a_marked_main_in_a_native_loop_takes_a_body_edit_at_its_next_call() {
         "{}",
         run.seen.join("\n")
     );
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
+/// A save that changes only the program's own source compiles the
+/// snapshot the runner last ran with the source's new text: the owner
+/// loads no program for it, from the first save after the start on, and
+/// the native loop's next call runs the new body (D1152.1).
+#[test]
+fn a_body_edit_after_a_start_reaches_the_runner_with_no_load_of_the_program() {
+    let root = crate::support::fresh("marked-ticker-reread");
+    copy(Path::new(FIXTURE), &root);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("TICKER_STOP", root.join("stop")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| parse(line).is_some_and(|(tick, _)| tick >= 3));
+
+    // The first save starts from the program the runner started with, and
+    // the next from the first's. A save's count of loads may come before
+    // or after its new body runs.
+    let loads = |run: &mut crate::support::Run, count: &str| {
+        let line = format!("loaded the program {count} times");
+        if !run.seen.iter().any(|seen| seen.contains(&line)) {
+            run.until(|seen| seen.contains(&line));
+        }
+    };
+    run.seen.clear();
+    edit(&main, "Scale { factor: 1 }", "Scale { factor: 100 }");
+    run.until(|line| parse(line).is_some_and(|(tick, value)| value == tick * 100));
+    loads(&mut run, "0");
+    run.seen.clear();
+    edit(&main, "Scale { factor: 100 }", "Scale { factor: 200 }");
+    run.until(|line| parse(line).is_some_and(|(tick, value)| value == tick * 200));
+    loads(&mut run, "0");
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("restarting"), "{seen}");
+    assert!(!seen.contains("preparing again"), "{seen}");
 
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
@@ -311,4 +355,136 @@ fn a_program_hears_what_each_save_did_and_why_it_restarted() {
         stdout.lines().any(|line| line == "no reload outcomes"),
         "{stdout}"
     );
+}
+
+const GROWN_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/marked-ticker-grown"
+);
+
+/// A save whose new call into a registry crate the running build has no
+/// adapter for grows a piece into the running runner (D1149): the native
+/// loop keeps its process and its count, and its next call runs the new
+/// code through the piece's adapter, where the save rebuilt the runner and
+/// restarted the program.
+#[test]
+fn a_save_that_needs_an_adapter_the_build_lacks_grows_a_piece_in_place() {
+    let root = crate::support::fresh("marked-ticker-grown");
+    copy(Path::new(GROWN_FIXTURE), &root);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("TICKER_STOP", root.join("stop")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    let tick = |line: &str| line.split_once(' ')?.0.parse::<i64>().ok();
+    let pid = run.until(|line| line.starts_with("pid "));
+    run.until(|line| line.contains(" at ") && tick(line).is_some_and(|tick| tick >= 3));
+
+    edit(
+        &main,
+        "format!(\"{tick} at {}\", version.patch)",
+        "format!(\"{tick} at {} minor {}\", version.patch, \
+         semver::Version::parse(\"1.2.3\").map(|parsed| parsed.minor).unwrap_or(0))",
+    );
+    let grown = run.until(|line| line.ends_with(" minor 2"));
+    let seen = run.seen.join("\n");
+    assert!(tick(&grown).is_some_and(|tick| tick > 3), "{seen}");
+    assert!(seen.contains("a piece grew the runner"), "{seen}");
+    assert!(!seen.contains("restarting"), "{seen}");
+    assert_eq!(
+        run.seen
+            .iter()
+            .filter(|line| line.starts_with("pid "))
+            .count(),
+        1,
+        "{seen}"
+    );
+    assert!(run.seen.contains(&pid));
+
+    // The save after compiles against the grown build, in place too.
+    edit(&main, "minor {}", "minor again {}");
+    run.until(|line| line.ends_with(" minor again 2"));
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("restarting"), "{seen}");
+
+    // Another use the floor lacks grows a second piece, which holds the
+    // first's adapters too: each piece grows the floor.
+    edit(
+        &main,
+        "minor again {}\", version.patch,",
+        "minor again {} req {}\", version.patch, \
+         semver::VersionReq::parse(\">=1\").map(|req| req.matches(&version)).unwrap_or(false),",
+    );
+    run.until(|line| line.ends_with(" minor again true req 2"));
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("restarting"), "{seen}");
+    assert_eq!(seen.matches("a piece grew the runner").count(), 2, "{seen}");
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
+/// A program restarted after a piece grew its runner (D1149) starts again
+/// in a new process of the floor's executable, which loads the piece before
+/// it compiles: it runs the code that needs the piece, with no new build.
+/// A save that panics once after its swap restarts it (D553.6).
+#[test]
+fn a_restart_after_a_piece_grew_the_runner_loads_the_piece_again() {
+    let root = crate::support::fresh("marked-ticker-grown-restart");
+    copy(Path::new(GROWN_FIXTURE), &root);
+    let main = root.join("src/main.rs");
+    let panic = root.join("panic");
+    let mut run = start(
+        &root,
+        &[
+            ("TICKER_STOP", root.join("stop")),
+            ("TICKER_PANIC", panic.clone()),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    let tick = |line: &str| line.split_once(' ')?.0.parse::<i64>().ok();
+    run.until(|line| line.contains(" at ") && tick(line).is_some_and(|tick| tick >= 3));
+    edit(
+        &main,
+        "format!(\"{tick} at {}\", version.patch)",
+        "format!(\"{tick} at {} minor {}\", version.patch, \
+         semver::Version::parse(\"1.2.3\").map(|parsed| parsed.minor).unwrap_or(0))",
+    );
+    run.until(|line| line.ends_with(" minor 2"));
+    assert!(run.seen.join("\n").contains("a piece grew the runner"));
+
+    // A save whose next call panics once: the program restarts with it.
+    fs::write(&panic, "").unwrap();
+    edit(
+        &main,
+        "    let version = semver::Version::new(1, 0, tick as u64);",
+        "    let version = semver::Version::new(1, 0, tick as u64);\n    \
+         if std::fs::remove_file(std::env::var(\"TICKER_PANIC\").unwrap()).is_ok() {\n        \
+         panic!(\"once\");\n    }",
+    );
+    let heard = run.seen.len();
+    // The new process says its pid, then runs the code the piece serves.
+    run.until(|line| line.starts_with("pid "));
+    run.until(|line| line.ends_with(" minor 2"));
+    let after = run.seen[heard..].join("\n");
+    assert!(after.contains("restarting the program"), "{after}");
+    assert!(after.contains("respawned its runner"), "{after}");
+    assert!(!after.contains("couldn't respawn"), "{after}");
+    assert!(!after.contains("runner build compiled"), "{after}");
+    assert_eq!(
+        run.seen
+            .iter()
+            .filter(|line| line.starts_with("pid "))
+            .count(),
+        2,
+        "{after}"
+    );
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
 }

@@ -516,6 +516,29 @@ pub struct Point {
     pub y: f32,
 }
 
+/// What runs a program's work, as iced_futures's
+/// `backend::default::Executor`, which `events` re-exports.
+#[derive(Debug, Default)]
+pub struct Pool;
+
 /// Places, as iced_core's `widget::tree` diffs a widget's children: generic
 /// code `events`' generic code calls through `events`' re-export of it.
+pub mod channel;
+pub mod looping;
+pub mod merged;
 pub mod tally;
+
+mod code;
+
+pub use code::Code;
+
+/// Keys, whose `Code` shares its name with the crate root's, as iced_core's
+/// `keyboard::key::Code` shares it with `iced_core::Code`.
+pub mod keyboard {
+    /// A key's physical place.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Code {
+        KeyA,
+        KeyB,
+    }
+}

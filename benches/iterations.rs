@@ -3,7 +3,8 @@
 ///! Test 1,000 iterations
 extern crate test;
 
-use rawr::{Engine, OptimizationLevel, INT};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, OptimizationLevel, INT};
 use test::Bencher;
 
 #[bench]
@@ -19,7 +20,7 @@ fn bench_iterations_1000(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -41,7 +42,7 @@ fn bench_iterations_fibonacci(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.eval_ast::<INT>(&ast).unwrap());
 }
@@ -56,7 +57,7 @@ fn bench_iterations_array(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -71,7 +72,7 @@ fn bench_iterations_blob(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }

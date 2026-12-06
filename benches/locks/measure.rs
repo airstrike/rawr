@@ -15,7 +15,7 @@ use crate::workload::{Ran, Workload};
 #[cfg(feature = "counters")]
 pub fn counted(workload: &mut Workload, runs: usize) -> Value {
     use crate::allocations::Allocated;
-    use rawr::counters::Site;
+    use rawr_runtime::counters::Site;
 
     let _ = workload.run();
     let mut sites: Vec<Vec<u64>> = vec![Vec::new(); Site::ALL.len()];
@@ -23,7 +23,7 @@ pub fn counted(workload: &mut Workload, runs: usize) -> Value {
     let mut allocated_bytes = Vec::new();
     let mut reported = Vec::new();
     for _ in 0..runs {
-        rawr::counters::reset();
+        rawr_runtime::counters::reset();
         let before = Allocated::now();
         let ran = workload.run();
         let allocated = Allocated::now().since(before);

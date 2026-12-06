@@ -12,15 +12,14 @@ std::thread_local! {
     static ACCOUNTED_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The driver's `PROTOCOL_SCHEMA` (`driver.rs`, `driver/compiler.rs`) and
-/// `cargo/toolchain.rs`'s `SUPPORTED_PROBE_PROTOCOL` are the same number.
-pub(crate) const SCHEMA: u32 = 110;
+/// The extraction protocol a probe document names ([`rawr_import_model::extract::PROTOCOL`]).
+pub(crate) const SCHEMA: u32 = rawr_import_model::extract::PROTOCOL;
 
 #[cfg(all(test, feature = "rustc-driver"))]
 #[test]
 fn the_derive_macro_kind_is_the_engines() {
     assert_eq!(
-        crate::api::ledger::DERIVE_MACRO,
+        rawr_import_vocabulary::api::ledger::DERIVE_MACRO,
         super::engine::DERIVE_MACRO
     );
 }
@@ -58,7 +57,7 @@ pub(crate) struct Fragment {
     pub(crate) implementations: Vec<Implementation>,
     pub(crate) scalar_predicate_proofs: Vec<ScalarPredicateProof>,
     /// The selected crate's name index, published for demanded units.
-    pub(crate) index: Vec<crate::api::ledger::Name>,
+    pub(crate) index: Vec<rawr_import_vocabulary::api::ledger::Name>,
 }
 
 /// A fragment as written: its body's ids lead its body's fields, which name
@@ -77,7 +76,7 @@ struct Written {
     implementations: Vec<Implementation>,
     scalar_predicate_proofs: Vec<ScalarPredicateProof>,
     #[serde(default)]
-    index: Vec<crate::api::ledger::Name>,
+    index: Vec<rawr_import_vocabulary::api::ledger::Name>,
 }
 
 impl From<Written> for Fragment {
@@ -335,6 +334,9 @@ pub(crate) struct Definition {
     pub(crate) shape: Shape,
     pub(crate) span: Span,
     pub(crate) origin: Origin,
+    /// The names of a struct, enum or union's public inherent items.
+    #[serde(default)]
+    pub(crate) inherent: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -368,6 +370,9 @@ pub(crate) enum Shape {
         non_exhaustive: bool,
         generics: Generics,
         layout: Default<Layout>,
+        /// Whether its tail is unsized at any arguments (schema 112).
+        #[serde(default)]
+        unsized_tail: bool,
     },
     Union {
         field_form: FieldForm,
@@ -409,6 +414,14 @@ pub(crate) enum Shape {
         associated: Vec<Id>,
         provided: Vec<Id>,
         generics: Generics,
+        /// A sysroot trait's public path (schema 112).
+        #[serde(default)]
+        visible_path: Vec<String>,
+        /// Each trait rustc elaborates as its supertrait, through the
+        /// supertraits' own, by its path as rustc prints it: `core::fmt::Debug`
+        /// of iced_core's `trait Window: .. + Debug` (schema 118).
+        #[serde(default)]
+        elaborated: Vec<String>,
     },
     AssociatedType {
         bounds: Vec<Predicate>,
@@ -417,6 +430,9 @@ pub(crate) enum Shape {
     },
     Sysroot {
         compiler_kind: String,
+        /// A sysroot trait's public path (schema 114).
+        #[serde(default)]
+        visible_path: Vec<String>,
     },
     MacroRules {
         source: String,
@@ -1145,8 +1161,7 @@ pub(crate) fn selected_preflight(bytes: &[u8], limits: &cargo::Limits) -> Result
     preflight(bytes, limits, true)
 }
 
-/// The selected-API scan for a canonical transaction; a scan failure is
-/// reported through `allocation`.
+/// The selected-API scan for a canonical transaction.
 #[cfg_attr(
     not(feature = "rustc-driver"),
     allow(dead_code, reason = "stored API replay is driver-only")
@@ -1154,10 +1169,8 @@ pub(crate) fn selected_preflight(bytes: &[u8], limits: &cargo::Limits) -> Result
 pub(crate) fn selected_preflight_accounted(
     bytes: &[u8],
     limits: &cargo::Limits,
-    allocation: &super::Allocation,
 ) -> Result<Preflight> {
-    let scanned = scan(bytes, limits, true);
-    let scanned = scanned.map_err(|error| allocation.failure(error))?;
+    let scanned = scan(bytes, limits, true)?;
     Ok(Preflight {
         items: scanned.items,
         bytes: scanned.bytes,
@@ -1181,7 +1194,7 @@ struct Scanned {
 /// The fixed-stack scan.
 fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned> {
     let mut stack = [Frame::Object { width: 0 }; 256];
-    let mut shape = crate::api::decode::Shape::default();
+    let mut shape = rawr_import_model::api::decode::Shape::default();
     let mut depth = 0_usize;
     let mut containers = 0_usize;
     let mut items = 0_usize;
@@ -1199,7 +1212,7 @@ fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned>
                     return Err(schema("sidecar fixed-depth preflight exceeded"));
                 }
                 stack[depth] = Frame::Object {
-                    width: crate::api::decode::Shape::widest(),
+                    width: rawr_import_model::api::decode::Shape::widest(),
                 };
                 depth += 1;
                 if selected {
@@ -1213,7 +1226,9 @@ fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned>
                 containers = containers.saturating_add(1);
                 let width = match stack[..depth].last() {
                     Some(Frame::Object { width }) => *width,
-                    Some(Frame::Array { .. }) | None => crate::api::decode::Shape::widest(),
+                    Some(Frame::Array { .. }) | None => {
+                        rawr_import_model::api::decode::Shape::widest()
+                    }
                 };
                 limited("sidecar depth", limits.depth, depth.saturating_add(1))?;
                 if depth == stack.len() {
@@ -1260,7 +1275,7 @@ fn scan(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Scanned>
                             return Err(schema("escaped JSON object keys are not canonical"));
                         }
                         if selected {
-                            *width = crate::api::decode::Shape::array_width(key, depth);
+                            *width = rawr_import_model::api::decode::Shape::array_width(key, depth);
                             shape.key(key);
                         }
                     } else if value_pending {

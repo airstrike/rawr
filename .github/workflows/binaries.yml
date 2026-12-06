@@ -124,7 +124,7 @@ jobs:
         if: matrix.import
         run: |
           cargo "+$TOOLCHAIN" build --release --locked -p rawr-import-cli --bin rawr-import
-          cargo "+$TOOLCHAIN" build --release --locked -p rawr-import --features rustc-driver --bin rawr-import-driver
+          cargo "+$TOOLCHAIN" build --release --locked -p rawr-import-driver --features rustc-driver
 
       # Each binary runs once from the archive's own files, the driver with
       # only the toolchain's library directory to load rustc from, as

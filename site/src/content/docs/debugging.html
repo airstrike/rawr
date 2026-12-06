@@ -13,9 +13,9 @@
 <p>Several shells can attach to the same run. The <a href="#playground">playground</a> has a separate debugger that runs in the browser.</p>
 
 <h2 id="window">The debugger window</h2>
-<p><code>rawr gui [path]</code> opens a debugger window on the program at <code>path</code>. It attaches to a <code>rawr run</code> of the program if one is going, and starts one if not. Closing the window ends a run it started.</p>
+<p><code>rawr gui [path]</code> opens a debugger window on the program at <code>path</code>. It attaches to a matching <code>rawr run</code>. If no run exists, it starts one. Closing the window ends a run it started.</p>
 <p>The window runs in its own process, so it keeps drawing while the program is paused.</p>
-<p>The install script doesn&rsquo;t include the window yet. <code>rawr gui</code> runs a <code>rawr-gui</code> binary from the directory <code>rawr</code> is in. Build it from source with:</p>
+<p>The install script installs the command-line tools. The debugger window requires a separate <code>rawr-gui</code> binary beside <code>rawr</code>. Install it from source with:</p>
 <div class="block"><pre><code>cargo install --locked --git https://github.com/airstrike/rawr rawr-gui</code></pre></div>
 <p><a href="#window-panes">Figure 1</a> shows the window paused at a breakpoint.</p>
 <figure class="shot panes" id="window-panes">
@@ -42,7 +42,7 @@
 
 <h2 id="terminal">In a terminal</h2>
 <p><code>rawr tui [path]</code> is the same debugger in a terminal. Like the window, it attaches to a run or starts one.</p>
-<p>The source is on the left. The frames, the bindings and the breakpoints are on the right. The program&rsquo;s output and your evaluations are below them. The keys are listed along the bottom. Tab moves between the source, the frames and the bindings. The arrow keys or <code>j</code> and <code>k</code> move within one.</p>
+<p>The source is on the left. Frames, bindings and breakpoints are on the right. Output and evaluations appear below them. The bottom row lists the keys. Tab moves between panes. Arrow keys or <code>j</code> and <code>k</code> move within a pane.</p>
 <table>
   <tr><th>Key</th><th>Does</th></tr>
   <tr><td><code>b</code></td><td>Sets or clears a breakpoint on the source line under the cursor.</td></tr>
@@ -70,7 +70,7 @@
 </ul>
 
 <h2 id="vscode">VS Code</h2>
-<p>The Rawr extension adds a debugger of type <code>rawr</code>. It isn&rsquo;t on the Marketplace yet. From a clone of rawr&rsquo;s repository, package it and install it:</p>
+<p>The Rawr extension adds a debugger of type <code>rawr</code>. Install the extension from the repository. From a clone of rawr&rsquo;s repository, package it and install it:</p>
 <div class="block"><pre><code>cd editors/vscode-rawr
 npx @vscode/vsce package --skip-license --out rawr.vsix
 code --install-extension rawr.vsix</code></pre></div>
@@ -119,7 +119,7 @@ args = { program = "{0}" }</code></pre></div>
 <p>Then run <code>:debug-start rawr run</code>, or press <code>Space g</code> for the debug menu.</p>
 
 <h2 id="zed">Zed</h2>
-<p>Zed gets debug adapters from extensions. rawr has no Zed extension yet. One would declare <code>[debug_adapters.rawr]</code> in its <code>extension.toml</code>. Its <code>get_dap_binary</code> would return the command <code>rawr</code> with the argument <code>dap</code>. The adapter talks over stdio. With such an extension installed, <code>.zed/debug.json</code> names the adapter:</p>
+<p>Zed gets debug adapters from extensions. rawr does not provide a Zed extension. One would declare <code>[debug_adapters.rawr]</code> in its <code>extension.toml</code>. Its <code>get_dap_binary</code> would return the command <code>rawr</code> with the argument <code>dap</code>. The adapter talks over stdio. With such an extension installed, <code>.zed/debug.json</code> names the adapter:</p>
 <div class="block"><pre><code>[
   { "label": "rawr run", "adapter": "rawr", "request": "launch", "program": "$ZED_WORKTREE_ROOT" },
   { "label": "rawr attach", "adapter": "rawr", "request": "attach", "program": "$ZED_WORKTREE_ROOT" }
@@ -169,13 +169,13 @@ language-servers = ["rust-analyzer", "rawr"]</code></pre></div>
 </ul>
 
 <h2 id="values">Values and evaluation</h2>
-<p>Each binding shows as Rust&rsquo;s <code>{:?}</code> prints it. Your own types print through their <code>Debug</code> impls and derives. A crate&rsquo;s type prints through that crate&rsquo;s <code>Debug</code> impl. A type without one says so, as rustc does. A value with fields or items opens to a row for each. Those rows open too.</p>
-<p>Evaluated code runs where the program is paused. rawr compiles it as a block written just before the paused statement, so the bindings in scope there are in scope for it. rustc&rsquo;s rules for that line apply. Changing a binding that isn&rsquo;t <code>mut</code> fails with rustc&rsquo;s error. So does a borrow that conflicts with one the program still holds.</p>
-<p>The answer is the value of the code&rsquo;s last expression. An assignment such as <code>self.value = 100</code> answers <code>()</code>, with or without its <code>;</code>. rawr reads it through a borrow, so evaluating a binding doesn&rsquo;t move it. A change the code makes stays, and the program goes on with it. Bindings the code declares end with it.</p>
-<p>With a caller&rsquo;s frame selected, the code runs in that caller, just before the statement that made the call. A change it makes stays in that caller. A binding the running call borrows, such as one passed to it as <code>&amp;mut</code>, is refused until the call returns. <code>rawr mcp</code>&rsquo;s <a href="/docs/agents#break"><code>eval</code></a> follows the same rules.</p>
+<p>Bindings print through <code>Debug</code>. This uses each type&rsquo;s impl or derive. A type without <code>Debug</code> is reported as such. Structured values expand into rows for their fields or items. Nested rows also expand.</p>
+<p>Evaluation runs in the selected frame. rawr compiles the code as a block before the paused statement. The block sees the bindings in scope there. Rust&rsquo;s mutability rules apply. An assignment to an immutable binding is refused. A conflicting borrow is also refused.</p>
+<p>The last expression supplies the result. An assignment such as <code>self.value = 100</code> returns <code>()</code>. A semicolon does not change that result. rawr borrows the result for display. Evaluating a binding does not move it. Mutations remain in the program. Bindings declared by an evaluation end with it.</p>
+<p>Selecting a caller evaluates code before its active call statement. Changes remain in that caller. Evaluation cannot access a binding in conflict with a borrow held by the active call. The MCP <a href="/docs/agents#break"><code>eval</code> tool</a> uses the same rules.</p>
 
 <h2 id="hovers">Hovers</h2>
-<p>A hover shows a value while the program is paused. It never runs the program&rsquo;s code, so a hover can&rsquo;t change the program.</p>
+<p>A hover reads a value while the program is paused. It does not execute arbitrary program code.</p>
 <ul>
   <li>A hover reads a binding, a field such as <code>player.score</code>, a tuple item such as <code>pair.0</code>, a deref such as <code>*count</code>, and an index such as <code>names[2]</code> or <code>names[turn]</code>. It reads these from the binding&rsquo;s <code>{:?}</code> text and compiles nothing.</li>
   <li>A hover also reads casts, arithmetic and comparisons on numbers, an index into a <code>Vec</code>, an array or a map, and <code>len()</code> and <code>is_empty()</code>. So <code>names[turn as usize % names.len()]</code> shows one value. rawr evaluates these as the console does.</li>
@@ -189,8 +189,8 @@ language-servers = ["rust-analyzer", "rawr"]</code></pre></div>
 <p>Two <code>rawr run</code>s of one program each host their own session. A shell attaches to the newest and names the others by pid. <code>rawr tui --pid &lt;pid&gt;</code> and <code>rawr gui --pid &lt;pid&gt;</code> attach to a run you pick. An editor&rsquo;s attach does the same with <code>"processId"</code>. For a run that a shell started, the pid is the shell&rsquo;s.</p>
 <p>A run you start in a terminal doesn&rsquo;t load the debugger until a shell asks for something that needs it, such as a breakpoint or a pause. Until then, the debugger costs the program one flag check at each step. Attaching alone doesn&rsquo;t load it, and neither do screenshots or window input.</p>
 <p>When a shell asks, the program loads the debugger at its next step. It keeps its process and its state. From then on it also records its calls for the call stack. A program that restarts after a save has the debugger from its start.</p>
-<p>A debugger that arrives while the program runs doesn&rsquo;t see the calls already under way. When the program pauses, the call stack lists only the calls made after the debugger arrived. If the program pauses in a call that was already under way, the stack shows that one call alone. You can&rsquo;t read bindings or evaluate code in the calls the stack leaves out. Stepping out of a call that was already under way still stops at its caller&rsquo;s next statement.</p>
-<p>The run keeps the last 256 KiB of the program&rsquo;s output. A shell that attaches shows that first, then each new piece as the program prints it. In a program with Rust dependencies, this covers what the program&rsquo;s own code prints. Text that a crate writes straight to the terminal stays in the terminal. A run that a shell starts sends the shell all of its output, a crate&rsquo;s writes included. An editor that attaches to a run started in a terminal says in its Debug Console which output it hears.</p>
+<p>A debugger loaded during execution cannot recover earlier caller frames. The stack lists calls recorded after attachment. A pause in an already active call shows that call alone. Omitted frames cannot be inspected or evaluated. Stepping out still reaches the caller&rsquo;s next statement.</p>
+<p>The run keeps the last 256 KiB of captured output. An attaching shell receives that output first. It then receives subsequent output. An external terminal run captures the program&rsquo;s interpreted output. Native writes directly to the terminal remain there. A shell-owned run captures the child process&rsquo;s output too. An attaching editor reports its output coverage in the Debug Console.</p>
 
 <h2 id="with-agents">Several shells on one run</h2>
 <p>Any number of shells can attach to one run. They all see the same pauses and reloads. If an agent&rsquo;s <code>click</code> through <code>rawr mcp</code> reaches a breakpoint, your editor stops there too. A continue from the editor lets the agent&rsquo;s program go on.</p>
@@ -198,11 +198,11 @@ language-servers = ["rust-analyzer", "rawr"]</code></pre></div>
 
 <h2 id="limits">Limits</h2>
 <ul>
-  <li>The debugger sees only marked files. Code in Rust dependencies and in unmarked modules runs natively. A step can&rsquo;t stop inside it, and its lines take no breakpoints.</li>
+  <li>Source breakpoints target marked program files. A step does not enter compiled native code. Dependency code is not a source breakpoint target.</li>
   <li>A pause inside a call from native code, such as a window&rsquo;s event loop, holds that loop. The window doesn&rsquo;t redraw or take input until the program goes on.</li>
-  <li>The program pauses one thread at a time, and its other threads keep running. A thread that reaches a breakpoint during a pause waits for that pause to end, then pauses. An editor shows them all as one thread.</li>
+  <li>The debugger pauses one thread at a time. Other threads keep running. A second thread reaching a breakpoint waits for the current pause to end. It then pauses. Editors present these pauses as one thread.</li>
   <li>Breakpoints take no conditions, hit counts or log messages.</li>
-  <li>A panic doesn&rsquo;t pause the program. It ends the program as it does without a debugger.</li>
+  <li>A panic does not pause the debugger. A panic in the first call from native code after a swap requests a restart. Once that call succeeds, later panics follow the program&rsquo;s normal panic behavior.</li>
   <li><code>rawr gui</code> and <code>rawr tui</code> start a program right away. To stop in code that runs at startup, launch the program from an editor, which waits for its breakpoints.</li>
   <li>A value whose <code>Debug</code> text isn&rsquo;t in a shape the standard derives write shows whole, without fields. A hand-written <code>Debug</code> impl may print such text.</li>
   <li>The debugger runs on Unix systems. On Windows, <code>rawr run</code> has no debugger.</li>

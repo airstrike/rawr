@@ -4,9 +4,12 @@
 //! rustc stays the authority: `rawr check` runs `cargo check` too and
 //! reports its errors after Rawr's, and `rawr run` keeps a `cargo check`
 //! going in the background (see [`Background`]) without holding up a
-//! reload. Cargo runs with the crate's own manifest and target directory.
-//! A script is checked as a package rawr writes from its frontmatter (see
-//! [`rawr::package::ScriptCheck`]).
+//! reload. Cargo runs with the crate's own manifest, in a check generation
+//! of its env that every project there shares, with a target directory of
+//! its own under the project's Rawr directory (D1160, see
+//! [`rawr_location::env::check`]). A local env that Cargo's settings place
+//! checks where Cargo is told. A script is checked as a package rawr writes
+//! from its frontmatter (see [`rawr_package::ScriptCheck`]).
 //!
 //! The command is `$CARGO` when set (Cargo sets it for `cargo rawr`), else
 //! `cargo` on `PATH`. Without it Rawr says so once and goes on.
@@ -19,11 +22,12 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rawr::diagnostic::Color;
+use rawr_location::env::check;
+use rawr_runtime::diagnostic::Color;
 
 use crate::color;
 
@@ -36,9 +40,9 @@ const POLL: Duration = Duration::from_millis(25);
 /// The `Cargo.toml` of the crate `graph` loaded, when it is a Cargo crate
 /// of marked `.rs` files, or a script's own file: its manifest is its
 /// frontmatter, and each check reads it again (see
-/// [`rawr::package::ScriptCheck`]).
+/// [`rawr_package::ScriptCheck`]).
 #[must_use]
-pub fn manifest(graph: &rawr::package::Graph) -> Option<PathBuf> {
+pub fn manifest(graph: &rawr_package::Graph) -> Option<PathBuf> {
     let package = graph.entry_package();
     if package.is_script() {
         return Some(graph.entry_source().path().to_path_buf());
@@ -68,9 +72,6 @@ pub struct Outcome {
     pub failure: Option<String>,
     /// Each error and warning as data (see [`crate::diagnostic`]).
     pub diagnostics: Vec<serde_json::Value>,
-    /// Cargo's `build-script-executed` messages, one JSON line each: what
-    /// the project's toolchain gave its build scripts (D609.4).
-    pub build_scripts: Vec<String>,
 }
 
 impl Outcome {
@@ -145,10 +146,6 @@ impl Outcome {
             let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
                 continue;
             };
-            if message["reason"] == "build-script-executed" {
-                outcome.build_scripts.push(line.to_owned());
-                continue;
-            }
             if message["reason"] != "compiler-message" {
                 continue;
             }
@@ -215,9 +212,19 @@ pub enum Status {
 /// starts, when it is missing or older, unless `manifest` is a script's
 /// file, whose check package has a lock of its own. Rawr reads the same
 /// lock to build the crate's native part, and a lock that changes under
-/// it fails that build. `cargo update --workspace` adds what the manifest
-/// added and leaves every other locked version as it is. Best effort:
+/// it fails that build. A missing lock starts from the env's installed
+/// set, and an older one gains the set's packages for what the manifest
+/// added; Cargo keeps every version it locks (D1153.2). Best effort:
 /// `cargo check` reports any problem.
+/// Bring the lock of the package whose manifest is `manifest` up to date
+/// before anything else runs Cargo on it ([`settle_lock`]): a load asks
+/// Cargo for the program's metadata and unit graph, and either writes a
+/// missing lock with the newest versions, where the env's installed set
+/// would have seeded it (D1153.2).
+pub fn settle(manifest: &Path) {
+    settle_lock(&program(), manifest);
+}
+
 fn settle_lock(program: &OsString, manifest: &Path) {
     if manifest
         .extension()
@@ -225,11 +232,11 @@ fn settle_lock(program: &OsString, manifest: &Path) {
     {
         return;
     }
+    let Some(directory) = manifest.parent() else {
+        return;
+    };
     // A workspace member's lock is the workspace root's.
-    let lock = manifest.parent().map_or_else(
-        || manifest.with_file_name("Cargo.lock"),
-        |directory| rawr_location::workspace_root(directory).join("Cargo.lock"),
-    );
+    let lock = rawr_location::workspace_root(directory).join("Cargo.lock");
     let modified = |path: &Path| {
         fs::metadata(path)
             .and_then(|metadata| metadata.modified())
@@ -240,15 +247,29 @@ fn settle_lock(program: &OsString, manifest: &Path) {
         (Some(_), None) => false,
         (None, _) => true,
     };
-    if !current {
-        let _ = Command::new(program)
-            .args(["update", "--workspace", "--quiet", "--manifest-path"])
-            .arg(manifest)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if current {
+        return;
     }
+    let env = rawr_location::env::Env::with_home(directory, &rawr_location::env::home());
+    drop(env.update(manifest, || {
+        let mut command = Command::new(program);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        command
+    }));
+}
+
+/// Cargo's `--config` that builds in `directory`: every script's check
+/// builds in the one build directory their runners share (D608 point 6).
+fn build_dir_config(directory: &Path) -> OsString {
+    let mut quoted = String::from("build.build-dir=\"");
+    for character in directory.to_string_lossy().chars() {
+        if matches!(character, '"' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('"');
+    quoted.into()
 }
 
 /// How cargo is asked to write: JSON whose rendered errors are in rustc's
@@ -264,11 +285,27 @@ fn format() -> &'static [&'static str] {
     }
 }
 
-/// One `cargo check` running.
+/// One `cargo check` running, in a process group of its own.
 struct Running {
     child: Child,
     stdout: thread::JoinHandle<String>,
     stderr: thread::JoinHandle<String>,
+    /// Its place in its env's check generation, held while it runs.
+    placed: Option<check::Check>,
+}
+
+/// The process groups of the checks running in this process, which
+/// [`retire`] ends.
+static GROUPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// End every `cargo check` this process runs, with each process its Cargo
+/// started, as a command told to stop does before it exits: no rustc of
+/// theirs goes on writing into the shared check generation.
+pub fn retire() {
+    let groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner);
+    for group in groups.iter() {
+        crate::mcp::process::kill_group(*group);
+    }
 }
 
 impl Running {
@@ -285,13 +322,14 @@ impl Running {
         profile: Profile,
     ) -> Result<Self, Status> {
         let mut command = Command::new(program);
-        let selection = rawr::project::cargo::features::Selection::selected();
+        let mut placed = None;
+        let selection = rawr_runtime::features::Selection::selected();
         if manifest
             .extension()
             .is_some_and(|extension| extension == "rs")
         {
             // A script: its check package, from the script as it is now.
-            let check = rawr::package::script_check(manifest).map_err(|reason| {
+            let check = rawr_package::script_check(manifest).map_err(|reason| {
                 Status::Finished(Outcome {
                     failure: Some(reason),
                     ..Outcome::default()
@@ -304,15 +342,16 @@ impl Running {
                 .arg(&check.bin)
                 .arg("--manifest-path")
                 .arg(&check.manifest)
+                .arg("--config")
+                .arg(build_dir_config(&check.build))
                 .args(selection.flags())
                 .arg("--")
                 .arg(&check.remap);
-            // The script area's Cargo config gives every script one build
-            // directory, as for its runner.
             if let Some(directory) = check.manifest.parent() {
                 command.current_dir(directory);
             }
         } else {
+            placed = check::Check::place(manifest, profile.placed(), || Command::new(program));
             command
                 .arg("check")
                 .args(format())
@@ -321,12 +360,18 @@ impl Running {
                 .args(selection.flags())
                 .arg("--manifest-path")
                 .arg(manifest);
+            if let Some(placed) = placed.as_mut() {
+                placed.hold();
+                command.args(placed.arguments());
+            }
             // From the crate's directory, as `cargo check` run there picks
-            // its toolchain: its build-script outputs are the project's.
+            // its toolchain, the one its check generation is keyed by.
             if let Some(directory) = manifest.parent().filter(|_| manifest.is_absolute()) {
                 command.current_dir(directory);
             }
         }
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -342,19 +387,28 @@ impl Running {
                     )
                 })
             })?;
+        GROUPS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(child.id());
         let stdout = read_all(child.stdout.take());
         let stderr = read_all(child.stderr.take());
         Ok(Self {
             child,
             stdout,
             stderr,
+            placed,
         })
     }
 
     fn finish(mut self, status: Option<ExitStatus>) -> Outcome {
         let status = status.or_else(|| self.child.wait().ok());
+        self.released();
         let stdout = self.stdout.join().unwrap_or_default();
         let stderr = self.stderr.join().unwrap_or_default();
+        if let Some(placed) = self.placed {
+            placed.finish(&stdout);
+        }
         Outcome::read(
             &stdout,
             &stderr,
@@ -362,11 +416,19 @@ impl Running {
         )
     }
 
-    /// Stop this run. Its output readers are left to end on their own: a
-    /// process cargo started may hold the pipes open a little longer.
+    /// Stop this run with every process its Cargo started. Its output
+    /// readers are left to end on their own.
     fn kill(mut self) {
-        drop(self.child.kill());
+        crate::mcp::process::kill_group(self.child.id());
         drop(self.child.wait());
+        self.released();
+    }
+
+    /// Forget the run's group once its leader is reaped, before its id can
+    /// be reused.
+    fn released(&self) {
+        let mut groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner);
+        groups.retain(|group| *group != self.child.id());
     }
 }
 
@@ -383,8 +445,9 @@ fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> thread::JoinHa
 }
 
 /// A `cargo check` started now and read later, for `rawr check`: cargo
-/// works while Rawr checks.
-pub struct Pending(Result<Running, Status>);
+/// works while Rawr checks. It finds its place and runs on a thread of its
+/// own, so no caller waits for it to start.
+pub struct Pending(thread::JoinHandle<Status>);
 
 impl Pending {
     /// Start `cargo check` on the crate of `manifest`.
@@ -397,16 +460,34 @@ impl Pending {
     #[must_use]
     pub fn start_with(program: &OsString, manifest: &Path) -> Self {
         settle_lock(program, manifest);
-        Self(Running::start(program, manifest, &[], Profile::Check))
+        Self::spawn(
+            program.clone(),
+            manifest.to_path_buf(),
+            Vec::new(),
+            Profile::Check,
+        )
+    }
+
+    fn spawn(
+        program: OsString,
+        manifest: PathBuf,
+        target: Vec<OsString>,
+        profile: Profile,
+    ) -> Self {
+        Self(thread::spawn(move || {
+            match Running::start(&program, &manifest, &target, profile) {
+                Ok(running) => Status::Finished(running.finish(None)),
+                Err(status) => status,
+            }
+        }))
     }
 
     /// Wait for cargo and read what it said.
     #[must_use]
     pub fn finish(self) -> Status {
-        match self.0 {
-            Ok(running) => Status::Finished(running.finish(None)),
-            Err(status) => status,
-        }
+        self.0
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 }
 
@@ -433,18 +514,18 @@ pub fn print(status: &Status) -> bool {
 /// Start `cargo check` for the program `graph` loaded, when it is a Cargo
 /// crate of marked files.
 #[must_use]
-pub fn begin(graph: &rawr::package::Graph) -> Option<Pending> {
+pub fn begin(graph: &rawr_package::Graph) -> Option<Pending> {
     begin_in(graph, Profile::Check)
 }
 
 /// [`begin`] for `rawr test`: the check builds with `cfg(test)`, as
 /// `cargo test` does, so test code rustc rejects is reported.
 #[must_use]
-pub fn begin_tests(graph: &rawr::package::Graph) -> Option<Pending> {
+pub fn begin_tests(graph: &rawr_package::Graph) -> Option<Pending> {
     begin_in(graph, Profile::Test)
 }
 
-fn begin_in(graph: &rawr::package::Graph, profile: Profile) -> Option<Pending> {
+fn begin_in(graph: &rawr_package::Graph, profile: Profile) -> Option<Pending> {
     defer_in(graph, profile).map(Deferred::start)
 }
 
@@ -464,29 +545,24 @@ impl Deferred {
     /// Start `cargo check` now.
     #[must_use]
     pub fn start(self) -> Pending {
-        Pending(Running::start(
-            &self.program,
-            &self.manifest,
-            &self.target,
-            self.profile,
-        ))
+        Pending::spawn(self.program, self.manifest, self.target, self.profile)
     }
 }
 
 /// [`begin`], started later: the lock is settled now, so the program's
 /// own load and build read the same lock the check does.
 #[must_use]
-pub fn defer(graph: &rawr::package::Graph) -> Option<Deferred> {
+pub fn defer(graph: &rawr_package::Graph) -> Option<Deferred> {
     defer_in(graph, Profile::Check)
 }
 
 /// [`begin_tests`], started later, as [`defer`] is.
 #[must_use]
-pub fn defer_tests(graph: &rawr::package::Graph) -> Option<Deferred> {
+pub fn defer_tests(graph: &rawr_package::Graph) -> Option<Deferred> {
     defer_in(graph, Profile::Test)
 }
 
-fn defer_in(graph: &rawr::package::Graph, profile: Profile) -> Option<Deferred> {
+fn defer_in(graph: &rawr_package::Graph, profile: Profile) -> Option<Deferred> {
     let manifest = manifest(graph)?;
     let program = program();
     settle_lock(&program, &manifest);
@@ -523,6 +599,14 @@ impl Profile {
             Self::Test => &["--profile", "test"],
         }
     }
+
+    /// The profile of a package's check generation.
+    const fn placed(self) -> check::Profile {
+        match self {
+            Self::Check => check::Profile::Program,
+            Self::Test => check::Profile::Test,
+        }
+    }
 }
 
 /// The options that check only the binary Rawr runs, as `cargo check
@@ -530,9 +614,9 @@ impl Profile {
 /// program that runs from the library runs from its package's binary, and
 /// a script, a file no package lists or a package without Cargo has no
 /// target to select: theirs is the whole package's check.
-fn selection(graph: &rawr::package::Graph) -> Vec<OsString> {
+fn selection(graph: &rawr_package::Graph) -> Vec<OsString> {
     match graph.entry_package().cargo_target() {
-        Some(target) if target.kind() == rawr::project::cargo::Kind::Binary => {
+        Some(target) if target.kind() == rawr_resolve::project::cargo::Kind::Binary => {
             vec!["--bin".into(), target.name().into()]
         }
         _ => Vec::new(),
@@ -541,14 +625,17 @@ fn selection(graph: &rawr::package::Graph) -> Vec<OsString> {
 
 /// End `rawr check`: Rawr's result first, then cargo's under its own
 /// heading. Returns whether both passed.
-pub fn conclude(checked: Result<&Path, &rawr::diagnostic::Report>, cargo: Option<Pending>) -> bool {
+pub fn conclude(
+    checked: Result<&Path, &rawr_runtime::diagnostic::Report>,
+    cargo: Option<Pending>,
+) -> bool {
     concluded(checked.map_err(Some), cargo.map(Pending::finish))
 }
 
 /// [`conclude`] with cargo's status already read. A failed check with no
 /// report is one cargo's report says all of.
 pub fn concluded(
-    checked: Result<&Path, Option<&rawr::diagnostic::Report>>,
+    checked: Result<&Path, Option<&rawr_runtime::diagnostic::Report>>,
     cargo: Option<Status>,
 ) -> bool {
     let checked = match checked {

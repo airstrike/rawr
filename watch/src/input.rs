@@ -66,7 +66,7 @@ impl Change {
 
     /// Whether a graph filter's `inputs` see this change: an exact input,
     /// or for a tree change an input or an ancestor removed with one.
-    pub(super) fn relevant(&self, inputs: &rawr::reload::source::Inputs) -> bool {
+    pub(super) fn relevant(&self, inputs: &rawr_package::reload::source::Inputs) -> bool {
         match self {
             Self::Irrelevant => false,
             Self::Rescan => true,
@@ -79,7 +79,7 @@ impl Change {
         }
     }
 
-    pub(super) fn relevant_inputs(&self, inputs: &rawr::reload::source::Inputs) -> bool {
+    pub(super) fn relevant_inputs(&self, inputs: &rawr_package::reload::source::Inputs) -> bool {
         match self {
             Self::Irrelevant => false,
             Self::Rescan => true,
@@ -97,7 +97,7 @@ impl Change {
 }
 
 /// Whether `path` names one of `inputs` or an ancestor removed with one.
-pub(super) fn affects(inputs: &rawr::reload::source::Inputs, path: &Path) -> bool {
+pub(super) fn affects(inputs: &rawr_package::reload::source::Inputs, path: &Path) -> bool {
     inputs.contains(path) || inputs.paths().iter().any(|input| input.starts_with(path))
 }
 
@@ -209,15 +209,15 @@ mod tests {
         let project = Project::new();
         project.write("Cargo.toml", "[package]\nname = \"watch-input\"\n");
         project.write("src/main.rs", "// rawr\npub fn main() {}\n");
-        let mut answers = rawr::project::cargo::Answers::new();
-        let target = rawr::project::Target::discover(&project.root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&project.root, &mut answers).unwrap();
         let graph =
-            rawr::package::Graph::load(&rawr::Engine::new(), &target, &mut answers).unwrap();
-        let source = rawr::reload::source::Graph::from_package(&graph);
+            rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
+        let source = rawr_package::reload::source::Graph::from_package(&graph);
         let root = fs::canonicalize(&project.root).unwrap();
         let missing = root.join("absent/config.toml");
-        let inputs = rawr::reload::source::Inputs::from_graph(&source)
-            .with_imported([rawr_import::input::proof::Watch::Exact(missing)]);
+        let inputs = rawr_package::reload::source::Inputs::from_graph(&source)
+            .with_imported([rawr_import_model::input::proof::Watch::Exact(missing)]);
 
         let created = Change::from_event(
             &Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.join("absent")),

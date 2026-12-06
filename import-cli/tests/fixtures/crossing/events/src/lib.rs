@@ -9,25 +9,36 @@ use std::fmt::Debug;
 // reaches iced_core by `crate::core`.
 pub use parts::tally;
 
+pub mod aborted;
+pub mod batched;
+pub mod booted;
 pub mod buffers;
 pub mod choices;
 pub mod classic;
+pub mod coded;
 pub mod color;
 pub mod controls;
 pub mod conversions;
 pub mod custom;
 pub mod diverging;
+mod edges;
 pub mod elevated;
+pub mod fed;
 pub mod flags;
 pub mod fonts;
 pub mod framed;
 pub mod framing;
+pub mod gauge;
 pub mod grid;
 pub mod handed;
 pub mod held;
 pub mod image;
+pub mod instanced;
 pub mod keyed;
 pub mod keys;
+pub mod latched;
+pub mod launched;
+pub mod layered;
 mod made;
 pub mod marked;
 pub mod matched;
@@ -41,7 +52,10 @@ pub mod piped;
 pub mod pixels;
 pub mod plane;
 pub mod pointers;
+pub mod posted;
+pub mod pumped;
 pub mod rack;
+pub mod relayed;
 pub mod results;
 pub mod selector;
 pub mod sequences;
@@ -50,12 +64,15 @@ pub mod shown;
 pub mod signatures;
 pub mod simulator;
 pub mod spans;
+pub mod stacked;
 pub mod staged;
+pub mod steered;
 pub mod stock;
 pub mod styled;
 pub mod tint;
 pub mod tinted;
 pub mod tuned;
+pub mod updated;
 pub mod viewed;
 pub mod visits;
 pub mod walks;
@@ -64,12 +81,26 @@ pub use made::*;
 /// The crate its frames' colors come from, by std's name, as iced_widget
 /// re-exports iced_core as `core`.
 pub use parts as core;
+pub use updated::updated;
 
 /// What `view` gives: a label borrowed from the state, and the message a
 /// press sends.
 pub struct Widget<'a, M> {
     label: &'a str,
     on_press: Option<M>,
+}
+
+/// Folds `messages` into a state made by `Default`, as `iced::run` makes
+/// its state with `State::default` (D1136) and names its update trait by
+/// the path `application::UpdateFn`.
+pub fn reduce<State, Message>(
+    update: impl updated::UpdateFn<State, Message> + 'static,
+    messages: Vec<Message>,
+) -> State
+where
+    State: Default + 'static,
+{
+    updated(State::default, update, messages)
 }
 
 /// A widget showing `text`.
@@ -651,6 +682,13 @@ pub fn application<State, Message, Theme, Renderer>(
 
 // ---- iced's counter: a view only `impl Widget<Message>`'s defaults fix ----
 
+/// The widgets again, re-exported from their module, as iced's inline
+/// `pub mod widget { pub use iced_widget::*; }` re-exports iced_widget's
+/// items: a program that names them here names the same items.
+pub mod via {
+    pub use crate::widgets::{button, column, container, text, Widget};
+}
+
 /// A view's widgets in the shape of iced's: the renderer is named only by
 /// a parameterless alias of a generic type at a backend no path reaches,
 /// `Widget`'s defaulted `Renderer` is that alias, and nothing a view calls
@@ -774,12 +812,13 @@ pub mod widgets {
         /// The message a press on the button labelled `label` sends.
         fn press(&self, label: &str) -> Option<Message>;
 
-        /// The widget as an element.
+        /// The widget as an element, by the element's constructor, as
+        /// iced's `Widget::_boxed` calls `Element::new(self)`.
         fn boxed<'a>(self) -> element::Element<'a, Message, Theme, Renderer>
         where
             Self: Sized + 'a,
         {
-            element::Element(Box::new(self))
+            element::Element::new(self)
         }
     }
 
@@ -922,6 +961,13 @@ pub mod widgets {
         pub struct Element<'a, Message, Theme, Renderer>(
             pub(crate) Box<dyn super::Widget<Message, Theme, Renderer> + 'a>,
         );
+
+        impl<'a, Message, Theme, Renderer> Element<'a, Message, Theme, Renderer> {
+            /// `widget`, boxed, as iced's `Element::new`.
+            pub fn new(widget: impl super::Widget<Message, Theme, Renderer> + 'a) -> Self {
+                Self(Box::new(widget))
+            }
+        }
     }
 
     /// An element at the crate's theme and renderer.
@@ -1833,6 +1879,20 @@ pub mod widgets {
 
     pub use crate::widgets_row as row;
 
+    /// What a row holds beside its children, as iced's `row` module holds
+    /// `Row` and `Wrapping`: `use widgets::row;` binds the module, the
+    /// function `row` and the macro `row!`, as rustc's import binds each
+    /// namespace the name has.
+    pub mod row {
+        /// The space between a row's children.
+        pub const SPACING: u16 = 4;
+    }
+
+    /// A row of `children`, as iced's `helpers::row` beside its `row!`.
+    pub fn row<W>(children: impl IntoIterator<Item = W>) -> Row<W> {
+        Row::with_children(children)
+    }
+
     /// The view logic of a program: any `Fn(&State)` that gives a widget.
     pub trait ViewFn<'a, State, Message, Theme, Renderer> {
         /// The widget showing the state.
@@ -1905,6 +1965,203 @@ pub mod widgets {
         let mut labels = Vec::new();
         widget.labels(&mut labels);
         println!("last view {}", labels.join(" "));
+    }
+
+    /// [`run`], keeping each view's element until the next view replaces
+    /// it, as iced's retained widget tree keeps what the last view built:
+    /// each frame shows the new view, then what the kept element shows
+    /// through its own methods, before it presses `Increment`.
+    pub fn run_held<State, Message>(
+        update: impl Fn(&mut State, Message) + 'static,
+        view: impl Fn(&State) -> Element<'static, Message> + 'static,
+    ) where
+        State: Default + 'static,
+        Message: Send + Debug + Clone + 'static,
+    {
+        let stop = std::env::var_os("EVENTS_STOP");
+        let events = std::env::var("EVENTS_COUNT")
+            .ok()
+            .and_then(|count| count.parse::<i64>().ok())
+            .unwrap_or(3);
+        println!("pid {}", std::process::id());
+        let mut state = State::default();
+        let mut held: Option<Element<'static, Message>> = None;
+        for event in 1..=events {
+            if stop
+                .as_ref()
+                .is_some_and(|path| std::path::Path::new(path).exists())
+            {
+                break;
+            }
+            let widget = view(&state);
+            let mut labels = Vec::new();
+            widget.labels(&mut labels);
+            println!("{event} view {}", labels.join(" "));
+            if let Some(held) = &held {
+                let mut labels = Vec::new();
+                held.labels(&mut labels);
+                println!("{event} held {}", labels.join(" "));
+            }
+            let pressed = widget.press("Increment");
+            held = Some(widget);
+            if let Some(message) = pressed {
+                println!("{event} message {message:?}");
+                update(&mut state, message);
+            }
+            if events > 3 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+
+    /// The container's styles, in a module of the container function's
+    /// name, as iced's `container::rounded_box` beside `container(..)`.
+    pub mod container {
+        /// A shade for the theme, as iced's `rounded_box`.
+        pub fn rounded_box(_theme: &crate::Theme) -> u16 {
+            9
+        }
+    }
+
+    /// A widget's state tree, as iced_core's `widget::Tree`: a type the
+    /// running program holds natively, whose generic method takes a
+    /// mutable slice of widgets, as `Tree::diff_children` does.
+    pub mod tree {
+        use crate::widgets::Widget;
+
+        /// The children a diff counted, as iced's `Tree::children`.
+        #[derive(Default)]
+        pub struct Tree {
+            pub children: usize,
+        }
+
+        impl Tree {
+            /// Reconcile the tree with `new_children`, as iced's
+            /// `Tree::diff_children`, through the module's free function of
+            /// its name.
+            pub fn diff_children<Message, Theme, Renderer>(
+                &mut self,
+                new_children: &mut [impl Widget<Message, Theme, Renderer>],
+            ) {
+                diff_children(&mut self.children, new_children);
+            }
+        }
+
+        /// Reconcile `children` with `new_children`, as iced's free
+        /// `diff_children`: it counts each child and the labels it shows,
+        /// through `diff_children_custom`.
+        pub fn diff_children<Message, Theme, Renderer>(
+            children: &mut usize,
+            new_children: &mut [impl Widget<Message, Theme, Renderer>],
+        ) {
+            diff_children_custom(children, new_children, |widget| {
+                let mut labels = Vec::new();
+                widget.labels(&mut labels);
+                labels.len()
+            });
+        }
+
+        /// A length the running program holds natively, as iced's
+        /// `Size<T>`: a resident generic type whose generic methods a
+        /// from-source body calls at an instance the build holds. Its
+        /// default parameter fixes the instance its derives bind at, as
+        /// iced's `Rectangle<T = f32>`'s `Default` is held at `f32`.
+        #[derive(Clone, Copy, Default)]
+        pub struct Span<T = usize> {
+            pub length: T,
+        }
+
+        impl<T: Copy + std::ops::Add<Output = T>> Span<T> {
+            /// A span `length` long.
+            pub fn new(length: T) -> Self {
+                Span { length }
+            }
+
+            /// The span `by` longer.
+            pub fn widen(self, by: T) -> Self {
+                Span {
+                    length: self.length + by,
+                }
+            }
+        }
+
+        /// Reconcile `children` with `new_children` by `count`, as iced's
+        /// `diff_children_custom`.
+        pub fn diff_children_custom<T>(
+            children: &mut usize,
+            new_children: &mut [T],
+            count: impl Fn(&T) -> usize,
+        ) {
+            *children = Span::new(new_children.len()).widen(0).length;
+            for child in new_children.iter() {
+                *children += count(child);
+            }
+        }
+    }
+
+    /// One widget whose tree is diffed each time it shows, as iced's
+    /// `Container::diff` diffs its content's: a `&mut self` method lends
+    /// the content as a one-element mutable slice (`std::slice::from_mut`).
+    pub struct Framer<W> {
+        framed: std::cell::RefCell<Diffed<W>>,
+    }
+
+    /// What a framer diffs: its content and the children the last diff
+    /// counted.
+    struct Diffed<W> {
+        content: W,
+        children: usize,
+    }
+
+    impl<W> Diffed<W> {
+        /// Diff the content's tree, as iced's `Container::diff` does.
+        fn diff<Message, Theme, Renderer>(&mut self)
+        where
+            W: Widget<Message, Theme, Renderer>,
+        {
+            let mut tree = tree::Tree::default();
+            tree.diff_children::<Message, Theme, Renderer>(std::slice::from_mut(&mut self.content));
+            self.children = tree.children;
+        }
+    }
+
+    /// A framer of `content`.
+    pub fn framer<W>(content: W) -> Framer<W> {
+        Framer {
+            framed: std::cell::RefCell::new(Diffed {
+                content,
+                children: 0,
+            }),
+        }
+    }
+
+    impl<W> Framer<W> {
+        /// The children the last diff counted, as a span the running
+        /// program holds natively, built by its literal at a fixed
+        /// instance, as iced's `Container::size` builds `Size<Length>`.
+        /// A span it doesn't build defaults through `unwrap_or_default`,
+        /// as iced's `Container::operate` defaults a `Rectangle<f32>`.
+        fn extent(&self) -> tree::Span<usize> {
+            let children = self.framed.borrow().children;
+            (children > 0)
+                .then(|| tree::Span { length: children })
+                .unwrap_or_default()
+        }
+    }
+
+    impl<W, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Framer<W>
+    where
+        W: Widget<Message, Theme, Renderer>,
+    {
+        fn labels(&self, labels: &mut Vec<String>) {
+            self.framed.borrow_mut().diff::<Message, Theme, Renderer>();
+            labels.push(format!("framer {}", self.extent().length));
+            self.framed.borrow().content.labels(labels);
+        }
+
+        fn press(&self, label: &str) -> Option<Message> {
+            self.framed.borrow().content.press(label)
+        }
     }
 }
 

@@ -1,13 +1,13 @@
-<meta name="description" content="Connect Claude Code, Codex or another coding agent to rawr with rawr mcp. The agent makes a Rust crate, checks it, runs it and sees it reload when it saves.">
+<meta name="description" content="Connect a coding agent to rawr over MCP. Create and check Rust programs. Run them with reload events, window input and debugger tools.">
 <article>
 <h1>Agents</h1>
-<p class="lede">Connect a coding agent such as Claude Code or Codex to rawr. The agent makes a Rust crate, checks it, runs it and sees each save reload.</p>
-<p><code>rawr mcp</code> is a Model Context Protocol server on stdio. It comes with <code>rawr</code> itself. Installed extensions add tools to it. The agent edits files with its own tools, and rawr does the rest.</p>
+<p class="lede">Connect a coding agent such as Claude Code or Codex to rawr. The agent can create a crate, check it and run it. It can observe reloads after saving source files.</p>
+<p><code>rawr mcp</code> is a Model Context Protocol server on stdio. It comes with <code>rawr</code> itself. Installed extensions add tools to it. The agent edits files with its own tools. rawr checks and runs the program.</p>
 
 <h2 id="install">Install</h2>
 <p>Install rawr:</p>
 <div class="block"><pre><code>curl -LsSf https://rawr.airstrike.fyi/install.sh | sh</code></pre></div>
-<p>That includes rawr-import, which runs programs with Rust dependencies and iced apps. <a href="/docs/start#install">Start</a> gives the other ways to install. The server names whatever is missing when it starts, with the commands that install it.</p>
+<p>The installer includes rawr-import for programs with Rust dependencies. <a href="/docs/start#install">Start</a> lists the installation options. The server reports missing tools at startup. Its report includes their installation commands.</p>
 
 <h2 id="register">Register the server</h2>
 <p>Run <code>rawr init</code> in the project the agent works in:</p>
@@ -17,7 +17,7 @@
   <li>For Claude Code it writes <code>.mcp.json</code>.</li>
   <li>For Codex it writes <code>.codex/config.toml</code>, with a 120 s tool timeout and a 30 s startup timeout.</li>
 </ul>
-<p>The entry runs <code>rawr</code> by its absolute path, with <code>args = ["mcp"]</code> and the project as its working directory. A <code>rawr</code> elsewhere on <code>PATH</code> is never started. Running <code>rawr init</code> again replaces the entry. The old file is kept beside it as <code>.mcp.json.bak</code> or <code>config.toml.bak</code>. Every other setting in the file stays.</p>
+<p>The entry uses the installed <code>rawr</code> binary&rsquo;s absolute path. Its arguments are <code>["mcp"]</code>. Its working directory is the project. Running <code>rawr init</code> again replaces that entry. The previous configuration is saved as <code>.mcp.json.bak</code> or <code>config.toml.bak</code>. Other settings are preserved.</p>
 <p>Restart the agent once to load the server. An extension installed later adds its tools without another <code>rawr init</code>.</p>
 
 <h2 id="loop">The loop</h2>
@@ -35,43 +35,43 @@
 </ol>
 
 <h2 id="tools">The tools</h2>
-<p>Every tool takes a <code>path</code>: a crate directory or a <code>.rs</code> file. A relative path starts at the project the server runs in. Each result has data in <code>structuredContent</code> and a text form an agent can act on.</p>
+<p>Every tool accepts a <code>path</code>. It names a crate directory or a <code>.rs</code> file. Relative paths start at the server&rsquo;s project root. Tools other than <code>new</code> default to that root. Results include <code>structuredContent</code> and text.</p>
 <table>
   <tr><th>Tool</th><th>What it does</th></tr>
-  <tr><td><code>new</code></td><td>Makes a crate at <code>path</code>. <code>template</code> picks a template an installed extension offers. No extension offers one today. A path inside a Cargo workspace that doesn&rsquo;t list it is refused, with the fix.</td></tr>
-  <tr><td><code>check</code></td><td>Runs rawr&rsquo;s check and <code>cargo check</code>. Each diagnostic has an absolute <code>file</code>, <code>line</code>, <code>column</code>, <code>end_line</code>, <code>end_column</code>, <code>code</code>, <code>severity</code>, <code>message</code> and <code>help</code>, which holds each of its notes and helps, one per line, as rustc gives them. One may carry a <code>suggestion</code>, the first edit of the code it suggests, whose message is among its <code>help</code>. The text form has one <code>file:line:col: error[CODE]: message</code> line per diagnostic. A diagnostic rustc gives without a code, as a syntax error, has an empty <code>code</code> and reads <code>error: message</code>. <code>check</code>, <code>run</code> and <code>start</code> also take what <code>rawr run</code> takes beside its path. <code>package</code> picks a package of the workspace at <code>path</code>, as <code>-p</code>. <code>bin</code> picks a binary of the package, as <code>--bin</code>. <code>features</code> is a list of features, as <code>--features</code>. <code>no_default_features</code> and <code>all_features</code> are booleans, as <code>--no-default-features</code> and <code>--all-features</code>. <code>env</code> maps variable names to values for that call alone, over the server&rsquo;s environment. The build and the program both read them, so a <code>CARGO_TARGET_DIR</code> or a data directory needs no server of its own.</td></tr>
+  <tr><td><code>new</code></td><td>Makes a crate at <code>path</code>. <code>template</code> picks a template an installed extension offers. Omit <code>template</code> for a plain program. A path inside a Cargo workspace that doesn&rsquo;t list it is refused, with the fix.</td></tr>
+  <tr><td><code>check</code></td><td>Runs rawr&rsquo;s check and <code>cargo check</code>. Diagnostics include an absolute <code>file</code>, <code>line</code>, <code>column</code>, <code>end_line</code>, <code>end_column</code>, <code>code</code>, <code>severity</code>, <code>message</code> and <code>help</code>. The <code>help</code> field contains notes and help messages separated by newlines. An optional <code>suggestion</code> contains the first suggested edit. Text results use <code>file:line:col: error[CODE]: message</code>. A diagnostic without a code uses <code>error: message</code>. <code>check</code>, <code>run</code> and <code>start</code> accept the same selection options. <code>package</code> selects a workspace package like <code>-p</code>. <code>bin</code> selects a binary like <code>--bin</code>. <code>features</code> is a list corresponding to <code>--features</code>. <code>no_default_features</code> and <code>all_features</code> correspond to <code>--no-default-features</code> and <code>--all-features</code>. <code>env</code> overrides environment variables for the call. The build and program both receive these variables.</td></tr>
   <tr><td><code>run</code></td><td>Runs the program with <code>args</code> and <code>stdin</code> to its end. It returns the exit status, stdout and stderr.</td></tr>
-  <tr><td><code>start</code></td><td>Starts the program and keeps it running. It answers once the program runs, with <code>running</code>, or with <code>failed</code> and diagnostics. A first start builds the program&rsquo;s dependencies first and tells its progress meanwhile. Starting the same project again replaces the program. It replaces it also when the <code>bin</code>, the features or the <code>env</code> differ. Every reload of the program builds with the options it started with.</td></tr>
-  <tr><td><code>wait</code></td><td>Waits for the next event of the started program, or the next line it prints, and returns the events and the output since the last call. A save whose program prints may need a second <code>wait</code> for its <code>swapped</code>.</td></tr>
+  <tr><td><code>start</code></td><td>Starts a persistent program. It returns <code>running</code> when the program starts. A failed start returns <code>failed</code> with diagnostics. Build preparation reports progress. Starting a project already owned by this server replaces its run. This also applies when <code>bin</code>, features or <code>env</code> differ. Reloads retain the launch options.</td></tr>
+  <tr><td><code>wait</code></td><td>Waits for an event or output from the program. It returns the events and output since the previous call. Output can arrive before a reload completes. Call <code>wait</code> again to receive the <code>swapped</code> event.</td></tr>
   <tr><td><code>status</code></td><td>Says what each started program is doing, without waiting. A paused program says where it is paused.</td></tr>
   <tr><td><code>stop</code></td><td>Stops the started program.</td></tr>
-  <tr><td><code>screenshot</code></td><td>Returns a lossless WebP of the started program&rsquo;s window alone, or of a <code>region</code> of it at a <code>scale</code>, and the window&rsquo;s size in points.</td></tr>
+  <tr><td><code>screenshot</code></td><td>Returns a lossless WebP of the program&rsquo;s window. <code>region</code> selects a rectangle. <code>scale</code> controls pixels per point. The result includes the window&rsquo;s size in points.</td></tr>
   <tr><td><code>move</code></td><td>Moves the pointer in the window to <code>x</code>, <code>y</code>, as for a hover.</td></tr>
   <tr><td><code>click</code></td><td>Clicks at <code>x</code>, <code>y</code>. <code>button</code> is <code>left</code>, <code>right</code> or <code>middle</code>. <code>count</code> is 2 for a double click.</td></tr>
-  <tr><td><code>drag</code></td><td>Presses <code>button</code> at <code>x</code>, <code>y</code>, moves to <code>to_x</code>, <code>to_y</code> with it held, and lets go there.</td></tr>
-  <tr><td><code>scroll</code></td><td>Scrolls what is under <code>x</code>, <code>y</code>. A positive <code>dy</code> scrolls down, toward the end, and a positive <code>dx</code> scrolls right. <code>unit</code> is <code>line</code>, as a mouse wheel, or <code>pixel</code>, as a trackpad.</td></tr>
+  <tr><td><code>drag</code></td><td>Presses <code>button</code> at <code>x</code>, <code>y</code>. It moves to <code>to_x</code>, <code>to_y</code> with the button held. It releases the button there.</td></tr>
+  <tr><td><code>scroll</code></td><td>Scrolls under <code>x</code>, <code>y</code>. Positive <code>dy</code> scrolls down. Positive <code>dx</code> scrolls right. Set <code>unit</code> to <code>line</code> for wheel input or <code>pixel</code> for trackpad input.</td></tr>
   <tr><td><code>key</code></td><td>Presses a <code>key</code> with <code>modifiers</code> held: <code>shift</code>, <code>control</code>, <code>alt</code> or <code>command</code>. A key is one character or a name such as <code>Enter</code>, <code>Tab</code>, <code>Backspace</code>, <code>ArrowLeft</code> or <code>F5</code>.</td></tr>
   <tr><td><code>type</code></td><td>Types <code>text</code>, one key press per character. A newline is <code>Enter</code>.</td></tr>
-  <tr><td><code>inspect</code></td><td>Reads the started program&rsquo;s values while it runs. It returns the file, line and function the program is in, and each binding in scope there as Rust&rsquo;s <code>{:?}</code> prints it. <code>name</code> asks for one binding and <code>file</code> for one source file. <code>frame</code> reads a caller&rsquo;s bindings.</td></tr>
+  <tr><td><code>inspect</code></td><td>Reads the running program&rsquo;s values. The result identifies the current file, line and function. It prints bindings through <code>Debug</code>. <code>name</code> selects one binding. <code>file</code> selects a source file. <code>frame</code> selects a caller.</td></tr>
   <tr><td><code>break</code></td><td>Sets a breakpoint on a <code>line</code> of a <code>file</code>, or on a <code>function</code>. It answers once the breakpoint is set. When the program reaches it, <code>wait</code> returns the <code>paused</code> event.</td></tr>
-  <tr><td><code>eval</code></td><td>Runs Rust <code>code</code> where the program is paused, and returns the value of its last expression as Rust&rsquo;s <code>{:?}</code> prints it. A type error or a borrow conflict returns rustc&rsquo;s error.</td></tr>
-  <tr><td><code>step</code></td><td>Runs the paused program to its next statement, and returns where it paused. <code>kind</code> is <code>over</code>, <code>into</code> or <code>out</code>.</td></tr>
+  <tr><td><code>eval</code></td><td>Evaluates Rust <code>code</code> where the program is paused. It returns the last expression through <code>Debug</code>. Type errors and borrow conflicts return Rust diagnostics.</td></tr>
+  <tr><td><code>step</code></td><td>Runs to the next statement selected by <code>kind</code>. It returns the pause location. <code>kind</code> is <code>over</code>, <code>into</code> or <code>out</code>.</td></tr>
   <tr><td><code>continue</code></td><td>Lets the paused program run on. It answers once the program runs. When it pauses again, <code>wait</code> returns the <code>paused</code> event.</td></tr>
   <tr><td><code>clear</code></td><td>Removes every breakpoint, or those on a <code>file</code>, a <code>line</code> or a <code>function</code>.</td></tr>
 </table>
 <p>The events <code>wait</code> returns are these:</p>
 <ul>
   <li><code>running</code>: the program runs.</li>
-  <li><code>queued</code>: a save reached a program with a marked <code>main</code> in a native loop. The loop takes it at its next call into marked code, and <code>swapped</code> follows. On macOS rawr asks the program's windows to redraw, so an idle window loop draws a frame at once. A frame that calls marked code takes the save. Code that only iced's <code>view</code> calls waits for the next message, and Freya waits for the next event. A terminal program takes the save at its next tick or input.</li>
-  <li><code>swapped</code>: a save changed the running program in place, and it kept its state.</li>
-  <li><code>preparing</code>: a save can&rsquo;t compile inside the running program, for the reason given, so rawr prepares it again.</li>
+  <li><code>queued</code>: the runner has a compiled save waiting for admission. It takes the save at a safe entry into program code. <code>swapped</code> follows when admission succeeds. A framework that rebuilds its view on messages shows a view edit at its next update. rawr does not require a framework reload hook.</li>
+  <li><code>swapped</code>: the save was admitted in place with its state kept.</li>
+  <li><code>preparing</code>: the runner cannot take the save through its resident reload path. rawr prepares the program using the reason included in the event.</li>
   <li><code>restarting</code>: a save restarts the program, for the reason given.</li>
   <li><code>failed</code>: a start or a save failed, with diagnostics. The last good program keeps running.</li>
-  <li><code>ended</code>: the program ended, with its status. A program that panicked or exited with an error runs again on the next save. One that exited with status 0 ends the session, which then reads <code>exited</code>, and <code>start</code> runs it again.</li>
+  <li><code>ended</code>: the program ended with the reported status. A panic or nonzero exit leaves it waiting for a save to run again. Status 0 ends the session. Its status then reads <code>exited</code>. Use <code>start</code> to run it again.</li>
   <li><code>paused</code>: the program paused at a breakpoint or after a step, with its file, line and function. <code>wait</code> and <code>status</code> then say <code>paused</code>.</li>
   <li><code>resumed</code>: a paused program went on.</li>
 </ul>
-<p>Each event has a number. <code>wait</code> goes on from the last event it returned, so an event that came between two calls is still returned. Pass <code>cursor</code> to start from another one.</p>
+<p>Each event has a number. <code>wait</code> resumes after the last event it returned. Events between calls remain available. Pass <code>cursor</code> to resume after a different event.</p>
 
 <h2 id="inspect">Reading values</h2>
 <p><code>inspect</code> asks the running program for its values. The program answers at its next step in its own code. With <code>name</code>, it answers at the next step where that binding is in scope. With <code>file</code>, it answers at the next step in that file.</p>
@@ -98,27 +98,27 @@ step     {"path": "counter", "kind": "into"}
 continue {"path": "counter"}
 clear    {"path": "counter"}</code></pre></div>
 <ul>
-  <li><code>step</code> stops at the program&rsquo;s next statement. <code>over</code> stays in the function, <code>into</code> goes into a function it calls and <code>out</code> returns from it.</li>
+  <li><code>step</code> stops at the next selected statement. <code>over</code> stays in the current call. <code>into</code> enters a called function. <code>out</code> returns to the caller.</li>
   <li>Code in Rust dependencies runs whole. A step can&rsquo;t stop inside a crate&rsquo;s function.</li>
   <li>A pause inside a call from native code, such as a window&rsquo;s event loop, holds that call. The window doesn&rsquo;t redraw or take input until the program goes on.</li>
-  <li><code>eval</code> compiles its code as a block written just before the paused statement, so the bindings in scope there are in scope for it. rustc&rsquo;s rules for that line apply. Changing a binding that isn&rsquo;t <code>mut</code> is refused, and so is a borrow that conflicts with one the program still holds, each with rustc&rsquo;s error.</li>
-  <li><code>eval</code> reads its last expression through a borrow, so <code>eval</code> of a binding doesn&rsquo;t move it. A change it makes stays, and the program goes on with it. Bindings the code makes end with it.</li>
-  <li><code>eval</code> with <code>frame</code> runs in a caller, numbered as <code>inspect</code> numbers them. Its code is a block written just before the caller&rsquo;s statement that makes the call the program is in, and a change it makes stays in that caller. A binding that call borrows, such as one passed as <code>&amp;mut</code>, is refused until the call returns.</li>
+  <li><code>eval</code> compiles a block immediately before the paused statement. The block can access bindings in scope there. Rust&rsquo;s mutability and borrow rules apply at that location.</li>
+  <li><code>eval</code> borrows its last expression for display. Reading a binding does not move it. Mutations remain in the paused program. Bindings declared in the evaluation end with it.</li>
+  <li><code>frame</code> selects a caller using the same numbering as <code>inspect</code>. Evaluation runs before that caller&rsquo;s active call statement. Changes remain in that caller. A binding borrowed by the active call cannot be accessed in conflict with that borrow.</li>
   <li>A breakpoint stays across saves while its line&rsquo;s text is still in the file. When lines move, it moves to the nearest line with that text. When no line has that text, it is removed.</li>
 </ul>
 
 <h2 id="input">Using the window</h2>
-<p><code>move</code>, <code>click</code>, <code>drag</code>, <code>scroll</code>, <code>key</code> and <code>type</code> send input to the started program&rsquo;s window. A position is in logical points from the window&rsquo;s top-left corner, title bar included. That is the space <code>screenshot</code> shows. Its answer gives the window&rsquo;s size in points, and the image is that size at one pixel a point unless <code>scale</code> asks for more.</p>
+<p>Window input tools target the started program. Coordinates are logical points from the window&rsquo;s top-left corner. They include the title bar. <code>screenshot</code> uses the same coordinate space. Its result includes the window&rsquo;s size in points. The image has one pixel a point unless <code>scale</code> asks for more.</p>
 <div class="block"><pre><code>screenshot  {"path": "todos"}
 click       {"path": "todos", "x": 400, "y": 140}
 type        {"path": "todos", "text": "Buy milk\n"}
 screenshot  {"path": "todos"}</code></pre></div>
 <ul>
-  <li>The input goes to the program alone, in its own process. Your pointer, your keyboard and the app you are using are left alone, and the program&rsquo;s window isn&rsquo;t brought forward. You can keep working while an agent uses the window.</li>
-  <li>The window shows an orange agent cursor where the pointer last went, so you can see where the agent is pointing. Screenshots show it too. It is drawn above the program&rsquo;s own drawing, and the program&rsquo;s layout and events don&rsquo;t change for it.</li>
-  <li>The program draws each screenshot itself, in its own process, and nothing asks the window server for the window. So a screenshot shows the window as it is while another app&rsquo;s window covers it, while it is off screen and while the session is locked. The window draws a new frame for it first.</li>
-  <li><code>screenshot</code> with <code>region</code>, as <code>{"x": 0, "y": 0, "width": 200, "height": 120}</code> in the same points, shows only that part of the window. A region that runs past the window is cut to it, and one outside it is refused. <code>scale</code> sets the image&rsquo;s pixels a point, from above 0 up to 4, and is 1 by default. A scale of 2 shows a Retina window&rsquo;s full detail, at four times the pixels. The program crops and resamples its own frame. The window draws at its backing scale, so a larger <code>scale</code> enlarges its pixels and adds no detail. The answer gives the region it shows and the scale, so a pixel <code>px</code>, <code>py</code> of the image is the point <code>x + px / scale</code>, <code>y + py / scale</code>.</li>
-  <li>Each tool answers once the program has taken the input and drawn again. A <code>screenshot</code> right after it shows what the input did. An input that makes the program pause at a breakpoint answers with where it paused.</li>
+  <li>Input is sent inside the program&rsquo;s process. Your pointer and keyboard focus remain unchanged. The program&rsquo;s window is not brought forward.</li>
+  <li>An orange agent cursor marks the last pointer position. It appears in screenshots. It is drawn above the program&rsquo;s content. It does not participate in the app&rsquo;s layout.</li>
+  <li>The program renders its own screenshots. A capture requests a fresh frame. It works when another window covers the app. It also works off screen or during a locked session.</li>
+  <li><code>region</code> selects a rectangle in logical points. For example, <code>{"x": 0, "y": 0, "width": 200, "height": 120}</code> selects the top-left portion. A rectangle extending past the window is clipped. A rectangle outside the window is refused. <code>scale</code> sets pixels per point. It must be greater than 0 and no greater than 4. Its default is 1. A scale of 2 shows a Retina window&rsquo;s full detail at four times the pixels. A scale above the backing scale enlarges the captured pixels and adds no detail. The result reports the captured region and scale. Image pixel <code>px</code>, <code>py</code> maps to window point <code>x + px / scale</code>, <code>y + py / scale</code>.</li>
+  <li>An input tool returns after the program processes input and draws. A following screenshot shows the result. Input that hits a breakpoint returns the pause location instead.</li>
   <li><code>key</code> and <code>type</code> go to whatever the program has focused. Click a text input first.</li>
   <li><code>title</code> picks a window by its title when the program has several. Otherwise the input goes to its front window.</li>
   <li>A paused program takes no input until <code>continue</code> or <code>step</code>, since the pause holds its event loop.</li>
@@ -137,7 +137,7 @@ screenshot  {"path": "counter"}
 click       {"path": "counter", "x": 60, "y": 90}
 screenshot  {"path": "counter"}
 stop        {"path": "counter"}</code></pre></div>
-<p>The first <code>start</code> of an app with dependencies builds them, which can take minutes. It answers once the app runs, and tells the build&rsquo;s progress meanwhile.</p>
+<p>The first <code>start</code> prepares the app&rsquo;s dependencies and runner. It reuses compatible build products in rawr&rsquo;s shared environment. It reports progress until the app runs.</p>
 
 <h2 id="programs">The programs the server starts</h2>
 <p>The server owns the programs it starts. It runs one program per project, as <code>rawr run</code> would at a terminal. The program&rsquo;s stdin is what <code>stdin</code> gave, then the end of input. Its output is kept for <code>wait</code>.</p>
@@ -149,17 +149,17 @@ stop        {"path": "counter"}</code></pre></div>
 </ul>
 
 <h2 id="attach">A program run elsewhere</h2>
-<p>Each <code>rawr run</code> hosts one debugger session, and any number of shells attach to it. <code>rawr mcp</code> is one of those shells. Its tools also reach a program started with <code>rawr run</code> in a terminal. A tool whose <code>path</code> names that program attaches to its run. <code>start</code> attaches too, so it never starts a second run of the same program.</p>
+<p>Each <code>rawr run</code> hosts a debugger session. Several shells can attach to it. <code>rawr mcp</code> can attach to a terminal run through a tool&rsquo;s <code>path</code>. <code>start</code> also attaches to a matching external run.</p>
 <ul>
-  <li>A run started in a terminal registers no debugger, so it costs nothing extra. The first tool that asks the program for something restarts it once with a debugger, and <code>wait</code> says <code>restarting</code>.</li>
+  <li>A run started in a terminal loads its debugger on the first request that needs it. The program keeps its process and state. Screenshots and window input do not require the debugger. A debugger loaded during a run records subsequent calls. It cannot recover caller frames that were already active.</li>
   <li>Several servers can attach to one run. Each server&rsquo;s <code>wait</code> returns every event from its own cursor. A pause that one server causes reaches the others.</li>
-  <li>A server attached to a run started in a terminal hears what rawr prints for the program. Text that a Rust dependency writes straight to the terminal stays in that terminal, and <code>start</code> and <code>status</code> say so. A run that a server started sends all of its output to every server attached to it.</li>
+  <li>A server attached to an external run receives output captured by rawr. Native dependency writes sent directly to the terminal stay there. <code>start</code> and <code>status</code> describe this output coverage. A server-owned run sends all captured process output to attached shells.</li>
   <li><code>stop</code> leaves a run started elsewhere running. The server only lets go of it.</li>
 </ul>
 
 <h2 id="limits">Limits</h2>
 <ul>
-  <li>rawr puts no time limit on a call. Each one waits for what it needs: a build, an event, a pause or the program&rsquo;s end. A client that bounds its calls cancels one that runs past its bound. A cancelled <code>start</code> or <code>check</code> leaves its build going, and the next call waits for it again.</li>
+  <li>rawr imposes no tool-call timeout. A client may cancel a call at its own timeout. Cancelling <code>start</code> or <code>check</code> leaves the build running. The next call can wait for that build.</li>
   <li><code>start</code> refuses a program that draws a terminal UI, such as a <a href="/docs/apps#ratatui">ratatui</a> app. Run it with <code>rawr run</code> in a terminal of your own, and the other tools <a href="#attach">attach to it</a> there.</li>
   <li>A screenshot needs macOS. The program draws it itself, through its own renderer, so it needs no Screen Recording permission. Other systems have no such capture yet.</li>
   <li>The input tools need macOS too. They need no permission, since nothing goes through the system&rsquo;s input.</li>

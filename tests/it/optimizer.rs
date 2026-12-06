@@ -1,4 +1,5 @@
-use rawr::{Engine, FuncRegistration, INT, OptimizationLevel, Scope};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, FuncRegistration, INT, OptimizationLevel, Scope};
 
 #[test]
 fn test_optimizer() {
@@ -6,7 +7,7 @@ fn test_optimizer() {
     engine.set_optimization_level(OptimizationLevel::Simple);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     const X: i64 = 40 + 2 - 1 + 1;
@@ -21,9 +22,9 @@ fn test_optimizer() {
 #[test]
 fn test_optimizer_run() {
     fn run_test(engine: &mut Engine) {
-        assert_eq!(engine.eval::<INT>("if true { 42 } else { 123 }").unwrap(), 42);
-        assert_eq!(engine.eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 42);
-        assert_eq!(engine.eval::<INT>(r#"const ABC: &str = "hello"; if ABC < "foo" { 42 } else { 123 }"#).unwrap(), 123);
+        assert_eq!(Compiler::new(engine).eval::<INT>("if true { 42 } else { 123 }").unwrap(), 42);
+        assert_eq!(Compiler::new(engine).eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 42);
+        assert_eq!(Compiler::new(engine).eval::<INT>(r#"const ABC: &str = "hello"; if ABC < "foo" { 42 } else { 123 }"#).unwrap(), 123);
     }
 
     let mut engine = Engine::new();
@@ -42,15 +43,15 @@ fn test_optimizer_run() {
 
     engine.set_optimization_level(OptimizationLevel::Simple);
 
-    assert_eq!(engine.eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 42);
 
     engine.set_fast_operators(false);
 
-    assert_eq!(engine.eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 123);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 123);
 
     engine.set_optimization_level(OptimizationLevel::Full);
 
-    assert_eq!(engine.eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 123);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("if 1 == 1 || 2 > 3 { 42 } else { 123 }").unwrap(), 123);
 }
 
 #[cfg(feature = "metadata")]
@@ -61,14 +62,14 @@ fn test_optimizer_parse() {
     engine.set_optimization_level(OptimizationLevel::Simple);
 
     // The branch on a constant folds to the value of the branch taken.
-    let ast = engine.compile("{ const DECISION: bool = false; if DECISION { 42 } else { 123 } }").unwrap();
+    let ast = Compiler::new(&engine).compile("{ const DECISION: bool = false; if DECISION { 42 } else { 123 } }").unwrap();
     let text = format!("{ast:?}");
 
     assert!(text.contains("Expr(123"), "{text}");
     assert!(!text.contains("Expr(42"), "{text}");
 
     // A branch that can never run is removed.
-    let ast = engine.compile(r#"if 1 == 2 { println!("never"); }"#).unwrap();
+    let ast = Compiler::new(&engine).compile(r#"if 1 == 2 { println!("never"); }"#).unwrap();
     let text = format!("{ast:?}");
 
     assert!(!text.contains("If("), "{text}");
@@ -76,7 +77,7 @@ fn test_optimizer_parse() {
 
     engine.set_optimization_level(OptimizationLevel::Full);
 
-    let ast = engine.compile("(-42_i64).abs()").unwrap();
+    let ast = Compiler::new(&engine).compile("(-42_i64).abs()").unwrap();
 
     assert_eq!(format!("{ast:?}"), r#"AST { source: None, doc: "", resolver: None, body: [Expr(42 @ 1:1)] }"#);
 }
@@ -91,7 +92,7 @@ fn test_optimizer_scope() {
     scope.push_constant("FOO", 42 as INT);
 
     // The constant's value is compiled into the script.
-    let ast = engine.compile_with_scope(&scope, SCRIPT).unwrap();
+    let ast = Compiler::new(&engine).compile_with_scope(&scope, SCRIPT).unwrap();
 
     scope.push("FOO", 123 as INT);
 
@@ -99,7 +100,7 @@ fn test_optimizer_scope() {
     assert_eq!(engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap(), 42);
 
     // A variable is read when the script runs.
-    let ast = engine.compile_with_scope(&scope, SCRIPT).unwrap();
+    let ast = Compiler::new(&engine).compile_with_scope(&scope, SCRIPT).unwrap();
 
     assert_eq!(engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap(), 123);
 }
@@ -107,7 +108,7 @@ fn test_optimizer_scope() {
 #[test]
 fn test_optimizer_re_optimize() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             "
                 const FOO: i64 = 42;
@@ -136,7 +137,7 @@ fn test_optimizer_full() {
     engine.set_optimization_level(OptimizationLevel::Full);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     fn foo(x: i64) { println!("{x}"); return; }
@@ -153,7 +154,7 @@ fn test_optimizer_full() {
         .register_fn("ts", |n: INT| TestStruct(n))
         .register_fn("value", |ts: &mut TestStruct| ts.0);
 
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             "
                 let foo = ts(40 + 2);
@@ -180,7 +181,7 @@ fn test_optimizer_volatile() {
 
     FuncRegistration::new("foo").with_volatility(true).register_into_engine(&mut engine, |x: INT| x + 1);
 
-    let ast = engine.compile("foo(42)").unwrap();
+    let ast = Compiler::new(&engine).compile("foo(42)").unwrap();
 
     let text_ast = format!("{ast:?}");
 
@@ -189,7 +190,7 @@ fn test_optimizer_volatile() {
 
     FuncRegistration::new("foo").with_volatility(false).register_into_engine(&mut engine, |x: INT| x + 1);
 
-    let ast = engine.compile("foo(42)").unwrap();
+    let ast = Compiler::new(&engine).compile("foo(42)").unwrap();
 
     let text_ast = format!("{ast:?}");
     println!("{text_ast:#?}");

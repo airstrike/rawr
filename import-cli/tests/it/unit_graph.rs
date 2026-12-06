@@ -230,7 +230,7 @@ fn a_project_with_featureless_smallvec_keeps_its_smallvec() {
 }
 
 /// D513.7's first check: a runner that instantiates tokio's generics at
-/// rawr's own types (a channel of `rawr::Value`, a spawned script future)
+/// rawr's own types (a channel of `rawr_runtime::Value`, a spawned script future)
 /// still builds the project's tokio unit. A monomorphization is not a unit,
 /// so only the rawr crate's features could change one.
 #[test]
@@ -267,7 +267,7 @@ fn a_project_s_path_dependency_is_the_runner_s() {
 
 /// What a plain runner generates for a tokio program: the project's own
 /// entry attribute around the script's `main`, a channel instantiated at
-/// `rawr::Value` and a spawned script future.
+/// `rawr_runtime::Value` and a spawned script future.
 const RUNNER_WITH_TOKIO: &str = r#"use __rawr_internal as rawr;
 
 #[tokio::main]

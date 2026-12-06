@@ -156,11 +156,12 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
 use serde_json::{json, Value};
 
-use crate::debugger::{BreakPositions, DebuggerCommand, DebuggerEvent};
-use crate::types::dynamic::Union;
-use crate::{Dynamic, Engine, EvalAltResult, EvalContext, Position};
 use host::{Files, Reply, Waits};
 use interrupt::Interrupt;
+use rawr_runtime::debugger::{BreakPositions, DebuggerCommand, DebuggerEvent, Unreadable};
+use rawr_runtime::eval::debugger::UNDEBUGGABLE;
+use rawr_runtime::types::dynamic::Union;
+use rawr_runtime::{Dynamic, Engine, EvalAltResult, EvalContext, Position};
 
 /// The variable naming where the program says it paused and went on: the
 /// run's session socket, or a file it appends one JSON object per line
@@ -239,7 +240,7 @@ fn is_written(name: &str) -> bool {
 /// between them are left out, and so are the functions the compiler wrote
 /// around the program's, as a value's drop glue.
 fn script_frames(context: &EvalContext) -> Vec<usize> {
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     (0..stack.len())
         .rev()
         .filter(|&index| {
@@ -265,22 +266,22 @@ type Entry<'c> = (&'c str, Result<&'c Dynamic, String>);
 /// evaluated in the frame a unique one, each only inside one step's
 /// callback.
 fn scope_of(
-    base: NonNull<crate::Scope<'static>>,
-    stack: &[crate::debugger::CallStackFrame],
+    base: NonNull<rawr_runtime::Scope<'static>>,
+    stack: &[rawr_runtime::debugger::CallStackFrame],
     frames: &[usize],
     frame: usize,
-) -> Option<(NonNull<crate::Scope<'static>>, usize)> {
+) -> Option<(NonNull<rawr_runtime::Scope<'static>>, usize)> {
     if frame == 0 {
         return Some((base, usize::MAX));
     }
     let index = *frames.get(frame)?;
     let call = stack.get(index + 1)?;
-    match call.caller.as_ref()?.scope {
+    match call.caller.as_ref()?.scope() {
         Some(scope) => Some((scope, usize::MAX)),
         // The call extended this frame's scope: it is the next frame in,
         // whose entries start where this frame's end.
         None if frames.get(frame - 1) == Some(&(index + 1)) => {
-            let end = call.bindings.as_ref()?.start;
+            let end = call.bindings.as_ref()?.start();
             scope_of(base, stack, frames, frame - 1).map(|(scope, _)| (scope, end))
         }
         None => None,
@@ -297,7 +298,7 @@ fn scope_of(
 /// deep.
 fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entry<'c>>, String>> {
     let frames = script_frames(context);
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     let own = |index: usize| stack.get(*frames.get(index)?)?.bindings.as_ref();
     let mut found: Vec<Entry<'c>> = Vec::new();
     if frame == 0 {
@@ -305,15 +306,18 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
         // receiver, as `o.v[0]` or `self.items[0] += 1` does, isn't lent
         // the frame's scope or its receiver (#541): the chain holds them,
         // and shows them where its start found them (#2256, #2257).
-        let chained = context.global_runtime_state().debugger.chained();
+        let chained = context.global_runtime_state().debugger().chained();
         let (scope, this) = match chained {
-            Some(crate::eval::Chained::Scope { scope, .. }) => {
+            Some(rawr_runtime::eval::Chained::Scope { scope, .. }) => {
                 // SAFETY: the scope the chain the frame at the top of the
                 // call stack runs searched, read inside this step's
                 // callback, before the chain writes (`Chained`).
-                (unsafe { scope.cast::<crate::Scope<'c>>().as_ref() }, None)
+                (
+                    unsafe { scope.cast::<rawr_runtime::Scope<'c>>().as_ref() },
+                    None,
+                )
             }
-            Some(crate::eval::Chained::This { this, .. }) => {
+            Some(rawr_runtime::eval::Chained::This { this, .. }) => {
                 // SAFETY: as for the scope, the chain's root receiver.
                 (context.scope(), Some(unsafe { this.as_ref() }))
             }
@@ -324,7 +328,7 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
                 .iter_rev_inner()
                 .map(|(name, _, value)| (name.as_str(), Ok(value))),
         );
-        if let Some(name) = own(0).and_then(|bindings| bindings.this_name.as_ref()) {
+        if let Some(name) = own(0).and_then(|bindings| bindings.this_name()) {
             found.push((
                 name.as_str(),
                 context.this_ptr().or(this).ok_or_else(|| {
@@ -337,8 +341,8 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
     let bindings = own(frame)?;
     let index = frames[frame];
     let call = stack.get(index + 1)?;
-    let callee = crate::resolve::lower_nominal::function_display_name(&call.fn_name);
-    let base = NonNull::from(context.scope()).cast::<crate::Scope<'static>>();
+    let callee = rawr_runtime::naming::function_display_name(&call.fn_name);
+    let base = NonNull::from(context.scope()).cast::<rawr_runtime::Scope<'static>>();
     let (Some(lent), Some((scope, end))) =
         (call.caller.as_ref(), scope_of(base, stack, &frames, frame))
     else {
@@ -353,16 +357,16 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
     // before the call, and uses it again only when the call returns
     // (`Lent`), so no live `&mut` aliases it. The reference ends with
     // `context`'s borrow, inside this step's callback.
-    let scope: &'c crate::Scope<'c> = unsafe { scope.cast().as_ref() };
+    let scope: &'c rawr_runtime::Scope<'c> = unsafe { scope.cast().as_ref() };
     let borrowed = |name: &str| format!("`{name}` is borrowed by the call to `{callee}`");
     let places: Vec<(&'c str, *const Dynamic)> = scope
         .places()
         .enumerate()
-        .filter(|(index, _)| (bindings.start..end).contains(index))
+        .filter(|(index, _)| (bindings.start()..end).contains(index))
         .map(|(_, (name, place))| (name.as_str(), place))
         .collect();
-    let held = match lent.held {
-        Some(crate::eval::Held::Local(place)) => Some(place),
+    let held = match lent.held() {
+        Some(rawr_runtime::eval::Held::Local(place)) => Some(place),
         _ => None,
     };
     // A place inside one of the frame's values, or inside its receiver:
@@ -377,10 +381,10 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
             found.push((name, Ok(unsafe { &*place })));
         }
     }
-    if let Some(name) = bindings.this_name.as_ref() {
-        if all_held || lent.held == Some(crate::eval::Held::This) {
+    if let Some(name) = bindings.this_name().as_ref() {
+        if all_held || lent.held() == Some(rawr_runtime::eval::Held::This) {
             found.push((name.as_str(), Err(borrowed(name))));
-        } else if let Some(this) = lent.this {
+        } else if let Some(this) = lent.this() {
             // SAFETY: as for the scope in `scope_of`.
             found.push((name.as_str(), Ok(unsafe { this.as_ref() })));
         } else {
@@ -404,7 +408,7 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
 /// `None` when the program isn't that deep.
 fn read(
     context: &mut EvalContext,
-    function: Option<&crate::ImmutableString>,
+    function: Option<&rawr_runtime::ImmutableString>,
     frame: usize,
     line: usize,
     name: Option<&str>,
@@ -458,9 +462,9 @@ pub fn binding(context: &mut EvalContext, name: &str) -> Option<Binding> {
 
 /// The name frame `frame`'s function runs under where `context` is, when
 /// its call is on the debugger's call stack.
-fn frame_symbol(context: &EvalContext, frame: usize) -> Option<crate::ImmutableString> {
+fn frame_symbol(context: &EvalContext, frame: usize) -> Option<rawr_runtime::ImmutableString> {
     let index = *script_frames(context).get(frame)?;
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     Some(stack[index].fn_name.clone())
 }
 
@@ -468,7 +472,7 @@ fn frame_symbol(context: &EvalContext, frame: usize) -> Option<crate::ImmutableS
 /// program runs it, its own name, and the line the function is at (0 when
 /// not known).
 struct Declared<'a> {
-    function: &'a crate::ImmutableString,
+    function: &'a rawr_runtime::ImmutableString,
     name: &'a str,
     line: usize,
 }
@@ -487,16 +491,13 @@ fn binding_text(
         let mut arguments = [
             value.clone(),
             Dynamic::from(declared.function.clone()),
-            Dynamic::from(crate::ImmutableString::from(declared.name)),
-            Dynamic::from(crate::INT::try_from(declared.line).unwrap_or_default()),
+            Dynamic::from(rawr_runtime::ImmutableString::from(declared.name)),
+            Dynamic::from(rawr_runtime::INT::try_from(declared.line).unwrap_or_default()),
         ];
         let mut arguments: Vec<&mut Dynamic> = arguments.iter_mut().collect();
-        if let Ok(text) = context.call_fn_raw(
-            crate::resolve::lower_nominal::DEBUG_DECLARED,
-            false,
-            false,
-            &mut arguments,
-        ) && let Ok(text) = text.into_immutable_string()
+        if let Ok(text) =
+            context.call_fn_raw(rawr_lower::DEBUG_DECLARED, false, false, &mut arguments)
+            && let Ok(text) = text.into_immutable_string()
         {
             return Ok(text.to_string());
         }
@@ -520,8 +521,8 @@ pub fn function(context: &EvalContext) -> Option<String> {
 /// The function of frame `frame` where `context` is, as Rust names it.
 fn frame_function(context: &EvalContext, frame: usize) -> Option<String> {
     let index = *script_frames(context).get(frame)?;
-    let call = &context.global_runtime_state().debugger.call_stack()[index];
-    Some(crate::resolve::lower_nominal::function_display_name(&call.fn_name).to_owned())
+    let call = &context.global_runtime_state().debugger().call_stack()[index];
+    Some(rawr_runtime::naming::function_display_name(&call.fn_name).to_owned())
 }
 
 /// Where frame `frame` is when `context` is at `position`: there for the
@@ -532,7 +533,7 @@ fn frame_position(context: &EvalContext, frame: usize, position: Position) -> Op
         return Some(position);
     }
     let index = *script_frames(context).get(frame)?;
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     Some(stack.get(index + 1)?.pos)
 }
 
@@ -541,12 +542,12 @@ fn frame_position(context: &EvalContext, frame: usize, position: Position) -> Op
 /// Rust's reason instead.
 pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, String> {
     if let Some(unreadable) = undebuggable(value) {
-        return Err(unreadable.reason());
+        return Err(reason(unreadable));
     }
     let mut receiver = value.clone();
-    let mut formatter = Dynamic::from(crate::ImmutableString::from(""));
+    let mut formatter = Dynamic::from(rawr_runtime::ImmutableString::from(""));
     let dispatched = context.call_fn_raw(
-        crate::resolve::lower_nominal::DEBUG_DISPATCHER,
+        rawr_lower::DEBUG_DISPATCHER,
         true,
         true,
         &mut [&mut receiver, &mut formatter],
@@ -554,12 +555,7 @@ pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, 
     let text = match dispatched {
         Err(error) if matches!(*error, EvalAltResult::ErrorFunctionNotFound(..)) => {
             let mut receiver = value.clone();
-            context.call_fn_raw(
-                crate::resolve::lower_nominal::DEBUG_GENERIC,
-                true,
-                false,
-                &mut [&mut receiver],
-            )
+            context.call_fn_raw(rawr_lower::DEBUG_GENERIC, true, false, &mut [&mut receiver])
         }
         other => other,
     };
@@ -572,63 +568,21 @@ pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, 
     }
 }
 
-/// Why a crate value has no `Debug` text where a debugger reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unreadable {
-    /// Its type, by this name, doesn't implement `Debug`.
-    NoDebug(&'static str),
-    /// A native call up this thread's stack holds the values the host
-    /// keeps behind handles, as a runner's arena (#533).
-    Held,
-    /// The host keeps it where this thread can't reach: another thread's
-    /// values, or another call's.
-    Elsewhere,
-}
-
-impl Unreadable {
-    /// The reason, as a tool shows it.
-    fn reason(self) -> String {
-        match self {
-            Self::NoDebug(name) => format!("`{}` doesn't implement `Debug`", short_type_name(name)),
-            Self::Held => "the program's crate values can't be read at this step: a native call \
-                           it runs inside holds them"
-                .to_owned(),
-            Self::Elsewhere => {
-                "this crate value can't be read from this thread: another thread or \
-                                call holds it"
-                    .to_owned()
-            }
-        }
-    }
-}
-
-/// How a host that keeps crate values behind handles says why one has no
-/// `Debug` text, as a runner's arena does.
-pub type Undebuggable = fn(&Dynamic) -> Option<Unreadable>;
-
-static UNDEBUGGABLE: std::sync::OnceLock<Undebuggable> = std::sync::OnceLock::new();
-
-/// Say why a crate value the host keeps behind a handle has no `Debug`
-/// text with `name`. Set once per process.
-pub fn name_undebuggable_with(name: Undebuggable) {
-    let _ = UNDEBUGGABLE.set(name);
-}
-
 /// Why the first value inside `value` that has no `Debug` text has none: a
 /// crate value whose type doesn't implement `Debug`, or one the host can't
 /// reach here.
 fn undebuggable(value: &Dynamic) -> Option<Unreadable> {
-    match &value.0 {
+    match &value.union() {
         Union::Array(items, ..) => items.iter().find_map(undebuggable),
         Union::Map(map, ..) => map.values().find_map(undebuggable),
         Union::Struct(value, ..) => value.fields().iter().find_map(undebuggable),
         Union::Enum(value, ..) => value.payload().iter().find_map(undebuggable),
         Union::Shared(..) => undebuggable(&value.flatten_clone()),
         Union::Variant(variant, ..) => {
-            if let Some(option) = crate::option::read(value) {
+            if let Some(option) = rawr_runtime::option::read(value) {
                 return option.as_ref().and_then(undebuggable);
             }
-            if let Some(result) = crate::result::read(value) {
+            if let Some(result) = rawr_runtime::result::read(value) {
                 return match &result {
                     Ok(inner) | Err(inner) => undebuggable(inner),
                 };
@@ -636,16 +590,16 @@ fn undebuggable(value: &Dynamic) -> Option<Unreadable> {
             if let Some(reverse) = value.read_lock::<std::cmp::Reverse<Dynamic>>() {
                 return undebuggable(&reverse.0);
             }
-            if crate::place::get(value).is_some() {
+            if rawr_runtime::place::get(value).is_some() {
                 return None;
             }
             // A crate value that borrows lives in its scope's region, or is
             // lent for one call, not in the host's arena: the region or the
             // lend says whether its type has `Debug`.
-            if let Some(scoped) = value.read_lock::<crate::scope::Scoped>() {
+            if let Some(scoped) = value.read_lock::<rawr_runtime::scope::Scoped>() {
                 return lent_unreadable(scoped.debug(), scoped.name());
             }
-            if let Some(lent) = value.read_lock::<crate::scope::Lent>() {
+            if let Some(lent) = value.read_lock::<rawr_runtime::scope::Lent>() {
                 return lent_unreadable(lent.debug(), lent.name());
             }
             if let Some(unreadable) = UNDEBUGGABLE.get().and_then(|name| name(value)) {
@@ -663,14 +617,29 @@ fn undebuggable(value: &Dynamic) -> Option<Unreadable> {
 /// reading it gave: none when it has one, its type's lack of `Debug`, or
 /// where it is when it can't be reached from here.
 fn lent_unreadable(
-    text: Result<Option<String>, crate::scope::Error>,
+    text: Result<Option<String>, rawr_runtime::scope::Error>,
     name: &'static str,
 ) -> Option<Unreadable> {
     match text {
         Ok(Some(_)) => None,
         Ok(None) => Some(Unreadable::NoDebug(name)),
-        Err(crate::scope::Error::Busy) => Some(Unreadable::Held),
+        Err(rawr_runtime::scope::Error::Busy) => Some(Unreadable::Held),
         Err(_) => Some(Unreadable::Elsewhere),
+    }
+}
+
+/// Why `unreadable` has no `Debug` text, as a tool shows it.
+fn reason(unreadable: Unreadable) -> String {
+    match unreadable {
+        Unreadable::NoDebug(name) => {
+            format!("`{}` doesn't implement `Debug`", short_type_name(name))
+        }
+        Unreadable::Held => "the program's crate values can't be read at this step: a native \
+                             call it runs inside holds them"
+            .to_owned(),
+        Unreadable::Elsewhere => "this crate value can't be read from this thread: another \
+                                  thread or call holds it"
+            .to_owned(),
     }
 }
 
@@ -702,91 +671,7 @@ pub type Locate = dyn Fn(Position) -> Option<(String, usize)> + Send + Sync;
 struct Placed {
     locate: Box<Locate>,
     program: Option<Program>,
-    snapshot: Option<crate::package::snapshot::Snapshot>,
-}
-
-/// A compiled program's entry source and the compiler's positions, which
-/// place a step of the lowered program in its file and line, and a panic
-/// at its place.
-pub struct Located {
-    entry: crate::diagnostic::Source,
-    positions: Arc<crate::program::Positions>,
-    /// The files it was compiled from, when a debugger was registered.
-    snapshot: Option<crate::package::snapshot::Snapshot>,
-    /// The parses it compiled from, when its compiler kept them and a
-    /// debugger was registered: code evaluated in it reads them.
-    parses: Option<crate::package::Parses>,
-}
-
-impl Located {
-    // Only a runner's compiler, a rust-import build, keeps one.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) fn new(
-        entry: crate::diagnostic::Source,
-        positions: crate::program::Positions,
-    ) -> Self {
-        Self {
-            entry,
-            positions: Arc::new(positions),
-            snapshot: None,
-            parses: None,
-        }
-    }
-
-    /// It compiled from `snapshot`, reading `parses`.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) fn with_snapshot(
-        self,
-        snapshot: crate::package::snapshot::Snapshot,
-        parses: Option<crate::package::Parses>,
-    ) -> Self {
-        Self {
-            snapshot: Some(snapshot),
-            parses,
-            ..self
-        }
-    }
-
-    /// What evaluating code in this program takes, when it kept the files
-    /// it compiled from (#490).
-    #[must_use]
-    pub fn program(&self) -> Option<Program> {
-        let program = self.program_from(self.snapshot.clone()?);
-        Some(program.reading(self.parses.clone()))
-    }
-
-    /// What evaluating code in this program takes, which compiled from
-    /// `snapshot`: the files of a generation compiled before a debugger
-    /// was registered, which the host kept beside it (#2308).
-    #[must_use]
-    pub fn program_from(&self, snapshot: crate::package::snapshot::Snapshot) -> Program {
-        Program::new(snapshot, self.entry.clone(), Arc::clone(&self.positions))
-    }
-
-    /// The file and line of the program's statement at `position` in the
-    /// lowered program, or `None` in code the compiler wrote around or
-    /// among the program's statements.
-    #[must_use]
-    pub fn line(&self, position: Position) -> Option<(String, usize)> {
-        let (file, span) = self.positions.locate_statement(&self.entry, position)?;
-        Some((file.identity().to_owned(), span.start().line()?))
-    }
-
-    /// The report of `error`, a run-time failure of the program, at its
-    /// place in the program's files, named by `name`; at the entry's alone
-    /// in code the compiler wrote.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) fn report(
-        &self,
-        error: &EvalAltResult,
-        name: impl Fn(&crate::diagnostic::Source) -> crate::diagnostic::Source,
-    ) -> Option<crate::diagnostic::Report> {
-        let (file, span) = match self.positions.locate(&self.entry, error) {
-            Some((file, span)) => (file, Some(span)),
-            None => (&self.entry, None),
-        };
-        crate::diagnostic::Report::from_evaluation_located(name(file), span, error).ok()
-    }
+    snapshot: Option<rawr_package::snapshot::Snapshot>,
 }
 
 struct Request {
@@ -1035,7 +920,7 @@ struct Deferred {
 /// compiled, which its breakpoints move to, and what places its steps,
 /// made only once the debugger registers.
 struct Next {
-    functions: crate::AST,
+    functions: rawr_runtime::AST,
     place: Box<dyn FnOnce() -> Placed + Send>,
 }
 
@@ -1243,7 +1128,7 @@ impl Shared {
 }
 
 /// The statements of the program `ast` compiled, placed by `placed`.
-fn stops_of(ast: &crate::AST, placed: Option<&Placed>) -> stops::Stops {
+fn stops_of(ast: &rawr_runtime::AST, placed: Option<&Placed>) -> stops::Stops {
     stops::Stops::of(ast, &|position| {
         placed.and_then(|placed| (placed.locate)(position))
     })
@@ -1355,13 +1240,17 @@ impl Inspector {
     /// hosted inspector reads lines from the files it compiled from, and
     /// its breakpoints move to it. The locator reads `located`'s sources
     /// from the socket's threads.
-    pub fn compiled_from(&self, located: &Arc<Located>, ast: &crate::AST) {
+    pub fn compiled_from(
+        &self,
+        located: &Arc<rawr_package::inspect::Located>,
+        ast: &rawr_runtime::AST,
+    ) {
         let lines = Arc::clone(located);
         self.generation(
             Placed {
                 locate: Box::new(move |position| lines.line(position)),
-                program: located.program(),
-                snapshot: located.snapshot.clone(),
+                program: Program::of(located),
+                snapshot: located.snapshot().cloned(),
             },
             ast,
         );
@@ -1376,7 +1265,7 @@ impl Inspector {
     /// registers it (#2308).
     pub fn next(
         &self,
-        ast: &crate::AST,
+        ast: &rawr_runtime::AST,
         program: impl FnOnce() -> Option<Program> + Send + 'static,
         locate: impl Fn(Position) -> Option<(String, usize)> + Send + Sync + 'static,
     ) {
@@ -1399,7 +1288,7 @@ impl Inspector {
 
     /// `placed`'s generation, compiled as `ast`, runs next: its lines and
     /// its statements change under one lock, and its breakpoints move.
-    fn generation(&self, placed: Placed, ast: &crate::AST) {
+    fn generation(&self, placed: Placed, ast: &rawr_runtime::AST) {
         let placed = Arc::new(placed);
         let stops = Arc::new(stops_of(ast, Some(&placed)));
         let mut state = self.0.state();
@@ -1531,7 +1420,7 @@ impl Inspector {
     /// [`Self::locate_with`]: its breakpoints move to where their lines are
     /// now, and those whose line is gone are removed. A generation placed
     /// while its statements were found leaves them to its own compile.
-    pub fn compiled(&self, ast: &crate::AST) {
+    pub fn compiled(&self, ast: &rawr_runtime::AST) {
         let shared = &self.0;
         let placed = shared.placed();
         let stops = Arc::new(stops_of(ast, placed.as_deref()));
@@ -2004,7 +1893,7 @@ impl Shared {
         &self,
         context: &mut EvalContext,
         event: DebuggerEvent,
-        node: crate::ast::ASTNode,
+        node: rawr_runtime::ast::ASTNode,
         position: Position,
     ) -> DebuggerCommand {
         if ANSWERING.get() {
@@ -2113,7 +2002,7 @@ impl Shared {
     }
 
     /// The statement a step is at, if it is one the program wrote.
-    fn stop(&self, position: Position, node: &crate::ast::ASTNode) -> Option<stops::Stop> {
+    fn stop(&self, position: Position, node: &rawr_runtime::ast::ASTNode) -> Option<stops::Stop> {
         self.state().stops.as_ref()?.get(position, node).cloned()
     }
 
@@ -2318,7 +2207,7 @@ impl Shared {
         context: &EvalContext,
         frame: usize,
         position: Position,
-    ) -> Option<crate::ImmutableString> {
+    ) -> Option<rawr_runtime::ImmutableString> {
         if let Some(symbol) = frame_symbol(context, frame) {
             return Some(symbol);
         }
@@ -2329,7 +2218,7 @@ impl Shared {
             .stops
             .as_ref()?
             .function_at(position)
-            .map(crate::ImmutableString::from)
+            .map(rawr_runtime::ImmutableString::from)
     }
 
     /// The function of frame `frame` where `context` is, at `position`, as
@@ -2344,7 +2233,7 @@ impl Shared {
         let symbol = self.frame_symbol(context, frame, position)?;
         let stops = self.state().stops.clone();
         Some(stops.map_or_else(
-            || crate::resolve::lower_nominal::function_display_name(&symbol).to_owned(),
+            || rawr_runtime::naming::function_display_name(&symbol).to_owned(),
             |stops| stops.function_name(&symbol),
         ))
     }
@@ -2401,7 +2290,7 @@ impl Shared {
         let symbol = self.frame_symbol(context, frame, position);
         let stops = self.state().stops.clone();
         let declaring = symbol.map(|symbol| match &stops {
-            Some(stops) => crate::ImmutableString::from(stops.declaring(&symbol)),
+            Some(stops) => rawr_runtime::ImmutableString::from(stops.declaring(&symbol)),
             None => symbol,
         });
         let line = location.as_ref().map_or(0, |(_, line)| *line);
@@ -2548,7 +2437,7 @@ fn ends(stepping: &Stepping, depth: usize, position: Position, stop: &stops::Sto
 #[cfg(test)]
 mod tests {
     use super::{depth_of, frame_function, frame_symbol, read, short_type_name, undebuggable};
-    use crate::Dynamic;
+    use rawr_runtime::Dynamic;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -2557,21 +2446,21 @@ mod tests {
     fn at_steps(
         source: &str,
         function: &'static str,
-        look: impl Fn(&mut crate::EvalContext) -> String + Send + Sync + 'static,
+        look: impl Fn(&mut rawr_runtime::EvalContext) -> String + Send + Sync + 'static,
     ) -> Vec<String> {
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let seeing = Arc::clone(&seen);
         let looking = AtomicBool::new(false);
         #[allow(deprecated)]
         engine.register_debugger(
             |_, mut debugger| {
-                debugger.status = crate::eval::DebuggerStatus::STEP;
+                debugger.set_status(rawr_runtime::eval::DebuggerStatus::STEP);
                 debugger
             },
             move |mut context, event, _, _, _| {
                 // The `Debug` code a read runs steps too.
-                if matches!(event, crate::debugger::DebuggerEvent::Step)
+                if matches!(event, rawr_runtime::debugger::DebuggerEvent::Step)
                     && super::function(&context).is_some_and(|name| name.ends_with(function))
                     && !looking.swap(true, Ordering::AcqRel)
                 {
@@ -2579,16 +2468,16 @@ mod tests {
                     seeing.lock().unwrap().push(saw);
                     looking.store(false, Ordering::Release);
                 }
-                Ok(crate::debugger::DebuggerCommand::StepInto)
+                Ok(rawr_runtime::debugger::DebuggerCommand::StepInto)
             },
         );
-        engine
+        rawr_package::Compiler::new(&engine)
             .eval::<i64>(source)
             .unwrap_or_else(|error| panic!("{error}"));
         seen.lock().unwrap().clone()
     }
 
-    fn shown(context: &mut crate::EvalContext, frame: usize) -> String {
+    fn shown(context: &mut rawr_runtime::EvalContext, frame: usize) -> String {
         let function = frame_symbol(context, frame);
         read(context, function.as_ref(), frame, 0, None).map_or_else(
             || "none".to_owned(),
@@ -2670,7 +2559,7 @@ mod tests {
     }
 
     /// Each frame's function and bindings where `context` is.
-    fn every_frame(context: &mut crate::EvalContext) -> String {
+    fn every_frame(context: &mut rawr_runtime::EvalContext) -> String {
         (0..depth_of(context))
             .map(|frame| {
                 format!(
@@ -2761,9 +2650,9 @@ mod tests {
     fn a_container_of_program_structs_reads_as_its_debug_prints_it() {
         let printed = Arc::new(Mutex::new(String::new()));
         let printing = Arc::clone(&printed);
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         engine.on_output(move |_, text| printing.lock().unwrap().push_str(text));
-        engine
+        rawr_package::Compiler::new(&engine)
             .eval::<i64>(PLAYERS)
             .unwrap_or_else(|error| panic!("{error}"));
         let players = "{\"ann\": Player { score: 3, level: 1, tags: [\"new\"] }}";
@@ -2921,14 +2810,14 @@ mod tests {
 
     #[test]
     fn a_crate_value_a_native_call_holds_says_why_it_cant_be_read() {
-        super::name_undebuggable_with(|value| {
+        rawr_runtime::debugger::name_undebuggable_with(|value| {
             value
                 .read_lock::<HeldHandle>()
                 .map(|_| super::Unreadable::Held)
         });
         let held = Dynamic::from_array(vec![Dynamic::from(1_i64), Dynamic::from(HeldHandle)]);
         assert_eq!(
-            undebuggable(&held).map(super::Unreadable::reason),
+            undebuggable(&held).map(super::reason),
             Some(
                 "the program's crate values can't be read at this step: a native call it runs \
                  inside holds them"
@@ -2953,7 +2842,7 @@ mod tests {
     #[test]
     fn a_native_call_frame_copies_no_argument() {
         let copies = |debugged: bool| {
-            let mut engine = crate::Engine::new();
+            let mut engine = rawr_runtime::Engine::new();
             engine
                 .register_type_with_name::<Counted>("Counted")
                 .register_fn("counted", || Counted)
@@ -2962,11 +2851,11 @@ mod tests {
                 #[allow(deprecated)]
                 engine.register_debugger(
                     |_, debugger| debugger,
-                    |_, _, _, _, _| Ok(crate::debugger::DebuggerCommand::Continue),
+                    |_, _, _, _, _| Ok(rawr_runtime::debugger::DebuggerCommand::Continue),
                 );
             }
             let before = COPIES.load(Ordering::Relaxed);
-            engine
+            rawr_package::Compiler::new(&engine)
                 .run("pub fn run() { let c = counted(); touch(c); touch(counted()); } run()")
                 .unwrap_or_else(|error| panic!("{error}"));
             COPIES.load(Ordering::Relaxed) - before
@@ -2986,10 +2875,10 @@ mod tests {
         assert_eq!(named(&Dynamic::from(Opaque)), Some("Opaque".to_owned()));
         let held = Dynamic::from_array(vec![Dynamic::from(1_i64), Dynamic::from(Opaque)]);
         assert_eq!(named(&held), Some("Opaque".to_owned()));
-        let some = crate::option::some(Dynamic::from(Opaque));
+        let some = rawr_runtime::option::some(Dynamic::from(Opaque));
         assert_eq!(named(&some), Some("Opaque".to_owned()));
         assert_eq!(named(&Dynamic::from(1_u8)), None);
-        assert_eq!(named(&crate::option::none()), None);
+        assert_eq!(named(&rawr_runtime::option::none()), None);
     }
 
     /// One request on the inspector at `socket`, and its answer.
@@ -3035,8 +2924,8 @@ mod tests {
         directory: std::path::PathBuf,
         socket: std::path::PathBuf,
         _inspector: super::Inspector,
-        engine: crate::Engine,
-        ast: crate::AST,
+        engine: rawr_runtime::Engine,
+        ast: rawr_runtime::AST,
     }
 
     #[cfg(unix)]
@@ -3047,11 +2936,11 @@ mod tests {
             std::fs::create_dir_all(&directory).unwrap();
             let socket = directory.join("s");
             let inspector = super::Inspector::bind(&socket).unwrap();
-            let mut engine = crate::Engine::new();
+            let mut engine = rawr_runtime::Engine::new();
             let going = Arc::clone(going);
             engine.register_fn("going", move || going.load(Ordering::Acquire));
             inspector.attach(&mut engine);
-            let ast = engine
+            let ast = rawr_package::Compiler::new(&engine)
                 .compile(CALLED)
                 .unwrap_or_else(|error| panic!("{error}"));
             inspector.locate_with(|position| Some(("main.rs".to_owned(), position.line()?)));
@@ -3073,7 +2962,7 @@ mod tests {
         /// A counter, as native code holds one.
         fn make(&self) -> Dynamic {
             self.engine
-                .call_fn::<Dynamic>(&mut crate::Scope::new(), &self.ast, "make", ())
+                .call_fn::<Dynamic>(&mut rawr_runtime::Scope::new(), &self.ast, "make", ())
                 .unwrap_or_else(|error| panic!("{error}"))
         }
 
@@ -3081,8 +2970,8 @@ mod tests {
         fn update(&self, counter: &mut Dynamic) {
             self.engine
                 .call_fn_with_options::<()>(
-                    crate::CallFnOptions::new().bind_this_ptr(counter),
-                    &mut crate::Scope::new(),
+                    rawr_runtime::CallFnOptions::new().bind_this_ptr(counter),
+                    &mut rawr_runtime::Scope::new(),
                     &self.ast,
                     "update",
                     (0_i64,),
@@ -3094,7 +2983,7 @@ mod tests {
             let _ = self
                 .engine
                 .call_fn::<i64>(
-                    &mut crate::Scope::new(),
+                    &mut rawr_runtime::Scope::new(),
                     &self.ast,
                     "view",
                     (counter.clone(),),
@@ -3185,7 +3074,7 @@ mod tests {
             // Started before the step, it calls back only once woken.
             let spinning = scope.spawn(move || {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), ast, "spin", ())
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), ast, "spin", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             let tool = scope.spawn(move || step_out_of_update(&socket));
@@ -3227,13 +3116,13 @@ mod tests {
         let socket = directory.join("s");
         let inspector = super::Inspector::bind(&socket).unwrap();
         let going = Arc::new(AtomicBool::new(true));
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         let reading = Arc::clone(&going);
         engine.register_fn("going", move || reading.load(Ordering::Acquire));
         inspector.prepare(&mut engine);
-        let engine: &'static crate::Engine = Box::leak(Box::new(engine));
-        let ast: &'static crate::AST = Box::leak(Box::new(
-            engine
+        let engine: &'static rawr_runtime::Engine = Box::leak(Box::new(engine));
+        let ast: &'static rawr_runtime::AST = Box::leak(Box::new(
+            rawr_package::Compiler::new(engine)
                 .compile(RUNNING)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3245,7 +3134,7 @@ mod tests {
         });
         let running = std::thread::spawn(|| {
             engine
-                .call_fn::<i64>(&mut crate::Scope::new(), ast, "run", ())
+                .call_fn::<i64>(&mut rawr_runtime::Scope::new(), ast, "run", ())
                 .unwrap_or_else(|error| panic!("{error}"))
         });
         let read = ask(&socket, &json!({ "name": "count" }));
@@ -3297,7 +3186,7 @@ mod tests {
         let socket = directory.join("s");
         let inspector = super::Inspector::bind(&socket).unwrap();
         let going = Arc::new(AtomicBool::new(true));
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         let reading = Arc::clone(&going);
         // `main` is in its loop once it asks.
         let (entered, looping) = std::sync::mpsc::sync_channel(1);
@@ -3306,9 +3195,9 @@ mod tests {
             reading.load(Ordering::Acquire)
         });
         inspector.prepare(&mut engine);
-        let engine: &'static crate::Engine = Box::leak(Box::new(engine));
-        let ast: &'static crate::AST = Box::leak(Box::new(
-            engine
+        let engine: &'static rawr_runtime::Engine = Box::leak(Box::new(engine));
+        let ast: &'static rawr_runtime::AST = Box::leak(Box::new(
+            rawr_package::Compiler::new(engine)
                 .compile(KEEPING)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3325,7 +3214,7 @@ mod tests {
         // Native code calls `main` by its own name, as a runner does.
         let running = std::thread::spawn(|| {
             engine
-                .call_fn::<crate::Dynamic>(&mut crate::Scope::new(), ast, "main", ())
+                .call_fn::<rawr_runtime::Dynamic>(&mut rawr_runtime::Scope::new(), ast, "main", ())
                 .unwrap_or_else(|error| panic!("{error}"))
         });
         looping.recv().unwrap();
@@ -3475,7 +3364,7 @@ mod tests {
             let (engine, ast) = (&called.engine, &called.ast);
             let spinning = scope.spawn(move || {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), ast, "spin", ())
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), ast, "spin", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             let paused = ask(&socket, &json!({ "name": "nothing" }));
@@ -3506,9 +3395,9 @@ mod tests {
     /// Native code's call into a program that started without a debugger,
     /// on the engine of the generation it runs.
     #[cfg(unix)]
-    fn tick(engine: &crate::Engine, ast: &crate::AST, count: i64) -> i64 {
+    fn tick(engine: &rawr_runtime::Engine, ast: &rawr_runtime::AST, count: i64) -> i64 {
         engine
-            .call_fn::<i64>(&mut crate::Scope::new(), ast, "tick", (count,))
+            .call_fn::<i64>(&mut rawr_runtime::Scope::new(), ast, "tick", (count,))
             .unwrap_or_else(|error| panic!("{error}"))
     }
 
@@ -3533,11 +3422,11 @@ mod tests {
             let _ = register.send(());
         });
         let compile = |inspector: Option<&super::Inspector>| {
-            let mut engine = crate::Engine::new();
+            let mut engine = rawr_runtime::Engine::new();
             if let Some(inspector) = inspector {
                 inspector.attach(&mut engine);
             }
-            let ast = engine
+            let ast = rawr_package::Compiler::new(&engine)
                 .compile(TICK)
                 .unwrap_or_else(|error| panic!("{error}"));
             (engine, ast)
@@ -3588,11 +3477,11 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let socket = directory.join("s");
         let inspector = super::Inspector::bind(&socket).unwrap();
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         inspector.prepare(&mut engine);
-        let engine: &'static crate::Engine = Box::leak(Box::new(engine));
-        let ast: &'static crate::AST = Box::leak(Box::new(
-            engine
+        let engine: &'static rawr_runtime::Engine = Box::leak(Box::new(engine));
+        let ast: &'static rawr_runtime::AST = Box::leak(Box::new(
+            rawr_package::Compiler::new(engine)
                 .compile(TICK)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3697,11 +3586,11 @@ mod tests {
         std::fs::write(&file, source).unwrap();
         let socket = directory.join("s");
         let inspector = super::Inspector::bind(&socket).unwrap();
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         inspector.attach(&mut engine);
         // Compiled as a runner compiles: its steps placed by the compiler's
         // positions, in the file written above.
-        let executable = engine
+        let executable = rawr_package::Compiler::new(&engine)
             .compile_executable(source)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();
@@ -3720,7 +3609,7 @@ mod tests {
         let seen = std::thread::scope(|scope| {
             let running = scope.spawn(|| {
                 engine
-                    .call_fn::<u64>(&mut crate::Scope::new(), &ast, "run", ())
+                    .call_fn::<u64>(&mut rawr_runtime::Scope::new(), &ast, "run", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             let mut seen = vec![ask(&socket, &json!({ "name": "nothing" }))["paused"].clone()];
@@ -3748,11 +3637,11 @@ mod tests {
         std::fs::write(&file, STEPPED).unwrap();
         let socket = directory.join("s");
         let inspector = super::Inspector::bind(&socket).unwrap();
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         inspector.attach(&mut engine);
         let path = file.to_string_lossy().into_owned();
         let compile = |source: &str| {
-            let executable = engine
+            let executable = rawr_package::Compiler::new(&engine)
                 .compile_executable(source)
                 .unwrap_or_else(|error| panic!("{error}"));
             let located = executable.located().unwrap();
@@ -3906,8 +3795,8 @@ mod tests {
         going: &Arc<AtomicBool>,
     ) -> (
         super::Inspector,
-        crate::Engine,
-        crate::AST,
+        rawr_runtime::Engine,
+        rawr_runtime::AST,
         std::sync::mpsc::Receiver<serde_json::Value>,
     ) {
         let (told, events) = std::sync::mpsc::channel();
@@ -3915,11 +3804,11 @@ mod tests {
         let inspector = super::Inspector::hosted(host, move |event: &serde_json::Value| {
             let _ = told.lock().unwrap().send(event.clone());
         });
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         let going = Arc::clone(going);
         engine.register_fn("going", move || going.load(Ordering::Acquire));
         inspector.attach(&mut engine);
-        let executable = engine
+        let executable = rawr_package::Compiler::new(&engine)
             .compile_executable(LOOPING)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();
@@ -3975,7 +3864,7 @@ mod tests {
             let _ending = Ending(&inspector, &going);
             let running = scope.spawn(|| {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), &ast, "run", ())
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), &ast, "run", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             // A name it never binds: only the pause answers it.
@@ -4128,7 +4017,7 @@ mod tests {
             let opened = Opened(&gate);
             let running = scope.spawn(|| {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), &ast, "run", ())
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), &ast, "run", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
 
@@ -4193,15 +4082,19 @@ mod tests {
     /// breakpoint on `twice`: each `arrive` goes to the receiver.
     fn once(
         inspector: &super::Inspector,
-    ) -> (crate::Engine, crate::AST, std::sync::mpsc::Receiver<i64>) {
+    ) -> (
+        rawr_runtime::Engine,
+        rawr_runtime::AST,
+        std::sync::mpsc::Receiver<i64>,
+    ) {
         let (arrive, arrived) = std::sync::mpsc::channel();
         let arrive = Mutex::new(arrive);
-        let mut engine = crate::Engine::new();
+        let mut engine = rawr_runtime::Engine::new();
         engine.register_fn("arrive", move |n: i64| {
             let _ = arrive.lock().unwrap().send(n);
         });
         inspector.attach(&mut engine);
-        let executable = engine
+        let executable = rawr_package::Compiler::new(&engine)
             .compile_executable(ONCE)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();
@@ -4261,7 +4154,7 @@ mod tests {
                     let (engine, ast) = (&engine, &ast);
                     scope.spawn(move || {
                         engine
-                            .call_fn::<i64>(&mut crate::Scope::new(), ast, "once", (n,))
+                            .call_fn::<i64>(&mut rawr_runtime::Scope::new(), ast, "once", (n,))
                             .unwrap_or_else(|error| panic!("{error}"))
                     })
                 };
@@ -4309,13 +4202,13 @@ mod tests {
         std::thread::scope(|scope| {
             let leading = scope.spawn(|| {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), &ast, "once", (1_i64,))
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), &ast, "once", (1_i64,))
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             assert_eq!(arrived.recv().unwrap(), 1);
             next_pause(&events);
             let trailing = engine
-                .call_fn::<i64>(&mut crate::Scope::new(), &ast, "once", (2_i64,))
+                .call_fn::<i64>(&mut rawr_runtime::Scope::new(), &ast, "once", (2_i64,))
                 .unwrap_or_else(|error| panic!("{error}"));
             assert_eq!(trailing, 4);
             assert!(inspector.0.state().paused.is_some());
@@ -4351,7 +4244,7 @@ mod tests {
             let _ending = Ending(&inspector, &going);
             let running = scope.spawn(|| {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), &ast, "run", ())
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), &ast, "run", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             let paused = next_pause(&events);
@@ -4476,7 +4369,7 @@ mod tests {
             let ending = Ending(&inspector, &going);
             let running = scope.spawn(|| {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), &ast, "run", ())
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), &ast, "run", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             next_pause(&events);
@@ -4514,7 +4407,7 @@ mod tests {
             let _ending = Ending(&inspector, &going);
             let running = scope.spawn(|| {
                 engine
-                    .call_fn::<i64>(&mut crate::Scope::new(), &ast, "run", ())
+                    .call_fn::<i64>(&mut rawr_runtime::Scope::new(), &ast, "run", ())
                     .unwrap_or_else(|error| panic!("{error}"))
             });
             let read = asked(&inspector, &json!({ "name": "deep" }))

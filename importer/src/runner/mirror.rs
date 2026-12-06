@@ -33,10 +33,12 @@
 //! directory, as worktrees of one repository do, lay their path packages
 //! out alike, so their runners would build each one as one unit, and one
 //! would take the other's build of it as fresh (#2423). A runner whose Rawr
-//! directory is keyed apart in a shared target places its links under
-//! [`PLACES`]`/<key>` instead, so its path packages hash apart from every
-//! other project's. They hash apart from the project's own `cargo build`
-//! too, which in a shared target is as unsafe to share.
+//! directory is keyed apart in a shared target, or that builds in an env's
+//! build directory every project shares (D1153.3), places its links under
+//! [`PLACES`]`/<key>` instead, and its copies under [`COPIES`]`/<key>`, so
+//! its path packages and copies hash apart from every other project's. They
+//! hash apart from the project's own `cargo build` too, which in a shared
+//! directory is as unsafe to share.
 //!
 //! A workspace root that is a package itself, as `app = { path = "." }`
 //! names it, can't be placed at its own path: the runner is its workspace's
@@ -60,7 +62,7 @@ const RUNNER: [&str; 10] = [
     "Cargo.lock",
     "build.rs",
     "src",
-    crate::bridge::generate::member::DIRECTORY,
+    crate::runner::workspace::member::DIRECTORY,
     "target",
     "rawr-generated-manifest.carrier",
     "incremental-directories",
@@ -73,7 +75,8 @@ const RUNNER: [&str; 10] = [
 const PLACES: &str = "rawr-places";
 
 /// The directory under the runner's root that holds its copies of the
-/// packages rawr generates beside it (#1777).
+/// packages rawr generates beside it (#1777), under its project's key when
+/// its links are keyed.
 pub(crate) const COPIES: &str = "rawr-copies";
 
 /// The name of the copy under [`COPIES`] of the project's workspace root,
@@ -92,7 +95,8 @@ const INHERITED: [&str; 3] = ["package", "dependencies", "lints"];
 /// of the program's crate, is named through its copy under the runner
 /// ([`COPIES`]). The project's `[workspace]` tables a member inherits from
 /// come along. With `key`, the key of a Rawr directory in a shared target
-/// directory, the links are under [`PLACES`]`/<key>` instead. Returns
+/// directory, the links are under [`PLACES`]`/<key>` and the copies under
+/// [`COPIES`]`/<key>` instead. Returns
 /// `manifest` unchanged when the packages can't all be placed.
 #[must_use]
 pub fn mirror(workspace: &Path, runner: &Path, key: Option<&OsStr>, manifest: &str) -> String {
@@ -105,7 +109,15 @@ pub fn mirror(workspace: &Path, runner: &Path, key: Option<&OsStr>, manifest: &s
 /// with it their path packages' units.
 #[must_use]
 pub fn key(rawr: &Path, project: &Path) -> Option<OsString> {
-    let shared = rawr_location::shared_path(rawr, project)?;
+    key_of(&rawr_location::shared_path(rawr, project)?)
+}
+
+/// The key [`mirror`] places the links of a runner under, whose project is
+/// told apart from others in its build directory by `shared`
+/// ([`rawr_location::shared_path`], [`rawr_location::keyed_path`]): its
+/// workspace's key, when `shared` is under [`rawr_location::PROJECTS`].
+#[must_use]
+pub fn key_of(shared: &Path) -> Option<OsString> {
     let mut components = shared.components();
     (components.next()?.as_os_str() == rawr_location::PROJECTS)
         .then(|| components.next())
@@ -129,6 +141,8 @@ struct Root<'a> {
     inside: Option<OsString>,
     /// The path from the runner's root to the directory of its links.
     places: PathBuf,
+    /// The directory of its copies.
+    copies: PathBuf,
 }
 
 impl<'a> Root<'a> {
@@ -140,11 +154,13 @@ impl<'a> Root<'a> {
             Some(inside.components().next()?.as_os_str().to_owned())
         });
         let places = key.map_or_else(PathBuf::new, |key| Path::new(PLACES).join(key));
+        let copies = key.map_or_else(|| runner.join(COPIES), |key| runner.join(COPIES).join(key));
         Some(Self {
             workspace,
             runner,
             inside,
             places,
+            copies,
         })
     }
 
@@ -332,7 +348,7 @@ impl<'a> Root<'a> {
         } else {
             directory.file_name()?
         };
-        Some(self.runner.join(COPIES).join(name))
+        Some(self.copies.join(name))
     }
 
     /// The names of the path packages under the workspace that `document`,
@@ -404,8 +420,16 @@ impl<'a> Root<'a> {
         generated: &[PathBuf],
         placed: &Placed,
     ) -> Option<()> {
-        let copies = self.runner.join(COPIES);
-        fs::create_dir_all(&copies).ok()?;
+        let copies = &self.copies;
+        fs::create_dir_all(copies).ok()?;
+        // Copies an earlier runner left unkeyed, or under another key.
+        if *copies != self.runner.join(COPIES) {
+            for entry in fs::read_dir(self.runner.join(COPIES)).ok()?.flatten() {
+                if entry.path() != *copies {
+                    fs::remove_dir_all(entry.path()).ok()?;
+                }
+            }
+        }
         let mut copied = generated.to_vec();
         if placed.root {
             copied.push(self.workspace.clone());
@@ -415,7 +439,7 @@ impl<'a> Root<'a> {
             .iter()
             .filter_map(|directory| self.copy(directory)?.file_name().map(OsString::from))
             .collect::<BTreeSet<_>>();
-        for entry in fs::read_dir(&copies).ok()?.flatten() {
+        for entry in fs::read_dir(copies).ok()?.flatten() {
             if !named.contains(&entry.file_name()) {
                 fs::remove_dir_all(entry.path()).ok()?;
             }

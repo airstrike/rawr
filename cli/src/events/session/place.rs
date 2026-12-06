@@ -9,7 +9,7 @@ use std::time::SystemTime;
 /// A program's root as its session is named by: its package's root, or
 /// the single file.
 #[must_use]
-pub fn root(target: &rawr::project::Target) -> PathBuf {
+pub fn root(target: &rawr_resolve::project::Target) -> PathBuf {
     target.project().map_or_else(
         || target.source().path().to_path_buf(),
         |project| project.root().as_path().to_path_buf(),

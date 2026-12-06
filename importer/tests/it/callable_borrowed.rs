@@ -1,9 +1,9 @@
 use crate::p4;
 
-use rawr_import::classify::representability::convert::{Builtin, Type};
-use rawr_import::classify::representability::Representability;
-use rawr_import::surface::callable::Class;
-use rawr_import::surface::instance::{Arguments, Binder};
+use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
+use rawr_import_vocabulary::classify::representability::Representability;
+use rawr_import_vocabulary::surface::callable::Class;
+use rawr_import_vocabulary::surface::instance::{Arguments, Binder};
 
 #[test]
 fn real_input_only_late_bound_fn_is_classified_as_borrowed() {
@@ -33,7 +33,7 @@ fn real_input_only_late_bound_fn_is_classified_as_borrowed() {
         .require_instance(
             contract
                 .accept(
-                    outcome.identity(),
+                    &outcome.identity().to_identity(),
                     &outcome
                         .identity()
                         .selector()

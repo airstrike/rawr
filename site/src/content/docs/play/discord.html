@@ -1,9 +1,9 @@
 <meta name="description" content="Post ?play above a Rust code block in Discord and the bot replies with the program&#x27;s output. How moderators turn the bot on in a channel.">
 <article>
 <h1>?play in Discord</h1>
-<p class="lede">The <code class="nw">?play</code> bot runs a Rust snippet posted in Discord and replies with its output. An iced program&rsquo;s reply also attaches a picture of its window: a PNG, or a GIF when the program animates.</p>
+<p class="lede">The <code class="nw">?play</code> bot runs Rust snippets posted in Discord. It replies with their output. An iced program produces a PNG of its window. An animated program can produce a GIF.</p>
 <h2 id="discord">In Discord</h2>
-<p>Write <code>?play</code> on the first line of a message and put the snippet in a code block below it. The fence can be <code>```rust</code>, <code>```rs</code> or a bare <code>```</code>. The bot also answers when <code>?play</code> is in the fence&rsquo;s info string, as in <code>```rust ?play</code>.</p>
+<p>Write <code>?play</code> on the first nonempty line of a message. Put the snippet in a code block below it. The fence can be <code>```rust</code>, <code>```rs</code> or a bare <code>```</code>. The fence&rsquo;s info string can also contain <code>?play</code>. For example, use <code>```rust ?play</code>.</p>
 <div class="block">
   <div class="file"><b>Discord</b></div>
   <pre><code><span class="k">?play</span>
@@ -14,10 +14,10 @@ xs.iter().sum::&lt;i64&gt;()
 </div>
 <p>The bot runs the first code block in the message. It reads a snippet the way <a href="/docs/play#shapes">the playground</a> does. An error gets the report that <code>rawr check</code> would print.</p>
 <p><code>?play</code> takes no options. A word after it on its line gets an error reply.</p>
-<p>If you edit a <code>?play</code> message, the bot runs the snippet again and edits its reply.</p>
+<p>Editing a <code>?play</code> message runs the snippet again. The bot updates its reply.</p>
 
 <h3 id="dependencies">A snippet with dependencies</h3>
-<p>A snippet can start with a cargo-script frontmatter block that declares its dependencies. The bot runs it as <code>rawr run</code> runs a <a href="/docs/run#scripts">script</a>. It builds the dependencies and the bindings for the calls the snippet makes, and then the snippet runs.</p>
+<p>A snippet can start with a cargo-script frontmatter block that declares its dependencies. The bot runs it as <code>rawr run</code> runs a <a href="/docs/run#scripts">script</a>. It prepares the dependencies. It generates bindings for the snippet&rsquo;s calls. It then runs the snippet.</p>
 <div class="block">
   <div class="file"><b>Discord</b></div>
   <pre><code><span class="k">?play</span>
@@ -33,7 +33,7 @@ fn main() {
 }
 <span class="c">```</span></code></pre>
 </div>
-<p>The bot builds only its <a href="/docs/reference/play#dependencies">approved crates</a>, each with its approved features. A snippet that names any other crate or feature gets one line that says what is approved, and nothing is built. The bot&rsquo;s image has built the approved crates already, so a snippet&rsquo;s build reuses them.</p>
+<p>The bot builds only its <a href="/docs/reference/play#dependencies">approved crates</a>, each with its approved features. An unapproved crate or feature is refused before building. The reply lists what is approved. Snippet builds reuse the approved crates installed in the bot&rsquo;s image.</p>
 
 
 <h2 id="add-bot">Adding the bot to a server</h2>

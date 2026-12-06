@@ -20,7 +20,7 @@ use rawr_import::cargo::config::Environment;
 pub fn same_build(root: &Path, versions: &mut Versions) -> Result<(), String> {
     let active = versions.active(root);
     let required = required_version();
-    let overrides = if rawr_import::location::member_path(root).is_some() {
+    let overrides = if rawr_location::member_path(root).is_some() {
         Vec::new()
     } else {
         let environment = Environment::capture().map_err(|error| error.to_string())?;
@@ -35,7 +35,7 @@ pub fn same_build(root: &Path, versions: &mut Versions) -> Result<(), String> {
 pub fn toolchain(root: &Path) -> Result<(), String> {
     rawr_import::cargo::toolchain::select(root).map_err(|error| error.to_string())?;
     if let Some(table) = rawr_import::cargo::toolchain::std_table() {
-        rawr::std_table::install(&table).map_err(|error| error.to_string())?;
+        rawr_runtime::std_table::install(&table).map_err(|error| error.to_string())?;
     }
     Ok(())
 }

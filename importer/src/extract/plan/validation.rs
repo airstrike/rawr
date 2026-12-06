@@ -276,6 +276,7 @@ fn rejection(error: Error) -> &'static str {
         Error::Extraction { code, .. } => code,
         Error::Limit { resource, .. } => resource,
         Error::Node { operation, .. } => operation,
+        Error::Api(rawr_import_model::api::Error::Refused { operation }) => operation,
         Error::Path { field, .. } => field,
         error => panic!("unexpected rejection: {error:?}"),
     }
@@ -808,7 +809,7 @@ fn shared_validator_preserves_the_narrow_decode_observation() {
                 let probe = script(layout, vec![step])
                     .run(|| probe.run(&native.production(), &limits))
                     .expect("only the cold portion has a launch capability")?;
-                let evidence = process::EvidenceSession::new();
+                let evidence = rawr_import_model::classify::instrumentation::EvidenceSession::new();
                 let result = script(layout, Vec::new())
                     .run(|| {
                         probe.validate_outputs(

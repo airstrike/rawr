@@ -1,11 +1,13 @@
-use rawr::OptimizationLevel;
-use rawr::resolve::Category;
-use rawr::{Dynamic, Engine, ParseError, ParseErrorType, Scope};
+use rawr_package::Compiler;
+use rawr_resolve::Category;
+use rawr_resolve::compile;
+use rawr_runtime::OptimizationLevel;
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 #[test]
 fn nominal_struct_default_fields_and_mutation_execute() {
     let engine = Engine::new();
-    let ast = engine.compile(include_str!("../../examples/scripts/nominal_counter.rs")).unwrap();
+    let ast = Compiler::new(&engine).compile(include_str!("../../examples/scripts/nominal_counter.rs")).unwrap();
 
     assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 42);
 }
@@ -13,7 +15,7 @@ fn nominal_struct_default_fields_and_mutation_execute() {
 #[test]
 fn named_struct_construction_orders_fields_by_the_resolved_schema() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Pair { left: i64, right: bool }
@@ -29,7 +31,7 @@ fn named_struct_construction_orders_fields_by_the_resolved_schema() {
 #[test]
 fn recursively_proven_default_constructs_nested_nominal_fields() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Default)]
@@ -51,7 +53,7 @@ fn recursively_proven_default_constructs_nested_nominal_fields() {
 #[test]
 fn a_derived_default_runs_a_field_hand_written_default() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Inner { value: i64 }
@@ -70,21 +72,26 @@ fn a_derived_default_runs_a_field_hand_written_default() {
         )
         .unwrap();
 
-    let values = engine.eval_ast::<rawr::Array>(&ast).unwrap().into_iter().map(|value| value.as_int().unwrap()).collect::<Vec<_>>();
+    let values = engine
+        .eval_ast::<rawr_runtime::Array>(&ast)
+        .unwrap()
+        .into_iter()
+        .map(|value| value.as_int().unwrap())
+        .collect::<Vec<_>>();
     assert_eq!(values, [5, 5, 5, 0, 5, 5]);
 }
 
 #[test]
 fn stale_nested_values_are_rejected_at_construction_and_field_boundaries() {
     let engine = Engine::new();
-    let stale_inner = engine.eval::<Dynamic>("struct Inner { value: i64 } Inner { value: 42 }").unwrap();
-    let stale_outer = engine
+    let stale_inner = Compiler::new(&engine).eval::<Dynamic>("struct Inner { value: i64 } Inner { value: 42 }").unwrap();
+    let stale_outer = Compiler::new(&engine)
         .eval::<Dynamic>(
             "struct Inner { value: i64 } struct Outer { inner: Inner } \
              Outer { inner: Inner { value: 42 } }",
         )
         .unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Inner { value: bool }
@@ -110,7 +117,7 @@ fn stale_nested_values_are_rejected_at_construction_and_field_boundaries() {
 #[test]
 fn data_limits_scan_nested_nominal_fields_and_payloads() {
     let mut engine = Engine::new();
-    let value = engine
+    let value = Compiler::new(&engine)
         .eval::<Dynamic>(
             r#"
                 struct Label { text: String }
@@ -129,7 +136,7 @@ fn data_limits_scan_nested_nominal_fields_and_payloads() {
 #[test]
 fn qualified_enum_constructors_support_bare_empty_and_payload_forms() {
     let engine = Engine::new();
-    let equal = engine
+    let equal = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,7 +150,7 @@ fn qualified_enum_constructors_support_bare_empty_and_payload_forms() {
         .unwrap();
     assert!(engine.eval_ast::<bool>(&equal).unwrap());
 
-    let debug = engine
+    let debug = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,7 +169,7 @@ fn qualified_enum_constructors_support_bare_empty_and_payload_forms() {
 #[test]
 fn underscore_digit_names_are_identifiers() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Debug)]
@@ -183,7 +190,7 @@ fn underscore_digit_names_are_identifiers() {
 #[test]
 fn a_closure_compares_parameters_its_calls_infer() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,7 +224,7 @@ fn a_closure_compares_parameters_its_calls_infer() {
 #[test]
 fn valid_clone_copy_debug_and_equality_capabilities_execute() {
     let engine = Engine::new();
-    let equality = engine
+    let equality = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +239,7 @@ fn valid_clone_copy_debug_and_equality_capabilities_execute() {
         .unwrap();
     assert!(engine.eval_ast::<bool>(&equality).unwrap());
 
-    let debug = engine
+    let debug = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Debug)]
@@ -247,7 +254,7 @@ fn valid_clone_copy_debug_and_equality_capabilities_execute() {
 #[test]
 fn structural_capabilities_are_proven_through_recursive_nominal_types() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,13 +381,13 @@ fn compiler_private_nominal_transport_cannot_be_called_from_source() {
     assert_resolution(&Engine::new(), "struct Value { inner: i64 } __rawr_nominal_op_0()", Category::UnsupportedNominalSyntax, "compiler-private nominal intrinsic");
 
     let attempted_private = "struct Value { inner: i64 } \0rawr.nominal.0()";
-    assert!(Engine::new().compile(attempted_private).is_err());
+    assert!(Compiler::new(&Engine::new()).compile(attempted_private).is_err());
 }
 
 #[test]
 fn ordinary_script_lowering_remains_available_next_to_nominal_declarations() {
     let engine = Engine::new();
-    let ast = engine.compile("struct Counter { value: i64 } let answer = [40, 2]; answer[0] + answer[1]").unwrap();
+    let ast = Compiler::new(&engine).compile("struct Counter { value: i64 } let answer = [40, 2]; answer[0] + answer[1]").unwrap();
 
     assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 42);
 }
@@ -388,7 +395,7 @@ fn ordinary_script_lowering_remains_available_next_to_nominal_declarations() {
 #[test]
 fn compiler_support_survives_public_ast_statement_transforms() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Value(i64) }
@@ -414,8 +421,8 @@ fn compiler_support_survives_public_ast_statement_transforms() {
 #[test]
 fn compiler_support_survives_ast_merge_across_schema_generations() {
     let engine = Engine::new();
-    let first = engine.compile("struct Value { inner: i64 } Value { inner: 42 };").unwrap();
-    let second = engine.compile("struct Value { inner: bool } Value { inner: true }.inner").unwrap();
+    let first = Compiler::new(&engine).compile("struct Value { inner: i64 } Value { inner: 42 };").unwrap();
+    let second = Compiler::new(&engine).compile("struct Value { inner: bool } Value { inner: true }.inner").unwrap();
 
     let merged = first.merge(&second);
     assert!(engine.eval_ast::<bool>(&merged).unwrap());
@@ -424,13 +431,13 @@ fn compiler_support_survives_ast_merge_across_schema_generations() {
     combined.combine(second);
     assert!(engine.eval_ast::<bool>(&combined).unwrap());
 
-    let nested_first = engine
+    let nested_first = Compiler::new(&engine)
         .compile(
             "struct Inner { value: i64 } struct Outer { inner: Inner } \
              Outer { inner: Inner { value: 42 } }.inner.value;",
         )
         .unwrap();
-    let nested_second = engine
+    let nested_second = Compiler::new(&engine)
         .compile(
             "struct Inner { value: bool } struct Outer { inner: Inner } \
              Outer { inner: Inner { value: true } }.inner.value",
@@ -443,7 +450,7 @@ fn compiler_support_survives_ast_merge_across_schema_generations() {
 #[test]
 fn reoptimization_preserves_nominal_support_and_proofs() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Counter { value: i64 }
@@ -471,15 +478,15 @@ fn assert_resolution(engine: &Engine, source: &str, category: Category, message:
     let _ = resolution_error(engine, source, category, message);
 }
 
-fn resolution_error(engine: &Engine, source: &str, category: Category, message: &str) -> ParseError {
-    let error = engine.compile(source).unwrap_err();
-    let ParseErrorType::Resolution(resolution) = error.err_type() else {
+fn resolution_error(engine: &Engine, source: &str, category: Category, message: &str) -> compile::Error {
+    let error = Compiler::new(engine).compile(source).unwrap_err();
+    let compile::Kind::Resolution(resolution) = error.kind() else {
         panic!("expected resolution error, got {error:?}");
     };
 
     assert_eq!(resolution.category(), category, "{error}");
     // The structured message: Display prints the rustc-style report.
-    assert!(error.err_type().to_string().contains(message), "diagnostic `{error}` did not contain `{message}`");
+    assert!(error.kind().to_string().contains(message), "diagnostic `{error}` did not contain `{message}`");
     assert!(!error.primary_span().is_none());
     error
 }

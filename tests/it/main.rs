@@ -80,9 +80,6 @@ mod unit;
 mod var_scope;
 mod while_loop;
 
-#[cfg(feature = "rust-import-driver")]
-mod rust_import;
-
 // The grain harnesses keep their `grain::*` module paths and stay in
 // `tests/grain/`. `allocation` is deliberately absent: it owns a counting
 // global allocator and is its own binary, declared in Cargo.toml.

@@ -5,32 +5,32 @@
 <h2 id="playground">The editor</h2>
 <p>Ctrl+Enter or Cmd+Enter runs the code.</p>
 <p>The Examples menu lists plain Rust programs. Its Rustlings group holds solutions from <a href="https://github.com/rust-lang/rustlings">rustlings</a>, used under its MIT licence. Each one names the file it came from. A first visit opens the first example. The editor keeps your latest snippet, so <code>/play</code> opens where you left off.</p>
-<p>The playground has the same <a href="/docs/reference/play#limits">limits</a> as the bot.</p>
-<p>Every snippet runs in your browser. No server runs it. rawr loads into the page once the page is up, so it doesn&rsquo;t hold up the first paint. A program shows its output as the bot would. An edit runs the program again after a short pause.</p>
-<p>A snippet that uses one of the playground&rsquo;s <a href="/docs/reference/play#crates">crates</a>, such as iced, runs on the playground&rsquo;s prebuilt runner, built for the browser. Its window is drawn in the output pane and answers clicks and keys there. What it prints shows under the window. An edit reloads the program in place, as <code>rawr run</code> reloads a save, so it keeps its state: a counter keeps its count. An edit that doesn&rsquo;t compile shows its error under the window, and the program keeps running its last good code. An edit that can&rsquo;t reload in place, such as one to <code>main</code> or to the fields of a type a live value holds, starts the program over in a fresh window, and the status line says why. A change to what only <code>view</code> builds shows at the program&rsquo;s next message, such as its next click, as in <code>rawr run</code>. Run always starts the program over.</p>
-<p>A run that can&rsquo;t start in the browser shows why in the output pane and stops. That happens when rawr or the prebuilt runner doesn&rsquo;t load in the page. It also happens when rawr itself stops on a program, and then the next run loads a fresh copy of rawr.</p>
+<p>The <a href="/docs/reference/play#limits">Play reference</a> lists the limits for browser and bot runs.</p>
+<p>Every snippet runs in your browser. rawr loads after the page appears. Printed text appears in the output pane. An edit triggers execution after a short pause.</p>
+<p>A snippet that uses a <a href="/docs/reference/play#crates">prebuilt crate</a> runs on the browser&rsquo;s prebuilt runner. An iced window appears in the output pane. It receives clicks and keys there. Printed text appears below it. An edit attempts to reload the running program in place. A successful reload keeps compatible state. A compile error appears below the window. The last good program keeps running. An edit that requires a restart opens a fresh window. The status line gives the reason. An edit to <code>main</code> requires a restart. Compatible changes to a held program struct can keep its state. A view edit appears when the app next rebuilds its view. For iced this happens at its next message. Run always starts the program over.</p>
+<p>A runner load failure appears in the output pane. A trap in rawr also stops the run. After a trap, the next run loads a fresh copy of rawr.</p>
 
 <h3 id="frontmatter">A frontmatter block</h3>
-<p>A snippet may start with a cargo-script frontmatter block that declares its dependencies. The playground builds nothing. It runs such a snippet when each dependency it names is one of the prebuilt runner&rsquo;s crates, at a version the runner&rsquo;s manifest allows. Any other dependency gets one line that names the crates the browser has. The <a href="/docs/play/discord">?play bot</a> on Discord builds its <a href="/docs/reference/play#dependencies">approved crates</a>.</p>
+<p>A snippet may declare dependencies in cargo-script frontmatter. The browser does not build crates. Each declared dependency must match a crate available in the prebuilt runner. Its version requirement must match the runner&rsquo;s manifest. An unsupported dependency produces a message listing the available crates. The <a href="/docs/play/discord">?play bot</a> can build snippets using its <a href="/docs/reference/play#dependencies">approved crates</a>.</p>
 
 <h3 id="address">The address</h3>
-<p>The page&rsquo;s address keeps the example you picked. An example you load adds its name after a <code>#</code>, such as <code>/play#word-count</code>. Editing the code drops that name, because the code is no longer the example&rsquo;s. Opening an address restores the example. Picking an example replaces the address and doesn&rsquo;t add to the browser&rsquo;s history.</p>
+<p>Picking an example puts its name in the address fragment. For example, <code>/play#word-count</code> opens the word-count example. Editing the code clears the fragment. Opening an example address restores its code. Picking an example replaces the current browser history entry.</p>
 
 <h3 id="share">Share links</h3>
-<p><strong>Share</strong> saves the code and gives a link of the form <code>/play/&lt;id&gt;</code>. The link never has an example&rsquo;s name, because its code is the share&rsquo;s. A share&rsquo;s code also wins over an example&rsquo;s name in an address. A shared link shows a preview card in Discord and other apps. The card shows the first line of the program&rsquo;s output. A share that nobody opens for 90 days is deleted.</p>
+<p><strong>Share</strong> saves the code. It returns a link of the form <code>/play/&lt;id&gt;</code>. A shared link opens the saved code. An example fragment does not override it. Link preview cards show the first line of output. A share expires after 90 days without an open.</p>
 
 
 <h2 id="shapes">What runs</h2>
 <p>A plain program runs the way <code>rawr run</code> runs a file. The reply is its stdout and stderr in the order it wrote them.</p>
-<p>A snippet of statements alone runs as the body of <code>main</code>. If its last expression has no semicolon, its value is printed with <code>{:?}</code>. Its locals drop at its end, as <code>main</code>&rsquo;s do. A snippet that opens with an inner attribute, such as <code>#![allow(dead_code)]</code>, is a file and runs as written.</p>
+<p>A snippet of statements runs as the body of <code>main</code>. A final expression without a semicolon prints through <code>Debug</code> when that trait is available. Unit values are not printed. Local variables drop at the end. A snippet beginning with an inner attribute is treated as a complete Rust file. <code>#![allow(dead_code)]</code> is one such attribute.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run id="src-sum">let xs = vec![3, 1, 2];
 xs.iter().sum::&lt;i64&gt;()</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-sum" data-out="out-sum" aria-label="Run this snippet" hidden></button><span id="out-sum" aria-live="polite"></span></div>
 </div>
 <p>The reply shows the exit status when it isn&rsquo;t 0.</p>
-<p>A snippet that uses iced, or whose <code>main</code> is <code>async</code>, gets its message instead of a run.</p>
-<p>On the home page, the iced counter runs in the browser with iced itself, on the playground&rsquo;s <a href="/docs/reference/play#crates">prebuilt runner</a> built for the browser. Its window is drawn in the page, in place of its output, and its buttons answer clicks there. Before Run, its output is a picture of its first frame. <a href="/docs/reference/play#browser-runner">The prebuilt runner in the browser</a> says how it runs.</p>
+<p>Programs that use prebuilt crates run through the browser runner described above.</p>
+<p>The home page&rsquo;s iced counter uses the same <a href="/docs/reference/play#crates">prebuilt runner</a>. Its buttons respond in the page. Before Run, it shows a picture of its first frame. The <a href="/docs/reference/play#browser-runner">browser runner reference</a> describes its execution.</p>
 
 
 <h2 id="reach">What a snippet can reach</h2>

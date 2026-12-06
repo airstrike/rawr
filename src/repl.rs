@@ -9,9 +9,9 @@
 //! drops a body's locals; a temporary, a `let _` or a moved value drops
 //! where Rust drops it. An entry that fails is not kept.
 
-use crate::diagnostic::{self, Report, Source};
-use crate::splice::{self, Spliced};
-use crate::{Dynamic, Engine, ImmutableString, Position, Scope, AST};
+use rawr_resolve::splice::{self, Spliced};
+use rawr_runtime::diagnostic::{self, Report, Source};
+use rawr_runtime::{Dynamic, Engine, ImmutableString, Position, Scope, AST};
 
 /// The name a session's errors give its entries.
 const IDENTITY: &str = "<repl>";
@@ -153,12 +153,16 @@ impl Session {
 impl Body {
     /// Compile the body, or its error as rustc reports it, rendered.
     fn compile(&self, engine: &Engine) -> Result<AST, String> {
-        engine
-            .compile_scripts_with_scope_raw(None, [self.spliced.text()], engine.optimization_level)
+        rawr_package::Compiler::new(engine)
+            .compile_scripts_with_scope_raw(
+                None,
+                [self.spliced.text()],
+                engine.optimization_level(),
+            )
             .map_err(|error| {
                 let report = Source::new(IDENTITY, self.spliced.text())
                     .ok()
-                    .and_then(|source| Report::from_parse(source, &error).ok());
+                    .and_then(|source| error.report(source).ok());
                 self.rendered(report, || error.to_string())
             })
     }
@@ -169,7 +173,7 @@ impl Body {
         engine: &Engine,
         scope: &mut Scope,
         ast: &AST,
-        statements: Vec<crate::ast::Stmt>,
+        statements: Vec<rawr_runtime::ast::Stmt>,
     ) -> Result<(), String> {
         let mut ast = ast.clone();
         *ast.statements_mut() = statements.into_iter().collect();

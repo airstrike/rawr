@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{self, identity, ledger, model};
 use crate::cargo;
 use crate::{Error, Result};
+use rawr_import_model::api;
+use rawr_import_vocabulary::api::{identity, ledger, model};
 
 const CANONICAL_EVIDENCE_ITEMS: usize = 25_000_000;
 const CANONICAL_EVIDENCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
@@ -21,6 +22,8 @@ mod conflict;
 pub(crate) mod engine;
 mod fragment;
 #[cfg(feature = "rustc-driver")]
+pub(crate) mod home;
+#[cfg(feature = "rustc-driver")]
 pub(crate) mod plan;
 pub(crate) mod protocol;
 mod reads;
@@ -30,6 +33,7 @@ pub(crate) mod shared;
 pub(crate) mod sidecar;
 
 pub(crate) use reads::Reading;
+
 #[cfg(feature = "rustc-driver")]
 pub(crate) use reads::Reads;
 
@@ -48,9 +52,10 @@ pub(crate) struct DirectPublication {
 pub(crate) enum Publication {
     Direct(DirectPublication),
     Cached {
-        graph: api::Graph<api::Captured>,
+        graph: api::Graph,
         input: crate::input::Baseline,
-        chain: crate::node::Chain,
+        context: crate::context::Context,
+        api: crate::node::Validated<crate::api::cached::Product>,
     },
 }
 
@@ -62,13 +67,13 @@ pub struct CanonicalizationEvidence {
     #[cfg(test)]
     counters: EvidenceCounters,
     #[cfg(all(test, feature = "rustc-driver"))]
-    stages: crate::process::EvidenceStages,
+    stages: rawr_import_model::classify::instrumentation::EvidenceStages,
 }
 
 #[cfg(feature = "rustc-driver")]
 struct EvidenceCapability {
     publication: Publication,
-    session: crate::process::EvidenceSession,
+    session: rawr_import_model::classify::instrumentation::EvidenceSession,
 }
 
 #[cfg(all(feature = "rustc-driver", feature = "test-fixtures"))]
@@ -82,13 +87,71 @@ struct FacadeSurfaceEvidenceCapability {
 }
 
 /// Transform the compiler sidecars retained by a completed resolution.
+/// The context of a graph extracted under `metadata`, `build_unit`,
+/// `selected`, `toolchain`, `target`, `profile` and `universe`, its owned
+/// values charged to `allocation`.
+#[cfg(feature = "rustc-driver")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a context is made of every resolution authority the build read"
+)]
+pub(crate) fn context(
+    metadata: &cargo::unit::Metadata,
+    build_unit: &cargo::unit::BuildGraph,
+    selected: &[cargo::Selection],
+    toolchain: &cargo::toolchain::Proof,
+    target: &str,
+    profile: &str,
+    universe: Option<cargo::universe::Proof>,
+    allocation: &mut Allocation,
+) -> Result<api::Context> {
+    let roles = selected
+        .iter()
+        .map(|selection| {
+            selection
+                .roles()
+                .iter()
+                .map(cargo::config::Role::as_str)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let selections = selected
+        .iter()
+        .zip(&roles)
+        .map(|(selection, roles)| api::context::Selected {
+            alias: selection.alias(),
+            package_id: selection.package_id(),
+            roles,
+        })
+        .collect::<Vec<_>>();
+    let parts = api::context::Parts {
+        graph_schema: toolchain.schemas().graph(),
+        probe_schema: toolchain.schemas().probe(),
+        metadata: *metadata.digest().as_bytes(),
+        build_unit: *build_unit.digest().as_bytes(),
+        toolchain_channel: toolchain.channel(),
+        compiler_commit: toolchain.rustc_commit(),
+        cargo_commit: toolchain.cargo_commit(),
+        host: toolchain.host(),
+        target,
+        profile,
+        universe: universe.map(|proof| api::context::Universe {
+            semantic: *proof.semantic().as_bytes(),
+            complete: *proof.complete().as_bytes(),
+            final_lock: *proof.final_lock().as_bytes(),
+        }),
+        selections: &selections,
+    };
+    Ok(allocation.lend(|account| api::Context::new(&parts, account))?)
+}
+
 #[cfg(feature = "rustc-driver")]
 pub fn from_resolution(
     resolution: cargo::Resolution,
     lane: &mut cargo::Lane,
     native: &crate::process::Native,
     limits: &cargo::Limits,
-) -> Result<api::Graph<api::Extracted>> {
+) -> Result<crate::api::fresh::Fresh> {
     resolution.publication(lane, native, limits, |resolution| {
         resolution.into_extraction(limits)?.publish(limits)
     })
@@ -117,9 +180,9 @@ pub(crate) fn from_owner_parts(
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Extracted>> {
+) -> Result<crate::api::fresh::Fresh> {
     let policy_identity = policy.cache_identity()?;
-    let (product, graph) = api::cached::evaluate_owner(
+    let (product, graph) = crate::api::cached::evaluate_owner(
         context,
         request,
         &policy_identity,
@@ -127,7 +190,7 @@ pub(crate) fn from_owner_parts(
         retention,
         &crate::metrics::Current,
         |stored| {
-            let context = api::Context::from_resolution_parts(
+            let context = self::context(
                 metadata,
                 build_unit,
                 selected,
@@ -162,12 +225,11 @@ pub(crate) fn from_owner_parts(
             operation: "API successor retention",
             source: Box::new(source),
         })?;
-    let chain = crate::node::Chain::validated_retained(context.clone(), &product, successor)
+    crate::api::fresh::Fresh::evaluated_retained(graph, proof, context.clone(), &product, successor)
         .map_err(|source| Error::Node {
             operation: "API retained chain",
             source: Box::new(source),
-        })?;
-    graph.publish_with_chain(proof, Some(chain))
+        })
 }
 
 /// Rebuild the captured graph from the complete owner observations, replaying
@@ -178,7 +240,7 @@ pub(crate) fn from_owner_parts(
     reason = "materialization consumes the complete owner observations"
 )]
 pub(crate) fn materialize_owner(
-    basis: api::retained::Basis<'_>,
+    basis: crate::api::retained::Basis<'_>,
     metadata: &cargo::unit::Metadata,
     build_unit: &cargo::unit::BuildGraph,
     selected: &[cargo::Selection],
@@ -190,8 +252,8 @@ pub(crate) fn materialize_owner(
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
-    let context = api::Context::from_resolution_parts(
+) -> Result<api::Graph> {
+    let context = context(
         metadata,
         build_unit,
         selected,
@@ -203,9 +265,13 @@ pub(crate) fn materialize_owner(
     )?;
     // A graph of the same content kept under another build needs only
     // this build's invocations, which the handshakes name.
-    if let api::retained::Basis::Kept { graph, .. } = basis {
+    if let crate::api::retained::Basis::Kept { graph, .. } = basis {
         let invocations = capture.invocations()?;
-        if let Some(framed) = graph.framed(&context, invocations, capture.allocation_mut())? {
+        let home = crate::store::api_home();
+        if let Some(framed) = capture
+            .allocation_mut()
+            .lend(|account| graph.framed(&context, invocations, &home, account))?
+        {
             crate::progress::framed_graph();
             return Ok(framed);
         }
@@ -233,12 +299,10 @@ pub(crate) fn retain_from_owner_parts(
     input: crate::input::stored::Completed,
     policy: &Policy,
     memo: impl FnOnce(&[u8; 32]) -> Option<[u8; 32]>,
-    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph<api::Captured>>
-        + Send
-        + 'static,
-) -> Result<api::Continuation> {
+    materialize: impl FnOnce(crate::api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
+) -> Result<crate::api::retained::Continuation> {
     let policy_identity = policy.cache_identity()?;
-    api::cached::retain_owner(
+    crate::api::cached::retain_owner(
         context,
         request,
         &policy_identity,
@@ -247,7 +311,9 @@ pub(crate) fn retain_from_owner_parts(
         || memo(&policy_identity),
         materialize,
         |owner, product, retained, graph| {
-            api::retained::Continuation::capture(context, owner, input, product, retained, graph)
+            crate::api::retained::Continuation::capture(
+                context, owner, input, product, retained, graph,
+            )
         },
     )
     .map_err(|source| Error::Node {
@@ -261,14 +327,14 @@ pub(crate) fn retain_from_owner_parts(
 /// project's unit graph instead of a build (`crate::bindings`).
 #[cfg(feature = "rustc-driver")]
 pub(crate) fn materialize_shared(
-    basis: api::retained::Basis<'_>,
+    basis: crate::api::retained::Basis<'_>,
     document: &[u8],
     external: Vec<ExternalBinding>,
     context: &api::Context,
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let mut allocation = Allocation::new(limits);
     let document = protocol::decode_accounted(document, limits, &mut allocation)?;
     let invocations = Invocations::seal_document_with_allocation(&document, allocation)?
@@ -301,7 +367,7 @@ pub(crate) fn shared_context(
     limits: &cargo::Limits,
 ) -> Result<api::Context> {
     let mut allocation = Allocation::new(limits);
-    api::Context::from_resolution_parts(
+    context(
         metadata,
         build_unit,
         selected,
@@ -326,10 +392,8 @@ pub(crate) fn retain_shared(
     proof: crate::input::proof::Proof,
     policy: &Policy,
     limits: &cargo::Limits,
-    materialize: impl FnOnce(api::retained::Basis<'_>) -> Result<api::Graph<api::Captured>>
-        + Send
-        + 'static,
-) -> Result<api::Continuation> {
+    materialize: impl FnOnce(crate::api::retained::Basis<'_>) -> Result<api::Graph> + Send + 'static,
+) -> Result<crate::api::retained::Continuation> {
     let node_error = |operation: &'static str| {
         move |source| Error::Node {
             operation,
@@ -339,14 +403,14 @@ pub(crate) fn retain_shared(
     let policy_identity = policy.cache_identity()?;
     let retention = crate::node::read_set::Retention::from_validated(parent.as_ref(), None)
         .map_err(node_error("shared bindings retention"))?;
-    api::cached::retain_under(
+    crate::api::cached::retain_under(
         context,
         request,
         &policy_identity,
         crate::node::Parent::validated(parent.as_ref()),
         &retention,
         || {
-            Some(api::memo::shared_key(
+            Some(crate::api::memo::shared_key(
                 request,
                 &policy_identity,
                 &context.identity(),
@@ -355,7 +419,7 @@ pub(crate) fn retain_shared(
         },
         materialize,
         |product, retained, graph| {
-            api::retained::Continuation::capture_shared(
+            crate::api::retained::Continuation::capture_shared(
                 context, parent, proof, product, retained, graph,
             )
         },
@@ -371,7 +435,7 @@ pub fn measure_canonicalization(
     native: &crate::process::Native,
     limits: &cargo::Limits,
 ) -> Result<CanonicalizationEvidence> {
-    let session = crate::process::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
     let resolution = request.resolve_evidence(lane, native, limits, &session)?;
     resolution.publication(lane, native, limits, |resolution| {
         let publication = resolution.into_extraction_uncached(limits)?;
@@ -424,7 +488,7 @@ pub fn verify_facade_surface(
     expected_items: &[&str],
     rejected_paths: &[&str],
 ) -> Result<()> {
-    let session = crate::process::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
     let resolution = request.resolve_evidence(lane, native, limits, &session)?;
     resolution.publication(lane, native, limits, |resolution| {
         let publication = resolution.into_extraction_uncached(limits)?;
@@ -457,14 +521,13 @@ impl FacadeSurfaceEvidenceCapability {
             policy,
         } = publication.into_direct()?;
         let graph = canonicalize_document(document, invocations, policy, &context, limits)?;
-        let proof = input.prove(limits)?;
-        let graph = graph.publish(proof)?;
+        input.prove(limits)?;
         let contract = graph
-            .classify(&crate::classify::Policy::standard(), limits)
+            .classify(&rawr_import_model::classify::Policy::standard(), limits)
             .map_err(|error| extraction("bindings-surface-classification", &error.to_string()))?;
-        let bytes = crate::surface::facade::Plan::encode(&contract)
+        let bytes = rawr_import_model::surface::facade::Plan::encode(&contract)
             .map_err(|error| extraction("bindings-surface-encoding", &error.to_string()))?;
-        let plan = crate::surface::facade::Plan::decode(&bytes)
+        let plan = rawr_import_model::surface::facade::Plan::decode(&bytes)
             .map_err(|error| extraction("bindings-surface-decoding", &error.to_string()))?;
         let mut facades = plan.facades().filter(|facade| facade.root() == root);
         let facade = facades.next().ok_or_else(|| {
@@ -517,11 +580,10 @@ impl ClassificationEvidenceCapability {
             policy,
         } = self.publication.into_direct()?;
         let graph = canonicalize_document(document, invocations, policy, &context, limits)?;
-        let proof = input.prove(limits)?;
-        let graph = graph.publish(proof)?;
+        input.prove(limits)?;
         let evidence = graph
             .into_classification_evidence()
-            .measure(&crate::classify::Policy::standard())
+            .measure(&rawr_import_model::classify::Policy::standard())
             .map_err(|error| extraction("classification-evidence", &error.to_string()))?;
         let retained = evidence.graph_retained;
         eprintln!(
@@ -571,7 +633,7 @@ impl ClassificationEvidenceCapability {
             evidence.associated,
             evidence.classifier_new_items,
             evidence.final_items,
-            crate::classify::EVIDENCE_RETAINED_ITEMS,
+            rawr_import_model::classify::EVIDENCE_RETAINED_ITEMS,
             limits.item_limit(),
         );
         eprintln!(
@@ -584,7 +646,7 @@ impl ClassificationEvidenceCapability {
             evidence.bytes.canonical,
             evidence.final_bytes,
             evidence.scratch_high_water_bytes,
-            crate::classify::EVIDENCE_RETAINED_BYTES,
+            rawr_import_model::classify::EVIDENCE_RETAINED_BYTES,
             limits.byte_limit(),
         );
         eprintln!(
@@ -907,7 +969,7 @@ impl Publication {
         limits: &cargo::Limits,
     ) -> Result<Self> {
         let mut capture = capture;
-        let context = api::Context::from_resolution_parts(
+        let context = context(
             metadata,
             build_unit,
             selected,
@@ -935,7 +997,7 @@ impl Publication {
             input,
             policy,
         } = self.into_direct()?;
-        let (product, graph) = api::cached::evaluate(
+        let (product, graph) = crate::api::cached::evaluate(
             &dag.context,
             dag.request.as_bytes(),
             &policy.cache_identity()?,
@@ -957,15 +1019,15 @@ impl Publication {
             operation: "captured API graph",
             source: Box::new(source),
         })?;
-        let chain = crate::node::Chain::validated(dag.context, &product);
         Ok(Self::Cached {
             graph,
             input,
-            chain,
+            context: dag.context,
+            api: product,
         })
     }
 
-    fn publish(self, limits: &cargo::Limits) -> Result<api::Graph<api::Extracted>> {
+    fn publish(self, limits: &cargo::Limits) -> Result<crate::api::fresh::Fresh> {
         match self {
             Self::Direct(DirectPublication {
                 context,
@@ -980,10 +1042,13 @@ impl Publication {
             Self::Cached {
                 graph,
                 input,
-                chain,
+                context,
+                api,
             } => {
                 let proof = input.prove(limits)?;
-                graph.publish_with_chain(proof, Some(chain))
+                Ok(crate::api::fresh::Fresh::evaluated(
+                    graph, proof, context, &api,
+                ))
             }
         }
     }
@@ -1265,7 +1330,7 @@ struct FixedClosure {
 enum SealMode<'evidence> {
     Direct,
     #[cfg(feature = "rustc-driver")]
-    Evidence(&'evidence crate::process::EvidenceSession),
+    Evidence(&'evidence rawr_import_model::classify::instrumentation::EvidenceSession),
     #[cfg(not(feature = "rustc-driver"))]
     Marker(std::marker::PhantomData<&'evidence ()>),
 }
@@ -1321,9 +1386,11 @@ impl PendingSupport {
     }
 }
 
+/// Extraction's account: the model's accounting core ([`api::Account`]),
+/// which the graph's own transformations charge, with the limits it was
+/// opened under and the counters the evidence lane reads.
 pub(crate) struct Allocation {
-    items: usize,
-    bytes: usize,
+    account: api::Account,
     item_limit: usize,
     byte_limit: usize,
     string_limit: usize,
@@ -1332,9 +1399,6 @@ pub(crate) struct Allocation {
     captured_document_nodes: usize,
     evidence: Option<EvidenceCounters>,
     evidence_category: EvidenceCategory,
-    /// Set only by genuine allocation failure or checked-arithmetic overflow;
-    /// a latched account does no further work.
-    refused: bool,
 }
 
 const EVIDENCE_CATEGORY_COUNT: usize = 6;
@@ -1423,8 +1487,7 @@ impl EvidenceCounters {
 impl Allocation {
     pub(crate) fn new(limits: &cargo::Limits) -> Self {
         Self {
-            items: 0,
-            bytes: 0,
+            account: api::Account::new(),
             item_limit: limits.canonical_items,
             byte_limit: limits.canonical_bytes,
             string_limit: limits.string_bytes,
@@ -1433,15 +1496,13 @@ impl Allocation {
             captured_document_nodes: 0,
             evidence: None,
             evidence_category: EvidenceCategory::Entry,
-            refused: false,
         }
     }
 
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn with_limits(item_limit: usize, byte_limit: usize) -> Self {
         Self {
-            items: 0,
-            bytes: 0,
+            account: api::Account::new(),
             item_limit,
             byte_limit,
             string_limit: byte_limit,
@@ -1450,34 +1511,58 @@ impl Allocation {
             captured_document_nodes: 0,
             evidence: None,
             evidence_category: EvidenceCategory::Entry,
-            refused: false,
         }
     }
 
     pub(crate) const fn usage(&self) -> (usize, usize) {
-        (self.items, self.bytes)
+        self.account.usage()
     }
 
     /// Whether a genuine failure has latched this account.
     #[cfg_attr(not(test), allow(dead_code, reason = "latch inspection"))]
     pub(crate) const fn is_refused(&self) -> bool {
-        self.refused
+        self.account.is_refused()
     }
 
     /// A latched account does no further work.
-    fn check(&self) -> Result<()> {
-        if self.refused {
-            Err(refused_account())
-        } else {
-            Ok(())
-        }
+    const fn check(&self) -> api::Result<()> {
+        self.account.admit()
     }
 
     /// Latch this account on a genuine failure (test-only cause injection).
     #[cfg(any(test, feature = "test-fixtures"))]
     #[cfg_attr(not(test), allow(dead_code, reason = "test cause injection"))]
     pub(crate) fn refuse(&mut self) {
-        self.refused = true;
+        self.account.refuse();
+    }
+
+    /// Lend the accounting core to a model transformation: what it charges
+    /// is this account's, and the evidence lane counts it in the current
+    /// category, as though this account had charged it.
+    pub(crate) fn lend<T>(&mut self, transform: impl FnOnce(&mut api::Account) -> T) -> T {
+        let (items, bytes) = self.account.usage();
+        let (sort_keys, conversions) = self.account.work();
+        let transformed = transform(&mut self.account);
+        let (charged_items, charged_bytes) = self.account.usage();
+        let (sorted, converted) = self.account.work();
+        let category = self.evidence_category.index();
+        self.observe(|evidence| {
+            let sum = |total: &mut usize, amount: usize| *total = total.saturating_add(amount);
+            sum(
+                &mut evidence.item_charges[category],
+                charged_items.saturating_sub(items),
+            );
+            sum(
+                &mut evidence.byte_charges[category],
+                charged_bytes.saturating_sub(bytes),
+            );
+            sum(&mut evidence.sort_keys, sorted.saturating_sub(sort_keys));
+            sum(
+                &mut evidence.temporary_conversions,
+                converted.saturating_sub(conversions),
+            );
+        });
+        transformed
     }
 
     /// A latched account for ordering tests: every charge fails first.
@@ -1489,58 +1574,20 @@ impl Allocation {
         allocation
     }
 
-    /// Checked-arithmetic overflow is a genuine failure: it latches the
-    /// account and stays terminal.
-    fn overflow(&mut self, operation: &'static str) -> Error {
-        self.refused = true;
-        self.failure(Error::Node {
-            operation,
-            source: Box::new(crate::node::Error::Allocation),
-        })
-    }
-
     /// Genuine allocator failure latches the account and stays terminal.
     fn allocation_failure(
         &mut self,
         operation: &'static str,
         source: std::collections::TryReserveError,
-    ) -> Error {
-        self.refused = true;
-        self.failure(Error::Allocation { operation, source })
+    ) -> api::Error {
+        self.account.allocation_failure(operation, source)
     }
 
     /// Admit decoder peak work against this same transaction without charging
     /// the peak as exact retained ownership. The caller debits decode work
     /// before entering the allocating decoder, including on malformed input.
-    pub(crate) fn admit_decode(&mut self) -> Result<()> {
-        self.check()?;
-        Ok(())
-    }
-
-    /// A latched account refuses the retained graph.
-    pub(crate) fn validate_retained(&self) -> Result<()> {
-        self.check()?;
-        Ok(())
-    }
-
-    pub(crate) fn failure(&self, error: Error) -> Error {
-        self.failure_at(
-            crate::metrics::accounting::SemanticStage::ApiTransaction,
-            error,
-        )
-    }
-
-    /// Attribute a retained-stage failure (a genuine or correctness failure)
-    /// to this account's retained stage.
-    pub(crate) fn retained_failure(&self, error: Error) -> Error {
-        self.failure_at(
-            crate::metrics::accounting::SemanticStage::ApiRetained,
-            error,
-        )
-    }
-
-    fn failure_at(&self, _stage: crate::metrics::accounting::SemanticStage, error: Error) -> Error {
-        error
+    pub(crate) const fn admit_decode(&self) -> api::Result<()> {
+        self.check()
     }
 
     fn into_evidence(
@@ -1557,9 +1604,10 @@ impl Allocation {
                 "canonical evidence must descend from the normal capture allocation",
             ));
         }
+        let (captured_items, captured_bytes) = self.account.usage();
         self.evidence = Some(EvidenceCounters {
-            captured_items: self.items,
-            captured_bytes: self.bytes,
+            captured_items,
+            captured_bytes,
             document_nodes: self.captured_document_nodes,
             population,
             decoded_documents: self.decoded_documents,
@@ -1589,8 +1637,7 @@ impl Allocation {
     /// keeps evidence.
     fn worker(&self) -> Self {
         Self {
-            items: 0,
-            bytes: 0,
+            account: self.account.worker(),
             item_limit: self.item_limit,
             byte_limit: self.byte_limit,
             string_limit: self.string_limit,
@@ -1599,22 +1646,13 @@ impl Allocation {
             captured_document_nodes: 0,
             evidence: self.evidence.map(|_| EvidenceCounters::default()),
             evidence_category: self.evidence_category,
-            refused: self.refused,
         }
     }
 
     /// Adds what a [`worker`](Self::worker) of this account charged, as
     /// though this account had charged it, and its latch.
-    fn absorb(&mut self, worker: Self) -> Result<()> {
-        self.refused |= worker.refused;
-        let Some(items) = self.items.checked_add(worker.items) else {
-            return Err(self.overflow("canonical allocation items"));
-        };
-        let Some(bytes) = self.bytes.checked_add(worker.bytes) else {
-            return Err(self.overflow("canonical allocation bytes"));
-        };
-        self.items = items;
-        self.bytes = bytes;
+    fn absorb(&mut self, worker: Self) -> api::Result<()> {
+        self.account.absorb(worker.account)?;
         self.decoded_documents = self
             .decoded_documents
             .saturating_add(worker.decoded_documents);
@@ -1634,12 +1672,8 @@ impl Allocation {
         }
     }
 
-    pub(crate) fn items(&mut self, amount: usize) -> Result<()> {
-        self.check()?;
-        let Some(actual) = self.items.checked_add(amount) else {
-            return Err(self.overflow("canonical allocation items"));
-        };
-        self.items = actual;
+    pub(crate) fn items(&mut self, amount: usize) -> api::Result<()> {
+        self.account.items(amount)?;
         let category = self.evidence_category.index();
         self.observe(|evidence| {
             evidence.item_charges[category] =
@@ -1648,12 +1682,8 @@ impl Allocation {
         Ok(())
     }
 
-    pub(crate) fn bytes(&mut self, amount: usize) -> Result<()> {
-        self.check()?;
-        let Some(actual) = self.bytes.checked_add(amount) else {
-            return Err(self.overflow("canonical allocation bytes"));
-        };
-        self.bytes = actual;
+    pub(crate) fn bytes(&mut self, amount: usize) -> api::Result<()> {
+        self.account.bytes(amount)?;
         let category = self.evidence_category.index();
         self.observe(|evidence| {
             evidence.byte_charges[category] =
@@ -1662,16 +1692,8 @@ impl Allocation {
         Ok(())
     }
 
-    fn retain(&mut self, usage: PolicyUsage) -> Result<()> {
-        self.check()?;
-        let Some(items) = self.items.checked_add(usage.items) else {
-            return Err(self.overflow("canonical allocation items"));
-        };
-        let Some(bytes) = self.bytes.checked_add(usage.bytes) else {
-            return Err(self.overflow("canonical allocation bytes"));
-        };
-        self.items = items;
-        self.bytes = bytes;
+    fn retain(&mut self, usage: PolicyUsage) -> api::Result<()> {
+        self.account.charge(usage.items, usage.bytes)?;
         let category = self.evidence_category.index();
         self.observe(|evidence| {
             evidence.item_charges[category] =
@@ -1682,23 +1704,17 @@ impl Allocation {
         Ok(())
     }
 
-    pub(crate) fn string(&mut self, value: &str) -> Result<()> {
+    pub(crate) fn string(&mut self, value: &str) -> api::Result<()> {
         self.check()?;
         self.items(1)?;
         self.bytes(value.len())
     }
 
-    pub(crate) fn owned(&mut self, value: &str) -> Result<Box<str>> {
-        self.string(value)?;
-        let mut owned = String::new();
-        if let Err(error) = owned.try_reserve_exact(value.len()) {
-            return Err(self.allocation_failure("owned string allocation", error));
-        }
-        owned.push_str(value);
-        Ok(owned.into_boxed_str())
+    pub(crate) fn owned(&mut self, value: &str) -> api::Result<Box<str>> {
+        self.lend(|account| account.owned(value))
     }
 
-    pub(crate) fn hex(&mut self, bytes: impl AsRef<[u8]>) -> Result<Box<str>> {
+    pub(crate) fn hex(&mut self, bytes: impl AsRef<[u8]>) -> api::Result<Box<str>> {
         let bytes = bytes.as_ref();
         let length = bytes.len().saturating_mul(2);
         self.check()?;
@@ -1715,7 +1731,7 @@ impl Allocation {
         Ok(encoded.into_boxed_str())
     }
 
-    pub(crate) fn reserve<T>(&mut self, values: &mut Vec<T>, amount: usize) -> Result<()> {
+    pub(crate) fn reserve<T>(&mut self, values: &mut Vec<T>, amount: usize) -> api::Result<()> {
         self.items(amount)?;
         match values.try_reserve_exact(amount) {
             Ok(()) => Ok(()),
@@ -1723,13 +1739,13 @@ impl Allocation {
         }
     }
 
-    pub(crate) fn path(&mut self, value: &Path) -> Result<()> {
+    pub(crate) fn path(&mut self, value: &Path) -> api::Result<()> {
         self.check()?;
         self.items(1)?;
         self.bytes(value.as_os_str().len())
     }
 
-    pub(crate) fn clone_path(&mut self, value: &Path) -> Result<PathBuf> {
+    pub(crate) fn clone_path(&mut self, value: &Path) -> api::Result<PathBuf> {
         self.path(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1737,7 +1753,7 @@ impl Allocation {
         Ok(value.to_path_buf())
     }
 
-    pub(crate) fn path_capacity(&mut self, maximum: usize) -> Result<()> {
+    pub(crate) fn path_capacity(&mut self, maximum: usize) -> api::Result<()> {
         self.check()?;
         self.items(1)?;
         self.bytes(maximum)
@@ -1746,7 +1762,7 @@ impl Allocation {
     /// `maximum` is the path capacity this account charged; a longer
     /// path is recorded against it, never refused, and the bytes beyond the
     /// precharge are charged so the account measures the full path length.
-    pub(crate) fn validate_path(&mut self, value: &Path, maximum: usize) -> Result<()> {
+    pub(crate) fn validate_path(&mut self, value: &Path, maximum: usize) -> api::Result<()> {
         self.check()?;
         let length = value.as_os_str().len();
         if let Some(extra) = length.checked_sub(maximum).filter(|extra| *extra != 0) {
@@ -1755,13 +1771,13 @@ impl Allocation {
         Ok(())
     }
 
-    fn identity(&mut self, value: &identity::Definition) -> Result<()> {
+    fn identity(&mut self, value: &identity::Definition) -> api::Result<()> {
         self.items(1)?;
         self.unit(value.unit())?;
         self.string(value.def_path_hash())
     }
 
-    fn unit(&mut self, unit: &identity::Unit) -> Result<()> {
+    fn unit(&mut self, unit: &identity::Unit) -> api::Result<()> {
         self.items(2)?;
         for text in [
             unit.target(),
@@ -1802,7 +1818,10 @@ impl Allocation {
         Ok(())
     }
 
-    fn clone_identity(&mut self, value: &identity::Definition) -> Result<identity::Definition> {
+    fn clone_identity(
+        &mut self,
+        value: &identity::Definition,
+    ) -> api::Result<identity::Definition> {
         self.identity(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1810,12 +1829,12 @@ impl Allocation {
         Ok(value.clone())
     }
 
-    fn span(&mut self, value: &model::Span) -> Result<()> {
+    fn span(&mut self, value: &model::Span) -> api::Result<()> {
         self.items(1)?;
         self.string(value.file())
     }
 
-    fn clone_span(&mut self, value: &model::Span) -> Result<model::Span> {
+    fn clone_span(&mut self, value: &model::Span) -> api::Result<model::Span> {
         self.span(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1823,7 +1842,7 @@ impl Allocation {
         Ok(value.clone())
     }
 
-    fn reason(&mut self, value: &ledger::Reason) -> Result<()> {
+    fn reason(&mut self, value: &ledger::Reason) -> api::Result<()> {
         self.items(1)?;
         match value {
             ledger::Reason::ExternalAuthorityUnavailable {
@@ -1848,7 +1867,7 @@ impl Allocation {
         }
     }
 
-    fn clone_reason(&mut self, value: &ledger::Reason) -> Result<ledger::Reason> {
+    fn clone_reason(&mut self, value: &ledger::Reason) -> api::Result<ledger::Reason> {
         self.reason(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1856,7 +1875,7 @@ impl Allocation {
         Ok(value.clone())
     }
 
-    fn clone_rejected(&mut self, value: &Rejected) -> Result<Rejected> {
+    fn clone_rejected(&mut self, value: &Rejected) -> api::Result<Rejected> {
         self.items(1)?;
         Ok(Rejected {
             reason: self.clone_reason(&value.reason)?,
@@ -1864,7 +1883,7 @@ impl Allocation {
         })
     }
 
-    fn protocol_id(&mut self, value: &protocol::Id) -> Result<()> {
+    fn protocol_id(&mut self, value: &protocol::Id) -> api::Result<()> {
         self.items(2)?;
         let protocol::Authority::Compiler {
             crate_name,
@@ -1875,7 +1894,7 @@ impl Allocation {
         self.string(&value.def_path_hash)
     }
 
-    fn protocol_span(&mut self, value: &protocol::Span) -> Result<()> {
+    fn protocol_span(&mut self, value: &protocol::Span) -> api::Result<()> {
         self.items(1)?;
         self.string(&value.file)
     }
@@ -1995,7 +2014,10 @@ impl Allocation {
     }
 
     #[cfg(feature = "rustc-driver")]
-    fn report_evidence(&self, stages: crate::process::EvidenceStages) {
+    fn report_evidence(
+        &self,
+        stages: rawr_import_model::classify::instrumentation::EvidenceStages,
+    ) {
         let Some(evidence) = self.evidence else {
             return;
         };
@@ -2043,8 +2065,8 @@ impl Allocation {
             evidence.final_anonymous,
             evidence.final_graph_items,
             evidence.raw_canonical_bytes,
-            self.items,
-            self.bytes,
+            self.account.usage().0,
+            self.account.usage().1,
         );
         eprintln!(
             "CANONICAL_CHARGES entry_items={} candidate_items={} raw_items={} closure_items={} retained_items={} graph_items={} entry_bytes={} candidate_bytes={} raw_bytes={} closure_bytes={} retained_bytes={} graph_bytes={}",
@@ -2096,6 +2118,12 @@ enum ShapeFailure {
 impl From<Error> for ShapeFailure {
     fn from(error: Error) -> Self {
         Self::Fatal(error)
+    }
+}
+
+impl From<api::Error> for ShapeFailure {
+    fn from(error: api::Error) -> Self {
+        Self::Fatal(error.into())
     }
 }
 
@@ -2378,7 +2406,7 @@ impl Policy {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(crate) fn empty() -> Self {
         Self {
             exclusions: BTreeMap::new(),
@@ -2655,7 +2683,7 @@ pub(crate) fn canonicalize(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let Invocations {
         authority,
         mut allocation,
@@ -2681,17 +2709,17 @@ pub(crate) fn canonicalize(
 /// canonicalizations kept.
 #[cfg(feature = "rustc-driver")]
 fn materialize_document(
-    basis: api::retained::Basis<'_>,
+    basis: crate::api::retained::Basis<'_>,
     document: protocol::Document,
     invocations: Invocations,
     policy: &Policy,
     context: &api::Context,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let resolved;
     let stored = match basis {
-        api::retained::Basis::Sidecars => {
+        crate::api::retained::Basis::Sidecars => {
             return canonicalize_document_borrowed(
                 document,
                 invocations,
@@ -2701,8 +2729,8 @@ fn materialize_document(
                 reading,
             );
         }
-        api::retained::Basis::Stored(stored) => stored,
-        api::retained::Basis::Kept { product, .. } => {
+        crate::api::retained::Basis::Stored(stored) => stored,
+        crate::api::retained::Basis::Kept { product, .. } => {
             crate::progress::unframed_graph();
             resolved = product.resolve().map_err(|source| Error::Node {
                 operation: "read back the stored API",
@@ -2867,7 +2895,7 @@ fn canonicalize_document(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     canonicalize_document_borrowed(document, invocations, &policy, context, limits, None)
 }
 
@@ -2878,7 +2906,7 @@ fn canonicalize_document_borrowed(
     context: &api::Context,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
+) -> Result<api::Graph> {
     let Invocations {
         authority,
         mut allocation,
@@ -2903,7 +2931,7 @@ fn canonicalize_evidence_document(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-    session: &crate::process::EvidenceSession,
+    session: &rawr_import_model::classify::instrumentation::EvidenceSession,
 ) -> Result<CanonicalizationEvidence> {
     let Invocations {
         authority,
@@ -2913,7 +2941,7 @@ fn canonicalize_evidence_document(
     let mut allocation = allocation.into_evidence(limits, population)?;
     allocation.retain(policy.usage)?;
     let result = session.observe_inline(
-        crate::process::EvidenceInlineStage::Canonicalization,
+        rawr_import_model::classify::instrumentation::EvidenceInlineStage::Canonicalization,
         || {
             canonicalize_fragments(
                 document.fragments,
@@ -2960,8 +2988,8 @@ fn canonicalize_fragments(
     allocation: &mut Allocation,
     seal: SealMode<'_>,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Captured>> {
-    let result = (|| {
+) -> Result<api::Graph> {
+    (|| {
         allocation.category(EvidenceCategory::Candidate);
         validate_resolution_context(&fragments, context, allocation)?;
         let catalog = Catalog::from_fragments(&fragments, &authority, allocation)?;
@@ -3006,8 +3034,7 @@ fn canonicalize_fragments(
         let graph = graph?;
         crate::progress::read(graph.definitions().len());
         Ok(graph)
-    })();
-    result.map_err(|error| allocation.failure(error))
+    })()
 }
 
 fn validate_resolution_context(
@@ -3639,7 +3666,7 @@ impl Candidate {
         allocation: &mut Allocation,
     ) -> Result<Self> {
         Self::from_fragments_on(
-            crate::parallel::workers(),
+            rawr_import_model::parallel::workers(),
             fragments,
             catalog,
             limits,
@@ -3659,7 +3686,7 @@ impl Candidate {
         allocation: &mut Allocation,
     ) -> Result<Self> {
         let account = allocation.worker();
-        let (reads, accounts) = crate::parallel::map_owned_with_on(
+        let (reads, accounts) = rawr_import_model::parallel::map_owned_with_on(
             workers,
             fragments,
             || account.worker(),
@@ -3707,7 +3734,7 @@ impl Candidate {
         allocation: &mut Allocation,
         reading: &Reading,
     ) -> Result<(Vec<fragment::Read>, Vec<Allocation>, fragment::Kept, usize)> {
-        let workers = crate::parallel::workers();
+        let workers = rawr_import_model::parallel::workers();
         let kept = reading.bodies(catalog, limits);
         let fragments = keyed
             .into_iter()
@@ -3720,7 +3747,7 @@ impl Candidate {
             })
             .collect::<Vec<_>>();
         let account = allocation.worker();
-        let (reads, accounts) = crate::parallel::map_owned_with_on(
+        let (reads, accounts) = rawr_import_model::parallel::map_owned_with_on(
             workers,
             fragments,
             || account.worker(),
@@ -3992,7 +4019,7 @@ impl Candidate {
         limits: &cargo::Limits,
         allocation: &mut Allocation,
         seal: SealMode<'_>,
-    ) -> Result<api::Graph<api::Captured>> {
+    ) -> Result<api::Graph> {
         let (settled, invocations) = self.settle(policy, limits, allocation)?;
         settled.seal(invocations, context, allocation, seal)
     }
@@ -4616,9 +4643,11 @@ fn reconcile_scalar_predicate_proofs(
 #[cfg(test)]
 mod implementation_join_tests {
     use super::{reconcile_implementations, Allocation};
-    use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
-    use crate::api::model;
     use crate::Error;
+    use rawr_import_vocabulary::api::identity::{
+        Authority, Compilation, Definition, Namespace, Package, Unit,
+    };
+    use rawr_import_vocabulary::api::model;
 
     fn id(hash: &str) -> Definition {
         let package = Package::new(
@@ -4748,7 +4777,7 @@ mod implementation_join_tests {
         ];
         assert!(matches!(
             reconcile_implementations(&mut rows, &mut Allocation::refused()),
-            Err(Error::Node { operation, .. }) if operation == super::REFUSED_ACCOUNT_OPERATION
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation })) if operation == super::REFUSED_ACCOUNT_OPERATION
         ));
         assert_eq!(rows.len(), 2, "a refused account grows nothing");
     }
@@ -4988,7 +5017,7 @@ fn insert_fixed_support(
 struct Body {
     bytes: Vec<u8>,
     /// The re-export hops and units the body names by key.
-    tables: api::keyed::Tables,
+    tables: rawr_import_vocabulary::api::keyed::Tables,
     /// The place of each definition the body writes, in its order, among
     /// the candidate's.
     definitions: Vec<usize>,
@@ -5037,11 +5066,14 @@ fn raw_body(candidate: &Candidate, allocation: &mut Allocation) -> Result<Body> 
         implementations: &implementations,
         scalar_predicate_proofs: &candidate.scalar_predicate_proofs,
     };
-    let (bytes, tables) =
-        api::keyed::Tables::default().write(|| api::semantic::encode_once(&body, allocation));
+    let (bytes, tables) = rawr_import_vocabulary::api::keyed::Tables::default()
+        .write(|| api::semantic::encode_once(&body));
     let mut bytes = bytes?;
     tables
-        .close(&api::keyed::Tables::default(), &mut bytes)
+        .close(
+            &rawr_import_vocabulary::api::keyed::Tables::default(),
+            &mut bytes,
+        )
         .map_err(|error| Error::Extraction {
             code: "raw-canonical-encoding",
             reason: error.to_string().into_boxed_str(),
@@ -5052,64 +5084,6 @@ fn raw_body(candidate: &Candidate, allocation: &mut Allocation) -> Result<Body> 
         definitions: definition_order,
         implementations: implementation_order,
     })
-}
-
-/// The raw and semantic encodings of one pre-policy graph, whose body
-/// [`raw_body`] encoded. They differ only in their context and invocations,
-/// so each header is spliced around the body; the bytes equal encoding each
-/// whole document, which took four passes over the graph (measure and
-/// write, twice).
-fn raw_pair(
-    context: &api::Context,
-    invocations: &[api::Invocation],
-    body: &[u8],
-    allocation: &mut Allocation,
-) -> Result<(Vec<u8>, Vec<u8>)> {
-    let encoding = |error: serde_json::Error| Error::Extraction {
-        code: "raw-canonical-encoding",
-        reason: error.to_string().into_boxed_str(),
-    };
-    let header = |context: Vec<u8>, invocations: Vec<u8>| {
-        const SCHEMA: &[u8] = br#"{"schema":3,"context":"#;
-        const INVOCATIONS: &[u8] = br#","invocations":"#;
-        let length = [
-            SCHEMA.len(),
-            context.len(),
-            INVOCATIONS.len(),
-            invocations.len(),
-            body.len(),
-        ]
-        .into_iter()
-        .try_fold(0_usize, usize::checked_add)
-        .ok_or_else(|| arithmetic("canonical raw API bytes"))?;
-        let mut document = Vec::new();
-        document
-            .try_reserve_exact(length)
-            .map_err(|source| Error::Allocation {
-                operation: "raw canonical allocation",
-                source,
-            })?;
-        document.extend_from_slice(SCHEMA);
-        document.extend_from_slice(&context);
-        document.extend_from_slice(INVOCATIONS);
-        document.extend_from_slice(&invocations);
-        document.push(b',');
-        document.extend_from_slice(&body[1..]);
-        Ok::<_, Error>(document)
-    };
-    let canonical = header(
-        serde_json::to_vec(context).map_err(encoding)?,
-        serde_json::to_vec(invocations).map_err(encoding)?,
-    )?;
-    allocation.items(1)?;
-    allocation.bytes(canonical.len())?;
-    allocation.raw_canonical_bytes(canonical.len());
-    let semantic = header(
-        serde_json::to_vec(&api::semantic::Context(context)).map_err(encoding)?,
-        serde_json::to_vec(&api::semantic::Invocations(invocations)).map_err(encoding)?,
-    )?;
-    api::semantic::admit(semantic.len(), allocation)?;
-    Ok((canonical, semantic))
 }
 
 #[cfg(test)]
@@ -5314,7 +5288,7 @@ fn shape_id(
 }
 
 fn sysroot_owner_matches_kind(owner: &protocol::Owner, shape: &protocol::Shape) -> bool {
-    let protocol::Shape::Sysroot { compiler_kind } = shape else {
+    let protocol::Shape::Sysroot { compiler_kind, .. } = shape else {
         return false;
     };
     let associated = matches!(
@@ -5403,16 +5377,12 @@ fn definition(
     };
     let span = span(raw.span, allocation)?;
     let origin = origin(raw.origin, allocation)?;
+    let inherent = strings("definition inherent names", raw.inherent, allocation)?;
     allocation.items(1)?;
-    Ok(model::Definition::new(
-        id,
-        display_path,
-        owner,
-        visibility,
-        kind,
-        span,
-        origin,
-    ))
+    Ok(
+        model::Definition::new(id, display_path, owner, visibility, kind, span, origin)
+            .with_inherent(inherent),
+    )
 }
 
 fn validate_type_constant_evidence(
@@ -5507,6 +5477,7 @@ fn shape(
             non_exhaustive,
             generics,
             layout,
+            unsized_tail,
         } => model::Kind::Struct {
             fields: field_set(
                 field_form,
@@ -5517,7 +5488,8 @@ fn shape(
                 limits,
                 allocation,
             )?
-            .with_layout(layout_of(layout, allocation)?),
+            .with_layout(layout_of(layout, allocation)?)
+            .with_unsized(unsized_tail),
             generics: generics_of(generics, catalog, limits, allocation)?,
         },
         protocol::Shape::Union {
@@ -5590,6 +5562,8 @@ fn shape(
             associated,
             provided,
             generics,
+            visible_path,
+            elaborated,
         } => model::Kind::Trait {
             unsafe_trait,
             auto_trait,
@@ -5597,6 +5571,11 @@ fn shape(
             associated: ids(associated, catalog, allocation)?,
             provided: ids(provided, catalog, allocation)?,
             generics: generics_of(generics, catalog, limits, allocation)?,
+            visible_path: visible_path
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
+            elaborated: elaborated.into_iter().map(String::into_boxed_str).collect(),
         },
         protocol::Shape::AssociatedType {
             bounds: raw_bounds,
@@ -5607,8 +5586,15 @@ fn shape(
             default: default_type(default, catalog, limits, allocation)?,
             generics: generics_of(generics, catalog, limits, allocation)?,
         },
-        protocol::Shape::Sysroot { compiler_kind } => model::Kind::Sysroot {
+        protocol::Shape::Sysroot {
+            compiler_kind,
+            visible_path,
+        } => model::Kind::Sysroot {
             compiler_kind: boxed("sysroot compiler kind", &compiler_kind, allocation)?,
+            visible_path: visible_path
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
         },
         protocol::Shape::MacroRules { source, krate } => model::Kind::MacroRules {
             source: boxed("macro_rules source", &source, allocation)?,
@@ -6801,7 +6787,7 @@ fn strings(
 
 fn boxed(field: &'static str, value: &str, allocation: &mut Allocation) -> Result<Box<str>> {
     nonempty(field, value)?;
-    allocation.owned(value)
+    Ok(allocation.owned(value)?)
 }
 
 fn prefixed(prefix: &str, value: &str, allocation: &mut Allocation) -> Result<Box<str>> {
@@ -6875,14 +6861,8 @@ fn fallback_span(allocation: &mut Allocation) -> Result<model::Span> {
 }
 
 /// The terminal error of a canonical account latched by a genuine failure.
-pub(crate) const REFUSED_ACCOUNT_OPERATION: &str = "canonical allocation account";
-
-fn refused_account() -> Error {
-    Error::Node {
-        operation: REFUSED_ACCOUNT_OPERATION,
-        source: Box::new(crate::node::Error::Allocation),
-    }
-}
+#[cfg(test)]
+pub(crate) const REFUSED_ACCOUNT_OPERATION: &str = api::Account::REFUSED;
 
 /// Fixed (non-accounting) bounds keep their terminal `Error::Limit`.
 fn limited(resource: &'static str, limit: usize, actual: usize) -> Result<()> {
@@ -6991,14 +6971,12 @@ mod allocation {
 
     use serde::Serialize;
 
-    use super::{
-        enqueue_fixed, raw_pair, Allocation, PolicyUsage, RawBody, REFUSED_ACCOUNT_OPERATION,
-    };
-    use crate::api;
+    use super::{enqueue_fixed, Allocation, PolicyUsage, RawBody, REFUSED_ACCOUNT_OPERATION};
     use crate::Error;
+    use rawr_import_model::api;
 
-    fn is_refused_account(error: &Error) -> bool {
-        matches!(error, Error::Node { operation, .. } if *operation == REFUSED_ACCOUNT_OPERATION)
+    fn is_refused_account(error: &api::Error) -> bool {
+        matches!(error, api::Error::Refused { operation } if *operation == REFUSED_ACCOUNT_OPERATION)
     }
 
     /// Charges accumulate, an owned string charges one item and its length,
@@ -7014,7 +6992,6 @@ mod allocation {
         assert_eq!(&*owned, "hello");
         assert_eq!(allocation.usage(), (8, 10));
         allocation.admit_decode().unwrap();
-        allocation.validate_retained().unwrap();
         assert_eq!(allocation.usage(), (8, 10));
         assert!(!allocation.is_refused());
     }
@@ -7038,9 +7015,6 @@ mod allocation {
         assert!(is_refused_account(&allocation.owned("x").unwrap_err()));
         assert!(is_refused_account(&allocation.admit_decode().unwrap_err()));
         assert!(is_refused_account(
-            &allocation.validate_retained().unwrap_err()
-        ));
-        assert!(is_refused_account(
             &allocation.reserve(&mut Vec::<u8>::new(), 1).unwrap_err()
         ));
         assert_eq!(allocation.usage(), (1, 1));
@@ -7061,9 +7035,8 @@ mod allocation {
             .unwrap_err();
         assert!(matches!(
             error,
-            Error::Node {
+            api::Error::Refused {
                 operation: "canonical allocation items",
-                ..
             }
         ));
         assert!(allocation.is_refused());
@@ -7083,9 +7056,8 @@ mod allocation {
         let error = items.items(1).expect_err("one more overflows");
         assert!(matches!(
             error,
-            Error::Node {
+            api::Error::Refused {
                 operation: "canonical allocation items",
-                ..
             }
         ));
         assert!(items.is_refused());
@@ -7099,9 +7071,8 @@ mod allocation {
         let error = bytes.bytes(1).expect_err("one more overflows");
         assert!(matches!(
             error,
-            Error::Node {
+            api::Error::Refused {
                 operation: "canonical allocation bytes",
-                ..
             }
         ));
         assert!(bytes.is_refused());
@@ -7130,7 +7101,7 @@ mod allocation {
     }
 
     #[test]
-    fn raw_pair_splices_equal_encoding_each_whole_document() {
+    fn a_raw_graph_splices_what_encoding_each_whole_document_gives() {
         #[derive(Serialize)]
         struct Whole<'a, C: Serialize, I: Serialize> {
             schema: u32,
@@ -7161,9 +7132,16 @@ mod allocation {
             implementations: &implementations,
             scalar_predicate_proofs: &proofs,
         };
-        let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
-        let encoded = api::semantic::encode_once(&body, &mut allocation).unwrap();
-        let (raw, semantic) = raw_pair(&context, &invocations, &encoded, &mut allocation).unwrap();
+        let encoded = api::semantic::encode_once(&body).unwrap();
+        let encodings = api::Raw::encode(
+            &context,
+            invocations.to_vec(),
+            &encoded,
+            std::sync::Arc::default(),
+            &mut api::Account::new(),
+        )
+        .unwrap();
+        let (raw, semantic) = (encodings.canonical(), encodings.semantic());
         let whole = serde_json::to_vec(&Whole {
             schema: 3,
             context: &context,
@@ -7197,6 +7175,42 @@ mod allocation {
         ));
     }
 
+    /// What a worker charges, itself or through the model's accounting
+    /// core it lends, is its parent's once absorbed: the same usage, in the
+    /// evidence category the worker charged it in, with the latch.
+    #[test]
+    fn a_workers_charges_are_its_parents_once_absorbed() {
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let mut parent = Allocation::new(&limits)
+            .into_evidence(&limits, super::protocol::Population::default())
+            .expect("the capture account keeps evidence");
+        parent.category(super::EvidenceCategory::Graph);
+        let mut worker = parent.worker();
+        worker.items(2).unwrap();
+        worker
+            .lend(|account| {
+                account.sort_keys(3);
+                account.bytes(7)
+            })
+            .unwrap();
+        assert_eq!(parent.usage(), (0, 0), "a worker's charges are its own");
+        parent.absorb(worker).unwrap();
+        assert_eq!(parent.usage(), (2, 7));
+        let graph = super::EvidenceCategory::Graph.index();
+        let counters = parent
+            .evidence_counters()
+            .expect("the parent keeps evidence");
+        assert_eq!(counters.item_charges[graph], 2);
+        assert_eq!(counters.byte_charges[graph], 7);
+        assert_eq!(counters.sort_keys, 3);
+
+        let mut latched = parent.worker();
+        latched.refuse();
+        parent.absorb(latched).unwrap();
+        assert!(parent.is_refused(), "a worker's latch is its parent's");
+        assert_eq!(parent.usage(), (2, 7));
+    }
+
     #[test]
     fn fixed_queue_charges_its_entries_and_refuses_only_when_latched() {
         let mut queue = VecDeque::new();
@@ -7207,8 +7221,9 @@ mod allocation {
         let mut queue = VecDeque::new();
         let mut refused = Allocation::refused();
         let before = refused.usage();
-        assert!(is_refused_account(
-            &enqueue_fixed(&mut queue, 7, &mut refused).unwrap_err()
+        assert!(matches!(
+            enqueue_fixed(&mut queue, 7, &mut refused).unwrap_err(),
+            Error::Api(api::Error::Refused { operation }) if operation == REFUSED_ACCOUNT_OPERATION
         ));
         assert!(queue.is_empty());
         assert_eq!(refused.usage(), before);
@@ -7220,8 +7235,10 @@ mod support_closure_tests {
     use std::collections::{BTreeMap, VecDeque};
 
     use super::{enqueue_fixed, finalize_support, Allocation, PendingSupport, SupportKey};
-    use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
-    use crate::api::{ledger, model};
+    use rawr_import_vocabulary::api::identity::{
+        Authority, Compilation, Definition, Namespace, Package, Unit,
+    };
+    use rawr_import_vocabulary::api::{ledger, model};
 
     fn id(hash: &str) -> Definition {
         let package = Package::new(
@@ -7325,7 +7342,7 @@ mod support_closure_tests {
         let before = allocation.usage();
         assert!(matches!(
             enqueue_fixed(&mut queue, 7, &mut allocation),
-            Err(crate::Error::Node { operation, .. })
+            Err(crate::Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == super::REFUSED_ACCOUNT_OPERATION
         ));
         assert!(queue.is_empty());

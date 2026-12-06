@@ -1,17 +1,18 @@
-use rawr::plugin::*;
-use rawr::{Engine, INT, Module};
+use rawr_package::Compiler;
+use rawr_runtime::plugin::*;
+use rawr_runtime::{Engine, INT, Module};
 
 mod test {
     use super::*;
 
     #[export_module]
     pub mod special_array_package {
-        use rawr::{Array, INT};
+        use rawr_runtime::{Array, INT};
 
         pub const MYSTIC_NUMBER: INT = 42;
 
         pub mod feature {
-            use rawr::{Array, Dynamic, EvalAltResult};
+            use rawr_runtime::{Array, Dynamic, EvalAltResult};
 
             #[rawr_fn(get = "foo", return_raw)]
             #[inline(always)]
@@ -75,13 +76,13 @@ fn test_plugins_package() {
     combine_with_exported_module!(&mut m, "enum", my_enum_module);
     engine.register_global_module(m.into());
 
-    assert_eq!(engine.eval::<INT>(r#"hash("hello")"#).unwrap(), 42);
-    assert_eq!(engine.eval::<INT>(r#"hash2("hello")"#).unwrap(), 42);
-    assert_eq!(engine.eval::<INT>("let a = vec![1, 2, 3]; test(a, 2)").unwrap(), 6);
-    assert_eq!(engine.eval::<INT>("let a = vec![1, 2, 3]; hi(a, 2)").unwrap(), 6);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(r#"hash("hello")"#).unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(r#"hash2("hello")"#).unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let a = vec![1, 2, 3]; test(a, 2)").unwrap(), 6);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let a = vec![1, 2, 3]; hi(a, 2)").unwrap(), 6);
 
     // The module's `+` does not change how integers add.
-    assert_eq!(engine.eval::<INT>("2 + 2").unwrap(), 4);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("2 + 2").unwrap(), 4);
 }
 
 #[test]
@@ -98,7 +99,7 @@ fn test_plugins_parameters() {
     engine.register_global_module(std.into());
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<String>(
                 r#"
                     let s = "hello";

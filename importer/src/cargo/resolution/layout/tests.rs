@@ -94,7 +94,7 @@ impl Fixture {
 fn inspect(layout: &Layout) {
     let root = layout.root();
     assert!(root.is_dir());
-    assert!(root.ends_with(layout.reference().relative()));
+    assert!(root.ends_with(layout.reference().unwrap().relative()));
     for (cargo, name) in [
         (layout.provisional(), "provisional"),
         (layout.final_form(), "final"),
@@ -185,8 +185,11 @@ fn independently_reserved_attempts_fix_distinct_complete_namespaces() {
                 let original = attempt.reference();
                 let original_root = attempt.root();
                 let layout = Layout::bind(attempt, fixture.store.graph_budget())?;
-                assert_eq!(layout.reference().execution(), original.execution());
-                assert_eq!(layout.reference().id(), original.id());
+                assert_eq!(
+                    layout.reference().unwrap().execution(),
+                    original.execution()
+                );
+                assert_eq!(layout.reference().unwrap().id(), original.id());
                 assert_eq!(layout.root(), original_root);
                 inspect(&layout);
                 drop(layout);
@@ -255,7 +258,7 @@ fn consuming_seal_transfers_cleanup_to_pending_without_relocating_paths() {
         .reserve(|attempt| {
             let layout = Layout::bind(attempt, fixture.store.graph_budget())?;
             inspect(&layout);
-            let reference = layout.reference();
+            let reference = layout.reference().unwrap();
             let root = layout.root().to_path_buf();
             let source = layout.final_form().source().to_path_buf();
             fs::write(&source, b"pub fn retained() {}\n").expect("fixed source writes");
@@ -769,4 +772,32 @@ fn published_resolution_data_round_trips_without_recapture_and_checks_controls()
     drop((first, second));
     fixture.store.retire_fixture().unwrap();
     fs::remove_dir_all(fixture.root).unwrap();
+}
+
+/// A layout over a directory of the project's own starts empty, whatever
+/// an earlier build left there, has no bundle and is never sealed, and its
+/// files stay once it goes: an expansion reads them after the resolution
+/// that built them is gone.
+#[test]
+fn a_project_directory_layout_starts_empty_and_keeps_its_files() {
+    let fixture = Fixture::open("directory");
+    let root = fixture.root.join("project/expand/resolution");
+    fs::create_dir_all(root.join("target/final")).unwrap();
+    fs::write(root.join("target/final/stale.rmeta"), b"earlier build").unwrap();
+    let budget = fixture.store.graph_budget();
+    let layout = Layout::directory(root.clone(), budget).expect("the directory binds");
+    assert!(!root.join("target/final/stale.rmeta").exists());
+    assert!(layout.reference().is_none());
+    for cargo in [layout.provisional(), layout.final_form()] {
+        assert!(cargo.target().is_dir() && cargo.build().is_dir());
+        assert_eq!(fs::read(cargo.config()).unwrap(), cargo.config_bytes());
+    }
+    let artifact = layout.final_form().target().join("built.rmeta");
+    fs::write(&artifact, b"built").unwrap();
+    assert!(matches!(
+        layout.seal(Box::from(*b"seal")),
+        Err(node::Error::State(_))
+    ));
+    assert_eq!(fs::read(&artifact).unwrap(), b"built");
+    fixture.retire();
 }

@@ -1,0 +1,34 @@
+// rawr
+// A crate's generic layer at the program's message, which a save maps
+// (`layered_mapped.rs`).
+
+use events::gauge;
+use events::layered::{self, Layer};
+
+enum Message {
+    Pressed,
+}
+
+struct Note;
+
+impl Layer<Message> for Note {
+    fn operate(&mut self, operation: &mut dyn gauge::Operation) {
+        let Message::Pressed = Message::Pressed;
+        operation.note("note");
+    }
+}
+
+fn main() {
+    let mut element: layered::Element<Note, Message> = layered::Element::new(Note);
+    // The level the save's map names from source, which the runner holds.
+    println!("{:?}", gauge::Level::Under);
+    println!("{:?}", element.collected());
+    // Under a test's live session, the program stays until the file
+    // `EVENTS_STOP` names exists, so a save restarts it.
+    if let Some(stop) = std::env::var_os("EVENTS_STOP") {
+        println!("waiting");
+        while !std::path::Path::new(&stop).exists() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}

@@ -31,7 +31,7 @@ use super::state::{Phase, State};
 /// The protocol's version, which `hello` says.
 const PROTOCOL: u64 = 1;
 /// Output kept for shells that attach later, oldest first out.
-pub(super) const OUTPUT: usize = rawr::teller::OUTPUT;
+pub(super) const OUTPUT: usize = rawr_runtime::teller::OUTPUT;
 
 /// The error a `program` request ends with when no program will answer it.
 pub const NOT_RUNNING: i64 = -32001;
@@ -216,7 +216,7 @@ struct Greeting {
     greeted: mpsc::Sender<()>,
 }
 
-/// The program's connection that tells its output (`rawr::teller::open`): it
+/// The program's connection that tells its output (`rawr_runtime::teller::open`): it
 /// keeps the last of it until the session asks for it with `listen`, then
 /// says `told` and tells each piece as it writes it.
 struct Teller {
@@ -346,7 +346,7 @@ pub fn record(event: &Value) {
 /// and tells it, except the program's stderr when the shell reads the
 /// run's stderr as rawr's own: that the session takes in place of the
 /// owner's stderr, and this answers `true`.
-pub fn output(stream: rawr::Output, bytes: &[u8]) -> bool {
+pub fn output(stream: rawr_runtime::Output, bytes: &[u8]) -> bool {
     OPEN.get().is_some_and(|inbox| inbox.copied(stream, bytes))
 }
 
@@ -431,13 +431,13 @@ impl Inbox {
     /// shell that started the run holds that output. Whether the session
     /// took them in place of the owner's own stream: the program's stderr,
     /// for a shell that reads the run's stderr as rawr's own.
-    fn copied(&self, stream: rawr::Output, bytes: &[u8]) -> bool {
-        let takes = self.program_stderr && matches!(stream, rawr::Output::Stderr);
+    fn copied(&self, stream: rawr_runtime::Output, bytes: &[u8]) -> bool {
+        let takes = self.program_stderr && matches!(stream, rawr_runtime::Output::Stderr);
         if self.handed && !takes {
             return false;
         }
         let stream = match stream {
-            rawr::Output::Stderr => "stderr",
+            rawr_runtime::Output::Stderr => "stderr",
             _ => "stdout",
         };
         let text = String::from_utf8_lossy(bytes);
@@ -1568,7 +1568,7 @@ mod tests {
     #[test]
     fn output_the_owner_copies_reaches_every_shell() {
         let (host, place) = host("copied", false);
-        host.0.copied(rawr::Output::Stdout, b"before\n");
+        host.0.copied(rawr_runtime::Output::Stdout, b"before\n");
         let shell = Shell::connect(&place.socket());
         let hello = greeted(&shell);
         assert!(says_output(&hello), "{hello}");
@@ -1576,7 +1576,7 @@ mod tests {
             hello["output"],
             json!([{ "stream": "stdout", "text": "before\n" }])
         );
-        host.0.copied(rawr::Output::Stderr, b"after\n");
+        host.0.copied(rawr_runtime::Output::Stderr, b"after\n");
         assert_eq!(
             shell.next(),
             json!({
@@ -1603,7 +1603,7 @@ mod tests {
         assert!(tells(&plain));
         let (handed, place) = host("tells-handed", true);
         assert!(!tells(&handed));
-        handed.0.copied(rawr::Output::Stdout, b"twice\n");
+        handed.0.copied(rawr_runtime::Output::Stdout, b"twice\n");
         let shell = Shell::connect(&place.socket());
         assert_eq!(greeted(&shell)["output"], json!([]));
         drop((plain, handed));
@@ -1625,8 +1625,8 @@ mod tests {
         );
         let shell = Shell::connect(&place.socket());
         greeted(&shell);
-        assert!(!handed.0.copied(rawr::Output::Stdout, b"out\n"));
-        assert!(handed.0.copied(rawr::Output::Stderr, b"err\n"));
+        assert!(!handed.0.copied(rawr_runtime::Output::Stdout, b"out\n"));
+        assert!(handed.0.copied(rawr_runtime::Output::Stderr, b"err\n"));
         assert_eq!(
             shell.next(),
             json!({

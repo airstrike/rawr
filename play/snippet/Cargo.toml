@@ -8,6 +8,3 @@ description = "How a Rawr snippet becomes a program, shared by the ?play server 
 repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
 
-[dependencies]
-# The facts of a snippet's parse, which say whether it is iced's.
-rawr = { path = "../.." }

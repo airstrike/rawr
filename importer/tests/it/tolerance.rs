@@ -5,11 +5,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::{ledger, model};
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -47,6 +47,7 @@ fn unrepresentable_anonymous_constants_reject_only_their_own_paths() {
         .expect("one unrepresentable item never fails the extraction");
     let graph = rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes");
+    let graph = graph.into_value();
 
     // A `char` constant is one the extractor cannot represent. A `bool` or
     // integer one is evaluated, so `lanes` and `switch` import (D464.6).
@@ -73,10 +74,7 @@ fn unrepresentable_anonymous_constants_reject_only_their_own_paths() {
     }
 }
 
-fn definition<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
-    name: &str,
-) -> &'a model::Definition {
+fn definition<'a>(graph: &'a rawr_import_model::api::Graph, name: &str) -> &'a model::Definition {
     let export = graph
         .exports()
         .find_map(|outcome| match outcome {
@@ -95,7 +93,7 @@ fn definition<'a>(
 }
 
 fn request(project: &Project, limits: &Limits) -> Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the test environment is sealable");

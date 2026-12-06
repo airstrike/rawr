@@ -5492,11 +5492,13 @@ fn a_store_over_its_recency_bound_evicts_the_oldest_unpinned_execution() {
             .join(runner.receipt().action().directory());
         (action, runner)
     };
-    let pinned = (0..3)
-        .map(|index| publish(format!("store-recency-pinned-{index}")))
-        .collect::<Vec<_>>();
-    store_growth_pin(&store, &pinned[0].1, crate::store::PinRole::LastGood);
-    store_growth_pin(&store, &pinned[1].1, crate::store::PinRole::Live);
+    // Each is pinned as it publishes: the store keeps one unpinned runner,
+    // so a runner published before its pin may evict an earlier one.
+    let last_good = publish("store-recency-pinned-0".into());
+    store_growth_pin(&store, &last_good.1, crate::store::PinRole::LastGood);
+    let live = publish("store-recency-pinned-1".into());
+    store_growth_pin(&store, &live.1, crate::store::PinRole::Live);
+    let pinned = vec![last_good, live, publish("store-recency-pinned-2".into())];
     let proof = evaluator
         .seal_read_set([pinned[2].1.receipt().read_set().clone()])
         .expect("the running closure seals");
@@ -5896,7 +5898,8 @@ fn a_store_keeps_each_current_schema_of_a_kind_and_evicts_older_ones() {
 #[test]
 fn a_resolved_entry_of_an_older_surface_schema_evicts() {
     const RESOLVED: u32 = crate::composition::RESOLVED_SCHEMA;
-    const OLDER: u32 = crate::composition::resolved_schema(crate::surface::SURFACE_SCHEMA - 1);
+    const OLDER: u32 =
+        crate::composition::resolved_schema(rawr_import_model::surface::SURFACE_SCHEMA - 1);
     let root = temporary("store-older-surface");
     let context = prepare_fixture(&root);
     let store = context.open_store().expect("the store opens");

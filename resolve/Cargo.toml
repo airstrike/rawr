@@ -1,0 +1,40 @@
+[package]
+name = "rawr-resolve"
+version = "0.5.24"
+rust-version = "1.95.0"
+edition = "2024"
+authors = ["Andy Terra"]
+description = "rawr's name resolution and checking of one program, and the compile error"
+homepage = "https://github.com/airstrike/rawr"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+readme = "../README.md"
+keywords = ["scripting", "scripting-language", "interpreter", "hot-reload"]
+categories = ["development-tools", "parser-implementations"]
+# Only one rawr-resolve is ever in a build, and its build script hands its
+# digest to rawr-package's (`DEP_RAWR_RESOLVE_DIGEST`).
+links = "rawr_resolve"
+
+[dependencies]
+# rawr's runtime, without its default features: rawr's `default` turns them
+# on, and a runner's manifest, which turns it off, keeps hashing at a
+# compile-time random number.
+rawr_runtime = { package = "rawr-runtime", version = "0.5.24", path = "../runtime", default-features = false }
+rawr_import_vocabulary = { package = "rawr-import-vocabulary", path = "../importer/vocabulary", optional = true }
+rawr_identity = { package = "rawr-identity", path = "../identity", optional = true }
+# A project's runner links this crate beside the project's own crates, and any
+# feature added here makes a second smallvec, with every crate above it.
+smallvec = { version = "1.7.0", default-features = false }
+serde = { version = "1.0.136", default-features = false, features = ["derive", "alloc"], optional = true }
+serde_json = { version = "1.0.45", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+rawr_runtime = { package = "rawr-runtime", path = "../runtime", default-features = false, features = ["test-fixtures"] }
+
+[features]
+## The checks of a program that uses Rust crates through rawr-import's
+## vocabulary, which this feature pulls in (D1170.6, D1171, D1172).
+rust-import = ["rawr_runtime/rust-import", "dep:rawr_import_vocabulary", "dep:rawr_identity", "dep:serde"]
+## The resolver's test helpers, as plain public items, for the tests of the
+## crates above it (D1176.5).
+test-fixtures = []

@@ -3,13 +3,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn path(root: &Path, key: crate::bridge::BuildRequestKey) -> PathBuf {
+pub(crate) fn path(root: &Path, key: rawr_import_model::bridge::BuildRequestKey) -> PathBuf {
     root.join(super::key::directory(key))
 }
 
 pub(crate) fn prepare(
     writer: &super::Writer,
-    key: crate::bridge::BuildRequestKey,
+    key: rawr_import_model::bridge::BuildRequestKey,
     incoming: u64,
 ) -> Result<PathBuf, Error> {
     let entry = path(writer.root(), key);

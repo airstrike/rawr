@@ -6,7 +6,10 @@
 //! extraction's builds it is. After each build, a unit no live record names
 //! goes. A record lives while its project's manifest is on disk, or the
 //! project's directory for a project with no manifest, and its format is
-//! this one; the next build of its key replaces it. Nothing goes by age.
+//! this one. A start's rounds build one key several times, the first round
+//! a plainer harness than the last, and every new project's start climbs
+//! the same way: the record keeps what each round of one start named, and
+//! the next start of the key replaces it (D986). Nothing goes by age.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,12 +20,25 @@ use serde::Serialize;
 
 use super::named::Named;
 
-/// One extraction build's key: what it builds, for which project.
+/// One extraction build's key: what it builds, for which project, and the
+/// start it is a round of ([`start`]).
 pub(crate) struct Key<'build> {
     pub(crate) project: &'build Path,
     pub(crate) build: Build,
     pub(crate) target: &'build str,
     pub(crate) profile: &'build str,
+    pub(crate) start: &'build str,
+}
+
+/// This process's start: every build it makes is a round of it.
+pub(crate) fn start() -> &'static str {
+    static START: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    START.get_or_init(|| {
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        format!("{}-{}", std::process::id(), since.as_nanos())
+    })
 }
 
 /// Which of a project's builds in the nightly directory a build is. Each
@@ -42,6 +58,10 @@ struct Record {
     /// The project's manifest, or the project's directory when it has none.
     manifest: PathBuf,
     named: BTreeSet<String>,
+    /// The start whose rounds named them; a record written before starts
+    /// were kept has none and is replaced by the next build.
+    #[serde(default)]
+    start: Option<String>,
 }
 
 /// The records' format. A record of another is read as gone.
@@ -67,6 +87,18 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
     }
     let records = shared.join(RECORDS);
     let manifest = key.project.join("Cargo.toml");
+    let own = records.join(format!("{}.json", key.digest()));
+    // An earlier round of this start named units a later round doesn't
+    // build, and the next project's start builds them again.
+    let mut named = named.hashes().map(str::to_owned).collect::<BTreeSet<_>>();
+    if let Some(earlier) = fs::read(&own)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
+        .filter(|record| record.version == VERSION)
+        .filter(|record| record.start.as_deref() == Some(key.start))
+    {
+        named.extend(earlier.named);
+    }
     let record = Record {
         version: VERSION,
         // A request may name a project directory with no manifest of its
@@ -76,9 +108,9 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
         } else {
             key.project.to_path_buf()
         },
-        named: named.hashes().map(str::to_owned).collect(),
+        named,
+        start: Some(key.start.to_owned()),
     };
-    let own = records.join(format!("{}.json", key.digest()));
     let written = serde_json::to_vec(&record).is_ok_and(|bytes| {
         let staged = own.with_extension(format!("json.{}", std::process::id()));
         fs::create_dir_all(&records)
@@ -91,6 +123,7 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
         return;
     }
     let mut live = BTreeSet::new();
+    let (mut records_live, mut records_gone) = (0_usize, 0_usize);
     for entry in fs::read_dir(&records).into_iter().flatten().flatten() {
         let path = entry.path();
         let record = fs::read(&path)
@@ -99,12 +132,18 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
             .filter(|record| record.version == VERSION)
             .filter(|record| record.manifest.exists());
         match record {
-            Some(record) => live.extend(record.named),
+            Some(record) => {
+                records_live += 1;
+                live.extend(record.named);
+            }
             None => {
+                records_gone += 1;
                 let _ = fs::remove_file(&path);
             }
         }
     }
+    // The crates whose units this prune removed, for a verbose run.
+    let mut removed = Vec::new();
     for profile in &profiles {
         // Each live unit of a crate may have an incremental directory, which
         // no message names: a crate keeps that many, its newest.
@@ -120,6 +159,9 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
                     continue;
                 };
                 if !live.contains(hash) {
+                    if directory == ".fingerprint" {
+                        removed.push(krate.clone());
+                    }
                     remove(&entry.path());
                 } else if directory == ".fingerprint" {
                     *crates.entry(krate).or_default() += 1;
@@ -156,6 +198,26 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
             }
         }
     }
+    if crate::progress::verbose() {
+        crate::progress::say(&format!(
+            "rawr-import: the nightly prune after a {} build kept what {records_live} records \
+             name, dropped {records_gone} records of projects that are gone, and removed \
+             {} units: {}",
+            key.build.name(),
+            removed.len(),
+            removed.join(", "),
+        ));
+    }
+}
+
+impl Build {
+    /// How a verbose line names this build.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Resolution => "resolution",
+            Self::Extraction => "extraction",
+        }
+    }
 }
 
 impl Key<'_> {
@@ -165,10 +227,7 @@ impl Key<'_> {
         let mut digest = sha2::Sha256::new();
         for part in [
             self.project.as_os_str().as_encoded_bytes(),
-            match self.build {
-                Build::Resolution => b"resolution".as_slice(),
-                Build::Extraction => b"extraction".as_slice(),
-            },
+            self.build.name().as_bytes(),
             self.target.as_bytes(),
             self.profile.as_bytes(),
         ] {
@@ -234,12 +293,17 @@ mod tests {
             fs::create_dir_all(project.join("target")).unwrap();
             fs::write(project.join("Cargo.toml"), b"").unwrap();
         }
+        // Each build here is a start of its own.
+        let starts = std::cell::Cell::new(0);
         let prune = |project: &Path, named: &[&[PathBuf; 2]]| {
+            starts.set(starts.get() + 1);
+            let start = format!("start-{}", starts.get());
             let key = super::Key {
                 project,
                 build: super::Build::Resolution,
                 target: "aarch64-apple-darwin",
                 profile: "dev",
+                start: &start,
             };
             super::prune(&shared, messages(named).as_bytes(), &key);
         };
@@ -302,5 +366,41 @@ mod tests {
         fs::remove_dir_all(&unmanifested).unwrap();
         prune(&second, &[&serde]);
         assert!(!exists(&toml) && exists(&serde));
+    }
+
+    /// A start's first round builds a plainer harness than its last, and
+    /// the next project's start builds that first round again: every
+    /// round's units stay, and the project's next start supersedes them.
+    #[test]
+    fn a_start_keeps_what_each_of_its_rounds_named() {
+        let root = crate::store::TestProject::new("rawr-deps-nightly-rounds");
+        let shared = root.path().join("nightly");
+        let profile = shared.join("aarch64-apple-darwin/debug");
+        for directory in ["deps", ".fingerprint", "build", "incremental"] {
+            fs::create_dir_all(profile.join(directory)).unwrap();
+        }
+        let project = root.path().join("a");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("Cargo.toml"), b"").unwrap();
+        let prune = |start: &str, named: &[&[PathBuf; 2]]| {
+            let key = super::Key {
+                project: &project,
+                build: super::Build::Resolution,
+                target: "aarch64-apple-darwin",
+                profile: "dev",
+                start,
+            };
+            super::prune(&shared, messages(named).as_bytes(), &key);
+        };
+        let exists = |unit: &[PathBuf; 2]| unit.iter().all(|path| path.exists());
+        let plain = unit(&profile, "cfg_if", 'a');
+        prune("first", &[&plain]);
+        let sourced = unit(&profile, "cfg_if", 'b');
+        prune("first", &[&sourced]);
+        assert!(exists(&plain) && exists(&sourced));
+        // The next start's own rounds supersede both.
+        let next = unit(&profile, "cfg_if", 'c');
+        prune("second", &[&next]);
+        assert!(!exists(&plain) && !exists(&sourced) && exists(&next));
     }
 }

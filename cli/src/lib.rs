@@ -16,6 +16,7 @@ pub mod cells;
 pub mod color;
 pub mod dap;
 pub mod diagnostic;
+pub mod env;
 pub mod events;
 #[cfg(unix)]
 pub mod gui;
@@ -105,6 +106,7 @@ pub fn main(arguments: Vec<OsString>) -> ExitCode {
             codex,
             path,
         }) => register(claude, codex, path),
+        Ok(Request::Env(request)) => environment(request),
         Ok(Request::Other) => forward(&arguments),
         Err(message) => {
             eprintln!(
@@ -128,7 +130,7 @@ pub fn target_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Strin
         .first()
         .is_some_and(|command| command == "run" || command == "check" || command == "test")
     {
-        let (selection, arguments) = rawr::project::cargo::features::Selection::take(arguments);
+        let (selection, arguments) = rawr_runtime::features::Selection::take(arguments);
         selection.select();
         arguments
     } else {
@@ -176,9 +178,12 @@ fn binary_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, String> {
         Some(index) => PathBuf::from(&arguments[index]),
         None => std::env::current_dir().map_err(|error| error.to_string())?,
     };
-    let binary =
-        rawr::project::Target::binary(&start, &name, &mut rawr::project::cargo::Answers::new())
-            .map_err(|error| error.to_string())?;
+    let binary = rawr_resolve::project::Target::binary(
+        &start,
+        &name,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .map_err(|error| error.to_string())?;
     Ok(arguments
         .into_iter()
         .enumerate()
@@ -288,8 +293,19 @@ enum Request {
         codex: bool,
         path: Option<PathBuf>,
     },
+    /// `rawr env [path]` and `rawr env local [path]`.
+    Env(EnvRequest),
     /// A command another binary may provide.
     Other,
+}
+
+/// What `rawr env` asks for.
+#[derive(Debug, Eq, PartialEq)]
+enum EnvRequest {
+    /// Which env the project at the path is in, and why.
+    Show(Option<PathBuf>),
+    /// A `.renv` at the workspace root of the project at the path.
+    Local(Option<PathBuf>),
 }
 
 /// What `rawr new` asks for.
@@ -489,11 +505,9 @@ fn parse_command(arguments: &[OsString]) -> Result<Request, String> {
         }),
         Some("-h" | "--help" | "help") => Ok(Request::Help),
         Some("-V" | "--version") => Ok(Request::Version),
-        Some("run" | "check" | "doctor" | "mcp" | "dap" | "lsp" | "tui" | "gui" | "init")
-            if asks_help =>
-        {
-            Ok(Request::Help)
-        }
+        Some(
+            "run" | "check" | "doctor" | "mcp" | "dap" | "lsp" | "tui" | "gui" | "init" | "env",
+        ) if asks_help => Ok(Request::Help),
         Some("run") => path(&arguments[1..]).map(|path| Request::Program {
             check: false,
             path,
@@ -521,6 +535,11 @@ fn parse_command(arguments: &[OsString]) -> Result<Request, String> {
         Some("tui") => parse_shell(&arguments[1..]).map(|(path, pid)| Request::Tui { path, pid }),
         Some("gui") => parse_shell(&arguments[1..]).map(|(path, pid)| Request::Gui { path, pid }),
         Some("init") => parse_init(&arguments[1..]),
+        Some("env") => match words.get(1).map(AsRef::as_ref) {
+            Some("local") => path(&arguments[2..]).map(EnvRequest::Local),
+            _ => path(&arguments[1..]).map(EnvRequest::Show),
+        }
+        .map(Request::Env),
         Some(word) if word.starts_with('-') => Err(format!("unknown argument `{word}`")),
         Some(_) if is_path(&arguments[0]) => path(arguments).map(|path| Request::Program {
             check: false,
@@ -575,7 +594,10 @@ fn help(installed: &[layer::Installed]) -> String {
          starting one when none is going\n  \
          rawr tui|gui --pid <pid>      Attach to the run of that pid, of several\n  \
          rawr init [--claude] [--codex] [path]\n                                \
-         Register `rawr mcp` in the project's agent config\n",
+         Register `rawr mcp` in the project's agent config\n  \
+         rawr env [path]               Say which env the project resolves and builds in, and why\n  \
+         rawr env local [path]         Give the project's workspace a local env, a `.renv`\n                                \
+         at its root with its own installed set and builds\n",
     );
     for binary in installed {
         help.push_str(&format!(
@@ -630,7 +652,7 @@ fn program(
     let loaded = base::load(
         path,
         base::Build::Program,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .and_then(|loaded| served(loaded, arguments, handed.as_ref()));
     match loaded {
@@ -648,7 +670,7 @@ fn on_web(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
     match base::load(
         path,
         base::Build::Program,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .and_then(|loaded| served(loaded, arguments, None))
     {
@@ -671,7 +693,7 @@ fn test(path: Option<&PathBuf>, arguments: &[OsString], options: &harness::Optio
     match base::load(
         path,
         base::Build::Test,
-        &mut rawr::project::cargo::Answers::new(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .and_then(|loaded| served(loaded, arguments, None))
     {
@@ -696,7 +718,7 @@ fn served(
     loaded: base::Loaded,
     arguments: &[OsString],
     handed: Option<&events::Handed>,
-) -> Result<Served, rawr::diagnostic::Report> {
+) -> Result<Served, rawr_runtime::diagnostic::Report> {
     let installed = layer::installed();
     let facts = loaded.sheet.facts();
     match layer::claimed(&installed, facts) {
@@ -715,8 +737,8 @@ fn served(
     }
     cells::tell("rawr", &loaded.cells);
     if let Some(known) = layer::known_claimant(facts) {
-        let report = rawr::diagnostic::Report::error(
-            rawr::diagnostic::code::FRAMEWORK_EXTENSION,
+        let report = rawr_runtime::diagnostic::Report::error(
+            rawr_runtime::diagnostic::code::FRAMEWORK_EXTENSION,
             format!(
                 "this program uses {}, which {} serves, and it is not installed",
                 known.manifest.claims.reason(facts).unwrap_or_default(),
@@ -776,12 +798,12 @@ pub fn run_once(loaded: base::Loaded) -> ExitCode {
         Err(base::Failed::Panic(report)) => {
             // What a Cargo-built program prints when it panics, with the
             // note on backtraces unless a thread's panic printed it first.
-            program_stderr(&rawr::diagnostic::hooked(&report, "main"));
+            program_stderr(&rawr_runtime::diagnostic::hooked(&report, "main"));
             // A profile's `panic = "abort"` aborts the process, as the
             // binary Cargo builds with it does.
-            if panic == rawr::project::cargo::Panic::Abort {
+            if panic == rawr_resolve::project::cargo::Panic::Abort {
                 #[cfg(unix)]
-                rawr::teller::finish();
+                rawr_runtime::teller::finish();
                 std::process::abort();
             }
             // Rust's exit status for a panic.
@@ -795,7 +817,7 @@ pub fn run_once(loaded: base::Loaded) -> ExitCode {
 fn program_stderr(text: &str) {
     eprint!("{text}");
     #[cfg(unix)]
-    rawr::teller::tell(rawr::Output::Stderr, text);
+    rawr_runtime::teller::tell(rawr_runtime::Output::Stderr, text);
 }
 
 /// `rawr new --help`: the usage and the templates installed binaries offer.
@@ -908,7 +930,7 @@ fn doctor(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
             ),
         }
     }
-    match base::discover(path, &mut rawr::project::cargo::Answers::new()) {
+    match base::discover(path, &mut rawr_resolve::project::cargo::Answers::new()) {
         Ok(target) => println!("program: {}", target.source().path().display()),
         Err(report) => {
             println!("program: none found");
@@ -975,7 +997,7 @@ fn forward(arguments: &[OsString]) -> ExitCode {
 fn hand_off(binary: &Path, arguments: &[OsString], handed: Option<&events::Handed>) -> ExitCode {
     let mut command = Command::new(binary);
     command.args(arguments);
-    rawr::project::cargo::features::Selection::selected().hand(&mut command);
+    rawr_runtime::features::Selection::selected().hand(&mut command);
     color::hand(&mut command);
     #[cfg(not(unix))]
     let _ = handed;
@@ -1006,7 +1028,7 @@ fn hand_off(binary: &Path, arguments: &[OsString], handed: Option<&events::Hande
     }
 }
 
-fn failure(report: &rawr::diagnostic::Report) -> ExitCode {
+fn failure(report: &rawr_runtime::diagnostic::Report) -> ExitCode {
     diagnostic::emit(report);
     ExitCode::FAILURE
 }
@@ -1054,6 +1076,29 @@ fn language(path: Option<PathBuf>) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{}: rawr lsp: {error}", color::label(color::Level::Error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `rawr env`: say which env the project is in, or give its workspace a
+/// `.renv`.
+fn environment(request: EnvRequest) -> ExitCode {
+    let said = match request {
+        EnvRequest::Show(path) => {
+            env::Project::find(path.as_deref()).map(|project| project.describe().to_string())
+        }
+        EnvRequest::Local(path) => env::Project::find(path.as_deref())
+            .and_then(env::Project::make_local)
+            .map(|made| made.to_string()),
+    };
+    match said {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{}: rawr env: {error}", color::label(color::Level::Error));
             ExitCode::FAILURE
         }
     }
@@ -1127,6 +1172,21 @@ mod tests {
 
     fn request(words: &[&str]) -> Result<Request, String> {
         parse(&words.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn env_and_env_local_take_a_path() {
+        use super::EnvRequest;
+        assert_eq!(request(&["env"]), Ok(Request::Env(EnvRequest::Show(None))));
+        assert_eq!(
+            request(&["env", "local", "app"]),
+            Ok(Request::Env(EnvRequest::Local(Some(PathBuf::from("app")))))
+        );
+        assert_eq!(
+            request(&["env", "app"]),
+            Ok(Request::Env(EnvRequest::Show(Some(PathBuf::from("app")))))
+        );
+        assert_eq!(request(&["env", "--help"]), Ok(Request::Help));
     }
 
     #[test]

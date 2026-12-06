@@ -430,10 +430,14 @@ fn recover_unrooted(store: &Path, budget: &mut recovery::Budget) -> Result<bool,
 /// holds the build outputs it relocated or the executable it built (#577).
 /// A retired runner takes its generation with it (`generation`), so the
 /// other kinds are kept as long as a kept runner's generation is (#1358).
+/// Each kind keeps its newest alone: a resolution holds its relocated
+/// check outputs and extraction tables, about 700 MB for iced, and each
+/// demand round of a cold start publishes one, so keeping four held about
+/// 3 GB in the project before its first bind; a runner holds its floor.
 pub(super) const KEPT: [(Kind, usize); 3] = [
-    (Kind::Resolution, 4),
-    (Kind::Runner, 4),
-    (Kind::NativeProduct, 4),
+    (Kind::Resolution, 1),
+    (Kind::Runner, 1),
+    (Kind::NativeProduct, 1),
 ];
 
 /// The executed kinds with none kept unrooted: what [`retire_superseded`]
@@ -1026,9 +1030,10 @@ fn generation(
 }
 
 /// The schema each executed kind's current value has. Every bundle is one of
-/// these values' executions, and each schema folds in the versions its key
-/// carries, so a bundle of these kinds with another schema is one no current
-/// lookup reaches (#577).
+/// these values' executions, and each schema folds in the format versions
+/// its key carries, so a bundle of these kinds with another schema is one no
+/// current lookup reaches (#577). A runner another generator wrote has the
+/// current schema and goes by the bind, idle and size rules (D1179).
 fn current_execution(kind: Kind) -> Option<u32> {
     #[cfg(feature = "rustc-driver")]
     use crate::node::Value as _;
@@ -1043,9 +1048,11 @@ fn current_execution(kind: Kind) -> Option<u32> {
 }
 
 /// The schemas each plain kind's current values have. These kinds have no
-/// bundle, and each schema folds in the versions its action key carries, so
-/// an action of these kinds with another schema is one no current lookup
-/// reaches. A kind that holds several value types has each one's (#630,
+/// bundle, and each schema folds in the format versions its action key
+/// carries, so an action of these kinds with another schema is one no
+/// current lookup reaches. An overlay another generator wrote has the
+/// current schema and goes by the settle, bind, idle and size rules
+/// (D1179). A kind that holds several value types has each one's (#630,
 /// #631).
 fn current_plain(kind: Kind) -> Option<&'static [u32]> {
     use crate::node::Value as _;
@@ -1056,7 +1063,7 @@ fn current_plain(kind: Kind) -> Option<&'static [u32]> {
         Kind::Api => Some(&[crate::api::cached::Product::SCHEMA]),
         Kind::Generic => Some(&[crate::classify::cached::Product::SCHEMA]),
         Kind::Facade => Some(&[crate::surface::facade::cached::Product::SCHEMA]),
-        Kind::Overlay => Some(&[crate::bridge::generate::cached::SCHEMA]),
+        Kind::Overlay => Some(&[crate::runner::overlay::SCHEMA]),
         Kind::Profile => Some(&[crate::profile::cached::Product::SCHEMA]),
         Kind::ProfileProof => Some(&[
             crate::profile::demand::cached::Product::SCHEMA,

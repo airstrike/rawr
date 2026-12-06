@@ -1,11 +1,12 @@
 //! Proof-to-application transformation, independent of native compiler feedback.
 
-use sha2::{Digest as _, Sha256};
-
 use super::{call, resolve, scope, Catalog};
-use crate::api::{identity, model};
-use crate::classify::representability::{convert, ownership, signature};
-use crate::surface::application::{Application, Call, Expression, Invocation, Path, Type};
+use rawr_identity::ownership;
+use rawr_import_vocabulary::api::{identity, model};
+use rawr_import_vocabulary::classify::representability::{convert, signature};
+use rawr_import_vocabulary::surface::application::{
+    Application, Call, Expression, Invocation, Parts, Path, Type,
+};
 
 /// Why a lowering call has no application: Rust rejects it, Rust finds it
 /// ambiguous, or the closed rules cannot decide.
@@ -107,7 +108,7 @@ impl Catalog<'_> {
                     .values()
                     .flat_map(|partition| &partition.preludes)
                     .find(|prelude| {
-                        crate::surface::identity::Definition::of(&prelude.module) == *module
+                        rawr_import_vocabulary::surface::identity::of(&prelude.module) == *module
                             && prelude.edition.as_ref() == proof.scope().edition()
                     })
                     .ok_or(Error::Unsupported("effective prelude domain is absent"))?;
@@ -121,8 +122,7 @@ impl Catalog<'_> {
                 )
             }
         };
-        let mut invocation = Invocation {
-            identity: [0; 32],
+        let invocation = Invocation::new(Parts {
             proof: *proof.fingerprint(),
             catalog: self.fingerprint,
             source: proof.scope().request.source,
@@ -130,7 +130,7 @@ impl Catalog<'_> {
             call,
             declaration: proof.declaration(),
             export,
-            origin: crate::classify::representability::origin::Set::new(
+            origin: rawr_import_vocabulary::classify::representability::origin::Set::new(
                 definition.span().clone(),
                 definition.span().clone(),
             ),
@@ -147,15 +147,9 @@ impl Catalog<'_> {
                 .traits()
                 .map(|trait_| trait_.path.clone())
                 .collect(),
-        };
-        let mut identity = Sha256::new();
-        identity.update(b"rawr.import.applicability.application/v1");
-        identity.update(
-            serde_json::to_vec(&invocation)
-                .map_err(|_| Error::Unsupported("application encoding failed"))?,
-        );
-        invocation.identity = identity.finalize().into();
-        Ok(Application { invocation })
+        })
+        .map_err(|_| Error::Unsupported("application encoding failed"))?;
+        Ok(Application::new(invocation))
     }
 
     /// Prove one lowering call in its source scope and classify it. Only
@@ -218,7 +212,7 @@ impl Catalog<'_> {
             .map(|(key, _)| key.root_alias())
             .collect::<std::collections::BTreeSet<_>>();
         let mut traits = Vec::new();
-        let mut push = |definition: crate::surface::identity::Definition, path: Path| {
+        let mut push = |definition: rawr_identity::Definition, path: Path| {
             let is_trait = self
                 .identities
                 .get(&definition)
@@ -254,7 +248,7 @@ impl Catalog<'_> {
                         && segments[..module.len()] == module[..]
                     {
                         push(
-                            crate::surface::identity::Definition::of(target),
+                            rawr_import_vocabulary::surface::identity::of(target),
                             std::iter::once(root.clone())
                                 .chain(segments.iter().map(|segment| (*segment).into()))
                                 .collect(),

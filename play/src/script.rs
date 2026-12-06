@@ -26,7 +26,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use rawr::project::frontmatter;
+use rawr_runtime::frontmatter;
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::approved::{self, Approved, Refusal};
@@ -117,7 +117,7 @@ impl<'source> Script<'source> {
             Err(_) => return None,
         };
         let block = lead.frontmatter?;
-        let marked = rawr::project::marker::is_marked(source);
+        let marked = rawr_resolve::project::marker::is_marked(source);
         let start = if marked {
             source[lead.source..]
                 .find('\n')
@@ -417,24 +417,24 @@ fn manifest_report(source: &str, message: &str, span: std::ops::Range<usize>) ->
             .chars()
             .count()
             + 1;
-        rawr::Position::new(
+        rawr_runtime::Position::new(
             u16::try_from(line).unwrap_or(u16::MAX),
             u16::try_from(column).unwrap_or(u16::MAX),
         )
     };
-    let span = rawr::Span::new(position(span.start), position(span.end));
-    let report = rawr::diagnostic::Source::new(SOURCE_NAME, source)
+    let span = rawr_runtime::Span::new(position(span.start), position(span.end));
+    let report = rawr_runtime::diagnostic::Source::new(SOURCE_NAME, source)
         .map_err(|_| ())
         .and_then(|evidence| {
-            rawr::diagnostic::Report::error(
-                rawr::diagnostic::code::ENVIRONMENT_PACKAGE_MANIFEST,
+            rawr_runtime::diagnostic::Report::error(
+                rawr_runtime::diagnostic::code::ENVIRONMENT_PACKAGE_MANIFEST,
                 message.to_owned(),
             )
             .primary(evidence, span, None)
             .map_err(drop)
         });
     match report {
-        Ok(report) => rawr::diagnostic::render(&report.finish())
+        Ok(report) => rawr_runtime::diagnostic::render(&report.finish())
             .trim_end()
             .to_owned(),
         Err(()) => format!("error: {message}"),

@@ -5,19 +5,19 @@ use crate::node;
 pub(crate) mod pair;
 use crate::node::staging::{Outcome, Owned, Recipe};
 use crate::profile::demand::cached::{self, GeneratedProduct, Product};
-use crate::profile::{Demand, Error, Proof};
 pub use pair::Pair;
+use rawr_import_model::profile::{Demand, Proof};
 
 #[cfg(test)]
 mod tests;
 
 /// Reuse or compose the audited profile outputs, making them current before
 /// the caller enters runner request construction and its actual consumers.
-pub fn evaluate<T: crate::profile::trusted::Operations>(
-    adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+pub fn evaluate<T: rawr_import_model::profile::trusted::Operations>(
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    contract: &node::Evaluated<rawr_import_model::profile::Contract>,
     checked: &crate::checked::Cached,
-) -> Result<(Demand, Proof), Error> {
+) -> crate::Result<(node::Evaluated<Demand>, node::Evaluated<Proof>)> {
     let parent = checked.node_chain();
     evaluate_parts(
         adapter,
@@ -33,11 +33,11 @@ pub fn evaluate<T: crate::profile::trusted::Operations>(
 }
 
 /// Continue from authenticated historical checked output under its original account.
-pub fn evaluate_retained<T: crate::profile::trusted::Operations>(
-    adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+pub fn evaluate_retained<T: rawr_import_model::profile::trusted::Operations>(
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    contract: &node::Evaluated<rawr_import_model::profile::Contract>,
     checked: &crate::checked::Retained,
-) -> Result<(Demand, Proof), Error> {
+) -> crate::Result<(node::Evaluated<Demand>, node::Evaluated<Proof>)> {
     evaluate_parts(
         adapter,
         contract,
@@ -50,11 +50,11 @@ pub fn evaluate_retained<T: crate::profile::trusted::Operations>(
 }
 
 /// Retain generated outputs until the trusted runner consumes its harness.
-pub fn prepare_retained<T: crate::profile::trusted::Operations>(
-    adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+pub fn prepare_retained<T: rawr_import_model::profile::trusted::Operations>(
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    contract: &node::Evaluated<rawr_import_model::profile::Contract>,
     checked: &crate::checked::Retained,
-) -> Result<Pair, Error> {
+) -> crate::Result<Pair> {
     evaluate_parts(
         adapter,
         contract,
@@ -70,22 +70,21 @@ pub fn prepare_retained<T: crate::profile::trusted::Operations>(
     clippy::too_many_arguments,
     reason = "exact historical checked data and original ancestry travel together"
 )]
-fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
-    adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+fn evaluate_parts<T: rawr_import_model::profile::trusted::Operations, O: pair::Output>(
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
+    evaluated: &node::Evaluated<rawr_import_model::profile::Contract>,
     context: &crate::context::Context,
     initial: &node::read_set::Retention,
     input: node::staging::Input<'_>,
     fingerprint: [u8; 32],
     payload: &[u8],
-) -> Result<O, Error> {
+) -> crate::Result<O> {
+    let contract = evaluated.value();
     assert!(
         adapter.identity() == contract.identity() && adapter.version() == contract.version(),
         "the profile demanding hooks is not the one that classified the contract"
     );
-    let profile_parent = contract
-        .node_chain()
-        .expect("the profile's contract has no node");
+    let profile_parent = evaluated.chain();
     initial
         .covers_parents(std::slice::from_ref(profile_parent.current_parent()))
         .map_err(node_error)?;
@@ -112,7 +111,7 @@ fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
             let parts = demand
                 .value()
                 .owned(contract, fingerprint, payload)
-                .map_err(Error::fresh)?;
+                .map_err(rawr_import_model::profile::Error::fresh)?;
             let recipe = generated_recipe(context, adapter, demand, parts.value())?;
             let generated = recipe.lookup_owned(&evaluator).map_err(node_error)?;
             Some((recipe, generated, parts))
@@ -127,7 +126,7 @@ fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
             let proof = generated
                 .value()
                 .owned(parts.value(), lifecycle)
-                .map_err(Error::fresh)?;
+                .map_err(rawr_import_model::profile::Error::fresh)?;
             let retained_demand = initial.extend_current(&demand).map_err(node_error)?;
             let retained_generated = retained_demand
                 .extend_current(&generated)
@@ -202,12 +201,12 @@ fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
     }
 }
 
-fn generated_recipe<T: crate::profile::trusted::Operations>(
+fn generated_recipe<T: rawr_import_model::profile::trusted::Operations>(
     context: &crate::context::Context,
-    adapter: &crate::profile::trusted::Adapter<T>,
+    adapter: &rawr_import_model::profile::trusted::Adapter<T>,
     parent: &Owned<Product>,
     demand: &Demand,
-) -> Result<Recipe<GeneratedProduct>, Error> {
+) -> crate::Result<Recipe<GeneratedProduct>> {
     Recipe::from_inputs(
         context,
         &[parent.input()],
@@ -227,25 +226,34 @@ fn finish(
     context: &crate::context::Context,
     demand: node::Validated<Product>,
     generated: node::Validated<GeneratedProduct>,
-    parts: crate::profile::demand::Parts,
-    proof: crate::profile::Parts,
+    parts: rawr_import_model::profile::demand::Parts,
+    proof: rawr_import_model::profile::Parts,
     retained_demand: node::read_set::Retention,
     retained_generated: node::read_set::Retention,
-) -> Result<(Demand, Proof), Error> {
-    let demand_chain = node::Chain::validated_retained(context.clone(), &demand, retained_demand)
-        .map_err(node_error)?;
-    let generated_chain =
-        node::Chain::validated_retained(context.clone(), &generated, retained_generated)
-            .map_err(node_error)?;
-    Ok((
-        parts.into_current(demand_chain),
-        proof.into_current(generated_chain),
-    ))
+) -> crate::Result<(node::Evaluated<Demand>, node::Evaluated<Proof>)> {
+    let demand = node::Evaluated::validated_retained(
+        context.clone(),
+        &demand,
+        retained_demand,
+        parts.into_demand(),
+    )
+    .map_err(node_error)?;
+    let proof = node::Evaluated::validated_retained(
+        context.clone(),
+        &generated,
+        retained_generated,
+        proof.into_proof(),
+    )
+    .map_err(node_error)?;
+    Ok((demand, proof))
 }
 
 fn failure(error: impl std::fmt::Display) -> node::Error {
     node::Error::Transform(error.to_string().into_boxed_str())
 }
-fn node_error(error: node::Error) -> Error {
-    Error::Node(Box::new(error))
+fn node_error(source: node::Error) -> crate::Error {
+    crate::Error::Node {
+        operation: "profile demand and generation",
+        source: Box::new(source),
+    }
 }

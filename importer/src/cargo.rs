@@ -12,15 +12,15 @@ use sha2::Digest as _;
 use sha2::Sha256;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table, Value};
 
-pub use crate::limits::Limits;
-use crate::limits::JSON_BYTES;
+use crate::process::{self, Native, ProductionReplay, Program, ToolPaths};
+use crate::{Error, Result};
+pub use rawr_import_vocabulary::limits::Limits;
+use rawr_import_vocabulary::limits::JSON_BYTES;
 #[cfg(all(test, feature = "rustc-driver"))]
-use crate::limits::{
+use rawr_import_vocabulary::limits::{
     CANONICAL_BYTES, CANONICAL_ITEMS, CLASSIFIED_CONTRACT_BYTES, CLASSIFIED_CONTRACT_ITEMS,
     INPUT_PROOF_BYTES, ITEMS, RETAINED_GRAPH_BYTES, RETAINED_GRAPH_ITEMS,
 };
-use crate::process::{self, Native, ProductionReplay, Program, ToolPaths};
-use crate::{Error, Result};
 
 pub mod config;
 pub(crate) mod execution;
@@ -28,9 +28,10 @@ pub(crate) mod internal;
 mod lease;
 pub(crate) mod messages;
 pub mod resolution;
+#[cfg(feature = "rustc-driver")]
+pub use resolution::owner::Expander;
 pub mod toolchain;
 pub mod unit;
-#[doc(hidden)]
 pub mod universe;
 #[cfg(test)]
 mod workspace_tests;
@@ -51,7 +52,7 @@ const HARNESS_VERSION: &str = "0.0.0";
 const HARNESS_EDITION: &str = "2024";
 /// The harness table that holds Rawr's own crate, which the generated
 /// runner moves to its `[dependencies]`.
-pub(crate) const BUILD_DEPENDENCIES: &str = "build-dependencies";
+pub const BUILD_DEPENDENCIES: &str = "build-dependencies";
 const PROFILE_DEFAULT: &str = "dev";
 /// Physical bound on the directory entries swept when retiring stale
 /// temporaries from a Rawr-owned resolution harness. Fixed at the 4,096 figure
@@ -59,7 +60,7 @@ const PROFILE_DEFAULT: &str = "dev";
 /// finite-work ceiling over a directory Rawr owns, not an input measure, so it
 /// never follows the `packages` figure.
 const HARNESS_ENTRIES: usize = 4_096;
-const _: () = assert!(JSON_BYTES <= process::CAPTURE_BYTES);
+const _: () = assert!(JSON_BYTES <= rawr_import_vocabulary::limits::process::CAPTURE_BYTES);
 const LEASE_FILE: &str = ".resolution.lock";
 const AUTHORITATIVE_TARGET_DIRECTORY: &str = "authoritative-target";
 // 2: the build runs in the shared build directory and relocates what it reads.
@@ -213,8 +214,9 @@ pub struct Builder {
     dependencies: Vec<config::Dependency>,
     policy: Option<crate::extract::Policy>,
     universe: Option<universe::Catalog>,
-    demand: std::collections::BTreeSet<DemandPath>,
+    demand: std::collections::BTreeMap<Box<[Box<str>]>, rawr_import_model::crate_demand::Level>,
     recorded: Vec<PathBuf>,
+    called: Vec<PathBuf>,
     /// Packages the request's `[patch]` names a path for.
     patches: Vec<Patch>,
 }
@@ -228,8 +230,13 @@ struct Patch {
     directory: PathBuf,
 }
 
-/// One Rust path Rawr names, root alias first.
-pub(crate) type DemandPath = Box<[Box<str>]>;
+/// One Rust path Rawr names, root alias first, and how much of what it
+/// names the probe reads (D1127.1).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
+pub(crate) struct DemandPath {
+    pub(crate) path: Box<[Box<str>]>,
+    pub(crate) level: rawr_import_model::crate_demand::Level,
+}
 
 /// A canonical root/config/dependency/target/toolchain request proof.
 pub struct Request {
@@ -239,6 +246,10 @@ pub struct Request {
     project_root: PathBuf,
     cache_root: PathBuf,
     authority: Authority,
+    /// The env's installed set, which a resolution with no lock of the
+    /// project's starts from (D1153.2). Empty for a project with a lock or a
+    /// local env.
+    installed: rawr_location::env::Installed,
     inputs: Box<[Input]>,
     config: config::Provenance,
     toolchain: toolchain::Requirement,
@@ -255,16 +266,26 @@ pub struct Request {
     /// The generated crates whose check records the native instances of
     /// marked generics, by their manifest directories (D866).
     recorded: Box<[PathBuf]>,
+    /// The crates whose check records each call of their generic bodies
+    /// beside their artifacts, by their manifest directories: every linked
+    /// copy, whenever a start has linked crates (D1131.1, D1135.1).
+    called: Box<[PathBuf]>,
     /// The record the generated crates' table was written from, when a
     /// new one is to stop the build before its probe (D869). It is no
     /// input of the product: a build that records the same one goes on.
     #[cfg(feature = "rustc-driver")]
-    kept: Option<crate::record::Record>,
+    kept: Option<rawr_import_model::record::Record>,
     /// The bodies the generated crates' trampolines were written with,
     /// when a check that has them written again is to stop the build
     /// before its probe (#1807). It is no input of the product either.
     #[cfg(feature = "rustc-driver")]
-    bodies: Option<crate::uses::Bodies>,
+    bodies: Option<rawr_import_model::uses::Bodies>,
+    /// Whether a crate `called` names had no cell when the program was
+    /// loaded, so the build stops after its check, before the probe, and
+    /// the prepared set is computed from the rows it wrote (D1132.1). It
+    /// is no input of the product either.
+    #[cfg(feature = "rustc-driver")]
+    calls_missing: bool,
     /// The shared tables' replays the owner of this request kept from its
     /// last round (#1845). They are no input of the product: a replay is
     /// taken only for the same table and demand.
@@ -294,13 +315,25 @@ impl Prepared {
     /// (#593): its target, its dependencies' directories and the selected
     /// crates' artifacts. `None` when shared bindings answered it, so no
     /// nightly build ran, or it selected no crate.
-    pub fn expansion_basis(&self) -> Option<crate::expand::Basis> {
+    pub fn expansion_basis(&self) -> Option<rawr_import_vocabulary::expand::Basis> {
         match &self.owner {
             resolution::owner::Resolved::Owner(owner) => {
-                Some(crate::expand::Basis::of(owner.expansion()))
+                Some(crate::expand::launch::basis(owner.expansion()))
                     .filter(|basis| !basis.externs.is_empty())
             }
             resolution::owner::Resolved::Shared(_) | resolution::owner::Resolved::Recorded(_) => {
+                None
+            }
+        }
+    }
+
+    /// What a crate macro's expansion runs against when shared bindings
+    /// answered this resolution: its harness, built again once an
+    /// expansion needs it. `None` for one that kept its own build.
+    pub fn expander(&self) -> Option<Expander> {
+        match &self.owner {
+            resolution::owner::Resolved::Shared(shared) => Some(shared.expander()),
+            resolution::owner::Resolved::Owner(_) | resolution::owner::Resolved::Recorded(_) => {
                 None
             }
         }
@@ -316,7 +349,7 @@ impl Prepared {
     /// # Errors
     ///
     /// A record can't be read.
-    pub fn recorded_instances(&self) -> std::io::Result<Option<crate::record::Record>> {
+    pub fn recorded_instances(&self) -> std::io::Result<Option<rawr_import_model::record::Record>> {
         let owner = match &self.owner {
             resolution::owner::Resolved::Owner(owner) => owner,
             resolution::owner::Resolved::Shared(_) => return Ok(None),
@@ -324,14 +357,26 @@ impl Prepared {
                 return Ok(Some(stopped.instances.clone()));
             }
         };
-        let basis = crate::expand::Basis::of(owner.expansion());
+        let basis = crate::expand::launch::basis(owner.expansion());
         let mut instances = Vec::new();
         for (_, artifact, _) in basis.externs.iter() {
-            if let Some(record) = crate::record::Record::read(Path::new(&**artifact))? {
+            if let Some(record) = rawr_import_model::record::Record::read(Path::new(&**artifact))? {
                 instances.extend_from_slice(record.instances());
             }
         }
-        Ok(Some(crate::record::Record::new(instances)))
+        Ok(Some(rawr_import_model::record::Record::new(instances)))
+    }
+
+    /// The rows of each call of the generic bodies of the crates whose
+    /// cells were missing, by each unit's package id, as the build that
+    /// stopped for them wrote them beside each unit's artifact (D1132.2).
+    /// A fresh unit keeps the rows its last check wrote. `None` when the
+    /// build didn't stop for them.
+    pub fn recorded_calls(&self) -> Option<&[(Box<str>, String)]> {
+        match &self.owner {
+            resolution::owner::Resolved::Recorded(stopped) => stopped.calls.as_deref(),
+            resolution::owner::Resolved::Owner(_) | resolution::owner::Resolved::Shared(_) => None,
+        }
     }
 
     /// What native code uses of the marked modules, as this run's check
@@ -343,11 +388,11 @@ impl Prepared {
     /// # Errors
     ///
     /// A record can't be read.
-    pub fn recorded_uses(&self) -> std::io::Result<Option<crate::uses::Uses>> {
+    pub fn recorded_uses(&self) -> std::io::Result<Option<rawr_import_model::uses::Uses>> {
         match &self.owner {
             resolution::owner::Resolved::Owner(owner) => {
-                let basis = crate::expand::Basis::of(owner.expansion());
-                crate::uses::Uses::recorded(basis.artifacts())
+                let basis = crate::expand::launch::basis(owner.expansion());
+                rawr_import_model::uses::Uses::recorded(basis.artifacts())
             }
             resolution::owner::Resolved::Shared(_) => Ok(None),
             resolution::owner::Resolved::Recorded(stopped) => Ok(stopped.uses.clone()),
@@ -356,7 +401,7 @@ impl Prepared {
 
     /// Keep in `kept` the shared tables' replays this preparation read,
     /// for its next round (#1845).
-    pub fn keep_tables(&mut self, kept: &mut crate::api::Kept) {
+    pub fn keep_tables(&mut self, kept: &mut crate::api::retained::Kept) {
         if let resolution::owner::Resolved::Shared(shared) = &mut self.owner
             && let Some(tables) = shared.take_tables()
         {
@@ -371,7 +416,7 @@ impl Prepared {
     }
 
     /// Publish this currently validated owner through the extraction API node.
-    pub fn publish(self, limits: &Limits) -> Result<crate::api::Graph<crate::api::Extracted>> {
+    pub fn publish(self, limits: &Limits) -> Result<crate::api::fresh::Fresh> {
         match self.owner {
             resolution::owner::Resolved::Owner(owner) => owner.publish(limits),
             resolution::owner::Resolved::Shared(_) => {
@@ -382,7 +427,7 @@ impl Prepared {
     }
 
     /// Retain API data for audited classification before its current consumer union.
-    pub fn retain_api(self, limits: &Limits) -> Result<crate::api::Continuation> {
+    pub fn retain_api(self, limits: &Limits) -> Result<crate::api::retained::Continuation> {
         match self.owner {
             resolution::owner::Resolved::Owner(owner) => owner.retain_api(limits),
             resolution::owner::Resolved::Shared(shared) => (*shared).retain_api(limits),
@@ -504,6 +549,11 @@ impl CompletedHarness {
                     self.toolchain.rustc_commit(),
                     self.toolchain.host(),
                     &request.target,
+                    &request.config.rustflags(
+                        &request.project_root,
+                        self.toolchain.native_paths().1,
+                        &request.target,
+                    ),
                 )
                 .into_iter()
                 // A closure that runs a build script may give the nightly
@@ -594,7 +644,10 @@ impl Built {
     fn recorded(
         &self,
         limits: &Limits,
-    ) -> Option<(crate::record::Record, Option<crate::uses::Uses>)> {
+    ) -> Option<(
+        rawr_import_model::record::Record,
+        Option<rawr_import_model::uses::Uses>,
+    )> {
         let mut allocation = crate::extract::Allocation::new(limits);
         let selected = self
             .build
@@ -602,14 +655,25 @@ impl Built {
             .ok()?;
         let mut instances = Vec::new();
         for artifact in &selected {
-            if let Some(record) = crate::record::Record::read(&artifact.rmeta).ok()? {
+            if let Some(record) = rawr_import_model::record::Record::read(&artifact.rmeta).ok()? {
                 instances.extend_from_slice(record.instances());
             }
         }
-        let uses =
-            crate::uses::Uses::recorded(selected.iter().map(|artifact| artifact.rmeta.as_path()))
-                .ok()?;
-        Some((crate::record::Record::new(instances), uses))
+        let uses = rawr_import_model::uses::Uses::recorded(
+            selected.iter().map(|artifact| artifact.rmeta.as_path()),
+        )
+        .ok()?;
+        Some((rawr_import_model::record::Record::new(instances), uses))
+    }
+}
+
+#[cfg(feature = "rustc-driver")]
+impl Built {
+    /// The rows each unit's check wrote beside its artifact (D1132.2), by
+    /// its package id: every unit of the build, so a crate the program
+    /// reaches only through another has its rows too.
+    fn recorded_calls(&self) -> std::io::Result<Vec<(Box<str>, String)>> {
+        self.build.recorded_calls()
     }
 }
 
@@ -733,8 +797,8 @@ impl Role {
     /// manifest class, and a lock is the lock class a large graph needs.
     const fn bytes(self) -> usize {
         match self {
-            Self::Manifest => process::TAIL_BYTES,
-            Self::Lock => process::CAPTURE_BYTES,
+            Self::Manifest => rawr_import_vocabulary::limits::process::TAIL_BYTES,
+            Self::Lock => rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         }
     }
 }
@@ -868,8 +932,9 @@ impl Request {
             dependencies: Vec::new(),
             policy: None,
             universe: None,
-            demand: std::collections::BTreeSet::new(),
+            demand: std::collections::BTreeMap::new(),
             recorded: Vec::new(),
+            called: Vec::new(),
             patches: Vec::new(),
         })
     }
@@ -1010,7 +1075,7 @@ impl Request {
                 closure.scripts.insert(unit.clone(), scripts.clone());
             }
         }
-        closure.home = crate::bindings::format::inventories(&crate::store::home(
+        closure.home = crate::bindings::format::inventories(&rawr_location::env::home_in(
             resolution.context.cargo_home(),
         ));
         Ok(closure)
@@ -1023,7 +1088,7 @@ impl Request {
     /// resolution: a build that records the same instances goes on.
     #[cfg(feature = "rustc-driver")]
     #[must_use]
-    pub fn kept_instances(mut self, kept: crate::record::Record) -> Self {
+    pub fn kept_instances(mut self, kept: rawr_import_model::record::Record) -> Self {
         self.kept = Some(kept);
         self
     }
@@ -1034,16 +1099,35 @@ impl Request {
     /// ([`Prepared::recorded_uses`]).
     #[cfg(feature = "rustc-driver")]
     #[must_use]
-    pub fn kept_bodies(mut self, bodies: crate::uses::Bodies) -> Self {
+    pub fn kept_bodies(mut self, bodies: rawr_import_model::uses::Bodies) -> Self {
         self.bodies = Some(bodies);
         self
+    }
+
+    /// This request, a crate of whose `called` had no cell when the
+    /// program was loaded (D1132.1): its authoritative build runs, though
+    /// shared bindings or a kept product would answer it, and stops after
+    /// its check, before its probe, with the rows it wrote
+    /// ([`Prepared::recorded_calls`]).
+    #[cfg(feature = "rustc-driver")]
+    #[must_use]
+    pub fn calls_missing(mut self) -> Self {
+        self.calls_missing = true;
+        self
+    }
+
+    /// Whether this request's build stops for the rows of crates whose
+    /// cells were missing.
+    #[cfg(feature = "rustc-driver")]
+    pub(crate) const fn stops_for_calls(&self) -> bool {
+        self.calls_missing && !self.called.is_empty()
     }
 
     /// This request, replaying the shared tables `kept` holds replays of
     /// for the same demand from them, not from the tables (#1845).
     #[cfg(feature = "rustc-driver")]
     #[must_use]
-    pub fn kept_tables(mut self, kept: &crate::api::Kept) -> Self {
+    pub fn kept_tables(mut self, kept: &crate::api::retained::Kept) -> Self {
         self.tables = kept.tables().clone();
         self
     }
@@ -1181,7 +1265,7 @@ impl Request {
         lane: &mut Lane,
         native: &Native,
         limits: &Limits,
-        evidence: &process::EvidenceSession,
+        evidence: &rawr_import_model::classify::instrumentation::EvidenceSession,
     ) -> Result<Resolution> {
         let native = native.evidence(evidence);
         let _lease_owner = acquire_lease(&self, "acquire resolution cache lease")?;
@@ -1327,7 +1411,11 @@ impl Request {
                 &mut cargo_allocation,
             )?;
             let lock_path = harness_root.join("Cargo.lock");
-            let lock_bytes = read_bounded("harness lock", &lock_path, process::CAPTURE_BYTES)?;
+            let lock_bytes = read_bounded(
+                "harness lock",
+                &lock_path,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
+            )?;
             let metadata = metadata.bind_lock(&lock_bytes, cargo_limits, &mut cargo_allocation)?;
             let selected = metadata.selections(&self.dependencies, &mut cargo_allocation)?;
             internal.revalidate(&metadata, &selected)?;
@@ -1339,14 +1427,17 @@ impl Request {
             // retention the 1 MiB manifest target used to impose; lock- and
             // JSON-class reads (locks, receipts, sidecars, plan files,
             // compiler artifacts, IPC frames) bind to `CAPTURE_BYTES`.
-            let manifest_bytes =
-                read_bounded("harness manifest", &manifest_path, process::TAIL_BYTES)?;
+            let manifest_bytes = read_bounded(
+                "harness manifest",
+                &manifest_path,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
+            )?;
             let manifest = digest(&manifest_bytes);
             let source_path = harness_root.join("src/lib.rs");
             let source = digest(&read_bounded(
                 "harness source",
                 &source_path,
-                process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             )?);
 
             let workspace = self.capture_workspace(workspace, &metadata, limits)?;
@@ -1490,13 +1581,13 @@ impl Request {
                     "persisted final-form harness manifest",
                     &manifest_path,
                     manifest.as_bytes(),
-                    process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 require_exact_file(
                     "persisted generated harness source",
                     &source_path,
                     HARNESS_SOURCE.as_bytes(),
-                    process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 (
                     metadata,
@@ -1597,7 +1688,7 @@ impl Request {
                             read_bounded(
                                 "reused candidate resolution lock",
                                 &lock_path,
-                                process::CAPTURE_BYTES,
+                                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
                             )?
                             .into_boxed_slice(),
                         )?,
@@ -1626,13 +1717,13 @@ impl Request {
         let manifest_bytes = read_bounded(
             "final-form harness manifest",
             &manifest_path,
-            process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?;
         let manifest = digest(&manifest_bytes);
         let source = digest(&read_bounded(
             "generated harness source",
             &source_path,
-            process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?);
         let lock = candidate_lock.digest();
 
@@ -1714,9 +1805,24 @@ impl Request {
     /// The lock a fresh resolution starts from: the project's own
     /// `Cargo.lock` when it has one, so every package it already locks keeps
     /// its version and Rawr's runner reuses what `cargo build` compiled, and
-    /// the universe's seed otherwise. Admission still fixes only iced (D402).
-    pub(crate) fn starting_lock<'a>(&'a self, definition: &'a universe::Definition) -> &'a [u8] {
-        self.authority.lock.as_deref().unwrap_or(definition.seed())
+    /// otherwise the universe's seed with the env's installed set's packages
+    /// for every name and range the seed lacks (D1153.2). Admission still
+    /// fixes only iced (D402).
+    pub(crate) fn starting_lock<'a>(
+        &'a self,
+        definition: &'a universe::Definition,
+    ) -> std::borrow::Cow<'a, [u8]> {
+        use std::borrow::Cow;
+        if let Some(lock) = self.authority.lock.as_deref() {
+            return Cow::Borrowed(lock);
+        }
+        let seed = definition.seed();
+        std::str::from_utf8(seed)
+            .ok()
+            .and_then(|seed| self.installed.merged(seed, None))
+            .map_or(Cow::Borrowed(seed), |merged| {
+                Cow::Owned(merged.into_bytes())
+            })
     }
 
     /// Materialize the candidate resolution. The provisional metadata is
@@ -1744,7 +1850,7 @@ impl Request {
         let manifest = render_manifest(self, Some(&internal))?;
         write_atomic(manifest_path, manifest.as_bytes())?;
         write_atomic(source_path, HARNESS_SOURCE.as_bytes())?;
-        write_atomic(lock_path, self.starting_lock(definition))?;
+        write_atomic(lock_path, &self.starting_lock(definition))?;
         // The candidate's metadata is the final metadata: Cargo wrote the lock
         // it resolved, and the `--locked` unit graph that follows refuses a
         // lock it would change. Cargo's bytes can differ when it reads that
@@ -1755,7 +1861,7 @@ impl Request {
         let lock_bytes = read_bounded(
             "candidate resolution lock",
             lock_path,
-            process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         )?;
         let lock = definition.candidate(lock_bytes.into_boxed_slice())?;
         Ok(Materialized {
@@ -1820,13 +1926,13 @@ impl Request {
                     "reused final-form harness manifest",
                     paths.0,
                     render_manifest(self, Some(&internal))?.as_bytes(),
-                    process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 require_exact_file(
                     "reused generated harness source",
                     paths.1,
                     HARNESS_SOURCE.as_bytes(),
-                    process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 internal
             }
@@ -2484,7 +2590,6 @@ impl Builder {
     }
 
     /// Bind one preselected framework resolution universe to this request.
-    #[doc(hidden)]
     pub fn resolution_universe(mut self, universe: universe::Catalog) -> Self {
         assert!(
             self.universe.is_none(),
@@ -2503,7 +2608,12 @@ impl Builder {
     /// tables), by the same probe against the existing metadata. Paths
     /// through wholesale crate re-exports (`pub use other_crate;`) resolve
     /// the same way. Order and duplicates do not matter.
-    pub fn demand<'a>(mut self, path: impl IntoIterator<Item = &'a str>) -> Self {
+    /// A path demanded at more than one level is read at the highest.
+    pub fn demand<'a>(
+        mut self,
+        path: impl IntoIterator<Item = &'a str>,
+        level: rawr_import_model::crate_demand::Level,
+    ) -> Self {
         let mut segments = Vec::new();
         for segment in path {
             assert!(
@@ -2516,16 +2626,30 @@ impl Builder {
             segments.len() >= 2,
             "a demanded Rust path names an item below a crate"
         );
-        self.demand.insert(segments.into_boxed_slice());
+        let held = self
+            .demand
+            .entry(segments.into_boxed_slice())
+            .or_insert(level);
+        *held = (*held).max(level);
         self
     }
 
     /// Record the native instances of marked generics when the generated
     /// crate at `manifest_directory`, a path dependency, is checked
     /// (D866): rawr's own driver is the check's rustc wrapper, and writes
-    /// the record beside the crate's artifact (`crate::record`).
+    /// the record beside the crate's artifact (`rawr_import_model::record`).
     pub fn record(mut self, manifest_directory: &Path) -> Self {
         self.recorded.push(manifest_directory.to_path_buf());
+        self
+    }
+
+    /// Record each call of the generic bodies of the crate at
+    /// `manifest_directory` when the authoritative build checks it, a
+    /// crate whose cell is missing (D1132.2): rawr's own driver is the
+    /// build's rustc wrapper, and writes the rows beside the crate's
+    /// artifact.
+    pub fn call(mut self, manifest_directory: &Path) -> Self {
+        self.called.push(manifest_directory.to_path_buf());
         self
     }
 
@@ -2651,7 +2775,7 @@ impl Builder {
         )?;
         let target: Box<str> = config.target().into();
         let inputs = authority_inputs(&authority, &dependencies)?;
-        if let Some(path) = self.demand.iter().find(|path| {
+        if let Some(path) = self.demand.keys().find(|path| {
             !dependencies
                 .iter()
                 .any(|dependency| dependency.alias() == path[0].as_ref())
@@ -2667,6 +2791,11 @@ impl Builder {
             });
         }
         let universe = self.universe.map(|universe| universe.for_target(&target));
+        let installed = if authority.lock.is_some() {
+            rawr_location::env::Installed::default()
+        } else {
+            installed(&project_root, &config)?
+        };
         Ok(Request {
             inventory: self.inventory,
             #[cfg(feature = "rustc-driver")]
@@ -2674,6 +2803,7 @@ impl Builder {
             project_root,
             cache_root: expected_cache,
             authority,
+            installed,
             inputs,
             config,
             toolchain,
@@ -2684,12 +2814,19 @@ impl Builder {
             universe,
             parallelism,
             internal,
-            demand: self.demand.into_iter().collect(),
+            demand: self
+                .demand
+                .into_iter()
+                .map(|(path, level)| DemandPath { path, level })
+                .collect(),
             recorded: self.recorded.into_boxed_slice(),
+            called: self.called.into_boxed_slice(),
             #[cfg(feature = "rustc-driver")]
             kept: None,
             #[cfg(feature = "rustc-driver")]
             bodies: None,
+            #[cfg(feature = "rustc-driver")]
+            calls_missing: false,
             #[cfg(feature = "rustc-driver")]
             tables: crate::extract::plan::replayed::Tables::default(),
         })
@@ -2725,14 +2862,6 @@ impl Resolution {
             proof, partitions,
         ))
     }
-    /// Reconstruct launch paths solely from this resolution's validated
-    /// toolchain proof; no discovery or version process is executed.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn replay_native(&self) -> Native {
-        Native::from_toolchain(&self.toolchain)
-    }
-
     /// The one fixed Rawr-owned resolution harness directory.
     pub fn harness_root(&self) -> &Path {
         &self.harness_root
@@ -2892,19 +3021,19 @@ impl Resolution {
                 "final-form harness manifest",
                 self.harness_root.join(HARNESS_MANIFEST),
                 self.manifest,
-                process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             ),
             (
                 "generated harness source",
                 self.harness_root.join("src/lib.rs"),
                 self.source,
-                process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             ),
             (
                 "Rawr-owned lock authority",
                 self.harness_root.join("Cargo.lock"),
                 self.lock,
-                process::CAPTURE_BYTES,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             ),
         ] {
             let bytes = read_bounded(field, &path, limit)?;
@@ -3011,7 +3140,11 @@ impl Authority {
                 lock: None,
             });
         };
-        let bytes = read_bounded("Cargo authority manifest", manifest, process::TAIL_BYTES)?;
+        let bytes = read_bounded(
+            "Cargo authority manifest",
+            manifest,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
+        )?;
         let document = std::str::from_utf8(&bytes)
             .map_err(|error| Error::Schema {
                 document: "Cargo authority manifest",
@@ -3193,12 +3326,12 @@ fn fixed_placement(
     let fixed_lock_bytes = read_bounded(
         "persisted final resolution lock",
         &fixed_lock_path,
-        process::CAPTURE_BYTES,
+        rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
     )?;
     let fixed_source = read_bounded(
         "persisted generated harness source",
         &fixed.join("src/lib.rs"),
-        process::TAIL_BYTES,
+        rawr_import_vocabulary::limits::process::TAIL_BYTES,
     )?;
     if fixed_source != HARNESS_SOURCE.as_bytes() {
         return Ok(None);
@@ -3206,7 +3339,7 @@ fn fixed_placement(
     let fixed_manifest = read_bounded(
         "persisted final-form harness manifest",
         &fixed.join(HARNESS_MANIFEST),
-        process::TAIL_BYTES,
+        rawr_import_vocabulary::limits::process::TAIL_BYTES,
     )?;
     let receipt_path = fixed.join(UNIVERSE_RECEIPT);
     if receipt_path.exists() {
@@ -3215,7 +3348,7 @@ fn fixed_placement(
         let bytes = read_bounded(
             "resolution universe receipt",
             &receipt_path,
-            process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         )?;
         let selected_identity = universe::Receipt::universe(&bytes)?;
         if selected_identity != *definition.identity() {
@@ -3321,23 +3454,23 @@ fn select_placement(
             let lock_bytes = read_bounded(
                 "persisted final resolution lock",
                 &candidate.join("Cargo.lock"),
-                process::CAPTURE_BYTES,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             )?;
             let lock = definition.candidate(lock_bytes.into_boxed_slice())?;
             let manifest = read_bounded(
                 "candidate final-form harness manifest",
                 &candidate.join(HARNESS_MANIFEST),
-                process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             )?;
             let source = read_bounded(
                 "candidate generated harness source",
                 &candidate.join("src/lib.rs"),
-                process::TAIL_BYTES,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
             )?;
             let receipt_bytes = read_bounded(
                 "candidate resolution universe receipt",
                 &candidate.join(UNIVERSE_RECEIPT),
-                process::CAPTURE_BYTES,
+                rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             )?;
             let selected_identity = universe::Receipt::universe(&receipt_bytes)?;
             // The candidate's directory is named by the request identity,
@@ -3401,9 +3534,11 @@ fn versioned_view(
     // Demand changes what the probe extracts. An empty demand keeps
     // every existing identity; v2 is demand-seeded extraction.
     if !request.demand.is_empty() {
-        identity.update(b"demand/v2");
+        identity.update(b"demand/v3");
         identity.update((request.demand.len() as u64).to_le_bytes());
-        for path in &request.demand {
+        for demanded in &request.demand {
+            let path = &demanded.path;
+            identity.update([demanded.level as u8]);
             identity.update((path.len() as u64).to_le_bytes());
             for segment in path {
                 identity.update((segment.len() as u64).to_le_bytes());
@@ -3645,11 +3780,17 @@ fn prepare_harness(request: &Request) -> Result<PathBuf> {
 /// Start a harness resolution from the project's own `Cargo.lock`, as the
 /// versioned harness does (`Request::starting_lock`). Cargo then keeps every
 /// version that lock pins and adds only the packages the harness brings, so
-/// rawr compiles what `cargo build` compiles (#1635). A project without a
-/// lock starts from none, and a lock an earlier resolution left is retired.
+/// rawr compiles what `cargo build` compiles (#1635). The harness resolves
+/// the project's dependencies, so a project without a lock starts from its
+/// env's installed set, whose versions Cargo prefers wherever they meet the
+/// requirements (D1153.2). One whose env has none, as a local env, starts
+/// from none, and a lock an earlier resolution left is retired.
 fn seed_harness_lock(request: &Request, lock: &Path) -> Result<()> {
     if let Some(seed) = request.authority.lock.as_deref() {
         return write_atomic(lock, seed);
+    }
+    if !request.installed.is_empty() {
+        return write_atomic(lock, request.installed.seed(None).as_bytes());
     }
     match fs::symlink_metadata(lock) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -3795,6 +3936,9 @@ fn render(
     if !build_dependencies.is_empty() {
         document[BUILD_DEPENDENCIES] = Item::Table(build_dependencies);
     }
+    // The dependencies build at the runner's profile, so their build
+    // scripts give the nightly what they give the runner (D1148.4, D609.4).
+    crate::runner::workspace::member::resident_optimized(&mut document);
     if let Some(internal) = internal {
         internal.apply_profile(&mut document, &request.profile)?;
     }
@@ -4075,15 +4219,21 @@ fn cargo_authoritative_environment(
     request: &Request,
     plan: &crate::extract::plan::Plan,
 ) -> Result<Box<[(OsString, OsString)]>> {
-    request
-        .config
-        .recording_environment(plan.target_directory(), native, &request.recorded)
+    let rawr = crate::location::rawr_directory(&request.project_root, request.config.environment());
+    let nightly = crate::deps::nightly_directory(&resolution::cold::home(request)?);
+    request.config.recording_environment(
+        plan.target_directory(),
+        native,
+        &request.recorded,
+        &request.called,
+        &crate::bindings::replays(&rawr, &nightly, &plan.script_packages()),
+    )
 }
 
 /// Run one Cargo command within the physical capture bounds.
 ///
 /// The only refusal here is physical: `limits.process` truncates and refuses a
-/// stream past `process::CAPTURE_BYTES`. The Cargo JSON epoch that parses the
+/// stream past `rawr_import_vocabulary::limits::process::CAPTURE_BYTES`. The Cargo JSON epoch that parses the
 /// captured bytes (`unit::preflight_from`) charges them.
 fn run_cargo(
     native: &impl ToolPaths,
@@ -4306,6 +4456,9 @@ fn cargo_unit_arguments(manifest: &Path, target: &str, profile: &str) -> Vec<OsS
     ])
 }
 
+/// The authoritative build's arguments. It keeps going past a crate that
+/// fails, so one start reports each crate that doesn't build, not only the
+/// first Cargo met.
 fn cargo_build_arguments(manifest: &Path, target: &str, profile: &str) -> Vec<OsString> {
     Vec::from([
         "--message-format".into(),
@@ -4316,6 +4469,7 @@ fn cargo_build_arguments(manifest: &Path, target: &str, profile: &str) -> Vec<Os
         target.into(),
         "--profile".into(),
         profile.into(),
+        "--keep-going".into(),
         "--locked".into(),
     ])
 }
@@ -4350,19 +4504,19 @@ fn revalidate_harness(
             "final-form harness manifest",
             manifest_path,
             manifest,
-            process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         ),
         (
             "generated harness source",
             source_path,
             source,
-            process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         ),
         (
             "Rawr-owned lock authority",
             lock_path,
             lock,
-            process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         ),
     ] {
         let bytes = read_bounded(field, path, limit)?;
@@ -4372,6 +4526,32 @@ fn revalidate_harness(
         }
     }
     Ok(())
+}
+
+/// The installed set of the env of the project at `project_root`, global or
+/// a `.renv`'s, without the packages its toolchain can't build. Empty for a
+/// local env that Cargo's settings place.
+fn installed(
+    project_root: &Path,
+    config: &config::Provenance,
+) -> Result<rawr_location::env::Installed> {
+    let cargo_home = config.cargo_home()?;
+    let home = cargo_home
+        .as_deref()
+        .map_or_else(rawr_location::env::home, rawr_location::env::home_in);
+    let env = rawr_location::env::Env::new(
+        project_root,
+        |key| config.environment().value_of(key),
+        cargo_home.as_deref(),
+        &home,
+    );
+    let mut installed = env.installed().map_err(|error| Error::Request {
+        reason: error.to_string().into_boxed_str(),
+    })?;
+    if !installed.is_empty() {
+        installed.retain_buildable(rawr_location::env::RustVersion::of(project_root));
+    }
+    Ok(installed)
 }
 
 fn canonical_authority(path: &Path) -> Result<PathBuf> {
@@ -4908,7 +5088,7 @@ mod universe_placement_tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_project_root_resolves_to_the_directory_it_names() {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = Project::new("symlinked");
         let link = project.0.with_extension("link");
         std::os::unix::fs::symlink(&project.0, &link).expect("project symlink exists");
@@ -4942,7 +5122,7 @@ mod universe_placement_tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_path_dependency_resolves_to_the_directory_it_names() {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = Project::new("symlinked-dependency");
         let dependency = fs::canonicalize(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog-api"),
@@ -5057,7 +5237,7 @@ mod universe_placement_tests {
     }
 
     fn request(project: &Project, changed: bool, limits: &Limits) -> Request {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let dependency = fs::canonicalize(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog-api"),
         )
@@ -5236,12 +5416,16 @@ mod universe_placement_tests {
             .expect("rawr override table");
         assert_eq!(
             packages.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            ["path+file:///exact/rawr#rawr@1.23.6"]
+            ["*", "path+file:///exact/rawr#rawr@1.23.6"]
         );
-        let (tuned, tuned_key) = render("[profile.dev.package.\"*\"]\nopt-level = 3\n");
+        // The dependencies build at the runner's profile, so a build script
+        // that reads its opt-level gives the nightly what it gives the
+        // runner (D1148.4, D609.4); a project's own setting stays.
+        assert_eq!(packages["*"]["opt-level"].as_integer(), Some(3));
+        let (tuned, tuned_key) = render("[profile.dev.package.\"*\"]\nopt-level = 2\n");
         assert_eq!(
             tuned["profile"]["dev"]["package"]["*"]["opt-level"].as_integer(),
-            Some(3)
+            Some(2)
         );
         assert_ne!(plain_key, tuned_key);
         assert_eq!(render("").1, plain_key);
@@ -5628,10 +5812,19 @@ mod authority_boundary_tests {
         // numbers from separate modules.
         assert_eq!(standard.json_bytes, super::JSON_BYTES);
         assert_eq!(standard.json_bytes, 33_554_432);
-        assert_eq!(standard.process, crate::process::Limits::capture());
-        assert_eq!(standard.process.stdout(), crate::process::CAPTURE_BYTES);
+        assert_eq!(
+            standard.process,
+            rawr_import_vocabulary::limits::process::Limits::capture()
+        );
+        assert_eq!(
+            standard.process.stdout(),
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES
+        );
         assert_eq!(standard.process.stdout(), 268_435_456);
-        assert_eq!(standard.process.stderr(), crate::process::TAIL_BYTES);
+        assert_eq!(
+            standard.process.stderr(),
+            rawr_import_vocabulary::limits::process::TAIL_BYTES
+        );
         assert_eq!(standard.process.stderr(), 1_048_576);
         assert_eq!(standard.containers, 1_500_000);
     }
@@ -5714,7 +5907,10 @@ mod authority_boundary_tests {
         fs::write(&manifest, "[workspace]\nresolver = \"3\"\n")
             .expect("authority manifest is written");
         let mut lock = b"version = 4\n".to_vec();
-        lock.resize(crate::process::TAIL_BYTES + 1, b'\n');
+        lock.resize(
+            rawr_import_vocabulary::limits::process::TAIL_BYTES + 1,
+            b'\n',
+        );
         fs::write(root.join("Cargo.lock"), &lock).expect("authority lock is written");
         let manifest = fs::canonicalize(manifest).expect("authority manifest canonicalizes");
         let authority = super::Authority::load(Some(&manifest)).expect("the authority loads");
@@ -5944,10 +6140,13 @@ mod capture_tests {
         assert_eq!(standard.process_limits().stderr(), 1_048_576);
         assert!(standard.json_bytes <= standard.process_limits().stdout());
         // The process slot is filled by the physical constructor alone.
-        assert_eq!(standard.process_limits(), process::Limits::capture());
         assert_eq!(
-            process::Limits::discovery().stdout(),
-            process::Limits::capture().stderr()
+            standard.process_limits(),
+            rawr_import_vocabulary::limits::process::Limits::capture()
+        );
+        assert_eq!(
+            rawr_import_vocabulary::limits::process::Limits::discovery().stdout(),
+            rawr_import_vocabulary::limits::process::Limits::capture().stderr()
         );
     }
 
@@ -5957,14 +6156,18 @@ mod capture_tests {
     fn capture_plus_one_is_physically_refused() {
         let root = Root::new();
         let limits = super::Limits {
-            json_bytes: process::CAPTURE_BYTES,
+            json_bytes: rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             ..super::Limits::standard()
         };
         let native = process::Native::fixture();
         let error = root
             .script(
                 &limits,
-                Reply::stdout(vec![b'0'; process::CAPTURE_BYTES + 1]),
+                Reply::stdout(vec![
+                    b'0';
+                    rawr_import_vocabulary::limits::process::CAPTURE_BYTES
+                        + 1
+                ]),
             )
             .run(|| super::run_cargo(&native.production(), &command(), &limits))
             .unwrap()
@@ -5973,17 +6176,26 @@ mod capture_tests {
             error,
             crate::Error::Limit {
                 resource: "child stdout",
-                limit: process::CAPTURE_BYTES,
+                limit: rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
                 actual,
-            } if actual == process::CAPTURE_BYTES + 1
+            } if actual == rawr_import_vocabulary::limits::process::CAPTURE_BYTES + 1
         ));
         // Exactly the bound is captured whole.
         let bytes = root
-            .script(&limits, Reply::stdout(vec![b'0'; process::CAPTURE_BYTES]))
+            .script(
+                &limits,
+                Reply::stdout(vec![
+                    b'0';
+                    rawr_import_vocabulary::limits::process::CAPTURE_BYTES
+                ]),
+            )
             .run(|| super::run_cargo(&native.production(), &command(), &limits))
             .unwrap()
             .unwrap();
-        assert_eq!(bytes.len(), process::CAPTURE_BYTES);
+        assert_eq!(
+            bytes.len(),
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES
+        );
     }
 }
 
@@ -6029,7 +6241,7 @@ mod project_lock_tests {
             [[package]]\nname = \"toml_datetime\"\nversion = \"1.1.1+spec-1.1.0\"\n\
             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
             checksum = \"3165f65f62e28e0115a00b2ebdd37eb6f3b641855f9d636d3cd4103767159ad7\"\n";
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = crate::store::TestProject::new("rawr-project-floors");
         let root = project.path();
         let member = root.join("pinned");
@@ -6100,7 +6312,7 @@ mod project_lock_tests {
     /// the registry offers (#1635).
     #[test]
     fn a_harness_resolution_keeps_the_version_the_project_lock_pins() {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = crate::store::TestProject::new("rawr-project-lock");
         let root = project.path();
         let member = root.join("pinned");
@@ -6167,6 +6379,48 @@ mod project_lock_tests {
             fs::read_to_string(&lock).expect("the harness lock is reseeded"),
             PROJECT_LOCK
         );
+    }
+
+    /// A project without a lock starts its harness from the env's installed
+    /// set, as `settle_lock` and the versioned harness start theirs, and one
+    /// whose env holds none starts from none (D1153.2).
+    #[test]
+    fn a_lockless_harness_starts_from_the_installed_set() {
+        rawr_location::env::isolate_for_tests();
+        let project = crate::store::TestProject::new("rawr-installed-harness");
+        let root = project.path();
+        fs::create_dir_all(root.join("src")).expect("source directory creates");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"lockless\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nlibc = \"0.2\"\n",
+        )
+        .expect("manifest writes");
+        fs::write(root.join("src/lib.rs"), "").expect("source writes");
+        let limits = Limits::standard();
+        let mut request = Request::builder(root, &root.join("target/rawr/cache"), &limits)
+            .expect("request builder seals")
+            .environment(config::Environment::capture().expect("environment captures"))
+            .cargo_authority(&root.join("Cargo.toml"))
+            .policy(crate::extract::Policy::manifest().seal())
+            .dependency(config::Dependency::path("lockless", root).expect("package seals"))
+            .build()
+            .expect("request seals");
+        assert!(request.authority.lock.is_none());
+        let registry = "registry+https://github.com/rust-lang/crates.io-index";
+        request.installed = rawr_location::env::Installed::parse(&format!(
+            "version = 4\n\n\
+             [[package]]\nname = \"libc\"\nversion = \"0.2.170\"\nsource = \"{registry}\"\n\n\
+             [[package]]\nname = \"memchr\"\nversion = \"2.7.0\"\nsource = \"{registry}\"\n"
+        ));
+        let harness = prepare_harness(&request).expect("the harness prepares");
+        let lock = harness.join("Cargo.lock");
+        let seeded = fs::read_to_string(&lock).expect("the harness lock is seeded");
+        assert_eq!(locked_versions(&seeded, "libc"), ["0.2.170"]);
+        assert_eq!(locked_versions(&seeded, "memchr"), ["2.7.0"]);
+        request.installed = rawr_location::env::Installed::default();
+        seed_harness_lock(&request, &lock).expect("an empty set seeds nothing");
+        assert!(!lock.exists());
     }
 }
 

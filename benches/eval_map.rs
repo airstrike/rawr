@@ -3,7 +3,8 @@
 ///! Test evaluating expressions
 extern crate test;
 
-use rawr::{Engine, OptimizationLevel};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, OptimizationLevel};
 use test::Bencher;
 
 #[bench]
@@ -14,7 +15,7 @@ fn bench_eval_map_small_get(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -26,7 +27,7 @@ fn bench_eval_map_small_set(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -45,7 +46,7 @@ fn bench_eval_map_large_get(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -66,7 +67,7 @@ fn bench_eval_map_large_set(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }

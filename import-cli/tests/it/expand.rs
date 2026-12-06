@@ -59,23 +59,25 @@ fn a_crates_derive_expands_through_the_pinned_nightly() {
 
 fn expand_in(root: &Path) {
     crate::support::driver();
-    use rawr_import::expand::{directory, expand, Basis, Item};
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();
-    let graph = rawr::package::Graph::load(&rawr::Engine::new(), &target, &mut answers).unwrap();
+    use rawr_import::expand::launch;
+    use rawr_import_vocabulary::expand::{directory, Item};
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target =
+        rawr_resolve::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();
+    let graph =
+        rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
     let limits = graph.rust_limits();
     let environment = rawr_import::cargo::config::Environment::capture().unwrap();
-    let request = graph
-        .rust_inventory_plain(
-            environment,
-            &[],
-            &limits,
-            &mut rawr::package::Copies::default(),
+    let layout = graph
+        .rust_layout(
+            rawr_package::rust::Scope::Declared,
+            &mut rawr_package::Copies::default(),
         )
         .unwrap()
         .expect("the fixture has dependencies");
+    let request = rawr_import_cli::request::inventory(&layout, environment, &[], &limits).unwrap();
     let native = request.pinned_native(&limits).unwrap();
-    let basis = Basis::capture(
+    let basis = launch::capture(
         request,
         &mut rawr_import::store::test_lane(),
         &native,
@@ -101,7 +103,7 @@ fn expand_in(root: &Path) {
     };
     let kept = directory(root);
     let items = [item, filter];
-    let expanded = expand(&items, &basis, "2024", &kept, &native, &limits).unwrap();
+    let expanded = launch::items(&items, &basis, "2024", &kept, &native, &limits).unwrap();
     assert_eq!(expanded.len(), 2);
     let derives = |index: usize| {
         expanded[index]
@@ -143,7 +145,7 @@ fn expand_in(root: &Path) {
         })
         .count();
     assert_eq!(files, 2);
-    let again = expand(&items, &basis, "2024", &kept, &native, &limits).unwrap();
+    let again = launch::items(&items, &basis, "2024", &kept, &native, &limits).unwrap();
     assert_eq!(again[0].expansions.len(), 2);
     assert_eq!(again[1].expansions.len(), 1);
 }

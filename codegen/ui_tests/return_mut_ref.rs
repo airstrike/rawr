@@ -1,6 +1,6 @@
 #![allow(deprecated)]
 #![allow(deprecated)]
-use rawr::plugin::*;
+use rawr_runtime::plugin::*;
 
 #[derive(Clone)]
 struct Clonable {

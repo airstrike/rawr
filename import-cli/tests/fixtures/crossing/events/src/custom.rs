@@ -134,6 +134,49 @@ pub trait Layout {
     fn change(&self, tree: &mut Tree);
 }
 
+/// A node of a layout tree, as iced's `widget::Tree`: its children, its
+/// size and where it sits, each a field a layout borrows apart.
+pub struct Node {
+    /// Its children.
+    pub children: Vec<Node>,
+    /// Its computed size.
+    pub size: Size,
+    /// Where it sits in its parent.
+    pub translation: u32,
+}
+
+impl Node {
+    fn leaf() -> Self {
+        Self {
+            children: Vec::new(),
+            size: Size::new(0.0, 0.0),
+            translation: 0,
+        }
+    }
+}
+
+/// Lends a node with one child mutably to `place` and reports what it
+/// stored, as iced's container lays out its content through
+/// `layout::positioned`.
+pub fn positioned(place: impl Place) -> String {
+    let mut node = Node {
+        children: vec![Node::leaf()],
+        ..Node::leaf()
+    };
+    place.place(&mut node);
+    let child = &node.children[0];
+    format!(
+        "{}x{} child {}x{} at {}",
+        node.size.width, node.size.height, child.size.width, child.size.height, child.translation
+    )
+}
+
+/// The placement a script's widget implements.
+pub trait Place {
+    /// Lays out `node` and its child in place.
+    fn place(&self, node: &mut Node);
+}
+
 /// Describes a size instantiated at a type different from its default.
 pub fn requested(size: Size<Length>) -> String {
     format!("{:?}/{:?}", size.width, size.height)

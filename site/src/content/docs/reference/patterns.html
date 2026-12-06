@@ -3,7 +3,7 @@
 <h1>Patterns</h1>
 <p class="lede">Patterns, and the expressions that take them.</p>
 <h2 id="match"><code>match</code></h2>
-<p>Literals, ranges, alternatives with <code>|</code>, guards and <code>@</code> bindings. Every <code>match</code> must cover every case. A pattern on an imported enum moves, lends or copies the variant&rsquo;s fields as Rust does; <a href="/docs/imports#enum-patterns">Imports</a> describes how.</p>
+<p>Patterns support literals, ranges, alternatives with <code>|</code>, guards and <code>@</code> bindings. Every <code>match</code> must cover every case. A pattern on an imported enum moves, lends or copies its fields according to the pattern. <a href="/docs/imports#enum-patterns">Imports</a> describes the native boundary.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run="match.rs" id="src-match">let n = 42;
 let size = match n {
@@ -34,7 +34,7 @@ println!("{x} {a} {b}");</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-destructure" data-out="out-destructure" aria-label="Run destructure.rs" hidden></button><b>rawr run destructure.rs</b><span id="out-destructure" aria-live="polite"></span></div>
 </div>
 <h2 id="assignment">Destructuring assignment</h2>
-<p>An assignment can take a tuple, array, slice, struct or tuple struct pattern on its left, as in Rust. The forms are <code>(a, b) = (b, a);</code>, <code>[x, .., y] = arr;</code>, <code>S { f, .. } = s;</code>, <code>T(x, _) = t;</code> and their nested forms. <code>_ = value;</code> evaluates the value and assigns nothing. The value on the right is evaluated first, and then the places on the left are assigned from left to right. Parentheses around a place leave it a place, so <code>(x) = 1;</code> assigns to <code>x</code> and <code>(*r) += 1;</code> adds to <code>*r</code>.</p>
+<p>An assignment can take a tuple, array, slice, struct or tuple struct pattern on its left, as in Rust. The forms are <code>(a, b) = (b, a);</code>, <code>[x, .., y] = arr;</code>, <code>S { f, .. } = s;</code>, <code>T(x, _) = t;</code> and their nested forms. <code>_ = value;</code> evaluates the value and assigns nothing. The value on the right is evaluated first. The places on the left are then assigned from left to right. Parentheses around a place leave it a place, so <code>(x) = 1;</code> assigns to <code>x</code> and <code>(*r) += 1;</code> adds to <code>*r</code>.</p>
 <p>The errors are rustc&rsquo;s. Assigning twice to a local not declared <code>mut</code> is E0384. A left side that is no place, as in <code>(x + y) = 1</code>, is E0070, and a compound assignment to one is E0067. A pattern that can fail, as <code>Some(x) = opt;</code>, is E0005.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run="assign.rs" id="src-assign">struct Point {
@@ -85,7 +85,7 @@ println!("{name}");</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-irrefutable" data-out="out-irrefutable" aria-label="Run irrefutable.rs" hidden></button><b>rawr run irrefutable.rs</b><span id="out-irrefutable" aria-live="polite"></span></div>
 </div>
 <h2 id="loops">Loops</h2>
-<p><code>loop</code>, <code>while</code> and <code>for</code>. Labels work, and <code>break</code> can carry a value.</p>
+<p><code>loop</code>, <code>while</code> and <code>for</code>. Labels work. A <code>break</code> from a <code>loop</code> can carry a value.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run="labels.rs" id="src-labels">let grid = vec![vec![1, 2], vec![3, 4]];
 let found = 'search: loop {
@@ -112,7 +112,7 @@ println!("{total}");</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-block-value" data-out="out-block-value" aria-label="Run block-value.rs" hidden></button><b>rawr run block-value.rs</b><span id="out-block-value" aria-live="polite"></span></div>
 </div>
 <h2 id="mut-patterns">Patterns on <code>&amp;mut</code></h2>
-<p>A binding through <code>&amp;mut</code> is its part of the place it came from, as in Rust. A change through it is made in the place itself, and nothing is copied out. This holds in <code>match</code>, <code>if let</code>, <code>while let</code>, <code>let</code> and <code>let else</code>, in nested patterns, and for <code>ref mut</code>. It holds on a range of elements, as in <code>if let [a, .., b] = &amp;mut v[1..4]</code>, and on what <code>get_mut</code>, <code>last_mut</code> or <code>iter_mut().find(..)</code> gives. Behind a <code>RefCell</code> borrow or an imported type&rsquo;s guard, each use of the binding goes through the guard, which copies its value.</p>
+<p>A binding through <code>&amp;mut</code> refers to the matched part of the original value. Writing through the binding changes that part in place. This holds in <code>match</code>, <code>if let</code>, <code>while let</code>, <code>let</code> and <code>let else</code>, in nested patterns, and for <code>ref mut</code>. It holds on a range of elements, as in <code>if let [a, .., b] = &amp;mut v[1..4]</code>, and on what <code>get_mut</code>, <code>last_mut</code> or <code>iter_mut().find(..)</code> gives. A binding behind a <code>RefCell</code> borrow or an imported guard accesses the value through that guard.</p>
 <p><code>&amp;mut x</code> of a local not declared <code>mut</code> is rustc&rsquo;s E0596 at the borrow, with its suggestion to add <code>mut</code>. This holds whether or not the reference is used.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run="iter-mut.rs" id="src-iter-mut">struct Point {

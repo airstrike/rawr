@@ -145,6 +145,7 @@ impl Parent {
         self.action
     }
 
+    #[cfg(test)]
     pub(crate) const fn content(&self) -> Digest {
         self.content
     }

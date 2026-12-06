@@ -106,6 +106,19 @@ pub fn shaded() -> usize {
     SHADED.get()
 }
 
+/// No tints, as iced's `text::parser` gives a `std::iter::Empty`: a type
+/// rawr doesn't run yet. The runner is prepared with it, as a generic body
+/// names it, and no program here reaches it.
+#[must_use]
+pub fn untinted() -> std::iter::Empty<Tint> {
+    std::iter::empty()
+}
+
+/// How many of `items` are tinted by none, through `untinted`.
+pub fn untinted_of<M>(items: &[M]) -> usize {
+    untinted().count().min(items.len())
+}
+
 /// White, shaded by the crate's own concrete code.
 #[must_use]
 pub fn plain() -> Style {

@@ -1,4 +1,4 @@
-use rawr::plugin::*;
+use rawr_runtime::plugin::*;
 
 #[derive(Clone)]
 pub struct Point {
@@ -17,10 +17,7 @@ pub mod test_module {
 }
 
 fn main() {
-    let n = Point {
-        x: 0.0,
-        y: 10.0,
-    };
+    let n = Point { x: 0.0, y: 10.0 };
     if test_module::test_mod::test_fn(n) {
         println!("yes");
     } else {

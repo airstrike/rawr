@@ -1,7 +1,7 @@
 use crate::p4;
 
-use rawr_import::classify::representability::Representability;
-use rawr_import::surface::callable::Class;
+use rawr_import_vocabulary::classify::representability::Representability;
+use rawr_import_vocabulary::surface::callable::Class;
 
 #[test]
 fn input_borrowing_hrtb_and_nonstatic_mutation_are_admitted() {

@@ -4,13 +4,13 @@ use super::{Facade, Generic, Profile};
 use crate::node::{self, staging::Owned};
 
 type Three = (
-    crate::api::Graph<crate::api::Extracted>,
+    crate::api::fresh::Fresh,
     node::Validated<Profile>,
     node::Validated<Generic>,
     node::Validated<Facade>,
 );
 type Four = (
-    crate::api::Graph<crate::api::Extracted>,
+    crate::api::fresh::Fresh,
     node::Validated<Profile>,
     node::Validated<Generic>,
     node::Validated<Facade>,
@@ -18,13 +18,12 @@ type Four = (
 );
 
 pub(super) trait Source: Sized {
-    type Phase: crate::api::Phase;
-    fn graph(&self) -> &crate::api::Graph<Self::Phase>;
+    fn graph(&self) -> &rawr_import_model::api::Graph;
     fn callback_observations(&self) -> [u8; 96];
     fn context(&self) -> &crate::context::Context;
     fn retention(&self) -> Result<&node::read_set::Retention, node::Error>;
     fn input(&self) -> node::staging::Input<'_>;
-    fn current(self) -> Result<crate::api::Graph<crate::api::Extracted>, node::Error>;
+    fn current(self) -> Result<crate::api::fresh::Fresh, node::Error>;
     fn promote(
         self,
         profile: Owned<Profile>,
@@ -42,41 +41,47 @@ pub(super) trait Source: Sized {
     ) -> Result<Four, node::Error>;
 }
 
+/// A published graph the node store evaluated.
 pub(super) struct Current {
-    graph: crate::api::Graph<crate::api::Extracted>,
-    chain: node::Chain,
+    graph: crate::api::fresh::Fresh,
 }
 impl Current {
-    pub(super) fn capture(
-        graph: crate::api::Graph<crate::api::Extracted>,
-    ) -> Result<Self, node::Error> {
-        let chain = graph.node_chain().cloned().ok_or(node::Error::State(
-            "connected classification requires an API node",
-        ))?;
-        Ok(Self { graph, chain })
+    pub(super) fn capture(graph: crate::api::fresh::Fresh) -> Result<Self, node::Error> {
+        if graph.api_chain().is_none() {
+            return Err(node::Error::State(
+                "connected classification requires an API node",
+            ));
+        }
+        Ok(Self { graph })
+    }
+
+    fn chain(&self) -> &node::Chain {
+        self.graph
+            .api_chain()
+            .expect("a current source captures only a graph with an API node")
     }
 }
 impl Source for Current {
-    type Phase = crate::api::Extracted;
-    fn graph(&self) -> &crate::api::Graph<Self::Phase> {
-        &self.graph
+    fn graph(&self) -> &rawr_import_model::api::Graph {
+        self.graph.value()
     }
     fn callback_observations(&self) -> [u8; 96] {
         self.graph
-            .callback_observations(self.graph.freshness_fingerprint())
+            .value()
+            .callback_observations(self.graph.freshness_fingerprint().as_bytes())
     }
     fn context(&self) -> &crate::context::Context {
-        self.chain.context()
+        self.chain().context()
     }
     fn retention(&self) -> Result<&node::read_set::Retention, node::Error> {
-        self.chain.retention().ok_or(node::Error::State(
+        self.chain().retention().ok_or(node::Error::State(
             "connected classification requires API retention",
         ))
     }
     fn input(&self) -> node::staging::Input<'_> {
-        node::staging::Input::current(self.chain.current_parent())
+        node::staging::Input::current(self.chain().current_parent())
     }
-    fn current(self) -> Result<crate::api::Graph<crate::api::Extracted>, node::Error> {
+    fn current(self) -> Result<crate::api::fresh::Fresh, node::Error> {
         Ok(self.graph)
     }
     fn promote(
@@ -106,8 +111,7 @@ impl Source for Current {
 
 #[cfg(feature = "rustc-driver")]
 impl Source for crate::api::retained::Materialized {
-    type Phase = crate::api::Captured;
-    fn graph(&self) -> &crate::api::Graph<Self::Phase> {
+    fn graph(&self) -> &rawr_import_model::api::Graph {
         &self.graph
     }
     fn callback_observations(&self) -> [u8; 96] {
@@ -122,7 +126,7 @@ impl Source for crate::api::retained::Materialized {
     fn input(&self) -> node::staging::Input<'_> {
         self.product.input()
     }
-    fn current(self) -> Result<crate::api::Graph<crate::api::Extracted>, node::Error> {
+    fn current(self) -> Result<crate::api::fresh::Fresh, node::Error> {
         let Owned::Current(api) = self.product else {
             return Err(node::Error::State(
                 "historical API cannot use all-current route",

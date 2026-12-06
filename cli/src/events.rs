@@ -19,8 +19,8 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
-use std::sync::{Once, OnceLock};
-use std::time::Duration;
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -55,9 +55,9 @@ pub const DEBUG_EVENTS: &str = rawr::inspect::EVENTS;
 pub const DEBUGGER_ON_REQUEST: &str = "RAWR_DEBUGGER_ON_REQUEST";
 
 /// Set in a program's environment when no shell started its run: the
-/// session socket where it tells what it prints ([`rawr::teller`]), as
+/// session socket where it tells what it prints ([`rawr_runtime::teller`]), as
 /// it is written to the terminal.
-pub const OUTPUT: &str = rawr::teller::SOCKET;
+pub const OUTPUT: &str = rawr_runtime::teller::SOCKET;
 
 /// Set by a shell that starts a run and sets its breakpoints before the
 /// program runs (#2274): the owner gives it to the first program it
@@ -95,10 +95,65 @@ pub fn supervised() -> bool {
     handed || std::env::var_os(EVENTS).is_some_and(|path| !path.is_empty())
 }
 
+/// When the save the owner attempts now was seen, while it has yet to
+/// take effect or fail ([`saved`]).
+static SAVED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// What writes a human line for the run, as its owner keeps it above its
+/// status line ([`say_with`]).
+static SAY: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Write each human line through `say`, the owner's printer, in place of
+/// stderr.
+pub fn say_with(say: fn(&str)) {
+    let _ = SAY.set(say);
+}
+
+/// The owner attempts a save it saw at `at`: once the program takes it, in
+/// place or by a restart, one line says how long that took.
+pub fn saved(at: Instant) {
+    *SAVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(at);
+}
+
+/// The line that says the save seen at `saved` took effect, when `event`
+/// is the program taking it, `swapped` or `running`. A `failed` save takes
+/// no effect: `saved` is cleared then, and so is it once it is said.
+fn took_effect(event: &Value, saved: &mut Option<Instant>) -> Option<String> {
+    match event.get("event").and_then(Value::as_str) {
+        Some("swapped" | "running") => {
+            let at = saved.take()?;
+            Some(format!(
+                "rawr: the save took effect in {:.1} s",
+                at.elapsed().as_secs_f64()
+            ))
+        }
+        Some("failed") => {
+            *saved = None;
+            None
+        }
+        _ => None,
+    }
+}
+
 /// Append `event` as one line to the events file, if any, record it in
 /// the session, and then send it to the program's [`reload`] stream: a
-/// connection that hears a line it wrote knows the session has it.
+/// connection that hears a line it wrote knows the session has it. The
+/// program taking a save says how long that took ([`saved`]).
 pub fn emit(event: &Value) {
+    let said = took_effect(
+        event,
+        &mut SAVED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    if let Some(said) = said {
+        match SAY.get() {
+            Some(say) => say(&said),
+            None => eprintln!("{said}"),
+        }
+    }
     let mut line = event.to_string();
     line.push('\n');
     if let Some(mut file) = file() {
@@ -147,7 +202,7 @@ pub fn restarting(reason: &str) {
 /// A start or a save failed. The last good program, if any, keeps running.
 /// The first diagnostic's message and position are the event's own, for a
 /// reader that shows one line.
-pub fn failed(report: &rawr::diagnostic::Report) {
+pub fn failed(report: &rawr_runtime::diagnostic::Report) {
     let base = std::env::current_dir().unwrap_or_default();
     let diagnostics = crate::diagnostic::shape(report, &base);
     let first = diagnostics.first();
@@ -159,7 +214,7 @@ pub fn failed(report: &rawr::diagnostic::Report) {
         "line": field("line").unwrap_or(Value::Null),
         "column": field("column").unwrap_or(Value::Null),
         "diagnostics": diagnostics,
-        "rendered": rawr::diagnostic::render(report),
+        "rendered": rawr_runtime::diagnostic::render(report),
     }));
 }
 
@@ -175,7 +230,7 @@ pub fn failed_cargo(outcome: &crate::cargo::Outcome) {
         "line": field("line").unwrap_or(Value::Null),
         "column": field("column").unwrap_or(Value::Null),
         "diagnostics": outcome.diagnostics,
-        "rendered": outcome.render(rawr::diagnostic::Color::Never),
+        "rendered": outcome.render(rawr_runtime::diagnostic::Color::Never),
     }));
 }
 
@@ -234,5 +289,33 @@ fn end_own_group() {
     use nix::unistd::{getpgrp, getpid};
     if getpgrp() == getpid() {
         let _ = killpg(getpgrp(), Signal::SIGKILL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use std::time::Instant;
+
+    /// A save the program takes in place says it took effect, once; one
+    /// that fails says nothing.
+    #[test]
+    fn a_save_says_when_it_took_effect() {
+        let mut saved = Some(Instant::now());
+        let said = super::took_effect(&json!({ "event": "queued" }), &mut saved);
+        assert_eq!(said, None, "a queued save hasn't taken effect yet");
+        let said = super::took_effect(&json!({ "event": "swapped" }), &mut saved)
+            .expect("a swap is the save taking effect");
+        assert!(said.starts_with("rawr: the save took effect in "), "{said}");
+        assert!(said.ends_with(" s"), "{said}");
+        let again = super::took_effect(&json!({ "event": "swapped" }), &mut saved);
+        assert_eq!(again, None, "each save is said once");
+        let mut failed = Some(Instant::now());
+        assert_eq!(
+            super::took_effect(&json!({ "event": "failed" }), &mut failed),
+            None
+        );
+        let after = super::took_effect(&json!({ "event": "running" }), &mut failed);
+        assert_eq!(after, None, "a failed save takes no effect");
     }
 }

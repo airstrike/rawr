@@ -150,7 +150,7 @@ fn the_server_lists_extension_tools_relays_progress_and_stays_responsive_while_a
     assert_eq!(initialized["result"]["serverInfo"]["name"], "rawr");
     assert_eq!(
         initialized["result"]["serverInfo"]["version"],
-        rawr::VERSION
+        rawr_runtime::VERSION
     );
     let instructions = initialized["result"]["instructions"].as_str().unwrap();
     assert!(

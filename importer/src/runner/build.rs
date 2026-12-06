@@ -4,8 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(feature = "rustc-driver")]
+pub(crate) mod ahead;
 mod cached;
 mod call_site;
+mod directory;
+pub(crate) mod floor;
 
 pub(crate) use cached::EXECUTION_SCHEMA;
 
@@ -20,6 +24,17 @@ impl<B> super::Manifest<super::Generated, B> {
         cached::replay_hot(self, live)
     }
 
+    /// [`Self::replay_hot`] for a build a grown piece serves (D1149): the
+    /// runner that runs it is the live one, which no runner node of this
+    /// build's inputs records, so its read set is the live runner's with
+    /// this build's overlay.
+    pub(crate) fn replay_grown(
+        &mut self,
+        live: &super::Manifest<super::Built, B>,
+    ) -> Result<crate::node::read_set::Prepared, crate::node::Error> {
+        cached::replay_grown(self, live)
+    }
+
     /// Reuse a complete local or shared artifact, or build one on the run
     /// owner's Cargo `lane`.
     pub fn build(
@@ -29,7 +44,7 @@ impl<B> super::Manifest<super::Generated, B> {
     ) -> Result<super::Manifest<super::Built, B>, Error> {
         // A launch with its runner built, or found built, is starting it.
         self.build_on(lane, cache)
-            .inspect(|_| crate::progress::stage(4))
+            .inspect(|_| crate::progress::stage(4, "starting your program"))
     }
 
     fn build_on(
@@ -37,7 +52,7 @@ impl<B> super::Manifest<super::Generated, B> {
         lane: &mut crate::cargo::Lane,
         cache: &crate::cache::Writer,
     ) -> Result<super::Manifest<super::Built, B>, Error> {
-        if self.chain.is_some() || self.profile.node_chain().is_some() {
+        if self.chain.is_some() || self.profile.chain().is_some() {
             return cached::build(self, lane, cache);
         }
         let _writer = cache.lease()?;
@@ -170,7 +185,7 @@ impl<B> super::Manifest<super::Generated, B> {
     /// settled with rawr's own dependency graph, which the harness locked
     /// rawr's crate without (#1914), and the manifest carrier beside them.
     pub fn write_sources(&self, directory: &Path) -> Result<(), Error> {
-        use crate::bridge::generate;
+        use crate::runner::workspace;
         // The runner compiles rawr's crate from the host, not from the
         // Cargo view its resolution read, and so does each of its members.
         let runner = self
@@ -193,12 +208,12 @@ impl<B> super::Manifest<super::Generated, B> {
             }
             let relocated = match file.path() {
                 "Cargo.toml" => runner.clone(),
-                path if generate::is_member_manifest(path) => parsed.as_ref().and_then(|runner| {
+                path if workspace::is_member_manifest(path) => parsed.as_ref().and_then(|runner| {
                     let mut member = std::str::from_utf8(file.bytes())
                         .ok()?
                         .parse::<toml_edit::DocumentMut>()
                         .ok()?;
-                    generate::member::rebase(runner, &mut member)?;
+                    workspace::member::rebase(runner, &mut member)?;
                     Some(member.to_string())
                 }),
                 _ => None,
@@ -234,20 +249,24 @@ impl<B> super::Manifest<super::Generated, B> {
             files: self.files,
             chain: self.chain,
             overlay: self.overlay,
-            phase: super::Built { native, read_set },
+            phase: super::Built {
+                native,
+                read_set,
+                grown: None,
+            },
         }
     }
 }
 
 /// The runner's executable that Cargo's build of `entry` leaves, by the
 /// name its generated manifest in `files` gives it.
-fn executable(entry: &Path, files: &[super::manifest::File]) -> PathBuf {
+fn executable(entry: &Path, files: &[rawr_import_model::runner::manifest::File]) -> PathBuf {
     let manifest = files
         .iter()
         .find(|file| file.path() == "Cargo.toml")
         .and_then(|file| std::str::from_utf8(file.bytes()).ok())
         .unwrap_or_default();
-    let name = crate::bridge::generate::member::executable(manifest);
+    let name = crate::runner::workspace::member::executable(manifest);
     entry.join("target/debug").join(name)
 }
 
@@ -349,7 +368,7 @@ pub enum Error {
     #[error("cargo could not settle the generated runner's lockfile: {0}")]
     Lock(Box<str>),
     #[error(transparent)]
-    Manifest(#[from] super::manifest::Error),
+    Manifest(#[from] rawr_import_model::runner::manifest::Error),
 }
 
 impl Error {
@@ -367,7 +386,7 @@ impl Error {
 
 fn validate_carrier(
     entry: &Path,
-    manifest: &super::manifest::GeneratedManifest,
+    manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
 ) -> Result<(), Error> {
     let path = entry.join("rawr-generated-manifest.carrier");
     let actual = fs::read(&path).map_err(|source| Error::Io {
@@ -376,7 +395,9 @@ fn validate_carrier(
         source,
     })?;
     if actual.as_slice() != manifest.carrier()?.as_ref() {
-        return Err(Error::Manifest(super::manifest::Error::Carrier));
+        return Err(Error::Manifest(
+            rawr_import_model::runner::manifest::Error::Carrier,
+        ));
     }
     Ok(())
 }

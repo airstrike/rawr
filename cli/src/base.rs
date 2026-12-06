@@ -6,9 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use rawr::layer::{Claims, Sheet};
-use rawr::package::Cells;
-use rawr::{diagnostic, project, CallFnOptions, Dynamic, Engine, Scope};
+use rawr_package::Cells;
+use rawr_resolve::layer::{Claims, Sheet};
+use rawr_resolve::project;
+use rawr_runtime::{diagnostic, CallFnOptions, Dynamic, Engine, Scope};
 
 /// A program as the command loaded it: the one parse every later step of
 /// the command uses, its facts and the parse cells it was loaded through.
@@ -16,7 +17,7 @@ pub struct Loaded {
     /// The discovered target.
     pub target: project::Target,
     /// The program's package graph.
-    pub graph: rawr::package::Graph,
+    pub graph: rawr_package::Graph,
     /// Its facts, one cell per source.
     pub sheet: Sheet,
     /// The parse cells it was loaded through.
@@ -33,7 +34,7 @@ pub fn discover(
         Some(path) => project::Target::discover(path, answers),
         None => project::Target::current(answers),
     }
-    .map_err(|error| diagnostic::Report::from_project(&error))
+    .map_err(|error| rawr_resolve::report::from_project(&error))
 }
 
 /// How a command builds the program it loads: as `cargo build` does, or
@@ -52,7 +53,7 @@ impl Build {
     /// future is polled.
     #[must_use]
     pub fn parser(self) -> Engine {
-        let mut engine = rawr::future::facade::engine();
+        let mut engine = rawr_runtime::future::facade::engine();
         engine.set_test(self == Self::Test);
         engine
     }
@@ -79,11 +80,14 @@ pub fn load(
     answers: &mut project::cargo::Answers,
 ) -> Result<Loaded, diagnostic::Report> {
     let target = discover(path, answers)?;
+    if let Some(package) = target.project().and_then(project::Project::package) {
+        crate::cargo::settle(package.manifest());
+    }
     let cells = Cells::new(build.cells(&target));
-    let graph = rawr::package::Graph::load_with_cells(&build.parser(), &target, &cells, answers)
+    let graph = rawr_package::Graph::load_with_cells(&build.parser(), &target, &cells, answers)
         .map_err(|error| compile_report(&error, &target))?;
     let mut sheet = Sheet::default();
-    sheet.update(&graph);
+    sheet.update(&graph.loaded());
     Ok(Loaded {
         target,
         graph,
@@ -116,8 +120,8 @@ impl Session {
     }
 
     /// Whether this session still serves this reload's load.
-    pub fn judge(&mut self, graph: &rawr::package::Graph) -> Result<(), diagnostic::Report> {
-        if self.sheet.update(graph).changed {
+    pub fn judge(&mut self, graph: &rawr_package::Graph) -> Result<(), diagnostic::Report> {
+        if self.sheet.update(&graph.loaded()).changed {
             self.verdict = if self.claims.claim(self.sheet.facts()) {
                 Ok(())
             } else {
@@ -146,7 +150,7 @@ pub fn uses(claims: &Claims) -> String {
             claims
                 .sections
                 .iter()
-                .map(|section| rawr::layer::section_reason(section)),
+                .map(|section| rawr_resolve::layer::section_reason(section)),
         )
         .collect::<Vec<_>>()
         .join(" or ")
@@ -157,13 +161,13 @@ pub fn uses(claims: &Claims) -> String {
 #[must_use]
 pub fn engine(build: Build) -> Engine {
     let mut engine = build.parser();
-    engine.set_access(rawr::Access::all());
+    engine.set_access(rawr_runtime::Access::all());
     engine
 }
 
 /// Compile a base program; the source path checked.
 pub fn check(loaded: Loaded) -> Result<PathBuf, diagnostic::Report> {
-    engine(Build::Program)
+    rawr_package::Compiler::new(&engine(Build::Program))
         .compile_package(loaded.graph)
         .map_err(|error| compile_report(&error, &loaded.target))?;
     Ok(loaded.target.source().path().to_path_buf())
@@ -179,7 +183,7 @@ pub enum Failed {
 
 /// Run a base program once: how its `main`'s output ends the process, as
 /// std's `Termination` reports it (a script without `main` succeeds).
-pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
+pub fn run(loaded: Loaded) -> Result<rawr_runtime::program::Termination, Failed> {
     let Loaded { target, graph, .. } = loaded;
     let target = &target;
     // The process exits when `main` returns, ending the threads the program
@@ -188,8 +192,8 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
     // What the program prints goes to the terminal, then to the run's
     // session, when it has one (#2288).
     #[cfg(unix)]
-    if rawr::teller::is_open() {
-        engine.on_output(rawr::teller::write);
+    if rawr_runtime::teller::is_open() {
+        engine.on_output(rawr_runtime::teller::write);
     }
     // The inspector serves from the start; its debugger is registered
     // with the running engine when a shell first needs it (#2297).
@@ -198,11 +202,11 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
     // Code evaluated at a pause compiles into the program as it was read
     // (#490).
     let snapshot = served.as_ref().and_then(|_| {
-        rawr::package::snapshot::Snapshot::of(&graph)
+        rawr_package::snapshot::Snapshot::of(&graph)
             .map_err(|error| eprintln!("rawr: code can't be evaluated in this run: {error}"))
             .ok()
     });
-    let (ast, main, positions) = engine
+    let (ast, main, positions) = rawr_package::Compiler::new(engine)
         .compile_package_with_positions(graph)
         .map_err(|error| Failed::Compile(compile_report(&error, target)))?;
     let ast = std::sync::Arc::new(ast);
@@ -226,8 +230,9 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
         served.compiled(engine, std::sync::Arc::clone(&ast));
     }
     locate_panics(target, &positions);
-    let runtime =
-        |error: Box<rawr::EvalAltResult>| Failed::Panic(located(&error, target, &positions));
+    let runtime = |error: Box<rawr_runtime::EvalAltResult>| {
+        Failed::Panic(located(&error, target, &positions))
+    };
     let mut scope = Scope::new();
     let value = engine
         .eval_ast_with_scope::<Dynamic>(&mut scope, &ast)
@@ -237,7 +242,7 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
         if !value.is_unit() {
             println!("{value:?}");
         }
-        return Ok(rawr::program::Termination::of(Dynamic::UNIT));
+        return Ok(rawr_runtime::program::Termination::of(Dynamic::UNIT));
     };
     let returned = engine
         .call_fn_with_options::<Dynamic>(
@@ -248,13 +253,13 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
             (),
         )
         .map_err(runtime)?;
-    Ok(rawr::program::Termination::of(returned))
+    Ok(rawr_runtime::program::Termination::of(returned))
 }
 
 /// Locate a panic on any of the program's threads as [`located`] does.
 pub(crate) fn locate_panics(
     target: &project::Target,
-    positions: &std::sync::Arc<rawr::program::Positions>,
+    positions: &std::sync::Arc<rawr_package::program::Positions>,
 ) {
     let target = target.clone();
     let positions = std::sync::Arc::clone(positions);
@@ -265,9 +270,9 @@ pub(crate) fn locate_panics(
 /// lowered program: the compiler's `positions` map it back to its file,
 /// the entry or a module's, or to none in code it wrote.
 pub(crate) fn located(
-    error: &rawr::EvalAltResult,
+    error: &rawr_runtime::EvalAltResult,
     target: &project::Target,
-    positions: &rawr::program::Positions,
+    positions: &rawr_package::program::Positions,
 ) -> diagnostic::Report {
     let Some(entry) = source(target) else {
         return diagnostic::Report::from_evaluation(None, error)
@@ -338,7 +343,7 @@ impl Served {
     /// The program `engine` runs compiled as `ast`: register the debugger
     /// now, or at a shell's first request for it. Its breakpoints are
     /// placed on `ast` then.
-    fn compiled(self, engine: &'static Engine, ast: std::sync::Arc<rawr::AST>) {
+    fn compiled(self, engine: &'static Engine, ast: std::sync::Arc<rawr_runtime::AST>) {
         let inspector = self.inspector;
         let register = move || {
             inspector.compiled(&ast);
@@ -382,13 +387,13 @@ pub(crate) fn cargo_path<'a>(path: &'a Path, target: &project::Target) -> Option
 }
 
 pub(crate) fn compile_report(
-    error: &rawr::package::Error,
+    error: &rawr_package::Error,
     target: &project::Target,
 ) -> diagnostic::Report {
     error.report().unwrap_or_else(|report_error| {
         report(
             diagnostic::code::ENVIRONMENT_DIAGNOSTIC,
-            format!("cannot report the package's error: {report_error}"),
+            error.unplaced(&report_error),
             source(target),
         )
     })

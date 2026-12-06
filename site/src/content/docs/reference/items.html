@@ -131,8 +131,8 @@ println!("{}", 7_i64.describe());</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-traits" data-out="out-traits" aria-label="Run traits.rs" hidden></button><b>rawr run traits.rs</b><span id="out-traits" aria-live="polite"></span></div>
 </div>
 <h2 id="send-sync"><code>Send</code> and <code>Sync</code></h2>
-<p>Every value in interpreted code is already <code>Send</code> and <code>Sync</code>, so these impls change nothing. rawr checks them as rustc does. <code>impl Send</code> without <code>unsafe</code> is an error, and so is an <code>unsafe impl</code> of another trait.</p>
-<p>A <code>Send</code> bound, as in <code>T: Send</code> or <code>trait Job: Send</code>, refuses an <code>Rc</code>, an <code>Arc</code> of a <code>RefCell</code> and a type that holds one, with rustc&rsquo;s E0277. A <code>Sync</code> bound is accepted and not checked. <code>rawr check</code> runs <code>cargo check</code>, which checks it.</p>
+<p><code>unsafe impl Send</code> and <code>unsafe impl Sync</code> are accepted. <code>impl Send</code> without <code>unsafe</code> is rejected. An <code>unsafe impl</code> of a safe trait is rejected.</p>
+<p>A <code>Send</code> bound rejects an <code>Rc</code> or its <code>Weak</code>. It also rejects an <code>Arc</code> or shared reference to a value known to lack <code>Sync</code>. A trait object without the required <code>Send</code> bound is rejected. These checks extend through the fields of program types. rawr does not prove every auto-trait bound. <code>rawr check</code> also runs <code>cargo check</code> for Cargo projects.</p>
 <p>Every value in interpreted code is also sized, so a bound such as <code>T: Sized</code> asks nothing. A trait such as <code>trait Space: Sized</code> can&rsquo;t be used as <code>dyn Space</code>, as in rustc.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run="unsafe-impl.rs" id="src-unsafe-impl">struct Handle(u64);
@@ -144,7 +144,7 @@ println!("handle {}", h.0);</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-unsafe-impl" data-out="out-unsafe-impl" aria-label="Run unsafe-impl.rs" hidden></button><b>rawr run unsafe-impl.rs</b><span id="out-unsafe-impl" aria-live="polite"></span></div>
 </div>
 <h2 id="const"><code>const</code> and <code>static</code></h2>
-<p>A <code>const fn</code> is a function. A constant may call one. A <code>static mut</code> isn&rsquo;t supported yet.</p>
+<p>A <code>const fn</code> is a function. A constant may call one. A <code>static mut</code> is rejected.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run="consts.rs" id="src-consts">const fn double(x: usize) -&gt; usize {
     x * 2
@@ -168,7 +168,7 @@ println!("{p:?} {}x{}", g.len(), g[0].len());</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-aliases" data-out="out-aliases" aria-label="Run aliases.rs" hidden></button><b>rawr run aliases.rs</b><span id="out-aliases" aria-live="polite"></span></div>
 </div>
 <h2 id="mod"><code>mod</code> and visibility</h2>
-<p><code>mod util;</code> loads <code>util.rs</code> or <code>util/mod.rs</code> beside the file that declares it. A module whose first line is <code>// rawr</code> is interpreted. Cargo builds a module without it as native Rust. Inline modules work too, also in a single file with no project, as in <code>?play</code>, the playground and a script an app <a href="/docs/embedding#modules">embeds</a>.</p>
+<p><code>mod util;</code> loads <code>util.rs</code> or <code>util/mod.rs</code> beside the file that declares it. A project file whose first line is <code>// rawr</code> is interpreted. Cargo builds unmarked project files as native Rust. Inline modules work too, also in a single file with no project, as in <code>?play</code>, the playground and a script an app <a href="/docs/embedding#modules">embeds</a>.</p>
 <p><code>pub</code>, <code>pub(crate)</code>, <code>pub(super)</code>, <code>pub(self)</code> and <code>pub(in path)</code> work. A path through <code>crate::</code> or <code>super::</code> reaches a name that a module brings in with <code>use</code>.</p>
 <p>A private item is visible in its module and in that module&rsquo;s descendants, as in Rust. That includes an impl&rsquo;s private methods and associated functions, so <code>mod tests { use super::*; }</code> can call them. A restricted item is visible in the module its <code>pub(..)</code> names and in that module&rsquo;s descendants. This holds for functions, types, methods, fields and <code>use</code> re-exports.</p>
 <p>Rawr refuses a use outside that reach with rustc&rsquo;s error. A path to an item or an import is E0603, and a method or associated function is E0624. Reading or writing a private field is E0616. Naming one in a struct literal or pattern is E0451. So is a struct literal whose <code>..base</code> fills a private field. A tuple struct with a private field has a constructor that is private too. A re-export that reaches further than its item is E0364. A <code>pub(in path)</code> must name an ancestor module, or it is E0742.</p>
@@ -233,7 +233,7 @@ let b = a.clone();
 println!("{a:?} {}", a == b);</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-derive" data-out="out-derive" aria-label="Run derive.rs" hidden></button><b>rawr run derive.rs</b><span id="out-derive" aria-live="polite"></span></div>
 </div>
-<p>A crate&rsquo;s derive macro works on your own types too. rustc expands it with the crate your <code>Cargo.toml</code> names, and rawr runs the expanded code as part of your program. The expansion is kept in <code>target/rawr/expand/</code> and runs again only when the type changes. An edit that changes only the expanded code&rsquo;s bodies, as a new <code>#[serde(rename)]</code> does, swaps into the running program as an edit to a function body does, and the program keeps its state. An error in the expanded code is reported at the derive, as rustc reports it.</p>
+<p>A crate&rsquo;s derive macro works on your own types too. rustc expands it using the dependency in your <code>Cargo.toml</code>. rawr runs the expanded code as part of your program. The expansion is kept in <code>target/rawr/expand/</code> and runs again only when the type changes. An edit that changes only the expanded bodies can swap into the running program with its state kept. A <code>#[serde(rename)]</code> edit is one example. An error in the expanded code is reported at the derive, as rustc reports it.</p>
 <div class="block">
   <pre><code data-lang="rust">use shapes::Shape;
 

@@ -3,6 +3,31 @@
 //! iced's `Container<'a, W, Theme>` is a `Widget` an `Element` boxes. The
 //! trait has a supertrait, as `Widget` has `widget::Meta`.
 
+pub use crate::edges::edged;
+// A re-export of an item rawr refuses, which nothing here uses, as
+// futures-util's `stream` writes `pub use futures_core::stream::{BoxStream,
+// LocalBoxStream};`: rustc lets it stand, and so does rawr.
+pub use parts::tally::{LocalPinned, Pinned};
+
+/// What `$cell` shows, as a macro whose expansion holds its argument, as
+/// iced's `column![..]` holds the program's `container(..)`.
+#[macro_export]
+macro_rules! shown {
+    ($cell:expr) => {
+        $crate::framed::Shown::shown(&$cell)
+    };
+}
+
+/// `$cell` held as its trait object and shown, as iced's `column![..]`
+/// boxes each widget by its trait's provided `_boxed`, through the path
+/// `$crate::core::Widget::_boxed($x)`.
+#[macro_export]
+macro_rules! held {
+    ($cell:expr) => {
+        $crate::framed::Shown::held($cell).shown()
+    };
+}
+
 /// What a cell knows of itself whatever it shows.
 pub trait Meta {
     /// Whether the cell shows nothing, which the crate's concrete code
@@ -73,7 +98,7 @@ impl<S> Meta for Framed<S> {}
 
 impl<S: Shown> Shown for Framed<S> {
     fn shown(&self) -> String {
-        format!("{}{}{}", self.edge, self.item.shown(), self.edge)
+        edged(self.edge, &self.item.shown())
     }
 }
 
@@ -189,12 +214,12 @@ where
     classed: bool,
 }
 
-impl<'a, S, P> Painted<'a, S, P>
+impl<'a, S, Ink> Painted<'a, S, Ink>
 where
-    P: Palette,
+    Ink: Palette,
 {
     /// `item` painted by `palette` with `class`.
-    pub fn new(item: S, palette: P, class: P::Class<'a>) -> Self {
+    pub fn new(item: S, palette: Ink, class: Ink::Class<'a>) -> Self {
         Self {
             item,
             palette,
@@ -204,9 +229,11 @@ where
     }
 
     /// `item` painted by `palette` with its default class, as iced's
-    /// `Container::new` takes `Theme::default()`.
-    pub fn plain(item: S, palette: P) -> Self {
-        Self::new(item, palette, P::default())
+    /// `Container::new` takes `Theme::default()`: the impl's parameter
+    /// `Ink` shadows the crate's `Ink`, as iced's `Theme` shadows its `use
+    /// crate::core::Theme`, so this is `<Ink as Palette>::default()`.
+    pub fn plain(item: S, palette: Ink) -> Self {
+        Self::new(item, palette, Ink::default())
     }
 
     /// The edge the frame's class paints, as iced's `Container::draw`
@@ -218,11 +245,11 @@ where
     /// The frame with the class `edge`, as iced's `Container::style` sets
     /// one through a bound on the class.
     #[must_use]
-    pub fn class(mut self, edge: impl Fn(&P) -> char + 'a) -> Self
+    pub fn class(mut self, edge: impl Fn(&Ink) -> char + 'a) -> Self
     where
-        P::Class<'a>: From<EdgeFn<'a, P>>,
+        Ink::Class<'a>: From<EdgeFn<'a, Ink>>,
     {
-        self.class = (Box::new(edge) as EdgeFn<'a, P>).into();
+        self.class = (Box::new(edge) as EdgeFn<'a, Ink>).into();
         self.classed = true;
         self
     }

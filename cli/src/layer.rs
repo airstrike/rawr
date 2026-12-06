@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use rawr::diagnostic;
-use rawr::layer::{Claims, Facts};
+use rawr_resolve::layer::{Claims, Facts};
+use rawr_runtime::diagnostic;
 use toml_edit::{DocumentMut, Item, Table};
 
 /// The argument that asks a binary for its manifest.
@@ -347,7 +347,7 @@ struct Store {
 
 impl Store {
     fn open() -> Self {
-        let path = home().map(|home| home.join("manifests.toml"));
+        let path = Some(rawr_location::env::home().join("manifests.toml"));
         let document = path
             .as_ref()
             .and_then(|path| fs::read_to_string(path).ok())
@@ -419,17 +419,6 @@ impl Store {
             let _ = fs::rename(&partial, &path);
         }
     }
-}
-
-/// Rawr's home: `$RAWR_HOME`, against the current directory when relative,
-/// else `$CARGO_HOME/rawr`, else `~/.cargo/rawr`.
-fn home() -> Option<PathBuf> {
-    std::env::var_os("RAWR_HOME")
-        .map(|home| std::path::absolute(&home).unwrap_or_else(|_| home.into()))
-        .or_else(|| std::env::var_os("CARGO_HOME").map(|home| Path::new(&home).join("rawr")))
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| Path::new(&home).join(".cargo").join("rawr"))
-        })
 }
 
 /// What a binary answered when asked for its manifest.
@@ -556,19 +545,19 @@ mod tests {
         }
     }
 
-    fn facts(source: &str) -> rawr::layer::Facts {
+    fn facts(source: &str) -> rawr_resolve::layer::Facts {
         let path = std::env::temp_dir().join(format!(
             "rawr-claimed-{}-{}.rs",
             std::process::id(),
             source.len()
         ));
         std::fs::write(&path, source).unwrap();
-        let mut answers = rawr::project::cargo::Answers::new();
-        let target = rawr::project::Target::discover(&path, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&path, &mut answers).unwrap();
         let graph =
-            rawr::package::Graph::load(&rawr::Engine::new(), &target, &mut answers).unwrap();
+            rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
         std::fs::remove_file(path).unwrap();
-        rawr::layer::Facts::of(&graph)
+        rawr_resolve::layer::Facts::of(&graph.loaded())
     }
 
     #[test]
@@ -588,7 +577,7 @@ mod tests {
         let both = [installed("one", &["alpha"]), installed("two", &["beta"])];
         let mixed = facts("use alpha::a;\nfn main() { let x = beta::thing(); }\n");
         let report = claimed(&both, &mixed).unwrap_err();
-        let rendered = rawr::diagnostic::render(&report);
+        let rendered = rawr_runtime::diagnostic::render(&report);
         assert!(
             rendered.contains("cannot run a program that uses both `alpha` and `beta`: rawr-one serves the first and rawr-two the second"),
             "{rendered}"

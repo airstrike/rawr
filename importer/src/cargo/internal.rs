@@ -51,7 +51,7 @@ impl Seed {
         let bytes = read_bounded(
             "internal Rawr manifest",
             &manifest,
-            crate::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?;
         let text = std::str::from_utf8(&bytes).map_err(|error| Error::Schema {
             document: "internal Rawr manifest",
@@ -325,6 +325,12 @@ impl Recipe {
         // toolchains ship broken. Nothing is stripped, so the build never
         // runs it.
         override_table.insert("strip", value(false));
+        // rawr's runtime crate, the interpreter itself, and its compiler
+        // crates are as optimized.
+        packages.insert(config::RUNTIME_PACKAGE, Item::Table(override_table.clone()));
+        for package in config::COMPILER_PACKAGES {
+            packages.insert(package, Item::Table(override_table.clone()));
+        }
         packages.insert(self.package_id.as_ref(), Item::Table(override_table));
         // No `build-override`: build scripts and proc macros are units the
         // project's own `cargo build` compiles, and they must stay the same.
@@ -430,7 +436,11 @@ mod tests {
         let packages = profile["package"]
             .as_table()
             .expect("package override table exists");
-        assert_eq!(packages.len(), 1);
+        // rawr, its runtime crate and its compiler crates.
+        assert_eq!(packages.len(), 2 + super::config::COMPILER_PACKAGES.len());
+        for package in super::config::COMPILER_PACKAGES {
+            assert_eq!(packages[package]["opt-level"].as_integer(), Some(3));
+        }
         let internal = packages["path+file:///exact/rawr#rawr@1.23.6"]
             .as_table()
             .expect("fully qualified PackageId is the selector");

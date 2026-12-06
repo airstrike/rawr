@@ -14,7 +14,7 @@ use std::io::IsTerminal as _;
 use std::process::Command;
 use std::sync::OnceLock;
 
-use rawr::diagnostic::Color;
+use rawr_runtime::diagnostic::Color;
 
 /// The variable cargo reads its colour choice from.
 const VARIABLE: &str = "CARGO_TERM_COLOR";
@@ -207,7 +207,7 @@ pub fn label(level: Level) -> String {
 #[cfg(test)]
 mod tests {
     use super::{paint, split, Choice, Style};
-    use rawr::diagnostic::Color;
+    use rawr_runtime::diagnostic::Color;
 
     #[test]
     fn color_is_taken_from_the_arguments_before_the_program_s() {

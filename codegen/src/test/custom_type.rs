@@ -7,10 +7,10 @@ mod custom_type_tests {
     #[test]
     fn test_custom_type_tuple_struct() {
         let input = quote! {
-            #[derive(Clone, ::rawr::CustomType)]
+            #[derive(Clone, ::rawr_runtime::CustomType)]
             pub struct Bar(
                 #[rawr_type(skip)]
-                rawr::FLOAT,
+                rawr_runtime::FLOAT,
                 INT,
                 #[rawr_type(name = "boo", readonly)]
                 String,
@@ -23,8 +23,8 @@ mod custom_type_tests {
         );
 
         let expected = quote! {
-            impl ::rawr::CustomType for Bar {
-                fn build(mut builder: ::rawr::TypeBuilder<Self>) {
+            impl ::rawr_runtime::CustomType for Bar {
+                fn build(mut builder: ::rawr_runtime::TypeBuilder<Self>) {
                     builder.with_name(stringify!(Bar));
                     builder.with_get_set("field1",
                         |obj: &mut Self| obj.1.clone(),
@@ -49,7 +49,7 @@ mod custom_type_tests {
             #[rawr_type(skip, name = "MyFoo", extra = Self::build_extra)]
             pub struct Foo {
                 #[rawr_type(skip)]
-                _dummy: rawr::FLOAT,
+                _dummy: rawr_runtime::FLOAT,
                 #[rawr_type(get = get_bar)]
                 pub bar: INT,
                 #[rawr_type(name = "boo", readonly)]
@@ -64,8 +64,8 @@ mod custom_type_tests {
         );
 
         let expected = quote! {
-            impl ::rawr::CustomType for Foo {
-                fn build(mut builder: ::rawr::TypeBuilder<Self>) {
+            impl ::rawr_runtime::CustomType for Foo {
+                fn build(mut builder: ::rawr_runtime::TypeBuilder<Self>) {
                     builder.with_name("MyFoo");
                     builder.with_get_set(stringify!(bar),
                         |obj: &mut Self| get_bar(&*obj),
@@ -98,7 +98,7 @@ mod custom_type_tests {
             #[derive(Clone, CustomType)]
             pub struct Bar(
                 #[rawr_type(skip)]
-                rawr::FLOAT,
+                rawr_runtime::FLOAT,
                 INT,
                 /// boo comments.
                 #[rawr_type(name = "boo", readonly)]
@@ -113,8 +113,8 @@ mod custom_type_tests {
         );
 
         let expected = quote! {
-            impl ::rawr::CustomType for Bar {
-                fn build(mut builder: ::rawr::TypeBuilder<Self>) {
+            impl ::rawr_runtime::CustomType for Bar {
+                fn build(mut builder: ::rawr_runtime::TypeBuilder<Self>) {
                     builder.with_name(stringify!(Bar)).with_comments(&["/// Bar comments."]);
                     builder.with_get_set("field1",
                         |obj: &mut Self| obj.1.clone(),
@@ -141,7 +141,7 @@ mod custom_type_tests {
             #[rawr_type(skip, name = "MyFoo", extra = Self::build_extra)]
             pub struct Foo {
                 #[rawr_type(skip)]
-                _dummy: rawr::FLOAT,
+                _dummy: rawr_runtime::FLOAT,
                 #[rawr_type(get = get_bar)]
                 pub bar: INT,
                 /// boo comments.
@@ -157,8 +157,8 @@ mod custom_type_tests {
         );
 
         let expected = quote! {
-            impl ::rawr::CustomType for Foo {
-                fn build(mut builder: ::rawr::TypeBuilder<Self>) {
+            impl ::rawr_runtime::CustomType for Foo {
+                fn build(mut builder: ::rawr_runtime::TypeBuilder<Self>) {
                     builder.with_name("MyFoo").with_comments(&["/// Foo comments."]);
                     builder.with_get_set(stringify!(bar),
                         |obj: &mut Self| get_bar(&*obj),

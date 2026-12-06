@@ -650,6 +650,23 @@ pub mod looks {
         }
     }
 
+    /// A trait whose function takes no `self`, as iced's `theme::Base`'s
+    /// `default(Mode) -> Self`: a call by the trait's path takes `Self`
+    /// from the type it is expected to be (#1033, #2067).
+    pub trait Base {
+        fn default(dark: bool) -> Self;
+    }
+
+    impl Base for Look {
+        fn default(dark: bool) -> Self {
+            if dark {
+                Look::Dark
+            } else {
+                Look::Light
+            }
+        }
+    }
+
     /// Each look's label, as a pick list draws its options.
     pub fn labels(looks: &[Look], label: impl Fn(&Look) -> String) -> Vec<String> {
         looks.iter().map(label).collect()

@@ -11,7 +11,7 @@
 //! support, and a program holding that support cannot be written to an
 //! artifact.
 
-use rawr::INT;
+use rawr_runtime::INT;
 
 // Only `tests/fuzz.rs` and the `generated` fuzz target use this; the other
 // harnesses take the module for its cases.
@@ -34,8 +34,8 @@ pub struct Widget {
 }
 
 /// The engine both sides of the differential run against.
-pub fn engine() -> rawr::Engine {
-    let mut engine = rawr::Engine::new();
+pub fn engine() -> rawr_runtime::Engine {
+    let mut engine = rawr_runtime::Engine::new();
 
     engine
         .register_type_with_name::<Widget>("Widget")
@@ -51,7 +51,7 @@ pub fn engine() -> rawr::Engine {
         // Mutates and *then* fails, returning an error rather than panicking,
         // because a panic in a registered function takes the test process with
         // it.
-        .register_fn("bump_then_fail", |w: &mut Widget| -> Result<(), Box<rawr::EvalAltResult>> {
+        .register_fn("bump_then_fail", |w: &mut Widget| -> Result<(), Box<rawr_runtime::EvalAltResult>> {
             w.level += 1;
             Err("bump_then_fail".into())
         });

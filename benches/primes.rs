@@ -3,7 +3,8 @@
 ///! Test evaluating expressions
 extern crate test;
 
-use rawr::{Engine, OptimizationLevel};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, OptimizationLevel};
 use test::Bencher;
 
 // This script uses the Sieve of Eratosthenes to calculate prime numbers.
@@ -36,7 +37,7 @@ fn bench_eval_primes(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(SCRIPT).unwrap();
+    let ast = Compiler::new(&engine).compile(SCRIPT).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }

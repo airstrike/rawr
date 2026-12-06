@@ -26,8 +26,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use rawr::Engine;
-use rawr::grain::Compiler;
+use rawr_runtime::Engine;
+use rawr_runtime::grain::Compiler;
 
 static LIVE: AtomicIsize = AtomicIsize::new(0);
 static COUNT: AtomicIsize = AtomicIsize::new(0);
@@ -180,7 +180,7 @@ fn allocation_footprint() {
     let engine = Engine::new();
 
     let engine_cost = measure(Engine::new);
-    let ast = measure(|| engine.compile(SCRIPT).expect("script must compile"));
+    let ast = measure(|| rawr_package::Compiler::new(&engine).compile(SCRIPT).expect("script must compile"));
     let program = measure(|| Compiler::new().compile(&ast.value));
 
     let source_bytes = SCRIPT.len() as isize;
@@ -215,12 +215,12 @@ fn allocation_footprint() {
     for repeats in [1usize, 4, 16] {
         let source = LOADABLE.repeat(repeats);
 
-        let tree = measure(|| engine.compile(&source).expect("must compile"));
+        let tree = measure(|| rawr_package::Compiler::new(&engine).compile(&source).expect("must compile"));
         let program = Compiler::new().compile(&tree.value);
         assert_eq!(program.residual_count(), 0, "LOADABLE must lower completely, or this measures the walker",);
 
         let (stripped, _) = program.write_stripped().expect("must be writable");
-        let loaded = measure(|| rawr::grain::Program::read(&stripped).expect("must load"));
+        let loaded = measure(|| rawr_runtime::grain::Program::read(&stripped).expect("must load"));
 
         // Borrowed, not copied: the code section contributes nothing at all to
         // what a load retains, which is the whole reason for the byte encoding.

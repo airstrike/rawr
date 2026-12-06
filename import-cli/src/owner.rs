@@ -4,43 +4,47 @@
 //! one when a save fails.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rawr::diagnostic;
 use rawr_cli::color;
+use rawr_import::runner::{Generated, Manifest};
+use rawr_runtime::diagnostic;
 
 use crate::report::Task;
 
 const DEBOUNCE: Duration = Duration::from_millis(30);
 
 /// The runner lane of a program.
-pub type Lane = crate::native::Lane<rawr::package::import::Brand>;
-type Built =
-    rawr_import::runner::Manifest<rawr_import::runner::Built, rawr::package::import::Brand>;
+pub type Lane = crate::native::Lane<rawr_package::import::Brand>;
+type Built = rawr_import::runner::Manifest<rawr_import::runner::Built, rawr_package::import::Brand>;
 
 pub mod resident;
 
 struct Initial {
     built: Built,
-    snapshot: rawr_import::supervisor::snapshot::Bytes,
-    inputs: rawr::reload::source::Inputs,
+    snapshot: rawr_import_model::supervisor::snapshot::Bytes,
+    inputs: rawr_package::reload::source::Inputs,
     manifests: resident::Manifests,
+    /// The program the preparation read, which the first save starts from.
+    base: Option<resident::Base>,
 }
 
 /// Check one imported application without opening a native window: its
 /// Rust imports are resolved and extracted and the Rawr source is checked
 /// against them. No runner is built; `rawr run` builds it. The shared
 /// bindings the check used or extracted come back with the source, to
-/// settle against the project's `cargo check` ([`settle_checked`]).
+/// settle against the build-script outputs of the project's runner build
+/// ([`settle_checked`]).
 pub fn check(
-    target: &rawr::project::Target,
-    graph: Option<rawr::package::Graph>,
+    target: &rawr_resolve::project::Target,
+    graph: Option<rawr_package::Graph>,
     profile: &dyn crate::Profile,
 ) -> Result<(PathBuf, rawr_import::bindings::Settlement), Unchecked> {
     same_build(target, &mut crate::project::Versions::default())?;
     let source = target.source().path().to_path_buf();
     let fallback = fallback(target)?;
-    let revision = rawr_import::supervisor::Owner::new()
+    let revision = rawr_import_model::supervisor::Owner::new()
         .revision()
         .map_err(|error| framework(error, fallback.clone()))?;
     let mut prepared = profile
@@ -129,58 +133,16 @@ fn unchecked(error: crate::Error, source: diagnostic::Source) -> Unchecked {
 /// crate or doesn't load. What Cargo answers is kept in `answers`.
 fn checked_now(
     location: &Path,
-    answers: &mut rawr::project::cargo::Answers,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Option<rawr_cli::cargo::Status> {
-    let target = rawr::project::Target::discover(location, answers).ok()?;
-    let graph = rawr::package::Graph::load(&rawr::Engine::new(), &target, answers).ok()?;
+    let target = rawr_resolve::project::Target::discover(location, answers).ok()?;
+    let graph = rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, answers).ok()?;
     rawr_cli::cargo::begin(&graph).map(rawr_cli::cargo::Pending::finish)
 }
 
 impl From<diagnostic::Report> for Unchecked {
     fn from(report: diagnostic::Report) -> Self {
         Self::Report(report)
-    }
-}
-
-/// The project's `cargo check`, beside `rawr check`.
-pub struct Checked {
-    /// What cargo said.
-    pub status: rawr_cli::cargo::Status,
-    /// Its build scripts' outputs, read as it ended; none when cargo
-    /// itself failed.
-    observed: Option<rawr_import::bindings::Observed>,
-}
-
-/// A `cargo check` that runs while rawr checks, read as soon as it ends:
-/// a build script's files stay in its `OUT_DIR` only until another build
-/// of the same target directory, perhaps on another toolchain, runs it
-/// again.
-pub struct Checking(std::thread::JoinHandle<Checked>);
-
-impl Checking {
-    /// Wait for `pending` on a thread of its own.
-    #[must_use]
-    pub fn start(pending: rawr_cli::cargo::Pending) -> Self {
-        Self(std::thread::spawn(move || {
-            let status = pending.finish();
-            let observed = match &status {
-                rawr_cli::cargo::Status::Finished(outcome) if outcome.failure.is_none() => {
-                    Some(rawr_import::bindings::Observed::read(
-                        outcome.build_scripts.join("\n").as_bytes(),
-                    ))
-                }
-                _ => None,
-            };
-            Checked { status, observed }
-        }))
-    }
-
-    /// What the check came to.
-    #[must_use]
-    pub fn finish(self) -> Checked {
-        self.0
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 }
 
@@ -221,37 +183,27 @@ impl Companion {
     }
 }
 
-/// Publish, or refuse, the shared bindings a check used or extracted, once
-/// the project's own `cargo check` has run their build scripts, as a run
-/// does after its runner build (D609.4, #661). A `cargo check` that failed
-/// on its own, or didn't run, gives no evidence, and the tables stay in the
-/// project. A table whose build scripts gave the nightly other outputs is
-/// checked again, once its stale run is cleaned (D742).
+/// Publish, or refuse, the shared bindings a check used or extracted,
+/// against the build-script outputs of the project's runner build, as a run
+/// does after its runner build (D609.4, #661): those its runner's scripts
+/// gave at the runner's profile when the runner was never built (D1160.7).
+/// Without them the tables stay in the project. A table whose build scripts
+/// gave the nightly other outputs is checked again, once its stale run is
+/// cleaned (D742).
 ///
-/// A failed check's report is [`Unchecked::report`]'s, `None` when cargo's
-/// report is the whole of it.
+/// A failed check's report is [`Unchecked::report`]'s, with `cargo`'s
+/// status, `None` when cargo's report is the whole of it.
 pub fn settle_checked(
     mut checked: Result<(PathBuf, rawr_import::bindings::Settlement), Unchecked>,
-    cargo: Option<&Checked>,
-    target: &rawr::project::Target,
+    cargo: Option<&rawr_cli::cargo::Status>,
+    target: &rawr_resolve::project::Target,
     profile: &dyn crate::Profile,
 ) -> Result<PathBuf, Option<diagnostic::Report>> {
-    let status = cargo.map(|cargo| &cargo.status);
-    let reported = |unchecked: Unchecked| unchecked.report(status);
-    let Some(Checked {
-        status: rawr_cli::cargo::Status::Finished(outcome),
-        observed: Some(observed),
-    }) = cargo
-    else {
-        return checked.map(|(source, _)| source).map_err(reported);
-    };
-    if outcome.failure.is_some() {
-        return checked.map(|(source, _)| source).map_err(reported);
-    }
+    let reported = |unchecked: Unchecked| unchecked.report(cargo);
     let mut restarts = crate::Restarts::default();
     loop {
         let (source, settlement) = checked.map_err(reported)?;
-        match settlement.settle_checked(observed) {
+        match settlement.settle_checked() {
             Ok(()) => return Ok(source),
             Err(error) if restarts.again(&error) => checked = check(target, None, profile),
             Err(error) => return Err(Some(framework(error, fallback(target).ok()))),
@@ -264,8 +216,8 @@ pub fn settle_checked(
 /// is a program that ended with a failing exit: it printed its own error as
 /// it ran.
 pub fn run(
-    target: &rawr::project::Target,
-    graph: Option<rawr::package::Graph>,
+    target: &rawr_resolve::project::Target,
+    graph: Option<rawr_package::Graph>,
     lifecycle: rawr_import::process::Lifecycle,
     profile: &dyn crate::Profile,
 ) -> Result<bool, diagnostic::Report> {
@@ -318,13 +270,13 @@ fn events(
 /// whose copy fails to build as `cargo check` fails shows cargo's errors
 /// alone, and fails with no report of its own (`Err(None)`).
 pub fn run_program(
-    target: &rawr::project::Target,
-    graph: Option<rawr::package::Graph>,
+    target: &rawr_resolve::project::Target,
+    graph: Option<rawr_package::Graph>,
     profile: &dyn crate::Profile,
     arguments: &[std::ffi::OsString],
     cargo: Option<rawr_cli::cargo::Deferred>,
     handed: Option<rawr_cli::events::Handed>,
-    answers: rawr::project::cargo::Answers,
+    answers: rawr_resolve::project::cargo::Answers,
 ) -> Result<i32, Option<diagnostic::Report>> {
     // Ctrl-C at the terminal ends the program with SIGINT, as a shell
     // reports it.
@@ -342,6 +294,8 @@ pub fn run_program(
     // Shells attach to the run here (D1053.2).
     let _session =
         rawr_cli::events::session::open(&rawr_cli::events::session::root(target), handed);
+    // A run's human lines stay above its status line.
+    rawr_cli::events::say_with(|line| rawr_import::process::say(line));
     // The program hears its reload outcomes on this stream (#1166). A
     // program runs without it when it can't be made.
     let reload = rawr_cli::events::reload::Stream::open()
@@ -354,9 +308,9 @@ pub fn run_program(
     // A program whose profile has `panic = "abort"` ends a panic, which the
     // runner reports as Rust's status 101, as SIGABRT does in a shell.
     const ABORTED: i32 = 128 + 6;
-    let aborts = |graph: Option<&rawr::package::Graph>| {
+    let aborts = |graph: Option<&rawr_package::Graph>| {
         graph.is_some_and(|graph| {
-            graph.entry_package().panic() == rawr::project::cargo::Panic::Abort
+            graph.entry_package().panic() == rawr_resolve::project::cargo::Panic::Abort
         })
     };
     let mut abort = aborts(graph.as_ref());
@@ -430,23 +384,24 @@ pub fn run_program(
             // A save that changed the program's files; a build touching
             // them without changing them is no save.
             let answers = kept.cargo();
-            let ended = rawr::project::Target::discover(location(target), answers)
+            let ended = rawr_resolve::project::Target::discover(location(target), answers)
                 .ok()
                 .and_then(|target| contents(&target, &cells, answers));
             loop {
                 waiting.wait();
-                let now = rawr::project::Target::discover(location(target), answers)
+                let now = rawr_resolve::project::Target::discover(location(target), answers)
                     .ok()
                     .and_then(|target| contents(&target, &cells, answers));
                 if now.is_none() || now != ended {
                     break;
                 }
             }
+            start_again(reload.as_ref());
         }
-        let next = match rawr::project::Target::discover(location(target), kept.cargo()) {
+        let next = match rawr_resolve::project::Target::discover(location(target), kept.cargo()) {
             Ok(next) => next,
             Err(error) => {
-                ran = Err(diagnostic::Report::from_project(&error).into());
+                ran = Err(rawr_resolve::report::from_project(&error).into());
                 continue;
             }
         };
@@ -479,6 +434,21 @@ pub fn run_program(
     }
 }
 
+/// Why a save starts a program that ended.
+const SAVED_AFTER_END: &str = "a save after the program ended";
+
+/// A save reached a program that ended: say at once that it starts again,
+/// before its preparation, so a shell waiting on the save hears from it
+/// whether the start then runs or fails. The new program's reload
+/// connections hear `restarted` first.
+fn start_again(reload: Option<&rawr_cli::events::reload::Stream>) {
+    rawr_import::process::say(format_args!("rawr: {SAVED_AFTER_END}; starting it again"));
+    rawr_cli::events::restarting(SAVED_AFTER_END);
+    if let Some(reload) = reload {
+        reload.starting(Some(SAVED_AFTER_END));
+    }
+}
+
 /// `rawr test` of a program (#1653): its runner runs the tests built as
 /// `cargo test` builds them, with libtest's `arguments`, and reports as
 /// libtest does. It runs them once, as `cargo test` does: a save that
@@ -489,12 +459,12 @@ pub fn run_program(
 /// to build as `cargo check` fails show cargo's errors alone, and fail
 /// with no report of their own (`Err(None)`).
 pub fn run_tests(
-    target: &rawr::project::Target,
-    graph: rawr::package::Graph,
+    target: &rawr_resolve::project::Target,
+    graph: rawr_package::Graph,
     profile: &dyn crate::Profile,
     arguments: &[std::ffi::OsString],
     cargo: Option<rawr_cli::cargo::Deferred>,
-    answers: rawr::project::cargo::Answers,
+    answers: rawr_resolve::project::cargo::Answers,
 ) -> Result<i32, Option<diagnostic::Report>> {
     let program = rawr_import::process::Arguments {
         name: rawr_cli::supervise::program_name(target),
@@ -561,8 +531,8 @@ fn prepare(command: &mut std::process::Command) {
 /// place of this process's stream (#2367).
 fn output(stream: rawr_import::process::Stream, bytes: &[u8]) -> bool {
     let stream = match stream {
-        rawr_import::process::Stream::Stdout => rawr::Output::Stdout,
-        rawr_import::process::Stream::Stderr => rawr::Output::Stderr,
+        rawr_import::process::Stream::Stdout => rawr_runtime::Output::Stdout,
+        rawr_import::process::Stream::Stderr => rawr_runtime::Output::Stderr,
     };
     rawr_cli::events::session::output(stream, bytes)
 }
@@ -570,9 +540,9 @@ fn output(stream: rawr_import::process::Stream, bytes: &[u8]) -> bool {
 /// The contents of the program's files: its sources, its native modules
 /// and its manifests, loaded through `cells`. `None` when it doesn't load.
 fn contents(
-    target: &rawr::project::Target,
-    cells: &rawr::package::Cells,
-    answers: &mut rawr::project::cargo::Answers,
+    target: &rawr_resolve::project::Target,
+    cells: &rawr_package::Cells,
+    answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Option<Vec<(PathBuf, Option<Vec<u8>>)>> {
     let graph = load(target, cells, answers).ok()?;
     Some(rawr_cli::supervise::contents(&graph))
@@ -582,11 +552,11 @@ fn contents(
 /// `cells` while its text is the same, and parsed otherwise (#1762). What
 /// Cargo answers is kept in `answers`.
 fn load(
-    target: &rawr::project::Target,
-    cells: &rawr::package::Cells,
-    answers: &mut rawr::project::cargo::Answers,
-) -> Result<rawr::package::Graph, rawr::package::Error> {
-    rawr::package::Graph::load_with_cells(&rawr::Engine::new(), target, cells, answers)
+    target: &rawr_resolve::project::Target,
+    cells: &rawr_package::Cells,
+    answers: &mut rawr_resolve::project::cargo::Answers,
+) -> Result<rawr_package::Graph, rawr_package::Error> {
+    rawr_package::Graph::load_with_cells(&rawr_runtime::Engine::new(), target, cells, answers)
 }
 
 /// The parse cells of the program `target` selects, built as `profile`
@@ -595,15 +565,15 @@ fn load(
 /// They are `kept`'s, so a preparation that reads the same cells shares
 /// them (#1849), and a test build's parses stay apart from the program's.
 fn cells(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     profile: &dyn crate::Profile,
     kept: &mut crate::Kept,
-) -> std::rc::Rc<rawr::package::Cells> {
+) -> std::rc::Rc<rawr_package::Cells> {
     kept.cells(profile.build().cells(target))
 }
 
 /// Where the program is: the crate's root, or its single file.
-fn location(target: &rawr::project::Target) -> PathBuf {
+fn location(target: &rawr_resolve::project::Target) -> PathBuf {
     target.project().map_or_else(
         || target.source().path().to_path_buf(),
         |project| project.location().to_path_buf(),
@@ -625,13 +595,13 @@ enum Ended {
 /// uses instead of preparing again while the files it read hold (#1761).
 #[derive(Default)]
 struct Origin {
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     prepared: Option<Box<crate::Prepared>>,
 }
 
 impl Origin {
     /// A start from the caller's load, with no preparation yet.
-    const fn graph(graph: Option<rawr::package::Graph>) -> Self {
+    const fn graph(graph: Option<rawr_package::Graph>) -> Self {
         Self {
             graph,
             prepared: None,
@@ -650,13 +620,13 @@ impl Origin {
 /// it for the build directory's lock (#2655).
 #[allow(clippy::too_many_arguments)]
 fn session(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     origin: Origin,
     lifecycle: rawr_import::process::Lifecycle,
     profile: &dyn crate::Profile,
     program: Option<&rawr_import::process::Arguments>,
     reload: Option<&rawr_cli::events::reload::Stream>,
-    cells: &rawr::package::Cells,
+    cells: &rawr_package::Cells,
     kept: &mut crate::Kept,
     cargo: &mut Option<Companion>,
 ) -> Result<Ended, Unchecked> {
@@ -682,11 +652,17 @@ fn session(
     // A `rawr mcp` that started this run hears what happens (D537.3–4),
     // and the death of whatever started it, a server, a shell or a test,
     // ends the run and its program.
-    rawr_cli::events::watch_parent(|| drop(rawr_import::process::retire_owned()));
+    rawr_cli::events::watch_parent(|| {
+        rawr_cli::cargo::retire();
+        drop(rawr_import::process::retire_owned());
+    });
     if rawr_cli::events::supervised() {
         rawr_import::progress::listen(rawr_cli::events::building);
     }
-    rawr_import::progress::begin(&root);
+    rawr_import::progress::begin(&root, "loading your program");
+    // rawr's runtime compiles alongside the start, as nothing before the
+    // runner's build reads it.
+    rawr_import::runner::runtime::warm_ahead(&root);
     let start = resident::Start::now();
     let initial = initial_watched_program(
         target,
@@ -700,7 +676,8 @@ fn session(
     *cargo = cargo.take().map(Companion::started);
     rawr_import::progress::finish(initial.is_ok());
     start.tell();
-    let Some((mut lane, mut adapter, mut manifests, mut native_baseline)) = initial? else {
+    let Some((mut lane, mut adapter, mut manifests, mut native_baseline, mut watched)) = initial?
+    else {
         return Ok(Ended::Exit(0));
     };
     rawr_cli::events::running();
@@ -712,7 +689,6 @@ fn session(
     let mut refresh_required = false;
     // The preparation a restart was last announced for.
     let mut announced = None;
-    let mut watched = resident::Watched::default();
     // Each save parses the program as its start did: a test build's with
     // `cfg(test)` holding, so the tests its runner runs stay in it.
     let parser = profile.build().parser();
@@ -759,6 +735,8 @@ fn session(
                     .map_err(|error| framework(error, source.clone()))?;
             }
             if let Some(watch_request) = adapter.start(now) {
+                // The program taking the save says how long it took.
+                rawr_cli::events::saved(now);
                 let revision = match lane.revision() {
                     Ok(revision) => revision,
                     Err(error) => {
@@ -770,20 +748,20 @@ fn session(
                     .begin_compile()
                     .map_err(|error| framework(error, source.clone()))?;
                 let scope = rawr_import::supervisor::snapshot::attempt::Scope::begin();
-                let next_target = match rawr::project::Target::discover(&target_path, kept.cargo())
-                {
-                    Ok(target) => target,
-                    Err(error) => {
-                        lane.cancel_compile(started)
-                            .map_err(|error| framework(error, source.clone()))?;
-                        settle_failure(
-                            &mut lane,
-                            &mut adapter,
-                            rawr::diagnostic::Report::from_project(&error),
-                        )?;
-                        continue;
-                    }
-                };
+                let next_target =
+                    match rawr_resolve::project::Target::discover(&target_path, kept.cargo()) {
+                        Ok(target) => target,
+                        Err(error) => {
+                            lane.cancel_compile(started)
+                                .map_err(|error| framework(error, source.clone()))?;
+                            settle_failure(
+                                &mut lane,
+                                &mut adapter,
+                                rawr_resolve::report::from_project(&error),
+                            )?;
+                            continue;
+                        }
+                    };
                 let work = resident::Work::now(cells);
                 let _fallback_inputs = match resident::attempt(
                     &mut lane,
@@ -891,7 +869,10 @@ fn session(
                 };
                 let next_manifests = prepared.manifests.clone();
                 let demand = prepared.demand().to_vec();
+                let mut prepared = prepared;
+                let base = prepared.take_base();
                 let (request, snapshot, project, inputs) = prepared.into_parts();
+                let inputs = Arc::new(inputs);
                 // What a new process of the running runner starts from when
                 // the running `main` refuses this save, as it compiles it or
                 // as it admits it (#1761).
@@ -942,15 +923,18 @@ fn session(
                                 resident::Respawn::new(snapshot, observation.into())
                             });
                             let staged = match save {
-                                Some(save) => adapter.prepare_inputs(inputs).ok().filter(|_| {
-                                    respawned(
-                                        &mut lane,
-                                        save,
-                                        adapter.unchanged(&next_native_baseline),
-                                        &reason,
-                                        reload,
-                                    )
-                                }),
+                                Some(save) => adapter
+                                    .prepare_inputs(Arc::clone(&inputs))
+                                    .ok()
+                                    .filter(|_| {
+                                        respawned(
+                                            &mut lane,
+                                            save,
+                                            adapter.unchanged(&next_native_baseline),
+                                            &reason,
+                                            reload,
+                                        )
+                                    }),
                                 None => None,
                             };
                             let Some(staged) = staged else {
@@ -983,7 +967,7 @@ fn session(
                             continue;
                         }
                     };
-                let staged = match adapter.prepare_inputs(inputs) {
+                let staged = match adapter.prepare_inputs(Arc::clone(&inputs)) {
                     Ok(staged) => staged,
                     Err(error) => {
                         let report = match preparation {
@@ -1008,7 +992,7 @@ fn session(
                 // after adoption where an intervening native event could disappear.
                 let next_native_baseline = adapter.native_baseline();
                 // A hot commit swaps; a new runner restarts the program.
-                let swapped = matches!(
+                let mut swapped = matches!(
                     preparation,
                     rawr_import::process::hot::Preparation::Prepared(_)
                 );
@@ -1034,16 +1018,50 @@ fn session(
                     // builds from this preparation while the program keeps
                     // running (#1761, #1810); a build that fails leaves it
                     // running.
-                    rawr_import::process::hot::Preparation::Miss(miss) => {
+                    rawr_import::process::hot::Preparation::Miss(miss) => 'miss: {
                         let reason = if marked {
                             Some(manifests.restart_line(&next_manifests))
                         } else if announced.as_ref() != Some(&next_manifests) {
                             manifests.restart_reason(&next_manifests, || {
-                                let outputs = rawr_import::location::outputs_here(&project);
+                                let outputs = rawr_location::outputs_here(&project);
                                 lane.native_change(&miss, &outputs)
                             })
                         } else {
                             None
+                        };
+                        let (request, snapshot) = miss.into_parts();
+                        let record = request.kept().ok();
+                        let generated = request.generate(rawr_import_generate::generator());
+                        // A running `main` whose save needs only adapters
+                        // its build lacks grows a piece into its runner
+                        // and takes the save in place (D1149).
+                        let generated = match generated {
+                            Ok(generated) if admits => {
+                                match grow(&mut lane, generated, &snapshot, &observation, &project)
+                                {
+                                    Ok(grown) => {
+                                        swapped = true;
+                                        // The next cold start builds them
+                                        // into its floor.
+                                        if let Some(record) = &record {
+                                            crate::runner_demand::store(&project, record, &demand);
+                                            kept.run_on(record);
+                                        }
+                                        break 'miss grown
+                                            .map(|_| crate::native::Watched::Installed)
+                                            .or_else(|error| {
+                                                // A newer save supersedes it.
+                                                if error.source_changed() {
+                                                    Ok(crate::native::Watched::Obsolete)
+                                                } else {
+                                                    Err(framework(error, source.clone()))
+                                                }
+                                            });
+                                    }
+                                    Err(generated) => Ok(*generated),
+                                }
+                            }
+                            generated => generated,
                         };
                         if let Some(reason) = &reason {
                             rawr_import::process::say(format_args!(
@@ -1052,15 +1070,12 @@ fn session(
                             rawr_cli::events::restarting(reason);
                             announced = Some(next_manifests.clone());
                         }
-                        let (request, snapshot) = miss.into_parts();
-                        let kept = request.kept().ok();
                         let mut report = |task, error: &dyn std::fmt::Display, again: bool| {
                             stale |= again;
                             crate::report::failure(task, error, Some(source.clone()))
                         };
                         let walks = rawr_import::progress::read_set_walks();
-                        let built = request
-                            .generate()
+                        let built = generated
                             .map_err(|error| report(Task::Build, &error, restarts.again(&error)))
                             .and_then(|generated| {
                                 lane.build(generated).map_err(|error| {
@@ -1068,8 +1083,9 @@ fn session(
                                 })
                             })
                             .inspect(|_| {
-                                if let Some(kept) = &kept {
-                                    crate::runner_demand::store(&project, kept, &demand);
+                                if let Some(record) = &record {
+                                    crate::runner_demand::store(&project, record, &demand);
+                                    kept.run_on(record);
                                 }
                             })
                             .and_then(|mut built| {
@@ -1152,7 +1168,9 @@ fn session(
                         }
                         manifests = next_manifests;
                         native_baseline = next_native_baseline;
-                        watched = resident::Watched::default();
+                        // The next save starts from the program this
+                        // preparation read (D1152.1).
+                        watched = ran(&lane, base, inputs, &observation);
                         // A swap the program refuses as it admits it, or
                         // panics after, restarts from it in a new process
                         // of this runner (#1761).
@@ -1236,6 +1254,66 @@ fn session(
     }
 }
 
+/// Grow the running runner to `generated`, the build a save prepared, with
+/// a piece built under the project's `target/rawr/pieces` (D1149), and
+/// compile and commit the save against it. The build comes back when no
+/// piece holds it, the piece doesn't build or load, or the save doesn't
+/// compile against it, for a new runner to build from, and `RAWR_VERBOSE`
+/// says why.
+fn grow<B: rawr_import_model::surface::Runner>(
+    lane: &mut crate::native::Lane<B>,
+    generated: Manifest<Generated, B>,
+    snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
+    observation: &[u8],
+    project: &Path,
+) -> Result<
+    Result<rawr_import_model::supervisor::GenerationKey, crate::native::Error>,
+    Box<Manifest<Generated, B>>,
+> {
+    let began = Instant::now();
+    let Some(outputs) = rawr_location::outputs_here(project).first().cloned() else {
+        return Err(Box::new(generated));
+    };
+    let grown = lane
+        .grow(&generated, &outputs.join("rawr").join("pieces"))
+        .and_then(|()| lane.begin_compile());
+    let started = match grown {
+        Ok(Some(started)) => started,
+        Ok(None) => return Err(Box::new(generated)),
+        Err(error) => {
+            if rawr_cli::cells::verbose() {
+                rawr_import::process::say(format_args!("rawr: no piece grows the runner: {error}"));
+            }
+            return Err(Box::new(generated));
+        }
+    };
+    if rawr_cli::cells::verbose() {
+        rawr_import::process::say(format_args!(
+            "rawr: a piece grew the runner in {:.1} s",
+            began.elapsed().as_secs_f64()
+        ));
+    }
+    // A save that doesn't compile against the grown runner builds a new
+    // one, as a save no piece holds does.
+    let prepared =
+        match lane.prepare_grown_compile(started, generated, snapshot.clone(), observation) {
+            Ok(prepared) => prepared,
+            Err(ungrown) if ungrown.rebuilds() => {
+                if rawr_cli::cells::verbose() {
+                    rawr_import::process::say(format_args!(
+                        "rawr: the save didn't compile against the grown runner: {}",
+                        ungrown.error
+                    ));
+                }
+                return Err(ungrown.manifest);
+            }
+            Err(ungrown) => return Ok(Err(crate::native::Error::Process(ungrown.error))),
+        };
+    Ok(lane
+        .revalidate_compile(prepared)
+        .and_then(|prepared| lane.commit_compile(prepared)))
+}
+
 /// Whether the program is a marked `main`, which keeps running across a
 /// save: the runner compiles the new generation beside it and admits it at
 /// its next call from native code into script code (D553), an async
@@ -1312,13 +1390,15 @@ fn reaped(
     match lane.reap_if_exited() {
         Ok(true) => Ok(Some(Ended::Exit(0))),
         Ok(false) => Ok(None),
-        // A panic after a swap, such as a framework's own check that its
-        // hooks keep their order, restarts the program with the new code
-        // instead of ending the run (D553.6): the framework may be
-        // half-changed, so going back is not safe.
-        Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(101))))
-            if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run =>
-        {
+        // A panic in the first call after a swap, such as a framework's
+        // own check that its hooks keep their order, restarts the program
+        // with the new code instead of ending the run (D553.6): the
+        // framework may be half-changed, so going back is not safe. The
+        // runner says so by its status; a later panic is the program's
+        // own, and ends it with 101.
+        Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
+            rawr_runtime::future::PANICKED_AFTER_SAVE,
+        )))) if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "the program panicked after a save";
             rawr_import::process::say(format_args!("rawr: {reason}; restarting the program"));
             rawr_cli::events::restarting(reason);
@@ -1328,7 +1408,7 @@ fn reaped(
         // callable made since its compile depends on the old types of, and
         // said why: the program starts again with the new code (#1746).
         Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
-            rawr::island::REFUSED,
+            rawr_runtime::island::REFUSED,
         )))) if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "a value made before a save took effect holds its old types";
             rawr_cli::events::restarting(reason);
@@ -1337,7 +1417,7 @@ fn reaped(
         // rawr's Restart item in the program's menu bar asked for a new
         // start (#1990), and the runner said so.
         Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
-            rawr::process::RESTART,
+            rawr_runtime::process::RESTART,
         )))) if lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "its menu asked for a restart";
             rawr_cli::events::restarting(reason);
@@ -1355,12 +1435,12 @@ fn reaped(
 /// Prepare, build and install the program's first generation on a new
 /// lane, started when `started` (a run or a preview) and not otherwise.
 pub fn initial(
-    target: &rawr::project::Target,
-    graph: Option<rawr::package::Graph>,
+    target: &rawr_resolve::project::Target,
+    graph: Option<rawr_package::Graph>,
     lifecycle: rawr_import::process::Lifecycle,
     started: bool,
     profile: &dyn crate::Profile,
-) -> Result<(Lane, rawr::reload::source::Inputs), diagnostic::Report> {
+) -> Result<(Lane, rawr_package::reload::source::Inputs), diagnostic::Report> {
     let source = fallback(target)?;
     let mut lane = open_lane(target, lifecycle, None, profile, &source)?;
     let Initial {
@@ -1368,6 +1448,7 @@ pub fn initial(
         snapshot,
         inputs,
         manifests: _,
+        base: _,
     } = prepare_on_lane(
         &mut lane,
         target,
@@ -1394,7 +1475,7 @@ pub fn initial(
 /// as for a browser: the build is the whole run, and nothing starts.
 #[allow(clippy::type_complexity)]
 fn initial_watched_program(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     origin: Origin,
     target_path: &Path,
     lifecycle: rawr_import::process::Lifecycle,
@@ -1407,6 +1488,7 @@ fn initial_watched_program(
         rawr_watch::Adapter,
         resident::Manifests,
         rawr_watch::native::Baseline,
+        resident::Watched,
     )>,
     Unchecked,
 > {
@@ -1422,7 +1504,7 @@ fn initial_watched_program(
     )?;
     if let Some(foreign) = initial.built.foreign_target() {
         // A caller that takes the runner says where it runs.
-        if !rawr_import::universe::delivers() {
+        if !rawr_import::universe::delivery::delivers() {
             rawr_import::process::say(format_args!(
                 "rawr: the runner is built for `{foreign}`, which this machine can't run, so it \
                  doesn't start"
@@ -1435,7 +1517,7 @@ fn initial_watched_program(
     // ?play starts one as the server its snippets run on: the build is the
     // whole run, and the program doesn't run here, where it would reach
     // everything a program `rawr run` runs reaches.
-    if rawr_import::universe::enabled() && rawr_import::universe::delivers() {
+    if rawr_import_vocabulary::universe::enabled() && rawr_import::universe::delivery::delivers() {
         drop(lane.shutdown());
         return Ok(None);
     }
@@ -1489,7 +1571,20 @@ fn initial_watched_program(
                         color::label(color::Level::Warning)
                     ));
                 }
-                return Ok(Some((lane, adapter, initial.manifests, native_baseline)));
+                if let Some(project) = project(target) {
+                    let home = rawr_location::env::home_in(&rawr_location::env::cargo_home());
+                    crate::installed::grow(&project, &home);
+                }
+                // The first save starts from the program the runner started
+                // with (D1152.1).
+                let watched = ran(&lane, initial.base, Arc::new(initial.inputs), &observation);
+                return Ok(Some((
+                    lane,
+                    adapter,
+                    initial.manifests,
+                    native_baseline,
+                    watched,
+                )));
             }
             Ok(crate::native::Watched::Obsolete) => {
                 warn(adapter.withdraw(staged));
@@ -1535,8 +1630,23 @@ fn initial_watched_program(
     }
 }
 
+/// What a save watches once `lane`'s runner runs `base`, which `inputs`
+/// watch and it observes as `observation`: nothing saved when the
+/// preparation kept no base or the runner's build has no proof.
+fn ran(
+    lane: &Lane,
+    base: Option<resident::Base>,
+    inputs: Arc<rawr_package::reload::source::Inputs>,
+    observation: &[u8],
+) -> resident::Watched {
+    match (base, lane.native_fingerprint()) {
+        (Some(base), Ok(proof)) => resident::Watched::ran(proof, base, inputs, observation.into()),
+        _ => resident::Watched::default(),
+    }
+}
+
 fn open_lane(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     lifecycle: rawr_import::process::Lifecycle,
     program: Option<&rawr_import::process::Arguments>,
     profile: &dyn crate::Profile,
@@ -1557,7 +1667,7 @@ fn open_lane(
 /// how its profile builds it. A run and a test run of one program, or two
 /// of a project's binaries, are different targets.
 fn build_target(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     profile: &dyn crate::Profile,
 ) -> rawr_import::store::Target {
     let mut name = Vec::from(target.source().path().as_os_str().as_encoded_bytes());
@@ -1571,7 +1681,7 @@ fn build_target(
 
 fn prepare_on_lane(
     lane: &mut Lane,
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     origin: Origin,
     profile: &dyn crate::Profile,
     source: &diagnostic::Source,
@@ -1582,12 +1692,19 @@ fn prepare_on_lane(
     let mut restarts = crate::Restarts::default();
     // What Cargo answers a discovery of the saved files, when no owner
     // keeps the answers.
-    let mut own_answers = rawr::project::cargo::Answers::new();
+    let mut own_answers = rawr_resolve::project::cargo::Answers::new();
     let Origin {
         mut graph,
         mut prepared,
     } = origin;
+    // A runner built before its settlement sent tables to be extracted
+    // again (D742, D609.4), by what it serves: the next pass's preparation
+    // extracts only those tables, and when its API means the same for the
+    // same program, this runner is it, whatever identities changed. It
+    // serves the pass right after its own, and no pass after a save.
+    let mut settled_runner = None;
     held_pass(target, prepare_again, |target| {
+        let settled = settled_runner.take();
         let revision = lane
             .revision()
             .map_err(|error| framework(error, source.clone()))?;
@@ -1625,42 +1742,73 @@ fn prepare_on_lane(
         let mut prepared = prepared;
         let settlement = prepared.take_settlement();
         let demand = prepared.demand().to_vec();
+        let base = prepared.take_base();
         let (request, snapshot, project, inputs) = prepared.into_parts();
-        let record = request.kept().ok();
-        let generated = match request.generate() {
-            Ok(generated) => generated,
-            Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
-            Err(error) => return Err(framework(error, source.clone()).into()),
-        };
-        // The API phase has ended; hand its freed allocator pages back before the build.
-        crate::release::freed_memory();
-        let mut built = match lane.build(generated) {
-            Ok(built) => {
-                if let Some(record) = &record {
-                    crate::runner_demand::store(&project, record, &demand);
+        if rawr_cli::cells::verbose() {
+            let api = request.api();
+            let hex = api.as_bytes().iter().map(|byte| format!("{byte:02x}"));
+            rawr_import::process::say(format_args!(
+                "rawr-import: the API means {}",
+                hex.collect::<String>()
+            ));
+        }
+        let meaning = request.meaning();
+        let kept_runner = settled.and_then(|(kept, built)| (kept == meaning).then_some(built));
+        let mut built = match kept_runner {
+            Some(built) => {
+                if rawr_cli::cells::verbose() {
+                    rawr_import::process::say(format_args!(
+                        "rawr-import: the tables extracted again give the runner already built"
+                    ));
                 }
                 built
             }
-            Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
-            Err(error) => {
-                return Err(match settlement.drift_diagnostic() {
-                    // A stale build-script run in the shared nightly
-                    // directory may be why: it is cleaned, and preparing
-                    // again extracts afresh (D742).
-                    Err(rerun) if restarts.again(&rerun) => return Ok(Pass::Stale),
-                    Err(rerun) => framework(explained(&error, &rerun), source.clone()),
-                    Ok(Some(drift)) => framework(explained(&error, &drift), source.clone()),
-                    Ok(None) => framework(error, source.clone()),
+            None => {
+                let record = request.kept().ok();
+                let generated = match request.generate(rawr_import_generate::generator()) {
+                    Ok(generated) => generated,
+                    Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
+                    Err(error) => return Err(framework(error, source.clone()).into()),
+                };
+                // The API phase has ended; hand its freed allocator pages back before the build.
+                crate::release::freed_memory();
+                match lane.build(generated) {
+                    Ok(built) => {
+                        if let Some(record) = &record {
+                            crate::runner_demand::store(&project, record, &demand);
+                            if let Some(kept) = kept.as_deref_mut() {
+                                kept.run_on(record);
+                            }
+                        }
+                        built
+                    }
+                    Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
+                    Err(error) => {
+                        return Err(match settlement.drift_diagnostic() {
+                            // A stale build-script run in the shared nightly
+                            // directory may be why: it is cleaned, and preparing
+                            // again extracts afresh (D742).
+                            Err(rerun) if restarts.again(&rerun) => return Ok(Pass::Stale),
+                            Err(rerun) => framework(explained(&error, &rerun), source.clone()),
+                            Ok(Some(drift)) => framework(explained(&error, &drift), source.clone()),
+                            Ok(None) => framework(error, source.clone()),
+                        }
+                        .into());
+                    }
                 }
-                .into());
             }
         };
         // Shared bindings are published, or refused, once the project's
         // own build has run their build scripts (D609.4). A table whose
-        // build scripts gave the nightly other outputs prepares again.
+        // build scripts gave the nightly other outputs is extracted again,
+        // and the runner built here is kept for a preparation that asks for
+        // the same one.
         match settlement.settle() {
             Ok(()) => {}
-            Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
+            Err(error) if restarts.again(&error) => {
+                settled_runner = Some((meaning, built));
+                return Ok(Pass::Stale);
+            }
             Err(error) => return Err(framework(error, source.clone()).into()),
         }
         match built.retain_startup(&snapshot) {
@@ -1669,6 +1817,7 @@ fn prepare_on_lane(
                 snapshot,
                 inputs,
                 manifests,
+                base,
             })),
             // A save while the runner built (D531.9): the build is kept,
             // and the program is prepared again from the saved files.
@@ -1691,7 +1840,7 @@ enum Pass<T> {
     /// and `target` the program as it is saved.
     Saved {
         changed: PathBuf,
-        target: rawr::project::Target,
+        target: rawr_resolve::project::Target,
     },
     /// It runs again from the same files: a cache entry it read went
     /// stale (#613).
@@ -1703,8 +1852,8 @@ impl<T> Pass<T> {
     /// as it is saved, found again with `answers`.
     fn saved(
         changed: &Path,
-        target: &rawr::project::Target,
-        answers: &mut rawr::project::cargo::Answers,
+        target: &rawr_resolve::project::Target,
+        answers: &mut rawr_resolve::project::cargo::Answers,
     ) -> Result<Self, Unchecked> {
         Ok(Self::Saved {
             changed: changed.to_path_buf(),
@@ -1718,9 +1867,9 @@ impl<T> Pass<T> {
 /// what the passes before it kept, as a reload does; `told` hears which
 /// file changed each time, so a writer that keeps rewriting one is seen.
 fn held_pass<T>(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     mut told: impl FnMut(&Path),
-    mut pass: impl FnMut(&rawr::project::Target) -> Result<Pass<T>, Unchecked>,
+    mut pass: impl FnMut(&rawr_resolve::project::Target) -> Result<Pass<T>, Unchecked>,
 ) -> Result<T, Unchecked> {
     let mut saved = None;
     loop {
@@ -1742,23 +1891,23 @@ fn prepare_again(changed: &Path) {
     let reason = format!("`{}` changed as the program started", changed.display());
     rawr_import::process::say(format_args!("rawr: {reason}; preparing it again"));
     rawr_cli::events::preparing(&reason);
-    rawr_import::progress::again();
+    rawr_import::progress::again("loading your program");
 }
 
 /// The program as it is on disk now.
 fn discover(
-    target: &rawr::project::Target,
-    answers: &mut rawr::project::cargo::Answers,
-) -> Result<rawr::project::Target, diagnostic::Report> {
-    rawr::project::Target::discover(location(target), answers)
-        .map_err(|error| rawr::diagnostic::Report::from_project(&error))
+    target: &rawr_resolve::project::Target,
+    answers: &mut rawr_resolve::project::cargo::Answers,
+) -> Result<rawr_resolve::project::Target, diagnostic::Report> {
+    rawr_resolve::project::Target::discover(location(target), answers)
+        .map_err(|error| rawr_resolve::report::from_project(&error))
 }
 
 /// The Cargo answers `kept` holds, or `own` when no owner keeps them.
 fn answers<'a>(
     kept: &'a mut Option<&mut crate::Kept>,
-    own: &'a mut rawr::project::cargo::Answers,
-) -> &'a mut rawr::project::cargo::Answers {
+    own: &'a mut rawr_resolve::project::cargo::Answers,
+) -> &'a mut rawr_resolve::project::cargo::Answers {
     match kept {
         Some(kept) => kept.cargo(),
         None => own,
@@ -1772,9 +1921,10 @@ fn refresh_initial(
     source: &diagnostic::Source,
     mut kept: Option<&mut crate::Kept>,
 ) -> Result<Initial, Unchecked> {
-    let mut own_answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(target_path, answers(&mut kept, &mut own_answers))
-        .map_err(|error| rawr::diagnostic::Report::from_project(&error))?;
+    let mut own_answers = rawr_resolve::project::cargo::Answers::new();
+    let target =
+        rawr_resolve::project::Target::discover(target_path, answers(&mut kept, &mut own_answers))
+            .map_err(|error| rawr_resolve::report::from_project(&error))?;
     prepare_on_lane(lane, &target, Origin::default(), profile, source, kept)
 }
 
@@ -1834,7 +1984,7 @@ fn warn(warnings: Vec<rawr_watch::Error>) {
 /// A project that builds as Rawr builds it, or the error saying what to
 /// change.
 pub fn same_build(
-    target: &rawr::project::Target,
+    target: &rawr_resolve::project::Target,
     versions: &mut crate::project::Versions,
 ) -> Result<(), diagnostic::Report> {
     let Some(root) = project(target) else {
@@ -1851,21 +2001,23 @@ pub fn same_build(
 /// The program's package root, where Cargo builds its runner: the crate's
 /// root, or a script's directory in rawr's area (D608 point 6), created
 /// here on a script's first run. `None` for another single file.
-fn project(target: &rawr::project::Target) -> Option<PathBuf> {
+fn project(target: &rawr_resolve::project::Target) -> Option<PathBuf> {
     if let Some(project) = target.project() {
         return Some(project.root().as_path().to_path_buf());
     }
-    if !rawr::project::frontmatter::is_script(target.source().text()) {
+    if !rawr_runtime::frontmatter::is_script(target.source().text()) {
         return None;
     }
-    let root = rawr::package::Graph::root_of(target);
+    let root = rawr_package::Graph::root_of(target);
     // A failure to create it is the lane's to report.
     let _ = std::fs::create_dir_all(&root);
     Some(root)
 }
 
 /// The program's entry source, for a diagnostic with nothing more precise.
-pub fn fallback(target: &rawr::project::Target) -> Result<diagnostic::Source, diagnostic::Report> {
+pub fn fallback(
+    target: &rawr_resolve::project::Target,
+) -> Result<diagnostic::Source, diagnostic::Report> {
     diagnostic::Source::new(
         target.source().path().to_string_lossy().into_owned(),
         target.source().text(),
@@ -1900,9 +2052,9 @@ fn copied(
         let line = u16::try_from(line).ok()?;
         let start = u16::try_from(column).ok()?;
         let end = u16::try_from(column + generated.width()).ok()?;
-        let span = rawr::Span::new(
-            rawr::Position::new(line, start),
-            rawr::Position::new(line, end),
+        let span = rawr_runtime::Span::new(
+            rawr_runtime::Position::new(line, start),
+            rawr_runtime::Position::new(line, end),
         );
         let headline = crate::report::Task::Build.headline(Some(marked.identity()));
         diagnostic::Report::error(diagnostic::code::FRAMEWORK_NATIVE, headline)
@@ -1940,6 +2092,23 @@ fn watching(error: impl std::fmt::Display, source: diagnostic::Source) -> diagno
 
 #[cfg(test)]
 mod tests {
+    /// A save onto a program that ended says at once that it starts again,
+    /// and the new program's reload connections hear `restarted` first.
+    #[test]
+    fn a_save_after_the_end_says_restarted_at_once() {
+        use std::io::BufRead as _;
+        let stream = rawr_cli::events::reload::Stream::open().unwrap();
+        super::start_again(Some(&stream));
+        let connection = std::os::unix::net::UnixStream::connect(stream.path()).unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(connection)
+            .read_line(&mut line)
+            .unwrap();
+        let heard: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(heard["event"], "restarted");
+        assert_eq!(heard["reason"], super::SAVED_AFTER_END);
+    }
+
     /// A failed build reports its own error first, and a build-script
     /// difference after it only as a possible cause (#1423).
     #[test]
@@ -1966,8 +2135,8 @@ mod tests {
         let main = root.join("src/main.rs");
         std::fs::write(&main, "// rawr\nfn main() {}\n").unwrap();
         let saved = "// rawr\nfn main() { println!(\"saved\"); }\n";
-        let mut answers = rawr::project::cargo::Answers::new();
-        let target = rawr::project::Target::discover(&root, &mut answers).unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
 
         let mut passes = 0;
         let mut told = Vec::new();

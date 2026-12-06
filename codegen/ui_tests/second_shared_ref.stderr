@@ -2,4 +2,4 @@ error: function parameters other than the first one cannot be passed by referenc
   --> ui_tests/second_shared_ref.rs:13:41
    |
 13 | pub fn test_fn(input: Clonable, factor: &bool) -> bool {
-   |                                         ^
+   |                                         ^^^^^

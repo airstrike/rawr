@@ -305,6 +305,34 @@ enum JsonContainer {
 }
 
 impl Evidence {
+    /// The rows of calls each unit's check wrote beside its `.rmeta`
+    /// (D1132.2), by the unit's package id, for each unit that has them.
+    #[cfg(feature = "rustc-driver")]
+    pub(crate) fn recorded_calls(&self) -> std::io::Result<Vec<(Box<str>, String)>> {
+        let mut calls = Vec::new();
+        for artifact in &self.artifacts {
+            let rmetas = artifact.outputs.iter().filter(|output| {
+                output
+                    .extension()
+                    .is_some_and(|extension| extension == "rmeta")
+            });
+            for rmeta in rmetas {
+                match std::fs::read_to_string(rawr_import_model::record::calls_beside(rmeta)) {
+                    Ok(rows) => calls.push((artifact.package_id.clone(), rows)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        if crate::progress::verbose() {
+            eprintln!(
+                "rawr-import: the build that stopped for calls read the rows of {} units",
+                calls.len()
+            );
+        }
+        Ok(calls)
+    }
+
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn probe_directories(
         &self,
@@ -888,6 +916,13 @@ impl Build {
         self.evidence.selected_artifacts(graph, allocation)
     }
 
+    /// The rows of calls each unit's check wrote beside its `.rmeta`
+    /// (D1132.2), by the unit's package id.
+    #[cfg(feature = "rustc-driver")]
+    pub(crate) fn recorded_calls(&self) -> std::io::Result<Vec<(Box<str>, String)>> {
+        self.evidence.recorded_calls()
+    }
+
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn probe_directories(
         &self,
@@ -906,7 +941,7 @@ impl Build {
     pub(crate) fn macro_libraries(
         &self,
         declared: &BTreeMap<&str, &str>,
-    ) -> Box<[crate::expand::Extern]> {
+    ) -> Box<[rawr_import_vocabulary::expand::Extern]> {
         const RESOURCE: &str = "proc-macro library";
         let mut libraries = Vec::new();
         for (alias, package) in declared {
@@ -2016,7 +2051,11 @@ fn rmeta_digest(
         source,
     })?;
     let length = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
-    limited(RESOURCE, crate::process::CAPTURE_BYTES, length)?;
+    limited(
+        RESOURCE,
+        rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
+        length,
+    )?;
     allocation.items(1)?;
     allocation.bytes(length)?;
     let digest = freshness_digest(RESOURCE, path, length)?;

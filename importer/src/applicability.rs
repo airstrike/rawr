@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::api::{identity, model};
-use crate::surface;
+use rawr_import_vocabulary::api::{identity, model};
 
 mod application;
 pub use application::Rejection;
@@ -30,7 +29,7 @@ pub struct Catalog<'facts> {
     definitions: BTreeMap<&'facts identity::Definition, &'facts model::Definition>,
     implementations: BTreeMap<&'facts identity::Definition, &'facts model::Implementation>,
     partitions: BTreeMap<&'facts identity::Unit, &'facts inventory::Partition>,
-    identities: BTreeMap<surface::identity::Definition, &'facts identity::Definition>,
+    identities: BTreeMap<rawr_identity::Definition, &'facts identity::Definition>,
     fingerprint: [u8; 32],
 }
 
@@ -149,7 +148,7 @@ impl<'facts> Catalog<'facts> {
                 {
                     return Err(Error::Definition(definition.id().def_path_hash().into()));
                 }
-                let identity = surface::identity::Definition::of(definition.id());
+                let identity = rawr_import_vocabulary::surface::identity::of(definition.id());
                 if let Some(previous) = identities.insert(identity, definition.id())
                     && previous != definition.id()
                 {
@@ -204,14 +203,14 @@ impl<'facts> Catalog<'facts> {
 
     /// Resolve a public export to the stable definition identity core already
     /// uses for imported types and traits. Spelling never becomes semantic ID.
-    pub fn export(&self, root: &str, path: &[&str]) -> Option<surface::identity::Definition> {
+    pub fn export(&self, root: &str, path: &[&str]) -> Option<rawr_identity::Definition> {
         let mut selected = None;
         for (key, target) in self.table() {
             if target.namespace() == identity::Namespace::Type
                 && key.root_alias() == root
                 && key.path().eq(path.iter().copied())
             {
-                let identity = surface::identity::Definition::of(target);
+                let identity = rawr_import_vocabulary::surface::identity::of(target);
                 if selected.is_some_and(|previous| previous != identity) {
                     return None;
                 }

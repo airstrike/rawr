@@ -1,5 +1,6 @@
 #![no_main]
-use rawr::{Engine, OptimizationLevel};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, OptimizationLevel};
 
 use anyhow::Result;
 use arbitrary::Arbitrary;
@@ -31,7 +32,7 @@ fn fuzz(ctx: Ctx) -> Result<()> {
     // Limit the length of scripts.
     let script = ctx.script.chars().take(32 * 1024).collect::<String>();
 
-    let ast = engine.compile(script)?;
+    let ast = Compiler::new(&engine).compile(script)?;
     _ = black_box(format!("{ast:?}"));
     _ = black_box(ast.iter_functions().count());
     _ = black_box(ast.iter_literal_variables(true, true).count());

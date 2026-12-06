@@ -1,0 +1,2294 @@
+//! The program's and the crates' models: the lowering tables every parser
+//! shares, and each nominal type's model.
+
+use super::inference::AssociatedTypes;
+use super::obligation;
+use super::ty::Ty;
+use super::{
+    function_name, inherit_block_names, inherit_names, instance_text, is_iterator_trait,
+    item_generics, lex_rust, mentions_parameter, opaque_outputs, sequence, source_span,
+    trait_objects, use_blocks, ImplArguments,
+};
+use rawr_resolve::method;
+use rawr_resolve::{item, Program};
+use rawr_runtime::resolved;
+use rawr_runtime::tokenizer::Token;
+use rawr_runtime::{capability, type_def, Engine, ImmutableString, Position, Shared, Span};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One source context over the program-wide lowering tables, which every
+/// function, method and closure parser shares rather than copies.
+#[derive(Clone)]
+pub(super) struct Models {
+    pub(super) context: rawr_runtime::program::source::Id,
+    pub(super) tables: Shared<Tables>,
+    /// The first segment of a path being read that starts with `::`
+    /// (`::image::ImageReader`): an outside crate, which no `use` shadows.
+    pub(super) global_head: Option<ImmutableString>,
+    /// The instance's type parameter whose path is being read, which hides
+    /// the items and imports of its name, as rustc's generic parameter
+    /// does: `Theme::default()` in `impl<.., Theme, ..>` beside `use
+    /// crate::core::Theme`.
+    pub(super) parameter_head: Option<ImmutableString>,
+    /// Where the lowering is in the source, which says whether a name a
+    /// block's `use` binds is in scope; `NONE` before any token is read.
+    pub(super) at: Position,
+    /// Native closure copies retain the original whole-candidate contribution.
+    #[cfg(feature = "rust-import")]
+    pub(super) _imported_owner: Option<rawr_runtime::keep::Keep>,
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(super) _meter: Meter,
+}
+
+/// What blocks bind, by source and name, each with its block: a name read
+/// in a block is the innermost enclosing block's that binds it, else the
+/// module's (`Models::in_block`).
+pub(super) type Blocks<T> =
+    BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Vec<(Span, T)>>;
+
+/// The program-wide lowering tables, built once per lowering.
+pub(super) struct Tables {
+    /// Each type's `IndexMut::index_mut` whose body is `&mut <place>`: its
+    /// parameter's name and its body's text, inlined where the type is
+    /// indexed (`indexed_place`).
+    pub(super) index_mut: BTreeMap<type_def::Id, (ImmutableString, String)>,
+    pub(super) runtime: rawr_runtime::program::model::Model,
+    pub(super) host: Shared<rawr_runtime::host::Registry>,
+    /// What the program may reach while it compiles: the files
+    /// `include_str!` reads and the variables `env!` reads (D683.4).
+    pub(super) access: rawr_runtime::Access,
+    /// The features Cargo enables for the package: `cfg(feature = "..")`
+    /// holds for each.
+    pub(super) features: rawr_runtime::features::Enabled,
+    /// The edition each source's package is written in, by the source's
+    /// index: empty for a source compiled alone.
+    editions: Box<[rawr_runtime::edition::Edition]>,
+    /// The entry package's workspace, as Cargo described it when the
+    /// program loaded: what `env!("CARGO_CRATE_NAME")` and
+    /// `module_path!()` name the entry target by.
+    pub(super) workspace: Option<std::sync::Arc<rawr_resolve::project::cargo::Workspace>>,
+    pub(super) imports:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), rawr_resolve::item::Binding>,
+    /// Each source's module imports in the macro namespace of a name an
+    /// item of the source declares in another, as rustc binds `pub use
+    /// crate::text_macro as text;` beside `fn text`: only a `name!` call
+    /// reads them.
+    pub(super) macro_imports:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), rawr_resolve::item::Binding>,
+    /// Each source's original imports and their lexical scopes (D652).
+    pub(super) lexical: BTreeMap<rawr_runtime::program::source::Id, Box<[rawr_runtime::item::Use]>>,
+    /// The crate traits each source's `use`s put in scope, each with the
+    /// block its `use` is in (`None` for the module's).
+    pub(super) trait_imports: TraitImports,
+    /// Where rustc puts a `use` it suggests in each source's module.
+    pub(super) placements: BTreeMap<rawr_runtime::program::source::Id, Position>,
+    /// The blocks a name is in scope in when only blocks' `use`s bind it
+    /// in its source: rustc scopes a block's `use` to the block (#7).
+    pub(super) block_scopes:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[Span]>>,
+    pub(super) by_name: BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Nominal>,
+    /// The types blocks declare or import, each with its block (#1631).
+    pub(super) block_nominals: Blocks<Nominal>,
+    /// The functions, constants and statics blocks declare or import.
+    pub(super) block_functions: Blocks<ScriptFunction>,
+    /// Each written block static's site, by where its name is: what its key
+    /// is after its file's identity (D862). The body that declares it and
+    /// every item nested there read it by this key.
+    block_static_sites: BTreeMap<(rawr_runtime::program::source::Id, Position), ImmutableString>,
+    /// The imports of blocks' `use`s.
+    pub(super) block_imports: Blocks<rawr_resolve::item::Binding>,
+    /// The source that declares each script type.
+    pub(super) declared_in: BTreeMap<type_def::Id, rawr_runtime::program::source::Id>,
+    /// The enum variants each source imports by name (`use Shape::*;`), with
+    /// the name of their enum in that source.
+    pub(super) variants:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[ImmutableString]>>,
+    /// The crate enums' variants each source imports by name (`use
+    /// iced::Center;`), each as the hidden name its enum is imported under
+    /// and the variant's own name, which a renamed import keeps.
+    pub(super) host_variants:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[ImmutableString]>>,
+    pub(super) by_definition: BTreeMap<type_def::Id, Nominal>,
+    pub(super) by_identity: BTreeMap<type_def::Identity, Nominal>,
+    pub(super) qualified_functions:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), rawr_runtime::item::Key>,
+    pub(super) qualified_owners:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), type_def::Identity>,
+    /// The type alias a body's path names through a module, by the path's
+    /// span.
+    pub(super) qualified_aliases:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), resolved::Alias>,
+    pub(super) qualified_pattern_owners:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), type_def::Identity>,
+    pub(super) qualified_rust:
+        BTreeMap<(rawr_runtime::program::source::Id, Span), Box<[ImmutableString]>>,
+    /// The crate trait a body's path names through a module, by the span
+    /// of the trait's path, as the name the trait is known by.
+    qualified_traits: BTreeMap<(rawr_runtime::program::source::Id, Span), ImmutableString>,
+    /// The name each source writes a crate trait by, when another module's
+    /// trait has that name too, with the path the trait is known by, and
+    /// each name a block's trait has there, with its block.
+    trait_names:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), rawr_resolve::Known>,
+    /// The app crate whose shadow holds an async `main`'s entry (D513.4).
+    pub(super) entry_crate: Option<ImmutableString>,
+    /// The marked types the runner holds as their mirrors in rawr's copy
+    /// of the crate, by package and path (#1249).
+    #[cfg(feature = "rust-import")]
+    pub(super) mirrors: BTreeSet<Box<[ImmutableString]>>,
+    /// Whether the crate root is native Rust (`resolve::Program::
+    /// native_root`), so a marked type has a stand-in of its own.
+    #[cfg(feature = "rust-import")]
+    pub(super) native_root: bool,
+    /// Each marked type by its mirror's identity, which the native crate's
+    /// signatures name it by: `fn base(theme: &Theme)` in a native module
+    /// takes the marked `Theme`.
+    #[cfg(feature = "rust-import")]
+    pub(super) mirrored: std::sync::Arc<super::ty::Mirrored>,
+    /// The crates the program's paths may start with (`Program::crates`).
+    pub(super) crates: Option<rawr_resolve::extern_prelude::Prelude>,
+    /// The type aliases each source names, resolved once with the headers.
+    pub(super) aliases:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), resolved::Alias>,
+    /// The module each source is, which decides what it sees of another
+    /// module's private items.
+    pub(super) namespaces: BTreeMap<rawr_runtime::program::source::Id, rawr_resolve::Namespace>,
+    /// The file each source is written in, as its diagnostics name it: an
+    /// inline module's is its file's.
+    pub(super) files: BTreeMap<rawr_runtime::program::source::Id, ImmutableString>,
+    /// Each type's inherent functions by name: of two impls for its
+    /// instances (`impl Foo<i32>` and `impl Foo<i64>`), the first's.
+    pub(super) methods: BTreeMap<(type_def::Id, ImmutableString), method::Definition>,
+    /// The inherent functions of a name two impls for a type's instances
+    /// each give, which a call selects by its Self type
+    /// (`Parser::self_typed_method`).
+    pub(super) self_typed_methods:
+        BTreeMap<(type_def::Id, ImmutableString), Box<[method::Definition]>>,
+    /// Each type's `impl From<T>` functions, by the type converted to.
+    pub(super) conversions: BTreeMap<type_def::Id, Vec<method::Definition>>,
+    /// Functions of `impl Trait for Owner` blocks (and the trait defaults
+    /// each such impl receives), by owner and function name.
+    pub(super) trait_methods: BTreeMap<(type_def::Id, ImmutableString), Vec<method::Definition>>,
+    /// The crate's trait declarations by name, with their sources.
+    pub(super) traits: BTreeMap<ImmutableString, (rawr_runtime::program::source::Id, item::Trait)>,
+    /// The std type names the program reads through glob imports, which
+    /// rustc writes by their paths (`trimmed::glob_names`).
+    pub(super) glob_names: BTreeSet<ImmutableString>,
+    /// `(trait, owner)` for each `impl Trait for Owner`.
+    pub(super) impls: BTreeSet<(ImmutableString, type_def::Id)>,
+    /// The crate types with an impl written for their `'static` instance
+    /// (`impl Copy for Foo<'static>`), whose borrows the checker leaves to
+    /// rustc.
+    pub(super) static_impls: BTreeSet<type_def::Id>,
+    /// The trait arguments of each `impl Trait<A> for Owner` of a generic
+    /// trait, with the impl's own parameters.
+    pub(super) impl_arguments: BTreeMap<(ImmutableString, type_def::Id), ImplArguments>,
+    /// The bounds each `impl Trait for Owner<..>` asks of the owner's
+    /// arguments, by trait and owner: `T: Debug` of `impl<T: Debug> Summary
+    /// for Wrapper<T>`.
+    pub(super) impl_bounds: BTreeMap<(ImmutableString, type_def::Id), Vec<obligation::Impl>>,
+    /// The bounds each `impl Trait for &Owner<..>` (or, `true`, `&mut
+    /// Owner<..>`) asks of the owner's arguments, by trait, owner and
+    /// mutability: an impl of the reference's own, apart from `Owner`'s.
+    pub(super) reference_impls:
+        BTreeMap<(ImmutableString, type_def::Id, bool), Vec<obligation::Impl>>,
+    /// The distinct argument lists without parameters of each generic
+    /// trait's impls: one dispatcher per instance.
+    pub(super) trait_instances: BTreeMap<ImmutableString, Vec<Box<[resolved::Type]>>>,
+    /// `type Name = T;` of each `impl Trait for Owner`.
+    pub(super) associated: Shared<AssociatedTypes>,
+    /// The crate traits a bound names whose headers declare associated
+    /// types, as iced's `container::Catalog` declares `Class`: a
+    /// projection on a parameter they bound is the impl's type once the
+    /// parameter is a crate type (`Parser::read_native_associated`).
+    #[cfg(feature = "rust-import")]
+    pub(super) native_projected: Shared<Box<[ImmutableString]>>,
+    /// The std traits among `traits` (`Clone`, `Display`, ..).
+    pub(super) std_traits: BTreeSet<ImmutableString>,
+    /// Every function's opaque outputs by name (D1109): type parameters
+    /// no caller chooses, which every body knows by their bounds.
+    pub(super) opaque_outputs: Shared<BTreeMap<resolved::Opaque, item::OpaqueOutput>>,
+    pub(super) functions:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), ScriptFunction>,
+    pub(super) functions_by_key: BTreeMap<rawr_runtime::item::Key, ScriptFunction>,
+    /// The key of each function that holds a crate trait's provided method
+    /// (`rawr_runtime::naming::provided`), found once per lowering: a method call
+    /// asks for them, and every opened module's bindings are functions
+    /// too (#2698).
+    #[cfg(feature = "rust-import")]
+    pub(super) provided: Box<[rawr_runtime::item::Key]>,
+    pub(super) sources: rawr_runtime::program::source::Table,
+    /// The program's root file: the crate root Cargo built the target from.
+    pub(super) entry: rawr_runtime::program::source::Id,
+    /// The generic functions compiled per instantiation (D629).
+    pub(super) instances: crate::instances::Instances,
+    /// The program's generic functions and inherent methods whose bodies
+    /// use their parameters' types, each with those parameters: each is
+    /// lowered per instance its calls bind (D1115).
+    pub(super) templates: BTreeMap<rawr_runtime::item::Key, Box<[ImmutableString]>>,
+    /// The script's impls of crate traits for its own types, which a
+    /// crate's bound selects as rustc selects an impl (D627, D629).
+    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+    pub(super) script_impls: Vec<ScriptTraitImpl>,
+    /// The program's own `macro_rules!` macros and their scopes.
+    pub(super) macros: rawr_runtime::macros::Table,
+    /// Each of `macros`' rules, by its source and span, read once.
+    pub(super) macro_rules: MacroRules,
+    /// The tokens of the expansion of each call in a body that is laid
+    /// out past its file's lines, inside the braces it is laid out in, by
+    /// its source and where the call is written: the lowering reads the
+    /// call from them, where the resolver read their paths.
+    pub(super) laid_out: LaidOut,
+}
+
+/// The crate traits each source's `use`s put in scope, each with the block
+/// its `use` is in (`None` for the module's).
+pub(super) type TraitImports =
+    BTreeMap<rawr_runtime::program::source::Id, Box<[(Option<Span>, ImmutableString)]>>;
+
+/// The tokens of each call's expansion laid out past its file's lines, by
+/// its source and where the call is written (`Tables::laid_out`).
+/// Each `macro_rules!` definition's rules, by its source and span
+/// (`Models::macro_rules`).
+pub(super) type MacroRules = BTreeMap<
+    (rawr_runtime::program::source::Id, Span),
+    Result<Shared<rawr_runtime::macro_rules::Rules>, rawr_runtime::macro_rules::Malformed>,
+>;
+
+pub(super) type LaidOut =
+    BTreeMap<(rawr_runtime::program::source::Id, Position), Shared<[(Token, Position)]>>;
+
+/// A script's impl of a crate's trait for a script type (`Tables::
+/// script_impls`): `impl<R: renderer::Renderer> Widget<M, T, R> for Quad`.
+#[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+#[derive(Clone)]
+pub(super) struct ScriptTraitImpl {
+    /// The impl item's index.
+    pub(super) index: usize,
+    /// The trait's path from its crate's root.
+    pub(super) path: ImmutableString,
+    /// The impl's own type parameters.
+    pub(super) generics: Box<[ImmutableString]>,
+    /// The type it is for.
+    pub(super) owner: resolved::Type,
+    /// The trait's arguments as the header writes them.
+    pub(super) arguments: Box<[resolved::Type]>,
+    /// The crate traits each of `generics` is bounded by, as the impl's
+    /// `W: Widget<Message, Theme, Renderer>` (`Generic::crate_bounds`).
+    pub(super) crate_bounds: Box<[(ImmutableString, resolved::Type)]>,
+    /// The associated types it gives, by name, as `type State = Strokes`.
+    pub(super) associated: Box<[(ImmutableString, resolved::Type)]>,
+}
+
+impl std::ops::Deref for Models {
+    type Target = Tables;
+
+    fn deref(&self) -> &Tables {
+        &self.tables
+    }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+std::thread_local! {
+    static MODEL_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(super) struct Meter;
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl Clone for Meter {
+    fn clone(&self) -> Self {
+        MODEL_CLONES.with(|clones| clones.set(clones.get() + 1));
+        Self
+    }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn reset_model_clones() {
+    MODEL_CLONES.with(|clones| clones.set(0));
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn model_clones() -> usize {
+    MODEL_CLONES.with(std::cell::Cell::get)
+}
+
+#[derive(Clone)]
+pub(super) struct ScriptFunction {
+    pub(super) key: rawr_runtime::item::Key,
+    /// The file that defines it.
+    pub(super) source: rawr_runtime::program::source::Id,
+    pub(super) definition: item::Function,
+    pub(super) generated: ImmutableString,
+}
+
+#[derive(Clone)]
+pub(super) enum Nominal {
+    Struct {
+        definition: type_def::Definition,
+        item: item::Struct,
+    },
+    Enum {
+        definition: type_def::Definition,
+        item: item::Enum,
+    },
+}
+
+impl Models {
+    pub(super) fn new(
+        program: &Program,
+        instances: &super::instances::Instances,
+        runtime: rawr_runtime::program::model::Model,
+        host: Shared<rawr_runtime::host::Registry>,
+        engine: &Engine,
+    ) -> Self {
+        let definitions: BTreeMap<_, _> = program
+            .types()
+            .iter()
+            .cloned()
+            .map(|definition| (definition.id(), definition))
+            .collect();
+        let mut by_name = BTreeMap::new();
+        let mut declared_in = BTreeMap::new();
+        let mut by_definition = BTreeMap::new();
+        let mut by_identity = BTreeMap::new();
+        let mut inherent =
+            BTreeMap::<(type_def::Id, ImmutableString), Vec<method::Definition>>::new();
+        for method in program
+            .methods()
+            .iter()
+            .filter(|method| method.conversion().is_none() && method.trait_name().is_none())
+        {
+            inherent
+                .entry((method.owner(), method.name().into()))
+                .or_default()
+                .push(method.clone());
+        }
+        let methods = inherent
+            .iter()
+            .map(|(key, definitions)| (key.clone(), definitions[0].clone()))
+            .collect();
+        let self_typed_methods = inherent
+            .into_iter()
+            .filter(|(_, definitions)| definitions.len() > 1)
+            .map(|(key, definitions)| (key, definitions.into_boxed_slice()))
+            .collect();
+        let mut trait_methods =
+            BTreeMap::<(type_def::Id, ImmutableString), Vec<method::Definition>>::new();
+        let mut impls = BTreeSet::new();
+        for method in program.methods().iter().chain(program.builtin_methods()) {
+            if let Some(trait_name) = method.trait_name() {
+                if method.reference_self().is_none() {
+                    impls.insert((trait_name.clone(), method.owner()));
+                }
+                trait_methods
+                    .entry((method.owner(), method.name().into()))
+                    .or_default()
+                    .push(method.clone());
+            }
+        }
+        let traits = program
+            .items()
+            .iter()
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Trait(declared) => {
+                    Some((declared.name.text.clone(), (shell.source, declared.clone())))
+                }
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        // The std traits the crate implements by hand, unless it declares
+        // its own of that name.
+        let mut traits = traits;
+        let mut std_traits = BTreeSet::new();
+        let bounds = program
+            .items()
+            .iter()
+            .flat_map(|shell| item_generics(&shell.kind))
+            .flat_map(|generic| generic.traits.iter())
+            // `type Item: Into<String>;` bounds by a prelude trait too.
+            .chain(program.items().iter().flat_map(|shell| {
+                match &shell.kind {
+                    item::Kind::Trait(declared) => declared
+                        .associated_bounds
+                        .iter()
+                        .flat_map(|(_, traits)| traits.iter())
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                }
+            }))
+            .map(|name| name.text.clone())
+            .collect::<BTreeSet<_>>();
+        // The std traits the crate implements or bounds by, with their
+        // supertraits (an `Ord` bound reaches `PartialOrd`'s `partial_cmp`).
+        let mut used = impls
+            .iter()
+            .map(|(trait_name, _)| trait_name.clone())
+            .chain(
+                bounds
+                    .into_iter()
+                    .filter(|name| program.std_traits().contains_key(name)),
+            )
+            .collect::<BTreeSet<_>>();
+        let mut pending = used.iter().cloned().collect::<Vec<_>>();
+        while let Some(name) = pending.pop() {
+            let Some(declared) = program.std_traits().get(&name) else {
+                continue;
+            };
+            for parent in declared.supertraits.1.iter() {
+                if used.insert(parent.text.clone()) {
+                    pending.push(parent.text.clone());
+                }
+            }
+        }
+        let mut declarations = program.std_traits().clone();
+        // std's `Error`, which `Box<dyn Error>` names without an impl, and
+        // each std trait a body names a trait object of (`Vec<Box<dyn
+        // Display>>`), as the program's scope has it.
+        let uses = rawr_resolve::std_trait::uses(program.items());
+        let objects = trait_objects(engine, program.source().texts());
+        let named = objects.iter().filter_map(|segments| {
+            let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
+            let name = *segments.last()?;
+            // `dyn Iterator<Item = T>` is rawr's own iterator (`dyn_type`).
+            if is_iterator_trait(name) {
+                return None;
+            }
+            let definition = match &segments[..] {
+                [_] => rawr_resolve::std_trait::named(
+                    name,
+                    uses.iter()
+                        .map(|(binding, qualified)| (binding.as_str(), qualified.as_str())),
+                )?,
+                _ => rawr_resolve::std_trait::by_path(&segments)?,
+            };
+            Some((
+                ImmutableString::from(rawr_resolve::std_trait::known(definition)),
+                Some(definition),
+            ))
+        });
+        for (name, definition) in
+            std::iter::once((ImmutableString::from("Error"), None)).chain(named)
+        {
+            if traits.contains_key(&name) {
+                continue;
+            }
+            if !declarations.contains_key(&name)
+                && let Some(declared) = definition
+                    .or_else(|| rawr_resolve::std_trait::anywhere(&name))
+                    .and_then(|definition| {
+                        rawr_resolve::std_trait::declaration(definition, &[], &host)
+                    })
+            {
+                declarations.insert(name.clone(), declared);
+            }
+            used.insert(name);
+        }
+        for trait_name in &used {
+            if !traits.contains_key(trait_name)
+                && let Some(declared) = declarations.get(trait_name)
+            {
+                traits.insert(
+                    trait_name.clone(),
+                    (rawr_runtime::program::source::Id::ROOT, declared.clone()),
+                );
+                // A std trait whose methods rawr's runtime runs for its own
+                // values falls back to them; another dispatches as a crate
+                // trait does.
+                if declared
+                    .std
+                    .is_some_and(rawr_resolve::std_trait::runs_builtin)
+                {
+                    std_traits.insert(trait_name.clone());
+                }
+            }
+        }
+        let mut conversions = BTreeMap::<type_def::Id, Vec<method::Definition>>::new();
+        for method in program
+            .methods()
+            .iter()
+            .chain(program.builtin_methods())
+            // A conversion compiled per instantiation is chosen as its
+            // template, which binds its instance (D629).
+            .filter(|method| {
+                method.conversion().is_some() && !instances.types.contains_key(method.key())
+            })
+        {
+            conversions
+                .entry(method.owner())
+                .or_default()
+                .push(method.clone());
+        }
+        let mut functions = BTreeMap::new();
+        let mut functions_by_key = BTreeMap::new();
+        let mut imports = BTreeMap::<_, item::Binding>::new();
+        let mut macro_imports = BTreeMap::<_, item::Binding>::new();
+        let mut block_nominals = Blocks::new();
+        let mut block_functions = Blocks::new();
+        let mut block_imports = Blocks::<item::Binding>::new();
+
+        for shell in program.items().iter() {
+            let nominal = match &shell.kind {
+                item::Kind::Struct(item) => Nominal::Struct {
+                    definition: definitions[&item.definition].clone(),
+                    item: item.clone(),
+                },
+                item::Kind::Enum(item) => Nominal::Enum {
+                    definition: definitions[&item.definition].clone(),
+                    item: item.clone(),
+                },
+                item::Kind::Use(_)
+                | item::Kind::Impl(_)
+                | item::Kind::Trait(_)
+                | item::Kind::Function(_) => continue,
+            };
+            let key = (shell.source, nominal.name().into());
+            match shell.scope() {
+                Some(block) => block_nominals
+                    .entry(key)
+                    .or_default()
+                    .push((block, nominal.clone())),
+                None => {
+                    by_name.insert(key, nominal.clone());
+                }
+            }
+            declared_in.insert(nominal.definition().id(), shell.source);
+            by_definition.insert(nominal.definition().id(), nominal.clone());
+            by_identity.insert(nominal.identity(), nominal);
+        }
+
+        for shell in program.items().iter() {
+            if let item::Kind::Function(function) = &shell.kind {
+                let key = shell
+                    .key
+                    .clone()
+                    .expect("resolved functions retain stable item keys");
+                let script = ScriptFunction {
+                    key: key.clone(),
+                    source: shell.source,
+                    definition: function.clone(),
+                    generated: function_name(&key).into(),
+                };
+                let name = (shell.source, function.name.text.clone());
+                match shell.scope() {
+                    Some(block) => block_functions
+                        .entry(name)
+                        .or_default()
+                        .push((block, script.clone())),
+                    None => {
+                        functions.insert(name, script.clone());
+                    }
+                }
+                functions_by_key.insert(key, script);
+            }
+        }
+
+        let mut imported_variants = Vec::new();
+        let mut ordering_variants = Vec::new();
+        let mut host_variants = Vec::new();
+        // A name only blocks' `use`s bind is in scope in those blocks; one a
+        // module's `use` or an item of the source binds is in scope there.
+        let declared = by_name
+            .keys()
+            .chain(functions.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let mut block_scopes = BTreeMap::<_, Vec<Span>>::new();
+        let mut module_names = BTreeSet::new();
+        for shell in program.items().iter() {
+            let item::Kind::Use(item) = &shell.kind else {
+                continue;
+            };
+            let blocks = program
+                .lexical()
+                .get(&shell.source)
+                .and_then(|imports| use_blocks(imports, item.span));
+            for binding in &item.bindings {
+                let key = (shell.source, binding.name.text.clone());
+                match &blocks {
+                    Some(blocks) if !declared.contains(&key) => {
+                        block_scopes.entry(key).or_default().extend(blocks);
+                    }
+                    _ => {
+                        module_names.insert(key);
+                    }
+                }
+            }
+            for binding in &item.bindings {
+                // A module and a function of its name, bound in their own
+                // namespaces, read as one name.
+                let key = (shell.source, binding.name.text.clone());
+                let join = |previous: Option<item::Binding>| match previous {
+                    Some(previous) if previous.target.namespace() != binding.target.namespace() => {
+                        item::Binding::join(previous, binding.clone())
+                    }
+                    _ => binding.clone(),
+                };
+                // A block's `use` binds its names in its block.
+                match item.header.scope {
+                    Some(block) => {
+                        let bound = block_imports.entry(key.clone()).or_default();
+                        let previous = bound
+                            .iter()
+                            .position(|(scope, _)| *scope == block)
+                            .map(|index| bound.remove(index).1);
+                        bound.push((block, join(previous)));
+                    }
+                    None if binding.target.namespace() == item::Namespace::Macro
+                        && declared.contains(&key) =>
+                    {
+                        macro_imports.insert(key.clone(), binding.clone());
+                    }
+                    None => {
+                        let joined = join(imports.remove(&key));
+                        imports.insert(key.clone(), joined);
+                    }
+                }
+                match &binding.target {
+                    item::Import::ScriptType { identity, .. } => {
+                        let nominal = by_identity
+                            .get(identity)
+                            .expect("resolved script imports retain nominal identity")
+                            .clone();
+                        match item.header.scope {
+                            Some(block) => block_nominals
+                                .entry(key)
+                                .or_default()
+                                .push((block, nominal)),
+                            None => {
+                                by_name.insert(key, nominal);
+                            }
+                        }
+                    }
+                    item::Import::ScriptItem { key: item_key } => {
+                        let function = functions_by_key
+                            .get(item_key)
+                            .expect("resolved script item imports retain callable identity")
+                            .clone();
+                        match item.header.scope {
+                            Some(block) => block_functions
+                                .entry(key)
+                                .or_default()
+                                .push((block, function)),
+                            None => {
+                                functions.insert(key, function);
+                            }
+                        }
+                    }
+                    item::Import::Variant { identity, .. } => {
+                        imported_variants.push((
+                            shell.source,
+                            binding.name.text.clone(),
+                            identity.clone(),
+                        ));
+                    }
+                    item::Import::OrderingVariant => {
+                        ordering_variants.push((shell.source, binding.name.text.clone()));
+                    }
+                    item::Import::HostVariant { owner } => {
+                        host_variants.push((
+                            shell.source,
+                            binding.name.text.clone(),
+                            owner.clone(),
+                            binding.qualified.clone(),
+                        ));
+                    }
+                    item::Import::Module
+                    | item::Import::ModuleItem { .. }
+                    | item::Import::Type { .. }
+                    | item::Import::Item { .. }
+                    | item::Import::Alias
+                    | item::Import::Derive
+                    | item::Import::CrateMacro => {}
+                }
+            }
+        }
+        let block_scopes = block_scopes
+            .into_iter()
+            .filter(|(key, _)| !module_names.contains(key))
+            .map(|(key, blocks)| (key, blocks.into_boxed_slice()))
+            .collect();
+        // An imported variant reads as its enum's path, `Shape::Circle`. The
+        // enum is named by its own name in that source, which a different
+        // type of that name there leaves to a name no source can write.
+        let mut variants = BTreeMap::new();
+        for (source, name, identity) in imported_variants {
+            let nominal = by_identity
+                .get(&identity)
+                .expect("resolved variant imports retain nominal identity")
+                .clone();
+            let own: ImmutableString = nominal.name().into();
+            let owner = match by_name.get(&(source, own.clone())) {
+                Some(named) if named.identity() == nominal.identity() => own,
+                Some(_) => {
+                    let hidden: ImmutableString = format!("{own}\u{2}").into();
+                    by_name.insert((source, hidden.clone()), nominal);
+                    hidden
+                }
+                None => {
+                    by_name.insert((source, own.clone()), nominal);
+                    own
+                }
+            };
+            variants.insert((source, name), Box::from([owner]));
+        }
+        for key in ordering_variants {
+            variants.insert(
+                key,
+                Box::from(["std".into(), "cmp".into(), "Ordering".into()]),
+            );
+        }
+        // A crate enum's variant reads as its enum's variant,
+        // `Alignment::Center`, with the enum imported under a name no source
+        // can write. A renamed import keeps the variant's own name.
+        let mut variant_owners =
+            BTreeMap::<(rawr_runtime::program::source::Id, ImmutableString), ImmutableString>::new(
+            );
+        let mut host_variants_by_name = BTreeMap::new();
+        for (source, name, owner, qualified) in host_variants {
+            let Some(rawr_runtime::host::Entry::Type(definition)) = host.entry(&owner) else {
+                continue;
+            };
+            let canonical = host.canonical_str(&qualified);
+            let Some(variant) = canonical.rsplit("::").next() else {
+                continue;
+            };
+            let count = variant_owners.len();
+            let hidden = variant_owners
+                .entry((source, owner.clone()))
+                .or_insert_with(|| format!("\u{2}{count}").into())
+                .clone();
+            imports
+                .entry((source, hidden.clone()))
+                .or_insert_with(|| item::Binding {
+                    name: rawr_runtime::item::Name {
+                        text: hidden.clone(),
+                        span: Span::NONE,
+                    },
+                    qualified: owner.clone(),
+                    target: item::Import::Type {
+                        definition: definition.clone(),
+                        owner: host.type_owner(&owner).cloned(),
+                    },
+                });
+            host_variants_by_name.insert(
+                (source, name),
+                Box::from([hidden, ImmutableString::from(variant)]),
+            );
+        }
+        let mut host_variants: BTreeMap<_, Box<[ImmutableString]>> = host_variants_by_name;
+
+        let mut associated = AssociatedTypes::default();
+        let mut impl_arguments = BTreeMap::<(ImmutableString, type_def::Id), ImplArguments>::new();
+        let mut impl_bounds = BTreeMap::<_, Vec<obligation::Impl>>::new();
+        let mut reference_impls = BTreeMap::<_, Vec<obligation::Impl>>::new();
+        let mut trait_instances = BTreeMap::<ImmutableString, Vec<Box<[resolved::Type]>>>::new();
+        for shell in program.items().iter() {
+            let item::Kind::Impl(implementation) = &shell.kind else {
+                continue;
+            };
+            // `type State = ..` of the program's impl of a crate trait for a
+            // type of its own, as the_matrix's `impl canvas::Program for
+            // Ticker`: `<Ticker as canvas::Program>::State`, by the trait's
+            // path (D1138.3).
+            if let Some(item::TraitImpl::Native { path, .. }) = &implementation.trait_
+                && let resolved::Type::Path(owner) = &implementation.owner
+                && let resolved::Target::Script { definition, .. } = &owner.target
+            {
+                let (parameters, written) = owner_arguments(owner);
+                for (assoc, ty) in &implementation.associated {
+                    let key = (*definition, path.clone(), assoc.text.clone());
+                    let mut impls = associated
+                        .impls
+                        .remove(&key)
+                        .map(Vec::from)
+                        .unwrap_or_default();
+                    impls.push((ty.clone(), parameters.clone(), written.clone()));
+                    associated.impls.insert(key, impls.into_boxed_slice());
+                }
+                continue;
+            }
+            let Some(item::TraitImpl::User {
+                name,
+                arguments: trait_arguments,
+            }) = &implementation.trait_
+            else {
+                continue;
+            };
+            // `impl Describe for &Point` is `Point`'s impl for `&Point`.
+            let (reference, referent) = match &implementation.owner {
+                resolved::Type::Reference {
+                    mutable, target, ..
+                } => (Some(*mutable), &**target),
+                owner => (None, owner),
+            };
+            let resolved::Type::Path(owner) = referent else {
+                continue;
+            };
+            // An impl for a builtin type is keyed by its witness.
+            let definition = &match &owner.target {
+                resolved::Target::Script { definition, .. } => *definition,
+                _ => match rawr_resolve::builtin_owner(referent) {
+                    Some((code, _)) => type_def::Id::builtin(code),
+                    None => continue,
+                },
+            };
+            let (parameters, written) = owner_arguments(owner);
+            if let Some(mutable) = reference {
+                for (assoc, ty) in &implementation.associated {
+                    let key = (*definition, name.text.clone(), assoc.text.clone(), mutable);
+                    let mut impls = associated
+                        .reference_impls
+                        .remove(&key)
+                        .map(Vec::from)
+                        .unwrap_or_default();
+                    impls.push((ty.clone(), parameters.clone(), written.clone()));
+                    associated
+                        .reference_impls
+                        .insert(key, impls.into_boxed_slice());
+                }
+                reference_impls
+                    .entry((name.text.clone(), *definition, mutable))
+                    .or_default()
+                    .push(obligation::Impl::new(
+                        shell.source,
+                        implementation,
+                        name.span,
+                        parameters,
+                    ));
+                continue;
+            }
+            // `impl PartialEq<Feet> for Meters` is no comparison of a
+            // `Meters` with itself, which the capability is.
+            let at_self = rawr_runtime::capability::Kind::from_derive(&name.text).is_none()
+                || rawr_resolve::derive::compares_with_self(trait_arguments, &implementation.owner);
+            if at_self {
+                impls.insert((name.text.clone(), *definition));
+                impl_bounds
+                    .entry((name.text.clone(), *definition))
+                    .or_default()
+                    .push(obligation::Impl::new(
+                        shell.source,
+                        implementation,
+                        name.span,
+                        parameters.clone(),
+                    ));
+            }
+            if !trait_arguments.is_empty() {
+                impl_arguments
+                    .entry((name.text.clone(), *definition))
+                    .or_default()
+                    .push((
+                        implementation
+                            .generics
+                            .iter()
+                            .map(|generic| generic.name.text.clone())
+                            .collect(),
+                        parameters.clone(),
+                        trait_arguments.clone(),
+                    ));
+                if !trait_arguments.iter().any(mentions_parameter) {
+                    let instances = trait_instances.entry(name.text.clone()).or_default();
+                    let text = instance_text(trait_arguments);
+                    if !instances
+                        .iter()
+                        .any(|instance| instance_text(instance) == text)
+                    {
+                        instances.push(trait_arguments.clone());
+                    }
+                }
+            }
+            // Keyed by trait: two traits may each give one type an
+            // `Output`.
+            for (assoc, ty) in &implementation.associated {
+                let key = (*definition, name.text.clone(), assoc.text.clone());
+                let mut impls = associated
+                    .impls
+                    .remove(&key)
+                    .map(Vec::from)
+                    .unwrap_or_default();
+                impls.push((ty.clone(), parameters.clone(), written.clone()));
+                associated.impls.insert(key, impls.into_boxed_slice());
+            }
+        }
+        // A lending std trait's instance a bound names, as `T: AsRef<[u8]>`:
+        // a call on the bounded value runs that instance's dispatcher, which
+        // lends a native value the view the instance names (#1676). Only a
+        // trait whose method borrows its receiver (`native_borrow`) has one.
+        // The prelude's `Into` has one per target a bound names too, as
+        // `T: Into<u32>`, whose dispatcher runs std's `From` of the value's
+        // runtime type.
+        for shell in program.items().iter() {
+            let (generics, functions): (&[item::Generic], &[item::Function]) = match &shell.kind {
+                item::Kind::Function(function) => (&function.generics, &[]),
+                item::Kind::Impl(implementation) => {
+                    (&implementation.generics, &implementation.functions)
+                }
+                item::Kind::Trait(declared) => (&[], &declared.functions),
+                _ => continue,
+            };
+            let bounds = generics
+                .iter()
+                .chain(
+                    functions
+                        .iter()
+                        .flat_map(|function| function.generics.iter()),
+                )
+                .flat_map(|generic| generic.trait_arguments.iter());
+            for (trait_name, arguments) in bounds {
+                let lends = traits.get(trait_name).is_some_and(|(_, declared)| {
+                    declared.name.span == Span::NONE
+                        && (trait_name.as_str() == "Into"
+                            || declared.functions.iter().any(|function| {
+                                super::dispatch::native_borrow(declared, function).is_some()
+                            }))
+                });
+                if !lends || arguments.is_empty() || arguments.iter().any(mentions_parameter) {
+                    continue;
+                }
+                let instances = trait_instances.entry(trait_name.clone()).or_default();
+                let text = instance_text(arguments);
+                if !instances
+                    .iter()
+                    .any(|instance| instance_text(instance) == text)
+                {
+                    instances.push(arguments.clone());
+                }
+            }
+        }
+        // `impl<T: For> For for &T`, forwarding to `T`'s.
+        for (_, declared) in traits.values() {
+            for forward in declared.reference_forwards.iter() {
+                associated
+                    .reference_forwards
+                    .insert((declared.name.text.clone(), forward.mutable));
+            }
+        }
+        // `type Fore: Iterator;`, its item no equality names.
+        for (_, declared) in traits.values() {
+            for (index, name) in declared.associated.iter().enumerate() {
+                let iterator = declared
+                    .associated_bounds
+                    .get(index)
+                    .is_some_and(|(_, bounds)| {
+                        bounds.iter().any(|bound| is_iterator_trait(&bound.text))
+                    });
+                let item = declared
+                    .associated_equalities
+                    .get(index)
+                    .is_some_and(|equalities| {
+                        equalities
+                            .iter()
+                            .any(|(bound, item, _)| is_iterator_trait(bound) && item.text == "Item")
+                    });
+                if iterator && !item {
+                    associated
+                        .iterators
+                        .insert((declared.name.text.clone(), name.text.clone()));
+                }
+            }
+        }
+        // `type Fore: Iterator<Item = Self::For>;`.
+        for (_, declared) in traits.values() {
+            for (name, equalities) in declared
+                .associated
+                .iter()
+                .zip(declared.associated_equalities.iter())
+                .filter(|(_, equalities)| !equalities.is_empty())
+            {
+                if !declared.generics.is_empty() {
+                    associated.trait_parameters.insert(
+                        declared.name.text.clone(),
+                        declared
+                            .generics
+                            .iter()
+                            .map(|generic| generic.name.text.clone())
+                            .collect(),
+                    );
+                }
+                associated.equalities.insert(
+                    (declared.name.text.clone(), name.text.clone()),
+                    equalities
+                        .iter()
+                        .map(|(bound, item, ty)| (bound.clone(), item.text.clone(), ty.clone()))
+                        .collect(),
+                );
+            }
+        }
+
+        // The prelude's own `From` instances (`From<bool>` for `i64`), and
+        // one `Into` instance per conversion target.
+        let prelude = |name: &str| {
+            traits
+                .get(name)
+                .is_some_and(|(_, declared)| declared.name.span == Span::NONE)
+        };
+        let builtin_path = |name: &str| {
+            resolved::Type::Path(resolved::Path {
+                name: name.into(),
+                target: resolved::Target::Builtin,
+                arguments: Box::default(),
+                span: Span::NONE,
+            })
+        };
+        let mut add_instance = |trait_name: &str, instance: resolved::Type| {
+            let instances = trait_instances.entry(trait_name.into()).or_default();
+            let text = instance_text(std::slice::from_ref(&instance));
+            if !instances.iter().any(|known| instance_text(known) == text) {
+                instances.push(Box::new([instance]));
+            }
+        };
+        if prelude("From") {
+            for source in ["bool", "char"] {
+                add_instance("From", builtin_path(source));
+            }
+        }
+        if prelude("Into") {
+            for target in ["i64", "f64", "String"] {
+                add_instance("Into", builtin_path(target));
+            }
+            for method in conversions.values().flatten() {
+                if !method.owner_arguments().is_empty() {
+                    continue;
+                }
+                let target = match method.builtin_owner() {
+                    Some(owner) => owner.clone(),
+                    None => resolved::Type::Path(resolved::Path {
+                        name: method.owner_name().into(),
+                        target: resolved::Target::Script {
+                            definition: method.owner(),
+                            identity: method.owner_identity().clone(),
+                        },
+                        arguments: Box::default(),
+                        span: Span::NONE,
+                    }),
+                };
+                add_instance("Into", target);
+            }
+        }
+
+        // An alias of a script type names it in expressions too:
+        // `Alias { .. }` and `Alias::new()`.
+        for ((source, name), alias) in program.aliases() {
+            if let Some(target) = &alias.target
+                && let resolved::Type::Path(path) = &**target
+                && let resolved::Target::Script { definition, .. } = &path.target
+                && path.arguments.is_empty()
+                && let Some(nominal) = by_definition.get(definition)
+            {
+                by_name
+                    .entry((*source, name.clone()))
+                    .or_insert_with(|| Nominal::clone(nominal));
+            }
+        }
+        // A derive's expansion names what its item's source does (#593).
+        let mut aliases = program.aliases().clone();
+        for (expansion, item, derive) in program.source().expansions() {
+            inherit_block_names(&block_nominals, &mut by_name, item, derive, expansion);
+            inherit_block_names(&block_functions, &mut functions, item, derive, expansion);
+            inherit_block_names(&block_imports, &mut imports, item, derive, expansion);
+            inherit_names(&mut by_name, item, expansion);
+            inherit_names(&mut functions, item, expansion);
+            inherit_names(&mut imports, item, expansion);
+            inherit_names(&mut variants, item, expansion);
+            inherit_names(&mut host_variants, item, expansion);
+            inherit_names(&mut aliases, item, expansion);
+        }
+        #[cfg(feature = "rust-import")]
+        let mirrored = std::sync::Arc::new(
+            program
+                .mirrored(&host)
+                .map(|(identity, definition)| (identity, definition.id()))
+                .collect(),
+        );
+        // Each type this program's lowering reads names a mirror's marked
+        // type, as its native signatures do (#1484).
+        #[cfg(feature = "rust-import")]
+        super::ty::lower_mirrors(std::sync::Arc::clone(&mirrored));
+        #[cfg(feature = "rust-import")]
+        let native_projected = native_projected(program.items(), &host);
+        // `impl<T: Program> Program for &T` of a crate whose associated
+        // types are `T`'s: `<&Ticker as Program>::State` is Ticker's.
+        #[cfg(feature = "rust-import")]
+        for trait_name in &native_projected {
+            let Some(header) = rawr_runtime::host::path::Path::parse(trait_name.as_str())
+                .ok()
+                .and_then(|path| host.trait_header(&path))
+            else {
+                continue;
+            };
+            for mutable in header.reference_forwards().iter() {
+                associated
+                    .reference_forwards
+                    .insert((trait_name.clone(), *mutable));
+            }
+        }
+        let tables = Tables {
+            runtime,
+            host,
+            access: engine.access().clone(),
+            features: program.features().clone(),
+            editions: program.editions().into(),
+            workspace: program.workspace().cloned(),
+            imports,
+            macro_imports,
+            lexical: program.lexical().clone(),
+            trait_imports: trait_imports(program.items()),
+            placements: program.placements().clone(),
+            block_scopes,
+            by_name,
+            block_nominals,
+            block_functions,
+            block_static_sites: super::block_static::sites(program, engine),
+            block_imports,
+            declared_in,
+            variants,
+            host_variants,
+            by_definition,
+            by_identity,
+            qualified_functions: program.qualified_functions().clone(),
+            qualified_owners: program.qualified_owners().clone(),
+            qualified_aliases: program.qualified_aliases().clone(),
+            qualified_pattern_owners: program.qualified_pattern_owners().clone(),
+            qualified_rust: program.qualified_rust().clone(),
+            qualified_traits: program.qualified_traits().clone(),
+            trait_names: program.trait_names().clone(),
+            entry_crate: program.entry_crate().cloned(),
+            #[cfg(feature = "rust-import")]
+            mirrors: program.mirrors().keys().cloned().collect(),
+            #[cfg(feature = "rust-import")]
+            native_root: program.native_root(),
+            #[cfg(feature = "rust-import")]
+            mirrored,
+            crates: program.crates().cloned(),
+            aliases,
+            namespaces: program
+                .scripts()
+                .iter()
+                .map(|script| (script.source(), script.namespace().clone()))
+                .collect(),
+            files: program
+                .scripts()
+                .iter()
+                .map(|script| {
+                    (
+                        script.source(),
+                        program.source().identity_at(script.source()).into(),
+                    )
+                })
+                .collect(),
+            methods,
+            self_typed_methods,
+            conversions,
+            trait_methods,
+            traits,
+            glob_names: super::trimmed::glob_names(program),
+            impls,
+            static_impls: program
+                .items()
+                .iter()
+                .filter_map(|shell| match &shell.kind {
+                    item::Kind::Impl(implementation) if implementation.statics => {
+                        match &implementation.owner {
+                            resolved::Type::Path(resolved::Path {
+                                target: resolved::Target::Script { definition, .. },
+                                ..
+                            }) => Some(*definition),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .collect(),
+            impl_arguments,
+            impl_bounds,
+            reference_impls,
+            trait_instances,
+            associated: Shared::new(associated),
+            #[cfg(feature = "rust-import")]
+            native_projected: Shared::new(native_projected),
+            std_traits,
+            opaque_outputs: Shared::new(opaque_outputs(program.items())),
+            index_mut: program
+                .methods()
+                .iter()
+                .filter(|definition| {
+                    definition.name() == "index_mut"
+                        && definition
+                            .trait_name()
+                            .is_some_and(|name| name.as_str() == "IndexMut")
+                })
+                .filter_map(|definition| {
+                    let [parameter] = definition.parameters() else {
+                        return None;
+                    };
+                    if parameter.pattern.is_some() {
+                        return None;
+                    }
+                    let text = source_span(
+                        program.source().text_at(definition.source()),
+                        definition.body(),
+                    );
+                    Some((definition.owner(), (parameter.name.text.clone(), text)))
+                })
+                .collect(),
+            functions,
+            #[cfg(feature = "rust-import")]
+            provided: functions_by_key
+                .iter()
+                .filter(|(_, function)| {
+                    rawr_runtime::naming::is_provided(&function.definition.name.text)
+                })
+                .map(|(key, _)| key.clone())
+                .collect(),
+            functions_by_key,
+            sources: program.source().table().clone(),
+            entry: program.source().entry(),
+            instances: instances.clone(),
+            templates: program
+                .items()
+                .iter()
+                .filter_map(|shell| {
+                    let item::Kind::Function(function) = &shell.kind else {
+                        return None;
+                    };
+                    let key = shell.key.as_ref()?;
+                    if instances.templates.contains_key(key) || instances.types.contains_key(key) {
+                        return None;
+                    }
+                    Some((key.clone(), super::instance::template_parameters(function)?))
+                })
+                .chain(
+                    program
+                        .methods()
+                        .iter()
+                        .chain(program.builtin_methods())
+                        .filter_map(|definition| {
+                            let key = definition.key();
+                            if instances.templates.contains_key(key)
+                                || instances.types.contains_key(key)
+                            {
+                                return None;
+                            }
+                            Some((
+                                key.clone(),
+                                super::instance::method_template_parameters(definition)?,
+                            ))
+                        }),
+                )
+                .collect(),
+            macros: program.macros().clone(),
+            laid_out: laid_out(program, engine),
+            macro_rules: macro_rules(program, engine),
+            script_impls: program
+                .items()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, shell)| {
+                    let item::Kind::Impl(implementation) = &shell.kind else {
+                        return None;
+                    };
+                    let Some(item::TraitImpl::Native {
+                        path, arguments, ..
+                    }) = &implementation.trait_
+                    else {
+                        return None;
+                    };
+                    matches!(
+                        &implementation.owner,
+                        resolved::Type::Path(resolved::Path {
+                            target: resolved::Target::Script { .. },
+                            ..
+                        })
+                    )
+                    .then(|| ScriptTraitImpl {
+                        index,
+                        path: path.clone(),
+                        generics: implementation
+                            .generics
+                            .iter()
+                            .map(|generic| generic.name.text.clone())
+                            .collect(),
+                        owner: implementation.owner.clone(),
+                        arguments: arguments.clone(),
+                        crate_bounds: implementation
+                            .generics
+                            .iter()
+                            .flat_map(|generic| {
+                                generic
+                                    .crate_bounds
+                                    .iter()
+                                    .map(|bound| (generic.name.text.clone(), bound.clone()))
+                            })
+                            .collect(),
+                        associated: implementation
+                            .associated
+                            .iter()
+                            .map(|(name, ty)| (name.text.clone(), ty.clone()))
+                            .collect(),
+                    })
+                })
+                .collect(),
+        };
+        Self {
+            context: program.source().entry(),
+            tables: Shared::new(tables),
+            global_head: None,
+            parameter_head: None,
+            at: Position::NONE,
+            #[cfg(feature = "rust-import")]
+            _imported_owner: None,
+            #[cfg(any(test, feature = "test-fixtures"))]
+            _meter: Meter,
+        }
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&Nominal> {
+        if self.hidden(name) {
+            return None;
+        }
+        self.in_block(&self.block_nominals, name).or_else(|| {
+            self.by_name
+                .get(&(self.context, name.into()))
+                .filter(|_| self.in_scope(name, self.at))
+        })
+    }
+
+    /// Whether the instance's type parameter `name` hides the items and
+    /// imports of its name (`parameter_head`).
+    fn hidden(&self, name: &str) -> bool {
+        self.parameter_head
+            .as_ref()
+            .is_some_and(|head| head.as_str() == name)
+    }
+
+    /// What the innermost block around the lowering's place binds `name`
+    /// to in `blocks`, when one does: rustc names a block's item
+    /// throughout its block, and in the items nested there.
+    fn in_block<'t, T>(&self, blocks: &'t Blocks<T>, name: &str) -> Option<&'t T> {
+        if self.at.is_none() || blocks.is_empty() {
+            return None;
+        }
+        blocks
+            .get(&(self.context, name.into()))?
+            .iter()
+            .filter(|(block, _)| self.reaches(*block, self.at))
+            .max_by_key(|(block, _)| block.start())
+            .map(|(_, bound)| bound)
+    }
+
+    /// Whether `name` is in scope at `at` in this source as far as `use`s
+    /// say: everywhere, unless only blocks' `use`s bind it, and then inside
+    /// those blocks.
+    pub(super) fn in_scope(&self, name: &str, at: Position) -> bool {
+        at.is_none()
+            || self
+                .block_scopes
+                .get(&(self.context, name.into()))
+                .is_none_or(|blocks| blocks.iter().any(|block| self.reaches(*block, at)))
+    }
+
+    /// The enum an imported variant's name at `at` stands for in this
+    /// source.
+    pub(super) fn imported_variant(&self, name: &str, at: Position) -> Option<&[ImmutableString]> {
+        self.variants
+            .get(&(self.context, name.into()))
+            .filter(|_| self.in_scope(name, at))
+            .map(AsRef::as_ref)
+    }
+
+    pub(super) fn imports_variants(&self) -> bool {
+        [&self.variants, &self.host_variants]
+            .into_iter()
+            .any(|variants| {
+                variants
+                    .range((self.context, ImmutableString::new())..)
+                    .next()
+                    .is_some_and(|((source, _), _)| *source == self.context)
+            })
+    }
+
+    /// The whole path of the crate enum variant a name at `at` stands for
+    /// in this source (`use iced::Center;`).
+    pub(super) fn imported_host_variant(
+        &self,
+        name: &str,
+        at: Position,
+    ) -> Option<&[ImmutableString]> {
+        self.host_variants
+            .get(&(self.context, name.into()))
+            .filter(|_| self.in_scope(name, at))
+            .map(AsRef::as_ref)
+    }
+
+    pub(super) fn alias(&self, name: &str) -> Option<&resolved::Alias> {
+        self.aliases.get(&(self.context, name.into()))
+    }
+
+    /// The type alias the path at `span` names through a module.
+    pub(super) fn qualified_alias(&self, span: Span) -> Option<&resolved::Alias> {
+        self.qualified_aliases.get(&(self.context, span))
+    }
+
+    pub(super) fn qualified_owner(&self, span: Span) -> Option<&Nominal> {
+        let identity = self.qualified_owners.get(&(self.context, span))?;
+        self.by_identity.get(identity)
+    }
+
+    /// The app-crate spelling of a qualified path into a `.rs` module.
+    pub(super) fn qualified_rust(&self, span: Span) -> Option<&[ImmutableString]> {
+        self.qualified_rust
+            .get(&(self.context, span))
+            .map(AsRef::as_ref)
+    }
+
+    /// The type a pattern's path names through a module: as a match arm's
+    /// pattern resolves, or as any path among the body's tokens does at
+    /// that place, which covers a pattern a macro call's expansion lays
+    /// out after the body.
+    pub(super) fn qualified_pattern_owner(&self, span: Span) -> Option<&Nominal> {
+        let key = (self.context, span);
+        let identity = self
+            .qualified_pattern_owners
+            .get(&key)
+            .or_else(|| self.qualified_owners.get(&key))?;
+        self.by_identity.get(identity)
+    }
+
+    /// Whether the source being lowered declares the script type `id`.
+    pub(super) fn declared_here(&self, id: type_def::Id) -> bool {
+        self.declared_in.get(&id) == Some(&self.context)
+    }
+
+    pub(super) fn definition(&self, id: type_def::Id) -> &Nominal {
+        &self.by_definition[&id]
+    }
+
+    /// What the runner holds the script type `id`'s values as where a
+    /// crate's generic takes one: the mirror rawr's copy of a native root's
+    /// crate declares for a marked type native code sees, whose values
+    /// native code names (#1249), and else its proxy (D594).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn holder(
+        &self,
+        id: type_def::Id,
+    ) -> rawr_import_vocabulary::classify::representability::convert::Holder {
+        use rawr_import_vocabulary::classify::representability::convert::Holder;
+        let key = self.definition(id).definition().key();
+        let path = std::iter::once(ImmutableString::from(key.package()))
+            .chain(key.modules().iter().cloned())
+            .chain([ImmutableString::from(key.name())])
+            .collect::<Box<[_]>>();
+        if self.mirrors.contains(&path) {
+            return Holder::Mirror;
+        }
+        Holder::Proxy
+    }
+
+    /// The marked type `definition` mirrors in rawr's copy of a native
+    /// root's crate, which marked code holds as itself.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn mirrored(
+        &self,
+        definition: &rawr_runtime::host::type_def::Definition,
+    ) -> Option<type_def::Id> {
+        self.mirrored
+            .get(definition.identity().imported()?)
+            .copied()
+    }
+
+    /// The path the runner names the script type `id`'s proxy by, its
+    /// crate's name first, as the script names it (`counter::State`,
+    /// `counter::app::State`) (D594). A universe runner names it by its
+    /// index in the program's definition order (`counter::__RawrScript1`,
+    /// `model::crossing_name`), so it serves every program whose native
+    /// calls are the same.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn script_path(&self, id: type_def::Id) -> Box<str> {
+        let key = self.definition(id).definition().key();
+        let below = key
+            .modules()
+            .iter()
+            .map(ImmutableString::as_str)
+            .chain([key.name()])
+            .collect::<Vec<_>>()
+            .join("::");
+        format!(
+            "{}::{}",
+            key.package().replace('-', "_"),
+            self.runtime.crossing_path(&below)
+        )
+        .into_boxed_str()
+    }
+
+    /// The inherent function `name` of `owner`, or else the one trait
+    /// function of that name its trait impls provide, as Rust looks them up.
+    /// An inherent function this source can't see is passed over, as
+    /// rustc's probe passes over a private candidate.
+    pub(super) fn method(&self, owner: type_def::Id, name: &str) -> Option<&method::Definition> {
+        if let Some(inherent) = self
+            .methods
+            .get(&(owner, name.into()))
+            .filter(|method| self.sees(method))
+        {
+            return Some(inherent);
+        }
+        match self.trait_methods.get(&(owner, name.into()))?.as_slice() {
+            [single] => Some(single),
+            _ => None,
+        }
+    }
+
+    /// The program's `From<S> for target` impls, which `s.into()` into
+    /// `target` runs. A builtin owner's are into each of its Self types:
+    /// `From<Roar> for f32` is not into `f64`.
+    pub(super) fn conversions_into<'a>(
+        &'a self,
+        target: &'a Ty,
+    ) -> impl Iterator<Item = &'a method::Definition> {
+        super::op::owner_id(target)
+            .and_then(|id| self.conversions.get(&id))
+            .into_iter()
+            .flatten()
+            .filter(|conversion| {
+                conversion
+                    .builtin_owner()
+                    .is_none_or(|owner| Ty::from_resolved(owner) == *target)
+            })
+    }
+
+    /// The inherent function `name` of `owner` that is private to a module
+    /// this source is outside of: rustc's E0624 where nothing else of that
+    /// name is found.
+    pub(super) fn private_method(
+        &self,
+        owner: type_def::Id,
+        name: &str,
+    ) -> Option<&method::Definition> {
+        self.methods
+            .get(&(owner, name.into()))
+            .filter(|method| !self.sees(method))
+    }
+
+    /// Whether this source sees `method`: a trait impl's (which is as
+    /// visible as its trait), or one whose `pub` marker, or its lack of
+    /// one, opens it to this source's module, from the module of its impl.
+    pub(super) fn sees(&self, method: &method::Definition) -> bool {
+        method.trait_name().is_some()
+            || method.source() == self.context
+            || match (
+                self.namespaces.get(&self.context),
+                self.namespaces.get(&method.source()),
+            ) {
+                (Some(here), Some(module)) => module.opens_to(method.visibility(), here),
+                _ => method.visibility().is_some(),
+            }
+    }
+
+    /// Whether this source sees `field` of the crate struct `owner`: one
+    /// whose `pub` marker, or its lack of one, opens it to this source's
+    /// module, from the struct's module.
+    pub(super) fn sees_field(&self, owner: &type_def::Key, field: &item::Field) -> bool {
+        let Some(here) = self.namespaces.get(&self.context) else {
+            return true;
+        };
+        rawr_resolve::Namespace::type_opens_to(owner, field.visibility.as_ref(), here)
+    }
+
+    /// Whether the crate type `key` is declared in the file of the source
+    /// being lowered, so its spans are places the lowering's diagnostics
+    /// may show.
+    pub(super) fn type_in_this_file(&self, key: &type_def::Key) -> bool {
+        let module = rawr_resolve::Namespace::of(key);
+        self.namespaces
+            .iter()
+            .any(|(source, namespace)| *namespace == module && self.in_this_file(*source))
+    }
+
+    /// Whether `source` is written in the file of the source being lowered,
+    /// so its spans are places the lowering's diagnostics may show.
+    pub(super) fn in_this_file(&self, source: rawr_runtime::program::source::Id) -> bool {
+        source == self.context
+            || self
+                .files
+                .get(&source)
+                .is_some_and(|file| self.files.get(&self.context) == Some(file))
+    }
+
+    /// The name of the program's type `model` where it is declared, when
+    /// that is in the file being lowered.
+    pub(super) fn name_declared_here(&self, model: &Nominal) -> Option<Span> {
+        let (key, name) = match model {
+            Nominal::Struct { item, .. } => (&item.key, item.name.span),
+            Nominal::Enum { item, .. } => (&item.key, item.name.span),
+        };
+        self.type_in_this_file(key).then_some(name)
+    }
+
+    /// Where rustc puts a `use` it suggests in the module being lowered.
+    pub(super) fn use_placement(&self) -> Option<Position> {
+        self.placements.get(&self.context).copied()
+    }
+
+    /// Whether `owner` implements the crate trait `trait_name`.
+    pub(super) fn implements(&self, trait_name: &str, owner: type_def::Id) -> bool {
+        self.impls.contains(&(trait_name.into(), owner))
+    }
+
+    /// The hand-written function `name` of the std trait `trait_name` for
+    /// `owner`: `impl fmt::Display for Owner`'s `fmt`, for example.
+    pub(super) fn std_impl(
+        &self,
+        owner: type_def::Id,
+        trait_name: &str,
+        name: &str,
+    ) -> Option<&method::Definition> {
+        self.std_impls(owner, trait_name, name).next()
+    }
+
+    /// Each hand-written function `name` of the std trait `trait_name` for
+    /// `owner` at its Self type: a comparison trait's impl at another
+    /// `Rhs` (`impl PartialEq<Feet> for Meters`) is `cross_impls`'.
+    fn std_impls<'m, 't>(
+        &'m self,
+        owner: type_def::Id,
+        trait_name: &'t str,
+        name: &str,
+    ) -> impl Iterator<Item = &'m method::Definition> + use<'m, 't> {
+        let comparison = rawr_runtime::capability::Kind::from_derive(trait_name).is_some();
+        self.std_traits
+            .contains(trait_name)
+            .then(|| self.trait_methods.get(&(owner, name.into())))
+            .flatten()
+            .into_iter()
+            .flatten()
+            .filter(move |definition| {
+                definition
+                    .trait_name()
+                    .is_some_and(|implemented| implemented == trait_name)
+                    && !(comparison && super::op::crosses_self(definition))
+            })
+    }
+
+    /// Each hand-written function `name` of the comparison trait
+    /// `trait_name` for `owner` at another type than `owner`'s:
+    /// `impl PartialEq<Feet> for Meters`'s `eq`.
+    pub(super) fn cross_impls<'m, 't>(
+        &'m self,
+        owner: type_def::Id,
+        trait_name: &'t str,
+        name: &str,
+    ) -> impl Iterator<Item = &'m method::Definition> + use<'m, 't> {
+        self.trait_methods
+            .get(&(owner, name.into()))
+            .into_iter()
+            .flatten()
+            .filter(move |definition| {
+                definition
+                    .trait_name()
+                    .is_some_and(|implemented| implemented == trait_name)
+                    && super::op::crosses_self(definition)
+            })
+    }
+
+    /// Whether two impls of the std trait `trait_name` for instances of
+    /// `owner` each give `name` (`impl Ord for Foo<i32>` beside `impl Ord
+    /// for Foo<i64>`): a value reached by its runtime type, which holds no
+    /// type arguments, can't tell which is its impl.
+    pub(super) fn self_typed_impls(
+        &self,
+        owner: type_def::Id,
+        trait_name: &str,
+        name: &str,
+    ) -> bool {
+        self.std_impls(owner, trait_name, name).count() > 1
+    }
+
+    /// `std_impl` of the impl for `owner`'s instance at `arguments`, of
+    /// impls for its instances (`impl Display for Foo<i32>` beside `impl
+    /// Display for Foo<i64>`): the one whose header's arguments `arguments`
+    /// fit (`instance_fits`), else the first.
+    pub(super) fn std_impl_at(
+        &self,
+        owner: type_def::Id,
+        arguments: &[Ty],
+        trait_name: &str,
+        name: &str,
+    ) -> Option<&method::Definition> {
+        let first = self.std_impl(owner, trait_name, name)?;
+        Some(
+            self.std_impls(owner, trait_name, name)
+                .find(|definition| {
+                    super::generics::instance_fits(definition.owner_arguments(), arguments)
+                })
+                .unwrap_or(first),
+        )
+    }
+
+    /// Whether the model builds `ty`'s `Default` once, when the program is
+    /// compiled. A type with its own `impl Default` and an imported Rust
+    /// type run code for it, and so does a struct deriving `Default` with
+    /// such a field (`application::default_runs_code` reads the same). So
+    /// does one with a field of a generic struct's instance, as `size:
+    /// Size<f32>`: the struct's fields name its parameters, whose defaults
+    /// are its arguments'.
+    pub(super) fn default_folds(&self, ty: &Ty, visiting: &mut Vec<type_def::Id>) -> bool {
+        match ty {
+            Ty::Param(..) => false,
+            Ty::Boxed(inner) | Ty::Reverse(inner) => self.default_folds(inner, visiting),
+            // A cell is made where its default is used, so copies share
+            // no cell, and so is a pointer, so each is an allocation.
+            Ty::Cell(..) | Ty::Counted(..) | Ty::Weak(..) => false,
+            Ty::Array {
+                element,
+                kind: sequence::Kind::Array(_),
+            } => self.default_folds(element, visiting),
+            Ty::Tuple(members) => members
+                .iter()
+                .all(|member| self.default_folds(member, visiting)),
+            Ty::Host { proof, .. } => proof.definition.native_identity().is_some(),
+            Ty::Script(id, _) => {
+                if visiting.contains(id) {
+                    return true;
+                }
+                if self.std_impl(*id, "Default", "default").is_some() {
+                    return false;
+                }
+                let Nominal::Struct { item, .. } = self.definition(*id) else {
+                    return true;
+                };
+                visiting.push(*id);
+                let folds = item
+                    .fields
+                    .iter()
+                    .all(|field| self.default_folds(&Ty::from_resolved(&field.ty), visiting));
+                visiting.pop();
+                folds
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether a value of `ty` holds a `Cell` or `RefCell` of its own, not
+    /// behind an `Rc` or `Arc`. Its runtime copy would share the cell,
+    /// while Rust's `clone` makes a new one.
+    pub(super) fn holds_cell(&self, ty: &Ty, visiting: &mut Vec<type_def::Id>) -> bool {
+        match ty {
+            Ty::Cell(..) => true,
+            Ty::Boxed(inner)
+            | Ty::Reverse(inner)
+            | Ty::Cow(inner)
+            | Ty::Option(inner)
+            | Ty::Array { element: inner, .. } => self.holds_cell(inner, visiting),
+            Ty::Result(ok, err) => self.holds_cell(ok, visiting) || self.holds_cell(err, visiting),
+            Ty::Tuple(members) | Ty::Keyed(_, members) => members
+                .iter()
+                .any(|member| self.holds_cell(member, visiting)),
+            Ty::Script(id, arguments) => {
+                if visiting.contains(id) || self.std_impl(*id, "Clone", "clone").is_some() {
+                    return false;
+                }
+                if arguments
+                    .iter()
+                    .any(|argument| self.holds_cell(argument, visiting))
+                {
+                    return true;
+                }
+                visiting.push(*id);
+                let holds = match self.definition(*id) {
+                    Nominal::Struct { item, .. } => item
+                        .fields
+                        .iter()
+                        .any(|field| self.holds_cell(&Ty::from_resolved(&field.ty), visiting)),
+                    Nominal::Enum { item, .. } => item.variants.iter().any(|variant| {
+                        variant
+                            .payload
+                            .iter()
+                            .any(|ty| self.holds_cell(&Ty::from_resolved(ty), visiting))
+                    }),
+                };
+                visiting.pop();
+                holds
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn function(&self, name: &str) -> Option<&ScriptFunction> {
+        self.in_block(&self.block_functions, name).or_else(|| {
+            self.functions
+                .get(&(self.context, name.into()))
+                .filter(|_| self.in_scope(name, self.at))
+        })
+    }
+
+    /// The site of the written block static whose name starts at `name`:
+    /// its key after its file's identity.
+    pub(super) fn block_static_site(&self, name: Position) -> Option<&ImmutableString> {
+        self.block_static_sites.get(&(self.context, name))
+    }
+
+    pub(super) fn qualified_function(&self, span: Span) -> Option<&ScriptFunction> {
+        let key = self.qualified_functions.get(&(self.context, span))?;
+        self.functions_by_key.get(key)
+    }
+
+    /// The path the crate trait this source names `name` at `at` is known
+    /// by, when another trait has that name too, as `panel::Shape` of
+    /// `Shape` in `mod panel`: the innermost block's around `at` that
+    /// declares one, as `first::Shape` in `fn first`'s body, else the
+    /// module's.
+    pub(super) fn trait_name(&self, name: &str, at: Position) -> Option<&ImmutableString> {
+        let known = self.trait_names.get(&(self.context, name.into()))?;
+        known
+            .iter()
+            .filter(|(block, _)| block.is_none_or(|block| rawr_runtime::parse::contains(block, at)))
+            .max_by_key(|(block, _)| block.map(|block| block.start()))
+            .map(|(_, path)| path)
+    }
+
+    /// Whether `trait_name` is a native crate's trait, by its full path
+    /// (`resolved::is_native_trait`), and none the program knows by a path:
+    /// `home::Shape`, `first::Shape` and `std::io::Write` are the
+    /// program's and std's (#758).
+    pub(super) fn native_trait(&self, trait_name: &str) -> bool {
+        resolved::is_native_trait(trait_name) && !self.traits.contains_key(trait_name)
+    }
+
+    /// The crate trait the path at `span` names through a module, as
+    /// `home::Shape` of `home::Shape::size(&x)`, by the name it is known by.
+    pub(super) fn qualified_trait(&self, span: Span) -> Option<&ImmutableString> {
+        self.qualified_traits.get(&(self.context, span))
+    }
+
+    /// The first name this source imports that starts with `prefix`, as a
+    /// crate struct's literal forwarder, whose name spells its fields
+    /// (`crate_source::literal`).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn import_starting(&self, prefix: &str) -> Option<&ImmutableString> {
+        let from = (self.context, ImmutableString::from(prefix));
+        self.imports
+            .range(from..)
+            .take_while(|((context, name), _)| *context == self.context && name.starts_with(prefix))
+            .map(|((_, name), _)| name)
+            .next()
+    }
+
+    pub(super) fn import(&self, name: &str) -> Option<&rawr_resolve::item::Binding> {
+        if self
+            .global_head
+            .as_ref()
+            .is_some_and(|head| head.as_str() == name)
+            || self.hidden(name)
+        {
+            return None;
+        }
+        self.in_block(&self.block_imports, name).or_else(|| {
+            self.imports
+                .get(&(self.context, name.into()))
+                .filter(|_| self.in_scope(name, self.at))
+        })
+    }
+
+    /// The binding a `name!` call reads: the module's import of `name` in
+    /// the macro namespace beside an item of that name, else its import.
+    pub(super) fn macro_import(&self, name: &str) -> Option<&rawr_resolve::item::Binding> {
+        self.macro_imports
+            .get(&(self.context, name.into()))
+            .or_else(|| self.import(name))
+    }
+
+    /// Whether the crate trait `name` is in scope at the lowering's place
+    /// in this source, as rustc asks before it calls one of the trait's
+    /// methods: declared in this module, or in a block around the place,
+    /// or brought in by a `use` of the module or of such a block.
+    pub(super) fn crate_trait_in_scope(&self, name: &str) -> bool {
+        let here = self.namespaces.get(&self.context);
+        let reached = |block: &Option<Span>| block.is_none_or(|block| self.reaches(block, self.at));
+        let declared = self.traits.get(name).is_some_and(|(source, declared)| {
+            self.namespaces.get(source) == here && reached(&declared.header.scope)
+        });
+        declared
+            || self
+                .trait_imports
+                .get(&self.context)
+                .is_some_and(|imports| {
+                    imports
+                        .iter()
+                        .any(|(block, imported)| imported == name && reached(block))
+                })
+    }
+
+    /// The path rustc suggests importing the crate trait `name` by, from
+    /// this source's module: `crate::shapes::Area` within this package,
+    /// else through the trait's package.
+    pub(super) fn trait_import_path(&self, name: &str) -> Option<String> {
+        let (source, declared) = self.traits.get(name)?;
+        let module = self.namespaces.get(source)?;
+        let here = self.namespaces.get(&self.context)?;
+        let root = if module.package() == here.package() {
+            "crate"
+        } else {
+            module.package().as_str()
+        };
+        // A trait two modules declare is known by its path; its own name
+        // is the path's last segment.
+        let own = declared.name.text.rsplit("::").next()?;
+        Some(
+            std::iter::once(root)
+                .chain(module.modules().iter().map(ImmutableString::as_str))
+                .chain(std::iter::once(own))
+                .collect::<Vec<_>>()
+                .join("::"),
+        )
+    }
+
+    /// Every import in scope at the lowering's place in this source: the
+    /// module's `use`s and those of each block around it, as rustc puts a
+    /// trait a function's `use itertools::Itertools;` names in scope for
+    /// that function's method calls.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn imports_in_scope(&self) -> impl Iterator<Item = &rawr_resolve::item::Binding> {
+        let context = self.context;
+        let module = self
+            .imports
+            .range((context, ImmutableString::new())..)
+            .take_while(move |((source, _), _)| *source == context)
+            .filter(|((_, name), _)| self.in_scope(name, self.at))
+            .map(|(_, binding)| binding);
+        let blocks = self
+            .block_imports
+            .range((context, ImmutableString::new())..)
+            .take_while(move |((source, _), _)| *source == context)
+            .flat_map(|(_, bound)| bound)
+            .filter(|(block, _)| self.reaches(*block, self.at))
+            .map(|(_, binding)| binding);
+        module.chain(blocks)
+    }
+
+    /// The tokens of the expansion laid out of the call written at `at`.
+    pub(super) fn laid_out(&self, at: Position) -> Option<&[(Token, Position)]> {
+        self.tables
+            .laid_out
+            .get(&(self.context, at))
+            .map(AsRef::as_ref)
+    }
+
+    /// Whether `block` holds `at`, or the call of an expansion `at` is in
+    /// (`Table::sites`).
+    pub(super) fn reaches(&self, block: Span, at: Position) -> bool {
+        !at.is_none()
+            && self
+                .macros
+                .sites(self.context, at)
+                .any(|at| rawr_runtime::parse::contains(block, at))
+    }
+
+    /// The edition the source being lowered is written in.
+    pub(super) fn edition(&self) -> rawr_runtime::edition::Edition {
+        self.tables
+            .editions
+            .get(self.context.index())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn for_source(&self, source: rawr_runtime::program::source::Id) -> Self {
+        let mut models = self.clone();
+        models.context = source;
+        models
+    }
+
+    pub(super) fn host_items(&self, path: &str) -> Option<&[rawr_runtime::host::item::Definition]> {
+        self.host.overloads(path)
+    }
+
+    pub(super) fn item_owner(&self, path: &str) -> Option<&rawr_runtime::host::facade::Dependency> {
+        self.host.item_owner(path)
+    }
+
+    /// What names the support of `definition`'s ops: its schema and each
+    /// one its fields reach, by their types' identities. A type the
+    /// program adds elsewhere leaves it, and so the ops' names, as they
+    /// were, which an old generation's frames call by name.
+    pub(super) fn support_of(&self, definition: &type_def::Definition) -> u64 {
+        let own = type_def::Identity::Script(definition.key().clone());
+        let mut reached = BTreeMap::from([(own, Some(definition.schema()))]);
+        let mut pending = vec![definition.schema()];
+        while let Some(schema) = pending.pop() {
+            for identity in schema.identities() {
+                if reached.contains_key(identity) {
+                    continue;
+                }
+                let schema = self
+                    .by_identity
+                    .get(identity)
+                    .map(|model| model.definition().schema());
+                reached.insert(identity.clone(), schema);
+                pending.extend(schema);
+            }
+        }
+        let proof = reached.into_iter().collect::<Vec<_>>();
+        rawr_runtime::program::schema::symbol_id(&proof)
+    }
+}
+
+impl Nominal {
+    pub(super) fn definition(&self) -> &type_def::Definition {
+        match self {
+            Self::Struct { definition, .. } | Self::Enum { definition, .. } => definition,
+        }
+    }
+
+    pub(super) fn name(&self) -> &str {
+        self.definition().name()
+    }
+
+    pub(super) fn identity(&self) -> type_def::Identity {
+        type_def::Identity::Script(self.definition().key().clone())
+    }
+
+    pub(super) fn ty(&self) -> Ty {
+        Ty::Script(self.definition().id(), Box::default())
+    }
+
+    /// The type's name where it is declared.
+    pub(super) fn name_span(&self) -> Span {
+        match self {
+            Self::Struct { item, .. } => item.name.span,
+            Self::Enum { item, .. } => item.name.span,
+        }
+    }
+
+    /// The type's lifetime parameters, `'a` of `<'a, T>`.
+    pub(super) fn lifetimes(&self) -> &[ImmutableString] {
+        match self {
+            Self::Struct { item, .. } => &item.regions.params,
+            Self::Enum { item, .. } => &item.regions.params,
+        }
+    }
+
+    /// The type's header: its attributes, its derives among them.
+    pub(super) fn header(&self) -> &rawr_runtime::item::Header {
+        match self {
+            Self::Struct { item, .. } => &item.header,
+            Self::Enum { item, .. } => &item.header,
+        }
+    }
+
+    /// The parameters lifted for the type's `where` bounds on other types
+    /// (`Vec<T>: Debug`), which building a value checks.
+    pub(super) fn where_bounds(&self) -> &[item::Generic] {
+        match self {
+            Self::Struct { item, .. } => &item.where_bounds,
+            Self::Enum { item, .. } => &item.where_bounds,
+        }
+    }
+
+    /// The type's generic parameters.
+    pub(super) fn generics(&self) -> &[item::Generic] {
+        match self {
+            Self::Struct { item, .. } => &item.generics,
+            Self::Enum { item, .. } => &item.generics,
+        }
+    }
+
+    pub(super) fn capabilities(&self) -> capability::Set {
+        self.definition().capabilities()
+    }
+}
+
+/// The crate traits each source's `use`s put in scope, each with the block
+/// its `use` is in.
+fn trait_imports(items: &[item::Shell]) -> TraitImports {
+    let mut imports = BTreeMap::<_, Vec<_>>::new();
+    for shell in items {
+        let item::Kind::Use(used) = &shell.kind else {
+            continue;
+        };
+        imports.entry(shell.source).or_default().extend(
+            used.traits
+                .iter()
+                .map(|name| (used.header.scope, name.clone())),
+        );
+    }
+    imports
+        .into_iter()
+        .map(|(source, traits)| (source, traits.into_boxed_slice()))
+        .collect()
+}
+
+/// Each `macro_rules!` definition of the program, read from its tokens,
+/// by its source and span. A definition whose text the last call read is
+/// read from what that call made (`by_text`).
+fn macro_rules(program: &Program, engine: &Engine) -> MacroRules {
+    type Read =
+        Result<Shared<rawr_runtime::macro_rules::Rules>, rawr_runtime::macro_rules::Malformed>;
+    thread_local! {
+        static FOUND: std::cell::RefCell<super::by_text::Found<Read>> =
+            std::cell::RefCell::default();
+    }
+    FOUND.with_borrow_mut(|found| {
+        let mut pass = super::by_text::Pass::new(found);
+        program
+            .macros()
+            .definitions()
+            .map(|definition| {
+                let text = source_span(
+                    program.source().text_at(definition.source()),
+                    definition.span(),
+                );
+                let rules = pass.read(&text, |text| {
+                    rawr_runtime::macro_rules::Rules::from_tokens(&lex_rust(engine, text))
+                        .map(Shared::new)
+                });
+                ((definition.source(), definition.span()), rules)
+            })
+            .collect()
+    })
+}
+
+/// The tokens of each expansion the program's bodies lay out
+/// (`Tables::laid_out`), lexed where they are laid out, without the braces
+/// around them. An expansion whose text the last call read is read from
+/// what that call made (`by_text`).
+fn laid_out(program: &Program, engine: &Engine) -> LaidOut {
+    thread_local! {
+        static FOUND: std::cell::RefCell<super::by_text::Found<Inner>> =
+            std::cell::RefCell::default();
+    }
+    FOUND.with_borrow_mut(|found| {
+        laid_out_reading(program, engine, &mut super::by_text::Pass::new(found))
+    })
+}
+
+/// The tokens inside an expansion's braces, if it is laid out in them
+/// (`laid_out`).
+type Inner = Option<Shared<[(Token, Position)]>>;
+
+fn laid_out_reading(
+    program: &Program,
+    engine: &Engine,
+    pass: &mut super::by_text::Pass<'_, Inner>,
+) -> LaidOut {
+    let mut laid_out = BTreeMap::new();
+    for index in 0..program.source().texts().count() {
+        let source = rawr_runtime::program::source::Id::from_index(index);
+        for expansion in program.macros().expansions(source) {
+            let lines = |line: usize| u16::try_from(line).unwrap_or(u16::MAX);
+            let span = Span::new(
+                Position::new(lines(expansion.lines().0), 1),
+                Position::new(lines(expansion.lines().1), u16::MAX),
+            );
+            let text = source_span(program.source().text_at(source), span);
+            let inner = pass.read(&text, |text| {
+                let mut tokens = lex_rust(engine, text);
+                tokens.pop_if(|(token, _)| *token == Token::EOF);
+                // A body's call is laid out in braces; a module's is items.
+                let [(Token::LeftBrace, _), inner @ .., (Token::RightBrace, _)] = &tokens[..]
+                else {
+                    return None;
+                };
+                Some(inner.into())
+            });
+            if let Some(inner) = inner {
+                laid_out.insert((source, expansion.site().start()), inner);
+            }
+        }
+    }
+    laid_out
+}
+
+/// The impl parameter each of `owner`'s type arguments names, as `T` of
+/// `impl<T> Shape for Wrapper<T>`, and the type arguments as the impl
+/// writes them: what an associated type of the impl is instantiated by.
+fn owner_arguments(
+    owner: &resolved::Path,
+) -> (Box<[Option<ImmutableString>]>, Box<[resolved::Type]>) {
+    let types = || {
+        owner
+            .arguments
+            .iter()
+            .filter_map(|argument| match argument {
+                resolved::Argument::Type(ty) => Some(ty),
+                resolved::Argument::Lifetime(_) => None,
+            })
+    };
+    let parameters = types()
+        .map(|ty| match ty {
+            resolved::Type::Path(path) if path.target == resolved::Target::Parameter => {
+                Some(path.name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    (parameters, types().cloned().collect())
+}
+
+/// The crate traits of `items`' bounds and of the projections their
+/// signatures write (`<f32 as Num>::FromStrRadixErr`, D1128.2) whose
+/// headers declare associated types (`Models::native_projected`).
+#[cfg(feature = "rust-import")]
+fn native_projected(
+    items: &[item::Shell],
+    host: &rawr_runtime::host::Registry,
+) -> Box<[ImmutableString]> {
+    fn projected<'a>(ty: &'a resolved::Type, found: &mut Vec<&'a ImmutableString>) {
+        match ty {
+            resolved::Type::Unit(_) => {}
+            resolved::Type::Tuple { members, .. } => {
+                members.iter().for_each(|member| projected(member, found));
+            }
+            resolved::Type::Reference { target, .. } => projected(target, found),
+            resolved::Type::Path(path) => {
+                if let resolved::Target::Projection(base, trait_name) = &path.target {
+                    projected(base, found);
+                    found.extend(trait_name);
+                }
+                for argument in &path.arguments {
+                    if let resolved::Argument::Type(ty) = argument {
+                        projected(ty, found);
+                    }
+                }
+            }
+        }
+    }
+    fn signature<'a>(function: &'a item::Function, found: &mut Vec<&'a ImmutableString>) {
+        for parameter in &function.parameters {
+            projected(&parameter.ty, found);
+        }
+        if let Some(output) = &function.output {
+            projected(output, found);
+        }
+    }
+    let mut written = Vec::new();
+    for shell in items {
+        match &shell.kind {
+            item::Kind::Function(function) => signature(function, &mut written),
+            item::Kind::Impl(item) => {
+                item.functions
+                    .iter()
+                    .for_each(|function| signature(function, &mut written));
+                for (_, ty) in &item.associated {
+                    projected(ty, &mut written);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = items
+        .iter()
+        .flat_map(|shell| item_generics(&shell.kind))
+        .flat_map(|generic| generic.native_traits.iter())
+        .chain(written)
+        .filter(|path| {
+            rawr_resolve::crate_trait_associated(host, path)
+                .is_some_and(|associated| !associated.is_empty())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    found.sort();
+    found.dedup();
+    found.into_boxed_slice()
+}

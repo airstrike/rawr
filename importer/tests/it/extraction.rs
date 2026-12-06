@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::ledger;
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::ledger;
 use sha2::{Digest as _, Sha256};
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -57,6 +57,7 @@ fn pinned_normal_build_extracts_once_per_selected_unit_and_repeats_byte_identica
         .expect("the second one-pass Build extraction seals");
     let second = rawr_import::extract::from_resolution(second, &mut lane, &native, &limits)
         .expect("the second compiler capture canonicalizes");
+    let (first, second) = (first.value(), second.value());
 
     assert_eq!(first.invocation_count(), 2);
     assert_eq!(second.invocation_count(), 2);
@@ -166,7 +167,7 @@ fn find_selected_rmeta(root: &Path) -> Option<PathBuf> {
 }
 
 fn request(project: &Project, limits: &Limits) -> rawr_import::cargo::Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the test environment is sealable");

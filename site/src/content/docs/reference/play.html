@@ -4,7 +4,7 @@
 <p class="lede">How the playground and the <code class="nw">?play</code> bot run a snippet. The bot runs it on its server. The playground runs it in your browser. Both run plain Rust programs with the same limits.</p>
 <h2 id="sandbox">The sandbox</h2>
 <p>A snippet has no files, no environment variables, no process and no network. rawr&rsquo;s engine starts with none of them, and ?play grants none (see <a href="/docs/embedding#access">Access</a>). A call that needs one fails at the call, as the operating system would refuse it. On the bot&rsquo;s server each run is also its own process, and that process starts with an empty environment.</p>
-<p>The grant covers the snippet&rsquo;s own code. A crate the snippet uses, such as iced or tokio, runs as native code and calls the operating system directly. So the bot approves no crate or feature whose code reads files, opens sockets, spawns processes or reads the environment for the snippet. The bot&rsquo;s container bounds what the rest can reach.</p>
+<p>The grant covers the snippet&rsquo;s interpreted code. The runner also contains native dependency code. That code can call the operating system directly. So the bot approves no crate or feature whose code reads files, opens sockets, spawns processes or reads the environment for the snippet. The bot&rsquo;s container bounds what the rest can reach.</p>
 <table>
   <tr><th>The snippet uses</th><th>What happens</th></tr>
   <tr><td><code>std::fs::read_to_string("notes.txt")</code></td><td>It returns <code>Err</code>, an <code>io::Error</code> of kind <code>PermissionDenied</code>. So do <code>fs::read</code>, <code>fs::write</code> and the other <code>std::fs</code> functions, and nothing is read or written.</td></tr>
@@ -105,7 +105,7 @@ fn main() {
 
 <h3 id="browser-runner">The prebuilt runner in the browser</h3>
 <p>The prebuilt runner also runs in the browser, built for wasm32 with the same program, so a snippet makes the same calls there. The playground uses it. So does a Run button on this site whose snippet draws in a window of its own, such as the home page&rsquo;s iced counter. Its window is drawn in the page, in place of the snippet&rsquo;s output, and its buttons answer clicks there. Before Run, the iced counter on the home page shows a picture of its first frame. Each Run gets a fresh copy of the runner, compiled once for the page, because a page runs one event loop per copy. An edit reloads the program in its copy, with its state kept, and gets a fresh copy only when it can&rsquo;t reload there or the program has ended.</p>
-<p>The runner is a WebAssembly module of about 53 MB. The site sends it brotli-compressed, at about 5 MB, and the browser decompresses it as it downloads. A page downloads it once, at its first Run that uses it.</p>
+<p>The runner is a WebAssembly module. The site sends it compressed. A page downloads it on the first Run that needs it.</p>
 <p>iced draws with WebGPU where the browser has it, and with WebGL2 elsewhere. On Safari and on every browser on iOS it draws with WebGL2, because WebKit&rsquo;s WebGPU fails the way iced uploads its shapes and text.</p>
 <p>A snippet&rsquo;s keys reach its window only while that window has focus. A click or Tab gives it focus, and the window shows an outline while it has it.</p>
 

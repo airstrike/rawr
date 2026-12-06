@@ -8,4 +8,12 @@ description = "Where a project's Rawr products live: Cargo's target directory"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
 toml_edit = { package = "rawr-toml-edit", path = "../toml/edit", default-features = false, features = ["parse"] }
+
+[features]
+## The test store's home, `env::isolate_for_tests`, for the tests of the
+## crates above.
+test-fixtures = []

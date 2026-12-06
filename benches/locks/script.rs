@@ -1,12 +1,13 @@
 //! A program compiled once on its own engine, run again for each count and
 //! sample, with what it prints kept.
 
+use rawr_package::Compiler;
 use std::sync::{Arc, Mutex};
 
 /// A compiled program and what its last run printed.
 pub struct Script {
-    engine: rawr::Engine,
-    ast: rawr::AST,
+    engine: rawr_runtime::Engine,
+    ast: rawr_runtime::AST,
     printed: Arc<Mutex<String>>,
 }
 
@@ -17,7 +18,7 @@ impl Script {
     ///
     /// When rawr refuses `source`: a workload's fixture is a program rawr
     /// runs, so a refusal is the fixture's bug or rawr's.
-    pub fn compile(mut engine: rawr::Engine, source: &str) -> Self {
+    pub fn compile(mut engine: rawr_runtime::Engine, source: &str) -> Self {
         let printed = Arc::new(Mutex::new(String::new()));
         let sink = Arc::clone(&printed);
         engine.on_output(move |_, text| {
@@ -25,7 +26,7 @@ impl Script {
                 .expect("only this callback takes the printed text")
                 .push_str(text)
         });
-        let ast = engine
+        let ast = Compiler::new(&engine)
             .compile(source)
             .unwrap_or_else(|error| panic!("a workload's fixture compiles: {error}"));
         Self {

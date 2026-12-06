@@ -1,8 +1,9 @@
 //! Owned profile outputs awaiting the actual runner consumer.
 
+use crate::node;
 use crate::node::staging::Owned;
-use crate::{node, profile};
-use profile::demand::cached::{GeneratedProduct, Product};
+use crate::profile::demand::cached::{GeneratedProduct, Product};
+use rawr_import_model::profile;
 
 /// Audited generated profile data with historical ancestry, not current authority.
 pub struct Pair {
@@ -37,7 +38,12 @@ impl Pair {
     }
 
     /// Consume only already-current products; no store acquisition or replay.
-    pub(crate) fn into_current(self) -> Result<(profile::Demand, profile::Proof), profile::Error> {
+    pub(crate) fn into_current(
+        self,
+    ) -> crate::Result<(
+        node::Evaluated<profile::Demand>,
+        node::Evaluated<profile::Proof>,
+    )> {
         let (Owned::Current(demand), Owned::Current(generated)) = (self.demand, self.generated)
         else {
             return Err(super::node_error(node::Error::State(
@@ -59,7 +65,10 @@ impl Pair {
         self,
         force: bool,
         store: &crate::store::Store,
-    ) -> Result<(profile::Demand, profile::Proof), profile::Error> {
+    ) -> crate::Result<(
+        node::Evaluated<profile::Demand>,
+        node::Evaluated<profile::Proof>,
+    )> {
         let (demand, generated) = match (self.demand, self.generated) {
             (Owned::Current(demand), Owned::Current(generated)) if !force => (demand, generated),
             (demand, generated) => node::staging::promote_owned_pair(demand, generated, store)
@@ -78,15 +87,20 @@ impl Pair {
 }
 
 pub(super) trait Output: Sized {
-    fn complete(pair: Pair, store: &crate::store::Store) -> Result<Self, profile::Error>;
+    fn complete(pair: Pair, store: &crate::store::Store) -> crate::Result<Self>;
 }
 impl Output for Pair {
-    fn complete(pair: Pair, _: &crate::store::Store) -> Result<Self, profile::Error> {
+    fn complete(pair: Pair, _: &crate::store::Store) -> crate::Result<Self> {
         Ok(pair)
     }
 }
-impl Output for (profile::Demand, profile::Proof) {
-    fn complete(pair: Pair, store: &crate::store::Store) -> Result<Self, profile::Error> {
+impl Output
+    for (
+        node::Evaluated<profile::Demand>,
+        node::Evaluated<profile::Proof>,
+    )
+{
+    fn complete(pair: Pair, store: &crate::store::Store) -> crate::Result<Self> {
         pair.promote(false, store)
     }
 }

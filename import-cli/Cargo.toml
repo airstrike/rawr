@@ -10,8 +10,17 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 rawr = { path = "..", features = ["rust-import"] }
+rawr-package = { path = "../package", features = ["rust-import"] }
+rawr-runtime = { path = "../runtime" }
+rawr-resolve = { path = "../resolve" }
 rawr-cli = { path = "../cli" }
-rawr-import = { path = "../importer", features = ["rustc-driver", "embedded-host"] }
+rawr-import = { path = "../importer", features = ["rustc-driver"] }
+# The generator, which only this binary and the tests link.
+rawr-import-generate = { path = "../importer/generate" }
+rawr-import-model = { path = "../importer/model" }
+rawr-import-vocabulary = { path = "../importer/vocabulary" }
+# The sources this binary carries, which `main` hands to rawr-import.
+rawr-host-sources = { path = "../importer/embedded" }
 rawr-location = { path = "../location" }
 rawr-watch = { path = "../watch" }
 serde_json = "1"
@@ -22,6 +31,7 @@ nix = { version = "0.27.1", features = ["process", "signal"] }
 # A pseudo-terminal for the terminal tests.
 nix = { version = "0.27.1", features = ["process", "signal", "term"] }
 rawr-import ={ path = "../importer", features = ["rustc-driver", "test-fixtures"] }
+rawr-package = { path = "../package", features = ["rust-import", "test-fixtures"] }
 rawr-watch = { path = "../watch", features = ["manual"] }
 serde_json = "1"
 

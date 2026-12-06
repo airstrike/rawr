@@ -1,4 +1,4 @@
-use rawr::plugin::*;
+use rawr_runtime::plugin::*;
 
 #[derive(Clone)]
 struct Point {
@@ -8,17 +8,14 @@ struct Point {
 
 #[export_module]
 pub mod test_mod {
-#[rawr_fn(return_raw)]
-pub fn test_fn(input: &mut Point) {
-    input.x += 1.0;
-}
+    #[rawr_fn(return_raw)]
+    pub fn test_fn(input: &mut Point) {
+        input.x += 1.0;
+    }
 }
 
 fn main() {
-    let n = Point {
-        x: 0.0,
-        y: 10.0,
-    };
+    let n = Point { x: 0.0, y: 10.0 };
     test_mod::test_fn(&mut n);
     if n.x >= 10.0 {
         println!("yes");

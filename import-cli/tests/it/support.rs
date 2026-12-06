@@ -46,8 +46,9 @@ pub fn rawr_import() -> Command {
 }
 
 /// The `rawr-import-driver` beside `rawr-import`, which it runs to read
-/// crates. `cargo test` builds no driver: its binary needs the importer's
-/// `rustc-driver` feature, which only its own build asks for. So the first
+/// crates. `cargo test` builds no driver: it is its own package, whose
+/// binary needs its `rustc-driver` feature, which only its own build asks
+/// for. So the first
 /// test that needs it builds it, once per run, with Cargo into the same
 /// target directory and profile as `rawr-import`. Cargo's freshness check
 /// makes that a no-op when the driver is current, and rebuilds one that
@@ -67,16 +68,15 @@ pub fn driver() -> &'static Path {
             Some("debug") | None => "dev",
             Some(name) => name,
         };
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let status = Command::new(cargo)
+        let status = cargo_on_a_nightly()
             .arg("build")
             .arg("--manifest-path")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../importer/Cargo.toml"
+                "/../importer/driver/Cargo.toml"
             ))
-            .args(["-p", "rawr-import", "--features", "rustc-driver"])
-            .args(["--bin", "rawr-import-driver", "--profile", profile])
+            .args(["-p", "rawr-import-driver", "--features", "rustc-driver"])
+            .args(["--profile", profile])
             .arg("--target-dir")
             .arg(target_directory)
             .env_remove("CARGO_TARGET_DIR")
@@ -90,6 +90,31 @@ pub fn driver() -> &'static Path {
             std::env::consts::EXE_SUFFIX
         ))
     })
+}
+
+/// Cargo on a nightly, which the driver's rustc-dev needs: the suite's own
+/// when it runs on one that rustup didn't pick by default, and otherwise the
+/// pinned nightly, as rawr-import itself would read with
+/// (`cargo/toolchain/selection.rs`). So a checkout that names no toolchain,
+/// such as a worktree outside the one rustup's directory override covers,
+/// builds the driver too.
+fn cargo_on_a_nightly() -> Command {
+    let named = std::env::var("RUSTUP_TOOLCHAIN")
+        .ok()
+        .filter(|name| name.starts_with("nightly"));
+    let by_default =
+        std::env::var("RUSTUP_TOOLCHAIN_SOURCE").is_ok_and(|source| source == "default");
+    match std::env::var_os("CARGO") {
+        Some(cargo) if named.is_some() && !by_default => Command::new(cargo),
+        _ => {
+            let mut cargo = Command::new("cargo");
+            cargo
+                .arg(format!("+{}", rawr_import::cargo::toolchain::CHANNEL))
+                .env_remove("RUSTUP_TOOLCHAIN")
+                .env_remove("RUSTUP_TOOLCHAIN_SOURCE");
+            cargo
+        }
+    }
 }
 
 /// How often a wait looks at the run's events and whether it exited. A
@@ -129,6 +154,17 @@ impl Run {
     /// printed and its events; one that exits, whose program ends, or that
     /// ends its output, fails it once its output has given what it printed.
     pub fn until(&mut self, accept: impl Fn(&str) -> bool) -> String {
+        self.until_unless(accept, |_| false)
+    }
+
+    /// [`Run::until`], failing the test at once at a line, of stdout or
+    /// stderr, that `refuse` takes, as a save that keeps the previous
+    /// generation.
+    pub fn until_unless(
+        &mut self,
+        accept: impl Fn(&str) -> bool,
+        refuse: impl Fn(&str) -> bool,
+    ) -> String {
         let mut looked = Instant::now();
         let mut gone = None;
         loop {
@@ -138,8 +174,16 @@ impl Run {
                     if accept(&line) {
                         return line;
                     }
+                    if refuse(&line) {
+                        self.fail(&format!("it said `{line}`"));
+                    }
                 }
-                Ok(Line::Err(line)) => self.seen.push(format!("stderr: {line}")),
+                Ok(Line::Err(line)) => {
+                    self.seen.push(format!("stderr: {line}"));
+                    if refuse(&line) {
+                        self.fail(&format!("it said `{line}`"));
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => self.fail("the run ended without it"),
                 // The run or its program is gone and its pipes are quiet:
                 // they gave what it printed, and a process it left may hold

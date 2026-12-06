@@ -1,6 +1,8 @@
-use rawr::host::{self, signature as host_signature, type_ref as host_type};
-use rawr::item::{self, type_ref};
-use rawr::{Engine, ParseErrorType, resolve};
+use rawr_package::Compiler;
+use rawr_resolve::compile;
+use rawr_runtime::host::{self, signature as host_signature, type_ref as host_type};
+use rawr_runtime::item::{self, type_ref};
+use rawr_runtime::{Engine, ParseErrorType};
 
 #[test]
 fn parser_retains_ordered_tuple_members_and_complete_span() {
@@ -21,17 +23,17 @@ fn parser_retains_ordered_tuple_members_and_complete_span() {
 
 #[test]
 fn tuple_header_members_resolve_without_runtime_tuple_values() {
-    Engine::new().compile_executable("struct Header { pair: (i64, bool) }").unwrap();
+    Compiler::new(&Engine::new()).compile_executable("struct Header { pair: (i64, bool) }").unwrap();
 }
 
 #[test]
 fn tuple_members_resolve_normally_and_report_inner_failures() {
     let source = "struct State; pub fn boot() -> (State, Missing) { () }";
-    let error = Engine::new().compile_executable(source).unwrap_err();
+    let error = Compiler::new(&Engine::new()).compile_executable(source).unwrap_err();
 
     assert!(matches!(
-        error.err_type(),
-        ParseErrorType::Resolution(resolve::Error::UnknownType { name, .. }) if name == "Missing"
+        error.kind(),
+        compile::Kind::Resolution(rawr_resolve::Error::UnknownType { name, .. }) if name == "Missing"
     ));
     assert_eq!(error.primary_span().start().position(), Some(40));
 }
@@ -39,18 +41,18 @@ fn tuple_members_resolve_normally_and_report_inner_failures() {
 #[test]
 fn singleton_tuple_types_are_positioned_unsupported_syntax() {
     // `(i64)` is `i64` in parentheses, as in Rust, so `()` mismatches it.
-    let error = Engine::new().compile_executable("pub fn broken() -> (i64) { () }").unwrap_err();
+    let error = Compiler::new(&Engine::new()).compile_executable("pub fn broken() -> (i64) { () }").unwrap_err();
     assert!(
         matches!(
-            error.err_type(),
-            ParseErrorType::Resolution(resolve::Error::TypeMismatch { expected, .. }) if expected == "i64"
+            error.kind(),
+            compile::Kind::Resolution(rawr_resolve::Error::TypeMismatch { expected, .. }) if expected == "i64"
         ),
         "{error:?}"
     );
     {
         let source = "pub fn broken() -> (i64,) { () }";
-        let error = Engine::new().compile_executable(source).unwrap_err();
-        assert!(matches!(error.err_type(), ParseErrorType::MalformedTypeTuple(1, _)), "{error:?}");
+        let error = Compiler::new(&Engine::new()).compile_executable(source).unwrap_err();
+        assert!(matches!(error.kind(), compile::Kind::Parse(parse) if matches!(parse.err_type(), ParseErrorType::MalformedTypeTuple(1, _))), "{error:?}");
         assert_eq!(error.primary_span().start().position(), Some(20));
         assert_eq!(error.primary_span().end().position(), Some(if source.contains(",)") { 26 } else { 25 }));
     }

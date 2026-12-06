@@ -12,7 +12,7 @@
 //! so this workload has no counted site: its signal is its time, in a
 //! build without the counters.
 
-use rawr::future::Future;
+use rawr_runtime::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -48,7 +48,7 @@ impl Wake for Unpark {
 pub fn workload() -> Workload {
     // The process's owner is driven from the first run on, as a program's
     // is from its entry's first poll.
-    rawr::future::drive(&Waker::from(Arc::new(Unpark(thread::current()))));
+    rawr_runtime::future::drive(&Waker::from(Arc::new(Unpark(thread::current()))));
     let about = About {
         name: NAME,
         smells: &["C1"],
@@ -74,10 +74,10 @@ fn run() -> Ran {
         .collect();
     let waker = Waker::from(Arc::new(Unpark(owner)));
     loop {
-        rawr::future::drive(&waker);
+        rawr_runtime::future::drive(&waker);
         {
-            let _entered = rawr::future::enter();
-            rawr::future::drain();
+            let _entered = rawr_runtime::future::enter();
+            rawr_runtime::future::drain();
         }
         if finished.load(Ordering::Acquire) == WORKERS {
             break;
@@ -104,8 +104,8 @@ fn poll_futures() -> i64 {
     let mut context = Context::from_waker(&waker);
     let mut total = 0;
     for n in 0..FUTURES {
-        let mut converted = Future::ready(rawr::Dynamic::from(n))
-            .into_native(|value: rawr::Dynamic| value.as_int().unwrap_or(-1));
+        let mut converted = Future::ready(rawr_runtime::Dynamic::from(n))
+            .into_native(|value: rawr_runtime::Dynamic| value.as_int().unwrap_or(-1));
         loop {
             let polled = std::future::Future::poll(Pin::new(&mut converted), &mut context);
             if let Poll::Ready(value) = polled {

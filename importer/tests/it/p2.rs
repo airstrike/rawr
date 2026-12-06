@@ -20,18 +20,18 @@ impl Drop for Project {
 }
 
 /// The symbolic fixture's contract, extracted and classified once per
-/// test thread; its raw graph is [`rawr_import::Contract::raw_graph`].
-pub fn contract() -> &'static rawr_import::Contract<rawr_import::Classified> {
+/// test thread; its raw graph is [`rawr_import_model::Contract::raw_graph`].
+pub fn contract() -> &'static rawr_import_model::Contract<rawr_import_model::Classified> {
     // It holds read sets, whose validators stay on the thread that made
     // them, so each test thread makes its own, once.
     thread_local! {
-        static CONTRACT: &'static rawr_import::Contract<rawr_import::Classified> = {
+        static CONTRACT: &'static rawr_import_model::Contract<rawr_import_model::Classified> = {
             let value = {
                 graphs(1)
                     .pop()
                     .expect("one requested real P2 graph is returned")
                     .classify(
-                        &rawr_import::classify::Policy::standard(),
+                        &rawr_import_model::classify::Policy::standard(),
                         &Limits::standard(),
                     )
                     .expect("the real P2 graph classifies")
@@ -42,7 +42,7 @@ pub fn contract() -> &'static rawr_import::Contract<rawr_import::Classified> {
     CONTRACT.with(|value| *value)
 }
 
-pub fn graphs(count: usize) -> Vec<rawr_import::api::Graph<rawr_import::api::Extracted>> {
+pub fn graphs(count: usize) -> Vec<rawr_import_model::api::Graph> {
     let root = std::env::temp_dir().join(format!(
         "rawr-p2-contract-{}-{}",
         std::process::id(),
@@ -61,15 +61,16 @@ pub fn graphs(count: usize) -> Vec<rawr_import::api::Graph<rawr_import::api::Ext
                     rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
                 })
                 .expect("the real P2 facade evidence canonicalizes")
+                .into_value()
         })
         .collect()
 }
 
 pub fn outcome<'a>(
-    contract: &'a rawr_import::Contract<rawr_import::Classified>,
+    contract: &'a rawr_import_model::Contract<rawr_import_model::Classified>,
     root: &str,
     path: &[&str],
-) -> rawr_import::classify::Outcome<'a> {
+) -> rawr_import_model::classify::Outcome<'a> {
     contract
         .outcomes()
         .find(|outcome| {
@@ -80,7 +81,7 @@ pub fn outcome<'a>(
 }
 
 fn request(root: &Path, limits: &Limits) -> Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P2 environment is sealable");

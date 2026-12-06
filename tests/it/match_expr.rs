@@ -1,6 +1,8 @@
+use rawr_package::Compiler;
+use rawr_resolve::compile;
 #[cfg(feature = "internals")]
-use rawr::{ASTNode, Expr};
-use rawr::{Engine, INT, ParseErrorType, Scope};
+use rawr_runtime::{ASTNode, Expr};
+use rawr_runtime::{Engine, INT, Scope};
 
 #[test]
 fn test_match_literals() {
@@ -8,20 +10,34 @@ fn test_match_literals() {
     let mut scope = Scope::new();
     scope.push("x", 42 as INT);
 
-    assert_eq!(engine.eval::<char>("match 2 { 1 => 'z', 2 => 'a', _ => 'q' }").unwrap(), 'a');
-    engine.run("match 3 { 1 => (), 2 => (), _ => () }").unwrap();
-    assert_eq!(engine.eval::<INT>("match 3 { 1 => 1, 2 => 2, 42 => 3, _ => 123 }").unwrap(), 123);
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match 2 { 1 => 1, 2 if x < 40 => 2, 42 => 3, _ => 123 }").unwrap(), 123);
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match 2 { 1 => 1, 2 if x > 40 => 2, 42 => 3, _ => 123 }").unwrap(), 2);
-    assert!(engine.eval_with_scope::<bool>(&mut scope, "match x { 1 => false, 2 => false, 42 => true, _ => false }").unwrap());
-    assert!(engine.eval_with_scope::<bool>(&mut scope, "match x { 1 => false, 2 => false, _ => true }").unwrap());
-
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match x { 1 | 2 | 3 | 5..50 => 123, _ => 0 }").unwrap(), 123);
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match x { 424242 => 123, _ => 42 }").unwrap(), 42);
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match x { 1 => 123, 42 => { x / 2 }, _ => 999 }").unwrap(), 21);
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match x { 1 => 123, other => other + 100 }").unwrap(), 142);
+    assert_eq!(Compiler::new(&engine).eval::<char>("match 2 { 1 => 'z', 2 => 'a', _ => 'q' }").unwrap(), 'a');
+    Compiler::new(&engine).run("match 3 { 1 => (), 2 => (), _ => () }").unwrap();
+    assert_eq!(Compiler::new(&engine).eval::<INT>("match 3 { 1 => 1, 2 => 2, 42 => 3, _ => 123 }").unwrap(), 123);
     assert_eq!(
-        engine
+        Compiler::new(&engine)
+            .eval_with_scope::<INT>(&mut scope, "match 2 { 1 => 1, 2 if x < 40 => 2, 42 => 3, _ => 123 }")
+            .unwrap(),
+        123
+    );
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval_with_scope::<INT>(&mut scope, "match 2 { 1 => 1, 2 if x > 40 => 2, 42 => 3, _ => 123 }")
+            .unwrap(),
+        2
+    );
+    assert!(
+        Compiler::new(&engine)
+            .eval_with_scope::<bool>(&mut scope, "match x { 1 => false, 2 => false, 42 => true, _ => false }")
+            .unwrap()
+    );
+    assert!(Compiler::new(&engine).eval_with_scope::<bool>(&mut scope, "match x { 1 => false, 2 => false, _ => true }").unwrap());
+
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "match x { 1 | 2 | 3 | 5..50 => 123, _ => 0 }").unwrap(), 123);
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "match x { 424242 => 123, _ => 42 }").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "match x { 1 => 123, 42 => { x / 2 }, _ => 999 }").unwrap(), 21);
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "match x { 1 => 123, other => other + 100 }").unwrap(), 142);
+    assert_eq!(
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -37,14 +53,14 @@ fn test_match_literals() {
             .unwrap(),
         3
     );
-    assert_eq!(engine.eval::<INT>("match 'x' { 'a'..='m' => 1, 'x' | 'y' => 2, _ => 3 }").unwrap(), 2);
-    assert_eq!(engine.eval::<INT>(r#"match "hello" { "world" => 1, "hello" => 2, _ => 3 }"#).unwrap(), 2);
-    assert_eq!(engine.eval::<INT>("match true { true => 1, false => 2 }").unwrap(), 1);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("match 'x' { 'a'..='m' => 1, 'x' | 'y' => 2, _ => 3 }").unwrap(), 2);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(r#"match "hello" { "world" => 1, "hello" => 2, _ => 3 }"#).unwrap(), 2);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("match true { true => 1, false => 2 }").unwrap(), 1);
 
     // The first matching arm wins.
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match 42 { 42 => 123, 42 => 999, _ => 0 }").unwrap(), 123);
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "match 42 { 42 => 123, 42 => 999, _ => 0 }").unwrap(), 123);
 
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "match x { 42 => 123, 42 => 999, _ => 0 }").unwrap(), 123);
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "match x { 42 => 123, 42 => 999, _ => 0 }").unwrap(), 123);
 }
 
 #[test]
@@ -54,7 +70,7 @@ fn test_match_errors() {
     // As in Rust, a match on a number must cover every value, and a guarded
     // catch-all arm doesn't count.
     for script in ["let x = 1; match x { 1 => 123 }", "let x = 1; match x { 1 => 123, _ if true => 42 }"] {
-        assert!(matches!(engine.compile(script).unwrap_err().err_type(), ParseErrorType::Resolution(rawr::resolve::Error::NonExhaustive { .. })));
+        assert!(matches!(Compiler::new(&engine).compile(script).unwrap_err().kind(), compile::Kind::Resolution(rawr_resolve::Error::NonExhaustive { .. })));
     }
 }
 
@@ -65,7 +81,7 @@ fn test_match_condition() {
     scope.push("x", 42 as INT);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -82,7 +98,7 @@ fn test_match_condition() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -99,7 +115,7 @@ fn test_match_condition() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -125,37 +141,40 @@ fn test_match_ranges() {
     scope.push("x", 42 as INT);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<char>(&mut scope, "match x { 10..20 => 'q', 20..=42 => 'a', 25..45 => 'z', 30..100 => 'w', _ => '-' }")
             .unwrap(),
         'a'
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<char>(&mut scope, "match x { 10..20 => 'q', 20..=42 if x < 40 => 'a', 25..45 => 'z', 30..100 => 'w', _ => '-' }")
             .unwrap(),
         'z'
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<char>(&mut scope, "match x { 42 => 'x', 10..20 => 'q', 20..=42 => 'a', 25..45 => 'z', 30..100 => 'w', _ => '-' }")
             .unwrap(),
         'x'
     );
     // A literal after a range that covers it is never reached.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<char>(&mut scope, "match x { 10..20 => 'q', 20..=42 => 'a', 25..45 => 'z', 42 => 'x', 30..100 => 'w', _ => '-' }")
             .unwrap(),
         'a'
     );
     // rustc's E0308 at the pattern: "expected `i64`, found floating-point number".
     assert!(matches!(
-        engine.compile_with_scope(&scope, "match x { 10..20 => 'q', 42.0 => 'x', _ => '-' }").unwrap_err().err_type(),
-        ParseErrorType::Resolution(rawr::resolve::Error::PatternMismatch { .. })
+        Compiler::new(&engine)
+            .compile_with_scope(&scope, "match x { 10..20 => 'q', 42.0 => 'x', _ => '-' }")
+            .unwrap_err()
+            .kind(),
+        compile::Kind::Resolution(rawr_resolve::Error::PatternMismatch { .. })
     ));
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<char>(
                 &mut scope,
                 "
@@ -169,7 +188,7 @@ fn test_match_ranges() {
         'x'
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -184,7 +203,7 @@ fn test_match_ranges() {
         123
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -200,7 +219,7 @@ fn test_match_ranges() {
         42
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<char>(
                 &mut scope,
                 "
@@ -215,7 +234,7 @@ fn test_match_ranges() {
         'z'
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<char>(
                 &mut scope,
                 "
@@ -238,9 +257,9 @@ fn test_match_ranges() {
 fn test_match_walk_visits_default_case_body() {
     let mut engine = Engine::new();
     // Without optimization the variables stay in the tree.
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     // `extra` is inside the catch-all arm's body and must be visited.
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 fn foo() -> i64 { 1 }
@@ -271,8 +290,8 @@ fn test_match_walk_visits_default_case_body() {
 fn test_match_walk_visits_all_case_bodies_and_default() {
     let mut engine = Engine::new();
     // Without optimization the variables stay in the tree.
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
-    let ast = engine
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 fn arm(value: i64) -> i64 { value }
@@ -304,9 +323,11 @@ fn test_match_walk_visits_all_case_bodies_and_default() {
 fn test_match_walk_default_only() {
     let mut engine = Engine::new();
     // Without optimization the variables stay in the tree.
-    engine.set_optimization_level(rawr::OptimizationLevel::None);
+    engine.set_optimization_level(rawr_runtime::OptimizationLevel::None);
     // A match with only a catch-all arm: the body must still be visited.
-    let ast = engine.compile("fn fallback(value: i64) -> i64 { value } let x = 1; let y = 2; match x { _ => fallback(y) }").unwrap();
+    let ast = Compiler::new(&engine)
+        .compile("fn fallback(value: i64) -> i64 { value } let x = 1; let y = 2; match x { _ => fallback(y) }")
+        .unwrap();
 
     let mut vars: Vec<String> = Vec::new();
     ast.walk(&mut |nodes: &[ASTNode]| {

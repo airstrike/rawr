@@ -1,7 +1,7 @@
 use rawr_import::cargo::Limits;
-use rawr_import::classify::representability::convert::{Builtin, Type};
-use rawr_import::surface::callable::{shared, Class};
-use rawr_import::surface::instance::{Arguments, Binder};
+use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
+use rawr_import_vocabulary::surface::callable::{shared, Class};
+use rawr_import_vocabulary::surface::instance::{Arguments, Binder};
 
 #[test]
 fn instance_rejects_an_unconstrained_type() {
@@ -14,7 +14,7 @@ fn instance_rejects_an_unconstrained_type() {
     );
     assert!(matches!(
         result,
-        Err(rawr_import::surface::Error::UnconstrainedGeneric)
+        Err(rawr_import_vocabulary::Error::UnconstrainedGeneric)
     ));
 }
 

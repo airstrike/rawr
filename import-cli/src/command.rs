@@ -45,18 +45,21 @@ pub fn main(arguments: Vec<OsString>) -> ExitCode {
     #[cfg(not(unix))]
     let handed = None;
     // A universe runner, as `?play`'s image builds it (#434).
-    if std::env::var_os(rawr_import::universe::VARIABLE).is_some_and(|value| value == "1") {
-        rawr_import::universe::set();
+    if std::env::var_os(rawr_import_vocabulary::universe::VARIABLE)
+        .is_some_and(|value| value == "1")
+    {
+        rawr_import_vocabulary::universe::set();
     }
     // The browser universe's debugger build (D1071).
-    if std::env::var_os(rawr_import::universe::DEBUGGER_VARIABLE).is_some_and(|value| value == "1")
+    if std::env::var_os(rawr_import_vocabulary::universe::DEBUGGER_VARIABLE)
+        .is_some_and(|value| value == "1")
     {
-        rawr_import::universe::debug();
+        rawr_import_vocabulary::universe::debug();
     }
     // The directory its caller takes the runner from (#1752), a universe's
     // or a project's that `run --web` serves.
-    if let Some(directory) = std::env::var_os(rawr_import::universe::DIRECTORY) {
-        rawr_import::universe::deliver_into(std::path::Path::new(&directory));
+    if let Some(directory) = std::env::var_os(rawr_import::universe::delivery::DIRECTORY) {
+        rawr_import::universe::delivery::deliver_into(std::path::Path::new(&directory));
     }
     let arguments = match rawr_cli::target_arguments(arguments) {
         Ok(arguments) => arguments,
@@ -215,7 +218,7 @@ fn program(
     handed: Option<rawr_cli::events::Handed>,
 ) -> ExitCode {
     // What Cargo answered the load, which the run's owner keeps.
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let loaded = match rawr_cli::base::load(path, rawr_cli::base::Build::Program, &mut answers) {
         Ok(loaded) => loaded,
         Err(report) => return failure(&report),
@@ -223,17 +226,17 @@ fn program(
     rawr_cli::cells::keep("rawr-import", &loaded.cells, &loaded.graph);
     // A program that imports no Rust runs on the base language, unless the
     // caller takes its runner: that runner is rawr and std alone.
-    if !loaded.graph.declares_rust_import() && !rawr_import::universe::delivers() {
+    if !loaded.graph.declares_rust_import() && !rawr_import::universe::delivery::delivers() {
         return rawr_cli::on_base(loaded, check, arguments, handed);
     }
     let rawr_cli::base::Loaded { target, graph, .. } = loaded;
     if check {
         // rustc checks the crate while Rawr works.
-        let cargo = rawr_cli::cargo::begin(&graph).map(owner::Checking::start);
+        let cargo = rawr_cli::cargo::begin(&graph);
         rawr_import::progress::begin_phases();
         let checked = owner::check(&target, Some(graph), &Plain::PROGRAM);
-        rawr_import::progress::phase("checking");
-        let cargo = cargo.map(owner::Checking::finish);
+        rawr_import::progress::phase("waiting for Cargo's check of your crate");
+        let cargo = cargo.map(rawr_cli::cargo::Pending::finish);
         rawr_import::progress::finish(checked.is_ok());
         if rawr_cli::cells::verbose() {
             eprintln!(
@@ -247,7 +250,6 @@ fn program(
         }
         let checked = owner::settle_checked(checked, cargo.as_ref(), &target, &Plain::PROGRAM);
         let checked = checked.as_deref().map_err(Option::as_ref);
-        let cargo = cargo.map(|cargo| cargo.status);
         return if rawr_cli::cargo::concluded(checked, cargo) {
             ExitCode::SUCCESS
         } else {
@@ -298,7 +300,7 @@ fn tests(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
         }
     };
     // What Cargo answered the load, which the run's owner keeps.
-    let mut answers = rawr::project::cargo::Answers::new();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
     let loaded = match rawr_cli::base::load(path, rawr_cli::base::Build::Test, &mut answers) {
         Ok(loaded) => loaded,
         Err(report) => return failure(&report),
@@ -321,7 +323,7 @@ fn tests(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
 }
 
 /// The status of a program that ran, or the report of one that didn't.
-fn ended(ran: Result<i32, Option<rawr::diagnostic::Report>>) -> ExitCode {
+fn ended(ran: Result<i32, Option<rawr_runtime::diagnostic::Report>>) -> ExitCode {
     match ran {
         // The program printed its own error as it ran; its status stands.
         Ok(code) => ExitCode::from(u8::try_from(code & 0xff).unwrap_or(1)),
@@ -331,7 +333,7 @@ fn ended(ran: Result<i32, Option<rawr::diagnostic::Report>>) -> ExitCode {
     }
 }
 
-fn failure(report: &rawr::diagnostic::Report) -> ExitCode {
+fn failure(report: &rawr_runtime::diagnostic::Report) -> ExitCode {
     rawr_cli::diagnostic::emit(report);
     ExitCode::FAILURE
 }

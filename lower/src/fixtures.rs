@@ -1,0 +1,423 @@
+//! What the lowering's tests and the package tier's tests of the lowering
+//! share: the host types and facades they register, and the programs they
+//! lower.
+
+#[cfg(feature = "rust-import")]
+use rawr_runtime::host::{facade, item, signature, type_ref};
+use rawr_runtime::Engine;
+#[cfg(feature = "rust-import")]
+use rawr_runtime::{host, receiver, Shared};
+
+#[derive(Clone)]
+pub struct RequiredValue;
+
+#[cfg(feature = "rust-import")]
+pub fn symbolic_imported(
+    engine: &Engine,
+    program: rawr_resolve::Program,
+) -> Result<Box<[super::ImportedUse]>, rawr_resolve::ImportedFailure> {
+    let host = engine.host_registry().share();
+    let mut allocation = host::TestImportAllocation::default();
+    let revealed = super::Revealed::new(engine, program, &host, &mut allocation, None)?;
+    super::imported(engine, &revealed, &host, &mut allocation, None, &|_| false)
+        .map(|output| output.uses)
+}
+
+#[cfg(feature = "rust-import")]
+pub fn imported_program(engine: &Engine, source: &str) -> rawr_resolve::Program {
+    rawr_resolve::resolve(
+        engine.parse_unit(source).expect("imported fixture parses"),
+        engine.host_registry(),
+    )
+    .expect("imported fixture headers resolve")
+}
+
+#[cfg(feature = "rust-import")]
+pub fn imported_facade() -> facade::Definition {
+    let mut builder = facade::Builder::new("imported", facade::Abi::new(1).unwrap()).unwrap();
+    let mut allocation = host::TestImportAllocation::default();
+    let pair_identity = host::type_def::import::Identity::new([0x31; 32]);
+    let copy_identity = host::type_def::import::Identity::new([0x33; 32]);
+    let state_identity = host::type_def::import::Identity::new([0x35; 32]);
+    builder.module("domain").unwrap();
+    let pair_shape: Shared<host::type_def::Shape> = host::type_def::Shape::Struct {
+        form: host::type_def::Form::Record,
+        constructor: Some(rawr_identity::Selector::Unavailable),
+        fields: Box::from([
+            host::type_def::Field::new(
+                "left".into(),
+                type_ref::Type::builtin(type_ref::Builtin::I64),
+                rawr_identity::Selector::Unavailable,
+            ),
+            host::type_def::Field::new(
+                "flag".into(),
+                type_ref::Type::builtin(type_ref::Builtin::Bool),
+                rawr_identity::Selector::Unavailable,
+            ),
+        ]),
+        constructible: true,
+        unsupported: None,
+        layout: None,
+    }
+    .into();
+    builder
+        .imported_type(
+            "Pair",
+            pair_identity,
+            &[],
+            Box::default(),
+            Box::default(),
+            pair_shape,
+            &mut allocation,
+        )
+        .unwrap();
+    builder
+        .imported_type(
+            "domain::State",
+            state_identity,
+            &[],
+            Box::default(),
+            Box::default(),
+            host::type_def::Shape::Struct {
+                form: host::type_def::Form::Record,
+                constructor: None,
+                fields: Box::from([
+                    host::type_def::Field::new(
+                        "dial".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                        rawr_identity::Selector::Unavailable,
+                    ),
+                    host::type_def::Field::new(
+                        "enabled".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::Bool),
+                        rawr_identity::Selector::Unavailable,
+                    ),
+                ]),
+                constructible: false,
+                unsupported: None,
+                layout: None,
+            }
+            .into(),
+            &mut allocation,
+        )
+        .unwrap();
+    let mut state_new = signature::Builder::new();
+    state_new
+        .parameter(type_ref::Type::builtin(type_ref::Builtin::I64))
+        .parameter(type_ref::Type::builtin(type_ref::Builtin::Bool))
+        .output(type_ref::Type::imported(state_identity, []));
+    builder
+        .item(
+            item::Definition::associated_function("domain::State::new", state_new.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    builder
+        .imported_type(
+            "Holder",
+            host::type_def::import::Identity::new([0x34; 32]),
+            &[],
+            Box::default(),
+            Box::default(),
+            host::type_def::Shape::Struct {
+                form: host::type_def::Form::Record,
+                constructor: Some(rawr_identity::Selector::Unavailable),
+                fields: Box::from([host::type_def::Field::new(
+                    "pair".into(),
+                    type_ref::Type::imported(pair_identity, []),
+                    rawr_identity::Selector::Unavailable,
+                )]),
+                constructible: true,
+                unsupported: None,
+                layout: None,
+            }
+            .into(),
+            &mut allocation,
+        )
+        .unwrap();
+    builder
+        .imported_type(
+            "CopyPair",
+            copy_identity,
+            &[
+                rawr_runtime::capability::Kind::Copy,
+                rawr_runtime::capability::Kind::Debug,
+                rawr_runtime::capability::Kind::Clone,
+            ],
+            Box::default(),
+            Box::default(),
+            host::type_def::Shape::Struct {
+                form: host::type_def::Form::Record,
+                constructor: Some(rawr_identity::Selector::Unavailable),
+                fields: Box::from([host::type_def::Field::new(
+                    "value".into(),
+                    type_ref::Type::builtin(type_ref::Builtin::I64),
+                    rawr_identity::Selector::Unavailable,
+                )]),
+                constructible: true,
+                unsupported: None,
+                layout: None,
+            }
+            .into(),
+            &mut allocation,
+        )
+        .unwrap();
+    builder
+        .imported_type(
+            "Choice",
+            host::type_def::import::Identity::new([0x32; 32]),
+            &[rawr_runtime::capability::Kind::Clone],
+            Box::default(),
+            Box::default(),
+            host::type_def::Shape::Enum {
+                variants: Box::from([
+                    host::type_def::Variant::new(
+                        "Empty".into(),
+                        Box::default(),
+                        true,
+                        rawr_identity::Selector::EnumVariant {
+                            index: 0,
+                            name: "Empty".into(),
+                            form: rawr_identity::Form::Unit,
+                        },
+                    ),
+                    host::type_def::Variant::new(
+                        "Count".into(),
+                        Box::from([host::type_def::Field::new(
+                            "0".into(),
+                            type_ref::Type::builtin(type_ref::Builtin::I64),
+                            rawr_identity::Selector::Unavailable,
+                        )]),
+                        true,
+                        rawr_identity::Selector::EnumVariant {
+                            index: 1,
+                            name: "Count".into(),
+                            form: rawr_identity::Form::Tuple { arity: 1 },
+                        },
+                    ),
+                ]),
+                non_exhaustive: false,
+            }
+            .into(),
+            &mut allocation,
+        )
+        .unwrap();
+    for (name, mode) in [
+        ("shared", receiver::Mode::Shared),
+        ("mutable", receiver::Mode::Mutable),
+        ("owned", receiver::Mode::Owned),
+    ] {
+        let mut signature = signature::Builder::new();
+        signature.output(type_ref::Type::imported(pair_identity, []));
+        builder
+            .item(
+                item::Definition::method(format!("Pair::{name}"), mode, signature.finish())
+                    .unwrap()
+                    .imported(rawr_identity::Selector::Unavailable),
+            )
+            .unwrap();
+    }
+    let mut combine = signature::Builder::new();
+    combine
+        .parameter(type_ref::Type::imported(pair_identity, []))
+        .output(type_ref::Type::builtin(type_ref::Builtin::I64));
+    builder
+        .item(
+            item::Definition::method("Pair::combine", receiver::Mode::Shared, combine.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    let mut take_pair = signature::Builder::new();
+    take_pair
+        .parameter(type_ref::Type::imported(pair_identity, []))
+        .output(type_ref::Type::builtin(type_ref::Builtin::I64));
+    builder
+        .item(
+            item::Definition::function("take_pair", take_pair.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    let mut take_copy = signature::Builder::new();
+    take_copy
+        .parameter(type_ref::Type::imported(copy_identity, []))
+        .output(type_ref::Type::builtin(type_ref::Builtin::I64));
+    builder
+        .item(
+            item::Definition::function("take_copy", take_copy.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    let mut owned_copy = signature::Builder::new();
+    owned_copy.output(type_ref::Type::builtin(type_ref::Builtin::I64));
+    builder
+        .item(
+            item::Definition::method(
+                "CopyPair::owned_copy",
+                receiver::Mode::Owned,
+                owned_copy.finish(),
+            )
+            .unwrap()
+            .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    builder.finish().unwrap()
+}
+
+#[cfg(feature = "rust-import")]
+pub fn selector(id: u8) -> rawr_identity::Selector {
+    rawr_identity::Selector::Function {
+        item: rawr_identity::Definition::authenticated([id; 32]),
+    }
+}
+
+pub fn program(engine: &Engine, source: &str) -> rawr_resolve::Program {
+    rawr_resolve::resolve(engine.parse_unit(source).unwrap(), engine.host_registry()).unwrap()
+}
+
+/// What `engine`'s reveal of `program`, lent `kept`, finds: the instances
+/// and the items and methods it gives the program, written out.
+#[cfg(feature = "rust-import")]
+pub fn revealed(
+    engine: &Engine,
+    program: rawr_resolve::Program,
+    allocation: &mut impl host::ImportAllocation,
+    kept: Option<&mut super::Lowerings>,
+) -> String {
+    let host = engine.host_registry().share();
+    let revealed = super::Revealed::new(engine, program, &host, allocation, kept)
+        .unwrap_or_else(|_| panic!("the fixture reveals"));
+    format!(
+        "{:?}\n{:?}\n{:?}",
+        revealed.instances(),
+        revealed.program().items(),
+        revealed.program().methods()
+    )
+}
+
+/// The instances `engine`'s reveal of `program`, lent `kept`, has, each
+/// instance's name by its template's and its types' names.
+#[cfg(feature = "rust-import")]
+pub fn instances(
+    engine: &Engine,
+    program: rawr_resolve::Program,
+    allocation: &mut impl host::ImportAllocation,
+    kept: Option<&mut super::Lowerings>,
+) -> std::collections::BTreeMap<(String, Vec<String>), String> {
+    let host = engine.host_registry().share();
+    let revealed = super::Revealed::new(engine, program, &host, allocation, kept)
+        .unwrap_or_else(|_| panic!("the fixture reveals"));
+    revealed
+        .instances()
+        .templates
+        .iter()
+        .flat_map(|(template, listed)| {
+            listed.iter().map(move |(names, key)| {
+                (
+                    (
+                        template.name().to_string(),
+                        names.iter().map(ToString::to_string).collect(),
+                    ),
+                    key.name().to_string(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// What the lowering of `program`'s source whose path ends with `file`
+/// and its bodies' reveal read.
+#[cfg(feature = "rust-import")]
+pub fn reads(engine: &Engine, program: &rawr_resolve::Program, file: &str) -> ([u8; 32], [u8; 32]) {
+    let runtime = rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
+    let models = super::models::Models::new(
+        program,
+        &Default::default(),
+        runtime,
+        engine.host_registry().share(),
+        engine,
+    );
+    let native = super::interface::Native::new(program, &models.host);
+    let interface = super::interface::Interface::new(
+        engine,
+        program,
+        &models,
+        &mut super::interface::Remembered::new(),
+        None,
+        &native,
+        None,
+    )
+    .unwrap();
+    let source = (0..program.source().texts().count())
+        .map(rawr_runtime::program::source::Id::from_index)
+        .find(|source| program.source().identity_at(*source).ends_with(file))
+        .unwrap();
+    (
+        interface.of(source).key(b""),
+        interface.revealed(source).key(b""),
+    )
+}
+
+/// What `w`'s results read of a program whose modules `v` and `w` are held
+/// as crate-source modules (`demand_reads`).
+#[derive(Debug, PartialEq)]
+pub struct Reads {
+    /// A demand read of a template of `w` (`Interface::opened`).
+    pub demand: [u8; 32],
+    /// Its bodies' reveal (`Interface::revealed`).
+    pub reveal: [u8; 32],
+    /// Its lowering (`Interface::of`).
+    pub lowering: [u8; 32],
+    /// What a demand read reads of the program type `Message`
+    /// (`Interface::types`).
+    pub message: Option<[u8; 32]>,
+}
+
+/// What `w`'s results read of `program`, its modules `v` and `w` held as
+/// crate-source modules.
+#[cfg(feature = "rust-import")]
+pub fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
+    let mut held = None;
+    let program = program.renamed_scripts(|script| {
+        let namespace = script.namespace();
+        let [module] = namespace.modules() else {
+            return None;
+        };
+        if module.as_str() == "w" {
+            held = Some(script.source());
+        }
+        Some(rawr_resolve::Namespace::from_parts(
+            namespace.package().clone(),
+            Box::new([format!("__rawr_crate__{module}").into()]),
+        ))
+    });
+    let held = held.unwrap();
+    let runtime = rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+    let models = super::models::Models::new(
+        &program,
+        &Default::default(),
+        runtime,
+        engine.host_registry().share(),
+        engine,
+    );
+    let native = super::interface::Native::new(&program, &models.host);
+    let interface = super::interface::Interface::new(
+        engine,
+        &program,
+        &models,
+        &mut super::interface::Remembered::new(),
+        None,
+        &native,
+        None,
+    )
+    .unwrap();
+    Reads {
+        demand: interface.opened(held).key(b""),
+        reveal: interface.revealed(held).key(b""),
+        lowering: interface.of(held).key(b""),
+        message: interface.types("Message"),
+    }
+}

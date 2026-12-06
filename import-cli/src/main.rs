@@ -5,6 +5,16 @@ use std::process::ExitCode;
 use rawr_cli::color;
 
 fn main() -> ExitCode {
+    // The sources this binary carries, before anything reads the host, so
+    // it never builds against a development checkout.
+    rawr_import_model::host::Embedded::new(
+        rawr_host_sources::DIGEST,
+        rawr_host_sources::FILES,
+        rawr_host_sources::DRIVER,
+    )
+    .install();
+    // What the model and a program's check report, before either reports.
+    rawr_import::progress::install();
     // A stopped command retires the runner and the builds it owns.
     if let Err(error) = retire_on_termination() {
         eprintln!(
@@ -63,6 +73,7 @@ fn retire_on_termination() -> std::io::Result<()> {
                     break signal;
                 }
             };
+            rawr_cli::cargo::retire();
             let _owned = rawr_import::process::retire_owned();
             rawr_import::process::settle();
             rawr_cli::events::session::retire();

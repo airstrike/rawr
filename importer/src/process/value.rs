@@ -148,7 +148,7 @@ fn extend(output: &mut Vec<u8>, value: &[u8]) -> Result<(), super::invoke::Error
         .checked_add(value.len())
         .and_then(|bytes| bytes.checked_add(5))
         .ok_or(super::invoke::Error::Limit)?;
-    if actual > crate::protocol::FRAME_BYTES {
+    if actual > rawr_import_model::protocol::FRAME_BYTES {
         return Err(super::invoke::Error::Limit);
     }
     output

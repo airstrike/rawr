@@ -1,0 +1,628 @@
+//! Framework-neutral compile and runtime profile proofs.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+pub mod activation;
+pub mod contract;
+pub mod demand;
+mod error;
+pub mod identity;
+pub mod message;
+pub mod trusted;
+
+pub use contract::Contract;
+pub use demand::Demand;
+pub use error::Error;
+pub use identity::{Identity, Version};
+
+pub const VERSION: u32 = 15;
+
+/// The format schema of a stored generated owner, which its decoder
+/// compares. Cached owners fold it into their key (D1045).
+pub const OWNER_SCHEMA: u32 = 9;
+
+#[cfg(feature = "test-fixtures")]
+pub const FIXTURE_LIFECYCLE_SOURCE: &[u8] = br#"
+mod __rawr_profile {
+    #[derive(Clone)]
+    pub struct ApplicationContract;
+
+    #[derive(Clone, Copy)]
+    pub enum Mode { Check, Run, Preview, SnapshotCheck, SnapshotUpdate }
+
+    struct Signal {
+        exited: std::sync::Mutex<bool>,
+        wake: std::sync::Condvar,
+    }
+
+    pub struct Running(std::sync::Arc<Signal>);
+    pub struct Transport(std::sync::Arc<Signal>);
+    pub struct PendingInstall;
+    pub struct InstallError;
+    impl std::fmt::Display for InstallError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("fixture installation rejected")
+        }
+    }
+    impl InstallError {
+        pub fn not_installed_diagnostic(&self) -> Option<&str> {
+            Some("fixture installation rejected")
+        }
+        pub fn is_superseded(&self) -> bool { false }
+    }
+
+    impl Running {
+        pub fn run(self) -> Result<(), &'static str> {
+            let mut exited = self.0.exited.lock().map_err(|_| "lifecycle lock")?;
+            while !*exited {
+                exited = self.0.wake.wait(exited).map_err(|_| "lifecycle wait")?;
+            }
+            Ok(())
+        }
+    }
+
+    impl Transport {
+        pub fn take_refresh(&self) -> bool { false }
+        pub fn begin_install(&self) -> Result<PendingInstall, InstallError> { Ok(PendingInstall) }
+        pub fn resident_eligible(&self, _pending: &PendingInstall) -> bool { false }
+        pub fn request_is_current(&self, _pending: &PendingInstall) -> Result<bool, InstallError> { Ok(true) }
+        pub fn observe_install(&self, _pending: &mut PendingInstall, _bytes: &[u8]) -> Result<(), InstallError> { Ok(()) }
+        pub fn cancel_install(&self, _pending: PendingInstall) -> Result<(), InstallError> { Ok(()) }
+        pub fn install(
+            &self,
+            _pending: PendingInstall,
+            _candidate: __rawr_package::reload::Candidate,
+        ) -> Result<(), InstallError> {
+            Ok(())
+        }
+
+        pub fn report(&self, _report: &str) -> Result<(), &'static str> { Ok(()) }
+
+        pub fn exit(&self) -> Result<(), &'static str> {
+            let mut exited = self.0.exited.lock().map_err(|_| "lifecycle lock")?;
+            *exited = true;
+            self.0.wake.notify_all();
+            Ok(())
+        }
+
+        pub fn retire(&self) -> Result<bool, &'static str> {
+            self.exit()?;
+            Ok(self.take_refresh())
+        }
+    }
+
+    pub fn compile_initial(
+        owner: &__rawr_package::import::resident::Owner,
+        snapshot: &__rawr_package::snapshot::Snapshot,
+        _cache: &mut __rawr_package::import::resident::Cache,
+        _contract: &ApplicationContract,
+        _expected: &[u8; 32],
+    ) -> std::io::Result<(Option<__rawr_package::reload::Candidate>, __rawr_runtime::AST)> {
+        owner.compiler().compile_package_snapshot(snapshot)
+            .map(|ast| (None, ast))
+            .map_err(|error| std::io::Error::other(error.to_string()))
+    }
+
+    pub fn compile_generation(
+        _owner: &__rawr_package::import::resident::Owner,
+        _snapshot: &__rawr_package::snapshot::Snapshot,
+        _contract: &ApplicationContract,
+        _expected: &[u8; 32],
+    ) -> std::io::Result<Option<__rawr_package::reload::Candidate>> { Ok(None) }
+
+    pub fn compile_resident(
+        _owner: &__rawr_package::import::resident::Owner,
+        _snapshot: &__rawr_package::snapshot::Snapshot,
+        _cache: &mut __rawr_package::import::resident::Cache,
+        _contract: &ApplicationContract,
+    ) -> Result<__rawr_package::import::resident::Outcome, __rawr_package::import::resident::Error> {
+        Ok(__rawr_package::import::resident::Outcome::NeedsPreparation)
+    }
+
+    pub fn bind_runtime(
+        _definitions: &[__rawr_runtime::host::facade::Definition],
+        _builders: &mut [__rawr_runtime::host::runtime::Builder],
+    ) -> Result<(), &'static str> { Ok(()) }
+
+    pub fn install_compiler_bindings(
+        engine: &mut __rawr_runtime::Engine,
+        native: &mut __rawr_package::import::runner::account::Native,
+        bindings: &'static [u8],
+    ) -> std::io::Result<(Box<[__rawr_runtime::host::facade::Definition]>, ApplicationContract)> {
+        if bindings.is_empty() {
+            return Ok((Box::default(), ApplicationContract));
+        }
+        __rawr_package::import::runner::install_retained(engine, bindings, super::PATH_CRATES, native)
+            .map(|definitions| (definitions, ApplicationContract))
+            .map_err(|error| std::io::Error::other(error.to_string()))
+    }
+
+    pub struct Runtime { stage: u8 }
+
+    impl Runtime {
+        pub fn new(_mode: Mode, _root: std::path::PathBuf) -> Self { Self { stage: 0 } }
+
+        pub fn prepare(&mut self) -> Result<(), &'static str> {
+            if self.stage != 0 { return Err("prepare order"); }
+            self.stage = 1;
+            Ok(())
+        }
+
+        pub fn activate(&mut self) -> Result<(), &'static str> {
+            if self.stage != 1 { return Err("activate order"); }
+            self.stage = 2;
+            Ok(())
+        }
+
+        pub fn admit(&mut self, program: Option<&mut super::Program>) -> Result<(), &'static str> {
+            if self.stage != 2 || program.is_none() { return Err("admit order"); }
+            self.stage = 3;
+            Ok(())
+        }
+
+        pub fn message(&mut self, payload: &[u8]) -> Result<Vec<u8>, &'static str> {
+            if self.stage != 3 { return Err("message before admission"); }
+            Ok(payload.to_vec())
+        }
+
+        pub fn observe(&mut self, _bytes: &[u8]) -> Result<(), &'static str> {
+            if self.stage != 3 { return Err("observe before admission"); }
+            Ok(())
+        }
+
+        pub fn start(
+            &mut self,
+            program: Option<&mut super::Program>,
+        ) -> Result<(Running, Transport), &'static str> {
+            if self.stage != 3 || program.is_none() { return Err("start order"); }
+            self.stage = 4;
+            let signal = std::sync::Arc::new(Signal {
+                exited: std::sync::Mutex::new(false),
+                wake: std::sync::Condvar::new(),
+            });
+            Ok((Running(std::sync::Arc::clone(&signal)), Transport(signal)))
+        }
+
+        pub fn snapshot(&mut self) -> Result<Box<[u8]>, &'static str> {
+            if self.stage != 3 { return Err("snapshot before admission"); }
+            Ok(Box::default())
+        }
+
+        pub fn retire(&mut self) { self.stage = 5; }
+    }
+}
+"#;
+
+/// Core-owned checked semantic evidence borrowed by a profile demand pass.
+pub trait Checked {
+    /// Return the stable digest of the complete checked program proof.
+    fn profile_fingerprint(&self) -> [u8; 32];
+
+    /// Borrow bounded opaque checked data copied into generated profile source.
+    /// The importer fingerprints and transports these bytes but never interprets them.
+    fn profile_payload(&self) -> &[u8] {
+        &[]
+    }
+}
+
+/// Deterministic framework profile definition.
+pub trait Definition<C: Checked>: Send + Sync + 'static {
+    /// Return the profile's stable semantic identity.
+    fn identity(&self) -> Identity;
+
+    /// Return the profile rule version.
+    fn version(&self) -> Version;
+
+    /// Select the generated child's product-lifecycle owner protocol. Profiles
+    /// that do not own a native product lifecycle retain the established
+    /// prepare/activate/admit/message runner.
+    fn owns_product_lifecycle(&self) -> bool {
+        false
+    }
+
+    /// Select exact compiler evidence used by this profile.
+    fn classify(
+        &self,
+        graph: &crate::api::Graph,
+        output: &mut contract::Builder<'_>,
+    ) -> Result<(), Error>;
+
+    /// Select demanded hooks from the classified proof and checked program.
+    fn demand(
+        &self,
+        contract: &Contract,
+        checked: &C,
+        output: &mut demand::Builder<'_>,
+    ) -> Result<(), Error>;
+
+    /// Emit only projections already present in the sealed demand.
+    fn generate(&self, demand: &Demand, output: &mut demand::Generator<'_>) -> Result<(), Error>;
+}
+
+/// Exact profile proof consumed by generated-runner identity.
+pub struct Proof {
+    digest: [u8; 32],
+    owner: [u8; 32],
+    application: [u8; 32],
+    identity: Identity,
+    version: Version,
+    rules: [u8; 32],
+    product_lifecycle: bool,
+    source: Box<[u8]>,
+    aliases: Box<[contract::AliasTarget]>,
+    sources: Box<[contract::ProjectionSourceSite]>,
+    abis: Box<[contract::ExtensionAbi]>,
+    endpoints: Box<[contract::OperationEndpoint]>,
+    projections: Box<[contract::Projection]>,
+}
+
+/// Canonically validated generated owner, without current graph authority.
+pub struct Parts(Proof);
+
+impl Parts {
+    pub const fn value(&self) -> &Proof {
+        &self.0
+    }
+
+    pub fn into_proof(self) -> Proof {
+        self.0
+    }
+}
+
+#[derive(Serialize)]
+struct OwnerCanonical<'a> {
+    schema: u32,
+    identity: &'a [u8; 32],
+    version: u32,
+    rules: &'a [u8; 32],
+    product_lifecycle: bool,
+    source: &'a [u8],
+    aliases: &'a [contract::AliasTarget],
+    sources: &'a [contract::ProjectionSourceSite],
+    abis: &'a [contract::ExtensionAbi],
+    endpoints: &'a [contract::OperationEndpoint],
+    projections: &'a [contract::Projection],
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredOwnerCanonical {
+    schema: u32,
+    identity: [u8; 32],
+    version: u32,
+    rules: [u8; 32],
+    product_lifecycle: bool,
+    source: Box<[u8]>,
+    aliases: Box<[contract::AliasTarget]>,
+    sources: Box<[contract::ProjectionSourceSite]>,
+    abis: Box<[contract::ExtensionAbi]>,
+    endpoints: Box<[contract::OperationEndpoint]>,
+    projections: Box<[contract::Projection]>,
+}
+
+impl Proof {
+    /// Select no framework integration while preserving the Phase-4 identity.
+    #[must_use]
+    pub fn neutral() -> Self {
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.import.profile/neutral");
+        digest.update(VERSION.to_le_bytes());
+        Self {
+            digest: digest.finalize().into(),
+            owner: [0; 32],
+            application: [0; 32],
+            identity: Identity([0; 32]),
+            version: Version(1),
+            rules: [0; 32],
+            product_lifecycle: false,
+            source: Box::default(),
+            aliases: Box::default(),
+            sources: Box::default(),
+            abis: Box::default(),
+            endpoints: Box::default(),
+            projections: Box::default(),
+        }
+    }
+
+    /// Attach current test application evidence without changing the stable owner.
+    #[cfg(feature = "test-fixtures")]
+    #[must_use]
+    pub fn neutral_with_application(application: [u8; 32]) -> Self {
+        let mut proof = Self::neutral();
+        proof.application = application;
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.import.profile/neutral-application/v1");
+        digest.update(VERSION.to_le_bytes());
+        digest.update(application);
+        proof.digest = digest.finalize().into();
+        proof
+    }
+
+    /// Attach one test-only non-iced lifecycle implementation.
+    #[cfg(feature = "test-fixtures")]
+    pub fn fixture_lifecycle_application(application: [u8; 32]) -> Result<Self, Error> {
+        let mut proof = Self::neutral_with_application(application);
+        proof.product_lifecycle = true;
+        proof.source = Box::from(FIXTURE_LIFECYCLE_SOURCE);
+        let canonical = serde_json::to_vec(&OwnerCanonical {
+            schema: OWNER_SCHEMA,
+            identity: proof.identity.as_bytes(),
+            version: proof.version.get(),
+            rules: &proof.rules,
+            product_lifecycle: proof.product_lifecycle,
+            source: &proof.source,
+            aliases: &proof.aliases,
+            sources: &proof.sources,
+            abis: &proof.abis,
+            endpoints: &proof.endpoints,
+            projections: &proof.projections,
+        })
+        .expect("a profile proof serializes");
+        proof.owner = owner_digest(&canonical);
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.import.profile/fixture-lifecycle/v1");
+        digest.update(proof.owner);
+        digest.update(application);
+        proof.digest = digest.finalize().into();
+        Ok(proof)
+    }
+
+    /// Transform one sealed demand through its exact definition.
+    pub fn generate<C: Checked, D: Definition<C>>(
+        definition: &D,
+        demand: &Demand,
+    ) -> Result<Self, Error> {
+        assert!(
+            definition.identity() == demand.identity() && definition.version() == demand.version(),
+            "the profile generating the source is not the one that demanded it"
+        );
+        let mut output = demand::Generator::new(demand);
+        definition.generate(demand, &mut output)?;
+        output.seal(definition.owns_product_lifecycle())
+    }
+
+    pub fn encode_owner(&self) -> Result<Box<[u8]>, Error> {
+        let canonical = serde_json::to_vec(&OwnerCanonical {
+            schema: OWNER_SCHEMA,
+            identity: self.identity.as_bytes(),
+            version: self.version.get(),
+            rules: &self.rules,
+            product_lifecycle: self.product_lifecycle,
+            source: &self.source,
+            aliases: &self.aliases,
+            sources: &self.sources,
+            abis: &self.abis,
+            endpoints: &self.endpoints,
+            projections: &self.projections,
+        })
+        .expect("a generated profile proof serializes");
+        assert_eq!(
+            owner_digest(&canonical),
+            self.owner,
+            "a generated profile proof encodes to the bytes it was sealed from"
+        );
+        Ok(canonical.into_boxed_slice())
+    }
+
+    pub fn decode_owned(
+        bytes: &[u8],
+        demand: &Demand,
+        product_lifecycle: bool,
+    ) -> Result<Parts, Error> {
+        let stored: StoredOwnerCanonical =
+            serde_json::from_slice(bytes).map_err(|_| Error::Stale)?;
+        let canonical = serde_json::to_vec(&stored).expect("a generated profile proof serializes");
+        if canonical.as_slice() != bytes
+            || stored.schema != OWNER_SCHEMA
+            || stored.identity != *demand.identity().as_bytes()
+            || stored.version != demand.version().get()
+            || stored.rules != *demand.rules_digest()
+            || stored.product_lifecycle != product_lifecycle
+            || stored
+                .aliases
+                .windows(2)
+                .any(|pair| pair[0].selector() >= pair[1].selector())
+            || stored
+                .sources
+                .windows(2)
+                .any(|pair| pair[0].selector() >= pair[1].selector())
+            || stored
+                .abis
+                .windows(2)
+                .any(|pair| pair[0].selector() >= pair[1].selector())
+            || stored
+                .endpoints
+                .windows(2)
+                .any(|pair| pair[0].selector() >= pair[1].selector())
+            || stored
+                .projections
+                .windows(2)
+                .any(|pair| pair[0].selector() >= pair[1].selector())
+            || stored
+                .aliases
+                .iter()
+                .any(|alias| !demand.contains_alias_target(alias))
+            || stored
+                .sources
+                .iter()
+                .any(|source| !demand.contains_projection_source(source))
+            || stored.abis.iter().any(|abi| !demand.contains_abi(abi))
+            || stored
+                .endpoints
+                .iter()
+                .any(|endpoint| !demand.contains_endpoint(endpoint))
+            || stored
+                .projections
+                .iter()
+                .any(|projection| !demand.contains_projection(projection))
+        {
+            return Err(Error::Stale);
+        }
+        let owner = owner_digest(bytes);
+        let application = application_semantic(demand).ok_or(Error::Stale)?;
+        Ok(Parts(Self {
+            digest: proof_digest(demand, owner, application, product_lifecycle),
+            owner,
+            application,
+            identity: demand.identity(),
+            version: demand.version(),
+            rules: stored.rules,
+            product_lifecycle,
+            source: stored.source,
+            aliases: stored.aliases,
+            sources: stored.sources,
+            abis: stored.abis,
+            endpoints: stored.endpoints,
+            projections: stored.projections,
+        }))
+    }
+
+    /// Borrow the stable compiled-profile owner identity. Current application
+    /// evidence is deliberately excluded and is rebound during preparation.
+    pub const fn owner_fingerprint(&self) -> &[u8; 32] {
+        &self.owner
+    }
+
+    /// Borrow the current application semantic admitted with the snapshot.
+    pub const fn application_semantic(&self) -> &[u8; 32] {
+        &self.application
+    }
+
+    pub const fn identity(&self) -> Identity {
+        self.identity
+    }
+
+    pub const fn version(&self) -> Version {
+        self.version
+    }
+
+    pub const fn rules_digest(&self) -> &[u8; 32] {
+        &self.rules
+    }
+
+    /// Borrow the exact profile fingerprint sealed into runner identity.
+    #[must_use]
+    pub const fn fingerprint(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
+    /// Return whether this proof contributes generated runner projections.
+    #[must_use]
+    pub fn has_generated_projections(&self) -> bool {
+        !self.source.is_empty()
+    }
+
+    /// Return whether this exact profile selected the generated native product
+    /// lifecycle protocol before runner materialization.
+    #[must_use]
+    pub const fn owns_product_lifecycle(&self) -> bool {
+        self.product_lifecycle
+    }
+
+    /// Borrow deterministic generated source for runner materialization.
+    pub fn generated_source(&self) -> &[u8] {
+        &self.source
+    }
+
+    pub const fn projections(&self) -> &[contract::Projection] {
+        &self.projections
+    }
+
+    pub const fn alias_targets(&self) -> &[contract::AliasTarget] {
+        &self.aliases
+    }
+
+    /// Borrow generated support-only operation endpoint proofs.
+    pub(crate) const fn operation_endpoints(&self) -> &[contract::OperationEndpoint] {
+        &self.endpoints
+    }
+
+    pub fn source_for_projection(
+        &self,
+        projection: &contract::Projection,
+    ) -> Option<&contract::ProjectionSourceSite> {
+        self.sources
+            .binary_search_by_key(projection.source_selector(), |candidate| {
+                *candidate.selector()
+            })
+            .ok()
+            .map(|index| &self.sources[index])
+    }
+}
+
+/// The application identity a demand's checked payload carries: none when
+/// it demands nothing, or else the payload's 32 bytes.
+fn application_semantic(demand: &Demand) -> Option<[u8; 32]> {
+    if demand.hooks().len() == 0 && demand.checked_payload().is_empty() {
+        return Some([0; 32]);
+    }
+    demand.checked_payload().try_into().ok()
+}
+
+fn owner_digest(canonical: &[u8]) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(b"rawr.import.profile.owner/v1");
+    digest.update(canonical);
+    digest.finalize().into()
+}
+
+fn proof_digest(
+    demand: &Demand,
+    owner: [u8; 32],
+    application: [u8; 32],
+    product_lifecycle: bool,
+) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(b"rawr.import.profile.proof/v8");
+    digest.update(demand.identity().as_bytes());
+    digest.update(demand.version().get().to_le_bytes());
+    digest.update(demand.rules_digest());
+    digest.update(demand.checked_fingerprint());
+    digest.update(demand.digest());
+    digest.update(owner);
+    digest.update(application);
+    digest.update([u8::from(product_lifecycle)]);
+    digest.finalize().into()
+}
+
+impl Default for Proof {
+    fn default() -> Self {
+        Self::neutral()
+    }
+}
+
+/// Transform an extracted graph into one graph-bound profile contract.
+pub fn classify<C: Checked, D: Definition<C>>(
+    definition: &D,
+    graph: &crate::api::Graph,
+) -> Result<Contract, Error> {
+    let identity = definition.identity();
+    let version = definition.version();
+    let mut output = contract::Builder::new(identity, version, graph);
+    definition.classify(graph, &mut output)?;
+    output.seal()
+}
+
+/// Transform checked core evidence into one contract-bound profile demand.
+pub fn demand<C: Checked, D: Definition<C>>(
+    definition: &D,
+    contract: &Contract,
+    checked: &C,
+) -> Result<Demand, Error> {
+    assert!(
+        definition.identity() == contract.identity() && definition.version() == contract.version(),
+        "the profile demanding hooks is not the one that classified the contract"
+    );
+    let mut output = demand::Builder::new(
+        contract,
+        checked.profile_fingerprint(),
+        checked.profile_payload(),
+    )?;
+    definition.demand(contract, checked, &mut output)?;
+    output.seal()
+}
+
+pub const fn version() -> u32 {
+    VERSION
+}

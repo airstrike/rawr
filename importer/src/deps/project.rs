@@ -16,13 +16,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::Deserialize;
-use serde::Serialize;
+use rawr_location::env::units;
 
 use super::named::Named;
-use crate::bridge::generate;
-use crate::bridge::generate::member;
 use crate::runner::mirror;
+use crate::runner::workspace;
+use crate::runner::workspace::member;
 
 /// The build directory as a runner build found it.
 pub(crate) struct Before {
@@ -61,24 +60,6 @@ impl Before {
     }
 }
 
-/// What one workspace's last runner build in the directory named, and the
-/// units rawr's builds made there that are still on disk.
-#[derive(Serialize, Deserialize)]
-struct Record {
-    version: u32,
-    workspace: PathBuf,
-    named: BTreeSet<String>,
-    made: BTreeSet<String>,
-}
-
-/// The records' format. A record of another is read as gone. Version 1
-/// counted a project's path package reached through the runner's links
-/// among what rawr made (#1777).
-const VERSION: u32 = 2;
-
-/// Where the records live in the build directory.
-const RECORDS: &str = "rawr-units";
-
 /// A unit on disk: its crate and its entries in `deps`, `.fingerprint` and
 /// `build`.
 struct Present {
@@ -86,17 +67,33 @@ struct Present {
     entries: Vec<PathBuf>,
 }
 
+/// Whose builds use a build directory, which decides what of it is rawr's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Holder {
+    /// An env's (D1153.3), which only rawr's builds use: every unit there
+    /// is rawr's, and one no live record names goes, whichever build made
+    /// it, as a floor a failed build compiled.
+    Env,
+    /// The project's own, which its `cargo build` uses too: only what
+    /// rawr's builds made there is rawr's.
+    Project,
+}
+
 /// After a successful runner build in `shared` that found it as `before`,
-/// remove what rawr made there that no current build names, from Cargo's
-/// messages (JSON). `work` is the runner's workspace, in rawr's directory,
-/// where `incremental-directories` lists rawr's incremental directories.
-/// Best effort; the caller holds rawr's build lock, and a build of Cargo's
-/// own that holds the directory leaves it for the next runner build.
+/// remove what of rawr's there no current build names, from Cargo's
+/// messages (JSON). `holder` says what of the directory is rawr's. `work`
+/// is the runner's workspace, in rawr's directory, where
+/// `incremental-directories` lists rawr's incremental directories. Best
+/// effort; the caller holds rawr's build lock, and a build of Cargo's own
+/// that holds the directory leaves the removals for the next runner build.
+/// The build's record is written either way, so what it made is never
+/// forgotten.
 pub(crate) fn prune(
     shared: &Path,
     messages: &crate::cargo::messages::Messages<'_>,
     before: &Before,
     work: &Path,
+    holder: Holder,
 ) {
     let profiles = super::profiles(shared);
     let rawr = work.parent();
@@ -105,28 +102,22 @@ pub(crate) fn prune(
     if named.is_empty() {
         return;
     }
-    let Some(_held) = cargo_locks(&profiles) else {
-        return;
-    };
-    let records = shared.join(RECORDS);
-    let own = records.join(format!("{}.json", digest(work)));
+    let held = cargo_locks(&profiles);
+    let records = units::directory(shared);
+    let own = records.join(record_file(work));
     let mut made = BTreeSet::new();
     let mut protected = BTreeSet::new();
     for entry in fs::read_dir(&records).into_iter().flatten().flatten() {
         let path = entry.path();
-        let record = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
-            .filter(|record| record.version == VERSION);
-        let Some(record) = record else {
+        let Some(record) = units::Record::read(&path) else {
             let _ = fs::remove_file(&path);
             continue;
         };
-        made.extend(record.made);
+        made.extend(record.made().iter().cloned());
         // A workspace that is gone names nothing; what it made is pruned
         // here like the rest.
-        if path != own && record.workspace.join("Cargo.toml").is_file() {
-            protected.extend(record.named);
+        if path != own && record.is_live() {
+            protected.extend(record.named().iter().cloned());
         } else if path != own {
             let _ = fs::remove_file(&path);
         }
@@ -149,9 +140,11 @@ pub(crate) fn prune(
     };
     let candidates: BTreeSet<&str> = present
         .iter()
+        .filter(|_| held.is_some())
         .filter(|(hash, unit)| {
             !protected.contains(*hash)
-                && (made.contains(*hash)
+                && (holder == Holder::Env
+                    || made.contains(*hash)
                     || rawr_crate(&unit.krate)
                     || ((used.contains(unit.krate.as_str())
                         || unit.krate.starts_with(RUNNER_CRATE))
@@ -180,40 +173,90 @@ pub(crate) fn prune(
         .filter(|(hash, unit)| made.contains(*hash) && unit.crate_target() && unit.rebuilt())
         .map(|(_, unit)| unit.krate())
         .collect();
-    for (hash, unit) in named.iter() {
-        if made.contains(hash)
-            && unit.rebuilt()
-            && let Some(on_disk) = present.get(hash)
-        {
-            prune_objects(&profiles, unit, hash, on_disk);
+    if held.is_some() {
+        for (hash, unit) in named.iter() {
+            if made.contains(hash)
+                && unit.rebuilt()
+                && let Some(on_disk) = present.get(hash)
+            {
+                prune_objects(&profiles, unit, hash, on_disk);
+            }
+        }
+        super::prune_incremental(
+            &profiles,
+            &current,
+            &rebuilt,
+            &work.join("incremental-directories"),
+            &|path| before.predates(path),
+        );
+        if holder == Holder::Env {
+            trim_incremental(&profiles, before);
         }
     }
-    super::prune_incremental(
-        &profiles,
-        &current,
-        &rebuilt,
-        &work.join("incremental-directories"),
-        &|path| before.predates(path),
-    );
 
-    let record = Record {
-        version: VERSION,
-        workspace: work.to_path_buf(),
-        named: named.hashes().map(str::to_owned).collect(),
-        made: made
-            .into_iter()
+    let record = units::Record::new(
+        work.to_path_buf(),
+        named.hashes().map(str::to_owned).collect(),
+        made.into_iter()
             .filter(|hash| {
                 present
                     .get(hash)
                     .is_some_and(|unit| unit.entries.iter().any(|path| path.exists()))
             })
             .collect(),
-    };
-    if let Ok(bytes) = serde_json::to_vec(&record) {
-        let staged = own.with_extension(format!("json.{}", std::process::id()));
-        let _ = fs::create_dir_all(&records)
-            .and_then(|()| fs::write(&staged, bytes))
-            .and_then(|()| fs::rename(&staged, &own));
+    );
+    let _ = record.write(&own);
+}
+
+/// In an env's build directory, remove each crate's incremental directories
+/// beyond as many as it has units on disk, oldest first, but none a build
+/// still under way may write: a unit's incremental directory has no name
+/// of the unit's, so a unit removed leaves its directory to no record, as
+/// each project's runner, floor and members leave theirs at every change.
+/// A crate's units are counted by their files in `deps`, which carry the
+/// crate's name as its incremental directories do.
+fn trim_incremental(profiles: &[PathBuf], before: &Before) {
+    for profile in profiles {
+        let mut units = BTreeMap::<String, BTreeSet<String>>::new();
+        for entry in fs::read_dir(profile.join("deps"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let file = entry.file_name();
+            if let Some((krate, hash)) = file.to_str().and_then(super::unit_key) {
+                units.entry(krate).or_default().insert(hash.to_owned());
+            }
+        }
+        let mut directories = BTreeMap::<String, Vec<(SystemTime, PathBuf)>>::new();
+        for entry in fs::read_dir(profile.join("incremental"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            let Some(krate) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.rsplit_once('-'))
+                .map(|(krate, _)| krate.to_owned())
+            else {
+                continue;
+            };
+            let time = fs::metadata(&path)
+                .and_then(|metadata| metadata.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            directories.entry(krate).or_default().push((time, path));
+        }
+        for (krate, mut found) in directories {
+            found.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+            let kept = units.get(&krate).map_or(0, BTreeSet::len);
+            for (_, path) in found.iter().skip(kept) {
+                if before.predates(path) {
+                    remove(path);
+                }
+            }
+        }
     }
 }
 
@@ -281,7 +324,8 @@ fn generated_sources(unit: &Present, rawr: &super::Generated<'_>) -> bool {
                     .is_some_and(|(_, sources)| {
                         let mut sources = sources.split(' ').map(Path::new);
                         sources.next().is_some_and(generated)
-                            || sources.any(|source| source.starts_with(generate::PROGRAM_DIRECTORY))
+                            || sources
+                                .any(|source| source.starts_with(workspace::PROGRAM_DIRECTORY))
                     })
             })
         })
@@ -430,6 +474,28 @@ fn remove(path: &Path) {
     };
 }
 
+/// The units the live records of workspaces other than `work` name in
+/// `shared`: what another project's last build there used, which no prune
+/// of this one's removes, whichever rawr built it.
+pub(crate) fn named_elsewhere(shared: &Path, work: &Path) -> BTreeSet<String> {
+    let own = record_file(work);
+    units::live(shared)
+        .filter(|(file, _)| *file != own)
+        .flat_map(|(_, record)| record.named().clone())
+        .collect()
+}
+
+/// The path of `work`'s record in the build directory `shared`.
+#[cfg(test)]
+pub(super) fn record_path(shared: &Path, work: &Path) -> PathBuf {
+    units::directory(shared).join(record_file(work))
+}
+
+/// The file name of the workspace `work`'s record.
+pub(super) fn record_file(work: &Path) -> String {
+    format!("{}.json", digest(work))
+}
+
 /// The record name of the workspace `work`.
 fn digest(work: &Path) -> String {
     use sha2::Digest as _;
@@ -500,6 +566,68 @@ mod tests {
         before
     }
 
+    /// In an env's build directory every unit is rawr's: a floor no record
+    /// names, as one a failed build compiled, goes at the next build, and
+    /// so do its crate's incremental directories beyond its units on disk,
+    /// oldest first.
+    #[test]
+    fn an_env_build_removes_every_unit_no_record_names() {
+        let project = crate::store::TestProject::new("rawr-deps-env");
+        let shared = project.path().join("build");
+        let profile = shared.join("debug");
+        for directory in ["deps", ".fingerprint", "build", "incremental"] {
+            fs::create_dir_all(profile.join(directory)).unwrap();
+        }
+        let work = project.path().join("rawr/runner");
+        fs::create_dir_all(&work).unwrap();
+        let floor = "path+file:///floor#rawr-generated-runner-floor@0.0.0";
+        let source = project.path().join("floor/src/lib.rs");
+        let failed = unit(
+            &profile,
+            "rawr_generated_runner_floor",
+            'a',
+            &source,
+            (1, &[]),
+        );
+        let incremental = |name: &str| {
+            let directory = profile.join(format!("incremental/rawr_generated_runner_floor-{name}"));
+            fs::create_dir_all(&directory).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            directory
+        };
+        let oldest = incremental("0old");
+        let older = incremental("1old");
+        let before = later();
+        let current = unit(
+            &profile,
+            "rawr_generated_runner_floor",
+            'b',
+            &source,
+            (2, &[]),
+        );
+        let built = artifact(&current[0], floor, false);
+        super::prune(
+            &shared,
+            &crate::cargo::messages::Messages::parse(built.as_bytes()),
+            &before,
+            &work,
+            super::Holder::Env,
+        );
+        assert!(
+            failed.iter().all(|path| !path.exists()),
+            "no record names it"
+        );
+        assert!(
+            current.iter().all(|path| path.exists()),
+            "this build names it"
+        );
+        assert!(
+            !oldest.exists(),
+            "one unit is left, and this is not the newest"
+        );
+        assert!(older.exists(), "the newest stays for the unit left");
+    }
+
     /// Runner builds of one project, with Cargo's own units beside them.
     /// Each later build's superseded program and rawr-only units go;
     /// Cargo's stay, and so does a unit rawr made while one of Cargo's own
@@ -519,7 +647,7 @@ mod tests {
         // program's directory too.
         let generated = PathBuf::from(format!(
             "src/main.rs {}/rawr_proxies.rs",
-            super::generate::PROGRAM_DIRECTORY
+            super::workspace::PROGRAM_DIRECTORY
         ));
         let user = PathBuf::from("src/main.rs src/home.rs");
         let located = project.path().join("located/src/lib.rs");
@@ -552,6 +680,7 @@ mod tests {
             &crate::cargo::messages::Messages::parse(first.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
         let exists = |paths: &[PathBuf]| paths.iter().all(|path| path.exists());
         let removed = |paths: &[PathBuf]| paths.iter().all(|path| !path.exists());
@@ -586,6 +715,7 @@ mod tests {
             &crate::cargo::messages::Messages::parse(second.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
         assert!(
             exists(&serde) && exists(&cargo_user) && exists(&cargo_located),
@@ -611,6 +741,7 @@ mod tests {
             &crate::cargo::messages::Messages::parse(third.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
         let dependent = unit(&profile, "app", '6', &user, (16, &[17]));
         let fourth = artifact(&new_program[0], program, true);
@@ -620,6 +751,7 @@ mod tests {
             &crate::cargo::messages::Messages::parse(fourth.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
         assert!(
             exists(&made_located) && exists(&dependent),
@@ -631,6 +763,7 @@ mod tests {
             &crate::cargo::messages::Messages::parse(fourth.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
         assert!(removed(&made_located), "nothing depends on it any more");
         assert!(exists(&new_program) && exists(&serde) && exists(&cargo_user));
@@ -717,21 +850,15 @@ mod tests {
             &crate::cargo::messages::Messages::parse(first.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
-        let record: super::Record = serde_json::from_slice(
-            &fs::read(
-                shared
-                    .join(super::RECORDS)
-                    .join(format!("{}.json", super::digest(&work))),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let record =
+            rawr_location::env::units::Record::read(&super::record_path(&shared, &work)).unwrap();
         assert!(
-            !record.made.contains(&hash('c')),
+            !record.made().contains(&hash('c')),
             "the linked package is Cargo's"
         );
-        assert!(record.made.contains(&hash('e')), "the copy is rawr's");
+        assert!(record.made().contains(&hash('e')), "the copy is rawr's");
 
         // A later build names neither: rawr's copy goes, Cargo's unit stays.
         let program = unit(&profile, "app", 'f', Path::new("src/main.rs"), (15, &[]));
@@ -746,6 +873,7 @@ mod tests {
             &crate::cargo::messages::Messages::parse(second.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
         assert!(
             linked.iter().all(|path| path.exists()),
@@ -819,6 +947,7 @@ mod tests {
             &crate::cargo::messages::Messages::parse(messages.as_bytes()),
             &before,
             &work,
+            super::Holder::Project,
         );
         assert!(new_objects.exists() && binary.exists());
         assert!(

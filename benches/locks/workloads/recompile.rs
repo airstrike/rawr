@@ -3,14 +3,14 @@
 //! lends `&mut` to each compile, so a save takes no lock of them.
 //!
 //! This is the path a generated runner takes on each save
-//! (`Engine::compile_package_snapshot_resident_plain`), on a compiler
-//! that retained a native account as a runner's does. Each run is one
+//! (`resident::Owner::compile_resident`), on a compiler that owns a
+//! native account as a runner's does. Each run is one
 //! save: one body edit of the entry, compiled against the kept parses and
 //! lowerings of the earlier saves.
 
-use rawr::package::import::resident::{Cache, Outcome};
-use rawr::package::import::runner::account;
-use rawr::package::snapshot::Snapshot;
+use rawr_package::import::resident::{Cache, Outcome, Owner};
+use rawr_package::import::runner::account;
+use rawr_package::snapshot::Snapshot;
 use std::path::PathBuf;
 
 use crate::workload::{About, Ran, Workload};
@@ -93,15 +93,13 @@ fn saved(generation: u64) -> Snapshot {
 }
 
 pub fn workload() -> Workload {
-    let carrier = rawr_import::runner::manifest::carrier_fixture(&[]);
+    let carrier = rawr_import_model::runner::manifest::carrier_fixture(&[]);
     let native = account::Native::decode(&carrier).expect("the fixture carrier decodes");
-    let engine = rawr::Engine::new()
-        .retain_imported_native(native)
-        .expect("a fresh engine retains no native account yet");
+    let owner = Owner::new(rawr_runtime::Engine::new(), native);
     // The first compile is the runner's start; each run after is a save.
     let mut cache = Cache::new();
     let mut generation = 0;
-    compile(&engine, &mut cache, generation);
+    compile(&owner, &mut cache, generation);
     let about = About {
         name: NAME,
         smells: &["A2"],
@@ -110,14 +108,14 @@ pub fn workload() -> Workload {
     let fixture = format!("{MAIN}\n// model.rs\n{MODEL}");
     Workload::new(about, fixture, move || {
         generation += 1;
-        compile(&engine, &mut cache, generation);
+        compile(&owner, &mut cache, generation);
         Ran::default()
     })
 }
 
-fn compile(engine: &rawr::Engine, cache: &mut Cache, generation: u64) {
-    let outcome = engine
-        .compile_package_snapshot_resident_plain(&saved(generation), cache)
+fn compile(owner: &Owner, cache: &mut Cache, generation: u64) {
+    let outcome = owner
+        .compile_resident(&saved(generation), cache)
         .unwrap_or_else(|error| panic!("the saved program compiles: {error}"));
     assert!(
         matches!(outcome, Outcome::Compiled(_)),

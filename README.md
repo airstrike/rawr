@@ -159,30 +159,31 @@ list the tools.
 
 Yes. That is embedding, a second use of rawr. It lets the people who use your
 Rust app change its behaviour in Rust, without rebuilding it. Your app adds
-the crate, exports its own types with `#[rawr::export]`, loads the user's
-script and calls its functions through typed handles:
+the crates, exports its own types with `#[rawr_runtime::export]`, loads the
+user's script and calls its functions through typed handles:
 
 ```sh
-cargo add --git https://github.com/airstrike/rawr rawr
+cargo add --git https://github.com/airstrike/rawr rawr rawr-runtime
 ```
 
 ```rust
-use rawr::{Engine, Exports};
+use rawr::Script;
+use rawr_runtime::{Engine, Exports};
 
 #[derive(Clone)]
-#[rawr::export]
+#[rawr_runtime::export]
 pub struct Transaction {
     pub payee: String,
     pub amount: f64,
 }
 
-fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+fn main() -> Result<(), rawr::package::eval::Error> {
     let mut bank = Exports::new("bank");
     bank.add::<Transaction>();
     let mut engine = Engine::new();
     engine.export(bank)?;
 
-    let script = engine.load("rules.rs")?;
+    let script = Script::load(engine, "rules.rs")?;
     let category = script.func::<(Transaction,), Option<String>>("category")?;
     let tx = Transaction { payee: "Blue Bottle Coffee".into(), amount: -4.5 };
     println!("{:?}", category.call(tx)?);

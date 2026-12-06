@@ -18,8 +18,8 @@
 // that run all of them.
 use super::corpus;
 
-use rawr::grain::{Compiler, Vm};
-use rawr::{Dynamic, Engine, INT, Scope};
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{Dynamic, Engine, INT, Scope};
 
 /// What a run produced, in a form two runs can be compared on.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ struct Outcome {
     scope: Vec<(String, String)>,
 }
 
-fn capture(scope: &Scope, result: Result<Dynamic, Box<rawr::EvalAltResult>>) -> Outcome {
+fn capture(scope: &Scope, result: Result<Dynamic, Box<rawr_runtime::EvalAltResult>>) -> Outcome {
     Outcome {
         result: result.map(|value| format!("{value:?}")).map_err(|err| format!("{err:?}")),
         scope: scope.iter_raw().map(|(name, _, value)| (name.to_string(), format!("{value:?}"))).collect(),
@@ -51,7 +51,7 @@ fn agree(source: &str, build: impl Fn(&mut Scope), lowered: bool) {
 fn agree_with(engine: &Engine, source: &str, build: impl Fn(&mut Scope), lowered: bool) {
     let mut checked = Scope::new();
     build(&mut checked);
-    let ast = engine.compile_with_scope(&checked, source).expect("must compile");
+    let ast = rawr_package::Compiler::new(engine).compile_with_scope(&checked, source).expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     assert_eq!(program.residual_count() == 0, lowered, "{source:?} fragments: {:?}", program.first_unsupported(),);
@@ -220,7 +220,7 @@ fn a_caller_constant_can_be_read_but_not_assigned() {
     let mut scope = Scope::new();
     constant(&mut scope);
     for source in ["mode = 2; mode", "mode += 1; mode"] {
-        let err = engine.compile_with_scope(&scope, source).expect_err("a constant is not assignable");
+        let err = rawr_package::Compiler::new(&engine).compile_with_scope(&scope, source).expect_err("a constant is not assignable");
         assert!(err.to_string().contains("immutable"), "{source:?}: {err}");
     }
 }
@@ -230,11 +230,11 @@ fn a_caller_constant_can_be_read_but_not_assigned() {
 #[test]
 fn a_script_function_name_is_not_a_variable() {
     let engine = corpus::engine();
-    let ast = engine.compile("fn helper() -> i64 { 1 } let f = helper; f()").expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile("fn helper() -> i64 { 1 } let f = helper; f()").expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     assert!(
-        !rawr::grain::bytecode::disassemble(program.code()).any(|(.., op)| matches!(op, rawr::grain::bytecode::Op::LoadNamed(..))),
+        !rawr_runtime::grain::bytecode::disassemble(program.code()).any(|(.., op)| matches!(op, rawr_runtime::grain::bytecode::Op::LoadNamed(..))),
         "nothing in {:?} may load `helper` by name",
         program,
     );
@@ -255,7 +255,7 @@ fn a_closure_pointer_is_late_bound() {
     let engine = corpus::engine();
     let source = "let f = |x: i64| x + 1; f";
 
-    let ast = engine.compile(source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
     let program = Compiler::new().compile(&ast);
     assert_eq!(program.residual_count(), 0, "the closure must lower");
 
@@ -276,28 +276,30 @@ fn a_closure_pointer_is_late_bound() {
 #[test]
 fn a_compiled_function_can_be_called_by_name() {
     let engine = corpus::engine();
-    let ast = engine.compile(r#"fn add(a: i64, b: i64) -> i64 { a + b } fn boom() -> i64 { panic!("7") } 0"#).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine)
+        .compile(r#"fn add(a: i64, b: i64) -> i64 { a + b } fn boom() -> i64 { panic!("7") } 0"#)
+        .expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     let mut vm = Vm::new(&engine);
     let value = vm
-        .call_function(&program, "add", vec![Dynamic::from(2 as INT), Dynamic::from(3 as INT)], 0, rawr::Position::NONE)
+        .call_function(&program, "add", vec![Dynamic::from(2 as INT), Dynamic::from(3 as INT)], 0, rawr_runtime::Position::NONE)
         .expect("must call");
     assert_eq!(value.as_int().unwrap(), 5);
 
     // Wrong arity is a miss, not a crash — the table is keyed on both.
     let err = vm
-        .call_function(&program, "add", vec![Dynamic::from(1 as INT)], 0, rawr::Position::NONE)
+        .call_function(&program, "add", vec![Dynamic::from(1 as INT)], 0, rawr_runtime::Position::NONE)
         .expect_err("one argument is a different function");
-    assert!(matches!(*err, rawr::EvalAltResult::ErrorFunctionNotFound(..)));
+    assert!(matches!(*err, rawr_runtime::EvalAltResult::ErrorFunctionNotFound(..)));
 
     // And what the function raises comes back, wrapped as rawr wraps it.
-    let err = vm.call_function(&program, "boom", Vec::new(), 0, rawr::Position::NONE).expect_err("must propagate");
-    assert!(matches!(*err, rawr::EvalAltResult::ErrorInFunctionCall(..)), "got {err:?}",);
+    let err = vm.call_function(&program, "boom", Vec::new(), 0, rawr_runtime::Position::NONE).expect_err("must propagate");
+    assert!(matches!(*err, rawr_runtime::EvalAltResult::ErrorInFunctionCall(..)), "got {err:?}",);
 
     // The operand stack is where it started, so a caller can keep using it.
     let value = vm
-        .call_function(&program, "add", vec![Dynamic::from(10 as INT), Dynamic::from(1 as INT)], 0, rawr::Position::NONE)
+        .call_function(&program, "add", vec![Dynamic::from(10 as INT), Dynamic::from(1 as INT)], 0, rawr_runtime::Position::NONE)
         .expect("must call again");
     assert_eq!(value.as_int().unwrap(), 11);
 }
@@ -311,7 +313,9 @@ fn a_compiled_function_can_be_called_by_name() {
 #[test]
 fn call_fn_mirrors_the_engines() {
     let engine = corpus::engine();
-    let ast = engine.compile("fn add(a: i64, b: i64) -> i64 { a + b } let marker: i64 = 10; 0").expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine)
+        .compile("fn add(a: i64, b: i64) -> i64 { a + b } let marker: i64 = 10; 0")
+        .expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     let mut vm = Vm::new(&engine);
@@ -323,7 +327,7 @@ fn call_fn_mirrors_the_engines() {
     // Both default to on, as they do in rawr.
     assert_eq!(scope.len(), 0, "the default rewinds what the body declared");
 
-    let keep = rawr::CallFnOptions::new().rewind_scope(false);
+    let keep = rawr_runtime::CallFnOptions::new().rewind_scope(false);
     let sum: INT = vm.call_fn_with_options(keep, &mut scope, &program, "add", (4 as INT, 5 as INT)).expect("must call");
     assert_eq!(sum, 9);
     assert_eq!(scope.len(), 1, "`marker` outlives the call now");
@@ -332,18 +336,18 @@ fn call_fn_mirrors_the_engines() {
     // Skipping the body is what a caller does when the function needs nothing
     // from it — the common case, and the one that costs nothing.
     let mut fresh = Scope::new();
-    let skip = rawr::CallFnOptions::new().eval_ast(false);
+    let skip = rawr_runtime::CallFnOptions::new().eval_ast(false);
     let sum: INT = vm.call_fn_with_options(skip, &mut fresh, &program, "add", (1 as INT, 1 as INT)).expect("must call");
     assert_eq!(sum, 2);
     assert_eq!(fresh.len(), 0, "the body never ran, so it declared nothing");
 
     // A result that is not the type asked for is an error, not a panic.
     let err = vm.call_fn::<String>(&mut scope, &program, "add", (1 as INT, 2 as INT)).expect_err("an INT is not a String");
-    assert!(matches!(*err, rawr::EvalAltResult::ErrorMismatchOutputType(..)), "got {err:?}",);
+    assert!(matches!(*err, rawr_runtime::EvalAltResult::ErrorMismatchOutputType(..)), "got {err:?}",);
 
     // And a missing name still misses.
     let err = vm.call_fn::<INT>(&mut scope, &program, "nope", (1 as INT,)).expect_err("no such function");
-    assert!(matches!(*err, rawr::EvalAltResult::ErrorFunctionNotFound(..)), "got {err:?}",);
+    assert!(matches!(*err, rawr_runtime::EvalAltResult::ErrorFunctionNotFound(..)), "got {err:?}",);
 }
 
 /// The flag a host uses to decide whether a program has to be owned.
@@ -368,13 +372,13 @@ fn the_compiler_says_whether_a_program_makes_function_pointers() {
         ("fn t(x: i64) -> i64 { x } fn apply(f: fn(i64) -> i64) -> i64 { f(1) } apply(t)", true),
         ("let a = vec![1, 2]; a.iter().map(|x| x + 1).collect::<Vec<i64>>()", true),
     ] {
-        let ast = engine.compile(source).expect("must compile");
+        let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
         let program = Compiler::new().compile(&ast);
         assert_eq!(program.makes_fn_pointers(), expected, "for {source:?}",);
 
         // Read off the code, so an artifact answers the same.
         if let Ok(bytes) = program.write() {
-            let reloaded = rawr::grain::Program::read(&bytes).expect("must load");
+            let reloaded = rawr_runtime::grain::Program::read(&bytes).expect("must load");
             assert_eq!(reloaded.makes_fn_pointers(), expected, "after a round trip, for {source:?}",);
         }
     }
@@ -390,11 +394,11 @@ fn a_program_reading_caller_state_can_be_written() {
     scope.push("brightness", 5 as INT);
     scope.push("mode", "chase".to_string());
 
-    let ast = engine.compile_with_scope(&scope, source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile_with_scope(&scope, source).expect("must compile");
     let program = Compiler::new().compile(&ast);
     let bytes = program.write().expect("must be writable");
 
-    let reloaded = rawr::grain::Program::read(&bytes).expect("must load");
+    let reloaded = rawr_runtime::grain::Program::read(&bytes).expect("must load");
     let value = Vm::new(&engine).eval_with_scope(&mut scope, &reloaded).expect("must run");
 
     assert_eq!(value.as_int().unwrap(), 15);

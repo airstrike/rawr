@@ -1,7 +1,7 @@
 //! A program with one Cargo dependency and no GUI, run by the real
 //! `rawr-import` binary. It finds `rawr-import-driver` beside itself, as an
 //! install does: build it first with
-//! `cargo build -p rawr-import --features rustc-driver --bin rawr-import-driver`.
+//! `cargo build -p rawr-import-driver --features rustc-driver`.
 //! The project sits under Cargo's test directory and keeps its `target/`
 //! between runs, as a user's project does.
 
@@ -1181,6 +1181,141 @@ fn a_second_project_whose_program_has_a_module_replays_its_dependencies_from_the
     assert_eq!(shared("semver").len(), 1);
 }
 
+/// A second project on the same crates, whose own path dependency has no
+/// table yet, probes that crate alone: semver's table replays from rawr's
+/// home and the probe writes nothing of semver's (D1153.1), and the
+/// program runs. The API it reads from the tables means what a probe of
+/// every crate of the same project gives on the same home, and the round
+/// that probed reads every table at once, with no preparation again.
+#[test]
+fn a_second_project_probes_only_its_crates_with_no_table() {
+    let shared_home = crate::support::fresh("narrowed-home");
+    let projects =
+        ["first", "second"].map(|name| crate::support::fresh(format!("narrowed-{name}")));
+    for root in &projects {
+        copy(Path::new(FIXTURE), root);
+        fs::create_dir_all(root.join("nearby/src")).unwrap();
+        fs::write(
+            root.join("nearby/Cargo.toml"),
+            "[package]\nname = \"nearby\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("nearby/src/lib.rs"),
+            "pub fn label(major: u64) -> String {\n    format!(\"major {major}\")\n}\n",
+        )
+        .unwrap();
+        let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            manifest.replace(
+                "semver = \"1\"\n",
+                "semver = \"1\"\nnearby = { path = \"nearby\" }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/main.rs"),
+            "// rawr\nuse semver::Version;\n\nfn main() {\n    let version = Version::parse(\"1.2.3\").unwrap();\n    println!(\"{}\", nearby::label(version.major));\n}\n",
+        )
+        .unwrap();
+    }
+    // Run the project at `root` on `home`, and give what its API means
+    // when its runner was asked for, and its verbose report.
+    let run = |root: &Path, home: &Path| {
+        let output = crate::support::rawr_import()
+            .args(["run"])
+            .arg(root)
+            .env("RAWR_HOME", home)
+            .env("RAWR_RUNTIME_HOME", crate::support::runtime_home())
+            .env("RAWR_VERBOSE", "1")
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTFLAGS")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        assert_eq!(text(&output.stdout).trim(), "major 1");
+        let stderr = text(&output.stderr);
+        let meaning = stderr
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("rawr-import: the API means "))
+            .map(str::to_owned)
+            .expect("a verbose start says what its API means");
+        (meaning, stderr)
+    };
+    // The tables the project's probes extracted, by key: the probe records
+    // what it served beside each table it extracted, even in part.
+    let probed = |root: &Path| {
+        let mut keys = fs::read_dir(kept(root, Kept::Extraction))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                name.strip_suffix(".served").map(str::to_owned)
+            })
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        keys
+    };
+    // The key of semver's table in the shared home.
+    let semver = || {
+        fs::read_dir(home_format(&shared_home, "bindings"))
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let meta = fs::read_to_string(path.join("meta.json")).ok()?;
+                let meta = serde_json::from_str::<serde_json::Value>(&meta).ok()?;
+                (meta["crate_name"] == "semver")
+                    .then(|| path.file_name()?.to_str().map(str::to_owned))
+                    .flatten()
+            })
+            .collect::<Vec<_>>()
+    };
+    let [first, second] = &projects;
+
+    let _ = run(first, &shared_home);
+    assert_eq!(
+        probed(first).len(),
+        2,
+        "the first probe extracts both crates"
+    );
+    let semver = semver();
+    assert_eq!(semver.len(), 1, "the first run shares semver's table");
+    let (narrowed, report) = run(second, &shared_home);
+    assert!(
+        report.contains("was answered by a probe of the crates with no table")
+            && !report.contains("the narrowed probe's tables don't answer"),
+        "the narrowed probe's round reads every table:\n{report}"
+    );
+    let second_probed = probed(second);
+    assert_eq!(
+        second_probed.len(),
+        1,
+        "the second probe extracts nearby alone"
+    );
+    assert!(
+        !second_probed.contains(&semver[0]),
+        "semver's table replays from the home"
+    );
+    // The same project probed whole on the same home: with no table in the
+    // home and none of its own, the probe extracts every crate. The home's
+    // canonical copies stay, as the crates' identities name them.
+    fs::remove_dir_all(second.join("target")).unwrap();
+    fs::remove_dir_all(home_format(&shared_home, "bindings")).unwrap();
+    assert_eq!(
+        run(second, &shared_home).0,
+        narrowed,
+        "the narrowed start's API means what a probe of every crate gives"
+    );
+}
+
 /// A shared crate's table holds only what its key covers: the crates its
 /// own closure reaches. `feet` implements `From<Feet>` for `meters`'s
 /// `Meters`, which `meters::total(impl Into<Meters>)` names, but `meters`
@@ -1495,12 +1630,13 @@ fn main() {
     finish(&mut remembered);
 }
 
-/// A real adapter build reports the selected crate when its nightly API
-/// differs from the API that the project's stable compiler provides. The
-/// program prints the value, which either API's type can, so the project's
-/// `cargo check` passes and only the adapter the nightly's API shaped fails.
+/// A dependency whose build script gives a `cfg` only on a nightly
+/// toolchain, which changes its API, is compiled by rawr's nightly with the
+/// project's own output (D609.4): the adapter builds against the API the
+/// project's stable compiler sees, the program prints the stable value, and
+/// the crate's table is shared in rawr's home.
 #[test]
-fn an_adapter_build_names_a_crate_whose_api_differs_between_toolchains() {
+fn a_build_script_cfg_only_the_nightly_gives_compiles_as_the_projects_build() {
     let root = crate::support::fresh("shared-adapter-drift");
     let dependency = root.join("dependency");
     fs::create_dir_all(dependency.join("src")).unwrap();
@@ -1580,51 +1716,25 @@ fn an_adapter_build_names_a_crate_whose_api_differs_between_toolchains() {
         .env_remove("RAWR_VERBOSE")
         .output()
         .unwrap();
-    let diagnostic = text(&output.stderr);
-    assert!(!output.status.success(), "{}", text(&output.stdout));
-    assert!(
-        diagnostic.contains("the API of `adapter_drift_fixture` differs between the extraction nightly and the project's build"),
-        "{diagnostic}"
-    );
-    assert!(
-        diagnostic
-            .contains("could not compile `rawr-generated-runner-adapters-adapter_drift_fixture`"),
-        "{diagnostic}"
-    );
-    // The first failure may be a stale run in the shared nightly directory:
-    // it runs again once, silently, and the same difference after that is
-    // drift (D742), which the project's record keeps and the failure
-    // names once.
-    assert!(
-        !diagnostic.contains("running it again in rawr's nightly build"),
-        "{diagnostic}"
-    );
-    let record: serde_json::Value = serde_json::from_slice(
-        &fs::read(project.join("target/rawr/build-scripts-differ.json")).unwrap(),
-    )
-    .unwrap();
-    let drift = record
-        .as_object()
-        .unwrap()
-        .iter()
-        .find(|(package, _)| package.contains("adapter-drift-fixture"))
-        .map(|(_, seen)| seen.get("Drift").is_some());
-    assert_eq!(drift, Some(true), "{record}");
-    assert_eq!(
-        diagnostic.matches("after running it again too").count(),
-        1,
-        "{diagnostic}"
-    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout).trim(), "seven");
     let published = fs::read_dir(home_format(&home, "bindings"))
         .into_iter()
         .flatten()
         .filter_map(|entry| {
             let path = entry.ok()?.path().join("meta.json");
             let meta: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-            (meta["crate_name"] == "adapter_drift_fixture").then_some(meta)
+            // The home outlives the test, and each run commits the
+            // fixture anew: only this run's revision counts.
+            let revision = text(&revision.stdout);
+            let ours = meta["scripts"]
+                .as_object()?
+                .keys()
+                .any(|package| package.contains(revision.trim()));
+            (meta["crate_name"] == "adapter_drift_fixture" && ours).then_some(meta)
         })
         .count();
-    assert_eq!(published, 0, "a divergent API was shared");
+    assert_eq!(published, 1, "the project's API was not shared");
 }
 
 /// A dependency's build script that reads an environment variable it never

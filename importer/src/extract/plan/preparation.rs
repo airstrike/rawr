@@ -429,3 +429,76 @@ fn a_graph_with_no_library_unit_plans_no_entry() {
         .expect("the plan prepares in its reservation");
     fixture.retire();
 }
+
+/// A probe narrowed to the crates whose tables are missing extracts those
+/// alone, in the plan's order, and every crate keeps its shared key, so
+/// staging retires none of the others' tables (D1153.1).
+#[test]
+fn a_narrowed_plan_keeps_its_order_and_every_shared_key() {
+    let fixture = Fixture::open("narrow");
+    let harness = fixture.root.join("narrow");
+    fs::create_dir(&harness).expect("harness creates");
+    let crates = ["alpha", "beta", "gamma"].map(|name| {
+        unit::Output::fixture(
+            &format!("registry+https://github.com/rust-lang/crates.io-index#{name}@0.1.0"),
+            &format!("/fixture/lib{name}.rlib"),
+            name,
+            "lib",
+            "rlib",
+        )
+    });
+    let graph = unit::BuildGraph::fixture_artifacts(Box::from(crates));
+    let toolchain = fixture
+        .context
+        .cached_toolchain()
+        .expect("fixture proof is retained");
+    let plan = Plan::prepare(
+        &harness,
+        &graph,
+        toolchain.value().proof(),
+        toolchain::HOST,
+        &cargo::Limits::standard(),
+    )
+    .expect("the plan prepares");
+    let keys = plan
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.unit_key.clone(),
+                crate::extract::shared::Shared {
+                    key: format!("key-{}", entry.crate_name).into(),
+                    local: false,
+                    scripts: Box::default(),
+                    packages: Box::default(),
+                },
+            )
+        })
+        .collect();
+    let mut plan = plan.share(
+        keys,
+        Box::default(),
+        fixture.root.join("bindings"),
+        fixture.root.join("local"),
+        fixture.root.join("staged"),
+    );
+    let order = plan
+        .entries
+        .iter()
+        .map(|entry| entry.unit_correlation.clone())
+        .collect::<Vec<_>>();
+    let shared = plan
+        .shared_keys()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    plan.narrow(&[order[2].clone(), order[0].clone()]);
+    let narrowed = plan
+        .entries
+        .iter()
+        .map(|entry| entry.unit_correlation.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(narrowed, [order[0].clone(), order[2].clone()]);
+    assert_eq!(plan.shared_keys(), shared);
+    fixture.retire();
+}

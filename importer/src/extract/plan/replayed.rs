@@ -52,7 +52,7 @@ pub(super) struct Question {
     stamp: crate::bindings::Stamp,
     unit_key: Box<str>,
     aliases: Vec<String>,
-    seed: Option<Vec<Vec<String>>>,
+    seed: Option<Vec<engine::Demanded>>,
 }
 
 impl Question {

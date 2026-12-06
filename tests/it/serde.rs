@@ -1,6 +1,6 @@
 #![cfg(feature = "serde")]
 
-use rawr::{
+use rawr_runtime::{
     Dynamic, Engine, INT, Scope,
     serde::{from_dynamic, to_dynamic},
 };
@@ -8,9 +8,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-use rawr::Array;
-use rawr::FLOAT;
-use rawr::Map;
+use rawr_package::Compiler;
+use rawr_runtime::Array;
+use rawr_runtime::FLOAT;
+use rawr_runtime::Map;
 #[cfg(feature = "decimal")]
 use rust_decimal::Decimal;
 
@@ -499,7 +500,7 @@ fn test_serde_de_untagged_enum() {
 #[test]
 #[cfg(feature = "metadata")]
 fn test_serde_json() -> serde_json::Result<()> {
-    let s: rawr::ImmutableString = "hello".into();
+    let s: rawr_runtime::ImmutableString = "hello".into();
     assert_eq!(serde_json::to_string(&s).unwrap(), r#""hello""#);
 
     let mut map = Map::new();
@@ -647,7 +648,7 @@ fn nominal_values_require_an_explicit_serialization_capability() {
     let engine = Engine::new();
 
     for source in ["struct Value { inner: i64 } Value { inner: 42 }", "enum Message { Value(i64) } Message::Value(42)"] {
-        let value = engine.eval::<Dynamic>(source).unwrap();
+        let value = Compiler::new(&engine).eval::<Dynamic>(source).unwrap();
         let error = serde_json::to_string(&value).unwrap_err().to_string();
 
         assert!(error.contains("Rawr"), "{error}");

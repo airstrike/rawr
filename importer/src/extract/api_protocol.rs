@@ -46,6 +46,189 @@ fn canonical_evidence_epoch_descends_from_capture_authority() {
     assert_refused(latched.bytes(1));
 }
 
+/// bytes' `UninitSlice([MaybeUninit<u8>])`: a struct the driver marks
+/// unsized at any arguments is refused at classification, since the runner
+/// holds no value of it (#2698).
+#[test]
+fn an_unsized_struct_is_refused() {
+    let package = "root 0.1.0 (path+root)";
+    let hash = "11111111111111111111111111111111";
+    let mut definition = struct_definition(package, "root", hash, ["Slice"], []);
+    definition["shape"]["unsized_tail"] = json!(true);
+    let mut root = fragment(package, "root", Some("root"));
+    root["definitions"] = json!([definition]);
+    root["reachable"] = json!([export(
+        "root",
+        ["Slice"],
+        "type",
+        id(package, "root", hash),
+        [],
+    )]);
+    let contract = graph(std::slice::from_ref(&root), Policy::empty())
+        .classify(
+            &rawr_import_model::classify::Policy::standard(),
+            &cargo::Limits::standard(),
+        )
+        .expect("the unsized fixture classifies");
+    let kinds = contract
+        .outcomes()
+        .filter_map(|outcome| match outcome.representability() {
+            rawr_import_vocabulary::classify::representability::Representability::Rejected(
+                reason,
+            ) => Some(reason.kind()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        [rawr_import_vocabulary::classify::representability::reject::Kind::UnsizedType]
+    );
+}
+
+/// bytes' `impl From<&'static [u8]> for Bytes`: the runner makes a slice
+/// of rawr's values for one call, so an input `&'static [u8]` is refused,
+/// and `&'a [u8]` is not (#2698).
+#[test]
+fn a_static_slice_of_values_is_refused() {
+    let package = "root 0.1.0 (path+root)";
+    let mut kinds = Vec::new();
+    for lifetime in [json!({"kind":"static"}), json!({"kind":"erased"})] {
+        let hash = "22222222222222222222222222222222";
+        let mut function = function_definition(
+            package,
+            "root",
+            hash,
+            ["take"],
+            json!({"kind":"tuple", "elements":[]}),
+        );
+        function["shape"]["signature"]["inputs"] = json!([{
+            "kind":"reference",
+            "lifetime":lifetime,
+            "mutability":"shared",
+            "ty":{"kind":"slice", "element":{"kind":"primitive", "name":"u8"}}
+        }]);
+        let mut root = fragment(package, "root", Some("root"));
+        root["definitions"] = json!([function]);
+        root["reachable"] = json!([export(
+            "root",
+            ["take"],
+            "value",
+            id(package, "root", hash),
+            [],
+        )]);
+        let contract = graph(std::slice::from_ref(&root), Policy::empty())
+            .classify(
+                &rawr_import_model::classify::Policy::standard(),
+                &cargo::Limits::standard(),
+            )
+            .expect("the slice fixture classifies");
+        kinds.extend(
+            contract
+                .outcomes()
+                .map(|outcome| match outcome.representability() {
+                    rawr_import_vocabulary::classify::representability::Representability::Rejected(reason) => {
+                        Some(reason.kind())
+                    }
+                    _ => None,
+                }),
+        );
+    }
+    assert_eq!(
+        kinds,
+        [
+            Some(rawr_import_vocabulary::classify::representability::reject::Kind::ReferenceType),
+            None
+        ]
+    );
+}
+
+/// half's `impl From<u8> for bf16` beside num-traits' `NumCast::from`:
+/// core's `From` is an opaque sysroot leaf, and its path through public
+/// modules is what the member's plan is called through, so the adapter
+/// writes `<bf16 as core::convert::From<u8>>::from` (#2698).
+#[test]
+fn a_member_of_an_opaque_std_traits_impl_is_called_through_its_std_path() {
+    let package = "root 0.1.0 (path+root)";
+    let core = "sysroot core";
+    let target = "11111111111111111111111111111111";
+    let trait_id = "22222222222222222222222222222222";
+    let member = "33333333333333333333333333333333";
+    let impl_id = "44444444444444444444444444444444";
+    let mut root = fragment(package, "root", Some("root"));
+    root["handshake"]["sysroot"] = json!([{
+        "compiler_commit":COMMIT,
+        "selected_target":"aarch64-apple-darwin",
+        "crate_name":"core",
+        "stable_crate_id":stable_id(core)
+    }]);
+    let from = definition(
+        core,
+        "core",
+        trait_id,
+        ["core", "convert", "From"],
+        json!({
+            "kind":"sysroot",
+            "compiler_kind":"trait",
+            "visible_path":["core", "convert", "From"]
+        }),
+    );
+    let mut function = function_definition(
+        package,
+        "root",
+        member,
+        ["Half", "from"],
+        definition_type(package, "root", target),
+    );
+    function["shape"]["signature"]["inputs"] = json!([{"kind":"primitive", "name":"u8"}]);
+    function["owner"] = json!({"kind":"implementation", "id":id(package, "root", impl_id)});
+    root["definitions"] = json!([
+        struct_definition(package, "root", target, ["Half"], []),
+        from,
+        function,
+    ]);
+    root["implementations"] = json!([implementation_record(
+        package,
+        "root",
+        impl_id,
+        [id(package, "root", target)],
+        json!({
+            "kind":"trait",
+            "id":id(core, "core", trait_id),
+            "arguments":[
+                {"kind":"type", "ty":definition_type(package, "root", target)},
+                {"kind":"type", "ty":{"kind":"primitive", "name":"u8"}}
+            ]
+        }),
+        definition_type(package, "root", target),
+        [value_id(package, "root", member)]
+    )]);
+    root["reachable"] = json!([export(
+        "root",
+        ["Half"],
+        "type",
+        id(package, "root", target),
+        [],
+    )]);
+    let contract = graph(std::slice::from_ref(&root), Policy::empty())
+        .classify(
+            &rawr_import_model::classify::Policy::standard(),
+            &cargo::Limits::standard(),
+        )
+        .expect("the std trait fixture classifies");
+    let through = contract
+        .outcomes()
+        .flat_map(rawr_import_model::classify::Outcome::implementations)
+        .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
+        .filter_map(|outcome| match outcome.representability() {
+            rawr_import_vocabulary::classify::representability::Representability::Function(
+                plan,
+            ) => plan.signature().through_std().map(str::to_owned),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(through, ["core::convert::From"]);
+}
+
 #[test]
 fn canonical_evidence_returns_only_scalars_without_cache_publication() {
     let definition = struct_definition(
@@ -76,7 +259,7 @@ fn canonical_evidence_returns_only_scalars_without_cache_publication() {
     let mut invocations = Invocations::seal_document_with_allocation(&document, allocation)
         .expect("fixture capture seals");
     invocations.allocation.moved_document();
-    let session = crate::process::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
 
     crate::cache::reset_publications();
     let evidence = canonicalize_evidence_document(
@@ -1331,7 +1514,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
         Policy::excluding(
             key.clone(),
             "not part of the contract",
-            api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7)
+            rawr_import_vocabulary::api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7)
         )
         .cache_identity()
         .unwrap()
@@ -1351,17 +1534,15 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
     let changed_policy = Policy::excluding(
         key,
         "excluded for a different Rawr policy reason",
-        api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7),
+        rawr_import_vocabulary::api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7),
     );
     assert_ne!(policy_identity, changed_policy.cache_identity().unwrap());
     let changed = graph(std::slice::from_ref(&root), changed_policy);
     assert_eq!(excluded.canonical_bytes(), changed.canonical_bytes());
     assert_eq!(excluded.fingerprint(), changed.fingerprint());
     let standard_contract = excluded
-        .publish(crate::input::proof::Proof::fixture())
-        .expect("the first exclusion proof publishes")
         .classify(
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             &cargo::Limits::standard(),
         )
         .expect("the first exclusion policy classifies");
@@ -1370,19 +1551,17 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
             .outcomes()
             .next()
             .map(|outcome| outcome.representability()),
-        Some(crate::classify::representability::Representability::Excluded(_))
+        Some(rawr_import_vocabulary::classify::representability::Representability::Excluded(_))
     ));
     let changed_contract = changed
-        .publish(crate::input::proof::Proof::fixture())
-        .expect("the changed exclusion proof publishes")
         .classify(
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             &cargo::Limits::standard(),
         )
         .expect("the changed exclusion policy classifies");
     assert_ne!(
-        standard_contract.canonical_bytes(),
-        changed_contract.canonical_bytes()
+        standard_contract.fingerprint(),
+        changed_contract.fingerprint()
     );
     assert_ne!(
         standard_contract.fingerprint(),
@@ -1917,8 +2096,7 @@ fn canonical_rejection_fanout_charges_exact_recursive_owned_payload() {
     measured
         .clone_rejected(&rejected)
         .expect("one recursive rejection clone is measurable");
-    let items = measured.items;
-    let bytes = measured.bytes;
+    let (items, bytes) = measured.usage();
 
     let mut both = Allocation::with_limits(usize::MAX, usize::MAX);
     both.clone_rejected(&rejected)
@@ -2582,7 +2760,7 @@ fn sysroot_ingress_rejects_forged_kind_owner_and_authority_evidence() {
     );
 }
 
-fn graph(fragments: &[Value], policy: Policy) -> api::Graph<api::Captured> {
+fn graph(fragments: &[Value], policy: Policy) -> api::Graph {
     let limits = cargo::Limits::standard();
     canonicalize(
         &document(fragments),
@@ -2603,7 +2781,7 @@ fn evidence(fragments: &[Value]) -> CanonicalizationEvidence {
     let mut invocations = Invocations::seal_document_with_allocation(&document, allocation)
         .expect("the evidence fixture handshakes seal");
     invocations.allocation.moved_document();
-    let session = crate::process::EvidenceSession::new();
+    let session = rawr_import_model::classify::instrumentation::EvidenceSession::new();
     let evidence = canonicalize_evidence_document(
         document,
         invocations,
@@ -3226,7 +3404,7 @@ fn test_span() -> model::Span {
 fn assert_code<T>(result: Result<T>, expected: &'static str) {
     let error = result.err().expect("the malformed protocol must reject");
     assert!(
-        matches!(&error, Error::Extraction { code, .. } if *code == expected),
+        matches!(&error, Error::Extraction { code, .. } | Error::Api(api::Error::Extraction { code, .. }) if *code == expected),
         "expected extraction code `{expected}`, got `{error}`"
     );
 }
@@ -3244,10 +3422,10 @@ fn assert_limit<T>(result: Result<T>, expected: &'static str) {
 
 /// The only terminal canonical-account outcome is a genuine cause that
 /// latched the account; every later charge fails as the refused account.
-fn assert_refused<T>(result: Result<T>) {
-    let error = result.err().expect("a latched account must refuse");
+fn assert_refused<T, E: Into<Error>>(result: std::result::Result<T, E>) {
+    let error: Error = result.err().expect("a latched account must refuse").into();
     assert!(
-        matches!(&error, Error::Node { operation, .. } if *operation == REFUSED_ACCOUNT_OPERATION),
+        matches!(&error, Error::Api(api::Error::Refused { operation }) if *operation == REFUSED_ACCOUNT_OPERATION),
         "expected the refused canonical account, got `{error}`"
     );
 }
@@ -3331,7 +3509,7 @@ fn canonicalize_recorded(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-) -> Result<(api::Graph<api::Captured>, Allocation)> {
+) -> Result<(api::Graph, Allocation)> {
     let Invocations {
         authority,
         mut allocation,

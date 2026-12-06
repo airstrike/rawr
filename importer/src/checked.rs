@@ -26,21 +26,23 @@ pub enum Evaluation<E> {
 
 /// Evaluate or replay one exact checked-application node.
 pub fn evaluate<B, C, E>(
-    contract: &crate::Contract<crate::Classified>,
-    profile: &crate::profile::Contract,
-    facade: &crate::surface::facade::Cached,
-    snapshot: crate::surface::Snapshot,
-    execute: impl FnOnce() -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+    fresh: &crate::api::fresh::Fresh<
+        node::Evaluated<rawr_import_model::Contract<rawr_import_model::Classified>>,
+    >,
+    evaluated: &node::Evaluated<rawr_import_model::profile::Contract>,
+    facade: &crate::surface::facade::cached::Cached,
+    snapshot: rawr_import_model::surface::Snapshot,
+    execute: impl FnOnce() -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
 ) -> Result<Cached, Evaluation<E>>
 where
-    C: crate::profile::Checked,
+    C: rawr_import_model::profile::Checked,
 {
-    let profile_parent = profile
-        .node_chain()
-        .expect("the profile has no current node to check the program against");
+    let contract = fresh.value().value();
+    let profile = evaluated.value();
+    let profile_parent = evaluated.chain();
     let observations = contract
         .raw_graph()
-        .callback_observations(contract.raw_graph().freshness_fingerprint());
+        .callback_observations(fresh.freshness_fingerprint().as_bytes());
     let authority = authority(
         contract.fingerprint(),
         contract.raw_fingerprint(),
@@ -66,13 +68,13 @@ where
 /// This does not grant current authority or execute a source consumer.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn authority(
-    contract: crate::contract::fingerprint::Fingerprint,
-    graph: crate::api::Fingerprint,
-    identity: crate::profile::Identity,
-    version: crate::profile::Version,
+    contract: rawr_import_model::contract::fingerprint::Fingerprint,
+    graph: rawr_import_model::api::Fingerprint,
+    identity: rawr_import_model::profile::Identity,
+    version: rawr_import_model::profile::Version,
     rules: &[u8; 32],
-    profile_graph: crate::api::Fingerprint,
-    snapshot: crate::surface::Snapshot,
+    profile_graph: rawr_import_model::api::Fingerprint,
+    snapshot: rawr_import_model::surface::Snapshot,
     exact: Option<&[u8; 96]>,
 ) -> Result<Vec<u8>, Error> {
     assert_eq!(
@@ -113,11 +115,12 @@ impl<E> Transform<E> {
 
     /// The caller establishes current parent authority before invoking this
     /// actual source callback; captured accessors are never staged pure work.
-    pub(crate) fn capture<B, C: crate::profile::Checked>(
+    pub(crate) fn capture<B, C: rawr_import_model::profile::Checked>(
         &mut self,
-        contract: crate::contract::fingerprint::Fingerprint,
-        snapshot: crate::surface::Snapshot,
-        execute: impl FnOnce() -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
+        contract: rawr_import_model::contract::fingerprint::Fingerprint,
+        snapshot: rawr_import_model::surface::Snapshot,
+        execute: impl FnOnce()
+            -> Result<(rawr_import_model::Demand<rawr_import_model::Sealed, B>, C), E>,
     ) -> Result<Product, node::Error> {
         match execute() {
             Ok((demand, checked)) => Product::capture(&demand, &checked, contract, snapshot)
@@ -167,10 +170,10 @@ impl Cached {
     pub fn replay_demand<B>(
         &self,
         brand: B,
-        contract: &crate::Contract<crate::Classified>,
-        snapshot: crate::surface::Snapshot,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+        snapshot: rawr_import_model::surface::Snapshot,
         limits: &crate::cargo::Limits,
-    ) -> Result<crate::Demand<crate::Sealed, B>, Error> {
+    ) -> Result<rawr_import_model::Demand<rawr_import_model::Sealed, B>, Error> {
         self.product
             .value()
             .replay_demand(brand, contract, snapshot, limits)
@@ -204,11 +207,11 @@ pub(crate) struct Product {
 }
 
 impl Product {
-    pub(crate) fn capture<B, C: crate::profile::Checked>(
-        demand: &crate::Demand<crate::Sealed, B>,
+    pub(crate) fn capture<B, C: rawr_import_model::profile::Checked>(
+        demand: &rawr_import_model::Demand<rawr_import_model::Sealed, B>,
         checked: &C,
-        contract: crate::contract::fingerprint::Fingerprint,
-        snapshot: crate::surface::Snapshot,
+        contract: rawr_import_model::contract::fingerprint::Fingerprint,
+        snapshot: rawr_import_model::surface::Snapshot,
     ) -> Result<Self, Error> {
         assert!(
             demand.contract_fingerprint() == contract && demand.snapshot() == snapshot,
@@ -243,26 +246,22 @@ impl Product {
         sha2::Sha256::digest(&self.demand).into()
     }
 
-    /// Replay this demand with plans already resolved under its contract.
+    /// Replay this demand with the plans `resolution` records.
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn replay_resolved<B>(
         &self,
         brand: B,
-        contract: (crate::contract::fingerprint::Fingerprint, &node::Chain),
-        allocation: crate::contract::Allocation,
-        snapshot: crate::surface::Snapshot,
+        resolution: &rawr_import_model::surface::Resolution,
+        snapshot: rawr_import_model::surface::Snapshot,
         limits: &crate::cargo::Limits,
-        plans: Vec<crate::surface::adapter::Plan>,
-    ) -> Result<crate::Demand<crate::Sealed, B>, Error> {
-        crate::Demand::replay_resolved(
+    ) -> Result<rawr_import_model::Demand<rawr_import_model::Sealed, B>, Error> {
+        rawr_import_model::Demand::replay_resolved(
             &self.demand,
             (self.retained_items, self.retained_bytes),
             brand,
-            contract,
-            allocation,
+            resolution,
             snapshot,
             limits,
-            plans,
         )
         .map_err(Error::Surface)
     }
@@ -270,11 +269,11 @@ impl Product {
     fn replay_demand<B>(
         &self,
         brand: B,
-        contract: &crate::Contract<crate::Classified>,
-        snapshot: crate::surface::Snapshot,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+        snapshot: rawr_import_model::surface::Snapshot,
         limits: &crate::cargo::Limits,
-    ) -> Result<crate::Demand<crate::Sealed, B>, Error> {
-        crate::Demand::replay_cached(
+    ) -> Result<rawr_import_model::Demand<rawr_import_model::Sealed, B>, Error> {
+        rawr_import_model::Demand::replay_cached(
             &self.demand,
             (self.retained_items, self.retained_bytes),
             brand,
@@ -294,7 +293,11 @@ impl Product {
 
 impl node::Value for Product {
     const KIND: node::Kind = node::Kind::Checked;
-    const SCHEMA: u32 = schema(MAGIC, HEADER_BYTES, crate::surface::SURFACE_SCHEMA);
+    const SCHEMA: u32 = schema(
+        MAGIC,
+        HEADER_BYTES,
+        rawr_import_model::surface::SURFACE_SCHEMA,
+    );
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
         let length = self.encoded_len();
@@ -412,7 +415,7 @@ pub enum Error {
     Allocation,
     /// Cached symbolic demand reconstruction failed.
     #[error(transparent)]
-    Surface(#[from] crate::surface::Error),
+    Surface(#[from] rawr_import_model::surface::Error),
     /// The shared content-addressed node failed validation or storage.
     #[error("{0}")]
     Node(#[source] Box<node::Error>),
@@ -426,7 +429,10 @@ impl Error {
         // A stored product whose demand is not this contract's is a cache
         // entry from another build: preparing again rebuilds it (D744).
         matches!(self, Self::Node(error) if error.is_stale())
-            || matches!(self, Self::Surface(crate::surface::Error::Canonical))
+            || matches!(
+                self,
+                Self::Surface(rawr_import_model::surface::Error::Canonical)
+            )
     }
 }
 
@@ -468,7 +474,7 @@ mod tests {
     #[test]
     fn a_checked_format_change_gives_its_entries_another_key() {
         use super::{schema, HEADER_BYTES, MAGIC};
-        const SURFACE: u32 = crate::surface::SURFACE_SCHEMA;
+        const SURFACE: u32 = rawr_import_model::surface::SURFACE_SCHEMA;
 
         let current = key::<Product>();
         assert!(current == key::<Moved<{ schema(MAGIC, HEADER_BYTES, SURFACE) }>>());
@@ -485,7 +491,7 @@ mod tests {
     struct Checked;
     struct Definition;
 
-    impl crate::profile::Checked for Checked {
+    impl rawr_import_model::profile::Checked for Checked {
         fn profile_fingerprint(&self) -> [u8; 32] {
             [0x63; 32]
         }
@@ -495,43 +501,43 @@ mod tests {
         }
     }
 
-    impl crate::profile::Definition<Checked> for Definition {
-        fn identity(&self) -> crate::profile::Identity {
-            crate::profile::Identity::new("rawr.checked.fixture")
+    impl rawr_import_model::profile::Definition<Checked> for Definition {
+        fn identity(&self) -> rawr_import_model::profile::Identity {
+            rawr_import_model::profile::Identity::new("rawr.checked.fixture")
         }
 
-        fn version(&self) -> crate::profile::Version {
-            crate::profile::Version::new(1)
+        fn version(&self) -> rawr_import_model::profile::Version {
+            rawr_import_model::profile::Version::new(1)
         }
 
         fn classify(
             &self,
-            _graph: &crate::api::Graph<crate::api::Extracted>,
-            _output: &mut crate::profile::contract::Builder<'_>,
-        ) -> Result<(), crate::profile::Error> {
+            _graph: &rawr_import_model::api::Graph,
+            _output: &mut rawr_import_model::profile::contract::Builder<'_>,
+        ) -> Result<(), rawr_import_model::profile::Error> {
             Ok(())
         }
 
         fn demand(
             &self,
-            _contract: &crate::profile::Contract,
+            _contract: &rawr_import_model::profile::Contract,
             _checked: &Checked,
-            _output: &mut crate::profile::demand::Builder<'_>,
-        ) -> Result<(), crate::profile::Error> {
+            _output: &mut rawr_import_model::profile::demand::Builder<'_>,
+        ) -> Result<(), rawr_import_model::profile::Error> {
             Ok(())
         }
 
         fn generate(
             &self,
-            _demand: &crate::profile::Demand,
-            _output: &mut crate::profile::demand::Generator<'_>,
-        ) -> Result<(), crate::profile::Error> {
+            _demand: &rawr_import_model::profile::Demand,
+            _output: &mut rawr_import_model::profile::demand::Generator<'_>,
+        ) -> Result<(), rawr_import_model::profile::Error> {
             Ok(())
         }
     }
 
-    fn snapshot(limits: &crate::cargo::Limits) -> crate::surface::Snapshot {
-        let mut builder = crate::surface::Snapshot::builder(limits);
+    fn snapshot(limits: &crate::cargo::Limits) -> rawr_import_model::surface::Snapshot {
+        let mut builder = rawr_import_model::surface::Snapshot::builder(limits);
         builder
             .entry("/fixture/Cargo.toml")
             .expect("the checked snapshot entry is bounded");
@@ -542,23 +548,23 @@ mod tests {
     }
 
     fn demand(
-        contract: &crate::Contract<crate::Classified>,
-        source: crate::surface::Snapshot,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+        source: rawr_import_model::surface::Snapshot,
         limits: &crate::cargo::Limits,
-    ) -> crate::Demand<crate::Sealed, ()> {
+    ) -> rawr_import_model::Demand<rawr_import_model::Sealed, ()> {
         let identity = contract
             .outcomes()
             .find(|outcome| outcome.representability().is_demandable())
             .expect("the checked fixture has a demandable outcome")
             .identity()
-            .clone();
+            .to_identity();
         let mut compiler = contract
             .compiler((), source, limits)
             .expect("the checked fixture compiler starts");
         compiler
             .require(
                 contract.outcome(&identity).unwrap(),
-                crate::surface::Origin::checked("/fixture/main.rs", 0, 4)
+                rawr_import_model::surface::Origin::checked("/fixture/main.rs", 0, 4)
                     .expect("the checked fixture origin is bounded"),
             )
             .expect("the checked fixture demand is admitted");
@@ -568,11 +574,11 @@ mod tests {
     #[test]
     fn owned_checked_authority_preserves_canonical_bytes_and_rejects_graph_drift() {
         let limits = crate::cargo::Limits::standard();
-        let graph = crate::test_fixture::graph();
-        let profile = crate::profile::classify(&Definition, &graph)
+        let graph = rawr_import_model::test_fixture::graph();
+        let profile = rawr_import_model::profile::classify(&Definition, &graph)
             .expect("the checked authority profile classifies");
         let contract = graph
-            .classify(&crate::classify::Policy::standard(), &limits)
+            .classify(&rawr_import_model::classify::Policy::standard(), &limits)
             .expect("the checked authority fixture classifies");
         let source = snapshot(&limits);
         let authority = super::authority(
@@ -584,9 +590,11 @@ mod tests {
             profile.graph_fingerprint(),
             source,
             Some(
-                &contract
-                    .raw_graph()
-                    .callback_observations(contract.raw_graph().freshness_fingerprint()),
+                &contract.raw_graph().callback_observations(
+                    crate::input::proof::Proof::fixture()
+                        .fingerprint()
+                        .as_bytes(),
+                ),
             ),
         )
         .expect("owned checked identity prepares");
@@ -598,9 +606,11 @@ mod tests {
         expected.extend_from_slice(source.as_bytes());
         expected.push(1);
         expected.extend_from_slice(
-            &contract
-                .raw_graph()
-                .callback_observations(contract.raw_graph().freshness_fingerprint()),
+            &contract.raw_graph().callback_observations(
+                crate::input::proof::Proof::fixture()
+                    .fingerprint()
+                    .as_bytes(),
+            ),
         );
         assert_eq!(authority, expected);
         let mut foreign = *profile.graph_fingerprint().as_bytes();
@@ -614,7 +624,7 @@ mod tests {
                 profile.identity(),
                 profile.version(),
                 profile.rules_digest(),
-                crate::api::Fingerprint::from_bytes(foreign),
+                rawr_import_model::api::Fingerprint::from_bytes(foreign),
                 source,
                 None,
             )
@@ -630,8 +640,8 @@ mod tests {
     #[test]
     fn checked_transform_preserves_typed_source_failure_and_cache_failure() {
         let limits = crate::cargo::Limits::standard();
-        let contract = crate::test_fixture::graph()
-            .classify(&crate::classify::Policy::standard(), &limits)
+        let contract = rawr_import_model::test_fixture::graph()
+            .classify(&rawr_import_model::classify::Policy::standard(), &limits)
             .expect("the checked transform fixture classifies");
         let source = snapshot(&limits);
         let mut transform = super::Transform::new();
@@ -659,8 +669,8 @@ mod tests {
     #[test]
     fn checked_product_roundtrips_and_rejects_framing_drift() {
         let limits = crate::cargo::Limits::standard();
-        let contract = crate::test_fixture::graph()
-            .classify(&crate::classify::Policy::standard(), &limits)
+        let contract = rawr_import_model::test_fixture::graph()
+            .classify(&rawr_import_model::classify::Policy::standard(), &limits)
             .expect("the checked fixture classifies");
         let source = snapshot(&limits);
         let product = Product::capture(
@@ -702,26 +712,29 @@ mod tests {
         .expect("the checked DAG context seals");
         let parent =
             crate::node::Chain::fixture(context).expect("the checked DAG fixture parent validates");
-        let graph = crate::test_fixture::graph().with_node_chain_for_test(parent);
-        let profile =
-            crate::profile::classify(&Definition, &graph).expect("the checked profile classifies");
+        let graph = crate::api::fresh::Fresh::fixture(
+            rawr_import_model::test_fixture::graph(),
+            Some(parent),
+        );
+        let profile = crate::profile::cached::classify(&Definition, &graph)
+            .expect("the checked profile classifies");
         let contract = graph
-            .classify(&crate::classify::Policy::standard(), &limits)
+            .classify_evaluated(&rawr_import_model::classify::Policy::standard(), &limits)
             .expect("the checked generic contract classifies");
-        let facade = crate::surface::facade::Plan::encode_cached(&contract)
+        let facade = crate::surface::facade::cached::Cached::encode(contract.value())
             .expect("the checked facade seals");
         let source = snapshot(&limits);
         let executions = AtomicUsize::new(0);
 
         let evaluate = || {
             executions.fetch_add(1, Ordering::Relaxed);
-            Ok::<_, ()>((demand(&contract, source, &limits), Checked))
+            Ok::<_, ()>((demand(contract.value().value(), source, &limits), Checked))
         };
         let cold_started = Instant::now();
         let cold: Cached = super::evaluate(&contract, &profile, &facade, source, evaluate)
             .expect("the cold checked node publishes");
         let cold_demand = cold
-            .replay_demand((), &contract, source, &limits)
+            .replay_demand((), contract.value().value(), source, &limits)
             .expect("the cold checked demand replays");
         let cold_elapsed = cold_started.elapsed();
         assert_eq!(cold.checked_fingerprint(), [0x63; 32]);
@@ -730,11 +743,11 @@ mod tests {
         let warm_started = Instant::now();
         let warm: Cached = super::evaluate(&contract, &profile, &facade, source, || {
             executions.fetch_add(1, Ordering::Relaxed);
-            Ok::<_, ()>((demand(&contract, source, &limits), Checked))
+            Ok::<_, ()>((demand(contract.value().value(), source, &limits), Checked))
         })
         .expect("the warm checked node validates");
         let warm_demand = warm
-            .replay_demand((), &contract, source, &limits)
+            .replay_demand((), contract.value().value(), source, &limits)
             .expect("the warm checked demand replays");
         let warm_elapsed = warm_started.elapsed();
         assert_eq!(executions.load(Ordering::Relaxed), 1);

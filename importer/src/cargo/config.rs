@@ -17,6 +17,8 @@ use crate::{Error, Result};
 
 pub(crate) mod env;
 pub(crate) mod projection;
+#[cfg(feature = "rustc-driver")]
+mod rustflags;
 
 const MAX_ENVIRONMENT_ENTRIES: usize = 4_096;
 const MAX_ENVIRONMENT_BYTES: usize = 256 * 1024 * 1024;
@@ -48,7 +50,19 @@ const WRAPPER_ENVIRONMENT: [&str; 4] = [
 pub(crate) const LOADER_PATH: &str = "LD_LIBRARY_PATH";
 const INTERNAL_ENVIRONMENT_PREFIX: &str = "RAWR_IMPORT_";
 const UNSTABLE_ENVIRONMENT_PREFIX: &str = "CARGO_UNSTABLE_";
-pub(crate) const INTERNAL_ALIAS: &str = "__rawr_internal";
+pub const INTERNAL_ALIAS: &str = "__rawr_internal";
+/// The name generated code reaches rawr's runtime crate by (D1168.3).
+pub const RUNTIME_ALIAS: &str = "__rawr_runtime";
+/// rawr's runtime crate, a dependency of `rawr` in its `runtime` directory.
+pub const RUNTIME_PACKAGE: &str = "rawr-runtime";
+/// The name generated code reaches rawr's package tier by (D1168.3).
+pub const PACKAGE_ALIAS: &str = "__rawr_package";
+/// rawr's package tier, a dependency of `rawr` in its `package` directory.
+pub const PACKAGE_TIER: &str = "rawr-package";
+/// rawr's compiler crates between the runtime and `rawr`, which `rawr`
+/// depends on and a runner reaches only through it, the package tier
+/// beside its alias (D1168.3).
+pub(crate) const COMPILER_PACKAGES: &[&str] = &["rawr-resolve", "rawr-lower", PACKAGE_TIER];
 
 type EnvironmentValue = (Box<str>, Box<str>);
 
@@ -301,7 +315,7 @@ impl Role {
     /// The stable canonical role spelling used by content identities.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Library => "library",
+            Self::Library => rawr_import_model::api::LIBRARY,
             Self::Runtime => "runtime",
             Self::Compiler => "compiler",
         }
@@ -429,7 +443,8 @@ impl Dependency {
         // `rawr run` does for a program without dependencies.
         // `browser-debugger` is the browser universe's debugger build's
         // alone (D1071).
-        let debugger = crate::universe::debugged().then(|| Box::<str>::from("browser-debugger"));
+        let debugger = rawr_import_vocabulary::universe::debugged()
+            .then(|| Box::<str>::from("browser-debugger"));
         let features: Box<[Box<str>]> = debugger
             .into_iter()
             .chain(["debugging", "rust-import", "std"].map(Box::<str>::from))
@@ -1029,7 +1044,10 @@ impl Provenance {
         let mut env_sources = Vec::new();
         for candidate in &candidates {
             if matches!(candidate.state, State::Present(_)) {
-                let bytes = read_config(&candidate.path, crate::process::TAIL_BYTES)?;
+                let bytes = read_config(
+                    &candidate.path,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
+                )?;
                 // A byte is a conservative upper bound for every retained TOML
                 // node and byte.  Prove the complete owned DOM before parsing.
                 let mut document = parse_config(&candidate.path, &bytes)?;
@@ -1162,7 +1180,10 @@ impl Provenance {
         self.projection
             .revalidate(&self.environment, command, limits)?;
         for candidate in &self.candidates {
-            let current = candidate_state(&candidate.path, crate::process::TAIL_BYTES)?;
+            let current = candidate_state(
+                &candidate.path,
+                rawr_import_vocabulary::limits::process::TAIL_BYTES,
+            )?;
             let equal = match (&candidate.state, current) {
                 (State::Absent, State::Absent) => true,
                 (State::Present(expected), State::Present(actual)) => *expected == actual,
@@ -1187,34 +1208,67 @@ impl Provenance {
     }
 
     /// [`Self::command_environment`] for the check whose units extraction
-    /// reads, with rawr's own driver as the rustc wrapper when generated
-    /// crates are `recorded` (D866): it records their native instances of
-    /// marked generics and runs rustc itself for every other unit, so no
-    /// other unit's fingerprint or output changes. The user's wrappers are
-    /// refused ([`validate_config_authority`]), so it is the only one.
+    /// reads, with rawr's own driver as the rustc wrapper: it records the
+    /// native instances of marked generics of the generated crates
+    /// `recorded` (D866) and the calls of the crates `called` (D1131.1),
+    /// gives a unit each build-script output of `scripts` (a
+    /// [`rawr_import_model::record::script_entry`] and its value) in place of the
+    /// nightly's (D609.4), and runs rustc itself for every other unit, so no
+    /// other unit's fingerprint or output changes. Every unit goes through
+    /// it, so the note of a replayed output is always its last compile's.
+    /// The user's wrappers are refused ([`validate_config_authority`]), so
+    /// it is the only one.
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn recording_environment(
         &self,
         target_dir: &Path,
         native: &impl ToolPaths,
         recorded: &[PathBuf],
+        called: &[PathBuf],
+        scripts: &[(String, String)],
     ) -> Result<Box<[(OsString, OsString)]>> {
         let environment = self.command_environment(target_dir, native)?;
-        if recorded.is_empty() {
-            return Ok(environment);
-        }
-        let roots = recorded
-            .iter()
-            .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
-            .map(|root| root.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let roots = |crates: &[PathBuf]| {
+            crates
+                .iter()
+                .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
+                .collect::<Vec<_>>()
+        };
+        let joined = |roots: &[PathBuf]| {
+            roots
+                .iter()
+                .map(|root| root.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let mut environment = environment.into_vec();
         environment.push((
             OsString::from("RUSTC_WRAPPER"),
             native.driver().as_os_str().to_owned(),
         ));
-        environment.push((OsString::from(crate::record::ROOTS), OsString::from(roots)));
+        for (entry, script) in scripts {
+            environment.push((OsString::from(entry), OsString::from(script)));
+        }
+        if !recorded.is_empty() {
+            environment.push((
+                OsString::from(rawr_import_model::record::ROOTS),
+                OsString::from(joined(&roots(recorded))),
+            ));
+        }
+        if !called.is_empty() {
+            let called = roots(called);
+            environment.push((
+                OsString::from(rawr_import_model::record::CALLS),
+                OsString::from(joined(&called)),
+            ));
+            // Each unit's own entry, which its env dep-info tracks.
+            for root in &called {
+                environment.push((
+                    OsString::from(rawr_import_model::record::calls_entry(root)),
+                    OsString::from("1"),
+                ));
+            }
+        }
         Ok(environment.into_boxed_slice())
     }
 
@@ -1587,7 +1641,7 @@ fn validated_alias(alias: &str) -> Result<Box<str>> {
 }
 
 fn validated_library_alias(alias: &str) -> Result<Box<str>> {
-    if alias == INTERNAL_ALIAS {
+    if alias == INTERNAL_ALIAS || alias == RUNTIME_ALIAS || alias == PACKAGE_ALIAS {
         return Err(Error::Request {
             reason: format!("the dependency name `{alias}` is reserved by rawr").into_boxed_str(),
         });

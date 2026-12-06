@@ -3,12 +3,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::identity::Authority;
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::identity::Authority;
+use rawr_import_vocabulary::api::{ledger, model};
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -52,6 +52,7 @@ fn reexports_keep_alias_evidence_while_sysroot_support_stays_leaf_only() {
     let selected_target = resolution.target().to_owned();
     let graph = rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes");
+    let graph = graph.into_value();
 
     let point = imported(&graph, "geometry", &["Point"]);
     let point_aliases = point.aliases().collect::<Vec<_>>();
@@ -155,7 +156,8 @@ fn reexports_keep_alias_evidence_while_sysroot_support_stays_leaf_only() {
     // The fixtures' own implementations keep their members. The sysroot's
     // are support, leaves with none.
     let sysroot_owned =
-        |implementation: &rawr_import::api::model::Implementation| match implementation.self_type()
+        |implementation: &rawr_import_vocabulary::api::model::Implementation| match implementation
+            .self_type()
         {
             model::Type::Definition { id, .. } => {
                 matches!(id.unit().authority(), Authority::Sysroot(_))
@@ -176,7 +178,7 @@ fn reexports_keep_alias_evidence_while_sysroot_support_stays_leaf_only() {
 }
 
 fn imported<'a>(
-    graph: &'a rawr_import::api::Graph<rawr_import::api::Extracted>,
+    graph: &'a rawr_import_model::api::Graph,
     root: &str,
     expected_path: &[&str],
 ) -> &'a ledger::Export {
@@ -197,7 +199,7 @@ fn imported<'a>(
 }
 
 fn request(project: &Project, limits: &Limits) -> rawr_import::cargo::Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the test environment is sealable");

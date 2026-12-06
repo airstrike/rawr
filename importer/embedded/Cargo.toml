@@ -1,0 +1,13 @@
+[package]
+name = "rawr-host-sources"
+version = "0.5.24"
+rust-version = "1.91.0"
+edition = "2024"
+publish = false
+description = "The Rawr sources an installed rawr-import carries: the host a generated harness builds against and the driver's sources"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+build = "build.rs"
+
+[build-dependencies]
+sha2 = "0.10"

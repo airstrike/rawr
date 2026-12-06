@@ -4,28 +4,27 @@
 <p class="lede">What each part of rawr needs and which platforms work.</p>
 <h2 id="status">Status</h2>
 <p>rawr is pre-alpha. Its API, commands and error codes may change.</p>
-<p>rawr supports part of Rust. The <a href="/docs/reference/overview">Overview</a> lists what works today. If rawr runs code with a different result than Rust, or rejects Rust it says it supports, report it on <a href="https://github.com/airstrike/rawr/issues">GitHub</a> with a small reproduction.</p>
+<p>rawr supports part of Rust. The <a href="/docs/reference/overview">Overview</a> lists what works. If rawr runs code with a different result than Rust, or rejects Rust it says it supports, report it on <a href="https://github.com/airstrike/rawr/issues">GitHub</a> with a small reproduction.</p>
 
 <h2 id="toolchains">Toolchains and platforms</h2>
 <table class="wide">
   <tr><th>Part</th><th>Needs</th><th>Tested on</th></tr>
   <tr><td>The <code>rawr</code> crate</td><td>Rust 1.95 or newer.</td><td>macOS and Linux.</td></tr>
   <tr><td>The <code>rawr</code> command</td><td>Nothing for the prebuilt binary. Rust 1.95 or newer to build it from source.</td><td>macOS. Linux on x86_64 in CI. Windows is best effort.</td></tr>
-  <tr><td>rawr-import</td><td>64-bit macOS or 64-bit Linux, rustup, and a nightly from <code>nightly-2026-07-11</code> through <code>nightly-2026-11-02</code> with the <code>rustc-dev</code> and <code>rust-src</code> components, which rawr-import installs through rustup the first time it needs them. It uses the nightly the project names, as rustup picks it (<code>cargo +nightly</code>, <code>RUSTUP_TOOLCHAIN</code>, an override or <code>rust-toolchain.toml</code>), or <code>nightly-2026-07-11</code> when the project names none or names a stable or beta release. A project it runs builds with the project&rsquo;s own toolchain, Rust 1.95 or newer.</td><td>Apple Silicon Macs. Linux on x86_64 in CI.</td></tr>
-  <tr><td><code>rawr-macros</code></td><td>Rust 1.95 or newer. It installs from git and isn&rsquo;t on crates.io yet.</td><td>macOS.</td></tr>
-  <tr><td><code>rawr-reload</code></td><td>Rust 1.95 or newer. It has no dependencies. It installs from git and isn&rsquo;t on crates.io yet.</td><td>macOS.</td></tr>
+  <tr><td>rawr-import</td><td>64-bit macOS or 64-bit Linux, rustup, and a nightly from <code>nightly-2026-07-11</code> through <code>nightly-2026-11-02</code> with the <code>rustc-dev</code> and <code>rust-src</code> components. rawr-import installs these components through rustup when needed. It uses the nightly the project names, as rustup picks it (<code>cargo +nightly</code>, <code>RUSTUP_TOOLCHAIN</code>, an override or <code>rust-toolchain.toml</code>), or <code>nightly-2026-07-11</code> when the project names none or names a stable or beta release. A project it runs builds with the project&rsquo;s own toolchain, Rust 1.95 or newer.</td><td>Apple Silicon Macs. Linux on x86_64 in CI.</td></tr>
+  <tr><td><code>rawr-macros</code></td><td>Rust 1.95 or newer. Install it from git.</td><td>macOS.</td></tr>
+  <tr><td><code>rawr-reload</code></td><td>Rust 1.95 or newer. It has no dependencies. Install it from git.</td><td>macOS.</td></tr>
 </table>
 <p>One command installs prebuilt <code>rawr</code> and rawr-import:</p>
 <div class="block"><pre><code>curl -LsSf https://rawr.airstrike.fyi/install.sh | sh</code></pre></div>
-<p>The prebuilt <code>rawr-import-driver</code> is for <code>nightly-2026-07-11</code>. For another nightly, rawr-import builds a driver once, the first time a project uses that nightly, and keeps it in rawr&rsquo;s home. The range&rsquo;s end moves forward as nightly does: CI builds the driver on each day&rsquo;s nightly and moves it to the newest one that works. <a href="/docs/imports#toolchain">Imports</a> says how.</p>
+<p>The prebuilt <code>rawr-import-driver</code> is for <code>nightly-2026-07-11</code>. For another nightly, rawr-import builds a driver once, the first time a project uses that nightly, and keeps it in rawr&rsquo;s home. <a href="/docs/imports#toolchain">Imports</a> says how.</p>
 <p>Each release on <a href="https://github.com/airstrike/rawr/releases">GitHub</a> carries archives for macOS on Apple Silicon and Intel, Linux on x86_64 and aarch64, and Windows on x86_64. <a href="/docs/start#install">Start</a> gives the other ways to install.</p>
 
 <h2 id="platforms">Platforms</h2>
 <p>rawr-import runs on 64-bit macOS and on 64-bit Linux.</p>
 <p>On Linux it covers x86_64 and aarch64, with glibc or musl. The prebuilt Linux binaries need glibc 2.35 or newer. On musl, build from source.</p>
 <p>Every change to rawr runs rawr-import on x86_64 Linux in CI, with a project that has a Cargo dependency.</p>
-<p>rawr-import hasn&rsquo;t been tried by hand on Linux yet. If it fails there, report it on <a href="https://github.com/airstrike/rawr/issues">GitHub</a>.</p>
-<p>Windows is best effort. The <code>rawr</code> command builds for it, and <code>irm https://rawr.airstrike.fyi/install.ps1 | iex</code> installs it. rawr-import isn&rsquo;t built for Windows yet, so a program with dependencies doesn&rsquo;t run there. No one has tried rawr on Windows yet. If it fails, report it on <a href="https://github.com/airstrike/rawr/issues">GitHub</a>.</p>
+<p>Windows support covers the <code>rawr</code> command. Install it with <code>irm https://rawr.airstrike.fyi/install.ps1 | iex</code>. rawr-import has no Windows build. Programs that need rawr-import cannot run there.</p>
 <p>Other systems, such as FreeBSD, aren&rsquo;t supported.</p>
 <p>The MCP server&rsquo;s window screenshot and its input tools need macOS. They need no Screen Recording or Accessibility permission.</p>
 </article>

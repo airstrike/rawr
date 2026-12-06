@@ -74,7 +74,7 @@ pub(super) fn home() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cargo")))
         .unwrap_or_default();
-    rawr_import::store::home(&cargo_home)
+    rawr_location::env::home_in(&cargo_home)
 }
 
 impl Build {
@@ -107,21 +107,21 @@ impl Build {
 
     /// Build the runner and pack it with the page, unless the page has it.
     pub(super) fn run(&mut self) -> Result<Built, Error> {
-        let runner = self.runner.join(rawr_import::universe::RUNNER);
+        let runner = self.runner.join(rawr_import::universe::delivery::RUNNER);
         let _ = std::fs::remove_file(&runner);
         let executable = std::env::current_exe().map_err(|source| Error::Spawn {
             program: "rawr-import".to_owned(),
             source,
         })?;
         let mut command = Command::new(executable);
-        rawr::project::cargo::features::Selection::selected().hand(&mut command);
+        rawr_runtime::features::Selection::selected().hand(&mut command);
         rawr_cli::color::hand(&mut command);
         let status = command
             .arg("run")
             .arg(&self.location)
             .env("CARGO_BUILD_TARGET", TARGET)
             .env("CARGO_TARGET_DIR", &self.cargo)
-            .env(rawr_import::universe::DIRECTORY, &self.runner)
+            .env(rawr_import::universe::delivery::DIRECTORY, &self.runner)
             .status()
             .map_err(|source| Error::Spawn {
                 program: "rawr-import run".to_owned(),
@@ -180,7 +180,7 @@ impl Build {
         }
         // A runner with the browser debugger pauses inside page callbacks
         // only through glue that enters them on a stack JSPI suspends.
-        if rawr_import::universe::debugged() {
+        if rawr_import_vocabulary::universe::debugged() {
             let glue = self.site.join(GLUE);
             let text = std::fs::read_to_string(&glue).map_err(file(&glue))?;
             let entered = callbacks::enter(&text).ok_or(Error::Glue)?;

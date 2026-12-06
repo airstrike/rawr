@@ -4,8 +4,8 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::Catalog;
-use crate::api::model;
-use crate::surface::identity;
+use rawr_import_vocabulary::api::model;
+use rawr_import_vocabulary::surface::identity;
 
 /// Raw input supplied by the consuming resolver, after lexical name resolution.
 /// This does not infer a prelude from the source edition.
@@ -21,13 +21,13 @@ pub struct Request {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum Prelude {
     Disabled,
-    Active { module: identity::Definition },
+    Active { module: rawr_identity::Definition },
 }
 
 /// The source resolver's exact trait identity and its resolved public Rust path.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Import {
-    pub definition: identity::Definition,
+    pub definition: rawr_identity::Definition,
     pub path: Box<[Box<str>]>,
 }
 
@@ -54,7 +54,7 @@ pub enum Error {
 impl Catalog<'_> {
     /// Locate metadata for an explicitly active core/std prelude. Calling this
     /// does not establish that the original source has that prelude in scope.
-    pub fn prelude(&self, krate: &str, edition: &str) -> Option<identity::Definition> {
+    pub fn prelude(&self, krate: &str, edition: &str) -> Option<rawr_identity::Definition> {
         let mut result = None;
         for prelude in self
             .partitions
@@ -62,7 +62,7 @@ impl Catalog<'_> {
             .flat_map(|partition| partition.preludes.iter())
         {
             if prelude.module.unit().crate_name() == krate && prelude.edition.as_ref() == edition {
-                let id = identity::Definition::of(&prelude.module);
+                let id = identity::of(&prelude.module);
                 if result.is_some_and(|previous| previous != id) {
                     return None;
                 }
@@ -104,8 +104,7 @@ impl Catalog<'_> {
                 .values()
                 .flat_map(|partition| partition.preludes.iter())
                 .filter(|prelude| {
-                    identity::Definition::of(&prelude.module) == *module
-                        && prelude.edition == request.edition
+                    identity::of(&prelude.module) == *module && prelude.edition == request.edition
                 })
                 .collect::<Vec<_>>();
             if matching.is_empty() || matching.iter().any(|prelude| *prelude != matching[0]) {

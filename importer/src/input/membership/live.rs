@@ -152,13 +152,13 @@ impl Identity {
 }
 
 /// Acquire the exact native manifest query. A manifest is a manifest-class
-/// read bound to the physical `process::TAIL_BYTES`, never to the
+/// read bound to the physical `rawr_import_vocabulary::limits::process::TAIL_BYTES`, never to the
 /// configurable manifest target. The result has no decoder/constructor path
 /// from a serialized EOF assertion.
 pub(super) fn manifest(path: &[u8], budget: &mut Budget<'_>) -> Result<Acquired> {
     file::acquire(
         path,
-        crate::process::TAIL_BYTES,
+        rawr_import_vocabulary::limits::process::TAIL_BYTES,
         budget,
         &mut native::System::default(),
     )

@@ -1,6 +1,6 @@
 use crate::p2;
 
-use rawr_import::classify::representability::Representability;
+use rawr_import_vocabulary::classify::representability::Representability;
 
 #[test]
 fn real_symbolic_selectors_are_exact_and_never_create_authority() {
@@ -13,10 +13,13 @@ fn real_symbolic_selectors_are_exact_and_never_create_authority() {
     ));
     assert_eq!(
         contract
-            .select(function.identity(), function.identity().selector().clone())
+            .select(
+                &function.identity().to_identity(),
+                function.identity().selector().clone()
+            )
             .expect("the exact function selector is valid")
             .as_ref(),
-        Some(function.identity())
+        Some(&function.identity().to_identity())
     );
 
     // A struct with a private field stays, readable through its public
@@ -31,25 +34,28 @@ fn real_symbolic_selectors_are_exact_and_never_create_authority() {
         .find(|outcome| matches!(outcome.representability(), Representability::Rejected(_)))
         .expect("the facade has a rejected item");
     assert!(contract
-        .select(record.identity(), record.identity().selector().clone())
+        .select(
+            &record.identity().to_identity(),
+            record.identity().selector().clone()
+        )
         .expect("rejected selection remains a closed lookup")
         .is_none());
 
     for outcome in contract.outcomes() {
         for associated in outcome
             .implementations()
-            .flat_map(rawr_import::classify::ImplementationOutcome::associated)
+            .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
             .filter(|associated| associated.representability().is_demandable())
         {
             assert_eq!(
                 contract
                     .select(
-                        associated.identity(),
+                        &associated.identity().to_identity(),
                         associated.identity().selector().clone(),
                     )
                     .expect("an admitted associated selector is valid")
                     .as_ref(),
-                Some(associated.identity())
+                Some(&associated.identity().to_identity())
             );
         }
     }

@@ -20,6 +20,11 @@ thread_local! {
     static FIXTURE_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
+/// The generator the owner fixture's request is for, whose runner the
+/// pipeline's fixture renders.
+const GENERATOR: rawr_import_model::generator::Version =
+    rawr_import_model::generator::Version::new(1, 0);
+
 /// Gallery's prior harness lock holds 345 packages, 338 of them from crates.io,
 /// in 85,521 bytes; this many synthetic registry packages renders about that.
 const GALLERY_REGISTRY: usize = 340;
@@ -150,7 +155,7 @@ fn complete_owner_node_reuses_without_children_or_mutating_bundle() {
     let cold_api = cold
         .publish(&limits)
         .expect("current owner publishes the real API");
-    let api_identity = *cold_api.fingerprint().as_bytes();
+    let api_identity = *cold_api.value().fingerprint().as_bytes();
     drop(scope);
     let cold_metrics = cold_metrics.snapshot().unwrap();
     assert_eq!(
@@ -197,7 +202,7 @@ fn complete_owner_node_reuses_without_children_or_mutating_bundle() {
         api_count(&warm_metrics, crate::metrics::NodeEvent::ValidatedHit),
         1
     );
-    assert_eq!(warm_api.fingerprint().as_bytes(), &api_identity);
+    assert_eq!(warm_api.value().fingerprint().as_bytes(), &api_identity);
     assert_eq!(
         snapshot(&bundle),
         before,
@@ -415,14 +420,14 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
         .unwrap();
     prepared.pin_live_last_good().unwrap();
     let api = cold.publish(&limits).unwrap();
-    let api_content = api.node_chain().unwrap().parent().content();
-    let api_semantics = api.semantic_fingerprint();
+    let api_content = api.api_chain().unwrap().parent().content();
+    let api_semantics = api.value().semantic_fingerprint();
     let source = api_source(&limits);
     let adapter = api_adapter();
     let completed = crate::composition::evaluate_retained_semantic(
         api,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
         |contract, _, _| {
@@ -501,30 +506,42 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
         repaired_api,
         None,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("protected rebuild must reuse the checked source")
-        },
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked,
+            ),
+            (),
+        > { panic!("protected rebuild must reuse the checked source") },
     )
     .unwrap();
     assert_eq!(
-        completed.contract.raw_graph().semantic_fingerprint(),
+        completed
+            .contract
+            .value()
+            .value()
+            .raw_graph()
+            .semantic_fingerprint(),
         api_semantics
     );
-    let repaired_api_identity = completed.contract.raw_fingerprint();
+    let repaired_api_identity = completed.contract.value().value().raw_fingerprint();
     assert!(completed
         .contract
-        .node_chain()
-        .unwrap()
+        .value()
+        .chain()
         .parent()
         .read_set()
         .contains(repair_action));
     assert!(!completed
         .contract
-        .node_chain()
-        .unwrap()
+        .value()
+        .chain()
         .parent()
         .read_set()
         .contains(action));
@@ -576,23 +593,30 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
     assert_eq!(warm.node().content().digest(), repair_content);
     assert_eq!(warm.node().value().completed_identity(), &repair_completion);
     let warm_api = warm.publish(&limits).unwrap();
-    assert_eq!(warm_api.fingerprint(), repaired_api_identity);
+    assert_eq!(warm_api.value().fingerprint(), repaired_api_identity);
     assert_eq!(
-        warm_api.node_chain().unwrap().parent().content(),
+        warm_api.api_chain().unwrap().parent().content(),
         api_content
     );
-    assert_eq!(warm_api.semantic_fingerprint(), api_semantics);
+    assert_eq!(warm_api.value().semantic_fingerprint(), api_semantics);
     let recorder = crate::metrics::recorder::Recorder::transform_at(100_000, 1).unwrap();
     let scope = recorder.scope().unwrap();
     let completed = crate::composition::evaluate_retained_semantic(
         warm_api,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("warm current graph must reuse the checked source")
-        },
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked,
+            ),
+            (),
+        > { panic!("warm current graph must reuse the checked source") },
     )
     .unwrap();
     drop(scope);
@@ -1134,8 +1158,8 @@ struct Suffix {
 
 fn derived_suffix(
     completed: crate::composition::Completed<crate::checked::Retained>,
-    adapter: &crate::profile::trusted::Adapter<ApiProfile>,
-    source: crate::surface::Snapshot,
+    adapter: &rawr_import_model::profile::trusted::Adapter<ApiProfile>,
+    source: rawr_import_model::surface::Snapshot,
     limits: &Limits,
     expect: Expect,
     owner: node::ActionKey,
@@ -1149,51 +1173,57 @@ fn derived_suffix(
         checked,
     } = completed;
     assert_eq!(
-        contract.raw_fingerprint(),
-        profile.graph_fingerprint(),
+        contract.value().value().raw_fingerprint(),
+        profile.value().graph_fingerprint(),
         "profile is rebound to the exact current API"
     );
     let generated =
         crate::composition::profile::prepare_retained(adapter, &profile, &checked).unwrap();
-    let symbolic = checked
-        .replay_demand((), &contract, source, limits)
-        .unwrap()
-        .with_trusted_runner(false, &facade, &contract)
-        .unwrap();
+    let symbolic = crate::surface::runner::Selection::trusted(
+        checked
+            .replay_demand((), contract.value().value(), source, limits)
+            .unwrap(),
+        false,
+        &facade,
+        contract.value(),
+    )
+    .unwrap();
     let contents = [
-        contract.node_chain().unwrap().parent().content(),
-        profile.node_chain().unwrap().parent().content(),
+        contract.value().chain().parent().content(),
+        profile.chain().parent().content(),
         facade.node_chain().parent().content(),
         owned_identity(&checked.product).1,
         owned_identity(&generated.demand).1,
         owned_identity(&generated.generated).1,
     ];
     let actions = [
-        contract.node_chain().unwrap().parent().action(),
-        profile.node_chain().unwrap().parent().action(),
+        contract.value().chain().parent().action(),
+        profile.chain().parent().action(),
         facade.node_chain().parent().action(),
         owned_identity(&checked.product).0,
         owned_identity(&generated.demand).0,
         owned_identity(&generated.generated).0,
     ];
     let mut semantic = [[0; 32]; 8];
-    semantic[0] = *contract.fingerprint().as_bytes();
-    semantic[1] = *profile.rules_digest();
+    semantic[0] = *contract.value().value().fingerprint().as_bytes();
+    semantic[1] = *profile.value().rules_digest();
     semantic[2] = checked.checked_fingerprint();
     semantic[3] = *generated.demand_digest();
     semantic[4] = *generated.fingerprint();
     drop(scope);
     // Ordinary callbacks can observe exact identity even when the separately
     // audited source path reuses all of its semantic products.
-    let observed_raw = *contract.raw_fingerprint().as_bytes();
+    let observed_raw = *contract.value().value().raw_fingerprint().as_bytes();
     let ordinary = crate::checked::evaluate(&contract, &profile, &facade, source, || {
         Ok::<_, ()>((
             contract
+                .value()
+                .value()
                 .compiler((), source, limits)
                 .unwrap()
                 .seal()
                 .unwrap(),
-            RawChecked(*contract.raw_fingerprint().as_bytes()),
+            RawChecked(*contract.value().value().raw_fingerprint().as_bytes()),
         ))
     })
     .unwrap();
@@ -1202,15 +1232,20 @@ fn derived_suffix(
     let native = contract.into_native_proof();
     let exact_input = *native.fingerprint().as_bytes();
     semantic[5] = *native.native().unwrap().as_bytes();
-    let request = symbolic
-        .request_retained(
-            native,
-            generated,
-            crate::supervisor::Owner::new().revision().unwrap(),
-        )
-        .unwrap();
+    let request = crate::bridge::GenerationRequestKey::retained(
+        symbolic,
+        native,
+        generated,
+        rawr_import_model::supervisor::Owner::new()
+            .revision()
+            .unwrap(),
+        GENERATOR,
+    )
+    .unwrap();
     semantic[6] = *request.build_request_key().as_bytes();
-    let manifest = request.generate().unwrap();
+    let manifest = request
+        .generate(crate::bridge::fixture_generator(GENERATOR))
+        .unwrap();
     semantic[7] = manifest.generated_manifest().digest();
     let files = manifest
         .files
@@ -1363,32 +1398,32 @@ fn assert_suffix_hits(recorder: crate::metrics::recorder::Recorder, runner_reuse
 }
 
 struct ApiProfile;
-impl crate::profile::trusted::Operations for ApiProfile {
-    fn classify<P: crate::api::Phase>(
+impl rawr_import_model::profile::trusted::Operations for ApiProfile {
+    fn classify(
         &self,
-        _: &crate::api::Graph<P>,
-        _: &mut crate::profile::contract::Builder<'_, P>,
-    ) -> std::result::Result<(), crate::profile::Error> {
+        _: &rawr_import_model::api::Graph,
+        _: &mut rawr_import_model::profile::contract::Builder<'_>,
+    ) -> std::result::Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
     fn demand(
         &self,
-        _: crate::profile::trusted::Contract<'_>,
-        _: crate::profile::trusted::Checked<'_>,
-        _: &mut crate::profile::demand::Builder<'_>,
-    ) -> std::result::Result<(), crate::profile::Error> {
+        _: rawr_import_model::profile::trusted::Contract<'_>,
+        _: rawr_import_model::profile::trusted::Checked<'_>,
+        _: &mut rawr_import_model::profile::demand::Builder<'_>,
+    ) -> std::result::Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
     fn generate(
         &self,
-        _: crate::profile::trusted::Demand<'_>,
-        _: &mut crate::profile::demand::Generator<'_>,
-    ) -> std::result::Result<(), crate::profile::Error> {
+        _: rawr_import_model::profile::trusted::Demand<'_>,
+        _: &mut rawr_import_model::profile::demand::Generator<'_>,
+    ) -> std::result::Result<(), rawr_import_model::profile::Error> {
         Ok(())
     }
 }
 struct RawChecked([u8; 32]);
-impl crate::profile::Checked for RawChecked {
+impl rawr_import_model::profile::Checked for RawChecked {
     fn profile_fingerprint(&self) -> [u8; 32] {
         self.0
     }
@@ -1398,7 +1433,7 @@ impl crate::profile::Checked for RawChecked {
 }
 
 struct ApiChecked;
-impl crate::profile::Checked for ApiChecked {
+impl rawr_import_model::profile::Checked for ApiChecked {
     fn profile_fingerprint(&self) -> [u8; 32] {
         [9; 32]
     }
@@ -1406,17 +1441,17 @@ impl crate::profile::Checked for ApiChecked {
         &[9; 32]
     }
 }
-fn api_adapter() -> crate::profile::trusted::Adapter<ApiProfile> {
-    crate::profile::trusted::Adapter::trusted(
+fn api_adapter() -> rawr_import_model::profile::trusted::Adapter<ApiProfile> {
+    rawr_import_model::profile::trusted::Adapter::trusted(
         ApiProfile,
-        crate::profile::Identity::new("api.continuation.fixture"),
-        crate::profile::Version::new(1),
+        rawr_import_model::profile::Identity::new("api.continuation.fixture"),
+        rawr_import_model::profile::Version::new(1),
         false,
     )
     .semantic_api()
 }
-fn api_source(limits: &Limits) -> crate::surface::Snapshot {
-    let mut source = crate::surface::Snapshot::builder(limits);
+fn api_source(limits: &Limits) -> rawr_import_model::surface::Snapshot {
+    let mut source = rawr_import_model::surface::Snapshot::builder(limits);
     source.entry("/fixture/Cargo.toml").unwrap();
     source.file("/fixture/main.rs", b"let value = 1;").unwrap();
     source.seal().unwrap()
@@ -1459,7 +1494,7 @@ fn retained_api_composes_actual_owner_then_reuses_without_children() {
         api,
         None,
         &adapter,
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         source,
         &limits,
         |contract, _, _| {
@@ -1500,17 +1535,24 @@ fn retained_api_composes_actual_owner_then_reuses_without_children() {
             warm,
             None,
             &adapter,
-            &crate::classify::Policy::standard(),
+            &rawr_import_model::classify::Policy::standard(),
             source,
             &limits,
-            |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-                panic!("warm source must not run")
-            },
+            |_,
+             _,
+             _|
+             -> std::result::Result<
+                (
+                    rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                    ApiChecked,
+                ),
+                (),
+            > { panic!("warm source must not run") },
         )
         .unwrap();
         assert_eq!(
-            warm.contract.fingerprint(),
-            completed.contract.fingerprint()
+            warm.contract.value().value().fingerprint(),
+            completed.contract.value().value().fingerprint()
         );
         assert_eq!(
             warm.checked.checked_payload(),
@@ -1539,12 +1581,12 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
         context: context.clone(),
         attestation: context.cached_toolchain().unwrap(),
     };
-    let policy = crate::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let adapter = api_adapter();
     let source = api_source(&limits);
     // This owner exposes no demandable item; plan round trips are covered
     // by the composition fixture (`resolved_plans_replay_like_the_contract`).
-    let seal = |contract: &crate::Contract<crate::Classified>, source| {
+    let seal = |contract: &rawr_import_model::Contract<rawr_import_model::Classified>, source| {
         contract
             .compiler((), source, &limits)
             .unwrap()
@@ -1592,13 +1634,17 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
         |contract, _, _| Ok::<_, ()>((seal(contract, source), ApiChecked)),
     )
     .unwrap();
-    let cold = checked
-        .replay_demand((), &contract, source, &limits)
-        .unwrap()
-        .with_trusted_runner(true, &facade, &contract)
-        .unwrap();
-    crate::composition::record_resolved(&contract, &cold, &adapter, &policy).unwrap();
-    let plans = serde_json::to_vec(cold.adapter_plans()).unwrap();
+    let cold = crate::surface::runner::Selection::trusted(
+        checked
+            .replay_demand((), contract.value().value(), source, &limits)
+            .unwrap(),
+        true,
+        &facade,
+        contract.value(),
+    )
+    .unwrap();
+    crate::composition::record_resolved(&contract, cold.demand(), &adapter, &policy).unwrap();
+    let plans = serde_json::to_vec(cold.demand().adapter_plans()).unwrap();
     let native = contract.into_native_proof();
     let request = || {
         let mut request = Fixture::request(&root, context.environment().clone());
@@ -1623,21 +1669,30 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
             panic!("unchanged inputs reuse the resolved demand");
         };
         eprintln!("resolved warm hit: {:?}", started.elapsed());
-        assert_eq!(warm.demand.canonical_bytes(), cold.canonical_bytes());
-        assert_eq!(warm.demand.fingerprint(), cold.fingerprint());
         assert_eq!(
-            warm.demand.contract_fingerprint(),
-            cold.contract_fingerprint()
+            warm.demand.demand().canonical_bytes(),
+            cold.demand().canonical_bytes()
         );
         assert_eq!(
-            warm.demand.cached_retained_usage(),
-            cold.cached_retained_usage()
+            warm.demand.demand().fingerprint(),
+            cold.demand().fingerprint()
         );
         assert_eq!(
-            serde_json::to_vec(warm.demand.adapter_plans()).unwrap(),
+            warm.demand.demand().contract_fingerprint(),
+            cold.demand().contract_fingerprint()
+        );
+        assert_eq!(
+            warm.demand.demand().cached_retained_usage(),
+            cold.demand().cached_retained_usage()
+        );
+        assert_eq!(
+            serde_json::to_vec(warm.demand.demand().adapter_plans()).unwrap(),
             plans
         );
-        assert_eq!(warm.profile.rules_digest(), profile.rules_digest());
+        assert_eq!(
+            warm.profile.value().rules_digest(),
+            profile.value().rules_digest()
+        );
         assert_eq!(warm.facade.bytes(), facade.bytes());
         assert_eq!(warm.checked.checked_payload(), checked.checked_payload());
         assert_eq!(warm.native.fingerprint(), native.fingerprint());
@@ -1646,13 +1701,17 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
             native.native().unwrap().as_bytes()
         );
         assert!(warm.native.watch().eq(native.watch()));
-        let (warm, cold) = (warm.demand.into_request(), cold.into_request());
+        let warm = warm
+            .demand
+            .into_request(Some(warm.facade.node_chain()))
+            .unwrap();
+        let cold = cold.into_request(Some(facade.node_chain())).unwrap();
         assert_eq!(
-            crate::bridge::generate::semantic_digest(&warm).unwrap(),
-            crate::bridge::generate::semantic_digest(&cold).unwrap()
+            crate::bridge::semantic_digest(&warm).unwrap(),
+            crate::bridge::semantic_digest(&cold).unwrap()
         );
         // A changed Rawr source (a new demand) misses and keeps the full path.
-        let mut edit = crate::surface::Snapshot::builder(&limits);
+        let mut edit = rawr_import_model::surface::Snapshot::builder(&limits);
         edit.entry("/fixture/Cargo.toml").unwrap();
         edit.file("/fixture/main.rs", b"let value = 2;").unwrap();
         assert!(resolve(retain(request(), no_cold), edit.seal().unwrap()).is_err());
@@ -1685,7 +1744,7 @@ fn a_forged_stale_profile_entry_panics_in_the_warm_launch() {
         context: context.clone(),
         attestation: context.cached_toolchain().unwrap(),
     };
-    let policy = crate::classify::Policy::standard();
+    let policy = rawr_import_model::classify::Policy::standard();
     let adapter = api_adapter();
     let source = api_source(&limits);
     let mut retain = |request, script| {
@@ -1710,7 +1769,7 @@ fn a_forged_stale_profile_entry_panics_in_the_warm_launch() {
             &policy,
             source,
             &limits,
-            |contract: &crate::Contract<crate::Classified>, _, _| {
+            |contract: &rawr_import_model::Contract<rawr_import_model::Classified>, _, _| {
                 Ok::<_, ()>((
                     contract
                         .compiler((), source, &limits)
@@ -1724,13 +1783,18 @@ fn a_forged_stale_profile_entry_panics_in_the_warm_launch() {
         .unwrap()
     };
     let completed = complete(retain(request, script));
-    let cold = completed
-        .checked
-        .replay_demand((), &completed.contract, source, &limits)
-        .unwrap()
-        .with_trusted_runner(true, &completed.facade, &completed.contract)
+    let cold = crate::surface::runner::Selection::trusted(
+        completed
+            .checked
+            .replay_demand((), completed.contract.value().value(), source, &limits)
+            .unwrap(),
+        true,
+        &completed.facade,
+        completed.contract.value(),
+    )
+    .unwrap();
+    crate::composition::record_resolved(&completed.contract, cold.demand(), &adapter, &policy)
         .unwrap();
-    crate::composition::record_resolved(&completed.contract, &cold, &adapter, &policy).unwrap();
     drop((completed, cold));
     let request = || {
         let mut request = Fixture::request(&root, context.environment().clone());
@@ -1832,12 +1896,19 @@ fn retained_api_rejects_owner_drift_before_source_callback() {
     assert!(crate::composition::evaluate_api(
         api,
         &api_adapter(),
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         api_source(&limits),
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("owner drift must reject before whole source callback")
-        }
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked
+            ),
+            (),
+        > { panic!("owner drift must reject before whole source callback") }
     )
     .is_err());
     drop(context);
@@ -1876,12 +1947,19 @@ fn retained_api_rejects_foreign_composition_context() {
     assert!(crate::composition::evaluate_api(
         api,
         &api_adapter(),
-        &crate::classify::Policy::standard(),
+        &rawr_import_model::classify::Policy::standard(),
         api_source(&limits),
         &limits,
-        |_, _, _| -> std::result::Result<(crate::Demand<crate::Sealed, ()>, ApiChecked), ()> {
-            panic!("foreign account must reject before callback")
-        }
+        |_,
+         _,
+         _|
+         -> std::result::Result<
+            (
+                rawr_import_model::Demand<rawr_import_model::Sealed, ()>,
+                ApiChecked
+            ),
+            (),
+        > { panic!("foreign account must reject before callback") }
     )
     .is_err());
     drop(context);

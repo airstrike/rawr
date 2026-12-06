@@ -1,7 +1,7 @@
 use crate::p4;
 
-use rawr_import::classify::representability::Representability;
-use rawr_import::surface::callable::{shared, Class};
+use rawr_import_vocabulary::classify::representability::Representability;
+use rawr_import_vocabulary::surface::callable::{shared, Class};
 
 #[test]
 fn real_static_fn_and_fn_mut_use_closed_epoch_owned_classes() {

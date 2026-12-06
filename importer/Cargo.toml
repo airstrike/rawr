@@ -15,7 +15,6 @@ default = []
 rustc-driver = [
     "unicode-hosts",
     "unicode-names",
-    "dep:rmp-serde",
     "dep:serde_stacker",
     "serde_json/unbounded_depth",
 ]
@@ -25,15 +24,7 @@ unicode-hosts = ["dep:icu_collections", "dep:icu_normalizer", "dep:idna_adapter"
 # Unicode identifier classes for package, target and feature names (`xid`).
 # Every command that reads manifests has it; a project's runner does not.
 unicode-names = ["dep:unicode-ident"]
-test-fixtures = ["unicode-hosts", "unicode-names"]
-# Embed the Rawr source tree a generated harness builds against, so an
-# installed `rawr` never reads a development checkout.
-embedded-host = []
-
-[[bin]]
-name = "rawr-import-driver"
-path = "src/driver.rs"
-required-features = ["rustc-driver"]
+test-fixtures = ["unicode-hosts", "unicode-names", "rawr-import-model/test-fixtures"]
 
 [dependencies]
 anstream = { version = "1.0.0", default-features = false }
@@ -48,9 +39,11 @@ idna_adapter = { version = "1.2.2", default-features = false, features = ["compi
 memchr = { version = "2", default-features = false, features = ["std"] }
 rawr-location = { path = "../location" }
 rawr-canonical = { path = "../canonical" }
+rawr-identity = { path = "../identity" }
+rawr-import-model = { path = "model" }
+rawr-import-vocabulary = { path = "vocabulary" }
 rawr-toml = { path = "../toml" }
-# The driver's D711 step-0 std catalog (`--std-catalog-pack`) only.
-rmp-serde = { version = "1.3.1", optional = true }
+rawr-std-table = { path = "../std-table" }
 semver = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -79,13 +72,14 @@ rustix = { version = "1.1.4", features = ["event", "fs", "net", "process", "term
 [target.'cfg(not(windows))'.dependencies]
 sha2 = { version = "0.10", features = ["asm"] }
 
-[build-dependencies]
-sha2 = "0.10"
-
 [dev-dependencies]
 # The crate's own tests read manifests as every command does, so a focused
 # `cargo test -p rawr-import` needs no flags.
 rawr-import = { path = ".", features = ["unicode-hosts", "unicode-names"] }
+# The model's fixtures (`test_fixture`, the carrier's and the profiles').
+rawr-import-model = { path = "model", features = ["test-fixtures"] }
+# The test store (`env::isolate_for_tests`), kept out of the real home.
+rawr-location = { path = "../location", features = ["test-fixtures"] }
 nix = { version = "0.27.1", features = ["fs", "poll", "process", "signal", "socket", "time", "user"] }
 form_urlencoded = "=1.2.3"
 idna = { version = "=1.1.0", default-features = false, features = ["std", "compiled_data"] }

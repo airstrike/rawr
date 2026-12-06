@@ -10,6 +10,7 @@ use crate::metrics;
 pub(crate) mod account;
 pub(crate) mod codec;
 mod content;
+mod evaluated;
 mod key;
 pub(crate) mod read_set;
 pub(crate) mod replay;
@@ -17,16 +18,20 @@ pub(crate) mod staging;
 
 pub use crate::store::bundle::Corruption;
 pub use content::{Chain, ContentRef, Parent, Receipt, Validated};
+pub use evaluated::Evaluated;
 pub use key::{ActionKey, Digest, ExecutionKey, LookupKey};
 pub use read_set::{Fragment, ReadSetProof};
 
 pub(crate) const STORAGE_SCHEMA: u16 = 4;
 pub(crate) const STORAGE_DIRECTORY: &str = "0004";
 
-/// An executed value's schema with the versions its execution key carries
-/// folded in. A store entry whose schema differs from the current one was
-/// written by a rawr whose classifier, generator, protocol or codec differs,
-/// so no current lookup can reach it and the store evicts it (#577).
+/// An executed value's schema with the format versions its execution key
+/// carries folded in. A store entry whose schema differs from the current
+/// one was written by a rawr whose classifier, protocol or codec differs, so
+/// no current lookup can reach it and the store evicts it (#577). A version
+/// that only says what an entry is for, as the generator's, is no format:
+/// the key holds it and the schema doesn't, so its old entries go by the
+/// bind, settle, idle and size rules (D1179).
 pub(crate) const fn reader_schema(codec: u32, versions: &[u32]) -> u32 {
     let mut hash = fold(0x811c_9dc5, &codec.to_le_bytes());
     let mut index = 0;
@@ -1331,6 +1336,11 @@ fn terminal_replay_failure(error: &Error) -> bool {
         }
         Error::Importer(error) => match error.as_ref() {
             crate::Error::Node { source, .. } => terminal_replay_failure(source),
+            // A graph whose ledgers don't hold together is a miss; a
+            // refused account, an allocator failure or a limit stays one.
+            crate::Error::Api(error) => {
+                !matches!(error, rawr_import_model::api::Error::Extraction { .. })
+            }
             crate::Error::Io { source, .. } => source.kind() != std::io::ErrorKind::NotFound,
             crate::Error::Allocation { .. }
             | crate::Error::Limit { .. }
@@ -1349,10 +1359,13 @@ fn terminal_replay_failure(error: &Error) -> bool {
             | crate::Error::Path { .. }
             | crate::Error::Schema { .. }
             | crate::Error::Changed { .. }
+            | crate::Error::Unanswered
             | crate::Error::ResolutionDrift { .. }
             | crate::Error::Invariant { .. }
             | crate::Error::Input { .. }
-            | crate::Error::Extraction { .. } => false,
+            | crate::Error::Extraction { .. }
+            | crate::Error::Classify(_)
+            | crate::Error::Profile(_) => false,
         },
         Error::CandidateCorrupt(_)
         | Error::Shape(_)
@@ -1449,6 +1462,12 @@ impl From<Corruption> for Error {
 impl From<crate::Error> for Error {
     fn from(error: crate::Error) -> Self {
         Self::Importer(Box::new(error))
+    }
+}
+
+impl From<rawr_import_model::api::Error> for Error {
+    fn from(error: rawr_import_model::api::Error) -> Self {
+        crate::Error::from(error).into()
     }
 }
 

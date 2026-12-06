@@ -12,13 +12,13 @@
 
 use std::sync::Arc;
 
-use crate::api;
-use crate::api::ledger;
-use crate::api::model;
 use crate::cargo;
 use crate::Result;
+use rawr_import_model::api;
+use rawr_import_vocabulary::api::ledger;
+use rawr_import_vocabulary::api::model;
 
-use super::{raw_pair, Allocation, Catalog, EvidenceCategory, SealMode};
+use super::{Allocation, Catalog, EvidenceCategory, SealMode};
 
 /// What a candidate's graph holds beside its invocations, and the encoding
 /// of its raw body, which the context and the invocations frame. Its parts
@@ -46,46 +46,48 @@ impl Settled {
         context: &api::Context,
         allocation: &mut Allocation,
         seal: SealMode<'_>,
-    ) -> Result<api::Graph<api::Captured>> {
+    ) -> Result<api::Graph> {
         allocation.category(EvidenceCategory::Raw);
-        let (canonical, semantic) = raw_pair(context, &invocations, &self.body, allocation)?;
-        // Each encoding is its head, then the body after its opening brace.
-        let head = api::frame::Head::new(Some(3), canonical.len() + 1 - self.body.len());
-        let raw = api::Graph::raw_pair(
-            canonical,
-            semantic,
-            context.resolution_universe(),
-            Some(head),
-            Arc::clone(&self.places),
-        );
+        let count = invocations.len();
+        let raw = allocation.lend(|account| {
+            api::Raw::encode(
+                context,
+                invocations,
+                &self.body,
+                Arc::clone(&self.places),
+                account,
+            )
+        })?;
+        allocation.raw_canonical_bytes(raw.canonical().len());
         allocation.category(EvidenceCategory::Graph);
         allocation.final_graph(
-            invocations.len(),
+            count,
             self.definitions.len(),
             self.paths.len(),
             self.implementations.len(),
             self.support.len(),
             self.anonymous.len(),
         );
+        let home = crate::store::api_home();
+        let ledgers = api::Ledgers {
+            definitions: Arc::clone(&self.definitions),
+            exports: Arc::clone(&self.paths),
+            implementations: Arc::clone(&self.implementations),
+            scalar_predicate_proofs: Arc::clone(&self.scalar_predicate_proofs),
+            support: Arc::clone(&self.support),
+            anonymous: Arc::clone(&self.anonymous),
+            index: Arc::clone(&self.index),
+        };
         let seal_graph = || {
-            api::Graph::seal_with_raw(
-                invocations,
-                Arc::clone(&self.definitions),
-                Arc::clone(&self.paths),
-                Arc::clone(&self.implementations),
-                Arc::clone(&self.scalar_predicate_proofs),
-                Arc::clone(&self.support),
-                Arc::clone(&self.anonymous),
-                Arc::clone(&self.index),
-                raw,
-                allocation,
-            )
+            allocation
+                .lend(|account| api::Graph::seal_with_raw(raw, ledgers, &home, account))
+                .map_err(crate::Error::from)
         };
         match seal {
             SealMode::Direct => seal_graph(),
             #[cfg(feature = "rustc-driver")]
             SealMode::Evidence(session) => session.observe_inline(
-                crate::process::EvidenceInlineStage::GraphSealing,
+                rawr_import_model::classify::instrumentation::EvidenceInlineStage::GraphSealing,
                 seal_graph,
             ),
             #[cfg(not(feature = "rustc-driver"))]

@@ -1,0 +1,12 @@
+[package]
+name = "marked-ticker-grown"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ticker = { path = "ticker" }
+semver = "1"
+
+# Its own workspace: it is not a member of Rawr's.
+[workspace]

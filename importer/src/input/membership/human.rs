@@ -38,7 +38,7 @@ pub(super) enum Mismatch {
 
 impl<'projection> Expected<'projection> {
     /// `output_limit` is physical: the retained `cargo package` stdout is
-    /// captured under `process::CAPTURE_BYTES`, and an expected
+    /// captured under `rawr_import_vocabulary::limits::process::CAPTURE_BYTES`, and an expected
     /// rendering longer than the captured bound can never match, so it is
     /// refused.
     pub(super) fn from_projection(

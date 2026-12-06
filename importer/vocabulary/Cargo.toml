@@ -1,0 +1,28 @@
+[package]
+name = "rawr-import-vocabulary"
+version = "0.5.24"
+rust-version = "1.91.0"
+edition = "2024"
+publish = false
+description = "The importer vocabulary rawr's lowering and resolver read"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+# Only one rawr-import-vocabulary is ever in a build, and its build script
+# hands its digest to rawr-package's (`DEP_RAWR_IMPORT_VOCABULARY_DIGEST`).
+links = "rawr_import_vocabulary"
+
+[dependencies]
+rawr-identity = { path = "../../identity" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+thiserror = "2"
+
+# Assembly SHA-256 needs an assembler the MSVC toolchain lacks, so Windows
+# hashes in Rust.
+[target.'cfg(not(windows))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
+
+[dev-dependencies]
+# std_binding's tests read the std table.
+rawr-std-table = { path = "../../std-table" }

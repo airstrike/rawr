@@ -10,9 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The source directories of the crates that make up rawr's binaries.
-const SHIPPED: [&str; 10] = [
+const SHIPPED: [&str; 11] = [
     "src",
     "importer/src",
+    "importer/generate/src",
     "import-cli/src",
     "cli/src",
     "watch/src",

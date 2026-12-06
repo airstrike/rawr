@@ -1,13 +1,14 @@
-use rawr::{Engine, INT};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, INT};
 
 #[test]
 fn test_comments() {
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<INT>("let x = 42; x // I am a single line comment, yay!").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let x = 42; x // I am a single line comment, yay!").unwrap(), 42);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let /* I am a
@@ -20,11 +21,11 @@ fn test_comments() {
         42
     );
 
-    engine.run("/* Hello world */").unwrap();
+    Compiler::new(&engine).run("/* Hello world */").unwrap();
 
-    let _ = engine.run(" /**\n\u{1680}  */");
+    let _ = Compiler::new(&engine).run(" /**\n\u{1680}  */");
 
-    let _ = engine.compile("fn/*").unwrap_err();
+    let _ = Compiler::new(&engine).compile("fn/*").unwrap_err();
 }
 
 #[cfg(feature = "metadata")]
@@ -32,7 +33,7 @@ fn test_comments() {
 fn test_comments_doc() {
     let engine = Engine::new();
 
-    engine
+    Compiler::new(&engine)
         .compile(
             "
                 ///////////////

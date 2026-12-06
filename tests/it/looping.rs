@@ -1,11 +1,14 @@
-use rawr::{Engine, INT, ParseErrorType, resolve::Error};
+use rawr_package::Compiler;
+use rawr_resolve::Error;
+use rawr_resolve::compile;
+use rawr_runtime::{Engine, INT};
 
 #[test]
 fn test_loop() {
     let engine = Engine::new();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut x = 0;
@@ -29,7 +32,7 @@ fn test_loop() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut found = 0;
@@ -47,8 +50,8 @@ fn test_loop() {
     );
 
     let outside_loop = |script: &str| {
-        let err = engine.compile(script).expect_err(script);
-        matches!(err.err_type(), ParseErrorType::Resolution(Error::UnsupportedNominalSyntax { construct, .. }) if construct.message() == "`break` or `continue` outside a loop is not supported")
+        let err = Compiler::new(&engine).compile(script).expect_err(script);
+        matches!(err.kind(), compile::Kind::Resolution(Error::UnsupportedNominalSyntax { construct, .. }) if construct.message() == "`break` or `continue` outside a loop is not supported")
     };
 
     assert!(outside_loop("let x = 0; break;"));
@@ -65,7 +68,7 @@ fn test_loop_expression() {
 
     // `break` with a value ends a `loop`, as in Rust, not a `while` (E0571).
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut x = 0;
@@ -84,7 +87,7 @@ fn test_loop_expression() {
 
     engine.set_allow_loop_expressions(false);
 
-    let _ = engine
+    let _ = Compiler::new(&engine)
         .eval::<INT>(
             "
 				let mut x = 0;

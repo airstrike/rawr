@@ -279,9 +279,9 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 0usize] { [] }
                 }
-                impl ::rawr::plugin::PluginFunc for Token {
-                    #[inline(always)] fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
-                        Ok(::rawr::Dynamic::from(do_nothing()))
+                impl ::rawr_runtime::plugin::PluginFunc for Token {
+                    #[inline(always)] fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
+                        Ok(::rawr_runtime::Dynamic::from(do_nothing()))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -291,8 +291,8 @@ mod generate_tests {
                 }
                 #[allow(unused)]
                 #[doc(hidden)]
-                #[inline(always)] pub fn dynamic_result_fn() -> ::rawr::plugin::RawrResult {
-                    Ok(::rawr::Dynamic::from(do_nothing()))
+                #[inline(always)] pub fn dynamic_result_fn() -> ::rawr_runtime::plugin::RawrResult {
+                    Ok(::rawr_runtime::Dynamic::from(do_nothing()))
                 }
             }
         };
@@ -321,11 +321,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: usize", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<usize>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for Token {
+                impl ::rawr_runtime::plugin::PluginFunc for Token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<usize>();
-                        Ok(::rawr::Dynamic::from(do_something(arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(do_something(arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -335,8 +335,8 @@ mod generate_tests {
                 }
                 #[allow(unused)]
                 #[doc(hidden)]
-                #[inline(always)] pub fn dynamic_result_fn(x: usize) -> ::rawr::plugin::RawrResult {
-                    Ok(::rawr::Dynamic::from(do_something(x)))
+                #[inline(always)] pub fn dynamic_result_fn(x: usize) -> ::rawr_runtime::plugin::RawrResult {
+                    Ok(::rawr_runtime::Dynamic::from(do_something(x)))
                 }
             }
         };
@@ -351,7 +351,7 @@ mod generate_tests {
     #[test]
     fn one_arg_fn_with_context() {
         let input_tokens: TokenStream = quote! {
-            pub fn do_something(context: ::rawr::NativeCallContext, x: usize) {}
+            pub fn do_something(context: ::rawr_runtime::NativeCallContext, x: usize) {}
         };
 
         let expected_tokens = quote! {
@@ -365,11 +365,11 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: usize", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<usize>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for Token {
+                impl ::rawr_runtime::plugin::PluginFunc for Token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<usize>();
-                        Ok(::rawr::Dynamic::from(do_something(context.unwrap(), arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(do_something(context.unwrap(), arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -379,8 +379,8 @@ mod generate_tests {
                 }
                 #[allow(unused)]
                 #[doc(hidden)]
-                #[inline(always)] pub fn dynamic_result_fn(context: ::rawr::NativeCallContext, x: usize) -> ::rawr::plugin::RawrResult {
-                    Ok(::rawr::Dynamic::from(do_something(context, x)))
+                #[inline(always)] pub fn dynamic_result_fn(context: ::rawr_runtime::NativeCallContext, x: usize) -> ::rawr_runtime::plugin::RawrResult {
+                    Ok(::rawr_runtime::Dynamic::from(do_something(context, x)))
                 }
             }
         };
@@ -441,7 +441,7 @@ mod generate_tests {
     #[test]
     fn return_dynamic() {
         let input_tokens: TokenStream = quote! {
-            pub fn return_dynamic() -> (((rawr::Dynamic))) {
+            pub fn return_dynamic() -> (((rawr_runtime::Dynamic))) {
                 ().into()
             }
         };
@@ -454,13 +454,13 @@ mod generate_tests {
                 pub struct Token();
                 #[doc(hidden)]
                 impl Token {
-                    pub const PARAM_NAMES: &'static [&'static str] = &["rawr::Dynamic"];
+                    pub const PARAM_NAMES: &'static [&'static str] = &["rawr_runtime::Dynamic"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 0usize] { [] }
                 }
-                impl ::rawr::plugin::PluginFunc for Token {
+                impl ::rawr_runtime::plugin::PluginFunc for Token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
-                        Ok(::rawr::Dynamic::from(return_dynamic()))
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
+                        Ok(::rawr_runtime::Dynamic::from(return_dynamic()))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -470,8 +470,8 @@ mod generate_tests {
                 }
                 #[allow(unused)]
                 #[doc(hidden)]
-                #[inline(always)] pub fn dynamic_result_fn() -> ::rawr::plugin::RawrResult {
-                    Ok(::rawr::Dynamic::from(return_dynamic()))
+                #[inline(always)] pub fn dynamic_result_fn() -> ::rawr_runtime::plugin::RawrResult {
+                    Ok(::rawr_runtime::Dynamic::from(return_dynamic()))
                 }
             }
         };
@@ -495,11 +495,11 @@ mod generate_tests {
                 pub const PARAM_NAMES: &'static [&'static str] = &["x: usize", "()"];
                 #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<usize>()] }
             }
-            impl ::rawr::plugin::PluginFunc for TestStruct {
+            impl ::rawr_runtime::plugin::PluginFunc for TestStruct {
                 #[inline(always)]
-                fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                     let arg0 = ::core::mem::take(args[0usize]).cast::<usize>();
-                    Ok(::rawr::Dynamic::from(do_something(arg0)))
+                    Ok(::rawr_runtime::Dynamic::from(do_something(arg0)))
                 }
 
                 #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -533,12 +533,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: usize", "y: usize", "usize"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<usize>(), ::core::any::TypeId::of::<usize>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for Token {
+                impl ::rawr_runtime::plugin::PluginFunc for Token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).cast::<usize>();
                         let arg1 = ::core::mem::take(args[1usize]).cast::<usize>();
-                        Ok(::rawr::Dynamic::from(add_together(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(add_together(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -548,8 +548,8 @@ mod generate_tests {
                 }
                 #[allow(unused)]
                 #[doc(hidden)]
-                #[inline(always)] pub fn dynamic_result_fn(x: usize, y: usize) -> ::rawr::plugin::RawrResult {
-                    Ok(::rawr::Dynamic::from(add_together(x, y)))
+                #[inline(always)] pub fn dynamic_result_fn(x: usize, y: usize) -> ::rawr_runtime::plugin::RawrResult {
+                    Ok(::rawr_runtime::Dynamic::from(add_together(x, y)))
                 }
             }
         };
@@ -578,12 +578,12 @@ mod generate_tests {
                     pub const PARAM_NAMES: &'static [&'static str] = &["x: &mut usize", "y: usize", "()"];
                     #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 2usize] { [::core::any::TypeId::of::<usize>(), ::core::any::TypeId::of::<usize>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for Token {
+                impl ::rawr_runtime::plugin::PluginFunc for Token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg1 = ::core::mem::take(args[1usize]).cast::<usize>();
                         let arg0 = &mut args[0usize].write_lock::<usize>().unwrap();
-                        Ok(::rawr::Dynamic::from(increment(arg0, arg1)))
+                        Ok(::rawr_runtime::Dynamic::from(increment(arg0, arg1)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { true }
@@ -593,8 +593,8 @@ mod generate_tests {
                 }
                 #[allow(unused)]
                 #[doc(hidden)]
-                #[inline(always)] pub fn dynamic_result_fn(x: &mut usize, y: usize) -> ::rawr::plugin::RawrResult {
-                    Ok(::rawr::Dynamic::from(increment(x, y)))
+                #[inline(always)] pub fn dynamic_result_fn(x: &mut usize, y: usize) -> ::rawr_runtime::plugin::RawrResult {
+                    Ok(::rawr_runtime::Dynamic::from(increment(x, y)))
                 }
             }
         };
@@ -622,13 +622,13 @@ mod generate_tests {
                 #[doc(hidden)]
                 impl Token {
                     pub const PARAM_NAMES: &'static [&'static str] = &["message: &str", "()"];
-                    #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<::rawr::ImmutableString>()] }
+                    #[inline(always)] pub fn param_types() -> [::core::any::TypeId; 1usize] { [::core::any::TypeId::of::<::rawr_runtime::ImmutableString>()] }
                 }
-                impl ::rawr::plugin::PluginFunc for Token {
+                impl ::rawr_runtime::plugin::PluginFunc for Token {
                     #[inline(always)]
-                    fn call(&self, context: Option<::rawr::NativeCallContext>, args: &mut [&mut ::rawr::Dynamic]) -> ::rawr::plugin::RawrResult {
+                    fn call(&self, context: Option<::rawr_runtime::NativeCallContext>, args: &mut [&mut ::rawr_runtime::Dynamic]) -> ::rawr_runtime::plugin::RawrResult {
                         let arg0 = ::core::mem::take(args[0usize]).into_immutable_string().unwrap();
-                        Ok(::rawr::Dynamic::from(special_print(&arg0)))
+                        Ok(::rawr_runtime::Dynamic::from(special_print(&arg0)))
                     }
 
                     #[inline(always)] fn is_method_call(&self) -> bool { false }
@@ -638,8 +638,8 @@ mod generate_tests {
                 }
                 #[allow(unused)]
                 #[doc(hidden)]
-                #[inline(always)] pub fn dynamic_result_fn(message: &str) -> ::rawr::plugin::RawrResult {
-                    Ok(::rawr::Dynamic::from(special_print(message)))
+                #[inline(always)] pub fn dynamic_result_fn(message: &str) -> ::rawr_runtime::plugin::RawrResult {
+                    Ok(::rawr_runtime::Dynamic::from(special_print(message)))
                 }
             }
         };

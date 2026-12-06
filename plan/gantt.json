@@ -1,6 +1,6 @@
 {
   "$schema": "schema/gantt.schema.json",
-  "updated": "2026-11-27",
+  "updated": "2026-12-06",
   "version": "0.5.24",
   "examples": {
     "running": 55,
@@ -142,6 +142,18 @@
         {"id":"grammar-is-rust","name":"Grammar is Rust's","start":88,"size":3,"state":"next","note":"rawr parses exactly Rust. Left: lowering through the old dialect (#1154), the old import stack (#1197), `in` as contains (#1201), `#{` (#1199).","issues":[1154,1197,1199,1201],"milestone":"0.5"},
         {"id":"debug-rust-pace","name":"Interpreted code at debug Rust's pace","start":88,"size":3,"state":"next","note":"A serde round trip of 1,000 tasks takes 10 to 50 times cargo's debug build (#1047). Left: cold resolution per crossing (#1045), deep copies of the registry (#516, #536, #1068).","issues":[257,516,536,839,1045,1046,1047,1068],"milestone":"0.6"},
         {"id":"cargo-options","name":"Cargo's project options","start":88,"size":2,"state":"next","note":"What a Cargo project can declare. Left: other registries (#519, #1111), path and version together (#531), a dylib dependency (#1126), `rawr +nightly` (#867).","issues":[1433,517,519,531,796,867,1110,1111,1126,1452,1148,1170,1194,1208,1241,1242,1243,1245,1258,1277,1338,1599,2092],"milestone":"0.6"}
+      ]
+    },
+    {
+      "id": "rebuilds",
+      "title": "Fast rebuilds",
+      "subtitle": "An edit rebuilds its own crate and those above it, in 30 s or less except a rawr-lower edit (about 45 s, D1185)",
+      "open": false,
+      "rows": [
+        {"id":"scoped-hook","name":"The commit hook checks what a commit changes","start":100,"size":1,"state":"done","note":"","issues":[2707]},
+        {"id":"embedded-sources","name":"rawr-import stops embedding rawr's sources","start":100,"size":1,"state":"done","note":"","issues":[2708]},
+        {"id":"crate-split","name":"rawr in layered crates","start":101,"size":8,"state":"done","note":"rawr-runtime, rawr-resolve, rawr-lower, rawr-package and a thin rawr; a rawr-lower edit stays at about 45 s (D1185)","issues":[2709]},
+        {"id":"importer-split","name":"rawr-import in layered crates","start":101,"size":6,"state":"done","note":"vocabulary, model, the pipeline and the generator, with the driver as its own package; importer edits rebuild in 10-13 s","issues":[2710]}
       ]
     },
     {

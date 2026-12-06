@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::Engine;
-use rawr::package::Graph;
+use rawr_package::Graph;
+use rawr_runtime::Engine;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -16,8 +16,8 @@ fn fixture() -> PathBuf {
 #[test]
 fn polyglot_discovery_records_rust_modules_and_compiles_only_rawr() {
     let root = fixture();
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(&root, &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     let sources = graph.sources().iter().map(|source| source.path().to_path_buf()).collect::<Vec<_>>();
     assert_eq!(sources, [root.join("src/main.rs"), root.join("src/view.rs")]);
@@ -36,8 +36,8 @@ fn polyglot_discovery_follows_mod_rs_and_rust_children() {
     project.write("src/ui/widgets/button.rs", "pub struct Button;\n");
     project.write("src/ui/widgets/inner/deep.rs", "");
     project.write("src/data/mod.rs", "");
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     assert_eq!(graph.sources().len(), 2);
     let modules = graph.entry_package().rust_modules().iter().map(|module| module.modules().join("::")).collect::<Vec<_>>();
@@ -50,8 +50,8 @@ fn a_module_with_both_files_is_an_error() {
     project.write("src/main.rs", "// rawr\nmod model;\n");
     project.write("src/model.rs", "// rawr\n");
     project.write("src/model/mod.rs", "");
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let error = Graph::load(&Engine::new(), &target, &mut answers).unwrap_err().to_string();
     assert!(error.contains("file for module `model` found at both") && error.contains("model.rs") && error.contains("model/mod.rs"), "{error}");
 }
@@ -62,8 +62,8 @@ fn a_native_module_declaring_a_marked_module_is_an_error() {
     project.write("src/main.rs", "// rawr\nmod model;\n");
     project.write("src/model.rs", "pub mod view;\n");
     project.write("src/model/view.rs", "// rawr\n");
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let error = Graph::load(&Engine::new(), &target, &mut answers).unwrap_err();
     let message = error.to_string();
     assert!(message.contains("native module `crate::model` cannot declare the marked module `mod view;`") && message.contains(") yet. Declare it from the crate root"), "{message}");
@@ -82,8 +82,8 @@ fn a_native_root_s_native_module_declares_a_marked_module() {
     project.write("src/workspace/screen.rs", "pub mod home;\nmod other;\nconst PREFIX: &str = \"home\";\n");
     project.write("src/workspace/screen/other.rs", "pub fn helper() {}\n");
     project.write("src/workspace/screen/home.rs", "// rawr\npub fn view() {}\n");
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     let marked = graph.sources().iter().map(|source| source.modules().join("::")).collect::<Vec<_>>();
     assert_eq!(marked, ["", "workspace", "workspace::screen", "workspace::screen::home"]);
@@ -128,15 +128,15 @@ impl Drop for Project {
 /// stands in for the imported crate.
 #[test]
 fn a_path_into_a_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     let project = Project::new("crate-path");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
     project.write("src/main.rs", "// rawr\nmod model;\nmod view;\nuse crate::model::answer;\n\npub fn main() -> i64 {\n    view::total() + answer()\n}\n");
     project.write("src/view.rs", "// rawr\nuse super::model::answer;\n\npub fn total() -> i64 {\n    answer()\n}\n");
     project.write("src/model.rs", "pub fn answer() -> i64 { 21 }\n");
 
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     assert_eq!(graph.entry_package().rust_crate(), Some("poly_app"));
 
@@ -147,10 +147,10 @@ fn a_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::answer", answer.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     project.write("src/view.rs", "// rawr\nuse crate::model::missing;\n\npub fn total() -> i64 {\n    missing()\n}\n");
-    let error = engine.compile_package_executable(&target, &mut answers).unwrap_err().to_string();
+    let error = rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap_err().to_string();
     // rustc's E0432 names the path as the `use` writes it.
     assert!(error.contains("unresolved import `crate::model::missing`"), "{error}");
 }
@@ -159,15 +159,15 @@ fn a_path_into_a_rust_module_names_the_app_crate() {
 /// (`crate::model::answer()`, `super::model::answer()`) needs no `use`.
 #[test]
 fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     let project = Project::new("qualified-path");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
     project.write("src/main.rs", "// rawr\nmod model;\nmod view;\n\npub fn main() -> i64 {\n    view::total() + crate::model::answer()\n}\n");
     project.write("src/view.rs", "// rawr\npub fn total() -> i64 {\n    super::model::answer()\n}\n");
     project.write("src/model.rs", "pub fn answer() -> i64 { 21 }\n");
 
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let mut facade = host::facade::Builder::new("poly_app", host::facade::Abi::new(1).unwrap()).unwrap();
     facade.module("model").unwrap();
     let mut answer = host::signature::Builder::new();
@@ -175,13 +175,13 @@ fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::answer", answer.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
         let graph = Graph::load(&engine, &target, &mut answers).unwrap();
         let seed = graph.rust_demand_seed();
-        assert!(seed.contains(&Box::<str>::from("poly_app::model::answer")), "{seed:?}");
+        assert!(seed.contains(&rawr_import_model::crate_demand::Demanded::selected("poly_app::model::answer")), "{seed:?}");
     }
 }
 
@@ -189,7 +189,7 @@ fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
 /// (`let t: crate::model::Thing = ..`) names the app crate without a `use`.
 #[test]
 fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     struct Thing;
     let project = Project::new("qualified-type");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
@@ -200,8 +200,8 @@ fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
     );
     project.write("src/model.rs", "pub struct Thing;\npub fn make() -> Thing { Thing }\n");
 
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let mut facade = host::facade::Builder::new("poly_app", host::facade::Abi::new(1).unwrap()).unwrap();
     facade.module("model").unwrap();
     facade.type_::<Thing>("model::Thing", &[], &[]).unwrap();
@@ -210,7 +210,7 @@ fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::make", make.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 }
 
 /// A `use` that binds a `.rs` module (`use crate::model;`, `use
@@ -219,7 +219,7 @@ fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
 /// the name, as rustc reaches them (#1117).
 #[test]
 fn a_use_bound_rust_module_names_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     struct Thing;
     let project = Project::new("bound-module");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
@@ -236,8 +236,8 @@ fn a_use_bound_rust_module_names_the_app_crate() {
         "pub const BONUS: i64 = 7;\npub struct Thing;\npub fn make() -> Thing { Thing }\npub fn answer() -> i64 { 21 }\npub mod inner {\n    pub fn deep() -> i64 { 1 }\n}\n",
     );
 
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let i64 = || host::type_ref::Type::builtin(host::type_ref::Builtin::I64);
     let mut facade = host::facade::Builder::new("poly_app", host::facade::Abi::new(1).unwrap()).unwrap();
     facade.module("model").unwrap();
@@ -254,13 +254,13 @@ fn a_use_bound_rust_module_names_the_app_crate() {
     }
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
         let seed = Graph::load(&engine, &target, &mut answers).unwrap().rust_demand_seed();
         for path in ["poly_app::model::BONUS", "poly_app::model::answer", "poly_app::model::inner::deep", "poly_app::model::Thing"] {
-            assert!(seed.contains(&Box::<str>::from(path)), "{path} in {seed:?}");
+            assert!(seed.contains(&rawr_import_model::crate_demand::Demanded::selected(path)), "{path} in {seed:?}");
         }
     }
 }
@@ -271,7 +271,7 @@ fn a_use_bound_rust_module_names_the_app_crate() {
 /// root's marked and native modules keep their own spellings.
 #[test]
 fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
-    use rawr::host;
+    use rawr_runtime::host;
     struct Thing;
     let project = Project::new("root-items");
     project.write("Cargo.toml", "[package]\nname = \"poly-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
@@ -289,8 +289,8 @@ fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
     );
     project.write("src/units.rs", "pub const BONUS: i64 = 7;\n");
 
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
     let i64 = || host::type_ref::Type::builtin(host::type_ref::Builtin::I64);
     let mut facade = host::facade::Builder::new("poly_app", host::facade::Abi::new(1).unwrap()).unwrap();
     facade.module("units").unwrap();
@@ -310,74 +310,39 @@ fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
         .unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
         let seed = Graph::load(&engine, &target, &mut answers).unwrap().rust_demand_seed();
         for path in ["poly_app::Thing", "poly_app::helper", "poly_app::make", "poly_app::SCALE", "poly_app::units::BONUS"] {
-            assert!(seed.contains(&Box::<str>::from(path)), "{path} in {seed:?}");
+            assert!(seed.contains(&rawr_import_model::crate_demand::Demanded::selected(path)), "{path} in {seed:?}");
         }
-        assert!(!seed.iter().any(|path| path.starts_with("poly_app::badge")), "{seed:?}");
+        assert!(!seed.iter().any(|demanded| demanded.path.starts_with("poly_app::badge")), "{seed:?}");
     }
 }
 
 /// The app's own crate is a Cargo dependency generated from its
-/// `Cargo.toml` and its native modules; `view.rs` uses `crate::model::Thing`
-/// defined in `model.rs`, through the real importer.
-#[cfg(feature = "rust-import-driver-tests")]
+/// `Cargo.toml` and its native modules: its library declares `model.rs`
+/// and none of the marked modules, and the seed demands what `view.rs`
+/// names of it.
+#[cfg(feature = "rust-import")]
 #[test]
-fn the_app_crate_is_imported_and_a_rawr_module_uses_its_rust_module() {
-    use rawr_import::cargo::config::Environment;
-    use rawr_import::process::Native;
-    use rawr_import::{classify, extract};
-
-    let mut lane = rawr_import::store::test_lane();
+fn the_app_crate_is_laid_out_without_its_marked_modules() {
     let project = Project::new("import");
     for file in ["Cargo.toml", "src/main.rs", "src/view.rs", "src/model.rs"] {
         project.write(file, &fs::read_to_string(fixture().join(file)).unwrap());
     }
-    let engine = Engine::new();
-    let mut answers = rawr::project::cargo::Answers::new();
-    let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
-    let graph = Graph::load(&engine, &target, &mut answers).unwrap();
+    let mut answers = rawr_resolve::project::cargo::Answers::new();
+    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
+    let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     assert!(graph.declares_rust_import(), "a Cargo package with .rs modules declares a Rust import");
-    assert_eq!(graph.rust_demand_seed(), [Box::<str>::from("polyglot::model::Thing::new")]);
+    assert_eq!(graph.rust_demand_seed(), [rawr_import_model::crate_demand::Demanded::selected("polyglot::model::Thing::new")]);
 
-    let limits = graph.rust_limits();
-    let native = Native::pinned().expect("the pinned driver toolchain is installed");
-    let environment = Environment::capture().and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true")).unwrap();
-    let mut import = |graph: &Graph| {
-        graph
-            .rust_import(environment.clone(), &limits)
-            .expect("the app crate request seals")
-            .expect("the package declares a Rust import")
-            .resolve(&mut lane, &native, &limits)
-            .and_then(|resolution| extract::from_resolution(resolution, &mut lane, &native, &limits))
-            .expect("the generated app crate builds without its marked modules and extracts")
-            .classify(&classify::Policy::standard(), &limits)
-            .expect("the app crate classifies")
-    };
-    let contract = import(&graph);
+    graph
+        .rust_layout(rawr_package::rust::Scope::Declared, &mut rawr_package::Copies::default())
+        .expect("the app crate is laid out")
+        .expect("the package declares a Rust import");
     let generated = fs::read_to_string(project.path().join("target/rawr/crate/lib.rs")).unwrap();
     assert!(generated.contains("pub mod model;") && !generated.contains("view"), "{generated}");
-
-    let source = rawr::reload::source::Graph::from_package(&graph);
-    let snapshot = rawr::reload::source::Snapshot::from_graph(&source);
-    assert!(snapshot.inputs().paths().iter().any(|path| path.ends_with("src/model.rs")));
-    assert!(!snapshot.inputs().is_source_only(&project.path().join("src/model.rs")));
-    let demand = engine.compile_imported(&contract, snapshot).expect("crate::model::Thing resolves and type-checks");
-    assert!(demand.entries().len() >= 2, "Thing::new and doubled are demanded");
-
-    // An edit to the `.rs` module reaches the next import, and a
-    // `pub(crate)` method is visible to the marked modules of its crate.
-    let model = fs::read_to_string(project.path().join("src/model.rs")).unwrap();
-    project.write("src/model.rs", &model.replace("    pub fn doubled", "    pub(crate) fn tripled(&self) -> i64 {\n        self.count * 3\n    }\n\n    pub fn doubled"));
-    project.write("src/view.rs", "// rawr\nuse crate::model::Thing;\n\npub fn total() -> i64 {\n    Thing::new(1).tripled()\n}\n");
-    let graph = Graph::load(&engine, &target, &mut answers).unwrap();
-    let contract = import(&graph);
-    let snapshot = rawr::reload::source::Snapshot::from_graph(&rawr::reload::source::Graph::from_package(&graph));
-    engine.compile_imported(&contract, snapshot).expect("the new pub(crate) Rust method is imported");
-    let copy = fs::read_to_string(project.path().join("target/rawr/crate/src/model.rs")).unwrap();
-    assert!(copy.contains("    pub        fn tripled"), "{copy}");
 }

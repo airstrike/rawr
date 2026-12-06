@@ -4,8 +4,10 @@
 //! project's build directory, they cost about 85 s on every project's first
 //! `rawr run` (T280). Instead, the user's cargo compiles them once into
 //! `runtime/<key>` in rawr's home, on the project's toolchain, and each
-//! runner links that copy: `extern crate rawr as __rawr_internal;` in its
-//! `main.rs`, and link search paths from its build script (D614).
+//! runner links that copy: `extern crate rawr as __rawr_internal;`,
+//! `extern crate rawr_runtime as __rawr_runtime;` and
+//! `extern crate rawr_package as __rawr_package;` in each crate root, and
+//! link search paths from its build script (D614, D1168.3).
 //!
 //! The key covers everything that changes the compiled runtime: rawr's
 //! version and sources (which carry the lockfile its dependencies resolve
@@ -44,7 +46,9 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 use toml_edit::{DocumentMut, Item, Table};
 
-use crate::cargo::config::INTERNAL_ALIAS;
+use crate::cargo::config::{
+    COMPILER_PACKAGES, INTERNAL_ALIAS, PACKAGE_ALIAS, PACKAGE_TIER, RUNTIME_ALIAS, RUNTIME_PACKAGE,
+};
 use crate::node;
 
 mod build;
@@ -53,9 +57,9 @@ mod source;
 pub(crate) mod users;
 
 /// What an entry's key covers: its build's base key and the host's digest.
-const DOMAIN: &[u8] = b"rawr.runtime/v2";
-/// The runtime's own package, which only depends on `rawr`.
-const PACKAGE: &str = "rawr-runtime";
+const DOMAIN: &[u8] = b"rawr.runtime/v7";
+/// The shared runtime's wrapper package, which only depends on `rawr`.
+const PACKAGE: &str = "rawr-shared-runtime";
 /// The generated runner's package in its lockfile.
 const RUNNER: &str = "rawr-generated-runner";
 /// The user setting that lowers the runtime's opt-level (T302).
@@ -113,6 +117,11 @@ pub(crate) fn prepare(
     manifest: &[u8],
     lock: &[u8],
 ) -> Result<Option<Runtime>, node::Error> {
+    // The compile a start began ahead ends first, so this finds it built.
+    let ahead = AHEAD.lock().ok().and_then(|mut ahead| ahead.take());
+    if let Some(ahead) = ahead {
+        let _ = ahead.join();
+    }
     let transform = |reason: String| node::Error::Transform(reason.into_boxed_str());
     let text = std::str::from_utf8(manifest).map_err(|error| transform(error.to_string()))?;
     let document = text
@@ -173,6 +182,36 @@ pub(crate) fn prepare(
     shared(&root, dependency, &toolchain, context.environment()).map(|(runtime, _)| Some(runtime))
 }
 
+/// What a launch's block calls compiling the runtime.
+const COMPILING: &str = "compiling rawr's runtime";
+
+/// The compile of the runtime a start began ahead ([`warm_ahead`]).
+static AHEAD: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// Compile the shared runtime the project in `directory` links on a thread
+/// of its own, from the start of a launch: nothing the launch prepares
+/// before its runner's build reads it, so it compiles alongside the
+/// dependencies' build and the program's check, and the runner's build
+/// waits for it only if it is still going. It compiles under the key a
+/// runner's build asks for, as `rawr cache warm` does. A runner that can't
+/// link the shared runtime never asks for it, and a compile that fails is
+/// the runner's to say, as it compiles again.
+pub fn warm_ahead(directory: &Path) {
+    let Ok(mut ahead) = AHEAD.lock() else {
+        return;
+    };
+    if ahead.as_ref().is_some_and(|ahead| !ahead.is_finished()) {
+        return;
+    }
+    let directory = directory.to_path_buf();
+    *ahead = std::thread::Builder::new()
+        .name("rawr-runtime".into())
+        .spawn(move || {
+            crate::progress::lane(COMPILING, || drop(warm(&directory)));
+        })
+        .ok();
+}
+
 /// Compile the shared runtime the project in `directory` links, as its
 /// first `rawr run` would: rawr's crate as a runner names it, on the
 /// compiler and with the environment the project's `cargo build` uses. In a
@@ -230,14 +269,9 @@ fn shared(
     toolchain: &Toolchain,
     environment: &crate::cargo::config::Environment,
 ) -> Result<(Runtime, bool), node::Error> {
-    let build = build::Build::plan(
-        root,
-        dependency,
-        toolchain,
-        environment,
-        &crate::host::DIGEST,
-    )?;
-    let key = build.entry_key(&crate::host::DIGEST);
+    let host = rawr_import_model::host::carried_digest();
+    let build = build::Build::plan(root, dependency, toolchain, environment, &host)?;
+    let key = build.entry_key(&host);
     let runtimes = runtimes()?;
     let entry = runtimes.join(&key[..16]);
     let (runtime, compiled) = ensure(&entry, &key, &build, toolchain, environment)?;
@@ -303,6 +337,13 @@ impl Runtime {
             .get_mut("dependencies")?
             .as_table_like_mut()?
             .remove(INTERNAL_ALIAS)?;
+        if let Some(dependencies) = document
+            .get_mut("dependencies")
+            .and_then(Item::as_table_like_mut)
+        {
+            dependencies.remove(RUNTIME_ALIAS);
+            dependencies.remove(PACKAGE_ALIAS);
+        }
         let root = dependency
             .as_table_like()
             .and_then(|table| table.get("path"))
@@ -377,7 +418,7 @@ impl Runtime {
             at += line.len();
         }
         format!(
-            "{}extern crate rawr as {INTERNAL_ALIAS};\n{}",
+            "{}extern crate rawr as {INTERNAL_ALIAS};\nextern crate rawr_runtime as {RUNTIME_ALIAS};\nextern crate rawr_package as {PACKAGE_ALIAS};\n{}",
             &text[..at],
             &text[at..]
         )
@@ -511,8 +552,13 @@ pub(crate) fn with_opt_level(document: &mut DocumentMut, level: &Item) -> Option
     changed.then_some(())
 }
 
-/// Whether a `[profile.*.package]` key names the `rawr` package at `root`.
+/// Whether a `[profile.*.package]` key names the `rawr` package at `root`,
+/// or rawr's runtime or compiler crates, which a runner names by their
+/// package alone.
 fn names_rawr(name: &str, root: Option<&str>) -> bool {
+    if name == RUNTIME_PACKAGE || COMPILER_PACKAGES.contains(&name) {
+        return true;
+    }
     let Some((source, package)) = name.split_once('#') else {
         return false;
     };
@@ -526,33 +572,42 @@ fn names_rawr(name: &str, root: Option<&str>) -> bool {
 }
 
 /// Whether a lock entry is the runner's own package or one of its members'
-/// (`bridge::generate::member`).
+/// (`runner::workspace::member`).
 fn is_runner(package: &Table) -> bool {
     package
         .get("name")
         .and_then(Item::as_str)
-        .is_some_and(crate::bridge::generate::member::is_runner_package)
+        .is_some_and(crate::runner::workspace::member::is_runner_package)
         && !package.contains_key("source")
 }
 
 /// A package in the runner's lockfile, other than the runner and its
-/// members, that depends on `rawr`, such as rawr-iced.
+/// members, that depends on `rawr`, such as rawr-iced, or on rawr's runtime
+/// or its package tier, other than `rawr` itself and its compiler crates.
 fn rawr_dependent(lock: &str) -> Option<String> {
     let document = lock.parse::<DocumentMut>().ok()?;
     let packages = document.get("package")?.as_array_of_tables()?;
     packages
         .iter()
         .filter(|package| !is_runner(package))
+        .filter(|package| {
+            package
+                .get("name")
+                .and_then(Item::as_str)
+                .is_none_or(|name| name != "rawr" && !COMPILER_PACKAGES.contains(&name))
+        })
         .find(|package| {
             package
                 .get("dependencies")
                 .and_then(Item::as_array)
                 .is_some_and(|dependencies| {
                     dependencies.iter().any(|dependency| {
-                        dependency
+                        let name = dependency
                             .as_str()
-                            .and_then(|text| text.split_whitespace().next())
-                            == Some("rawr")
+                            .and_then(|text| text.split_whitespace().next());
+                        name == Some("rawr")
+                            || name == Some(RUNTIME_PACKAGE)
+                            || name == Some(PACKAGE_TIER)
                     })
                 })
         })
@@ -560,9 +615,10 @@ fn rawr_dependent(lock: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The lock `document` without the `rawr` dependency of the runner and its
-/// members, and every package that only `rawr` reached. `None`, with
-/// `document` as it was, when it has no runner.
+/// The lock `document` without the `rawr`, `rawr-runtime` and
+/// `rawr-package` dependencies of the runner and its members, and every
+/// package that only they reached. `None`, with `document` as it was, when
+/// it has no runner.
 fn prune_lock(document: &mut DocumentMut) -> Option<()> {
     let packages = document.get_mut("package")?.as_array_of_tables_mut()?;
     let root = packages.iter().position(|package| {
@@ -572,10 +628,10 @@ fn prune_lock(document: &mut DocumentMut) -> Option<()> {
     for package in packages.iter_mut().filter(|package| is_runner(package)) {
         if let Some(dependencies) = package.get_mut("dependencies").and_then(Item::as_array_mut) {
             dependencies.retain(|dependency| {
-                dependency
+                let name = dependency
                     .as_str()
-                    .and_then(|text| text.split_whitespace().next())
-                    != Some("rawr")
+                    .and_then(|text| text.split_whitespace().next());
+                name != Some("rawr") && name != Some(RUNTIME_PACKAGE) && name != Some(PACKAGE_TIER)
             });
         }
     }
@@ -695,11 +751,29 @@ impl Series {
 
 /// The project's compiler, as its `cargo build` finds it.
 #[derive(Clone)]
-struct Toolchain {
+pub(crate) struct Toolchain {
     /// `rustc -vV`: its release, commit, host target and LLVM.
     version: String,
     rustc: PathBuf,
     cargo: PathBuf,
+    /// Its sysroot, which holds std's dylib.
+    sysroot: PathBuf,
+}
+
+impl Toolchain {
+    /// The first line of `rustc -vV`, as `rustc 1.96.0 (…)`.
+    pub(crate) fn release(&self) -> &str {
+        self.version.lines().next().unwrap_or(&self.version)
+    }
+}
+
+/// The compiler the project's `cargo build` selects in `context`. `None`
+/// when the project's compiler was not recorded.
+pub(crate) fn project_toolchain(
+    compilers: &mut Compilers,
+    context: &crate::context::Context,
+) -> Result<Option<Toolchain>, node::Error> {
+    Toolchain::for_context(compilers, context)
 }
 
 /// The compiler the project's own Cargo build selects, including rustup's
@@ -761,6 +835,21 @@ impl Compilers {
 }
 
 impl Toolchain {
+    /// `rustc -vV`.
+    pub(crate) fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// The `rustc` it runs.
+    pub(crate) fn rustc(&self) -> &Path {
+        &self.rustc
+    }
+
+    /// The directory of std's libraries for `target`, its dylib among them.
+    pub(crate) fn std_libraries(&self, target: &str) -> PathBuf {
+        self.sysroot.join("lib/rustlib").join(target).join("lib")
+    }
+
     fn for_context(
         compilers: &mut Compilers,
         context: &crate::context::Context,
@@ -830,6 +919,7 @@ impl Toolchain {
             version,
             rustc,
             cargo,
+            sysroot,
         })
     }
 }
@@ -945,7 +1035,9 @@ fn ensure(
     let compiled = lease(&lock, &lock_path, current, || {
         let compiled = !built();
         if build.reads_checkout() || compiled {
-            build.compile(entry, key, toolchain, environment)?;
+            crate::progress::task(COMPILING, || {
+                build.compile(entry, key, toolchain, environment)
+            })?;
         }
         if let Some(executable) = &executable {
             users::Users::of(entry).enroll(executable);
@@ -1365,7 +1457,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         let main = runtime.main("#![forbid(unsafe_code)]\nstatic A: u8 = 0;\n");
         assert_eq!(
             main,
-            "#![forbid(unsafe_code)]\nextern crate rawr as __rawr_internal;\nstatic A: u8 = 0;\n"
+            "#![forbid(unsafe_code)]\nextern crate rawr as __rawr_internal;\nextern crate rawr_runtime as __rawr_runtime;\nextern crate rawr_package as __rawr_package;\nstatic A: u8 = 0;\n"
         );
         let script = runtime
             .build_script("fn main() {\n    println!(\"cargo:rerun-if-changed=x\");\n}\n")

@@ -79,8 +79,8 @@ jobs:
       - name: Build rawr, rawr-import and rawr-import-driver
         run: |
           cargo "+$TOOLCHAIN" build --release --locked -p rawr-cli -p rawr-import-cli
-          cargo "+$TOOLCHAIN" build --release --locked -p rawr-import \
-            --features rustc-driver --bin rawr-import-driver
+          cargo "+$TOOLCHAIN" build --release --locked -p rawr-import-driver \
+            --features rustc-driver
           echo "$PWD/target/release" >> "$GITHUB_PATH"
 
       # Code written against the pin's rustc API can break on a later nightly
@@ -91,8 +91,8 @@ jobs:
             importer/src/cargo/toolchain/window.rs)"
           rustup toolchain install "$newest" --profile minimal \
             --component rustc-dev,rust-src --no-self-update
-          cargo "+$newest" build --locked -p rawr-import \
-            --features rustc-driver --bin rawr-import-driver \
+          cargo "+$newest" build --locked -p rawr-import-driver \
+            --features rustc-driver \
             --target-dir target/newest-nightly
 
       # rawr embeds std's table for the pinned nightly (D711): it must be

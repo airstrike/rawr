@@ -68,7 +68,13 @@ fn main() {
             println!("cargo:rerun-if-changed={}", root.join(path).display());
         }
     }
-    for source in ["src", "importer/src", "Cargo.toml", "benches/locks"] {
+    for source in [
+        "src",
+        "importer/src",
+        "importer/generate/src",
+        "Cargo.toml",
+        "benches/locks",
+    ] {
         println!("cargo:rerun-if-changed={}", root.join(source).display());
     }
 }

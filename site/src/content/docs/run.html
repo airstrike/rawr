@@ -43,7 +43,7 @@ fn main() {
   <li>In a package with both <code>src/main.rs</code> and <code>src/lib.rs</code>, the marker may go in either crate&rsquo;s tree. <a href="#library">A library and a thin main</a> says how rawr runs a marked module of the library.</li>
   <li>Marked code may call native modules.</li>
   <li>Native code may call marked code, whether the crate root is native or marked. A native module below a marked root names the root&rsquo;s items as a Rust module names its parent&rsquo;s, public or not. The calls go through the same trampolines as <a href="#native-main">a native main</a>&rsquo;s, so a save of the marked code reaches the next call.</li>
-  <li>A path dependency is compiled natively, even if its files start with <code>// rawr</code>. Only the crate you run is interpreted.</li>
+  <li>A dependency&rsquo;s <code>// rawr</code> markers do not select files for live editing. The runner can execute dependency code from source when a save reaches an item it has no native call for.</li>
 </ul>
 <p>Inner attributes go after the marker, as comments may come before them in Rust:</p>
 <div class="block"><pre><code>// rawr
@@ -68,9 +68,13 @@ fn main() {}</code></pre></div>
 <p><code>rawr run --web</code> runs a crate in a browser. The crate uses crates from its <code>Cargo.toml</code> that draw into a page, such as iced on its web shell, or ratatui through ratzilla&rsquo;s DOM backend. A <a href="#scripts">cargo script</a> with dependencies in its frontmatter runs there too, as <code>rawr run --web script.rs</code>. So does a program with no dependencies, such as one marked <code>.rs</code> file. Its output shows on the page:</p>
 <div class="block"><pre><code>rawr run --web
 rawr: the program runs at http://127.0.0.1:7878/</code></pre></div>
-<p>rawr builds the crate&rsquo;s dependencies, their bindings and its runner for <code>wasm32-unknown-unknown</code>, as <code>cargo build --target wasm32-unknown-unknown</code> would. The build goes in <code>target/rawr/web</code>, apart from the native build. A script&rsquo;s goes in the build directory every script shares. A program with no dependencies runs on one runner of rawr and the standard library, which rawr builds once per rawr version in its home and every such program shares. So the first such program waits for that build and later ones don&rsquo;t. The toolchain needs that target, so run <code>rustup target add wasm32-unknown-unknown</code> once. Then <code>wasm-bindgen</code> packs the runner with the page. rawr uses the <code>wasm-bindgen</code> on your <code>PATH</code> when its version is the one the runner links. Otherwise it installs that version once in rawr&rsquo;s home.</p>
-<p>The page runs the crate&rsquo;s marked files against the runner. When you save, rawr sends the new text to the page. The running program takes it in place and keeps its state, as <code>rawr run</code> does. A compile error shows over the program and in the terminal, and the program keeps running its last good code. The error names the crate&rsquo;s files from the directory you ran rawr in, as <code>rawr run</code> names them. What the program prints shows in the terminal and in the browser&rsquo;s console. It shows on the page as well, while nothing else draws there. A save that calls an API of a crate the runner doesn&rsquo;t cover yet builds the runner again. The page says so over the program, which keeps running its last code meanwhile. Then the page restarts on the new runner, so the program&rsquo;s state starts over.</p>
-<p>A browser tab has one thread. So a program there hands its loop to the page and never blocks on its input. A closure that native code calls on each animation frame, as ratzilla&rsquo;s <code>draw_web</code> takes, runs the edited code from the next frame on. An <code>async</code> loop awaits its input through <code>wasm_bindgen_futures::spawn_local</code>. An edit to the <code>async</code> function the program waits in can&rsquo;t resume it there. The page then starts the program again in a fresh instance, and the page and the terminal both say why. An edit anywhere else keeps the program&rsquo;s state. <code>--port &lt;port&gt;</code> picks the port, and <code>--out &lt;dir&gt;</code> writes the page&rsquo;s files to <code>dir</code> for any static server.</p>
+<p>rawr builds browser runners for <code>wasm32-unknown-unknown</code>. Project web products live under <code>target/rawr/web</code>. A program without dependencies can use a shared runner containing rawr and the standard library.</p>
+<p>Install the target with <code>rustup target add wasm32-unknown-unknown</code>. rawr packages the runner with <code>wasm-bindgen</code>. It uses a matching version from <code>PATH</code> or installs that version in rawr&rsquo;s home.</p>
+<p>The page runs the marked files against the browser runner. A save sends their text to the page. An accepted swap keeps the program&rsquo;s state. A compile error leaves the last good program running.</p>
+<p>Errors appear in the terminal and over the page. Program output appears in the terminal and browser console. The page also displays output while no other content draws there.</p>
+<p>A save requiring native API coverage absent from the web runner rebuilds it. The page keeps running during the build. It restarts on the replacement runner with fresh state.</p>
+<p>A browser program must yield to the page&rsquo;s event loop. A native callback runs saved code at the next eligible call. An edit to an async body with a suspended future requires a fresh instance.</p>
+<p><code>--port &lt;port&gt;</code> selects the server port. <code>--out &lt;dir&gt;</code> writes the page&rsquo;s files for a static server.</p>
 
 <h2 id="scripts">Scripts</h2>
 <p>A <code>.rs</code> file with a frontmatter block is a cargo script wherever it sits. rawr runs it as a file of its own, as cargo does. Inside a Cargo package it still doesn&rsquo;t use the package&rsquo;s <code>Cargo.toml</code>.</p>
@@ -87,7 +91,7 @@ fn main() {
 }</code></pre></div>
 <p>rawr expands the frontmatter as cargo does. The package takes its name from the file, and its edition is 2024 unless the frontmatter names one. Relative paths in it are the script&rsquo;s directory&rsquo;s. Cargo refuses some tables in a script&rsquo;s manifest, such as <code>[workspace]</code>, <code>[lib]</code> and <code>[build-dependencies]</code>, and rawr refuses them with cargo&rsquo;s message.</p>
 <p>Nothing is written beside the script. rawr keeps each script&rsquo;s manifest and lockfile in <code>scripts/&lt;name&gt;-&lt;digest&gt;</code> in rawr&rsquo;s home, which is <code>~/.cargo/rawr</code> unless <code>RAWR_HOME</code> says otherwise. The digest is of the script&rsquo;s path, so a script keeps its lockfile from run to run. A new dependency is locked when the frontmatter changes, and the dependencies already locked stay as they are.</p>
-<p>Your own <code>cargo</code> builds every script in one build directory, <code>scripts/build</code>. A crate that one script compiled is reused by the next script that needs it. rawr&rsquo;s own crates are compiled once per toolchain for every script and project, as <a href="/docs/imports#runtime">Imports</a> explains. So a script starts in seconds once its dependencies are compiled.</p>
+<p>Your own <code>cargo</code> builds scripts. Compiled dependencies are shared through rawr&rsquo;s environment. The runtime is shared by compatible builds. <a href="/docs/imports#project">Imports</a> explains environments and shared builds.</p>
 
 <h2 id="native-main">A native main</h2>
 <p>A crate&rsquo;s <code>main</code> can stay native while you mark only the module you are working on. Here <code>main.rs</code> is native Rust. It declares the marked module <code>ticker</code>:</p>
@@ -118,8 +122,8 @@ pub fn line(tick: u64) -&gt; String {
 <table class="wide">
   <tr><th>The save changes</th><th>What happens</th></tr>
   <tr><td>A function body, or an item that native code doesn&rsquo;t use</td><td>It swaps in place at native code&rsquo;s next call into marked code. The program keeps its state.</td></tr>
-  <tr><td>A private field of a struct that native code only holds and passes back, as <code>let mut state = tally::start();</code> and <code>tally::tick(&amp;mut state)</code> do</td><td>It swaps in place. Each live value takes the new fields, as <a href="/docs/apps#fields">a field change</a> says.</td></tr>
-  <tr><td>A signature, a constant&rsquo;s value or a struct&rsquo;s public fields, when native code uses the item</td><td>rawr builds the native code again and restarts the program.</td></tr>
+  <tr><td>A field of a supported struct that native code only holds and passes back, as <code>let mut state = tally::start();</code> and <code>tally::tick(&amp;mut state)</code> do</td><td>It swaps in place. Each live value takes the new fields, as <a href="/docs/apps#fields">a field change</a> says.</td></tr>
+  <tr><td>A signature or a constant&rsquo;s value that native code uses</td><td>rawr builds the native code again and restarts the program.</td></tr>
   <tr><td>Any field of a struct whose fields native code reads</td><td>rawr builds the native code again and restarts the program.</td></tr>
   <tr><td>The removal of an item that native code names</td><td>rawr builds the native code again. That build fails with rustc&rsquo;s error where native code still names the item.</td></tr>
   <tr><td>A native file</td><td>rawr builds the native code again and restarts the program.</td></tr>
@@ -131,8 +135,8 @@ pub fn line(tick: u64) -&gt; String {
 <h3 id="crossing">What crosses between native and marked code</h3>
 <table class="wide">
   <tr><th>Value</th><th>How it crosses</th><th>Not yet</th></tr>
-  <tr><td><a href="/docs/reference/native-boundary#values">Numbers, <code>bool</code>, <code>char</code>, <code>String</code> and <code>&amp;str</code></a></td><td>Each call copies them. A <code>&amp;mut</code> argument comes back with the changes the function made.</td><td>&mdash;</td></tr>
-  <tr><td><a href="/docs/reference/native-boundary#values"><code>Vec</code>, <code>Option</code>, <code>Result</code> and tuples of values that cross, and marked structs and enums whose fields cross</a></td><td>Each call copies them. A native value inside one moves with it, or is lent when the argument is a borrow.</td><td>&mdash;</td></tr>
+  <tr><td><a href="/docs/reference/native-boundary#values">Numbers, <code>bool</code>, <code>char</code>, <code>String</code> and <code>&amp;str</code></a></td><td>Arguments and results are converted at the boundary. Mutable borrows preserve changes made by the call.</td><td>&mdash;</td></tr>
+  <tr><td><a href="/docs/reference/native-boundary#values"><code>Vec</code>, <code>Option</code>, <code>Result</code> and tuples of values that cross, and marked structs and enums whose fields cross</a></td><td>Owned native values move across the boundary. Borrows lend their values. A supported marked struct that native code holds without opening crosses as a handle.</td><td>&mdash;</td></tr>
   <tr><td><a href="/docs/reference/native-boundary#values">A native type, such as your <code>Message</code> or iced&rsquo;s <code>Element&lt;'a, Message&gt;</code></a></td><td>The native value itself moves in an argument taken by value and in a result. A borrow of one is lent for the call. A result whose type has a lifetime takes the lifetime the signature names. An argument whose type has a lifetime is the function&rsquo;s for the call alone.</td><td>&mdash;</td></tr>
   <tr><td><a href="/docs/reference/native-boundary#lent">A borrow of another crate&rsquo;s value, such as <code>&amp;mut Frame</code> or <code>&amp;[Update]</code></a></td><td>It is lent for the call. Its methods reach the native value. A result may keep what the call lent.</td><td>&mdash;</td></tr>
   <tr><td><a href="/docs/reference/native-boundary#trait-objects">A native trait&rsquo;s object, such as <code>Box&lt;dyn page::Page&gt;</code></a></td><td>Marked code takes, keeps and returns it. A marked type that implements the trait becomes its object. Native code&rsquo;s calls on that object run the marked impl. A marked value also crosses as a <code>&amp;dyn</code>, an <code>Rc&lt;dyn&gt;</code> or an <code>Arc&lt;dyn&gt;</code>.</td><td>Another crate&rsquo;s trait or one with parameters, a <code>&amp;mut dyn</code> of a marked value, a written <code>Hash</code>, and some methods and reference results</td></tr>
@@ -164,7 +168,7 @@ pub fn line(tick: u64) -&gt; String {
 <p>When both the binary&rsquo;s tree and the library&rsquo;s have marked modules, <code>rawr run</code> stops with an error that names both trees. Remove the marker from one of them.</p>
 <p>An iced app can sit in the library the same way. A marked <code>app.rs</code> whose <code>pub fn run() -&gt; iced::Result</code> calls <code>iced::run(..)</code> runs from a <code>main.rs</code> that is only <code>fn main() -&gt; iced::Result { mycrate::app::run() }</code>. It opens its window. A save to <code>app.rs</code> shows at iced&rsquo;s next <code>update</code> or <code>view</code>. <code>main</code> gets back iced&rsquo;s own <code>iced::Result</code>.</p>
 
-<h3 id="limits">Limits today</h3>
+<h3 id="limits">Limits</h3>
 <ul>
   <li>A marked module can&rsquo;t reach a private field of a struct in the native root yet.</li>
   <li>A function whose values can&rsquo;t cross yet panics when native code calls it. The message names the function.</li>
@@ -189,9 +193,12 @@ pub fn line(tick: u64) -&gt; String {
   <li>A save of several files arrives whole.</li>
   <li>A save that doesn&rsquo;t compile prints its error, and the program keeps running.</li>
 </ul>
-<p>A body edit compiles inside the running program, against the native code it was built with, and nothing else is prepared again. On rawr&rsquo;s reload benchmark, a save reaches the next callback in about 80 ms with 0.3.25, against about 1.3 s before. The same process keeps running, with its state. Most of the 80 ms is the watcher waiting for the save to settle and the program&rsquo;s own next tick. A new native call or a changed <code>Cargo.toml</code> still prepares the whole project, as the list below says. A save that prepares again says why in one line:</p>
+<p>A save sends changed file texts to the running program. The runner keeps parses and per-item compiler results across saves. It reuses a result while the inputs that result read remain unchanged.</p>
+<p>A save can first use code from a dependency. Where that code has a supported source form, the runner interprets it in the same process. Existing native types keep their native representation. A use that cannot run against that representation is reported at the operation. The last good program keeps running.</p>
+<p>The runner retains dependency items reached by successful compiles for its lifetime. Removing the last source reference to such an item does not remove a crate type that live values still use. A fresh run starts from the program&rsquo;s current uses.</p>
+<p>A compatible native extension can load as a piece in the running process. The piece must match the resident build. A dependency or profile change requires a new build. A preparation prints its reason:</p>
 <div class="block"><pre><code>rawr: preparing again: `Cargo.toml` changed</code></pre></div>
-<p>A closure that native code holds runs its new body when the function that writes it has the same closures as before, with the same captures. Otherwise it runs its old body until the framework asks for it again. A function passed by name always runs its new body when its signature is the same.</p>
+<p>A held closure can run its saved body when its identity and captures remain compatible. An incompatible held closure keeps its existing body until it is replaced. A function passed by name runs its saved body when its signature remains compatible.</p>
 <p>Some saves restart the program with one line that says why:</p>
 <ul>
   <li>a struct or enum with new fields or variants whose live values can&rsquo;t take them, as <a href="/docs/apps#fields">a field change</a> lists;</li>
@@ -199,15 +206,15 @@ pub fn line(tick: u64) -&gt; String {
   <li>a changed function that <code>main</code> gave native code, since <code>main</code> doesn&rsquo;t run again to give a new one;</li>
   <li>a program whose native code never called back into marked code;</li>
   <li>an edit to an <code>async</code> function a future is suspended in, since its frame can&rsquo;t resume in the new body;</li>
-  <li>a new native call, or an edit to <code>Cargo.toml</code> or a native file;</li>
-  <li>a panic after a save, such as a framework&rsquo;s check that its hooks keep their order.</li>
+  <li>an edit to <code>Cargo.toml</code> or a native file;</li>
+  <li>a panic in the first call from native code after a swap. A later panic is the program&rsquo;s own failure.</li>
 </ul>
 <div class="block"><pre><code>rawr: `Scale` changed its fields; restarting the program</code></pre></div>
-<p>A restart that needs a new native build builds it while the program keeps running. The old program ends just before the new one starts, so the terminal, a port or a lock it held is free for the new one. A build that fails leaves the old program running and prints the error. A program that ends with status 0 during the build ends the run. Nothing of the old program&rsquo;s state carries over to the new one.</p>
+<p>A replacement native build runs while the existing program continues. The existing process ends before its replacement starts. Its terminal, ports and locks are released for the replacement. A failed build leaves the existing program running. A successful program exit during the build ends the run. A restart begins with fresh program state.</p>
 
 <h3 id="next-event">When the edit shows</h3>
 <p>A loop that runs every frame shows the edit at its next frame. A game loop and a ratatui loop are such loops.</p>
-<p>A framework that redraws only what changed shows the edit at its next event. Freya is such a framework: it calls a component again only when its state changes, so an edit shows when you next click or type. Showing an edit at once would need the framework to rerun every component and keep its state, and Freya has no call that does both. Its own reload resets every <code>use_state</code>.</p>
+<p>A framework controls when it calls the program again. Freya calls a component when its state changes. A view edit can therefore wait for the next click or key. rawr assumes no framework reload hook.</p>
 
 <h2 id="async">An async main</h2>
 <p>A marked crate root may have an <code>async fn main</code> under its runtime&rsquo;s attribute, such as <code>#[tokio::main]</code>. The runtime is the one in your <code>Cargo.toml</code>, built by Cargo as <code>cargo run</code> builds it. rawr adds none and favors none.</p>
@@ -266,13 +273,12 @@ sum 5050</span></div>
   <li><code>spawn_blocking</code> runs your closure on a worker thread, with an evaluation of its own.</li>
   <li>A save keeps the program running. The new code takes over the next time one of your futures resumes, such as a timer loop at its next tick or a spawned task at its next step, and your futures keep their locals. A save that changes <code>main</code>, or the body of an <code>async</code> function or block a future is waiting in, restarts the program, and rawr says why in one line.</li>
 </ul>
-<p>Limits today:</p>
+<p>Limits:</p>
 <ul>
   <li><code>join!</code> and <code>select!</code> work. <code>try_join!</code> doesn&rsquo;t yet.</li>
   <li>On tokio&rsquo;s multi-thread runtime, a step of a spawned future runs inside <code>main</code>&rsquo;s task. So your code there sees <code>main</code>&rsquo;s <code>tokio::task::id()</code> and task-locals, and a tracing span that instruments the spawned future isn&rsquo;t entered. On the <code>current_thread</code> runtime it sees the spawned task&rsquo;s.</li>
   <li>An iced app has no runtime <code>main</code>. There, a runtime&rsquo;s future is made when it is first polled, so a <code>sleep</code> starts its timer at the await. A call that needs a runtime the app doesn&rsquo;t run fails with an error that says to give <code>async fn main</code> the runtime&rsquo;s attribute.</li>
   <li>A closure that <code>spawn_blocking</code> runs can&rsquo;t use values of imported types.</li>
-  <li>A generic item whose bound picks behaviour by type alone, such as <code>Default</code> or <code>Deserialize</code>, can&rsquo;t take one of your types. rawr says which bound when it builds the runner.</li>
   <li>A <code>main</code> that is <code>async</code> needs a runtime&rsquo;s attribute, as Rust does. Without one it is rustc&rsquo;s E0752.</li>
 </ul>
 <p>A program with no dependencies, such as a lone <code>.rs</code> file, can use <code>async fn</code>, <code>async</code> blocks and <code>.await</code> too. They check as rustc checks them, and calling an <code>async fn</code> makes its future, as in Rust. Running a future needs a runtime crate, so <code>#[tokio::main]</code> or <code>tokio::join!</code> there is rustc&rsquo;s E0433, since no <code>tokio</code> crate is linked.</p>
@@ -280,7 +286,7 @@ sum 5050</span></div>
 <h2 id="check">Checking</h2>
 <p><code>rawr check</code> checks a program without running it. Then it runs <code>cargo check</code>, because rawr&rsquo;s check accepts some code that rustc rejects. The <a href="/docs/reference/overview#lenient">Overview</a> lists those cases.</p>
 <p><code>rawr run</code> runs <code>cargo check</code> beside the program. When <code>rawr run</code> ends with the program, cargo&rsquo;s errors are printed after it.</p>
-<p>A script is checked too, with your own <code>cargo</code>. rustc refuses a frontmatter block outside <code>cargo -Zscript</code>, so rawr checks a copy of the script with the block blanked, in the script&rsquo;s directory in rawr&rsquo;s home. rustc&rsquo;s errors name the script and its own lines.</p>
+<p>rawr checks scripts with the project&rsquo;s Cargo toolchain. It blanks the frontmatter in the generated check source. Diagnostics retain the script&rsquo;s original path and line numbers.</p>
 
 <h2 id="who">Who runs a program</h2>
 <p><code>rawr</code> runs a program itself or hands it to an installed extension.</p>
@@ -303,8 +309,8 @@ sum 5050</span></div>
 <div class="block"><pre><code>rawr: the source changed; restarting the program</code></pre></div>
 <p>A save that doesn&rsquo;t compile prints its error, and the program keeps running.</p>
 <p>A restarted program reads stdin on from where the old one stopped. Input the old program had already read doesn&rsquo;t come back.</p>
-<p>When the program ends and stdin is a terminal, <code>rawr run</code> waits. The next save runs the program again, with the same arguments. Ctrl-C ends the wait. When stdin isn&rsquo;t a terminal, <code>rawr run</code> ends with the program and gives its exit status.</p>
-<p>With rawr-import, a crate whose native code didn&rsquo;t change reuses its earlier build.</p>
+<p>After the program ends at a terminal, <code>rawr run</code> waits for a save. The next save runs the program with the same arguments. Ctrl-C ends the wait. With nonterminal stdin, <code>rawr run</code> exits with the program&rsquo;s status.</p>
+<p>With rawr-import, a crate whose native code didn&rsquo;t change reuses its matching build.</p>
 
 <h2 id="menu">The menu bar</h2>
 <p>A window program that <code>rawr run</code> runs on macOS gets a <code>rawr</code> menu in the menu bar. The menu comes after the program&rsquo;s own menus. It never replaces them.</p>
@@ -324,5 +330,5 @@ sum 5050</span></div>
 <p>An app that embeds the <code>rawr</code> crate to run scripts does ship the interpreter. <a href="/docs/embedding">Embedding</a> covers that case.</p>
 
 <h2 id="speed">Speed</h2>
-<p>Calls into native code run at native speed. Keep a hot loop in a native module or a crate, and Cargo compiles it.</p>
+<p>The runner executes supported function bodies with slot bytecode. Other bodies use the tree-walking interpreter. Native functions execute compiled code. A native module can hold a loop whose performance matters.</p>
 </article>

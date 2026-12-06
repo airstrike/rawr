@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::inventory::Entry;
-use crate::extract::engine::home;
+use crate::extract::home;
 
 const ENTRY: &str = "entry.json";
 

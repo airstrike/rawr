@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{BufRead as _, BufReader, Read as _};
+use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -179,10 +179,18 @@ impl Build {
             entry.join(super::LINEAGE),
         ))?;
         let _lock = self.lock()?;
-        crate::progress::note(
-            "runtime-compile",
-            "rawr: compiling rawr's runtime for this toolchain; later projects reuse it",
-        );
+        // A launch's block names the compile on a line of its own.
+        if !crate::progress::launching() {
+            crate::progress::note(
+                "runtime-compile",
+                &format!(
+                    "rawr: compiling rawr's runtime for {} and rawr {} (build {})",
+                    toolchain.release(),
+                    env!("CARGO_PKG_VERSION"),
+                    self.key.get(..12).unwrap_or(&self.key),
+                ),
+            );
+        }
         if let Source::Host(host) = &self.source {
             source::mirror(host, &self.directory.join("source")).map_err(io(
                 "copy rawr's sources for its runtime",
@@ -288,10 +296,20 @@ impl Build {
         ))?;
         let stderr = child.stderr.take();
         let log = self.directory.join("build.log");
+        // Cargo's `Compiling` lines name the crates the line says compile.
+        let mut said = crate::progress::Watch::stderr(crate::progress::Directories::new(
+            target.clone(),
+            target.clone(),
+        ));
         let errors = std::thread::spawn(move || {
             let mut text = Vec::new();
-            if let Some(mut stderr) = stderr {
-                let _ = stderr.read_to_end(&mut text);
+            if let Some(stderr) = stderr {
+                for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                    let start = text.len();
+                    text.extend_from_slice(&line);
+                    text.push(b'\n');
+                    said.feed(&text[start..]);
+                }
             }
             text
         });
@@ -426,6 +444,34 @@ fn publish(entry: &Path, key: &str, messages: &[u8]) -> Result<(), node::Error> 
             format!("rawr's runtime build named {rawr} `rawr` libraries, not one").into_boxed_str(),
         ));
     }
+    // Generated code links the runtime crate by name too (D1168.3).
+    let runtime = files
+        .keys()
+        .filter(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("librawr_runtime-") && name.ends_with(".rlib")
+        })
+        .count();
+    if runtime != 1 {
+        return Err(node::Error::Transform(
+            format!("rawr's runtime build named {runtime} `rawr_runtime` libraries, not one")
+                .into_boxed_str(),
+        ));
+    }
+    // And the package tier (D1168.3).
+    let package = files
+        .keys()
+        .filter(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("librawr_package-") && name.ends_with(".rlib")
+        })
+        .count();
+    if package != 1 {
+        return Err(node::Error::Transform(
+            format!("rawr's runtime build named {package} `rawr_package` libraries, not one")
+                .into_boxed_str(),
+        ));
+    }
     let id = std::process::id();
     let staging = entry.join(format!(".lib-{id}"));
     let _ = fs::remove_dir_all(&staging);
@@ -529,6 +575,7 @@ mod tests {
             version: "rustc 1.0.0\n".into(),
             rustc: PathBuf::from("rustc"),
             cargo: PathBuf::from("cargo"),
+            sysroot: PathBuf::from("/sysroot"),
         };
         let environment = crate::cargo::config::Environment::empty()
             .setting("CARGO_HOME", home.to_str().unwrap())

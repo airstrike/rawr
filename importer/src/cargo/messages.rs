@@ -36,9 +36,26 @@ pub(crate) struct Message<'a> {
     #[serde(borrow, default)]
     linked_libs: Vec<Cow<'a, str>>,
     #[serde(borrow, default)]
+    linked_paths: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
     cfgs: Option<Vec<Cow<'a, str>>>,
     #[serde(borrow, default)]
     env: Option<Vec<(Cow<'a, str>, Cow<'a, str>)>>,
+    #[serde(borrow, default)]
+    profile: Option<Profile<'a>>,
+    #[serde(borrow, default)]
+    features: Option<Vec<Cow<'a, str>>>,
+}
+
+/// The profile settings a compiled unit's message names.
+#[derive(Deserialize)]
+struct Profile<'a> {
+    #[serde(borrow, default)]
+    opt_level: Cow<'a, str>,
+    #[serde(default)]
+    debug_assertions: bool,
+    #[serde(default)]
+    overflow_checks: bool,
 }
 
 /// The target a message is for.
@@ -46,6 +63,8 @@ pub(crate) struct Message<'a> {
 struct Target<'a> {
     #[serde(borrow, default)]
     kind: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    name: Cow<'a, str>,
 }
 
 impl<'a> Messages<'a> {
@@ -93,6 +112,19 @@ impl Message<'_> {
         self.manifest_path.as_deref()
     }
 
+    /// The features a compiled unit was built with, sorted, as a
+    /// `compiler-artifact` message names them.
+    pub(crate) fn features(&self) -> Option<Vec<String>> {
+        let mut features = self
+            .features
+            .as_ref()?
+            .iter()
+            .map(|feature| feature.to_string())
+            .collect::<Vec<_>>();
+        features.sort_unstable();
+        Some(features)
+    }
+
     /// The first kind of the message's target, as `lib` or `custom-build`.
     pub(crate) fn target_kind(&self) -> Option<&str> {
         self.target.as_ref()?.kind.first().map(Cow::as_ref)
@@ -120,9 +152,32 @@ impl Message<'_> {
             .chain(self.out_dir())
     }
 
+    /// The name of the message's target, its crate's as rustc names it
+    /// with `-` taken as `_`.
+    pub(crate) fn target_name(&self) -> Option<String> {
+        Some(self.target.as_ref()?.name.replace('-', "_"))
+    }
+
+    /// The directories a build script adds to the link search, as
+    /// `native=/path`.
+    pub(crate) fn linked_paths(&self) -> impl Iterator<Item = &str> {
+        self.linked_paths.iter().map(Cow::as_ref)
+    }
+
     /// The libraries a build script links, as `static=name`.
     pub(crate) fn linked_libs(&self) -> impl Iterator<Item = &str> {
         self.linked_libs.iter().map(Cow::as_ref)
+    }
+
+    /// The settings of the profile a unit compiled with that change its
+    /// code: its opt-level, debug assertions and overflow checks.
+    pub(crate) fn settings(&self) -> Option<String> {
+        self.profile.as_ref().map(|profile| {
+            format!(
+                "opt-level={} debug-assertions={} overflow-checks={}",
+                profile.opt_level, profile.debug_assertions, profile.overflow_checks
+            )
+        })
     }
 
     /// A build script's `cfg`s, when the message carries them.

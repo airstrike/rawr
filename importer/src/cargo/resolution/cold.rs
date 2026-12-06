@@ -148,6 +148,7 @@ impl Request {
             .workspace
             .require(&mut crate::input::workspace::Account::bounded(limits))?;
         let (bytes, environment) = build(&native, self, layout, environment, limits)?;
+        crate::progress::phase("reading the nightly check's outputs");
         let (build, initial) = self.check_build(
             &bytes,
             environment,
@@ -331,7 +332,7 @@ impl Request {
                 // starts from (the project's own, else the universe's seed), so
                 // Cargo reads its index cache instead of querying the registry
                 // for every package.
-                cargo::write_atomic(provisional.lock(), self.starting_lock(definition))?;
+                cargo::write_atomic(provisional.lock(), &self.starting_lock(definition))?;
                 drop(provisional_manifest);
                 let materialized = self.materialize_fresh(
                     limits,
@@ -377,17 +378,17 @@ impl Request {
                 let manifest = cargo::read_bounded(
                     "selected persisted manifest",
                     &placement.root.join(cargo::HARNESS_MANIFEST),
-                    crate::process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 let source = cargo::read_bounded(
                     "selected persisted source",
                     &placement.root.join("src/lib.rs"),
-                    crate::process::TAIL_BYTES,
+                    rawr_import_vocabulary::limits::process::TAIL_BYTES,
                 )?;
                 let locked = cargo::read_bounded(
                     "selected persisted lock",
                     &placement.root.join("Cargo.lock"),
-                    crate::process::CAPTURE_BYTES,
+                    rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
                 )?;
                 receipt.preflight_files(
                     cargo::digest(&manifest),
@@ -417,7 +418,7 @@ impl Request {
                     "reserved persisted lock after metadata",
                     paths.lock(),
                     lock.bytes(),
-                    crate::process::CAPTURE_BYTES,
+                    rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
                 )?;
                 (bytes, lock, None)
             }
@@ -447,12 +448,12 @@ impl Request {
         let manifest = cargo::digest(&cargo::read_bounded(
             "final-form harness manifest",
             paths.manifest(),
-            crate::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?);
         let source = cargo::digest(&cargo::read_bounded(
             "generated harness source",
             paths.source(),
-            crate::process::TAIL_BYTES,
+            rawr_import_vocabulary::limits::process::TAIL_BYTES,
         )?);
         let lock = candidate_lock.digest();
         let workspace = self.capture_workspace(workspace, &metadata, limits)?;
@@ -464,7 +465,7 @@ impl Request {
             "reserved final lock after units",
             paths.lock(),
             candidate_lock.bytes(),
-            crate::process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
         )?;
         if let (None, Some(candidate), Some(recipe)) = (&reuse, produced, internal.encode()) {
             remembered.remember(
@@ -516,6 +517,9 @@ impl Request {
             toolchain.rustc_commit(),
             toolchain.host(),
             &self.target,
+            &self
+                .config
+                .rustflags(&self.project_root, toolchain.native_paths().1, &self.target),
         );
         drop(selected_units);
         let local_closures = crate::extract::shared::local_closures(bytes.bytes(), &metadata);
@@ -723,6 +727,36 @@ pub(in crate::cargo) fn shared_build(
     let named = native
         .run(&command, limits.process)?
         .checked(Program::Cargo)?;
+    // A unit compiled before its package's build-script output was given,
+    // with another output, compiles again at the next build, with it
+    // (D609.4).
+    let entries: std::collections::BTreeMap<String, String> = environment
+        .iter()
+        .filter_map(|(key, value)| Some((key.to_str()?, value.to_str()?)))
+        .filter(|(key, _)| {
+            rawr_import_model::record::is_tracked_by_wrapper(key)
+                && key.starts_with(rawr_import_model::record::SCRIPT)
+        })
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+    let unnoted = super::relocate::invalidate_unnoted(&named, &entries)?;
+    if unnoted > 0 && crate::progress::verbose() {
+        eprintln!(
+            "rawr-import: {unnoted} units compiled without their build-script output, and the \
+             next build compiles them with it"
+        );
+    }
+    // A build that stops for calls checks again, at the next one, each
+    // named unit that wrote none (D1135.2).
+    if request.stops_for_calls() {
+        let invalidated = super::relocate::invalidate_without_calls(&named, &request.called)?;
+        if crate::progress::verbose() {
+            eprintln!(
+                "rawr-import: {invalidated} units of crates named for their calls had none, \
+                 and the next build checks them"
+            );
+        }
+    }
     let copying = std::time::Instant::now();
     super::relocate::unshare(target)?;
     let bytes = super::relocate::relocate(&named, &shared, build)?;
@@ -732,6 +766,7 @@ pub(in crate::cargo) fn shared_build(
         build: kind,
         target: &request.target,
         profile: &request.profile,
+        start: crate::deps::nightly::start(),
     };
     crate::deps::nightly::prune(&shared, &named, &key);
     drop(lock);
@@ -748,7 +783,7 @@ pub(in crate::cargo) fn home(request: &Request) -> Result<std::path::PathBuf> {
         .ok_or_else(|| Error::Request {
             reason: "rawr's home needs the environment variable `CARGO_HOME` or `HOME`".into(),
         })?;
-    Ok(crate::store::home(&cargo_home))
+    Ok(rawr_location::env::home_in(&cargo_home))
 }
 
 /// Build in `shared`, the pinned nightly's build directory, with Cargo's own

@@ -1,13 +1,14 @@
-<meta name="description" content="Install rawr and run your first Rust crate without compiling it. The same files build for release with Cargo.">
+<meta name="description" content="Install rawr and run a Rust crate with interpreted source and native dependencies. Build the same source for release with Cargo.">
 <article>
 <h1>Start</h1>
-<p class="lede">Install rawr and run your first crate without compiling it. The same files build for release with Cargo.</p>
+<p class="lede">rawr interprets marked Rust files and reloads them on save. Cargo builds the same source for release.</p>
 <h2 id="install">Install</h2>
 <p>One command installs rawr on macOS or Linux:</p>
 <div class="block"><pre><code>curl -LsSf https://rawr.airstrike.fyi/install.sh | sh</code></pre></div>
-<p>It puts prebuilt <code>rawr</code>, <code>cargo-rawr</code> and <a href="/docs/imports">rawr-import</a> in <code>~/.cargo/bin</code>. <code>cargo-rawr</code> makes <code>cargo rawr run</code> work too. Then it runs <code>rawr cache warm</code>, so the first program with dependencies doesn&rsquo;t wait for what rawr builds once per toolchain. That command installs the Rust nightly that rawr reads crate APIs with, through <a href="https://rustup.rs">rustup</a>, and compiles rawr&rsquo;s runtime for your Rust compiler. The nightly is the one a project names, or <code>nightly-2026-07-11</code> when it names none. Run <code>rawr cache warm</code> in a project that names another toolchain to build for that one before its first run:</p>
+<p>The installer provides <code>rawr</code>, <code>cargo-rawr</code>, <code>rawr-import</code> and <code>rawr-import-driver</code>. The default installation directory is <code>~/.cargo/bin</code>. <code>cargo rawr run</code> invokes <code>rawr run</code>. <a href="/docs/imports">rawr-import</a> prepares programs that use dependencies or native modules.</p>
+<p>When rustup is available, the installer runs <code>rawr-import cache warm</code>. This installs the extraction nightly through <a href="https://rustup.rs">rustup</a> and builds rawr&rsquo;s runtime. Dependency crates build when a project first needs them. Run the following command in a project to warm its toolchain:</p>
 <div class="block"><pre><code>rawr cache warm</code></pre></div>
-<p>On Windows, run <code>irm https://rawr.airstrike.fyi/install.ps1 | iex</code> in PowerShell. Windows is best effort, and it gets <code>rawr</code> without rawr-import.</p>
+<p>On Windows, run <code>irm https://rawr.airstrike.fyi/install.ps1 | iex</code> in PowerShell. Windows support is best effort. The Windows installer does not provide rawr-import.</p>
 <p><code>rawr</code> alone also installs from source, with Rust 1.95 or newer:</p>
 <div class="block"><pre><code>cargo install --locked --git https://github.com/airstrike/rawr rawr-cli</code></pre></div>
 
@@ -42,12 +43,12 @@ fn main() {
 }</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-hello" data-out="out-hello" aria-label="Run this file" hidden></button><b>rawr run</b><span id="out-hello" aria-live="polite"></span></div>
 </div>
-<p>The <code>// rawr</code> line marks the file for rawr to interpret. <code>cargo run</code> compiles the same file and prints the same three lines.</p>
-<p>A crate with no dependencies needs no build, so an edit runs at once.</p>
-<p>A program that returns from <code>main</code> ends <code>rawr run</code> with its status, as under <code>cargo run</code>. In a terminal, a program that panics or exits with an error leaves <code>rawr run</code> watching. The save that fixes it runs it again, and Ctrl-C stops <code>rawr run</code>. Arguments after <code>--</code> go to the program, as <a href="/docs/run#arguments">Run</a> describes.</p>
+<p>The <code>// rawr</code> line marks the file for interpretation. <code>cargo run</code> compiles the same file. Both commands print the three greetings.</p>
+<p>This example runs on rawr&rsquo;s built-in language support without a runner build.</p>
+<p>A successful return from <code>main</code> ends <code>rawr run</code>. In a terminal, an error or panic leaves the command watching for edits. A save that passes the check starts the failed program again. Ctrl-C stops the command. Arguments after <code>--</code> go to the program. See <a href="/docs/run#arguments">Run</a> for argument handling.</p>
 
 <h2 id="errors">Errors</h2>
-<p>rawr checks the whole program before any of it runs. Change <code>greeting.line(count)</code> to <code>greeting.lines(count)</code> and save:</p>
+<p>rawr checks the program before running it. Change <code>greeting.line(count)</code> to <code>greeting.lines(count)</code>:</p>
 <div class="block diag">
   <div class="file"><b>rawr run</b><span>exit 1</span></div>
   <pre><code><span class="e">error[E0599]</span><span class="h">: no method named `lines` found for `Greeting` in the current scope</span>
@@ -56,14 +57,14 @@ fn main() {
 <span class="c">22 |</span>         println!("{}", greeting.lines(count));
    <span class="c">|</span>                                 <span class="e">^^^^^</span></code></pre>
 </div>
-<p>Where rustc has an error for the same mistake, rawr uses rustc&rsquo;s code and wording. rawr reports one error at a time.</p>
-<p>For a crate, <code>rawr run</code> also runs <code>cargo check</code>. Its errors are printed after the program ends, so rustc reports this mistake a second time.</p>
+<p>rawr uses rustc error codes for corresponding checks. It reports one error at a time.</p>
+<p>For a Cargo crate, <code>rawr run</code> also starts a background <code>cargo check</code>. Its diagnostics appear after the program ends.</p>
 
 <h2 id="check">Check without running</h2>
-<p><code>rawr check</code> runs rawr&rsquo;s check and then <code>cargo check</code>. rawr&rsquo;s check accepts some code that rustc rejects, so rustc has the final word. The <a href="/docs/reference/overview#lenient">Overview</a> lists those cases.</p>
+<p><code>rawr check</code> runs rawr&rsquo;s check and Cargo&rsquo;s check. A Cargo error makes the command fail. The <a href="/docs/reference/overview#lenient">Overview</a> describes differences between the checks.</p>
 
 <h2 id="first-program">A single file</h2>
-<p><code>rawr run</code> also takes one <code>.rs</code> file. A single file doesn&rsquo;t need the marker.</p>
+<p><code>rawr run</code> also takes one <code>.rs</code> file. A standalone file does not need the marker.</p>
 <div class="block">
   <div class="file"><b>cart.rs</b></div>
   <pre><code data-lang="rust" data-run="cart.rs" id="src-cart">// rawr
@@ -99,15 +100,16 @@ fn main() {
 }</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-cart" data-out="out-cart" aria-label="Run cart.rs" hidden></button><b>rawr run cart.rs</b><span id="out-cart" aria-live="polite"></span></div>
 </div>
-<p>A single file may also hold top-level statements. They run first, and then <code>fn main</code> runs. Cargo won&rsquo;t build a file of top-level statements, so keep them to snippets and the playground.</p>
+<p>A standalone file may hold top-level statements. They run before <code>fn main</code>. Top-level statements are a rawr extension. Use function bodies for source that Cargo must compile.</p>
 
 <h2 id="native">Native modules and dependencies</h2>
-<p>A module whose first line isn&rsquo;t <code>// rawr</code> is native Rust. So is every crate in <code>[dependencies]</code>. rawr-import compiles native code with Cargo, and marked code calls it. <a href="/docs/imports">Imports</a> sets it up.</p>
-<p>The crate root may stay native. Mark only the module you are working on, and your native <code>main</code> calls into it. A save of that module reaches the running program at its next call. <a href="/docs/run#native-main">Run</a> says what crosses and when the program restarts.</p>
+<p>An unmarked module in the program is compiled by Cargo. Dependencies provide native code and source that rawr can interpret. A save that first reaches a supported crate item can run it from source in the existing process. <a href="/docs/imports">Imports</a> explains preparation and native bindings.</p>
+<p>Projects share dependency artifacts through a global environment by default. <code>rawr env</code> describes the selected environment. <code>rawr env local</code> creates a local environment in the workspace&rsquo;s <code>.renv</code> directory.</p>
+<p>The crate root may be native. A native <code>main</code> can call a marked module. An accepted save takes effect at a safe call boundary. The application displays view edits at its next update. <a href="/docs/run#native-main">Run</a> describes state migration and restart conditions.</p>
 
 <h2 id="release">Build for release</h2>
 <div class="block"><pre><code>cargo build --release</code></pre></div>
-<p>The marker is a comment, so the release build has no interpreter in it.</p>
+<p>Cargo treats the marker as a comment. It compiles the marked files as Rust.</p>
 
 <h2 id="next">Next steps</h2>
 <ul>

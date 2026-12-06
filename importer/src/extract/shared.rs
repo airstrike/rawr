@@ -7,8 +7,9 @@
 //! anything that reaches one, stay with their project. The key is the
 //! crate's unit key from the resolution, which covers its features, profile,
 //! target and its dependencies' unit keys; the checksum or commit of every
-//! package it reaches; the extraction toolchain; and the extraction's
-//! formats. The outputs of the build scripts whose packages' libraries the
+//! package it reaches; the extraction toolchain; the project's effective
+//! rustflags, which the unit graph doesn't name (D1153.7); and the
+//! extraction's formats. The outputs of the build scripts whose packages' libraries the
 //! crate's compile reaches, through normal and proc-macro dependencies, are
 //! compared before publication and execution (`bindings.rs`): macro
 //! expansion can change the crate's API too. A package reached only through
@@ -73,7 +74,9 @@ struct Dependency {
 }
 
 /// Each shared selected unit's key, by its unit key. A unit graph that does
-/// not parse shares nothing.
+/// not parse shares nothing. `rustflags` are the project's effective
+/// rustflags, which the unit graph doesn't name and which change what a
+/// crate's source means (D1153.7).
 pub(crate) fn keys(
     units: &[u8],
     metadata: &Metadata,
@@ -81,12 +84,13 @@ pub(crate) fn keys(
     compiler_commit: &str,
     host: &str,
     target: &str,
+    rustflags: &str,
 ) -> BTreeMap<Box<str>, Shared> {
     keys_with(
         units,
         metadata,
         selected,
-        [compiler_commit, host, target],
+        [compiler_commit, host, target, rustflags],
         false,
     )
 }
@@ -101,12 +105,13 @@ pub(crate) fn keys_local(
     compiler_commit: &str,
     host: &str,
     target: &str,
+    rustflags: &str,
 ) -> BTreeMap<Box<str>, Shared> {
     keys_with(
         units,
         metadata,
         selected,
-        [compiler_commit, host, target],
+        [compiler_commit, host, target, rustflags],
         true,
     )
 }
@@ -120,10 +125,12 @@ pub(crate) fn local_closures(units: &[u8], metadata: &Metadata) -> Box<[Box<str>
     let Ok(document) = serde_json::from_slice::<Document>(units) else {
         return Box::default();
     };
+    // A canonical copy is pinned content, not a project's path package
+    // (D1126.1).
     let path = |unit: &Unit| {
-        metadata
-            .package(&unit.pkg_id)
-            .is_some_and(|package| matches!(package.source(), PackageSource::Path { .. }))
+        metadata.package(&unit.pkg_id).is_some_and(|package| {
+            matches!(package.source(), PackageSource::Path { .. }) && package.pinned().is_none()
+        })
     };
     let mut dependents = vec![Vec::new(); document.units.len()];
     for (index, unit) in document.units.iter().enumerate() {
@@ -165,7 +172,7 @@ fn keys_with(
     units: &[u8],
     metadata: &Metadata,
     selected: &[Selected<'_>],
-    [compiler_commit, host, target]: [&str; 3],
+    toolchain: [&str; 4],
     local: bool,
 ) -> BTreeMap<Box<str>, Shared> {
     let Ok(document) = serde_json::from_slice::<Document>(units) else {
@@ -193,14 +200,7 @@ fn keys_with(
         let (Some((root, _)), None) = (matching.next(), matching.next()) else {
             continue;
         };
-        if let Some(shared) = key(
-            &document,
-            root,
-            metadata,
-            unit.unit_key,
-            [compiler_commit, host, target],
-            local,
-        ) {
+        if let Some(shared) = key(&document, root, metadata, unit.unit_key, toolchain, local) {
             keys.insert(Box::from(unit.unit_key), shared);
         }
     }
@@ -212,7 +212,7 @@ fn key(
     root: usize,
     metadata: &Metadata,
     unit_key: &str,
-    toolchain: [&str; 3],
+    toolchain: [&str; 4],
     local: bool,
 ) -> Option<Shared> {
     let mut path = false;
@@ -225,12 +225,18 @@ fn key(
     let mut scripts = BTreeSet::new();
     while let Some((index, compared)) = queue.pop_front() {
         let unit = document.units.get(index)?;
-        let source = match metadata.package(&unit.pkg_id)?.source() {
+        let package = metadata.package(&unit.pkg_id)?;
+        let source = match package.source() {
             PackageSource::Registry {
                 checksum: Some(checksum),
                 ..
             } => crate::extract::engine::hex(checksum),
             PackageSource::Git { oid, .. } => oid.to_string(),
+            // rawr's canonical copy of a registry or git package is the
+            // original's content in the copy's format (D1126.1).
+            PackageSource::Path { .. } if let Some(pin) = package.pinned() => {
+                format!("pinned:{pin}")
+            }
             // A path package's files are checked before replay, not named
             // by the key; only the project keeps such a table.
             PackageSource::Path { .. } if local => {
@@ -399,6 +405,7 @@ mod tests {
             "commit",
             "host",
             "host",
+            "",
         );
         assert_eq!(shared.len(), 1, "a path crate is never shared");
         let first = &shared[SEMVER_TARGET];
@@ -408,16 +415,81 @@ mod tests {
         // A dependency's new checksum, a procedural macro's among them, or
         // another toolchain, is another key.
         for changed in [packages(5, 3), packages(2, 5)] {
-            let changed = keys(&units(), &changed, &[semver], "commit", "host", "host");
+            let changed = keys(&units(), &changed, &[semver], "commit", "host", "host", "");
             assert_ne!(changed[SEMVER_TARGET].key, first.key);
         }
-        let toolchain = keys(&units(), &metadata, &[semver], "other", "host", "host");
+        let toolchain = keys(&units(), &metadata, &[semver], "other", "host", "host", "");
         assert_ne!(toolchain[SEMVER_TARGET].key, first.key);
-        let again = keys(&units(), &metadata, &[semver], "commit", "host", "host");
+        // Another project's `--cfg` rustflags are another key (D1153.7).
+        let flagged = |flags: &str| {
+            keys(
+                &units(),
+                &metadata,
+                &[semver],
+                "commit",
+                "host",
+                "host",
+                flags,
+            )
+            .remove(SEMVER_TARGET)
+            .unwrap()
+            .key
+        };
+        assert_ne!(flagged("--cfg\nfeature_a"), first.key);
+        assert_ne!(flagged("--cfg\nfeature_a"), flagged("--cfg\nfeature_b"));
+        let again = keys(&units(), &metadata, &[semver], "commit", "host", "host", "");
         assert_eq!(again[SEMVER_TARGET], *first);
     }
 
     const SEMVER_TARGET: &str = "/registry/semver/src/lib.rs";
+
+    /// rawr's canonical copy of a registry package is a path package with a
+    /// pin: it is shared, keyed by its pin, and reaches no path package, as
+    /// the original would (D1126.1). Another pin is another key.
+    #[test]
+    fn a_pinned_canonical_copy_is_shared_by_its_pin() {
+        let pinned = |pin: &str| {
+            Metadata::fixture_packages([
+                registry(SEMVER, 1),
+                registry(LIBC, 2),
+                registry(PM2, 3),
+                registry(MACROS, 4),
+                local().pinned_fixture(pin),
+            ])
+        };
+        let path_crate = selected(LOCAL, "/project/local/src/lib.rs");
+        let shared = keys(
+            &units(),
+            &pinned("a"),
+            &[path_crate],
+            "commit",
+            "host",
+            "host",
+            "",
+        );
+        let copy = &shared["/project/local/src/lib.rs"];
+        assert!(!copy.local);
+        let other = keys(
+            &units(),
+            &pinned("b"),
+            &[path_crate],
+            "commit",
+            "host",
+            "host",
+            "",
+        );
+        assert_ne!(other["/project/local/src/lib.rs"].key, copy.key);
+        let units = serde_json::to_vec(&serde_json::json!({
+            "units": [
+                { "pkg_id": LOCAL, "target": { "kind": ["lib"], "src_path": "/l.rs" },
+                  "mode": "check", "features": [], "dependencies": [] },
+                { "pkg_id": SEMVER, "target": { "kind": ["lib"], "src_path": "/s.rs" },
+                  "mode": "check", "features": [], "dependencies": [{ "index": 0 }] },
+            ]
+        }))
+        .unwrap();
+        assert!(super::local_closures(&units, &pinned("a")).is_empty());
+    }
 
     /// `libc` is a library of the target and, with the same features, a
     /// host dependency of `pm2`'s build script, as a check build for a
@@ -456,7 +528,15 @@ mod tests {
             mode: "check",
             features: &[],
         };
-        let shared = keys(&units, &packages(2, 3), &[libc], "commit", "host", "host");
+        let shared = keys(
+            &units,
+            &packages(2, 3),
+            &[libc],
+            "commit",
+            "host",
+            "host",
+            "",
+        );
         assert!(shared.contains_key("libc"), "the target's unit is shared");
     }
 
@@ -543,7 +623,15 @@ mod tests {
             registry(MACROS, 4),
             registry(EXTRA, 5),
         ]);
-        let alone = keys(&graph(&[4]), &metadata, &[libc], "commit", "host", "host");
+        let alone = keys(
+            &graph(&[4]),
+            &metadata,
+            &[libc],
+            "commit",
+            "host",
+            "host",
+            "",
+        );
         assert_eq!(alone["libc"].scripts.as_ref(), [LIBC.into()]);
         assert!(alone["libc"].packages.contains(&PM2.into()));
         let reached = keys(
@@ -553,6 +641,7 @@ mod tests {
             "commit",
             "host",
             "host",
+            "",
         );
         assert_eq!(reached["libc"].scripts.as_ref(), [LIBC.into(), PM2.into()]);
     }

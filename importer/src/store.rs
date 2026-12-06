@@ -77,33 +77,26 @@ pub(crate) const FIXED_DIRECTORIES: &[&str] = &[
     "temporaries",
 ];
 
-/// Rawr's home: `$RAWR_HOME` when set, otherwise `<cargo_home>/rawr`. It holds
-/// what Rawr shares across projects: rawr-iced's hosts (`hosts`), rawr's
-/// compiled runtime (`runtime`), shared bindings and inventories, one
-/// directory per extraction protocol (`formats/<protocol>`), and lone
-/// scripts' packages (`scripts`). A project's own products, its file digests
-/// among them, live in its target directory (D608.4).
+/// Rawr's home ([`rawr_location::env::home`]) of this process, as an
+/// API's meaning names a path under it (`api::Home`).
 #[must_use]
-pub fn home(cargo_home: &Path) -> PathBuf {
-    if let Some(home) = std::env::var_os("RAWR_HOME") {
-        return absolute(home.into());
-    }
-    match TEST_HOME.get() {
-        Some(test) if is_default_cargo_home(cargo_home) => test.clone(),
-        _ => cargo_home.join("rawr"),
-    }
+pub(crate) fn api_home() -> rawr_import_model::api::Home {
+    rawr_import_model::api::Home::at(&rawr_location::env::home())
 }
 
 /// Where rawr keeps its host sources (`hosts`) and its compiled runtime
-/// (`runtime`): `$RAWR_RUNTIME_HOME` when set, otherwise [`home`]. Both
+/// (`runtime`): `$RAWR_RUNTIME_HOME` when set, otherwise rawr's home
+/// ([`rawr_location::env::home_in`]). Both
 /// depend only on rawr's sources and the toolchain, never on what a home
 /// has bound or checked, so homes may share them: a test suite whose tests
 /// each start from a cold home of their own points those homes at one
 /// directory, and rawr's runtime compiles once for the suite.
 #[must_use]
 pub fn runtime_home(cargo_home: &Path) -> PathBuf {
-    std::env::var_os("RAWR_RUNTIME_HOME")
-        .map_or_else(|| home(cargo_home), |home| absolute(home.into()))
+    std::env::var_os("RAWR_RUNTIME_HOME").map_or_else(
+        || rawr_location::env::home_in(cargo_home),
+        |home| absolute(home.into()),
+    )
 }
 
 /// A home a variable names, against the current directory when relative,
@@ -113,35 +106,6 @@ pub fn runtime_home(cargo_home: &Path) -> PathBuf {
 /// current directory can't be read.
 fn absolute(home: PathBuf) -> PathBuf {
     std::path::absolute(&home).unwrap_or(home)
-}
-
-/// A test process's stand-in for the real default home; fixture Cargo homes
-/// keep their own.
-static TEST_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
-fn is_default_cargo_home(cargo_home: &Path) -> bool {
-    let default = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cargo")));
-    default.is_some_and(|default| {
-        fs::canonicalize(&default).unwrap_or(default)
-            == fs::canonicalize(cargo_home).unwrap_or_else(|_| cargo_home.to_path_buf())
-    })
-}
-
-/// Keep this test process out of the real store: the default Cargo home's Rawr
-/// home becomes `<workspace>/target/test-store/rawr`, one store every test
-/// process shares and reuses, as they would share the real one.
-#[doc(hidden)]
-pub fn isolate_for_tests() -> PathBuf {
-    TEST_HOME
-        .get_or_init(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .expect("the importer lives in the workspace")
-                .join("target/test-store/rawr")
-        })
-        .clone()
 }
 
 /// The test suite's one native Cargo lane, lent to one test at a time.
@@ -300,7 +264,7 @@ impl Store {
         lease::with_ownership(&self.root, self.project, evaluate)
     }
     /// Open an existing trusted root and initialize its fixed v1 layout.
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(crate) fn open(root: &Path, project: [u8; 32]) -> Result<Self, Error> {
         Self::open_with_budget(root, project, crate::node::GraphBudget::new())
     }

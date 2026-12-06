@@ -441,7 +441,7 @@ mod retention_tests;
 /// A twice-revalidatable union of every recipe read by one graph evaluation.
 pub struct ReadSetProof {
     fragment: Fragment,
-    snapshot: Option<crate::supervisor::snapshot::Freshness>,
+    snapshot: Option<crate::supervisor::snapshot::freshness::Freshness>,
 }
 
 /// Exact current transitive closure ready to be pinned across admission.
@@ -992,7 +992,7 @@ impl Prepared {
 
     pub(crate) fn bind_snapshot(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), Error> {
         if let Some(current) = &self.proof.snapshot {
             if !current.matches(snapshot) {
@@ -1006,7 +1006,7 @@ impl Prepared {
                 "snapshot witness must bind before pin ownership",
             ));
         }
-        let freshness = snapshot.freshness()?;
+        let freshness = crate::supervisor::snapshot::freshness::Freshness::of(snapshot)?;
         freshness.revalidate()?;
         self.proof.snapshot = Some(freshness);
         Ok(())
@@ -1014,7 +1014,7 @@ impl Prepared {
 
     pub(crate) fn retain_startup(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), Error> {
         self.bind_snapshot(snapshot)?;
         let Some(retention) = &self.retention else {
@@ -1042,7 +1042,7 @@ impl Prepared {
 
     pub(crate) fn bind_startup_snapshot(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), Error> {
         let pins = &self.pins;
         if let Some(startup) = &pins.startup {
@@ -1081,7 +1081,7 @@ impl Prepared {
     /// admission walks the closure once, with the new snapshot.
     pub(crate) fn rebind_snapshot(
         &mut self,
-        snapshot: &crate::supervisor::snapshot::Bytes,
+        snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
     ) -> Result<(), Error> {
         let pins = &self.pins;
         if pins.prepared.is_none() || pins.startup.is_some() {
@@ -1089,7 +1089,7 @@ impl Prepared {
                 "only an admitted closure that holds its Prepared pin starts again",
             ));
         }
-        let freshness = snapshot.freshness()?;
+        let freshness = crate::supervisor::snapshot::freshness::Freshness::of(snapshot)?;
         freshness.revalidate()?;
         self.proof.snapshot = Some(freshness);
         Ok(())

@@ -1,3 +1,6 @@
+#[cfg(test)]
+use rawr_package::Compiler;
+
 #[test]
 fn custom_root_test() {
     #[derive(Clone, custom_rawr::CustomType)]
@@ -22,7 +25,7 @@ fn custom_root_test() {
     engine.build_type::<Bar>();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<i32>(
                 "
                         new_int()
@@ -34,7 +37,7 @@ fn custom_root_test() {
 }
 
 #[test]
-fn custom_root_module_test() -> Result<(), Box<custom_rawr::EvalAltResult>> {
+fn custom_root_module_test() -> Result<(), rawr_package::eval::Error> {
     #[custom_rawr::plugin::export_module(root = "custom_rawr")]
     pub mod advanced_math {
         use custom_rawr::FLOAT;
@@ -48,7 +51,8 @@ fn custom_root_module_test() -> Result<(), Box<custom_rawr::EvalAltResult>> {
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
-        engine.eval::<custom_rawr::FLOAT>(r#"let m = Math::Advanced::get_mystic_number();m"#)?,
+        Compiler::new(&engine)
+            .eval::<custom_rawr::FLOAT>(r#"let m = Math::Advanced::get_mystic_number();m"#)?,
         42.0
     );
     Ok(())

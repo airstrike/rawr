@@ -1101,6 +1101,17 @@ fn generic_struct_fields_and_a_borrowed_field_store_match_rust() {
     assert_eq!(rawr, "Shrink/Shrink\n13\n7\n7\n7\n13x14");
 }
 
+/// iced_core's `layout::positioned`: `let child = &mut node.children[0]`
+/// of a node native code lent `&mut` lives past `node.size = ..`, and
+/// `child.translation = ..` comes after, as rustc allows, since each
+/// borrows its own field (D1161). The output is `cargo run`'s.
+#[test]
+fn a_child_borrowed_from_a_lent_node_lives_past_a_store_into_another_field() {
+    let (rawr, cargo) = both_printed("positioned.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "3x4 child 2x3 at 5");
+}
+
 /// iced's tooltip: a derived `Default` builds a field of a crate enum by the
 /// crate's own `Default`, a `match` reads it, and a box of a string hint
 /// takes a crate function `fn(&Theme) -> Style` as its style. The output
@@ -1692,6 +1703,21 @@ fn a_literal_names_the_public_field_rawr_cannot_hold() {
     );
 }
 
+/// A value of a function pointer type, where a crate function takes a
+/// function pointer, is reported at the argument: only a named function
+/// that captures nothing fills it, by its own slot (D594), as rustc coerces
+/// only a function item. Before, the adapter passed the closure Rawr makes,
+/// which rustc refuses (E0308), as D1123's seeds of `produce` showed.
+#[test]
+fn a_function_pointer_value_for_a_crate_function_pointer_fails_at_check() {
+    let stderr = checked("pointer_value.rs");
+    assert!(stderr.contains("main.rs:13:13"), "{stderr}");
+    assert!(
+        stderr.contains("where a crate function takes a function pointer is not supported"),
+        "{stderr}"
+    );
+}
+
 /// fount's `.title("fount – system font")`: iced's `title(impl
 /// Title<State>)` is implemented for `&'static str`, so the literal lives
 /// for the program, as rustc's literals do. A view calls
@@ -1755,6 +1781,21 @@ fn a_crate_type_compares_with_a_number_through_std_provided_methods() {
     assert_eq!(rawr, "turn left\ntrue false false true false\ntrue false");
 }
 
+/// A crate's generic `largest` and `sorted_partially` at program types
+/// order them by the program's own `Ord` and `PartialOrd`, which the
+/// runner's class forwards (D1137.4): `Rank` orders backwards by hand and
+/// `Pair` derives its order. The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_orders_program_values_by_the_programs_ord() {
+    let (rawr, cargo) = both_printed("ordered_class.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(
+        rawr,
+        "largest rank Some(Rank(1))\nsorted ranks [Rank(3), Rank(2), Rank(1)]\n\
+         largest pair Some(Pair(2, 'b'))\nsorted pairs [Pair(1, 'z'), Pair(2, 'a'), Pair(2, 'b')]"
+    );
+}
+
 /// iced's game_of_life: `translation + (cursor - start) * (1.0 / scaling)`
 /// on a generic `Point` with two `Sub` impls, `Sub<Point>` whose `Output`
 /// is a `Vector` and `Sub<Vector>` whose `Output` is `Self`. Each operator
@@ -1768,6 +1809,18 @@ fn an_operator_takes_the_output_of_the_impl_its_operand_picks() {
         rawr,
         "Vector { x: 4.5, y: 10.0 }\nPoint { x: 5.5, y: 10.0 } Point { x: 10.0, y: 20.0 }"
     );
+}
+
+/// A program's generic impl of a std operator trait whose method takes a
+/// crate's type at the impl's parameter, as iced_core's `impl<T>
+/// Add<Vector<T>> for Point<T>` reads `vector.x` when `Point` runs from
+/// source and `Vector` stays native, runs once per instance its callers
+/// use (D629). The output is `cargo run`'s.
+#[test]
+fn a_programs_operator_impl_reads_a_crate_types_field_at_its_parameter() {
+    let (rawr, cargo) = both_printed("plane_held.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "Point { x: 11.0, y: 22.0 } Point { x: 4, y: 6 }");
 }
 
 /// iced's bezier_tool and game_of_life: `.map(Message::Curve)` on a canvas
@@ -2085,6 +2138,17 @@ fn an_opaque_output_of_an_opaque_output_that_borrows_is_held_boxed() {
         ),
         "{rawr}"
     );
+}
+
+/// A crate trait's method with a `&mut Vec<String>` argument, called on a
+/// program function's opaque `impl Widget` output in `main` and in the
+/// crate's `run`, fills the program's `Vec` where it is. The output is
+/// `cargo run`'s.
+#[test]
+fn a_crate_trait_method_fills_a_mut_argument_through_an_opaque_output() {
+    let (rawr, cargo) = both_printed("labelled_opaque.rs", "");
+    assert_eq!(rawr, cargo);
+    assert!(rawr.starts_with("main "), "{rawr}");
 }
 
 /// Two `let`s of an invariant text that borrows a string, passed to one
@@ -3509,8 +3573,16 @@ fn an_edit_to_a_script_impl_takes_effect_at_its_next_call() {
         ),
     )
     .unwrap();
-    // The presses go on from where they were: the state was kept.
-    let edited = run.until(|line| line.contains(" edited#1"));
+    // The presses go on from where they were: the state was kept. A save
+    // that keeps the previous generation fails at once, and one that has
+    // not swapped by the program's 1000th event fails there, not after
+    // its last.
+    let edited = run.until_unless(
+        |line| line.contains(" edited#1"),
+        |line| {
+            line.contains("keeps running the previous generation") || line.starts_with("1000 view ")
+        },
+    );
     let presses = edited
         .split("plain ")
         .nth(1)
@@ -3529,6 +3601,54 @@ fn an_edit_to_a_script_impl_takes_effect_at_its_next_call() {
         "{seen}"
     );
     assert!(run.seen.contains(&pid));
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
+/// A save that changes the associated type of a program impl that a crate
+/// loop run from source reads, as iced's `run` holds the program's
+/// `Program::Message`, restarts the program with one line that names the
+/// loop: the live frame's lowering changed, and a frame runs on only in
+/// the body it started in (D1141.2). The loop runs from source from the
+/// start, as it takes the program's own `show`.
+#[test]
+fn a_save_that_changes_an_associated_type_a_live_crate_loop_reads_restarts() {
+    let root = lane(Some("pumped.rs"));
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+        ],
+    );
+    let pid = run.until(|line| line.starts_with("pid "));
+    run.until(|line| line == "3 unit 3");
+
+    let text = fs::read_to_string(&main).unwrap();
+    let written =
+        "    type Unit = i64;\n\n    fn next(&mut self, step: i64) -> i64 {\n        step\n    }";
+    let shown = "fn show(unit: &i64) -> String {";
+    assert!(text.contains(written) && text.contains(shown), "{text}");
+    fs::write(
+        &main,
+        text.replace(
+            written,
+            "    type Unit = String;\n\n    fn next(&mut self, step: i64) -> String {\n        \
+             format!(\"s{step}\")\n    }",
+        )
+        .replace(shown, "fn show(unit: &String) -> String {"),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.starts_with("pid ") && *line != pid,
+        |line| line.starts_with("1000 unit "),
+    );
+    run.until(|line| line == "1 unit s1");
+    let seen = run.seen.join("\n");
+    assert_eq!(seen.matches("changed its lowering").count(), 1, "{seen}");
 
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
@@ -3861,8 +3981,8 @@ fn a_save_that_first_calls_a_macro_named_as_a_module_takes_effect() {
     );
 }
 
-/// A crate module's generic code runs from the crate's own source when
-/// `RAWR_CRATE_SOURCE` names the module: `shade(impl Into<Tint>)` at a
+/// A crate module's generic code runs from the crate's own source, with
+/// no list naming the module: `shade(impl Into<Tint>)` at a
 /// native type and at the program's, `draw` at the
 /// program's `M`, and the generic method `Style::retinted` of a concrete
 /// crate type, the program's own, which runs though the runner's copy
@@ -3874,63 +3994,626 @@ fn a_save_that_first_calls_a_macro_named_as_a_module_takes_effect() {
 /// conversion the program never names among them. `coats(impl
 /// Into<Paint>)` at a `Tint` runs core's blanket `Into` as the `from` of
 /// `Paint`, which a module apart from `tinted` writes. The output is `cargo
-/// run`'s. An edit that adds a program type through them and gives `shade`
-/// new native inputs, a `Tint` and a `[u8; 3]`, prints `cargo run`'s output
-/// with no new runner build.
+/// run`'s. A save in the live session that adds a program type through
+/// them and gives `shade` new native inputs, a `Tint` and a `[u8; 3]`,
+/// prints `cargo run`'s output with no new runner build: the session's
+/// runner holds no instance at them, so they run from source (D1120.2).
+/// The runner is prepared with the concrete `untinted` a generic body
+/// names, whose `std::iter::Empty` rawr can't take: its binding binds
+/// nothing, and no program here reaches it (D1120.4).
 #[test]
 fn a_crate_modules_generic_code_runs_from_its_source_with_no_instance_built() {
     let root = lane(Some("tinted_shaded.rs"));
-    let run = |root: &std::path::Path| {
-        let output = |mut command: Command| {
-            let run = command
-                .current_dir(root)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("RUSTFLAGS")
-                .env_remove("RAWR_VERBOSE")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
-            assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
-            stdout
-        };
-        let mut rawr = crate::support::rawr_import();
-        rawr.arg("run")
-            .arg(root)
-            .env("RAWR_CRATE_SOURCE", "events::tinted")
-            .env("RAWR_HOME", crate::support::runtime_home());
-        let mut cargo = Command::new("cargo");
-        cargo.args(["run", "-q"]);
-        (output(rawr), output(cargo))
-    };
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-    let mut bound = String::new();
-    for entry in fs::read_dir(&adapters).unwrap() {
-        bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-    }
-    for generic in ["shade\"", "draw\"", "Style::retinted"] {
-        let item = format!("item: \"events::tinted::{generic}");
-        assert!(!bound.contains(&item), "{item} is bound:\n{bound}");
-    }
-    assert!(bound.contains("tinted::darken"), "{bound}");
-    let built = runners(&root.join("target/rawr/store"));
+    let saved = printed_then_saved(&root, "tinted_warm.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
+        let mut bound = String::new();
+        for entry in fs::read_dir(&adapters).unwrap() {
+            bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
+        }
+        for generic in ["shade\"", "draw\"", "Style::retinted"] {
+            let item = format!("item: \"events::tinted::{generic}");
+            assert!(!bound.contains(&item), "{item} is bound:\n{bound}");
+        }
+        assert!(bound.contains("tinted::darken"), "{bound}");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert!(saved.contains("warm 1 #1e0fa2 @9\nshaded 9"), "{saved}");
+}
 
+/// A save to a running program that first calls a crate's generic helper
+/// whose module no seed opened, inside the crate's macro, as M1's edit1
+/// first calls iced's `container(..)` inside `column![..]`, grows what runs from source once and takes effect: its
+/// rounds converge, each one growing the inclusion set, building the
+/// runner or refusing, and none repeats its own verdict. The save changes
+/// one item and leaves `main`, whose records it keeps. The output after
+/// the save is `cargo run`'s of the saved text.
+#[test]
+fn a_save_that_first_calls_a_generic_helper_of_an_unopened_module_converges() {
+    const WAITING: &str = "waiting";
+    let saved_text = CROSSING.read("variants/tinted_framed.rs");
+    let call = "events::shown!(events::framed(Label(\"framed\".into())))";
+    assert!(saved_text.contains(call), "{saved_text}");
+    let before = saved_text.replace(call, "\"unframed\".to_owned()");
+    let root = CROSSING.lease(&[("src/main.rs", &before)]);
+    let stop = root.join("stop");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line == WAITING);
+    let heard = run.seen.len();
+
+    fs::write(root.join("src/main.rs"), &saved_text).unwrap();
+    // Each round's verdicts, as it prints them before the next round's
+    // load reads its seeds.
+    let rounds = std::cell::RefCell::new((Vec::<Vec<String>>::new(), Vec::<String>::new()));
+    run.until_unless(
+        |line| line == WAITING,
+        |line| {
+            let (done, round) = &mut *rounds.borrow_mut();
+            if line.contains("run from source next round") {
+                round.push(line.to_owned());
+            } else if line.contains(" seeds include ") && !round.is_empty() {
+                let verdicts = std::mem::take(round);
+                if done.contains(&verdicts) {
+                    return true;
+                }
+                done.push(verdicts);
+            }
+            false
+        },
+    );
+    let saved = run.seen[heard..]
+        .iter()
+        .filter(|line| !line.starts_with("stderr: ") && *line != WAITING)
+        .fold(String::new(), |text, line| text + line.as_str() + "\n");
+    fs::write(&stop, "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let _ = fs::remove_file(&stop);
+    let cargo = cargo_printed(&root);
+    assert_eq!(
+        saved,
+        cargo.replace("waiting\n", ""),
+        "{}",
+        run.seen.join("\n")
+    );
+    assert!(saved.contains("framed"), "{saved}");
+}
+
+/// A save to a running program whose crate macro boxes a plate of the
+/// crate's generic type by the path to its trait's provided method, as
+/// M1's edit1's `column![container(..)]` boxes a `Container` by
+/// `$crate::core::Widget::_boxed(..)`, runs the provided method from its
+/// source at the plate (D1144.5): the runner holds no instance of it, so
+/// its rounds grow what runs from source, each reading the records the
+/// last kept (D1140.2), and the save prepares no other native build. The
+/// output after the save is `cargo run`'s of the saved text.
+#[test]
+#[ignore = "the running program holds the plate natively, so the plate is resident and `stacked` at it is a native miss (D1152.5), which prepares while no piece supplies it (D1149.5)"]
+fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source() {
+    const WAITING: &str = "waiting";
+    let saved_text = CROSSING.read("variants/tinted_held.rs");
+    let call = "events::stacked!(plate(Word(\"held\".into())))";
+    assert!(saved_text.contains(call), "{saved_text}");
+    // The running program labels the plate already, so the runner holds
+    // the plate's native impl of the trait, as M1's base holds iced's
+    // widgets'.
+    let before = saved_text.replace(call, "events::labelled!(plate(Word(\"held\".into())))");
+    let root = CROSSING.lease(&[("src/main.rs", &before)]);
+    let stop = root.join("stop");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line == WAITING);
+    let heard = run.seen.len();
+
+    fs::write(root.join("src/main.rs"), &saved_text).unwrap();
+    run.until(|line| line == WAITING);
+    let lines = &run.seen[heard..];
+    let saved = lines
+        .iter()
+        .filter(|line| !line.starts_with("stderr: ") && *line != WAITING)
+        .fold(String::new(), |text, line| text + line.as_str() + "\n");
+    let uncovered = lines
+        .iter()
+        .filter(|line| line.contains("not covered") || line.contains("preparing again"))
+        .collect::<Vec<_>>();
+    fs::write(&stop, "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let _ = fs::remove_file(&stop);
+    assert!(uncovered.is_empty(), "{}", run.seen.join("\n"));
+    let cargo = cargo_printed(&root);
+    assert_eq!(
+        saved,
+        cargo.replace("waiting\n", ""),
+        "{}",
+        run.seen.join("\n")
+    );
+    assert!(saved.contains("[_held_]"), "{saved}");
+}
+
+/// A save to a running counter that adds a padded container of text to its
+/// `column![..]`, as M1's edit1 does, takes effect. `column!` boxes each
+/// widget by `$crate::widgets::Widget::boxed`, whose provided body calls
+/// the generic `Element::new(self)`, as iced's `Widget::_boxed` does. The
+/// container is a crate type the program uses first, so it runs from
+/// source from birth. `text("framed")` is a new instance of `text`, whose
+/// body builds the resident `Text` with its private fields: it can't run
+/// from source, so it is the build's miss, and no round opens `Element`'s
+/// module for it (D1152.5). The miss prepares while no piece supplies it
+/// (D1149.5, D1152.4).
+#[test]
+fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
+    let text = CROSSING.read("variants/counter.rs");
+    let imports = "use events::widgets::{button, column, text, Widget};";
+    let shown = "text(self.value).size(50),";
+    assert!(text.contains(imports) && text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text
+        .replace(
+            imports,
+            "use events::widgets::{button, column, container, text, Widget};",
+        )
+        .replace(
+            shown,
+            &format!("{shown}\n            container(text(\"framed\")).padding(2),"),
+        );
+    fs::write(&main, saved).unwrap();
+    run.until(|line| line.contains(" view ") && line.contains("container 2"));
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let opened = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("element::Element::new at") && line.ends_with(": not in the runner")
+                || line.contains("widgets::element` at")
+        })
+        .collect::<Vec<_>>();
+    assert!(opened.is_empty(), "{opened:#?}");
+}
+
+/// M1's edit1 in the fixture: a save that adds `container(text(..))
+/// .padding(20)` to a `column![..]` of text and a button. `column!` boxes
+/// each widget by `Widget::boxed`, whose provided body calls the generic
+/// `Element::new(self)`. The container is a crate type the program uses
+/// first, so it runs from source from birth and crosses as `Widget`'s
+/// stand-in, while the text, the button and `Element` stay native
+/// (D1152.5): the resident text and button box natively, and no round
+/// opens `Element`'s module, so `Element` keeps one representation. The
+/// floor holds `boxed` at the stand-in from the start, as the native
+/// boxes anticipate it (D1156.3), so the save prepares no native build.
+#[test]
+fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
+    let text = CROSSING.read("variants/tinted_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            container(text(\"framed\")).padding(20),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| line.contains("preparing again") || line.contains("rawr_proxies"))
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+    // A use of the resident `Element`'s constructor is native, never one a
+    // round runs from source.
+    let opened = run
+        .seen
+        .iter()
+        .filter(|line| line.contains("crate use events::widgets::element::Element::new at"))
+        .filter(|line| !line.ends_with(": native") && !line.ends_with(": covered"))
+        .collect::<Vec<_>>();
+    assert!(opened.is_empty(), "{opened:#?}");
+}
+
+/// M1's edit1 whole in the fixture: the save's container is styled by a
+/// program function, as `.style(container::rounded_box)` styles iced's,
+/// beside its padding. The styled container crosses as `Widget`'s
+/// stand-in as the plain one does, so the save prepares no native build
+/// (D1152.4).
+#[test]
+fn a_save_that_adds_a_styled_container_to_a_boxed_column_takes_effect() {
+    let text = CROSSING.read("variants/tinted_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            container(text(\"framed\")).padding(20).style(shade),"),
+    ) + "\nfn shade(_theme: &events::Theme) -> u16 {\n    7\n}\n";
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20 shade 7"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("preparing again")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
+/// M1's edit1 as M1 writes it: the program names the widgets through an
+/// inline module that re-exports them, as `iced::widget`
+/// re-exports `iced_widget`'s. The save first uses `Container` at the
+/// program's types, so it runs from source, and the program's
+/// `container(..)`, `.padding(..)` and `.style(..)` are that instance's:
+/// they bind the opened items through the re-export, never the native
+/// ones (D1152.5).
+#[test]
+fn a_save_that_adds_a_container_through_a_reexporting_module_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            container(text(\"framed\")).padding(20).style(shade),"),
+    ) + "\nfn shade(_theme: &events::Theme) -> u16 {\n    7\n}\n";
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20 shade 7"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("preparing again")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
+/// M1's edit1 to the letter: the save styles its container by
+/// `container::rounded_box`, a crate function in the module of the
+/// container function's name, as iced's. The container's theme is fixed
+/// only by that later method call, and its content's by the column's
+/// element type and the view's `impl Widget<Message>`, as rustc infers
+/// them from the rest of the body (#2698).
+#[test]
+fn a_save_that_styles_a_container_by_a_crate_function_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let saved = text.replace(
+        shown,
+        &format!(
+            "{shown}\n            container(text(\"framed\"))\n                .padding(20)\n                \
+             .style(container::rounded_box),"
+        ),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20 shade 9"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
+/// M1's edit1 at its next step in the fixture: a save first uses a widget
+/// whose from-source `Widget` impl diffs its content through a generic
+/// method of a type the running build holds natively, lending the content
+/// as a one-element mutable slice, as iced's `Container::diff` calls
+/// `tree.diff_children(std::slice::from_mut(&mut self.content))`. The
+/// build holds that method at no instance, so it runs from source at the
+/// content's type, the tree staying native, and the save takes effect with
+/// no preparation (D1152.4, D1156.1, D1157.3). The widget also builds the
+/// resident `Span<usize>` by its literal, as iced's `Container::size`
+/// builds `Size<Length>`, through the construction row the floor holds at
+/// that instance from the body's record (D1157.2), and defaults it through
+/// `Option::unwrap_or_default`, through the derived `Default` the floor
+/// holds at the instance the span's default parameter fixes (D1158.2), as
+/// `Container::operate` defaults a `Rectangle<f32>`.
+#[test]
+fn a_save_whose_widget_diffs_through_a_resident_generic_method_takes_effect() {
+    let text = CROSSING.read("variants/tree_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            framer(text(\"framed\")),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("framer 2 framed@16"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| line.contains("preparing again") || line.contains("restarting"))
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
+/// M1's `row` save in the fixture: a native loop keeps each view's element
+/// until the next view replaces it, as iced's retained widget tree does. A
+/// save adds a container of text the base already shows at its type, so
+/// the container, a crate type the program uses first, runs from source
+/// and the loop holds one. A later save stops naming the
+/// container. The runner carries what its earlier compiles ran from source
+/// (D1165.1), so the held container's type stays in the generation: the
+/// save swaps in place, the count goes on, and the frame after it shows
+/// the held container through its own methods.
+#[test]
+fn a_save_that_stops_naming_a_crate_type_a_native_loop_holds_keeps_state() {
+    let text = CROSSING.read("variants/held_boxed.rs");
+    let imports = "use events::widgets::{button, column, container, text, Element, Widget};";
+    let named = "text(format!(\"tinted {}\", self.count)),";
+    let pressed = "button(\"Increment\").on_press(Message::Increment),";
+    assert!(
+        text.contains(imports) && text.contains(named) && text.contains(pressed),
+        "{text}"
+    );
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let refused = |line: &str| {
+        line.contains("keeps running")
+            || line.contains("restarting")
+            || line.starts_with("2000 view ")
+    };
+    let framed = text.replace(
+        pressed,
+        &format!(
+            "{pressed}\n            container(text(format!(\"framed {{}}\", self.count))).padding(20),"
+        ),
+    );
+    fs::write(&main, framed).unwrap();
+    run.until_unless(
+        |line| line.contains(" held ") && line.contains("container 20"),
+        refused,
+    );
+    let count = |line: &str, label: &str| {
+        line.split_once(&format!(" {label} "))
+            .and_then(|(_, rest)| rest.split(['@', ' ']).next())
+            .and_then(|count| count.parse::<u32>().ok())
+    };
+    let before = run
+        .seen
+        .iter()
+        .rev()
+        .find_map(|line| count(line, "tinted"))
+        .unwrap();
+    let plain = text
+        .replace(
+            imports,
+            "use events::widgets::{button, column, text, Element, Widget};",
+        )
+        .replace(named, "text(format!(\"plain {}\", self.count)),");
+    fs::write(&main, plain).unwrap();
+    let shown = run.until_unless(|line| line.contains(" view pad 0 plain "), refused);
+    let after = count(&shown, "plain").unwrap();
+    assert!(after > before, "{}", run.seen.join("\n"));
+    // The same frame shows the element the loop held from before the
+    // save, through the from-source container's own methods.
+    let event = shown.split(' ').next().unwrap().to_owned();
+    let held = run.until_unless(|line| line.starts_with(&format!("{event} held ")), refused);
+    assert!(
+        held.contains("tinted") && held.contains("container 20"),
+        "{}",
+        run.seen.join("\n")
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let restarted = run
+        .seen
+        .iter()
+        .filter(|line| line.contains("restarting") || line.contains("was removed"))
+        .collect::<Vec<_>>();
+    assert!(restarted.is_empty(), "{}", run.seen.join("\n"));
+}
+
+/// M1's edit2 in the fixture: a save that changes the text `view` shows,
+/// where a crate entry point run from source hands `update` and `view` to
+/// a native builder whose loop calls them, as iced's `run` hands them to
+/// its `application`. The builder holds the entry point's closures, which
+/// capture the program's function values. The next view after the save
+/// shows the new text (D553.5).
+#[test]
+fn a_save_to_the_view_a_native_loop_holds_through_a_from_source_entry_takes_effect() {
+    let text = CROSSING.read("variants/launched_looped.rs");
+    let shown = "_ => \"many\",";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("3 view many"));
     fs::write(
         root.join("src/main.rs"),
-        CROSSING.read("variants/tinted_warm.rs"),
+        text.replace(shown, "_ => \"lots\","),
     )
     .unwrap();
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    assert!(rawr.contains("warm 1 #1e0fa2 @9\nshaded 9"), "{rawr}");
-    assert_eq!(runners(&root.join("target/rawr/store")), built);
+    run.until_unless(
+        |line| line.contains(" view lots"),
+        |line| {
+            line.contains("keeps running")
+                || line.contains("restarting")
+                || line.starts_with("200 view ")
+        },
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
+/// M1's row save in the fixture: `row![..]` after `use
+/// events::widgets::row;`, which binds the module `row` and the macro
+/// `row!`, as rustc's import binds each namespace a name has. The runner
+/// and the check each read the call as the crate's macro, so the save
+/// takes effect.
+#[test]
+fn a_save_that_calls_a_macro_its_module_import_binds_takes_effect() {
+    let text = CROSSING.read("variants/tinted_boxed.rs");
+    let shown = "button(\"Press\").on_press(Message::Press),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text
+        .replace(
+            "use events::widgets::{button, column, container, text, Widget};",
+            "use events::widgets::{button, column, container, row, text, Widget};",
+        )
+        .replace(shown, &format!("row![text(\"left\"), {shown}],"));
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("left@"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    let macros = run.seen[heard..]
+        .iter()
+        .filter(|line| line.contains("not a macro"))
+        .cloned()
+        .collect::<Vec<_>>();
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    assert!(macros.is_empty(), "{}", macros.join("\n"));
 }
 
 /// A crate's generic type at the program's arguments is the program's own
 /// type, read from the crate's source, as rustc compiles it in the
-/// program's crate: `RAWR_CRATE_SOURCE` opens `events::framed`, whose
+/// program's crate: the check opens `events::framed`, whose
 /// `Framed<S>` frames a crate label and the program's own `Shown` type,
 /// and whose `impl<S: Shown> Shown for Framed<S>` the crate's concrete
 /// `shown_all` calls through `Box<dyn Shown>`, beside a plain program
@@ -3962,7 +4645,6 @@ fn a_crate_generic_type_at_the_programs_arguments_crosses_as_a_trait_object() {
         let mut rawr = crate::support::rawr_import();
         rawr.arg("run")
             .arg(root)
-            .env("RAWR_CRATE_SOURCE", "events::framed")
             .env("RAWR_HOME", crate::support::runtime_home());
         let mut cargo = Command::new("cargo");
         cargo.args(["run", "-q"]);
@@ -4024,7 +4706,6 @@ fn a_crate_generic_types_field_of_its_traits_associated_type_is_the_programs() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::framed")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4035,7 +4716,7 @@ fn a_crate_generic_types_field_of_its_traits_associated_type_is_the_programs() {
 
 /// A crate's generic helper in a private module its root re-exports by a
 /// glob, as iced's `container(..)` is `widget::helpers`'s, runs from the
-/// crate's source when `RAWR_CRATE_SOURCE` names that module beside the
+/// crate's source when the check opens that module beside the
 /// module of the type it returns: `events::framed` is both the module and
 /// `made`'s generic `framed`, whose body calls the `framed` module's
 /// generic code, so a frame of the program's type is the program's
@@ -4065,7 +4746,6 @@ fn a_crate_helper_globbed_into_its_parent_runs_from_its_source() {
         let mut rawr = crate::support::rawr_import();
         rawr.arg("run")
             .arg(root)
-            .env("RAWR_CRATE_SOURCE", "events::framed,events::made")
             .env("RAWR_HOME", crate::support::runtime_home());
         let mut cargo = Command::new("cargo");
         cargo.args(["run", "-q"]);
@@ -4118,7 +4798,6 @@ fn a_crate_helpers_qualified_projection_bound_names_its_trait_by_its_path() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::framed,events::made")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4153,7 +4832,6 @@ fn a_crate_helpers_bound_names_a_generic_alias_a_glob_re_exports() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::framed,events::made")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4192,7 +4870,6 @@ fn a_crate_helpers_open_types_are_what_the_body_and_its_output_give() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::framed,events::made")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4228,7 +4905,6 @@ fn a_crate_traits_mut_parameter_input_is_lent_to_the_programs_impl() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::framed")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4242,52 +4918,21 @@ fn a_crate_traits_mut_parameter_input_is_lent_to_the_programs_impl() {
 /// program's widget, takes the value as the trait's runner stand-in: the
 /// program's `Mood` and frames of it call `Shown::held`, by method and by
 /// path, and `is_void(&self)` of the supertrait `Meta` lends the value as
-/// its object. The output is `cargo run`'s, and an edit that holds a new
-/// program type in a new nesting prints `cargo run`'s output with no new
-/// runner build.
+/// its object. The output is `cargo run`'s, and a save in the live session
+/// that holds a new program type in a new nesting prints `cargo run`'s
+/// output with no new runner build.
 #[test]
 fn a_crate_traits_provided_method_takes_the_programs_value_as_its_stand_in() {
     let root = lane(Some("framed_held.rs"));
-    let run = |root: &std::path::Path| {
-        let output = |mut command: Command| {
-            let run = command
-                .current_dir(root)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("RUSTFLAGS")
-                .env_remove("RAWR_VERBOSE")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
-            assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
-            stdout
-        };
-        let mut rawr = crate::support::rawr_import();
-        rawr.arg("run")
-            .arg(root)
-            .env("RAWR_CRATE_SOURCE", "events::framed")
-            .env("RAWR_HOME", crate::support::runtime_home());
-        let mut cargo = Command::new("cargo");
-        cargo.args(["run", "-q"]);
-        (output(rawr), output(cargo))
-    };
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    assert_eq!(
-        rawr,
-        "(calm)\n(~plain~)\n(|~deep~|)\n(!|two|!)\nfalse true\n"
-    );
-    let built = runners(&root.join("target/rawr/store"));
-
-    fs::write(
-        root.join("src/main.rs"),
-        CROSSING.read("variants/framed_held_more.rs"),
-    )
-    .unwrap();
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    assert!(rawr.ends_with("(|#3 items#|)\nfalse\n"), "{rawr}");
-    assert_eq!(runners(&root.join("target/rawr/store")), built);
+    let saved = printed_then_saved(&root, "framed_held_more.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(
+            rawr,
+            "(calm)\n(~plain~)\n(|~deep~|)\n(!|two|!)\nfalse true\n"
+        );
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert!(saved.ends_with("(|#3 items#|)\nfalse\n"), "{saved}");
 }
 
 /// A crate trait's provided method on the program's frame of a crate
@@ -4316,7 +4961,6 @@ fn a_program_impls_bound_fixes_what_a_crate_value_in_it_leaves_open() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::framed")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4344,7 +4988,6 @@ fn framed_and_cargo(root: &std::path::Path) -> (String, String) {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(root)
-        .env("RAWR_CRATE_SOURCE", "events::framed")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4353,10 +4996,12 @@ fn framed_and_cargo(root: &std::path::Path) -> (String, String) {
 
 /// A crate generic type's field of its palette's class, a crate's
 /// `Box<dyn Fn(&P) -> char + 'a>`, as iced's `Container` holds its
-/// `StyleFn`: `P::default()` through the crate-bounded parameter at the
-/// crate's `Ink` is the crate's item, as iced's `Theme::default()` is, and
-/// of the two impls' `default`s of `Ink` (`Palette`'s and `Marking`'s) the
-/// one of the trait `P: Palette` names, as rustc selects it; the
+/// `StyleFn`: `Ink::default()` through the crate-bounded parameter `Ink`,
+/// which shadows the crate's `Ink` as iced's `Theme` shadows its `use
+/// crate::core::Theme`, is at the crate's `Ink` the crate's item, as
+/// iced's `Theme::default()` is, and of the two impls' `default`s of `Ink`
+/// (`Palette`'s and `Marking`'s) the one of the trait `Ink: Palette`
+/// names, as rustc selects it; the
 /// box native code makes crosses back to native code's `paint(&self,
 /// &EdgeFn)` as itself, and so does the program's closure, boxed by the
 /// runner, which lends the closure the crate's `&Ink`. A crate function
@@ -4374,7 +5019,7 @@ fn a_crate_boxed_closure_crosses_from_native_code_and_from_the_program() {
 /// A crate module's generic code that calls another crate's generic code
 /// through its crate's re-export, as iced_widget's `Container::diff` calls
 /// iced_core's `Tree::diff_children` through `crate::core::widget::tree`:
-/// `RAWR_CRATE_SOURCE` opens `events::tally`, which is `parts`' module, so
+/// the check opens `events::tally`, which is `parts`' module, so
 /// `framed`'s `crate::tally::tallied` is that module's program module and
 /// runs from `parts`' source. The runner holds no instance of `tallied`.
 /// The output is `cargo run`'s.
@@ -4397,7 +5042,6 @@ fn a_crate_module_reexported_from_another_crate_runs_from_its_source() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::framed,events::tally")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4410,6 +5054,287 @@ fn a_crate_module_reexported_from_another_crate_runs_from_its_source() {
         bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
     }
     assert!(!bound.contains("tally::tallied"), "{bound}");
+}
+
+/// A local annotated with a parameter's associated type, `let out:
+/// S::Out`, in a program function rawr compiles once per instantiation
+/// (its bound is a crate trait): each instance reads the annotation at its
+/// own type, as rustc does.
+#[test]
+fn a_local_annotated_with_a_parameters_associated_type_runs_in_an_instance() {
+    let root = lane(Some("projected.rs"));
+    let rawr = printed_in(&root);
+    assert_eq!(rawr, "step 2\ncount 2\ncount 1");
+    assert_eq!(format!("{rawr}\n"), cargo_printed(&root));
+}
+
+/// A save that boots the program at its own message, which the runner
+/// holds no instance at, runs the crate's generic `booted` from source.
+/// Its body declares a type and its impl of a crate trait, and hands the
+/// type, at `booted`'s own parameter, to a generic `run`, as iced's
+/// `application` builds its block's `Instance` and runs it. Each output is
+/// `cargo run`'s.
+#[test]
+fn a_crate_body_calls_a_generic_function_at_its_blocks_own_type() {
+    let root = lane(Some("booted.rs"));
+    let saved = printed_then_saved(&root, "booted_framed.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "calm 2 on Pool\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(saved, "calm 2 on Pool\ndeep 1 on Pool\n");
+}
+
+/// A crate's generic type run from source at the program's message names
+/// a native alias of a pinned boxed object with an associated-type
+/// binding, `Pin<Box<dyn Source<Item = i64> + Send>>`, in its bound and its
+/// field, as iced_futures's subscription `Runner` names `EventStream`
+/// (D1142). Naming it is no use: the body holds native code's pin in
+/// place and hands it back to native code, which polls it. The start
+/// holds the generic at a number; the save runs it from source. The
+/// output is `cargo run`'s.
+#[test]
+fn a_crate_generic_type_holds_a_native_pinned_object_its_alias_names() {
+    let root = lane(Some("fed.rs"));
+    let saved = printed_then_saved(&root, "fed_messages.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "11\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(saved, "11\n12\n");
+}
+
+/// A crate's private enum that only its generic code builds, sends through
+/// a native channel and reads, as iced_winit's `Control` crosses
+/// futures's `mpsc::unbounded`, runs from source with that code at the
+/// program's message, and the channel holds it as the class (D1143):
+/// what it delivers, a send its closed channel rejects and a cancelled
+/// receiver's queue, whose native notes are each dropped once. The output
+/// is `cargo run`'s.
+#[test]
+fn a_crate_private_enum_only_its_generic_code_holds_crosses_a_native_channel() {
+    let root = lane(Some("steered.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(
+        printed,
+        "ahead 0, ahead 1, held 2, Stop\ndropped 1\nfailed true, dropped 2\ncancelled, dropped 3"
+    );
+}
+
+/// A crate's generic `run` at the program's type boxes and pins a private
+/// async fn's future as `Pin<Box<dyn Future<Output = ()>>>`, holds it in its
+/// body's own struct beside a `Context` of a native waker, and polls it by
+/// hand from a native event loop's callbacks, as iced_winit's `run` polls
+/// `run_instance` from its `Runner` (D1142.6): several polls, one that
+/// ends, and one dropped before it ends, which lets go of what it holds.
+/// The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_fn_polls_its_pinned_boxed_future_from_native_callbacks() {
+    let root = lane(Some("instanced.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(
+        printed,
+        "event 1 seen 1, event 2 seen 3, event 3 seen 6, polls 3, done false, held 1\n\
+         event 1 seen 1, stop 2, polls 2, done true, held 1"
+    );
+}
+
+/// A crate's generic code at the program's message pushes pinned boxed
+/// objects, `Pin<Box<dyn Source<Item = M> + Send>>`, into a crate's
+/// generic collection made by `Merged::new()`, as iced's `Task::batch`
+/// pushes its tasks' `BoxStream`s into futures's `SelectAll::new()`: the
+/// collection's type argument is the object at its binding, its auto trait
+/// and its pin (D1142.4), where it was refused as a crate's type argument.
+/// The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_collection_holds_pinned_boxed_objects_at_the_programs_item() {
+    let root = lane(Some("batched.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "3 [Added(1), Noted(\"one\"), Idle, Added(2)]");
+}
+
+/// A crate's generic code at the program's message calls a blanket
+/// extension trait's method on a native trait object, `first.chain(second)`
+/// of two `Pin<Box<dyn Source<Item = M> + Send>>`, as iced's `Task::chain`
+/// calls futures-util's `StreamExt::chain` on a `BoxStream`. rustc selects
+/// the method through `impl<T: Source + ?Sized> SourceExt for T` at the
+/// pinned box, which is a `Source` itself. The output is `cargo run`'s.
+#[test]
+fn a_blanket_extension_traits_method_runs_on_a_native_trait_object() {
+    let root = lane(Some("chained.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Added(2), Noted(\"one\"), Idle]");
+}
+
+/// A crate's generic code at the program's message lends a field of a
+/// local of its module's generic struct mutably, as iced's
+/// `Instance::update` lends `&mut self.state`. The struct's native instance
+/// can't lend the field as a place, so it runs from source (D1120.2),
+/// alone, where every native callee of the body ran from source after
+/// "`&mut` of a value that is not a place". The output is `cargo run`'s.
+#[test]
+fn a_mutable_borrow_of_a_crate_generic_structs_field_runs_the_struct_from_source() {
+    let root = lane(Some("held.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Added(2), Idle]");
+}
+
+/// A crate's generic code at the program's message builds a variant of
+/// its module's private enum and stores it in a public handle's private
+/// field, as iced_runtime's `Task::abortable` builds
+/// `InternalHandle::Manual(handle)` into its `Handle`, where it failed
+/// "can't run `abortable` from source". Native code holds the enum, so it
+/// keeps its wrapper (D1143.1), and the generic code builds it through its
+/// structural surface, compiled in its module (D1130.3). The handle's
+/// native methods match it later, its `Drop` too. The output is `cargo
+/// run`'s.
+#[test]
+fn a_crate_generic_body_builds_a_private_enum_a_public_type_holds() {
+    let root = lane(Some("aborted.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(
+        printed,
+        "[Added(1), Added(2), Idle] false\ntrue\n[Added(3), Idle] false\ntrue"
+    );
+}
+
+/// A crate module run from source re-exports a crate's type, `pub use
+/// parts::Code`, whose name `parts::keyboard::Code`, which its generic
+/// code reaches, shares, as iced's root re-exports `iced_core::Code`
+/// beside `iced_core::keyboard::key::Code`: the module binds the derives
+/// of the type its import resolves to only where the prepared set holds
+/// that type, never another of its name. The output is `cargo run`'s.
+#[test]
+fn a_re_exported_type_binds_its_derives_only_where_the_prepared_set_holds_it() {
+    let root = lane(Some("coded.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Idle] KeyA");
+}
+
+/// A crate generic entry point run from source hands the program's
+/// methods to a native generic builder, as iced's `run` hands them to its
+/// `application`: `update` is taken through `UpdateFn`, which has an impl
+/// for `()` beside the one for every `Fn`, so it crosses as the program's
+/// function, never as `()`. `view` is taken through `ViewFn`, whose widget
+/// `W` the program's frame makes of a script string at `'static`, so it
+/// comes out of a region anchored on lasting pins. The output is `cargo
+/// run`'s.
+#[test]
+fn a_from_source_entry_point_hands_the_programs_update_to_a_native_builder() {
+    let (rawr, cargo) = both_printed("launched.rs", "Increment");
+    assert_eq!(rawr, cargo);
+    assert!(rawr.contains("last view many"), "{rawr}");
+}
+
+/// A program with nothing to update passes `()` where a crate takes `impl
+/// UpdateFn<State, Message>`, as iced's `run((), view)` does: rustc picks
+/// the trait's impl for `()` by the argument's type, beside the one for
+/// every `Fn`, where the program calls the native builder with its
+/// functions in slots and where an entry point run from source calls it
+/// with a function value. The output is `cargo run`'s.
+#[test]
+fn a_unit_update_takes_the_crates_impl_for_unit_beside_the_programs_functions() {
+    let (rawr, cargo) = both_printed("unitupdate.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr.matches("last view still").count(), 2, "{rawr}");
+}
+
+/// A program whose state is an `i64` hands `update(&mut i64, Message)` to
+/// an entry point run from source: the function value fills `impl
+/// UpdateFn<i64, Message>` by the trait's impl for every `Fn`, as rustc
+/// picks it by the argument's type, never by the one for `()`. The output
+/// is `cargo run`'s.
+#[test]
+fn a_function_value_over_a_numbers_place_takes_the_crates_impl_for_fn() {
+    let (rawr, cargo) = both_printed("counted.rs", "Increment");
+    assert_eq!(rawr, cargo);
+    assert!(rawr.contains("last view many"), "{rawr}");
+}
+
+/// A crate module run from source re-exports a type through a crate only
+/// its own crate depends on, `pub use self::core::Code` with `use
+/// relay::core`, as iced's root does through `use iced_winit::core`: the
+/// prepared set spells its modules from each crate a linked crate depends
+/// on, so the type's binding maps. The output is `cargo run`'s.
+#[test]
+fn a_type_named_through_a_crate_only_a_linked_crate_depends_on_maps() {
+    let root = lane(Some("relayed.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Idle] KeyB");
+}
+
+/// A crate generic type's `Debug` at the program's message names the
+/// message's type by `std::any::type_name::<T>()`, as iced_runtime's
+/// `impl<T> Debug for Task<T>` does, run from source with the code that
+/// formats it. The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_types_debug_names_its_parameter_by_type_name() {
+    let root = lane(Some("units.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "Units<crossing::Message> { units: 2 }");
+}
+
+/// A crate root's generic fn run from source whose argument-position
+/// `impl` names a child module's trait by its path checks, as `iced::run`
+/// takes `impl application::UpdateFn<State, Message> + 'static`. The
+/// child has a program module of its own, and the registry's glob binds a
+/// module of its forwarders by the child's name. The name is the declared
+/// child, at its route, as rustc's `mod` shadows the glob, so the bound is
+/// the crate's trait, where it failed E0405 `cannot find trait UpdateFn`.
+/// The child's own `use crate::tint;` names the root's child the same way,
+/// in a struct field's type, as iced's `Application` holds its
+/// `window::Settings`, where it failed E0433 `tint`. It runs: the body's
+/// `update.update(&mut folded.state, message)` calls the trait's method
+/// through its blanket impl over `Fn` on the program's function, as
+/// iced's `Instance::update` does, which had no runtime binding. The
+/// output is `cargo run`'s.
+#[test]
+fn a_crate_generic_fns_impl_argument_names_a_child_modules_trait_by_its_path() {
+    let root = lane(Some("reduced.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "total 7, seen [\"one\"]");
+}
+
+/// A crate's private enum that a native type holds in a field keeps its
+/// wrapper, so the crate's generic code at the program's message, which
+/// sends one through a native channel, is refused at check, at that use,
+/// naming the native type that holds it (D1143.1, D1121.4).
+#[test]
+fn a_crate_private_enum_a_native_type_holds_is_refused_in_a_native_channel() {
+    let root = lane(Some("latched.rs"));
+    let mut rawr = crate::support::rawr_import();
+    let run = rawr
+        .arg("check")
+        .arg(&*root)
+        .current_dir(&*root)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RAWR_VERBOSE")
+        .env("RAWR_HOME", crate::support::runtime_home())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(!run.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "rawr can't run `relatched` from source: it holds the crate's private `Latch` here, \
+             and native code holds it too, in the field of `Latched`."
+        ),
+        "{stderr}"
+    );
+    // Labelled at that use in the crate's file, not at the program's start.
+    assert!(stderr.contains("events/src/latched.rs:32:59"), "{stderr}");
+    assert!(!stderr.contains("src/main.rs:1:1"), "{stderr}");
 }
 
 /// A crate type's generic method run from the crate's source whose bound
@@ -4436,7 +5361,6 @@ fn a_crate_trait_a_source_module_imports_by_name_bounds_its_generic_method() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4451,8 +5375,9 @@ fn a_crate_trait_a_source_module_imports_by_name_bounds_its_generic_method() {
 /// the value's own field `&mut self.labels` to a generic function, as
 /// iced's `Container::diff` calls `Tree::diff_children`, which hands
 /// `&mut self.children` on. A program call lends a local array to the
-/// method too. The runner holds no instance of the generic items. The
-/// output is `cargo run`'s.
+/// method too. The runner holds no instance of the generic function; the
+/// instance at the crate's own `Label` has fixed arguments, so it may be
+/// native code's (D1121.8, D1130.1). The output is `cargo run`'s.
 #[test]
 fn a_crate_generic_method_takes_a_field_as_a_slice_and_lends_a_native_field() {
     let root = lane(Some("tinted_tallied.rs"));
@@ -4472,7 +5397,6 @@ fn a_crate_generic_method_takes_a_field_as_a_slice_and_lends_a_native_field() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4484,9 +5408,10 @@ fn a_crate_generic_method_takes_a_field_as_a_slice_and_lends_a_native_field() {
     for entry in fs::read_dir(&adapters).unwrap() {
         bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
     }
-    for generic in ["diff_children", "Tallied"] {
-        assert!(!bound.contains(generic), "{generic} is bound:\n{bound}");
-    }
+    assert!(
+        !bound.contains("diff_children"),
+        "diff_children is bound:\n{bound}"
+    );
 }
 
 /// A call in an instance of a generic function takes a parameter its
@@ -4513,7 +5438,6 @@ fn a_call_in_an_instance_takes_an_open_parameter_from_the_callers_bound() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4552,10 +5476,11 @@ fn a_program_value_boxed_as_a_crate_object_with_no_stand_in_fails_at_check() {
 }
 
 /// A crate's generic impl of its trait for a concrete crate type, `impl<M>
-/// Diffed<M> for Label` in a module the program opens, runs from source at
-/// the program's `Note` over native labels, as cargo runs it, and the
-/// runner binds no instance of it: iced's `impl<Message, ..> Widget<..>
-/// for Text` at the program's message is the same.
+/// Diffed<M> for Label`, at the program's `Note` over native labels, runs
+/// as cargo runs it. The program's `Note` meets the impl's bounds through
+/// its stand-in, which forwards the program's own `Diffed` impl (D594), so
+/// the instance is native at the stand-in (D1120.2): iced's `impl<Message,
+/// ..> Widget<..> for Text` at the program's message is the same.
 #[test]
 fn a_crate_generic_impl_for_a_crate_type_runs_from_source_at_the_programs_arguments() {
     let root = lane(Some("tinted_marked.rs"));
@@ -4575,19 +5500,12 @@ fn a_crate_generic_impl_for_a_crate_type_runs_from_source_at_the_programs_argume
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
     let (rawr, cargo) = (output(rawr), output(cargo));
     assert_eq!(rawr, cargo);
     assert_eq!(rawr, "[\"calm\", \"deep\"]\n[\"note\"]\n[calm]\n[[deep]]\n");
-    let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-    let mut bound = String::new();
-    for entry in fs::read_dir(&adapters).into_iter().flatten() {
-        bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-    }
-    assert!(!bound.contains("Diffed"), "Diffed is bound:\n{bound}");
 }
 
 /// A crate impl's generic body calls its parameter's bound method,
@@ -4615,7 +5533,6 @@ fn a_call_through_a_generic_bodys_bound_keeps_the_trait_method_at_each_instance(
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4652,7 +5569,6 @@ fn a_crate_generic_methods_self_call_runs_from_source_at_the_programs_types() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4689,7 +5605,6 @@ fn a_crate_generic_body_reads_a_lent_native_vector_as_its_own() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4735,7 +5650,6 @@ fn a_crate_traits_object_lent_mutably_takes_the_programs_calls() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4775,7 +5689,6 @@ fn a_crate_generic_impl_for_str_runs_its_borrowing_methods_at_the_programs_strin
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4817,7 +5730,6 @@ fn a_crate_iterator_over_a_lent_slice_lends_each_item_to_the_program() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4857,7 +5769,6 @@ fn a_crate_traits_provided_method_that_cant_cross_runs_from_the_traits_source() 
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4900,7 +5811,6 @@ fn a_native_output_that_borrows_its_receiver_and_a_lent_node_crosses_back_throug
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env("RAWR_CRATE_SOURCE", "events::tinted")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4911,6 +5821,52 @@ fn a_native_output_that_borrows_its_receiver_and_a_lent_node_crosses_back_throug
         "(1, [\"0:tallied\", \"0:up^\"])\n\
          (0, [\"0:note\"])\n"
     );
+}
+
+/// A save that maps a crate's generic layer at the program's message runs
+/// the map from source, since the runner holds no instance of it. The
+/// map's impl names a crate trait in its signature through a module's
+/// `use` and that module's re-export of its child's trait, as iced_core's
+/// `overlay::Map` writes `&mut dyn widget::Operation` after `use
+/// crate::widget;`, where `widget` says `pub use operation::Operation;`.
+/// rustc resolves the path through both modules to the crate's trait. Its
+/// body names a variant through `gauge`'s re-export of its private child's
+/// enum, as iced_core's `Shell::new` writes `window::RedrawRequest::Wait`,
+/// and the child imports its parent's private import, as iced_core's
+/// `layout::flex` writes `use crate::layout::Vector;`. A block of the
+/// impl's body imports a module, which an impl the block declares names
+/// in its header and the body names in a call, as iced_widget's `opaque`
+/// writes `use crate::core::widget::tree::{self, Tree};` and `tree::Tag`.
+/// Each output is `cargo run`'s.
+#[test]
+fn a_crate_impl_names_a_trait_through_a_modules_reexport_of_its_child() {
+    let root = lane(Some("layered.rs"));
+    let saved = printed_then_saved(&root, "layered_mapped.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "Under\n[\"note\"]\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(
+        saved,
+        "Under\n[\"Under\", \"-map\", \"twice\", \"twice\", \"note\"]\n"
+    );
+}
+
+/// A save that posts the program's message on a crate's generic bus runs
+/// its `push` from source, since the runner holds no instance at the
+/// program's type. The body calls its module's private constructor and
+/// method of a concrete type, `Receipt::new()` and `receipt.holders()`,
+/// as iced_core's `Bus::push` does, which rustc lets the module call
+/// (D1120.3). Each output is `cargo run`'s.
+#[test]
+fn a_crate_generic_body_calls_its_modules_private_methods_from_source() {
+    let root = lane(Some("posted.rs"));
+    let saved = printed_then_saved(&root, "posted_message.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "(1, 1)\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(saved, "(1, 1)\n(1, 1)\n(2, 1)\n");
 }
 
 /// A crate call whose trait argument the call leaves open and none of its
@@ -4927,7 +5883,6 @@ fn a_crate_call_with_an_open_trait_argument_fails_at_check() {
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTFLAGS")
         .env_remove("RAWR_VERBOSE")
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home())
         .output()
         .unwrap();
@@ -4957,7 +5912,6 @@ fn a_native_call_that_keeps_its_receiver_outside_a_lending_method_fails_at_check
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTFLAGS")
         .env_remove("RAWR_VERBOSE")
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home())
         .output()
         .unwrap();
@@ -4988,7 +5942,6 @@ fn a_programs_own_call_of_a_method_that_runs_only_where_native_code_lends_fails_
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTFLAGS")
         .env_remove("RAWR_VERBOSE")
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home())
         .output()
         .unwrap();
@@ -5014,7 +5967,6 @@ fn a_crate_str_impls_mut_self_method_gives_the_program_its_new_string() {
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("RUSTFLAGS")
             .env_remove("RAWR_VERBOSE")
-            .env_remove("RAWR_CRATE_SOURCE")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
@@ -5031,6 +5983,74 @@ fn a_crate_str_impls_mut_self_method_gives_the_program_its_new_string() {
     let (rawr, cargo) = (output(rawr), output(cargo));
     assert_eq!(rawr, cargo);
     assert_eq!(rawr, "4 [calm]\n");
+}
+
+/// What a live session of `rawr-import run` on the project at `root`
+/// prints once a save of `variant` as its `main.rs` restarts its program in
+/// the same session: the restarted program's stdout. `first` looks at the
+/// project as the start left it, with what the started program printed. The program stays until the
+/// file `EVENTS_STOP` names exists, so the save reaches it running. The
+/// save builds no runner: the store holds no runner the start didn't.
+fn printed_then_saved(
+    root: &std::path::Path,
+    variant: &str,
+    first: impl FnOnce(&std::path::Path, &str),
+) -> String {
+    const WAITING: &str = "waiting";
+    let stop = root.join("stop");
+    let _ = fs::remove_file(&stop);
+    let mut run = crate::support::start(
+        root,
+        &[
+            ("EVENTS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+        ],
+    );
+    let printed = |seen: &[String]| {
+        seen.iter()
+            .filter(|line| !line.starts_with("stderr: ") && *line != WAITING)
+            .fold(String::new(), |text, line| text + line.as_str() + "\n")
+    };
+    run.until(|line| line == WAITING);
+    let started = printed(&run.seen);
+    let heard = run.seen.len();
+    let built = runners(&root.join("target/rawr/store"));
+    first(root, &started);
+
+    fs::write(
+        root.join("src/main.rs"),
+        CROSSING.read(&format!("variants/{variant}")),
+    )
+    .unwrap();
+    run.until(|line| line == WAITING);
+    let saved = printed(&run.seen[heard..]);
+    fs::write(&stop, "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    // The store may prune a runner an earlier test built, never add one.
+    let after = runners(&root.join("target/rawr/store"));
+    assert!(
+        after.iter().all(|runner| built.contains(runner)),
+        "{after:?} beside {built:?}:\n{}",
+        run.seen.join("\n")
+    );
+    saved
+}
+
+/// What `cargo run` of the project at `root` prints.
+fn cargo_printed(root: &std::path::Path) -> String {
+    let run = Command::new("cargo")
+        .args(["run", "-q"])
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RAWR_VERBOSE")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    stdout
 }
 
 /// Each runner executable under `store`, with when it was written.

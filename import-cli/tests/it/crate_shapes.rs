@@ -120,6 +120,16 @@ fn a_crate_types_methods_are_function_values() {
     );
 }
 
+/// A crate trait's function without `self`, as iced's
+/// `theme::Base::default`, called by the trait's path through a module
+/// binding takes `Self` from the expected type, and `<T as Trait>::f`
+/// takes the written type: a crate type and a program type that
+/// implements the crate's trait, as rustc selects the impl (#1033, #2067).
+#[test]
+fn a_crate_traits_function_without_self_is_for_the_expected_type() {
+    runs_as_cargo_does("based", "Dark Light Light true false\nDark Some(Dark)\n");
+}
+
 /// A crate's `pub use Alignment::Center;` re-exports the variant, as
 /// `iced::Center` is, and `use Enum::Variant;` imports one: each name is
 /// the variant in expressions and patterns.
@@ -470,7 +480,7 @@ fn a_value_whose_frame_holds_its_receiver_keeps_the_receiver_borrowed() {
             "error[E0502]: cannot borrow `tag` as mutable because it is also borrowed as \
              immutable"
         ) && stderr.contains("main.rs:8:5")
-            && !stderr.contains("building runner"),
+            && !stderr.contains("building your program"),
         "{stderr}"
     );
 }
@@ -975,7 +985,7 @@ fn a_slice_members_value_keeps_the_slice_borrowed() {
             "error[E0502]: cannot borrow `shades` as mutable because it is also borrowed as \
              immutable"
         ) && stderr.contains("main.rs:9:5")
-            && !stderr.contains("building runner"),
+            && !stderr.contains("building your program"),
         "{stderr}"
     );
 }

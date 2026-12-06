@@ -4,3 +4,4 @@ node_modules/
 dist/
 src/site.gen.ts
 src/cards.gen.ts
+src/tokens.gen.ts

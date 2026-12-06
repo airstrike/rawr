@@ -5,7 +5,7 @@
 
 use std::fmt::{self, Debug, Display, Write as _};
 
-use crate::api::{identity, model};
+use rawr_import_vocabulary::api::{identity, model};
 
 use super::protocol;
 
@@ -217,7 +217,7 @@ fn variant<Value: Debug>(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Detail, Source};
-    use crate::api::{identity, model};
+    use rawr_import_vocabulary::api::{identity, model};
 
     fn source(crate_name: &str, unit: &str) -> Source {
         Source {
@@ -294,7 +294,7 @@ mod tests {
             second.visibility().clone(),
             model::Kind::Rejected {
                 class: model::RejectedClass::Declaration,
-                reason: crate::api::ledger::Reason::UnnameablePrivate(id()),
+                reason: rawr_import_vocabulary::api::ledger::Reason::UnnameablePrivate(id()),
             },
             second.span().clone(),
             second.origin().clone(),

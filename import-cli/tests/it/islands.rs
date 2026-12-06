@@ -1564,6 +1564,117 @@ fn a_held_struct_native_code_never_opens_takes_a_new_field_in_place() {
     assert_eq!(said("rawr-import: a start ran"), 1, "{seen}");
 }
 
+/// A held struct native code never opens is its handle with `pub` fields
+/// and a derived `Default` too (D1164): saves that give it a field, rename
+/// one and drop one each swap in, and the running screen counts on, its
+/// renamed count kept, as the field whose declaration changed only its
+/// name is the same field.
+#[test]
+fn a_held_struct_with_pub_fields_gains_renames_and_drops_fields_with_its_count_kept() {
+    const HELD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/islands-held");
+    let root = crate::support::fresh("islands-held-pub");
+    let stop = root.join("stop");
+    copy(Path::new(HELD), &root);
+    let home = root.join("src/home.rs");
+    let text = fs::read_to_string(&home).unwrap();
+    fs::write(
+        &home,
+        text.replace("#[derive(Debug)]\n", "#[derive(Debug, Default)]\n")
+            .replace(
+                "    input: editor::Content,",
+                "    pub input: editor::Content,",
+            )
+            .replace(
+                "    title: String,\n    ticks",
+                "    pub title: String,\n    ticks",
+            )
+            .replace("    ticks: usize,\n}", "    pub ticks: usize,\n}"),
+    )
+    .unwrap();
+    let mut run = start(&root, &[("ISLANDS_STOP", stop.clone())]);
+    // `tick N {word} M`, for the word the screen's view says.
+    let ticks = |word: &'static str| {
+        move |line: &str| -> Option<(usize, usize)> {
+            let (tick, rest) = line.strip_prefix("tick ")?.split_once(' ')?;
+            let (count, _) = rest
+                .strip_prefix(word)?
+                .strip_prefix(' ')?
+                .split_once(' ')?;
+            Some((tick.parse().ok()?, count.parse().ok()?))
+        }
+    };
+    let first = ticks("ticks");
+    let line = run.until(|line| first(line).is_some_and(|(tick, _)| tick >= 3));
+    let (_, mut counted) = first(&line).unwrap();
+    // Each save, with the view's word that says the program runs it: the
+    // count goes on from where it was.
+    let mut save = |from: &[(&str, &str)], word: &'static str, said: &str| {
+        let mut text = fs::read_to_string(&home).unwrap();
+        for (old, new) in from {
+            assert!(text.contains(old), "{old}\n{text}");
+            text = text.replace(old, new);
+        }
+        fs::write(&home, text).unwrap();
+        let seen = ticks(word);
+        let line = run.until(|line| seen(line).is_some());
+        let (_, count) = seen(&line).unwrap();
+        assert!(
+            count > counted,
+            "{count} after {counted}\n{}",
+            run.seen.join("\n")
+        );
+        assert!(
+            run.seen.iter().any(|line| line == said),
+            "{said}\n{}",
+            run.seen.join("\n")
+        );
+        counted = count;
+    };
+    save(
+        &[
+            (
+                "    pub ticks: usize,\n}",
+                "    pub ticks: usize,\n    pub held: u32,\n}",
+            ),
+            (
+                "            ticks: 0,\n",
+                "            ticks: 0,\n            held: 0,\n",
+            ),
+            ("format!(\"ticks {} {}\"", "format!(\"gained {} {}\""),
+        ],
+        "gained",
+        "stderr: rawr: `home::State` gained `held` (default); state kept",
+    );
+    save(
+        &[
+            ("    pub ticks: usize,", "    pub count: usize,"),
+            ("            ticks: 0,", "            count: 0,"),
+            ("self.ticks += 1;", "self.count += 1;"),
+            (
+                "format!(\"gained {} {}\", self.ticks",
+                "format!(\"renamed {} {}\", self.count",
+            ),
+        ],
+        "renamed",
+        "stderr: rawr: `home::State` renamed `ticks` to `count`; state kept",
+    );
+    save(
+        &[
+            ("    pub held: u32,\n", ""),
+            ("            held: 0,\n", ""),
+            ("format!(\"renamed {} {}\"", "format!(\"dropped {} {}\""),
+        ],
+        "dropped",
+        "stderr: rawr: `home::State` dropped `held`; state kept",
+    );
+    fs::write(&stop, "").unwrap();
+    let status = run.wait();
+    let seen = run.seen.join("\n");
+    assert!(status.success(), "{status}\n{seen}");
+    assert!(!seen.contains("restarting"), "{seen}");
+    assert!(!seen.contains("preparing again"), "{seen}");
+}
+
 /// Native code that reads the layout of a type holding the marked screen,
 /// as `size_of::<Workspace>()` does, opens the screen (D961): the check
 /// records it, and rawr's copy keeps its real layout, so the run prints the
@@ -3667,7 +3778,10 @@ fn a_workspace_whose_member_build_script_watches_its_whole_package_runs_and_repl
     assert_eq!(rawr().0, printed);
     let (replayed, reported) = rawr();
     assert_eq!(replayed, printed);
-    assert!(!reported.contains("building API"), "{reported}");
+    assert!(
+        !reported.contains("checking the dependencies with the nightly"),
+        "{reported}"
+    );
 
     // A file only the member's build script reads, which Cargo watches as
     // part of the member, and the root's declared input both reach the
@@ -4408,12 +4522,70 @@ fn a_native_field_path_read_after_its_field_moved_is_cargo_s_e0382() {
 }
 
 /// A save that first converts a widget into an element by `.into()`, as
-/// inboard's `text(..).size(20).into()`, demands the crate's `From` impl
-/// the running program's native build doesn't cover: the save prepares
-/// again with it, and the program draws the new subtitle (#1896).
+/// an iced view's `text(..).size(20).into()`, at the crate's own theme.
+/// The start holds `boxed` at the marked `Message`, a mirror, and the
+/// crate's `Theme`, so the program's adapters hold the crate's `From`
+/// impl there, its bound proven by the crate's `impl Catalog for Theme`,
+/// and the save swaps in place with the program's state kept (D1159).
 #[test]
-fn a_save_whose_into_needs_a_crate_s_from_impl_prepares_again_with_it() {
+fn a_save_whose_into_needs_a_crate_s_from_impl_at_its_own_theme_swaps_in_place() {
     let root = crate::support::fresh("islands-palette-into");
+    copy(Path::new(PALETTE), &root);
+    let home = root.join("src/home.rs");
+    let main = root.join("src/main.rs");
+    edit(
+        &main,
+        "ui::Element<'a, Message, theme::Theme>",
+        "ui::Element<'a, Message>",
+    );
+    edit(
+        &main,
+        "let theme = theme::Theme::default();",
+        "let theme = ui::Theme::default();",
+    );
+    edit(
+        &home,
+        "text(label).size(20).into()",
+        "text(label).size(20).boxed()",
+    );
+    let events = root.join("events.jsonl");
+    let stop = root.join("stop");
+    let mut run = start(
+        &root,
+        &[
+            ("ISLANDS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", events.clone()),
+        ],
+    );
+    run.until(|line| line.starts_with("tick ") && line.ends_with(" Mail@12 in crate ink"));
+    edit(
+        &home,
+        "text(label).size(12).boxed()",
+        "text(label).size(14).into()",
+    );
+    run.until(|line| line.starts_with("tick ") && line.ends_with(" Mail@14 in crate ink"));
+    fs::write(&stop, "").unwrap();
+    run.told(&events, |text| {
+        text.contains("{\"event\":\"ended\",\"status\":0}")
+    });
+    run.child.kill().unwrap();
+    run.wait();
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("restarting the program"), "{seen}");
+}
+
+/// A save that first converts a widget into an element by `.into()` at
+/// the program's own theme, which implements the crate's `Catalog` its
+/// `From` impl is bounded on. The start holds `boxed` at the marked
+/// `Message` and `Theme`, both mirrors, so it holds `Element<Message,
+/// Theme>` and `Text<Theme>`: the program's adapters hold the crate's
+/// `From` impl there, its bound proven by the program's `impl Catalog for
+/// Theme` its build carries, and the save swaps in place with the
+/// program's state kept (D1159).
+#[test]
+fn a_save_whose_into_needs_a_crate_s_from_impl_at_a_program_theme_swaps_in_place() {
+    let root = crate::support::fresh("islands-palette-into-program");
     copy(Path::new(PALETTE), &root);
     let home = root.join("src/home.rs");
     edit(
@@ -4443,4 +4615,7 @@ fn a_save_whose_into_needs_a_crate_s_from_impl_prepares_again_with_it() {
     });
     run.child.kill().unwrap();
     run.wait();
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("restarting the program"), "{seen}");
 }

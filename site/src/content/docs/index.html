@@ -1,7 +1,7 @@
-<meta name="description" content="Documentation for rawr, a Rust interpreter for your dev builds: guides to running, importing, embedding and hot reload in apps, and a reference for the Rust it supports.">
+<meta name="description" content="Guides to running Rust with rawr, reloading apps, using dependencies and embedding the interpreter. Includes a language and command reference.">
 <article>
 <h1>Docs</h1>
-<p class="lede">rawr interprets the files of a Cargo crate that you mark <code>// rawr</code> and reloads them on save, while Cargo compiles the rest and a release build compiles every file.</p>
+<p class="lede">rawr interprets Rust files marked <code>// rawr</code>. Saves update a running program at safe call boundaries. Dependency code can run natively or from source. Cargo compiles the same source for release.</p>
 <div class="paths">
   <a href="/play"><i>01</i><b>Try it in the browser</b><span>Run Rust in the playground with nothing to install.</span></a>
   <a href="/docs/start"><i>02</i><b>Run your own crate</b><span>Install rawr, mark a file and run a Cargo crate.</span></a>
@@ -12,18 +12,18 @@
 <div class="cards">
   <a href="/docs/run">Run<span>Interpreted and native code in one program</span></a>
   <a href="/docs/imports">Imports<span>Cargo dependencies and native modules in marked code</span></a>
-  <a href="/docs/apps">Apps and libraries<span>Hot reload in an app on the libraries it uses</span></a>
+  <a href="/docs/apps">Apps and libraries<span>State and reloads in applications</span></a>
   <a href="/docs/embedding">Embedding<span>Users change your app in Rust without rebuilding it</span></a>
   <a href="/docs/agents">Agents<span>A coding agent checks, runs and reloads crates</span></a>
-  <a href="/docs/how-it-works">How it works<span>The interpreter and why it is built this way</span></a>
+  <a href="/docs/how-it-works">How it works<span>Source execution, native pieces and admission</span></a>
   <a href="/docs/troubleshooting">Troubleshooting<span>Common errors and what to do about them</span></a>
 </div>
 <h2 id="reference">Reference</h2>
 <div class="cards">
   <a href="/docs/reference/overview">Overview<span>The Rust that passes rawr&rsquo;s check</span></a>
   <a href="/docs/reference/native-boundary">Native boundary<span>What crosses between native and marked code</span></a>
-  <a href="/docs/reference/commands">Commands<span>Every command and the extensions it hands programs to</span></a>
-  <a href="/docs/reference/requirements">Requirements<span>Toolchains, platforms and what is planned</span></a>
+  <a href="/docs/reference/commands">Commands<span>Commands and shared environments</span></a>
+  <a href="/docs/reference/requirements">Requirements<span>Toolchains and supported platforms</span></a>
   <a href="/docs/reference/play">Play sandbox<span>Sandbox, output, limits and replies of the playground and <code>?play</code></span></a>
 </div>
 <h2 id="tools">Tools</h2>
@@ -32,5 +32,5 @@
   <a href="/docs/play/discord"><code>?play</code> in Discord<span>The bot that runs snippets posted in Discord</span></a>
   <a href="/docs/previews">Editor previews<span>The <code>#[preview]</code> attribute and the VS Code extension</span></a>
 </div>
-<p class="more">For coding agents, each page is also Markdown at its address plus <code>.md</code>, such as <a href="/docs/run.md">/docs/run.md</a>. <a href="/llms.txt">llms.txt</a> lists them all, and <a href="/llms-full.txt">llms-full.txt</a> holds the whole of these docs in one file.</p>
+<p class="more">Each page is also Markdown at its address plus <code>.md</code>. For example, see <a href="/docs/run.md">/docs/run.md</a>. <a href="/llms.txt">llms.txt</a> lists the pages. <a href="/llms-full.txt">llms-full.txt</a> contains the docs in one file.</p>
 </article>

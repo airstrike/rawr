@@ -68,7 +68,7 @@ impl Declarations {
         let bytes = super::read_file_budgeted(
             "Cargo saved build output",
             &output,
-            crate::process::CAPTURE_BYTES,
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
             allocation,
         )?;
         let mut paths = Vec::new();

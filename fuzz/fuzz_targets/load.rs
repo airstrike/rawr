@@ -15,8 +15,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rawr::grain::{Program, Vm};
-use rawr::{Engine, Scope};
+use rawr_runtime::grain::{Program, Vm};
+use rawr_runtime::{Engine, Scope};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(program) = Program::read(data) else {

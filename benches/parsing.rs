@@ -3,7 +3,8 @@
 ///! Test parsing expressions
 extern crate test;
 
-use rawr::{Engine, OptimizationLevel, Scope, INT};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, OptimizationLevel, Scope, INT};
 use test::Bencher;
 
 #[bench]
@@ -13,7 +14,7 @@ fn bench_parse_single(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    bench.iter(|| engine.compile_expression(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).compile_expression(script).unwrap());
 }
 
 #[bench]
@@ -47,7 +48,7 @@ fn bench_parse_full(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    bench.iter(|| engine.compile_expression(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).compile_expression(script).unwrap());
 }
 
 #[bench]
@@ -57,7 +58,7 @@ fn bench_parse_array(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    bench.iter(|| engine.compile_expression(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).compile_expression(script).unwrap());
 }
 
 #[bench]
@@ -67,7 +68,7 @@ fn bench_parse_map(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    bench.iter(|| engine.compile_expression(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).compile_expression(script).unwrap());
 }
 
 #[bench]
@@ -108,7 +109,7 @@ fn bench_parse_primes(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    bench.iter(|| engine.compile(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).compile(script).unwrap());
 }
 
 #[bench]
@@ -124,7 +125,7 @@ fn bench_parse_optimize_simple(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::Simple);
 
-    bench.iter(|| engine.compile_expression(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).compile_expression(script).unwrap());
 }
 
 #[bench]
@@ -140,5 +141,5 @@ fn bench_parse_optimize_full(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::Full);
 
-    bench.iter(|| engine.compile_expression(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).compile_expression(script).unwrap());
 }

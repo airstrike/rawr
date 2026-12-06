@@ -8,25 +8,26 @@
 //! - `cargo run -p rules -- rules.rs scripts/edited.rs` saves an edit and reloads.
 //! - `cargo run -p rules -- rules.rs scripts/wrong.rs` keeps the old rules.
 
-use rawr::{Engine, Exports, Func};
+use rawr_package::{Func, Script};
+use rawr_runtime::{Engine, Exports};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
-#[rawr::export]
+#[rawr_runtime::export]
 pub struct Transaction {
     pub date: String,
     pub payee: String,
     pub amount: f64,
 }
 
-#[rawr::export]
+#[rawr_runtime::export]
 impl Transaction {
     pub fn is_income(&self) -> bool {
         self.amount > 0.0
     }
 }
 
-fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+fn main() -> Result<(), rawr_package::eval::Error> {
     // Paths are relative to the app, as rustc names source files.
     std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).expect("the app's directory");
     let mut args = std::env::args().skip(1);
@@ -49,7 +50,7 @@ fn main() -> Result<(), Box<rawr::EvalAltResult>> {
         None => rules,
     };
 
-    let script = engine.load(&path)?;
+    let script = Script::load(engine, &path)?;
     let category = script.func::<(Transaction,), Option<String>>("category")?;
     report(&category, &transactions)?;
 
@@ -74,7 +75,7 @@ fn main() -> Result<(), Box<rawr::EvalAltResult>> {
 fn report(
     category: &Func<(Transaction,), Option<String>>,
     transactions: &[Transaction],
-) -> Result<(), Box<rawr::EvalAltResult>> {
+) -> Result<(), Box<rawr_runtime::EvalAltResult>> {
     let mut totals = BTreeMap::new();
     for tx in transactions {
         let name = category.call(tx.clone())?.unwrap_or("other".into());

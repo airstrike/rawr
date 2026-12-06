@@ -1,0 +1,72 @@
+[package]
+name = "rawr-package"
+version = "0.5.24"
+rust-version = "1.95.0"
+edition = "2024"
+authors = ["Andy Terra"]
+description = "rawr's packages, package resolution, imports, compile pipeline and compile API"
+homepage = "https://github.com/airstrike/rawr"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+readme = "../README.md"
+keywords = ["scripting", "scripting-language", "interpreter", "hot-reload"]
+categories = ["development-tools", "parser-implementations"]
+
+[dependencies]
+# rawr's runtime, without its default features: rawr's `default` turns them
+# on, and a runner's manifest, which turns it off, keeps hashing at a
+# compile-time random number.
+rawr_runtime = { package = "rawr-runtime", version = "0.5.24", path = "../runtime", default-features = false }
+# Name resolution and checking of one program, and the compile error.
+rawr_resolve = { package = "rawr-resolve", version = "0.5.24", path = "../resolve" }
+# The nominal lowering of a resolved program.
+rawr_lower = { package = "rawr-lower", version = "0.5.24", path = "../lower" }
+ahash = { version = "0.8.4", default-features = false, features = ["std", "compile-time-rng"] }
+# A project's runner links this crate beside the project's own crates, and any
+# feature added here makes a second once_cell.
+once_cell = { version = "1.20.1", default-features = false, features = ["std"] }
+futures-core = { version = "0.3.31", default-features = false }
+sha2 = { version = "0.10.9", default-features = false }
+toml_edit = { package = "rawr-toml-edit", path = "../toml/edit", default-features = false, features = ["parse", "display"] }
+# The runtime's std tables, which this crate's build script digests into
+# the key of a kept lowering (`DEP_RAWR_STD_TABLE_DIGEST`, D1173.5).
+rawr-std-table = { path = "../std-table" }
+rawr_import_model = { package = "rawr-import-model", path = "../importer/model", optional = true }
+rawr_import_vocabulary = { package = "rawr-import-vocabulary", path = "../importer/vocabulary", optional = true }
+rawr_identity = { package = "rawr-identity", path = "../identity", optional = true }
+rawr_location = { package = "rawr-location", path = "../location", optional = true }
+thiserror = { version = "2", optional = true }
+serde = { version = "1.0.136", default-features = false, features = ["derive", "alloc"], optional = true }
+serde_json = { version = "1.0.45", default-features = false, features = ["alloc"] }
+# A runner keeps each source's lowering on disk for its next start (#1638).
+rmp-serde = { version = "1.3.1", optional = true }
+
+[dev-dependencies]
+rmp-serde = "1.1.1"
+rawr_runtime = { package = "rawr-runtime", path = "../runtime", default-features = false, features = ["test-fixtures", "internals"] }
+rawr_resolve = { package = "rawr-resolve", path = "../resolve", features = ["test-fixtures"] }
+rawr_lower = { package = "rawr-lower", path = "../lower", features = ["test-fixtures"] }
+rawr_import_model = { package = "rawr-import-model", path = "../importer/model", features = ["test-fixtures"] }
+rawr_location = { package = "rawr-location", path = "../location", features = ["test-fixtures"] }
+
+[features]
+## Packages and programs that use Rust crates through rawr-import, which
+## this feature pulls in (D1170.6, D1171), with the runtime's, the
+## resolver's and the lowering's own. It takes serde for the lowerings a
+## runner keeps, but not serde's features in smallvec, smartstring and
+## thin-vec, which a runner links beside the project's own.
+rust-import = ["rawr_runtime/rust-import", "rawr_resolve/rust-import", "rawr_lower/rust-import", "dep:rawr_import_model", "dep:rawr_import_vocabulary", "dep:rawr_identity", "dep:rawr_location", "dep:thiserror", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
+## Report a syntax error in an item a `#[cfg]` leaves out, as rustc parses
+## every item before it drops those; a parse cell records whether it did.
+syntax = ["rawr_runtime/syntax"]
+## The runtime's internal data structures, which the runtime's tests here
+## read.
+internals = ["rawr_runtime/internals"]
+## The debugger's placing of a compiled program's steps (implies
+## `internals`).
+debugging = ["internals", "rawr_runtime/debugging", "rawr_lower/debugging"]
+## The experimental `grain` bytecode VM, which the runtime's tests here run.
+grain = ["rawr_runtime/grain"]
+## The compile pipeline's test facades and carriers, as plain public items,
+## for the tests of the crates above it (D1176.5).
+test-fixtures = ["rawr_runtime/test-fixtures", "rawr_resolve/test-fixtures", "rawr_lower/test-fixtures", "rawr_import_model?/test-fixtures"]

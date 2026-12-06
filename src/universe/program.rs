@@ -8,10 +8,12 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{compile, Error, Outcome, Universe};
-use crate::host::runtime::Registry;
-use crate::package::snapshot::Snapshot;
-use crate::project::cargo::features::Enabled;
-use crate::{future, island, reload, Dynamic, Engine, Shared};
+use rawr_package::import::resident;
+use rawr_package::reload;
+use rawr_package::snapshot::Snapshot;
+use rawr_runtime::features::Enabled;
+use rawr_runtime::host::runtime::Registry;
+use rawr_runtime::{future, island, Dynamic, Engine, Shared};
 
 thread_local! {
     /// The runtime each generation after the first binds a generation of,
@@ -26,7 +28,7 @@ thread_local! {
 /// [`Program::call`], or runs its `main` with [`Program::run`].
 ///
 /// ```ignore
-/// let universe = rawr::universe::Universe::new(&Bindings, rawr::Access::all())?;
+/// let universe = rawr::universe::Universe::new(&Bindings, rawr_runtime::Access::all())?;
 /// let program = universe.load("program/src/main.rs")?;
 /// let reloader = program.reloader();
 /// std::thread::spawn(move || {
@@ -51,7 +53,7 @@ pub struct Reloader {
 
 /// What the program and its reloaders share.
 struct State {
-    engine: Shared<Engine>,
+    owner: resident::Owner,
     /// The crate root.
     entry: PathBuf,
     /// Whether a reload rereads the package from disk.
@@ -81,8 +83,9 @@ pub(super) struct Sources {
     entry: PathBuf,
     files: Vec<(PathBuf, Box<str>)>,
     on_disk: bool,
-    /// The features and options its `cfg(..)`s read: the host's, unless
-    /// the caller says what Cargo resolved for the package.
+    /// The features and options its `cfg(..)`s read: none and the host's
+    /// (`project::cargo::outside_package`), unless the caller says what
+    /// Cargo resolved for the package.
     features: Enabled,
 }
 
@@ -97,12 +100,12 @@ impl Sources {
             source,
         })?;
         let (_, text) = read(entry.clone())?;
-        if crate::project::frontmatter::is_script(&text) {
+        if rawr_runtime::frontmatter::is_script(&text) {
             return Ok(Self {
                 files: vec![(entry.clone(), text)],
                 entry,
                 on_disk: true,
-                features: Enabled::default(),
+                features: rawr_resolve::project::cargo::outside_package(),
             });
         }
         let directory = entry.parent().unwrap_or(Path::new("/")).to_path_buf();
@@ -119,7 +122,7 @@ impl Sources {
             entry,
             files: sorted(files),
             on_disk: true,
-            features: Enabled::default(),
+            features: rawr_resolve::project::cargo::outside_package(),
         })
     }
 
@@ -141,7 +144,7 @@ impl Sources {
             entry,
             files: sorted(files),
             on_disk: false,
-            features: Enabled::default(),
+            features: rawr_resolve::project::cargo::outside_package(),
         }
     }
 
@@ -163,16 +166,16 @@ impl Program {
             features,
         } = sources;
         let snapshot = Snapshot::new(entry.clone(), files.clone())?.with_features(features.clone());
-        let candidate = compile(&universe.engine, &snapshot)?;
+        let candidate = compile(&universe.owner, &snapshot)?;
         #[cfg(feature = "browser-debugger")]
         let candidate = placed(universe.inspector.as_ref(), candidate);
         let generation = candidate.generation().clone();
-        let bootstrap = bind(&universe.engine, candidate, universe.bind_runtime())?;
+        let bootstrap = bind(universe.owner.engine(), candidate, universe.bind_runtime())?;
         bootstrap.evaluate_top_level().map_err(Error::Evaluate)?;
-        island::publish(bootstrap);
+        bootstrap.publish();
         Ok(Self {
             state: Arc::new(State {
-                engine: universe.engine.clone(),
+                owner: universe.owner.clone(),
                 entry,
                 on_disk,
                 features,
@@ -213,7 +216,7 @@ impl Program {
     /// program. A program with no `main` ends at once with 0.
     #[must_use]
     pub fn run(&self) -> i32 {
-        let engine = std::panic::AssertUnwindSafe(&*self.state.engine);
+        let engine = std::panic::AssertUnwindSafe(&**self.state.owner.engine());
         std::panic::catch_unwind(|| run_main(&engine)).unwrap_or(101)
     }
 
@@ -339,14 +342,14 @@ impl Reloader {
         future::offer(move || {
             #[cfg(feature = "browser-debugger")]
             let candidate = placed(state.inspector.as_ref(), candidate);
-            let outcome = match swap(&state.engine, candidate) {
-                Ok(None) => Outcome::Swapped,
-                Ok(Some(reason)) => Outcome::Restarting { reason },
-                Err(error) => Outcome::Failed {
-                    message: error.to_string(),
-                },
-            };
-            state.said(outcome);
+            match swap(state.owner.engine(), candidate) {
+                Ok(bootstrap) => admitted(state, bootstrap),
+                Err(error) => {
+                    state.said(Outcome::Failed {
+                        message: error.to_string(),
+                    });
+                }
+            }
         });
         self.state.said(Outcome::Queued)
     }
@@ -372,8 +375,8 @@ impl State {
         let snapshot = Snapshot::new(self.entry.clone(), files.to_vec())
             .map_err(|error| failed(error.into()))?
             .with_features(self.features.clone());
-        let candidate = compile(&self.engine, &snapshot).map_err(failed)?;
-        if let Some(reason) = island::refusal(&current.generation, &candidate) {
+        let candidate = compile(&self.owner, &snapshot).map_err(failed)?;
+        if let Some(reason) = candidate.refusal(&current.generation) {
             return Err(Outcome::Restarting { reason });
         }
         Ok(candidate)
@@ -423,17 +426,31 @@ fn bind(
     candidate.bind(engine, runtime).map_err(Error::Bind)
 }
 
-/// Bind `candidate` to a next generation of the running program's runtime,
-/// evaluate its top level there and admit it: its next calls from native
-/// code run in it. `Some` says why it can't replace the running program
-/// now, which keeps running (#1746).
-fn swap(engine: &Shared<Engine>, candidate: reload::Candidate) -> Result<Option<String>, Error> {
+/// Bind `candidate` to a next generation of the running program's runtime
+/// and evaluate its top level there, for [`admitted`] to admit.
+fn swap(
+    engine: &Shared<Engine>,
+    candidate: reload::Candidate,
+) -> Result<reload::installation::Bootstrap, Error> {
     let bootstrap = bind(engine, candidate, None)?;
     bootstrap.evaluate_top_level().map_err(Error::Evaluate)?;
-    Ok(match island::admit(bootstrap) {
-        island::Admission::Admitted(_) => None,
-        island::Admission::Refused(reason) => Some(reason),
-    })
+    Ok(bootstrap)
+}
+
+/// Admit `bootstrap` and tell `state`'s listeners what the admission did:
+/// its next calls from native code run in it, unless the admission refuses
+/// it (#1746). One that waits for a call on another thread to end (D1164)
+/// is admitted at the next point that admits one, and they hear then.
+fn admitted(state: Arc<State>, bootstrap: reload::installation::Bootstrap) {
+    let outcome = match bootstrap.admit() {
+        island::Admission::Admitted(_) => Outcome::Swapped,
+        island::Admission::Refused(reason) => Outcome::Restarting { reason },
+        island::Admission::Waiting(_) => {
+            future::defer(move || admitted(state, bootstrap));
+            return;
+        }
+    };
+    state.said(outcome);
 }
 
 /// Run the published program's `main` to its status, as a generated runner
@@ -443,11 +460,7 @@ fn swap(engine: &Shared<Engine>, candidate: reload::Candidate) -> Result<Option<
 /// `main` ends goes to `engine`'s output, where the program's own
 /// `eprintln!` goes: a page shows it, as a terminal shows a process's.
 fn run_main(engine: &Engine) -> i32 {
-    let eprint = |text: &str| {
-        if let Some(write) = &engine.output {
-            write(crate::Output::Stderr, text);
-        }
-    };
+    let eprint = |text: &str| engine.write_output(rawr_runtime::Output::Stderr, text);
     let mut result = island::invoke_main();
     if let Some(Ok(value)) = &result
         && value.is::<future::Future>()
@@ -472,7 +485,7 @@ fn run_main(engine: &Engine) -> i32 {
     match result {
         None => 0,
         Some(Ok(value)) => {
-            let ended = crate::program::Termination::of(value);
+            let ended = rawr_runtime::program::Termination::of(value);
             if let Some(report) = ended.report() {
                 eprint(&format!("{report}\n"));
             }

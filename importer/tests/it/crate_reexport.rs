@@ -7,14 +7,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::identity::Namespace;
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Builder, Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::identity::Namespace;
+use rawr_import_vocabulary::api::{ledger, model};
 
-type Graph = rawr_import::api::Graph<rawr_import::api::Extracted>;
+type Graph = rawr_import_model::api::Graph;
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -170,10 +170,10 @@ fn an_item_naming_another_facades_type_resolves_through_that_facade() {
         &[("split", "split-api"), ("leaf", "leaf-api")],
     );
     let contract = graph
-        .classify(&rawr_import::classify::Policy::standard(), &limits)
+        .classify(&rawr_import_model::classify::Policy::standard(), &limits)
         .expect("the split fixture classifies");
-    let plan = rawr_import::surface::facade::Plan::encode(&contract)
-        .and_then(|bytes| rawr_import::surface::facade::Plan::decode(&bytes))
+    let plan = rawr_import_model::surface::facade::Plan::encode(&contract)
+        .and_then(|bytes| rawr_import_model::surface::facade::Plan::decode(&bytes))
         .expect("the split facade plan round-trips");
     let facade = |root: &str| {
         plan.facades()
@@ -208,7 +208,10 @@ fn extract_demanding(
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let mut request = request(project, &limits, dependencies);
     for path in demand {
-        request = request.demand(path.iter().copied());
+        request = request.demand(
+            path.iter().copied(),
+            rawr_import_model::crate_demand::Level::Selected,
+        );
     }
     let resolution = request
         .build()
@@ -217,9 +220,10 @@ fn extract_demanding(
         .expect("the re-export fixture extraction seals");
     rawr_import::extract::from_resolution(resolution, lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes")
+        .into_value()
 }
 
-fn key(outcome: &ledger::Path) -> &rawr_import::api::identity::Export {
+fn key(outcome: &ledger::Path) -> &rawr_import_vocabulary::api::identity::Export {
     match outcome {
         ledger::Path::Imported(export) => export.key(),
         ledger::Path::Excluded { key, .. } | ledger::Path::Rejected { key, .. } => key,
@@ -240,7 +244,7 @@ fn imported<'a>(graph: &'a Graph, root: &str, path: &[&str]) -> Option<&'a ledge
 
 fn definition<'a>(
     graph: &'a Graph,
-    id: &rawr_import::api::identity::Definition,
+    id: &rawr_import_vocabulary::api::identity::Definition,
 ) -> &'a model::Definition {
     graph
         .definitions()
@@ -249,7 +253,7 @@ fn definition<'a>(
 }
 
 fn request(project: &Project, limits: &Limits, dependencies: &[(&str, &str)]) -> Builder {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the test environment is sealable");

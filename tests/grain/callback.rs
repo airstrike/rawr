@@ -14,12 +14,12 @@
 // that run all of them.
 use super::corpus;
 
-use rawr::grain::{Compiler, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 /// Run a source through the VM with the callback wrappers installed.
 fn run(engine: &Engine, source: &str) -> Result<String, String> {
-    let ast = engine.compile(source).map_err(|err| format!("{err:?}"))?;
+    let ast = rawr_package::Compiler::new(engine).compile(source).map_err(|err| format!("{err:?}"))?;
     let program = Compiler::new().compile(&ast).into_shared();
     Vm::new(engine)
         .eval_with_callbacks(&mut Scope::new(), &program)
@@ -29,7 +29,7 @@ fn run(engine: &Engine, source: &str) -> Result<String, String> {
 
 /// The same source through the walker, which is what the answer has to be.
 fn walk(engine: &Engine, source: &str) -> Result<String, String> {
-    let ast = engine.compile(source).map_err(|err| format!("{err:?}"))?;
+    let ast = rawr_package::Compiler::new(engine).compile(source).map_err(|err| format!("{err:?}"))?;
     engine.eval_ast::<Dynamic>(&ast).map(|value| format!("{value:?}")).map_err(|err| format!("{err:?}"))
 }
 
@@ -44,7 +44,7 @@ fn agree(source: &str) {
 /// every one of these pass without the wrappers existing at all.
 fn lowered(source: &str) {
     let engine = corpus::engine();
-    let ast = engine.compile(source).unwrap();
+    let ast = rawr_package::Compiler::new(&engine).compile(source).unwrap();
     let program = Compiler::new().compile(&ast);
     assert!(program.residual_count() == 0, "{source} still fragments, so it does not test the callback path",);
     assert!(program.makes_fn_pointers(), "{source}");
@@ -184,7 +184,7 @@ fn without_the_wrappers_the_pointer_does_not_resolve() {
     // reports nothing. This one is chosen to need no support at all.
     let engine = corpus::engine();
     let source = "let mut a = vec![3, 1, 2]; a.retain(|x| *x > 1); a";
-    let ast = engine.compile(source).unwrap();
+    let ast = rawr_package::Compiler::new(&engine).compile(source).unwrap();
     let program = Compiler::new().compile(&ast);
     assert!(program.write().is_ok(), "the premise is a program with no support: {:?}", program.write());
 

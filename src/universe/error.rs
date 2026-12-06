@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
-use crate::package::import::resident;
-use crate::{diagnostic, program, reload};
+use rawr_package::import::resident;
+use rawr_package::reload;
+use rawr_runtime::{diagnostic, program};
 
 /// Why a [`super::Universe`] or a [`super::Program`] failed.
 #[derive(Debug, thiserror::Error)]
@@ -14,7 +15,7 @@ pub enum Error {
     Install(#[source] std::io::Error),
     /// Binding the generated runtime failed.
     #[error("rawr: the bindings' runtime can't be bound: {0}")]
-    Runtime(#[source] crate::host::runtime::Error),
+    Runtime(#[source] rawr_runtime::host::runtime::Error),
     /// A file of the program couldn't be read.
     #[error("couldn't read `{}`: {source}", path.display())]
     Read {
@@ -26,7 +27,7 @@ pub enum Error {
     },
     /// The program's files don't make a package.
     #[error("{0}")]
-    Snapshot(#[from] crate::package::snapshot::Error),
+    Snapshot(#[from] rawr_package::snapshot::Error),
     /// The program doesn't compile against the bindings.
     #[error("{}", rendered(.0))]
     Compile(#[source] Box<resident::Error>),
@@ -34,13 +35,13 @@ pub enum Error {
     /// bindings generated for it again cover it. The error is the one Rust
     /// gives at the use when the API isn't there.
     #[error("{}", rendered_source(.0))]
-    Uncovered(#[source] Box<crate::package::Error>),
+    Uncovered(#[source] Box<rawr_package::Error>),
     /// The compiled program couldn't bind the bindings' runtime.
     #[error("{0}")]
     Bind(#[source] reload::installation::Error),
     /// The program's top-level items failed as they were evaluated.
     #[error("{0}")]
-    Evaluate(#[source] Box<crate::EvalAltResult>),
+    Evaluate(#[source] Box<rawr_runtime::EvalAltResult>),
     /// The program has no function of this name at its crate root.
     #[error("error[E0425]: cannot find function `{0}` in the program's crate root")]
     Function(Box<str>),
@@ -68,7 +69,7 @@ fn rendered(error: &resident::Error) -> String {
     }
 }
 
-fn rendered_source(error: &crate::package::Error) -> String {
+fn rendered_source(error: &rawr_package::Error) -> String {
     match error.report() {
         Ok(report) => diagnostic::render(&report),
         Err(_) => error.to_string(),

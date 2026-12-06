@@ -9,7 +9,7 @@ use rawr_import::process::Native;
 #[test]
 fn independent_intrinsic_domains_keep_full_predicates_and_associated_links() {
     let mut lane = crate::shared::lane();
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/independent-inventories");

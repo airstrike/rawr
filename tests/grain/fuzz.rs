@@ -19,8 +19,9 @@
 // report per-case results.
 use super::corpus;
 
-use rawr::grain::{Compiler, Program, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_resolve::compile;
+use rawr_runtime::grain::{Compiler, Program, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 use super::corpus::generate::{Generator, Rng};
 
@@ -90,7 +91,7 @@ fn mutated_artifacts_load_or_fail_but_never_misbehave() {
         .map(|case| case.source)
         .chain(generated.iter().map(String::as_str))
         .filter_map(|source| {
-            let ast = writer.compile(source).ok()?;
+            let ast = rawr_package::Compiler::new(&writer).compile(source).ok()?;
             Compiler::new().compile(&ast).write().ok()
         })
         .collect();
@@ -181,7 +182,7 @@ impl std::fmt::Debug for Outcome {
     }
 }
 
-fn snapshot(scope: &Scope, result: Result<Dynamic, Box<rawr::EvalAltResult>>) -> Outcome {
+fn snapshot(scope: &Scope, result: Result<Dynamic, Box<rawr_runtime::EvalAltResult>>) -> Outcome {
     Outcome {
         result: result.map(|value| format!("{value:?}")).map_err(|err| format!("{err:?}")),
         scope: scope.iter_raw().map(|(name, _, value)| (name.to_string(), format!("{value:?}"))).collect(),
@@ -255,10 +256,10 @@ fn generated_scripts_agree_with_the_walker() {
         // script can be reproduced on its own by its index.
         let source = Generator::new(SEED ^ n as u64).script();
 
-        let ast = match engine.compile(&source) {
+        let ast = match rawr_package::Compiler::new(&engine).compile(&source) {
             Ok(ast) => ast,
             Err(err) => {
-                if matches!(err.err_type(), rawr::ParseErrorType::ExprTooDeep) {
+                if matches!(err.kind(), compile::Kind::Parse(parse) if matches!(parse.err_type(), rawr_runtime::ParseErrorType::ExprTooDeep)) {
                     too_deep += 1;
                 } else {
                     unparsed.push(format!("\n  {err}\n  {source}"));

@@ -50,7 +50,7 @@
 //! another way (#2288). An owner that copies the program's output to the
 //! terminal tells each piece itself ([`output()`]). A program that writes
 //! to the terminal itself tells it on a connection of its own
-//! ([`rawr::teller`]): it says `tell`, keeps the last of its output until the
+//! ([`rawr_runtime::teller`]): it says `tell`, keeps the last of its output until the
 //! first `hello`, at which the session says `listen` and waits, then tells
 //! what it kept as `output`, says `told`, and tells each piece from then
 //! on.

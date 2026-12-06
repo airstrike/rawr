@@ -40,7 +40,7 @@ impl Writer {
             path: project.to_path_buf(),
             source,
         })?;
-        let root = crate::location::rawr_directory_here(&project).join("cache/runners");
+        let root = rawr_location::rawr_directory_here(&project).join("cache/runners");
         std::fs::create_dir_all(&root).map_err(|source| entry::Error::Io {
             operation: "create runner cache",
             path: root.clone(),
@@ -87,7 +87,7 @@ impl Writer {
     /// Delete one exact cache key if it is not pinned.
     pub fn delete(
         &self,
-        key: crate::bridge::BuildRequestKey,
+        key: rawr_import_model::bridge::BuildRequestKey,
     ) -> std::result::Result<bool, entry::Error> {
         let _guard = self.lease()?;
         let path = entry::path(&self.root, key);
@@ -156,14 +156,14 @@ pub fn undeclared_external(policy: Undeclared) -> Result<Decision> {
 }
 
 pub(crate) fn publish(
-    graph: api::Graph<api::Captured>,
+    graph: rawr_import_model::api::Graph,
     baseline: input::Baseline,
     limits: &cargo::Limits,
-) -> Result<api::Graph<api::Extracted>> {
+) -> Result<api::fresh::Fresh> {
     #[cfg(test)]
     PUBLICATIONS.with(|count| count.set(count.get().saturating_add(1)));
     let proof = baseline.prove(limits)?;
-    graph.publish(proof)
+    Ok(api::fresh::Fresh::published(graph, proof))
 }
 
 #[cfg(test)]

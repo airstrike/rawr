@@ -1,0 +1,786 @@
+//! What a compiler keeps of its resolutions from one compile to the next
+//! (#1876).
+//!
+//! A unit's resolution is reused while the unit is as it was (its items,
+//! its module, the item keys and block items it declares) and each read
+//! it made of the crate's names ([`Tables`]) finds the same. Each one
+//! reads too what every unit's does: what the registry declares, the
+//! program's package and entry, the native roots, and the names of the
+//! traits two modules declare (`Every`). An adapter or an application
+//! the registry admits declares no name, so it keeps each unit's
+//! resolution (#2698). A reused
+//! resolution does again what the resolution did besides its output: the
+//! std traits it named by a path, the miss against native code it
+//! recorded. What it gives is what resolving the unit again gives; a
+//! reused item's shell is numbered as the program numbers its items now.
+//!
+//! A glob import's names are kept the same way, by its unit and prefix:
+//! binding the globs reads again only those whose names could change,
+//! a host module's children among them. So is each re-export a compile
+//! found valid, by its address.
+//!
+//! Under `RAWR_VERBOSE`, a compile says which unit resolutions it reused,
+//! and for each that missed, the first input that differed: a field of
+//! `Every`, what the unit is, or the first read of the tables that finds
+//! otherwise (D1167.1).
+//!
+//! [`Tables`]: super::tables::Tables
+
+use std::collections::BTreeMap;
+
+use super::tables::{Changed, Reads};
+use super::{
+    Address, BlockItems, Context, Export, Failure, PatternOwners, ResolvedQualifiedCalls, Resolver,
+};
+use crate::source;
+use rawr_resolve::miss::{Family, Misses};
+use rawr_resolve::{item, std_trait};
+use rawr_runtime::resolved;
+use rawr_runtime::{program, ImmutableString, Span};
+
+/// A compiler's kept resolutions.
+pub(crate) struct Resolutions {
+    /// What every kept resolution read besides the tables.
+    every: Option<Every>,
+    units: BTreeMap<source::Id, Unit>,
+    /// The names of each glob import this compile read, by its unit, its
+    /// prefix, and whether misses against native code were recorded.
+    globs: BTreeMap<Glob, Memo<Option<Vec<ImmutableString>>>>,
+    /// Those the compile before it read, which this one reuses.
+    earlier: BTreeMap<Glob, Memo<Option<Vec<ImmutableString>>>>,
+    /// Each re-export this compile found valid, by its address.
+    exports: BTreeMap<Address, Memo<Export>>,
+    /// Those the compile before it found valid.
+    valid: BTreeMap<Address, Memo<Export>>,
+    /// Why this compile keeps no resolution of each unit it resolves
+    /// afresh, by the unit: the first of its inputs that differed.
+    fresh: BTreeMap<source::Id, &'static str>,
+    /// What this compile reused and missed (D1167.1).
+    misses: std::cell::RefCell<Misses>,
+}
+
+/// A glob import of a unit, by its prefix, read where misses against
+/// native code are recorded or not.
+type Glob = (source::Id, Box<[ImmutableString]>, bool);
+
+/// What every kept resolution reads besides the tables.
+#[derive(PartialEq)]
+struct Every {
+    /// What the registry declares (`host::Registry::declared`).
+    registry: [u8; 32],
+    package: ImmutableString,
+    entry: source::Id,
+    hosted: bool,
+    /// The crates a miss against native code is recorded for.
+    roots: Option<Box<[ImmutableString]>>,
+    trait_names: BTreeMap<Address, ImmutableString>,
+}
+
+impl Every {
+    /// The first field of `self` that `now` holds otherwise, by what it
+    /// is (D1167.1).
+    fn first_difference(&self, now: &Self) -> Option<&'static str> {
+        let fields = [
+            (self.registry == now.registry, "what the registry declares"),
+            (self.package == now.package, "the program's package"),
+            (self.entry == now.entry, "the entry source"),
+            (self.hosted == now.hosted, "whether the program is hosted"),
+            (self.roots == now.roots, "the native roots"),
+            (
+                self.trait_names == now.trait_names,
+                "the names of the traits two modules declare",
+            ),
+        ];
+        fields
+            .into_iter()
+            .find_map(|(same, field)| (!same).then_some(field))
+    }
+}
+
+/// One unit as it was resolved, and what its resolutions gave.
+pub(super) struct Unit {
+    context: Context,
+    items: Box<[rawr_runtime::item::Parsed]>,
+    /// Each item's key, `None` for an item with no slot.
+    keys: Box<[Option<Option<rawr_runtime::item::Key>>]>,
+    blocks: BlockItems,
+    calls: Option<Memo<ResolvedQualifiedCalls>>,
+    owners: Option<Memo<PatternOwners>>,
+    resolved: Option<Memo<Resolved>>,
+}
+
+/// What a unit's own resolution gives (`Resolver::resolve_unit`).
+#[derive(Clone)]
+pub(super) struct Resolved {
+    /// The names the blocks around the unit's derive bind.
+    pub(super) entering: BTreeMap<ImmutableString, resolved::Target>,
+    /// Each derive of the unit's items, by its expansion's source.
+    pub(super) sites: Vec<(source::Id, Span)>,
+    pub(super) shells: Vec<item::Shell>,
+    pub(super) aliases: BTreeMap<(program::source::Id, ImmutableString), resolved::Alias>,
+    /// The names the blocks around each derive of the unit's items bind,
+    /// by its expansion's source.
+    pub(super) around: Vec<(source::Id, BTreeMap<ImmutableString, resolved::Target>)>,
+    /// The names the crate root's items see, when the unit is the root.
+    #[cfg_attr(
+        not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+        allow(dead_code)
+    )]
+    pub(super) root: Option<BTreeMap<ImmutableString, resolved::Target>>,
+}
+
+/// One resolution's output, and what it read and did.
+pub(super) struct Memo<T> {
+    trace: Trace,
+    output: T,
+}
+
+/// What one resolution read and did besides its output.
+struct Trace {
+    reads: Reads,
+    written: Vec<std_trait::Written>,
+    #[cfg(feature = "rust-import")]
+    miss: Option<rawr_resolve::native::Miss>,
+}
+
+impl Resolutions {
+    /// Nothing kept yet.
+    pub(crate) const fn new() -> Self {
+        Self {
+            every: None,
+            units: BTreeMap::new(),
+            globs: BTreeMap::new(),
+            earlier: BTreeMap::new(),
+            exports: BTreeMap::new(),
+            valid: BTreeMap::new(),
+            fresh: BTreeMap::new(),
+            misses: std::cell::RefCell::new(Misses::new(Family::Resolution)),
+        }
+    }
+
+    /// Say what this compile reused and missed, under `RAWR_VERBOSE`.
+    #[cfg_attr(
+        not(feature = "rust-import"),
+        allow(
+            dead_code,
+            reason = "a compile keeps resolutions only with rust-import"
+        )
+    )]
+    pub(super) fn said(&self) {
+        self.misses.borrow_mut().said();
+    }
+
+    /// Keep what `resolver` resolves: what every resolution reads, what
+    /// the registry declares, `registry`, and the native roots `roots`,
+    /// and each unit. A unit that isn't as it was, and every unit
+    /// when what every resolution reads isn't, is resolved again.
+    pub(super) fn refresh(
+        &mut self,
+        resolver: &Resolver<'_>,
+        registry: [u8; 32],
+        roots: Option<Box<[ImmutableString]>>,
+    ) {
+        let every = Every {
+            registry,
+            package: resolver.package.clone(),
+            entry: resolver.entry_source,
+            hosted: resolver.hosted,
+            roots,
+            trait_names: resolver.trait_names.clone(),
+        };
+        self.earlier = std::mem::take(&mut self.globs);
+        self.valid = std::mem::take(&mut self.exports);
+        self.fresh.clear();
+        let mut changed = None;
+        if self.every.as_ref() != Some(&every) {
+            changed = self
+                .every
+                .as_ref()
+                .and_then(|kept| kept.first_difference(&every));
+            self.units.clear();
+            self.earlier.clear();
+            self.valid.clear();
+            self.every = Some(every);
+        }
+        let mut units = std::mem::take(&mut self.units);
+        for unit in &resolver.units {
+            let source = unit.context.source;
+            let keys = unit
+                .slots
+                .iter()
+                .map(|slot| slot.as_ref().map(|slot| slot.key.clone()))
+                .collect::<Box<[_]>>();
+            let kept = units.remove(&source);
+            if kept
+                .as_ref()
+                .is_some_and(|kept| kept.context != unit.context)
+            {
+                self.earlier.retain(|(at, ..), _| *at != source);
+            }
+            let differs = match &kept {
+                None => changed.or(Some("no unit kept at its place")),
+                Some(kept) => kept.first_difference(unit, &keys),
+            };
+            let kept = kept.filter(|_| differs.is_none());
+            if let Some(differs) = differs {
+                self.fresh.insert(source, differs);
+            }
+            let kept = kept.unwrap_or_else(|| Unit {
+                context: unit.context.clone(),
+                items: unit.parsed.items().into(),
+                keys,
+                blocks: unit.blocks.clone(),
+                calls: None,
+                owners: None,
+                resolved: None,
+            });
+            self.units.insert(source, kept);
+        }
+    }
+}
+
+impl Default for Resolutions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Unit {
+    /// The first of what `unit`, whose items' keys are `keys`, is that the
+    /// kept unit isn't, by what it is (D1167.1).
+    fn first_difference(
+        &self,
+        unit: &super::Unit,
+        keys: &[Option<Option<rawr_runtime::item::Key>>],
+    ) -> Option<&'static str> {
+        let context = &unit.context;
+        let parts = [
+            (
+                self.context.namespace == context.namespace,
+                "the module at its place",
+            ),
+            (self.context.source == context.source, "its source"),
+            (self.context.package == context.package, "its package"),
+            (*self.keys == *keys, "its items' keys"),
+            (self.blocks == unit.blocks, "the items its blocks declare"),
+            (*self.items == *unit.parsed.items(), "its items"),
+        ];
+        parts
+            .into_iter()
+            .find_map(|(same, part)| (!same).then_some(part))
+    }
+
+    /// The module the unit is, written out.
+    fn module(&self) -> String {
+        let namespace = &self.context.namespace;
+        std::iter::once(namespace.package().as_str())
+            .chain(namespace.modules().iter().map(ImmutableString::as_str))
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+
+    pub(super) fn calls(&mut self) -> &mut Option<Memo<ResolvedQualifiedCalls>> {
+        &mut self.calls
+    }
+
+    pub(super) fn owners(&mut self) -> &mut Option<Memo<PatternOwners>> {
+        &mut self.owners
+    }
+
+    pub(super) fn resolved(&mut self) -> &mut Option<Memo<Resolved>> {
+        &mut self.resolved
+    }
+}
+
+impl Resolver<'_> {
+    /// What `resolve` gives for the unit `source`: what it gave when the
+    /// unit's kept resolution in `memo` reads as it did and `fits` it, else
+    /// what it gives now, which the unit keeps.
+    pub(super) fn reused<T: Clone>(
+        &self,
+        source: source::Id,
+        memo: fn(&mut Unit) -> &mut Option<Memo<T>>,
+        fits: impl FnOnce(&T) -> bool,
+        resolve: impl FnOnce() -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        let Some(kept) = self.kept else {
+            return resolve();
+        };
+        {
+            let mut kept = kept.borrow_mut();
+            let kept = &mut *kept;
+            let unit = kept.units.get_mut(&source);
+            let module = unit.as_ref().map(|unit| unit.module());
+            let input = match unit.and_then(|unit| memo(unit).as_ref()) {
+                None => kept
+                    .fresh
+                    .get(&source)
+                    .copied()
+                    .unwrap_or("no resolution kept")
+                    .to_owned(),
+                Some(found) if !fits(&found.output) => {
+                    "the names the blocks around it bind".to_owned()
+                }
+                Some(found) => match self.replayed(&found.trace) {
+                    Ok(()) => {
+                        kept.misses.borrow_mut().reused();
+                        return Ok(found.output.clone());
+                    }
+                    Err(changed) => changed.to_string(),
+                },
+            };
+            kept.misses
+                .borrow_mut()
+                .missed(&input, &module.unwrap_or_default());
+        }
+        let (resolved, trace) = self.traced(resolve);
+        let output = resolved?;
+        if let Some(unit) = kept.borrow_mut().units.get_mut(&source) {
+            *memo(unit) = Some(Memo {
+                trace,
+                output: output.clone(),
+            });
+        }
+        Ok(output)
+    }
+
+    /// Every name a glob import of `segments` reaches from `context`
+    /// (`Resolver::names_of_glob`): what a kept glob's names were while
+    /// what they read is as it was.
+    pub(super) fn glob_names(
+        &self,
+        context: &Context,
+        segments: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        let Some(kept) = self.kept else {
+            return self.names_of_glob(context, segments);
+        };
+        let key = (context.source, Box::from(segments), self.records_misses());
+        {
+            let mut kept = kept.borrow_mut();
+            let kept = &mut *kept;
+            if let Some(earlier) = kept.earlier.remove(&key) {
+                kept.globs.insert(key.clone(), earlier);
+            }
+            if let Some(found) = kept.globs.get(&key) {
+                match self.replayed(&found.trace) {
+                    Ok(()) => {
+                        kept.misses.borrow_mut().reused();
+                        return found.output.clone();
+                    }
+                    Err(changed) => kept
+                        .misses
+                        .borrow_mut()
+                        .missed(&changed, &format_args!("the glob {}", segments.join("::"))),
+                }
+            }
+        }
+        let (names, trace) = self.traced(|| self.names_of_glob(context, segments));
+        kept.borrow_mut().globs.insert(
+            key,
+            Memo {
+                trace,
+                output: names.clone(),
+            },
+        );
+        names
+    }
+
+    /// What `validate` gives for the re-export `export` at `address`:
+    /// nothing, when the last compile found it valid and it reads as it did.
+    pub(super) fn validated(
+        &self,
+        address: &Address,
+        export: &Export,
+        validate: impl FnOnce() -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let Some(kept) = self.kept else {
+            return validate();
+        };
+        {
+            let mut kept = kept.borrow_mut();
+            let kept = &mut *kept;
+            if let Some(valid) = kept.valid.remove(address)
+                && valid.output == *export
+                && self.replayed(&valid.trace).is_ok()
+            {
+                kept.exports.insert(address.clone(), valid);
+                return Ok(());
+            }
+        }
+        let (validated, trace) = self.traced(validate);
+        validated?;
+        kept.borrow_mut().exports.insert(
+            address.clone(),
+            Memo {
+                trace,
+                output: export.clone(),
+            },
+        );
+        Ok(())
+    }
+
+    /// What `resolve` gives, with what it read and did.
+    fn traced<T>(&self, resolve: impl FnOnce() -> T) -> (T, Trace) {
+        #[cfg(feature = "rust-import")]
+        let recorded = self
+            .native
+            .as_deref()
+            .map(rawr_resolve::native::Capture::recorded);
+        let ((output, reads), written) = std_trait::writing(|| self.tables.recorded(resolve));
+        let trace = Trace {
+            reads,
+            written,
+            #[cfg(feature = "rust-import")]
+            miss: self
+                .native
+                .as_deref()
+                .zip(recorded)
+                .and_then(|(capture, recorded)| capture.since(recorded)),
+        };
+        (output, trace)
+    }
+
+    /// Whether `trace` reads as it did; it does again what it did then.
+    /// Else the first read that finds otherwise.
+    fn replayed<'t>(&self, trace: &'t Trace) -> Result<(), Changed<'t>> {
+        self.tables.hold(&trace.reads)?;
+        for (name, definition) in &trace.written {
+            std_trait::written(name, definition);
+        }
+        #[cfg(feature = "rust-import")]
+        if let Some((capture, miss)) = self.native.as_deref().zip(trace.miss.as_ref()) {
+            capture.replay(miss);
+        }
+        Ok(())
+    }
+
+    /// Whether a lookup that misses native code records it.
+    #[cfg(feature = "rust-import")]
+    const fn records_misses(&self) -> bool {
+        self.native.is_some()
+    }
+
+    #[cfg(not(feature = "rust-import"))]
+    const fn records_misses(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(all(test, feature = "rust-import"))]
+mod tests {
+    use super::Resolutions;
+    use crate::resolution;
+    use rawr_resolve::Program;
+    use rawr_runtime::Engine;
+
+    const MAIN: &str = r#"// rawr
+mod paint;
+mod shapes;
+
+use paint::*;
+use shapes::{area, Named};
+
+fn main() {
+    let circle = shapes::circle(2.0);
+    println!("{} {}", area(&circle), circle.name());
+    let _ = shade(Shade::Light);
+}
+"#;
+
+    const SHAPES: &str = r#"// rawr
+pub struct Circle {
+    pub radius: f64,
+}
+
+pub trait Named {
+    fn name(&self) -> String;
+}
+
+impl Named for Circle {
+    fn name(&self) -> String {
+        "circle".to_string()
+    }
+}
+
+pub fn circle(radius: f64) -> Circle {
+    Circle { radius }
+}
+
+pub fn area(circle: &Circle) -> f64 {
+    circle.radius * circle.radius
+}
+"#;
+
+    const PAINT: &str = r#"// rawr
+use super::shapes::Circle;
+pub use super::shapes::circle;
+
+pub enum Shade {
+    Light,
+    Dark,
+}
+
+pub fn shade(shade: Shade) -> Shade {
+    shade
+}
+
+pub fn outline(circle: &Circle) -> f64 {
+    circle.radius
+}
+"#;
+
+    /// The program of the files `shapes` and `paint` beside `MAIN`'s
+    /// text `main`, resolved with what `kept` holds, and resolved afresh.
+    fn resolved(
+        engine: &Engine,
+        kept: &mut Resolutions,
+        (main, shapes, paint): (&str, &str, &str),
+    ) -> (String, String) {
+        let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/shapes/Cargo.toml".into(), manifest.into()),
+            ("/shapes/src/main.rs".into(), main.into()),
+            ("/shapes/src/shapes.rs".into(), shapes.into()),
+            ("/shapes/src/paint.rs".into(), paint.into()),
+        ];
+        let snapshot = crate::snapshot::Snapshot::new("/shapes/src/main.rs".into(), files).unwrap();
+        let load = || {
+            crate::Graph::load_snapshot(
+                engine,
+                &snapshot,
+                &mut rawr_resolve::project::cargo::Answers::new(),
+            )
+            .unwrap()
+        };
+        let fresh = resolution::resolve(load(), engine.host_registry())
+            .unwrap_or_else(|failure| panic!("fresh resolution: {:?}", failure.error));
+        let reused = resolution::resolve_kept(load(), engine.host_registry(), None, kept)
+            .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
+        (Program::written(&reused), Program::written(&fresh))
+    }
+
+    #[test]
+    fn a_reused_resolution_is_the_fresh_one_after_each_edit() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        // A field and a line above the item after it: the other units'
+        // resolutions are reused.
+        let field = SHAPES
+            .replace(
+                "    pub radius: f64,\n",
+                "    pub radius: f64,\n    seen: bool,\n",
+            )
+            .replace("Circle { radius }", "Circle { radius, seen: false }");
+        // A function the root's glob reaches: the root reads it.
+        let added = PAINT.replace(
+            "pub fn outline",
+            "pub fn tint(shade: Shade) -> Shade {\n    shade\n}\n\npub fn outline",
+        );
+        // A renamed function, and its use in the root.
+        let renamed = field.replace("pub fn area", "pub fn size");
+        let main = MAIN
+            .replace("{area, Named}", "{size, Named}")
+            .replace("area(&circle)", "size(&circle)");
+        let saves = [
+            (MAIN, SHAPES, PAINT),
+            (MAIN, SHAPES, PAINT),
+            (MAIN, field.as_str(), PAINT),
+            (MAIN, field.as_str(), added.as_str()),
+            (main.as_str(), renamed.as_str(), added.as_str()),
+            (MAIN, SHAPES, PAINT),
+        ];
+        for (save, files) in saves.into_iter().enumerate() {
+            let (reused, fresh) = resolved(&engine, &mut kept, files);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+    }
+
+    /// The name each kept resolution of a unit binds besides its own, so a
+    /// program resolved after shows which resolutions were reused.
+    const MARK: &str = "KeptMark";
+
+    /// Bind `MARK` in each kept resolution of a unit, as an alias it binds.
+    fn mark(kept: &mut Resolutions) {
+        let mut marked = false;
+        for unit in kept.units.values_mut() {
+            let Some(memo) = unit.resolved.as_mut() else {
+                continue;
+            };
+            let found = memo
+                .output
+                .aliases
+                .iter()
+                .next()
+                .map(|((source, _), alias)| (*source, alias.clone()));
+            if let Some((source, alias)) = found {
+                memo.output.aliases.insert((source, MARK.into()), alias);
+                marked = true;
+            }
+        }
+        assert!(marked, "some unit's resolution binds an alias");
+    }
+
+    /// A crate-source module's path from `crate` names its own crate's
+    /// module, never the program root's binding of that name: the
+    /// resolution of a crate-source module whose `use crate::row::Row;`
+    /// names its crate's `row` reads nothing of the root's `row`, which
+    /// M1's `use iced::widget::{row, ..}` binds (D1167.6).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_crate_source_path_from_crate_never_reads_the_programs_root() {
+        use crate::crate_source::{keep_in, program_item, program_items, Cause};
+        use rawr_runtime::ImmutableString;
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/graph-tests")
+            .join(format!("crate-source-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let main = "// rawr\nfn helper() -> (i32, i32) { parts::shapes::twice(1) }\n\
+                    fn main() { println!(\"{:?}\", helper()); }\n";
+        let files = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\nparts = { path = \"parts\" }\n\n[workspace]\n",
+            ),
+            ("src/main.rs", main),
+            (
+                "parts/Cargo.toml",
+                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("parts/src/lib.rs", "pub mod row;\npub mod shapes;\n"),
+            ("parts/src/row.rs", "pub struct Row;\n"),
+            (
+                "parts/src/shapes.rs",
+                "use crate::row::Row;\n\
+                 pub fn twice<T: Clone>(value: T) -> (T, T) { let _ = Row; (value.clone(), value) }\n",
+            ),
+        ];
+        for (path, text) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let root = std::fs::canonicalize(root).unwrap();
+        let entry = root.join("src/main.rs");
+        // A check found that `helper`'s call runs `twice` from source.
+        let rawr = rawr_location::rawr_directory_here(&root);
+        let helper = program_item(&entry, main, main.find("twice").unwrap()).unwrap();
+        let shapes = ["parts", "shapes"].map(ImmutableString::from);
+        assert!(keep_in(
+            &rawr,
+            &program_items([(entry.as_path(), main)].into_iter()),
+            &Cause::Item(helper),
+            &[(shapes.into(), "parts|shapes|twice".to_owned())],
+        ));
+        // The crate's concrete items are native, as its facade declares.
+        let mut engine = Engine::new();
+        let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
+        let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
+        parts.module("row").unwrap();
+        parts.module("shapes").unwrap();
+        parts.module("__rawr_registry").unwrap();
+        parts.module("__rawr_registry::shapes").unwrap();
+        parts.module("__rawr_registry::row").unwrap();
+        parts
+            .type_::<()>("__rawr_registry::row::Row", &[], &[])
+            .unwrap();
+        parts.type_::<()>("row::Row", &[], &[]).unwrap();
+        engine
+            .register_host_facade(parts.finish().unwrap())
+            .unwrap();
+        let mut kept = Resolutions::new();
+        let resolve = |kept: &mut Resolutions| {
+            let mut answers = rawr_resolve::project::cargo::Answers::new();
+            let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+            let graph = crate::Graph::load(&engine, &target, &mut answers).unwrap();
+            let mut allocation = rawr_runtime::host::TestImportAllocation::default();
+            let native = graph.native_capture(&mut allocation).unwrap();
+            resolution::resolve_kept(graph, engine.host_registry(), Some(native), kept)
+                .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
+        };
+        resolve(&mut kept);
+        let crate_source = kept
+            .units
+            .values_mut()
+            .find(|unit| {
+                unit.context
+                    .namespace
+                    .modules()
+                    .first()
+                    .is_some_and(|module| rawr_runtime::naming::is_name(module))
+            })
+            .expect("the program holds `shapes` as a crate-source module");
+        let resolved = crate_source
+            .resolved
+            .as_ref()
+            .expect("its resolution is kept");
+        assert!(
+            !resolved.trace.reads.names(&[], "row"),
+            "the crate-source module reads nothing of the root's `row`"
+        );
+    }
+
+    /// An empty facade at `root`.
+    fn facade(root: &str) -> rawr_runtime::host::facade::Definition {
+        rawr_runtime::host::facade::Builder::new(
+            root,
+            rawr_runtime::host::facade::Abi::new(1).unwrap(),
+        )
+        .unwrap()
+        .finish()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_kept_resolution_reads_what_the_registry_declares_not_what_it_admits() {
+        use rawr_runtime::host::{self, structural};
+        let structure = facade("structure");
+        let owner = host::facade::Dependency::new(
+            &host::path::Path::parse("structure").unwrap(),
+            structure.fingerprint().clone(),
+        );
+        let mut engine = Engine::new();
+        engine.register_host_facade(structure).unwrap();
+        let mut kept = Resolutions::new();
+        let shapes = SHAPES.replace(
+            "pub struct Circle",
+            "pub type Radius = f64;\n\npub struct Circle",
+        );
+        let files = (MAIN, shapes.as_str(), PAINT);
+        resolved(&engine, &mut kept, files);
+        // An adapter the registry admits declares no name a unit reads.
+        mark(&mut kept);
+        let adapter = structural::Definition::new(
+            owner,
+            "structure::Cell".into(),
+            [12; 32],
+            [13; 32],
+            [14; 32],
+            0,
+            [15; 32],
+            structural::Kind::Field { copy: true },
+        );
+        engine
+            .host_registry_mut()
+            .admit_structural(adapter, &mut host::TestImportAllocation::default())
+            .unwrap();
+        let (reused, _) = resolved(&engine, &mut kept, files);
+        assert!(
+            reused.contains(MARK),
+            "an admitted adapter keeps each unit's resolution"
+        );
+        // A facade it installs declares names a unit may read.
+        mark(&mut kept);
+        engine.register_host_facade(facade("other")).unwrap();
+        let (reused, fresh) = resolved(&engine, &mut kept, files);
+        assert!(
+            !reused.contains(MARK),
+            "an installed facade resolves each unit again"
+        );
+        assert_eq!(reused, fresh);
+    }
+}

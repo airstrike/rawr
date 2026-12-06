@@ -1,13 +1,16 @@
-//! The project's Cargo build directory, the one `cargo build` uses
-//! (`build.build-dir`, else the target directory). Runner and resolution
-//! builds compile into it, so a unit `cargo build` compiled is reused, and
-//! the reverse. Rawr removes only its own units there.
+//! The Cargo build directories rawr's builds compile in: the global env's
+//! for the project's toolchain generation ([`generations`], D1153.3), or,
+//! for a project in a local env, the one `cargo build` uses
+//! (`build.build-dir`, else the target directory), where a unit `cargo
+//! build` compiled is reused, and the reverse. Rawr removes only its own
+//! units there, and never a unit another project's last build named.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod generations;
 mod named;
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub(crate) mod nightly;
@@ -111,9 +114,12 @@ const HOUR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 /// After a successful build in `shared`, remove Rawr's own crates left by
 /// other Rawr installs: units whose dep-info names sources outside the Rawr
 /// root this build used. `used` is the build's Cargo JSON or dep-info, which
-/// names the `rawr` crate's `src/lib.rs`. Third-party crates and per-project
-/// generated crates are kept. Best effort; the caller holds the build lock.
-pub(crate) fn prune_rawr(shared: &Path, used: &[u8]) {
+/// names the `rawr` crate's `src/lib.rs`. Third-party crates, per-project
+/// generated crates and the units in `kept`, which another project's last
+/// build named ([`project::named_elsewhere`]), are kept: in an env's build
+/// directory another install's units may be another project's (D1153.3).
+/// Best effort; the caller holds the build lock.
+pub(crate) fn prune_rawr(shared: &Path, used: &[u8], kept: &BTreeSet<String>) {
     let contains = |needle: &str| {
         used.windows(needle.len())
             .any(|window| window == needle.as_bytes())
@@ -129,7 +135,7 @@ pub(crate) fn prune_rawr(shared: &Path, used: &[u8]) {
     };
     let stale = units
         .iter()
-        .filter(|(_, _, source)| !source.starts_with(&root))
+        .filter(|(_, hash, source)| !source.starts_with(&root) && !kept.contains(hash))
         .map(|(_, hash, _)| hash.as_str())
         .collect::<Vec<_>>();
     remove_units(&profiles, &stale);
@@ -138,12 +144,15 @@ pub(crate) fn prune_rawr(shared: &Path, used: &[u8]) {
 /// Remove Rawr's own units in `shared` whose sources lie under any of
 /// `sources`: the copies of rawr a runner compiled in the project before it
 /// linked rawr's shared runtime (D620). A crate the project itself takes
-/// from a registry is kept. Best effort; the caller holds the build lock.
-pub(crate) fn prune_rawr_from(shared: &Path, sources: &[PathBuf]) {
+/// from a registry is kept, and so are the units in `kept`, as
+/// [`prune_rawr`] keeps them. Best effort; the caller holds the build lock.
+pub(crate) fn prune_rawr_from(shared: &Path, sources: &[PathBuf], kept: &BTreeSet<String>) {
     let (profiles, units) = rawr_units(shared);
     let stale = units
         .iter()
-        .filter(|(_, _, source)| sources.iter().any(|root| source.starts_with(root)))
+        .filter(|(_, hash, source)| {
+            sources.iter().any(|root| source.starts_with(root)) && !kept.contains(hash)
+        })
         .map(|(_, hash, _)| hash.as_str())
         .collect::<Vec<_>>();
     remove_units(&profiles, &stale);
@@ -153,7 +162,7 @@ pub(crate) fn prune_rawr_from(shared: &Path, sources: &[PathBuf]) {
 /// unit's crate, hash and first source file, from `deps/<crate>-<hash>.d`.
 #[allow(clippy::type_complexity)]
 fn rawr_units(shared: &Path) -> (Vec<PathBuf>, Vec<(String, String, PathBuf)>) {
-    // The runner's crates and its members' (`bridge::generate::member`) are
+    // The runner's crates and its members' (`runner::workspace::member`) are
     // the project's, wherever rawr's sources are.
     let own = |name: &str| {
         name == "rawr"
@@ -667,8 +676,70 @@ mod tests {
             r#"{{"target":{{"src_path":"{}"}}}}"#,
             current.join("src/lib.rs").display()
         );
-        super::prune_rawr(&shared, used.as_bytes());
+        super::prune_rawr(&shared, used.as_bytes(), &std::collections::BTreeSet::new());
         assert!(kept.iter().all(|path| path.exists()), "{kept:?}");
         assert!(removed.iter().all(|path| !path.exists()), "{removed:?}");
+    }
+
+    /// Two projects in one env's build directory, each run by its own rawr
+    /// install. Each build keeps the other install's `rawr` units, which the
+    /// other project's record names, and removes a third install's, which
+    /// no record names (D1153.3).
+    #[test]
+    fn two_installs_dont_prune_each_others_units() {
+        let project = crate::store::TestProject::new("rawr-deps-installs");
+        let shared = project.path().join("shared");
+        let deps = shared.join("debug/deps");
+        fs::create_dir_all(&deps).unwrap();
+        fs::create_dir_all(shared.join("debug/.fingerprint")).unwrap();
+        let unit = |hash: &str, install: &str| {
+            let rlib = deps.join(format!("librawr-{hash}.rlib"));
+            fs::write(&rlib, b"").unwrap();
+            let source = project.path().join(install).join("src/lib.rs");
+            fs::write(
+                deps.join(format!("rawr-{hash}.d")),
+                format!("{}: {}\n", rlib.display(), source.display()),
+            )
+            .unwrap();
+            (rlib, source)
+        };
+        let (first, first_source) = unit("1111111111111111", "hosts/a");
+        let (second, second_source) = unit("2222222222222222", "hosts/b");
+        let (third, _) = unit("3333333333333333", "hosts/c");
+        let workspace = |name: &str, hash: &str| {
+            let work = project.path().join(name).join("target/rawr/runner");
+            fs::create_dir_all(&work).unwrap();
+            fs::write(work.join("Cargo.toml"), "[package]\n").unwrap();
+            let record = super::project::record_path(&shared, &work);
+            fs::create_dir_all(record.parent().unwrap()).unwrap();
+            fs::write(
+                record,
+                format!(
+                    r#"{{"version":2,"workspace":"{}","named":["{hash}"],"made":[]}}"#,
+                    work.display()
+                ),
+            )
+            .unwrap();
+            work
+        };
+        let first_work = workspace("first", "1111111111111111");
+        let second_work = workspace("second", "2222222222222222");
+        let used = |source: &std::path::Path| format!(r#"{{"src_path":"{}"}}"#, source.display());
+        super::prune_rawr(
+            &shared,
+            used(&second_source).as_bytes(),
+            &super::project::named_elsewhere(&shared, &second_work),
+        );
+        super::prune_rawr(
+            &shared,
+            used(&first_source).as_bytes(),
+            &super::project::named_elsewhere(&shared, &first_work),
+        );
+        let left = [&first, &second, &third]
+            .into_iter()
+            .filter(|rlib| rlib.exists())
+            .count();
+        assert_eq!(left, 2);
+        assert!(!third.exists(), "no record names the third install's");
     }
 }

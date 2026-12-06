@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::Catalog;
-use crate::api::{identity, model};
+use rawr_import_vocabulary::api::{identity, model};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Failure {

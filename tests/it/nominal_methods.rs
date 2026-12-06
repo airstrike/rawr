@@ -1,10 +1,12 @@
-use rawr::resolve::Category;
-use rawr::{Dynamic, Engine, ParseError, ParseErrorType, Position, Scope};
+use rawr_package::Compiler;
+use rawr_resolve::Category;
+use rawr_resolve::compile;
+use rawr_runtime::{Dynamic, Engine, Position, Scope};
 
 #[test]
 fn mutable_and_shared_receivers_execute_with_typed_parameters_and_outputs() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Default)]
@@ -38,7 +40,7 @@ fn mutable_and_shared_receivers_execute_with_typed_parameters_and_outputs() {
 #[test]
 fn mutable_field_receivers_preserve_the_call_result_and_write_back_the_child() {
     let engine = Engine::new();
-    let result = engine
+    let result = Compiler::new(&engine)
         .eval::<i64>(
             r#"
                 struct Child { value: i64 }
@@ -74,7 +76,7 @@ fn mutable_field_receivers_preserve_the_call_result_and_write_back_the_child() {
 #[test]
 fn mutable_child_updates_compose_through_a_parent_match_arm() {
     let engine = Engine::new();
-    let result = engine
+    let result = Compiler::new(&engine)
         .eval::<i64>(
             r#"
                 struct Child { value: i64 }
@@ -116,14 +118,14 @@ fn receiver_references_do_not_coerce_to_owned_values() {
         ("struct Counter { value: i64 } impl Counter { fn reject(&mut self) -> Counter { self } }", "found `&mut Counter`"),
     ] {
         let error = resolution_error(&Engine::new(), source, Category::TypeMismatch, "expected `Counter`");
-        assert!(error.err_type().to_string().contains(actual), "{error}");
+        assert!(error.kind().to_string().contains(actual), "{error}");
     }
 }
 
 #[test]
 fn associated_functions_and_derived_default_are_both_callable() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 #[derive(Default)]
@@ -151,7 +153,7 @@ fn associated_functions_and_derived_default_are_both_callable() {
 #[test]
 fn nominal_operations_locals_and_shadowing_work_inside_method_bodies() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Counter { value: i64 }
@@ -261,7 +263,7 @@ fn method_return_types_are_compile_checked() {
 
 #[test]
 fn nominal_method_if_branches_return_one_exact_type() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 struct Counter { value: i64 }
@@ -281,7 +283,7 @@ fn nominal_method_if_branches_return_one_exact_type() {
 
 #[test]
 fn nested_if_scopes_bindings_and_evaluates_only_the_selected_branch() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 struct Probe { calls: i64 }
@@ -321,15 +323,15 @@ fn nested_if_scopes_bindings_and_evaluates_only_the_selected_branch() {
 
 #[test]
 fn if_unit_branches_and_divergence_boundary_are_explicit() {
-    Engine::new().compile("pub fn unit(flag: bool) { if flag { () } else { () } }").unwrap();
+    Compiler::new(&Engine::new()).compile("pub fn unit(flag: bool) { if flag { () } else { () } }").unwrap();
 
     // Branches that panic diverge, so they fit any type, as in Rust.
     let engine = Engine::new();
-    engine
+    Compiler::new(&engine)
         .compile(r#"pub fn diverges(flag: bool) -> i64 { if flag { panic!("branch") } else { panic!("branch") } }"#)
         .unwrap();
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<i64>(r#"fn choose(flag: bool) -> i64 { if flag { panic!("branch") } else { 42 } } choose(false)"#)
             .unwrap(),
         42
@@ -356,7 +358,7 @@ fn compiler_generated_method_names_cannot_be_called_from_source() {
 #[test]
 fn successful_ast_uses_stable_unspellable_method_symbols() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Counter { value: i64 }
@@ -380,7 +382,7 @@ fn successful_ast_uses_stable_unspellable_method_symbols() {
 #[test]
 fn compiler_support_survives_function_only_ast_clones() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Counter { value: i64 }
@@ -397,13 +399,13 @@ fn compiler_support_survives_function_only_ast_clones() {
 #[test]
 fn method_entry_rejects_stale_nested_receivers() {
     let engine = Engine::new();
-    let stale = engine
+    let stale = Compiler::new(&engine)
         .eval::<Dynamic>(
             "struct Inner { value: i64 } struct Outer { inner: Inner } \
              Outer { inner: Inner { value: 42 } }",
         )
         .unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Inner { value: bool }
@@ -427,7 +429,7 @@ fn field_mutation_preserves_the_dynamic_envelope() {
     engine.register_fn("tag", |value: &mut Dynamic| {
         value.set_tag(42);
     });
-    let result = engine
+    let result = Compiler::new(&engine)
         .eval::<Dynamic>(
             r#"
                 struct Counter { value: i64 }
@@ -445,7 +447,7 @@ fn field_mutation_preserves_the_dynamic_envelope() {
 #[test]
 fn evolving_nominal_counter_example_executes_end_to_end() {
     let engine = Engine::new();
-    let ast = engine.compile(include_str!("../../examples/scripts/nominal_counter.rs")).unwrap();
+    let ast = Compiler::new(&engine).compile(include_str!("../../examples/scripts/nominal_counter.rs")).unwrap();
 
     assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 42);
 }
@@ -454,15 +456,15 @@ fn assert_resolution(engine: &Engine, source: &str, category: Category, message:
     let _ = resolution_error(engine, source, category, message);
 }
 
-fn resolution_error(engine: &Engine, source: &str, category: Category, message: &str) -> ParseError {
-    let error = engine.compile(source).unwrap_err();
-    let ParseErrorType::Resolution(resolution) = error.err_type() else {
+fn resolution_error(engine: &Engine, source: &str, category: Category, message: &str) -> compile::Error {
+    let error = Compiler::new(engine).compile(source).unwrap_err();
+    let compile::Kind::Resolution(resolution) = error.kind() else {
         panic!("expected resolution error, got {error:?}");
     };
 
     assert_eq!(resolution.category(), category, "{error}");
     // The structured message: Display prints the rustc-style report.
-    assert!(error.err_type().to_string().contains(message), "diagnostic `{error}` did not contain `{message}`");
+    assert!(error.kind().to_string().contains(message), "diagnostic `{error}` did not contain `{message}`");
     assert!(!error.primary_span().is_none());
     error
 }

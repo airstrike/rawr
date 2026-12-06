@@ -87,7 +87,7 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           cargo build --release --locked -p rawr-import-cli --bin rawr-import
-          cargo +nightly-2026-07-11 build --release --locked -p rawr-import --features rustc-driver --bin rawr-import-driver
+          cargo +nightly-2026-07-11 build --release --locked -p rawr-import-driver --features rustc-driver
 
       - name: Build rawr-web
         env:

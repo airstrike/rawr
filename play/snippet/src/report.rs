@@ -74,7 +74,7 @@ pub fn located(line: &str) -> Option<(&str, &str)> {
     Some((&line[..indent + 4], place))
 }
 
-/// A panic's text, as `rawr::diagnostic::panic` writes it for the wrapped
+/// A panic's text, as `rawr_runtime::diagnostic::panic` writes it for the wrapped
 /// program, as the user's own source shows it: the location on its
 /// `thread 'main' (<id>) panicked at play.rs:<line>:<column>:` line, after
 /// the blank line Rust's hook starts a panic with, counts in the snippet

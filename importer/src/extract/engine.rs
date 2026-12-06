@@ -23,8 +23,6 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-#[path = "engine/home.rs"]
-pub(crate) mod home;
 #[path = "engine/model.rs"]
 pub(crate) mod model;
 
@@ -42,12 +40,18 @@ pub(crate) const TABLE_SCHEMA: u32 = 9;
 
 /// The compiler kind of a derive macro's public path, as serde's
 /// `Serialize`: its export is unsupported with this kind, and the facade
-/// lists it as a derive a program may name (`api::ledger::DERIVE_MACRO`).
+/// lists it as a derive a program may name (`rawr_import_vocabulary::api::ledger::DERIVE_MACRO`).
 pub(crate) const DERIVE_MACRO: &str = "derive-macro";
 
 /// The deepest module nesting a walk follows: the walk recurses per module,
 /// so this guards the stack against a malformed module graph, never a size.
 const MAX_DEPTH: usize = 256;
+
+/// The module at the root of rawr's canonical copy of a crate that names
+/// the forwarders of its modules' private items (rawr's D1120.3), as
+/// `rawr_import_vocabulary::api::ledger::REGISTRY` names it: the driver builds this file without
+/// the importer's `api`. Only a path demanded below it reaches it.
+const REGISTRY: &str = "__rawr_registry";
 /// A macro's `$crate`: the leading segment of a demanded path that names the
 /// root of the crate the macro is defined in.
 pub(crate) const CRATE_SEGMENT: &str = "__rawr_crate_";
@@ -63,13 +67,24 @@ pub(crate) struct Key {
     pub(crate) namespace: Namespace,
 }
 
-/// How much of a definition the walk needs: its shape, or its shape with
-/// its impl tables and public surface.
+/// How much of a definition the walk needs: its shape; its shape and its
+/// trait impl headers, as a crate module's demand reads it (D1127.1); or
+/// its shape with its impl tables and public surface.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Level {
     Shape,
+    Headers,
     Selected,
+}
+
+/// One path a request demands, its crate's alias first, and the level
+/// the walk reads what it names at.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Demanded {
+    pub(crate) path: Vec<String>,
+    pub(crate) level: Level,
 }
 
 /// A request for a definition at a level, with its owner as the compiler
@@ -190,6 +205,17 @@ pub(crate) enum Unit {
     Shape(Key),
     /// A selected definition's impl tables.
     Implementations(#[serde(with = "hex16")] Hash),
+    /// A definition's trait impl headers and its inherent names, as the
+    /// middle level reads them (D1127.1): no inherent member.
+    Headers(#[serde(with = "hex16")] Hash),
+    /// Every inherent item of a type named `name`, for a demanded
+    /// `Type::name` at the middle level, which reads no other inherent
+    /// member (D1127.2).
+    InherentMember {
+        #[serde(with = "hex16")]
+        owner: Hash,
+        name: String,
+    },
     /// A selected definition's public surface.
     Surface(#[serde(with = "hex16")] Hash),
     /// A trait obligation's candidate implementations: those of a concrete
@@ -240,6 +266,56 @@ pub(crate) struct Child {
     pub(crate) landing: Option<Result<Landing, String>>,
     /// What a public walk names here; `None` for a variant's constructor.
     pub(crate) export: Option<ChildExport>,
+}
+
+/// Each `$crate::a::b` path the rules of a `macro_rules!` definition,
+/// `value` as the driver emits it, name, under the segment its `$crate`
+/// reads as (`__rawr_crate_<name>_<id>`), as Rust resolves `$crate` to the
+/// macro's own crate. None for any other definition.
+fn macro_crate_paths(value: &str) -> Vec<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Defined {
+        shape: Shape,
+    }
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Shape {
+        MacroRules {
+            source: String,
+            krate: String,
+        },
+        #[serde(other)]
+        Other,
+    }
+    if !value.contains("macro_rules") {
+        return Vec::new();
+    }
+    let Ok(Defined {
+        shape: Shape::MacroRules { source, krate },
+    }) = serde_json::from_str::<Defined>(value)
+    else {
+        return Vec::new();
+    };
+    let mut paths = BTreeSet::new();
+    for (at, _) in source.match_indices("$crate") {
+        let mut rest = &source[at + "$crate".len()..];
+        let mut path = vec![krate.clone()];
+        while let Some(after) = rest.trim_start().strip_prefix("::") {
+            let after = after.trim_start();
+            let end = after
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            if end == 0 {
+                break;
+            }
+            path.push(after[..end].to_owned());
+            rest = &after[end..];
+        }
+        if path.len() > 1 {
+            paths.insert(path);
+        }
+    }
+    paths.into_iter().collect()
 }
 
 /// A demanded path's segment landing on a definition.
@@ -353,13 +429,13 @@ pub(crate) enum Seed<'a> {
     /// request that demands anything extracts each crate from its own
     /// paths alone: one it names nothing of gives its names and nothing
     /// else, and a type the paths' signatures reach comes with them.
-    Paths(&'a [Vec<String>]),
+    Paths(&'a [Demanded]),
 }
 
 impl<'a> Seed<'a> {
     /// The seed of a selected crate whose paths, of every path the request
     /// demands in `requested`, are `paths`.
-    pub(crate) const fn of<T>(requested: &[T], paths: &'a [Vec<String>]) -> Self {
+    pub(crate) const fn of<T>(requested: &[T], paths: &'a [Demanded]) -> Self {
         if requested.is_empty() {
             Self::Whole
         } else {
@@ -368,7 +444,7 @@ impl<'a> Seed<'a> {
     }
 
     /// The paths this seed names: none for a whole walk.
-    pub(crate) const fn paths(self) -> &'a [Vec<String>] {
+    pub(crate) const fn paths(self) -> &'a [Demanded] {
         match self {
             Self::Whole => &[],
             Self::Paths(paths) => paths,
@@ -649,13 +725,40 @@ struct Defined {
 struct Pending {
     class: Class,
     selected: bool,
+    /// The highest level a requester read at ([`Engine::cap`]).
+    cap: Level,
     complete: bool,
 }
 
-#[derive(Default)]
+/// A demanded `Owner::name`, and the level its path asks for it at.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Member {
+    owner: Hash,
+    name: String,
+    level: Level,
+}
+
+impl Member {
+    /// `members`, sorted, each owner and name once at the highest level
+    /// it is demanded at.
+    fn joined(mut members: Vec<Self>) -> Vec<Self> {
+        members.sort_unstable();
+        members.dedup_by(|later, kept| {
+            if (later.owner, &later.name) != (kept.owner, &kept.name) {
+                return false;
+            }
+            kept.level = kept.level.max(later.level);
+            true
+        });
+        members
+    }
+}
+
 struct Requested {
     owners: Vec<Hash>,
     associated: BTreeSet<String>,
+    /// The highest level a requester read at ([`Engine::cap`]).
+    cap: Level,
 }
 
 struct ForeignRoot {
@@ -709,6 +812,9 @@ pub(crate) struct Engine<'o, O: Oracle> {
     ready: BTreeSet<Key>,
     definitions: BTreeMap<Key, Defined>,
     implemented: BTreeSet<Hash>,
+    /// The definitions whose trait impl headers were read at the middle
+    /// level.
+    headed: BTreeSet<Hash>,
     surfaced: BTreeSet<Hash>,
     obligations: BTreeMap<String, Pending>,
     queued: usize,
@@ -722,12 +828,21 @@ pub(crate) struct Engine<'o, O: Oracle> {
     reachable: Vec<Export>,
     foreign_roots: Vec<ForeignRoot>,
     crate_roots: Vec<(Hash, String, String)>,
-    members: Vec<(Hash, String)>,
-    trait_members: Vec<(Hash, String)>,
+    /// The `$crate` paths of each `macro_rules!` the walk extracted, each
+    /// under the segment naming the macro's crate, not selected yet: an
+    /// expansion names them though no program path does, as iced's
+    /// `column!` names `$crate::Column::with_children`.
+    macro_paths: Vec<Vec<String>>,
+    members: Vec<Member>,
+    trait_members: Vec<Member>,
     inherent: BTreeMap<Hash, Vec<String>>,
     /// The definition whose impl tables are being applied.
     current: Option<Hash>,
     active: Level,
+    /// The highest level the unit being applied reads at: `Headers` for a
+    /// unit a middle-level path or definition asked for, whose requests at
+    /// `Selected` it makes at `Headers` (D1127.1); `Selected` otherwise.
+    cap: Level,
     only_names: Option<BTreeSet<Key>>,
     /// The modules the current walk is inside, so a module that re-exports
     /// one of its ancestors, as `pub use super::*` in a child does, is not
@@ -757,6 +872,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
             ready: BTreeSet::new(),
             definitions: BTreeMap::new(),
             implemented: BTreeSet::new(),
+            headed: BTreeSet::new(),
             surfaced: BTreeSet::new(),
             obligations: BTreeMap::new(),
             queued: 0,
@@ -770,11 +886,13 @@ impl<'o, O: Oracle> Engine<'o, O> {
             reachable: Vec::new(),
             foreign_roots: Vec::new(),
             crate_roots: Vec::new(),
+            macro_paths: Vec::new(),
             members: Vec::new(),
             trait_members: Vec::new(),
             inherent: BTreeMap::new(),
             current: None,
             active: Level::Shape,
+            cap: Level::Selected,
             only_names: None,
             walking: Vec::new(),
             own_segment: None,
@@ -844,12 +962,30 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 self.walk(segment.root, vec![name], &[], 1, true)?;
             }
         } else {
-            for path in seed.paths() {
-                self.select_path(root, path.get(1..).unwrap_or_default(), 0)?;
+            for demanded in seed.paths() {
+                self.cap = demanded.level;
+                let selected =
+                    self.select_path(root, demanded.path.get(1..).unwrap_or_default(), 0);
+                self.cap = Level::Selected;
+                selected?;
             }
             self.drain()?;
             self.resolve_members()?;
             self.drain()?;
+            // Each extracted macro's `$crate` paths, at the middle level,
+            // as a demanded path through the segment selects them: a macro
+            // they reach brings its own.
+            while !self.macro_paths.is_empty() {
+                for path in std::mem::take(&mut self.macro_paths) {
+                    self.cap = Level::Headers;
+                    let selected = self.select_path(root, &path, 0);
+                    self.cap = Level::Selected;
+                    selected?;
+                }
+                self.drain()?;
+                self.resolve_members()?;
+                self.drain()?;
+            }
             self.walk(root, Vec::new(), &[], 0, true)?;
             let hidden = self.hidden_alias_targets();
             // A macro's `$crate` paths, under the segment naming its crate.
@@ -971,7 +1107,16 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     owner,
                     associated,
                 } => {
-                    let requested = self.requests.entry(*implementation).or_default();
+                    let cap = self.cap;
+                    let requested =
+                        self.requests
+                            .entry(*implementation)
+                            .or_insert_with(|| Requested {
+                                owners: Vec::new(),
+                                associated: BTreeSet::new(),
+                                cap,
+                            });
+                    requested.cap = requested.cap.max(cap);
                     if !requested.owners.contains(owner) {
                         requested.owners.push(*owner);
                     }
@@ -996,6 +1141,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                             "duplicate external definition identity".to_owned(),
                         ));
                     }
+                    self.macro_paths.extend(macro_crate_paths(value.get()));
                     self.definitions.insert(
                         *key,
                         Defined {
@@ -1088,7 +1234,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
         let level = if self.inventory.is_some() {
             Level::Shape
         } else {
-            request.level
+            request.level.min(self.cap)
         };
         match self.scheduler.get_mut(&request.key) {
             Some(entry) => {
@@ -1127,11 +1273,13 @@ impl<'o, O: Oracle> Engine<'o, O> {
             ));
         }
         let selected = self.active == Level::Selected;
+        let cap = self.cap;
         match self.obligations.get_mut(key) {
             Some(existing) => {
                 if selected {
                     existing.selected = true;
                 }
+                existing.cap = existing.cap.max(cap);
             }
             None => {
                 self.obligations.insert(
@@ -1139,6 +1287,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     Pending {
                         class,
                         selected,
+                        cap,
                         complete: false,
                     },
                 );
@@ -1163,8 +1312,14 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 let level = entry.level;
                 let previous = self.active;
                 self.active = level;
+                self.cap = if level == Level::Headers {
+                    Level::Headers
+                } else {
+                    Level::Selected
+                };
                 let result = self.process(key, level);
                 self.active = previous;
+                self.cap = Level::Selected;
                 result?;
                 let entry = self.scheduler.get_mut(&key).ok_or_else(|| {
                     Fault::Error("traversal scheduler lost an active identity".to_owned())
@@ -1208,6 +1363,14 @@ impl<'o, O: Oracle> Engine<'o, O> {
             if self.surfaced.insert(key.hash) {
                 self.apply(&Unit::Surface(key.hash))?;
             }
+        } else if level == Level::Headers
+            && !self.implemented.contains(&key.hash)
+            && self.headed.insert(key.hash)
+        {
+            self.current = Some(key.hash);
+            let applied = self.apply(&Unit::Headers(key.hash));
+            self.current = None;
+            applied?;
         }
         Ok(())
     }
@@ -1217,11 +1380,11 @@ impl<'o, O: Oracle> Engine<'o, O> {
             .obligations
             .iter()
             .filter(|(_, pending)| !pending.complete)
-            .map(|(key, pending)| (key.clone(), pending.class, pending.selected))
+            .map(|(key, pending)| (key.clone(), pending.class, pending.selected, pending.cap))
             .collect::<Vec<_>>();
         self.draining = true;
         let mut result = Ok(());
-        for (key, class, selected) in pending {
+        for (key, class, selected, cap) in pending {
             // An unselected parameter, or an inert self type, has no
             // candidates to read: the unit would emit nothing.
             let work = match class {
@@ -1229,7 +1392,14 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 Class::Parameter => selected,
                 Class::Inert => false,
             };
-            if work && let Err(error) = self.apply(&Unit::Obligation { key: key.clone() }) {
+            self.cap = cap;
+            let applied = if work {
+                self.apply(&Unit::Obligation { key: key.clone() })
+            } else {
+                Ok(Vec::new())
+            };
+            self.cap = Level::Selected;
+            if let Err(error) = applied {
                 result = Err(error);
                 break;
             }
@@ -1243,6 +1413,17 @@ impl<'o, O: Oracle> Engine<'o, O> {
     }
 
     fn implementation(&mut self, implementation: Hash, requested: Requested) -> Result<(), Fault> {
+        self.cap = requested.cap;
+        let applied = self.implementation_at(implementation, &requested);
+        self.cap = Level::Selected;
+        applied
+    }
+
+    fn implementation_at(
+        &mut self,
+        implementation: Hash,
+        requested: &Requested,
+    ) -> Result<(), Fault> {
         let mut relevance = Vec::new();
         let mut associated = Vec::new();
         let existing = self.implementations.remove(&implementation);
@@ -1296,35 +1477,42 @@ impl<'o, O: Oracle> Engine<'o, O> {
     }
 
     fn resolve_members(&mut self) -> Result<(), Fault> {
-        let mut members = std::mem::take(&mut self.members);
-        members.sort_unstable();
-        members.dedup();
-        for (owner, name) in members {
-            // An inherent member needs no trait: the unit would emit nothing.
-            if self
+        for Member { owner, name, level } in Member::joined(std::mem::take(&mut self.members)) {
+            // An inherent member needs no trait. A type read at `Selected`
+            // read every inherent member; one read at the middle level reads
+            // each item of the demanded name (D1127.2).
+            let inherent = self
                 .inherent
                 .get(&owner)
-                .is_some_and(|names| names.binary_search(&name).is_ok())
-            {
+                .is_some_and(|names| names.binary_search(&name).is_ok());
+            if inherent && self.implemented.contains(&owner) {
                 continue;
             }
-            let session = self.session.clone();
-            self.apply(&Unit::Member {
-                owner,
-                name,
-                session,
-            })?;
+            self.cap = level;
+            let applied = if inherent {
+                self.apply(&Unit::InherentMember { owner, name })
+            } else {
+                let session = self.session.clone();
+                self.apply(&Unit::Member {
+                    owner,
+                    name,
+                    session,
+                })
+            };
+            self.cap = Level::Selected;
+            applied?;
         }
-        let mut members = std::mem::take(&mut self.trait_members);
-        members.sort_unstable();
-        members.dedup();
-        for (owner, name) in members {
+        for Member { owner, name, level } in Member::joined(std::mem::take(&mut self.trait_members))
+        {
             let session = self.session.clone();
-            self.apply(&Unit::TraitMember {
+            self.cap = level;
+            let applied = self.apply(&Unit::TraitMember {
                 owner,
                 name,
                 session,
-            })?;
+            });
+            self.cap = Level::Selected;
+            applied?;
         }
         Ok(())
     }
@@ -1373,10 +1561,18 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     self.select_path(*module, rest, depth.saturating_add(1))?;
                 }
                 (Next::Nominal(owner), [member]) if member != "*" => {
-                    self.members.push((*owner, member.clone()));
+                    self.members.push(Member {
+                        owner: *owner,
+                        name: member.clone(),
+                        level: self.cap,
+                    });
                 }
                 (Next::Trait(owner), [member]) if member != "*" => {
-                    self.trait_members.push((*owner, member.clone()));
+                    self.trait_members.push(Member {
+                        owner: *owner,
+                        name: member.clone(),
+                        level: self.cap,
+                    });
                 }
                 _ => {}
             }
@@ -1422,6 +1618,12 @@ impl<'o, O: Oracle> Engine<'o, O> {
             let Some(export) = &child.export else {
                 continue;
             };
+            // A canonical copy's registry is reached only by a demanded
+            // path: the walk that names what demand extracted passes it,
+            // and the public walk never does.
+            if child.name == REGISTRY && !names_only {
+                continue;
+            }
             if names_only {
                 match &export.target {
                     ChildTarget::Definition {
@@ -1714,6 +1916,36 @@ mod hex16 {
 
 #[cfg(test)]
 mod tests {
+    /// A toy crate's `macro_rules!` names its own items through `$crate`,
+    /// which an expansion names though no program path does: each path is
+    /// selected under the segment naming the macro's crate, a macro it
+    /// calls among them, and any other definition names none.
+    #[test]
+    fn a_macros_crate_paths_are_under_its_crates_segment() {
+        let source = "macro_rules! row { ($($x:expr),*) => { \
+            $crate::Row::with_children([$($crate::Element::from($x)),*]) }; \
+            () => { $crate :: support :: empty!() }; }";
+        let value = serde_json::json!({
+            "shape": {"kind": "macro_rules", "source": source, "krate": "__rawr_crate_toy_00000000000000ab"},
+        })
+        .to_string();
+        let path = |segments: &[&str]| {
+            std::iter::once("__rawr_crate_toy_00000000000000ab")
+                .chain(segments.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            super::macro_crate_paths(&value),
+            [
+                path(&["Element", "from"]),
+                path(&["Row", "with_children"]),
+                path(&["support", "empty"]),
+            ]
+        );
+        let other = serde_json::json!({"shape": {"kind": "struct"}}).to_string();
+        assert!(super::macro_crate_paths(&other).is_empty());
+    }
     use std::collections::BTreeMap;
     use std::rc::Rc;
 
@@ -1721,8 +1953,8 @@ mod tests {
 
     use super::model::{Authority, Binding, Id, Implementation, Namespace, Span};
     use super::{
-        Child, ChildExport, ChildTarget, Class, Emission, Engine, Fault, Hash, Key, Level, Memo,
-        Nested, Oracle, Record, Replay, Request, Root, Seed, Segment, Unit,
+        Child, ChildExport, ChildTarget, Class, Demanded, Emission, Engine, Fault, Hash, Key,
+        Level, Memo, Nested, Oracle, Record, Replay, Request, Root, Seed, Segment, Unit,
     };
 
     /// Units a test spells out; counts how often each is asked.
@@ -1844,6 +2076,17 @@ mod tests {
                 }),
             }],
         );
+    }
+
+    /// `segments`, demanded as a program demands it.
+    fn selected(segments: &[&str]) -> Demanded {
+        Demanded {
+            path: segments
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect(),
+            level: Level::Selected,
+        }
     }
 
     fn root() -> Root {
@@ -2114,6 +2357,134 @@ mod tests {
         assert!(matches!(missing, Err(Fault::Missing(_))));
     }
 
+    /// A type `One` whose middle level gives its inherent names and one
+    /// trait impl header, and whose inherent `new` is one impl's item,
+    /// whose signature names `2` at `Selected`.
+    fn middle_level() -> Fixture {
+        let mut fixture = Fixture::default();
+        exporting(&mut fixture);
+        fixture.modules.get_mut(&hash(0)).unwrap()[0].landing = Some(Ok(super::Landing {
+            requests: vec![(
+                Request {
+                    key: key(1),
+                    owner: raw(r#"{"kind":"free"}"#),
+                    level: Level::Selected,
+                },
+                None,
+            )],
+            next: super::Next::Nominal(hash(1)),
+        }));
+        fixture
+            .units
+            .insert(Unit::Shape(key(1)), vec![definition(1)]);
+        fixture
+            .units
+            .insert(Unit::Shape(key(2)), vec![definition(2)]);
+        let header = Emission::Implementation {
+            implementation: hash(9),
+            owner: hash(1),
+            associated: Some("header".to_owned()),
+        };
+        fixture.units.insert(
+            Unit::Headers(hash(1)),
+            vec![
+                Emission::Inherent {
+                    names: vec!["new".to_owned(), "other".to_owned()],
+                },
+                header.clone(),
+            ],
+        );
+        fixture.units.insert(
+            Unit::Implementations(hash(1)),
+            vec![
+                Emission::Inherent {
+                    names: vec!["new".to_owned(), "other".to_owned()],
+                },
+                header,
+            ],
+        );
+        fixture.units.insert(
+            Unit::InherentMember {
+                owner: hash(1),
+                name: "new".to_owned(),
+            },
+            vec![Emission::Implementation {
+                implementation: hash(8),
+                owner: hash(1),
+                associated: Some("new".to_owned()),
+            }],
+        );
+        for implementation in [hash(8), hash(9)] {
+            fixture.units.insert(
+                Unit::Base(implementation),
+                vec![Emission::Base {
+                    implementation: None,
+                }],
+            );
+        }
+        fixture.units.insert(
+            Unit::Associated {
+                implementation: hash(8),
+                obligation: "new".to_owned(),
+            },
+            vec![request(2, Level::Selected)],
+        );
+        fixture
+    }
+
+    /// A middle-level `Type::name` reads the type's trait impl headers and
+    /// its inherent items of that name alone, and what they ask for at
+    /// `Selected` arrives at the middle level (D1127.1–2). The same path
+    /// at `Selected` reads every inherent member, as before.
+    #[test]
+    fn a_middle_level_path_reads_headers_and_one_inherent_name() {
+        let path = |level| Demanded {
+            path: ["fixture", "One", "new"].map(str::to_owned).to_vec(),
+            level,
+        };
+        let mut fixture = middle_level();
+        let demand = [path(Level::Headers)];
+        let extracted = Engine::new(
+            &mut fixture,
+            root(),
+            vec!["fixture".to_owned()],
+            String::new(),
+        )
+        .run(Seed::Paths(&demand))
+        .unwrap();
+        assert_eq!(extracted.definitions.len(), 2);
+        let asked = |fixture: &Fixture, unit: Unit| fixture.asked.get(&unit).copied();
+        let member = || Unit::InherentMember {
+            owner: hash(1),
+            name: "new".to_owned(),
+        };
+        assert_eq!(asked(&fixture, Unit::Headers(hash(1))), Some(1));
+        assert_eq!(asked(&fixture, member()), Some(1));
+        assert_eq!(asked(&fixture, Unit::Headers(hash(2))), Some(1));
+        for unit in [
+            Unit::Implementations(hash(1)),
+            Unit::Surface(hash(1)),
+            Unit::Implementations(hash(2)),
+            Unit::Surface(hash(2)),
+        ] {
+            assert_eq!(asked(&fixture, unit), None);
+        }
+        let mut fixture = middle_level();
+        let demand = [path(Level::Selected)];
+        Engine::new(
+            &mut fixture,
+            root(),
+            vec!["fixture".to_owned()],
+            String::new(),
+        )
+        .run(Seed::Paths(&demand))
+        .unwrap();
+        assert_eq!(asked(&fixture, Unit::Implementations(hash(1))), Some(1));
+        assert_eq!(asked(&fixture, Unit::Surface(hash(1))), Some(1));
+        assert_eq!(asked(&fixture, Unit::Headers(hash(1))), None);
+        assert_eq!(asked(&fixture, member()), None);
+    }
+
     #[test]
     fn a_whole_crate_table_answers_a_later_named_demand() {
         let mut fixture = Fixture::default();
@@ -2147,7 +2518,7 @@ mod tests {
         let memo = Memo::from_table(
             serde_json::from_slice(&serde_json::to_vec(&memo.to_table(root())).unwrap()).unwrap(),
         );
-        let demand = vec![vec!["renamed".to_owned(), "One".to_owned()]];
+        let demand = vec![selected(&["renamed", "One"])];
         let replayed = Engine::new(
             &mut Replay(&memo),
             root(),
@@ -2209,7 +2580,7 @@ mod tests {
             .unwrap();
             memo
         };
-        let demand = vec![vec!["fixture".to_owned(), own.clone(), "One".to_owned()]];
+        let demand = vec![selected(&["fixture", own.as_str(), "One"])];
         let replay = |memo: &Memo| {
             Engine::new(
                 &mut Replay(memo),
@@ -2314,13 +2685,13 @@ mod tests {
     /// derive of the same name.
     #[test]
     fn a_derive_macro_is_an_unsupported_macro_export_of_its_kind() {
-        let demanded = vec![vec!["fixture".to_owned(), "One".to_owned()]];
+        let demanded = vec![selected(&["fixture", "One"])];
         for demand in [Vec::new(), demanded] {
             derive_reachable(&demand);
         }
     }
 
-    fn derive_reachable(demand: &[Vec<String>]) {
+    fn derive_reachable(demand: &[Demanded]) {
         let mut fixture = Fixture::default();
         exporting(&mut fixture);
         fixture.modules.get_mut(&hash(0)).unwrap()[0].landing = Some(Ok(super::Landing {
@@ -2544,7 +2915,7 @@ mod tests {
                 export("Other", 3, foreign(3), None),
             ],
         );
-        let demand = vec![vec!["fixture".to_owned(), "One".to_owned()]];
+        let demand = vec![selected(&["fixture", "One"])];
         let extracted = Engine::new(
             &mut fixture,
             root(),

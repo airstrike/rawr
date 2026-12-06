@@ -76,34 +76,53 @@ pub(crate) fn write(directory: &Path, bytes: &[u8]) -> Result<Box<[u8]>, node::E
     manifest.extend_from_slice(MAGIC);
     manifest.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
     manifest.extend_from_slice(&[0; 8]);
-    let mut count = 0_u64;
+    // The cuts are a function of the bytes alone, so they are found in
+    // order and each part is hashed and kept on its own core: a large value
+    // is many thousands of small files.
+    let mut cuts = Vec::new();
     let mut rest = bytes;
     while !rest.is_empty() {
         let (part, after) = rest.split_at(boundary(rest));
+        cuts.push(part);
         rest = after;
-        let digest: [u8; 32] = Sha256::digest(part).into();
-        let path = directory.join(name(&digest));
-        if fs::symlink_metadata(&path).is_err() {
-            static STAGING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let staging = directory.join(format!(
-                ".{}.{}.{}",
-                name(&digest),
-                std::process::id(),
-                STAGING.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            let mut file = fs::File::create(&staging).map_err(io("write a part", &staging))?;
-            file.write_all(part)
-                .and_then(|()| file.set_permissions(fs::Permissions::from_mode(0o444)))
-                .map_err(io("write a part", &staging))?;
-            drop(file);
-            fs::rename(&staging, &path).map_err(io("publish a part", &path))?;
-        }
+    }
+    let (digests, _) = rawr_import_model::parallel::try_map_with_on(
+        rawr_import_model::parallel::workers(),
+        &cuts,
+        || (),
+        |(), part| keep(directory, part),
+    );
+    let mut count = 0_u64;
+    for (part, digest) in cuts.iter().zip(digests?) {
         manifest.extend_from_slice(&(part.len() as u64).to_le_bytes());
         manifest.extend_from_slice(&digest);
         count += 1;
     }
     manifest[16..24].copy_from_slice(&count.to_le_bytes());
     Ok(manifest.into_boxed_slice())
+}
+
+/// The digest of `part`, kept in `directory` under it unless a part of that
+/// digest is kept already.
+fn keep(directory: &Path, part: &[u8]) -> Result<[u8; 32], node::Error> {
+    let digest: [u8; 32] = Sha256::digest(part).into();
+    let path = directory.join(name(&digest));
+    if fs::symlink_metadata(&path).is_err() {
+        static STAGING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let staging = directory.join(format!(
+            ".{}.{}.{}",
+            name(&digest),
+            std::process::id(),
+            STAGING.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let mut file = fs::File::create(&staging).map_err(io("write a part", &staging))?;
+        file.write_all(part)
+            .and_then(|()| file.set_permissions(fs::Permissions::from_mode(0o444)))
+            .map_err(io("write a part", &staging))?;
+        drop(file);
+        fs::rename(&staging, &path).map_err(io("publish a part", &path))?;
+    }
+    Ok(digest)
 }
 
 /// The total length a well-formed manifest names.

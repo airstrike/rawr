@@ -6,15 +6,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr_import::api::identity::Definition as Id;
-use rawr_import::api::ledger::Lookup;
-use rawr_import::api::{ledger, model};
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::extract::Policy;
 use rawr_import::process::Native;
+use rawr_import_vocabulary::api::identity::Definition as Id;
+use rawr_import_vocabulary::api::ledger::Lookup;
+use rawr_import_vocabulary::api::{ledger, model};
 
-type Graph = rawr_import::api::Graph<rawr_import::api::Extracted>;
+type Graph = rawr_import_model::api::Graph;
 
 static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -342,7 +342,7 @@ fn extract(project: &Project, demand: &[&[&str]]) -> Graph {
 
 /// Extract the fixture packages `selected` names by alias, for `demand`.
 fn extract_selecting(project: &Project, selected: &[(&str, &str)], demand: &[&[&str]]) -> Graph {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let environment = Environment::capture()
@@ -370,7 +370,10 @@ fn extract_selecting(project: &Project, selected: &[(&str, &str)], demand: &[&[&
         );
     }
     for path in demand {
-        request = request.demand(path.iter().copied());
+        request = request.demand(
+            path.iter().copied(),
+            rawr_import_model::crate_demand::Level::Selected,
+        );
     }
     let mut lane = crate::shared::lane();
     let resolution = request
@@ -380,4 +383,5 @@ fn extract_selecting(project: &Project, selected: &[(&str, &str)], demand: &[&[&
         .expect("the on-demand fixture extraction seals");
     rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes")
+        .into_value()
 }

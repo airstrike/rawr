@@ -15,7 +15,7 @@ use std::ops::Range;
 struct Record {
     file: Box<str>,
     generated: Range<u32>,
-    rawr: crate::surface::Origin,
+    rawr: rawr_import_model::surface::Origin,
 }
 
 /// `error` with each place rustc's errors name in an adapter as the
@@ -25,7 +25,7 @@ struct Record {
 pub(super) fn mapped(
     error: crate::Error,
     source_map: &[u8],
-    files: &[crate::runner::manifest::File],
+    files: &[rawr_import_model::runner::manifest::File],
 ) -> crate::Error {
     let crate::Error::Process {
         program: "cargo",
@@ -40,7 +40,7 @@ pub(super) fn mapped(
         files
             .iter()
             .find(|file| file.path() == path)
-            .map(crate::runner::manifest::File::bytes)
+            .map(rawr_import_model::runner::manifest::File::bytes)
     });
     crate::Error::Process {
         program: "cargo",
@@ -146,8 +146,12 @@ mod tests {
         let records = vec![super::Record {
             file: "src/__rawr_program/rawr_adapters_iced_8.rs".into(),
             generated: body..u32::try_from(generated.len()).unwrap(),
-            rawr: crate::surface::Origin::checked(&program.to_string_lossy(), start, start + 7)
-                .unwrap(),
+            rawr: rawr_import_model::surface::Origin::checked(
+                &program.to_string_lossy(),
+                start,
+                start + 7,
+            )
+            .unwrap(),
         }];
         let stderr = "error[E0277]: the trait bound `Pixels: From<&str>` is not satisfied\n   \
              --> src/__rawr_program/rawr_adapters_iced_8.rs:4:50\n    |\n";

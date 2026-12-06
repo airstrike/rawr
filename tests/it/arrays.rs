@@ -1,4 +1,6 @@
-use rawr::{Array, Dynamic, Engine, INT, ParseErrorType};
+use rawr_package::Compiler;
+use rawr_resolve::compile;
+use rawr_runtime::{Array, Dynamic, Engine, INT};
 use std::iter::FromIterator;
 
 #[test]
@@ -9,37 +11,91 @@ fn test_arrays() {
 
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<INT>("let x = [1, 2, 3]; x[1]").unwrap(), 2);
-    assert_eq!(engine.eval::<INT>("let x = vec![1, 2, 3,]; x[1]").unwrap(), 2);
-    assert_eq!(engine.eval::<INT>("let mut y = vec![1, 2, 3]; y[1] = 5; y[1]").unwrap(), 5);
-    assert_eq!(engine.eval::<INT>("let y = vec![vec![1, 2, 3], vec![42, 88, 93]]; y[1][2]").unwrap(), 93);
-    assert_eq!(engine.eval::<INT>("let y = vec![1, 2, 3]; y[0]").unwrap(), 1);
-    assert_eq!(engine.eval::<INT>("let y = vec![1, 2, 3]; y[y.len() - 1]").unwrap(), 3);
-    let _ = engine.eval::<INT>("let y: Vec<i64> = vec![]; y[0]").unwrap_err();
-    let _ = engine.eval::<INT>("let y: Vec<i64> = vec![]; y[1]").unwrap_err();
-    let _ = engine.eval::<INT>("let y = vec![1, 2, 3]; y[3]").unwrap_err();
-    assert!(engine.eval::<bool>("let y = vec![1, 2, 3]; y.get(3).is_none()").unwrap());
-    assert!(engine.eval::<bool>("let y = vec![1, 2, 3]; y.contains(&2)").unwrap());
-    assert!(!engine.eval::<bool>("let y = vec![1, 2, 3]; y.contains(&42)").unwrap());
-    assert_eq!(engine.eval::<INT>("let mut y = vec![1, 2, 3]; y.resize(5, 42); y.len()").unwrap(), 5);
-    assert_eq!(engine.eval::<INT>("let mut y = vec![1, 2, 3]; y.resize(5, 42); y[4]").unwrap(), 42);
-    assert_eq!(engine.eval::<Dynamic>("let mut y = vec![1, 2, 3]; y[1] += 4; y").unwrap().into_typed_array::<INT>().unwrap(), [1, 6, 3]);
-    assert_eq!(engine.eval::<Dynamic>("let y = vec![1, 2, 3]; y[1..].to_vec()").unwrap().into_typed_array::<INT>().unwrap(), vec![2, 3]);
-    assert_eq!(engine.eval::<Dynamic>("let y = vec![1, 2, 3]; y[..1].to_vec()").unwrap().into_typed_array::<INT>().unwrap(), vec![1]);
-    assert_eq!(engine.eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.truncate(1); y").unwrap().into_typed_array::<INT>().unwrap(), vec![1]);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let x = [1, 2, 3]; x[1]").unwrap(), 2);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let x = vec![1, 2, 3,]; x[1]").unwrap(), 2);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let mut y = vec![1, 2, 3]; y[1] = 5; y[1]").unwrap(), 5);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let y = vec![vec![1, 2, 3], vec![42, 88, 93]]; y[1][2]").unwrap(), 93);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let y = vec![1, 2, 3]; y[0]").unwrap(), 1);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let y = vec![1, 2, 3]; y[y.len() - 1]").unwrap(), 3);
+    let _ = Compiler::new(&engine).eval::<INT>("let y: Vec<i64> = vec![]; y[0]").unwrap_err();
+    let _ = Compiler::new(&engine).eval::<INT>("let y: Vec<i64> = vec![]; y[1]").unwrap_err();
+    let _ = Compiler::new(&engine).eval::<INT>("let y = vec![1, 2, 3]; y[3]").unwrap_err();
+    assert!(Compiler::new(&engine).eval::<bool>("let y = vec![1, 2, 3]; y.get(3).is_none()").unwrap());
+    assert!(Compiler::new(&engine).eval::<bool>("let y = vec![1, 2, 3]; y.contains(&2)").unwrap());
+    assert!(!Compiler::new(&engine).eval::<bool>("let y = vec![1, 2, 3]; y.contains(&42)").unwrap());
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let mut y = vec![1, 2, 3]; y.resize(5, 42); y.len()").unwrap(), 5);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let mut y = vec![1, 2, 3]; y.resize(5, 42); y[4]").unwrap(), 42);
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval::<Dynamic>("let mut y = vec![1, 2, 3]; y[1] += 4; y")
+            .unwrap()
+            .into_typed_array::<INT>()
+            .unwrap(),
+        [1, 6, 3]
+    );
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval::<Dynamic>("let y = vec![1, 2, 3]; y[1..].to_vec()")
+            .unwrap()
+            .into_typed_array::<INT>()
+            .unwrap(),
+        vec![2, 3]
+    );
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval::<Dynamic>("let y = vec![1, 2, 3]; y[..1].to_vec()")
+            .unwrap()
+            .into_typed_array::<INT>()
+            .unwrap(),
+        vec![1]
+    );
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.truncate(1); y")
+            .unwrap()
+            .into_typed_array::<INT>()
+            .unwrap(),
+        vec![1]
+    );
 
     {
-        assert_eq!(engine.eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.push(4); y").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3, 4]);
+        assert_eq!(
+            Compiler::new(&engine)
+                .eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.push(4); y")
+                .unwrap()
+                .into_typed_array::<INT>()
+                .unwrap(),
+            [1, 2, 3, 4]
+        );
         // `insert` is Vec's: it takes a `usize` index up to the length.
-        assert_eq!(engine.eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.insert(0, 4); y").unwrap().into_typed_array::<INT>().unwrap(), [4, 1, 2, 3]);
-        assert_eq!(engine.eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.insert(3, 4); y").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3, 4]);
-        let _ = engine.eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.insert(999, 4); y").unwrap_err();
-        assert_eq!(engine.eval::<INT>("let y = vec![1, 2, 3]; let z = vec![42]; y[z.len()]").unwrap(), 2);
-        assert_eq!(engine.eval::<INT>("let y = vec![vec![1, 2], vec![3, 4, 5, 6]]; let z = vec![42]; y[1][z.len()]").unwrap(), 4);
-        assert_eq!(engine.eval::<INT>("let y = vec![1, 2, 3]; let z = vec![2]; y[z[0]]").unwrap(), 3);
+        assert_eq!(
+            Compiler::new(&engine)
+                .eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.insert(0, 4); y")
+                .unwrap()
+                .into_typed_array::<INT>()
+                .unwrap(),
+            [4, 1, 2, 3]
+        );
+        assert_eq!(
+            Compiler::new(&engine)
+                .eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.insert(3, 4); y")
+                .unwrap()
+                .into_typed_array::<INT>()
+                .unwrap(),
+            [1, 2, 3, 4]
+        );
+        let _ = Compiler::new(&engine).eval::<Dynamic>("let mut y = vec![1, 2, 3]; y.insert(999, 4); y").unwrap_err();
+        assert_eq!(Compiler::new(&engine).eval::<INT>("let y = vec![1, 2, 3]; let z = vec![42]; y[z.len()]").unwrap(), 2);
+        assert_eq!(
+            Compiler::new(&engine)
+                .eval::<INT>("let y = vec![vec![1, 2], vec![3, 4, 5, 6]]; let z = vec![42]; y[1][z.len()]")
+                .unwrap(),
+            4
+        );
+        assert_eq!(Compiler::new(&engine).eval::<INT>("let y = vec![1, 2, 3]; let z = vec![2]; y[z[0]]").unwrap(), 3);
 
         assert_eq!(
-            engine
+            Compiler::new(&engine)
                 .eval::<Dynamic>(
                     "
                         let mut x = vec![2, 9];
@@ -62,7 +118,7 @@ fn test_arrays() {
     }
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     struct Foo { foo: i64 }
@@ -79,7 +135,7 @@ fn test_arrays() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Dynamic>(
                 "
                     let mut x = vec![1, 2, 3];
@@ -94,7 +150,7 @@ fn test_arrays() {
         [1, 2, 3, 4, 5]
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Dynamic>(
                 "
                     let x = vec![1, 2, 3];
@@ -108,7 +164,7 @@ fn test_arrays() {
         [1, 2, 3, 4, 5]
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = 42;
@@ -140,7 +196,7 @@ fn test_array_chaining() {
     let engine = Engine::new();
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<bool>(
                 "
                 let v = vec![std::f64::consts::PI];
@@ -153,41 +209,41 @@ fn test_array_chaining() {
 
 #[test]
 fn test_array_index_types() {
-    use rawr::resolve::Error;
+    use rawr_resolve::Error;
 
     let engine = Engine::new();
 
-    engine.compile("[1, 2, 3][0]").unwrap();
+    Compiler::new(&engine).compile("[1, 2, 3][0]").unwrap();
 
     // An index is a `usize`, so any other type is refused before the script runs.
     assert!(matches!(
-        engine.compile("[1, 2, 3][0]['x']").unwrap_err().err_type(),
-        ParseErrorType::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
+        Compiler::new(&engine).compile("[1, 2, 3][0]['x']").unwrap_err().kind(),
+        compile::Kind::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
     ));
 
     assert!(matches!(
-        engine.compile("[1, 2, 3]['x']").unwrap_err().err_type(),
-        ParseErrorType::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
+        Compiler::new(&engine).compile("[1, 2, 3]['x']").unwrap_err().kind(),
+        compile::Kind::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
     ));
 
     assert!(matches!(
-        engine.compile("[1, 2, 3][123.456]").unwrap_err().err_type(),
-        ParseErrorType::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
+        Compiler::new(&engine).compile("[1, 2, 3][123.456]").unwrap_err().kind(),
+        compile::Kind::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
     ));
 
     assert!(matches!(
-        engine.compile("[1, 2, 3][()]").unwrap_err().err_type(),
-        ParseErrorType::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
+        Compiler::new(&engine).compile("[1, 2, 3][()]").unwrap_err().kind(),
+        compile::Kind::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
     ));
 
     assert!(matches!(
-        engine.compile(r#"[1, 2, 3]["hello"]"#).unwrap_err().err_type(),
-        ParseErrorType::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
+        Compiler::new(&engine).compile(r#"[1, 2, 3]["hello"]"#).unwrap_err().kind(),
+        compile::Kind::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
     ));
 
     assert!(matches!(
-        engine.compile("[1, 2, 3][true && false]").unwrap_err().err_type(),
-        ParseErrorType::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
+        Compiler::new(&engine).compile("[1, 2, 3][true && false]").unwrap_err().kind(),
+        compile::Kind::Resolution(Error::TypeMismatch { expected, .. }) if expected == "usize"
     ));
 }
 
@@ -195,10 +251,10 @@ fn test_array_index_types() {
 fn test_arrays_map_reduce() {
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<INT>("vec![1].iter().map(|x| x + 41).collect::<Vec<_>>()[0]").unwrap(), 42);
-    assert_eq!(engine.eval::<INT>("let mut x = vec![1, 2, 3]; for v in x.iter_mut() { *v += 41; } x[0]").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("vec![1].iter().map(|x| x + 41).collect::<Vec<_>>()[0]").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let mut x = vec![1, 2, 3]; for v in x.iter_mut() { *v += 41; } x[0]").unwrap(), 42);
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![1, 2, 3];
@@ -211,16 +267,16 @@ fn test_arrays_map_reduce() {
             .unwrap(),
         12
     );
-    assert_eq!(engine.eval::<INT>("(vec![1].iter().map(|x| x + 41).collect::<Vec<_>>())[0]").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("(vec![1].iter().map(|x| x + 41).collect::<Vec<_>>())[0]").unwrap(), 42);
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>("let mut x = vec![1, 2, 3]; for (i, v) in x.iter_mut().enumerate() { *v += i as i64; } x[2]")
             .unwrap(),
         5
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Dynamic>(
                 "
                     let x = vec![1, 2, 3];
@@ -234,7 +290,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Dynamic>(
                 "
                     let x = vec![1, 2, 3];
@@ -248,7 +304,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Dynamic>(
                 "
                     let x = vec![1, 2, 3];
@@ -262,7 +318,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![1, 2, 3];
@@ -274,7 +330,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![1, 2, 3];
@@ -289,7 +345,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![1, 2, 3];
@@ -301,7 +357,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![1, 2, 3];
@@ -316,7 +372,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<bool>(
                 "
                 let x = vec![1, 2, 3];
@@ -327,7 +383,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<bool>(
                 "
                 let x = vec![1, 2, 3];
@@ -338,7 +394,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert!(
-        !engine
+        !Compiler::new(&engine)
             .eval::<bool>(
                 "
                 let x = vec![1, 2, 3];
@@ -349,7 +405,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<bool>(
                 "
                 let x = vec![1, 2, 3];
@@ -360,7 +416,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![1, 2, 3];
@@ -372,7 +428,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![1, 2, 3];
@@ -384,7 +440,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<bool>(
                 "
                 let x = vec![1, 2, 3, 2, 1];
@@ -395,7 +451,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let x = vec![None, Some(2), None];
@@ -407,7 +463,7 @@ fn test_arrays_map_reduce() {
     );
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<bool>(
                 "
                 let x: Vec<Option<i64>> = vec![Some(1), None];
@@ -422,23 +478,28 @@ fn test_arrays_map_reduce() {
 fn test_arrays_index_of() {
     let engine = Engine::new();
     // An array of integers.
-    assert_eq!(engine.eval::<INT>("vec![1, 2, 3].iter().position(|v| *v == 2).unwrap()").unwrap(), 1);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("vec![1, 2, 3].iter().position(|v| *v == 2).unwrap()").unwrap(), 1);
     // An array of strings.
-    assert_eq!(engine.eval::<INT>(r#"vec!["hi", "hello", "world"].iter().position(|s| *s == "hello").unwrap()"#).unwrap(), 1);
     assert_eq!(
-        engine
+        Compiler::new(&engine)
+            .eval::<INT>(r#"vec!["hi", "hello", "world"].iter().position(|s| *s == "hello").unwrap()"#)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        Compiler::new(&engine)
             .eval::<INT>(r#"vec!["a", "b", "c", "b"].iter().skip(2).position(|s| *s == "b").map(|p| p + 2).unwrap()"#)
             .unwrap(),
         3
     );
-    assert!(engine.eval::<bool>(r#"vec!["a", "b"].iter().position(|s| *s == "missing").is_none()"#).unwrap());
+    assert!(Compiler::new(&engine).eval::<bool>(r#"vec!["a", "b"].iter().position(|s| *s == "missing").is_none()"#).unwrap());
 }
 
 #[test]
 fn test_arrays_index_of_with_named_fn() {
     let engine = Engine::new();
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
              fn is_two(x: i64) -> bool { x == 2 }
@@ -449,7 +510,7 @@ fn test_arrays_index_of_with_named_fn() {
         1
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
              fn is_two(x: i64) -> bool { x == 2 }
@@ -473,11 +534,11 @@ fn test_array_invalid_index_callback() {
             arr.last_mut().unwrap().try_into()
         }
         100 => Ok(Dynamic::from(100 as INT).into()),
-        _ => Err(rawr::EvalAltResult::ErrorArrayBounds(arr.len(), index, rawr::Position::NONE).into()),
+        _ => Err(rawr_runtime::EvalAltResult::ErrorArrayBounds(arr.len(), index, rawr_runtime::Position::NONE).into()),
     });
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut a = vec![1, 2, 3];

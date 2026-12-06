@@ -12,8 +12,8 @@
 
 use super::corpus;
 
-use rawr::grain::{Compiler, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 /// What a run produced, in a form two runs can be compared on.
 ///
@@ -32,7 +32,7 @@ fn snapshot_scope(scope: &Scope) -> Vec<(String, String)> {
 
 fn run_stock(engine: &Engine, source: &str) -> Outcome {
     let mut scope = Scope::new();
-    let result = engine.compile(source).map_err(|err| format!("{err:?}")).and_then(|ast| {
+    let result = rawr_package::Compiler::new(engine).compile(source).map_err(|err| format!("{err:?}")).and_then(|ast| {
         engine
             .eval_ast_with_scope::<Dynamic>(&mut scope, &ast)
             .map(|value| format!("{value:?}"))
@@ -44,7 +44,7 @@ fn run_stock(engine: &Engine, source: &str) -> Outcome {
 
 fn run_vm(engine: &Engine, source: &str) -> Outcome {
     let mut scope = Scope::new();
-    let result = engine.compile(source).map_err(|err| format!("{err:?}")).and_then(|ast| {
+    let result = rawr_package::Compiler::new(engine).compile(source).map_err(|err| format!("{err:?}")).and_then(|ast| {
         let program = Compiler::new().compile(&ast);
         // A program that can hand a pointer to a native has to be run the
         // way such a program is meant to be run, or the comparison is
@@ -108,7 +108,7 @@ fn every_corpus_script_parses() {
 
     let broken: Vec<_> = corpus::CASES
         .iter()
-        .filter_map(|case| engine.compile(case.source).err().map(|err| format!("\n  {}: {err}", case.name)))
+        .filter_map(|case| rawr_package::Compiler::new(&engine).compile(case.source).err().map(|err| format!("\n  {}: {err}", case.name)))
         .collect();
 
     assert!(broken.is_empty(), "{} corpus scripts do not parse, so they assert nothing:{}", broken.len(), broken.join(""),);
@@ -162,7 +162,7 @@ fn every_compiled_chunk_verifies() {
     let broken: Vec<_> = corpus::CASES
         .iter()
         .filter_map(|case| {
-            let ast = engine.compile(case.source).ok()?;
+            let ast = rawr_package::Compiler::new(&engine).compile(case.source).ok()?;
             Compiler::new().compile(&ast).verify().err().map(|err| format!("\n  {}: {err:?}", case.name))
         })
         .collect();
@@ -185,7 +185,7 @@ fn every_compiled_chunk_declares_the_stack_it_uses() {
     let mut total_ops = 0usize;
 
     for case in corpus::CASES {
-        let Ok(ast) = engine.compile(case.source) else {
+        let Ok(ast) = rawr_package::Compiler::new(&engine).compile(case.source) else {
             continue;
         };
         let program = Compiler::new().compile(&ast);
@@ -224,7 +224,7 @@ fn residual_census() {
     let applicable = corpus::CASES.len();
 
     for case in corpus::CASES {
-        let Ok(ast) = engine.compile(case.source) else {
+        let Ok(ast) = rawr_package::Compiler::new(&engine).compile(case.source) else {
             continue;
         };
         let program = Compiler::new().compile(&ast);

@@ -207,7 +207,9 @@ impl Stored {
             }
             let record = record.persist(&layout, budget)?;
             let graph = budget.graph().clone();
-            let reference = layout.reference();
+            let reference = layout.reference().ok_or(stored::Error::Encoding(
+                "a resolution directory of the project's own has no bundle",
+            ))?;
             let inventory = retained::Stored::capture_resolution(
                 layout.root(),
                 reference,

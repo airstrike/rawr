@@ -71,12 +71,18 @@ pub(in crate::cargo) fn relocate(
         if name.ends_with(".rmeta") {
             let records = [
                 (
-                    crate::record::Record::beside(Path::new(path)),
-                    crate::record::Record::beside(&destination),
+                    rawr_import_model::record::Record::beside(Path::new(path)),
+                    rawr_import_model::record::Record::beside(&destination),
                 ),
                 (
-                    crate::uses::Uses::beside(Path::new(path)),
-                    crate::uses::Uses::beside(&destination),
+                    rawr_import_model::uses::Uses::beside(Path::new(path)),
+                    rawr_import_model::uses::Uses::beside(&destination),
+                ),
+                // A linked crate's calls, which its cell is copied from
+                // (D1132.2).
+                (
+                    rawr_import_model::record::calls_beside(Path::new(path)),
+                    rawr_import_model::record::calls_beside(&destination),
                 ),
             ];
             for (record, beside) in records {
@@ -118,12 +124,25 @@ pub(in crate::cargo) fn relocate(
                 }
             }
             Some("build-script-executed") => {
-                if let Some(run) = message
+                let out_dir = message
                     .get("out_dir")
                     .and_then(Value::as_str)
-                    .and_then(|out_dir| Path::new(out_dir).parent())
-                {
+                    .map(Path::new);
+                if let Some(run) = out_dir.and_then(Path::parent) {
                     copy(&run.to_string_lossy())?;
+                }
+                // The run's package was compiled with the project's output
+                // in place of the run's own (D609.4): the message says what
+                // the compile took.
+                if let Some(script) = out_dir.and_then(replayed) {
+                    message["cfgs"] = Value::from(script.cfgs);
+                    message["env"] = Value::from(
+                        script
+                            .env
+                            .into_iter()
+                            .map(|(name, value)| Value::from(vec![name, value]))
+                            .collect::<Vec<_>>(),
+                    );
                 }
             }
             _ => {}
@@ -139,6 +158,193 @@ pub(in crate::cargo) fn relocate(
         }
     }
     Ok(relocated.into_boxed_slice())
+}
+
+/// The build-script output the wrapper noted that it compiled a unit with,
+/// beside the run whose `OUT_DIR` is `out_dir`: none when the unit took
+/// the run's own.
+fn replayed(out_dir: &Path) -> Option<rawr_import_model::record::Script> {
+    let note = fs::read(rawr_import_model::record::replayed_beside(out_dir)?).ok()?;
+    serde_json::from_slice(&note).ok()
+}
+
+/// Remove the fingerprint of each library unit whose package a variable of
+/// `entries` gives its build script's output ([`rawr_import_model::record::SCRIPT`]),
+/// with that output, and whose run has no note beside it and gave another
+/// output, as this build's messages name them; say how many were removed.
+/// Such a unit was compiled before its entry was given, so Cargo keeps it
+/// fresh with the nightly run's output; the next build compiles it with
+/// the project's (D609.4). A run that gave the project's output already
+/// compiled as the entry would have it. The caller holds the shared
+/// directory's lock.
+pub(in crate::cargo) fn invalidate_unnoted(
+    messages: &[u8],
+    entries: &std::collections::BTreeMap<String, String>,
+) -> Result<usize> {
+    let parsed = messages
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .collect::<Vec<_>>();
+    // Each run's entry is its package's at the features its script was
+    // compiled with, which the build's own messages give.
+    let decoded = crate::cargo::messages::Messages::parse(messages);
+    let features = crate::bindings::script_features(decoded.iter());
+    let unnoted = parsed
+        .iter()
+        .filter(|message| {
+            message.get("reason").and_then(Value::as_str) == Some("build-script-executed")
+        })
+        .filter(|message| {
+            let Some(out_dir) = message
+                .get("out_dir")
+                .and_then(Value::as_str)
+                .map(Path::new)
+            else {
+                return false;
+            };
+            let Some(entry) = package(message)
+                .and_then(|package| {
+                    let features = features.get(package)?.as_deref()?;
+                    crate::bindings::script_entry_of(package, features)
+                })
+                .and_then(|entry| entries.get(&entry))
+                .and_then(|entry| {
+                    serde_json::from_str::<rawr_import_model::record::Script>(entry).ok()
+                })
+            else {
+                return false;
+            };
+            rawr_import_model::record::replayed_beside(out_dir).is_some_and(|note| !note.is_file())
+                && !gave(message, &entry, out_dir)
+        })
+        .filter_map(package)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut invalidated = 0;
+    for message in &parsed {
+        if message.get("reason").and_then(Value::as_str) != Some("compiler-artifact")
+            || !package(message).is_some_and(|package| unnoted.contains(package))
+        {
+            continue;
+        }
+        let files = message.get("filenames").and_then(Value::as_array);
+        for rmeta in files
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|file| file.ends_with(".rmeta"))
+            .map(Path::new)
+        {
+            if rawr_import_model::record::invalidate(rmeta).map_err(|source| Error::Io {
+                operation: "invalidate a unit compiled without its build-script output",
+                path: rmeta.to_path_buf(),
+                source,
+            })? {
+                invalidated += 1;
+            }
+        }
+    }
+    Ok(invalidated)
+}
+
+/// Whether the build-script run Cargo's `message` names gave `entry`'s
+/// `cfg`s and values, in any order, each value under `$OUT_DIR` read as
+/// the run's `out_dir`.
+fn gave(message: &Value, entry: &rawr_import_model::record::Script, out_dir: &Path) -> bool {
+    let strings = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let mut cfgs = strings(message.get("cfgs"));
+    let mut env = message
+        .get("env")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|pair| {
+            let pair = strings(Some(pair));
+            (
+                pair.first().cloned().unwrap_or_default(),
+                pair.get(1).cloned().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut wanted = entry.clone();
+    for (_, value) in &mut wanted.env {
+        if let Some(rest) = value.strip_prefix("$OUT_DIR") {
+            *value = format!("{}{rest}", out_dir.display());
+        }
+    }
+    cfgs.sort_unstable();
+    env.sort_unstable();
+    wanted.cfgs.sort_unstable();
+    wanted.env.sort_unstable();
+    cfgs == wanted.cfgs && env == wanted.env
+}
+
+/// The package id a Cargo message names.
+fn package(message: &Value) -> Option<&str> {
+    message.get("package_id").and_then(Value::as_str)
+}
+
+/// Remove the fingerprint of each unit of a crate `called` names whose
+/// `.rmeta` in the shared directory has no calls beside it, as this build's
+/// messages name them, and say how many were removed. Such a unit was
+/// checked before its entry was tracked, so Cargo keeps it fresh and its
+/// check never writes them; the next build checks it (D1135.2). The caller
+/// holds the shared directory's lock.
+pub(in crate::cargo) fn invalidate_without_calls(
+    messages: &[u8],
+    called: &[PathBuf],
+) -> Result<usize> {
+    let called = called
+        .iter()
+        .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
+        .collect::<Vec<_>>();
+    let mut invalidated = 0;
+    for line in messages.split(|byte| *byte == b'\n') {
+        let Ok(message) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if message.get("reason").and_then(Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        let named = message
+            .get("package_id")
+            .and_then(Value::as_str)
+            .and_then(rawr_import_model::record::package_directory)
+            .is_some_and(|directory| called.contains(&directory));
+        if !named {
+            continue;
+        }
+        let files = message.get("filenames").and_then(Value::as_array);
+        for rmeta in files
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|file| file.ends_with(".rmeta"))
+            .map(Path::new)
+        {
+            if rawr_import_model::record::calls_beside(rmeta).is_file() {
+                continue;
+            }
+            if rawr_import_model::record::invalidate(rmeta).map_err(|source| Error::Io {
+                operation: "invalidate a unit without calls",
+                path: rmeta.to_path_buf(),
+                source,
+            })? {
+                invalidated += 1;
+            }
+        }
+    }
+    Ok(invalidated)
 }
 
 /// Give each file in the bundle's Cargo target directory its own inode.

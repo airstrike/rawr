@@ -1,4 +1,5 @@
-use rawr::{Dynamic, Engine, EvalAltResult, INT, NativeCallContext};
+use rawr_package::Compiler;
+use rawr_runtime::{Dynamic, Engine, EvalAltResult, INT, NativeCallContext};
 use std::any::TypeId;
 
 #[test]
@@ -8,7 +9,7 @@ fn test_native_context() {
     engine.set_max_variables(40);
     engine.register_fn("test", |context: NativeCallContext, x: INT| context.engine().max_variables() as INT + x);
 
-    assert_eq!(engine.eval::<INT>("test(2)").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("test(2)").unwrap(), 42);
 }
 
 #[test]
@@ -25,7 +26,7 @@ fn test_native_context_fn_name() {
         .register_raw_fn("add_double", [TypeId::of::<INT>(), TypeId::of::<INT>()], add_double)
         .register_raw_fn("append_x2", [TypeId::of::<INT>(), TypeId::of::<INT>()], add_double);
 
-    assert_eq!(engine.eval::<String>("add_double(40, 1)").unwrap(), "add_double_42");
+    assert_eq!(Compiler::new(&engine).eval::<String>("add_double(40, 1)").unwrap(), "add_double_42");
 
-    assert_eq!(engine.eval::<String>("append_x2(40, 1)").unwrap(), "append_x2_42");
+    assert_eq!(Compiler::new(&engine).eval::<String>("append_x2(40, 1)").unwrap(), "append_x2_42");
 }

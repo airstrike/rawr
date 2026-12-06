@@ -14,8 +14,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rawr::grain::{Compiler, Vm};
-use rawr::{Dynamic, Engine, Scope};
+use rawr_runtime::grain::{Compiler, Vm};
+use rawr_runtime::{Dynamic, Engine, Scope};
 
 // The generator lives with the tests because that is the only thing that needs
 // it, and putting it in the library would make it public API. This crate is
@@ -55,7 +55,7 @@ fn engine() -> Engine {
 /// The hook is swapped for the duration because libfuzzer installs one that
 /// aborts, which would defeat `catch_unwind`. It is swapped back immediately,
 /// so a panic anywhere else in this target still ends the run as it should.
-fn walk(engine: &Engine, ast: &rawr::AST, scope: &mut Scope) -> Option<RawrOutcome> {
+fn walk(engine: &Engine, ast: &rawr_runtime::AST, scope: &mut Scope) -> Option<RawrOutcome> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -65,7 +65,7 @@ fn walk(engine: &Engine, ast: &rawr::AST, scope: &mut Scope) -> Option<RawrOutco
     result.ok()
 }
 
-type RawrOutcome = Result<Dynamic, Box<rawr::EvalAltResult>>;
+type RawrOutcome = Result<Dynamic, Box<rawr_runtime::EvalAltResult>>;
 
 /// A run reduced to something two of them can be compared on, scope included:
 /// a VM that produced the right value while leaving the scope a different shape
@@ -84,9 +84,9 @@ fn outcome(scope: &Scope, result: RawrOutcome) -> Option<String> {
         Err(err)
             if matches!(
                 *err,
-                rawr::EvalAltResult::ErrorTooManyOperations(..)
-                    | rawr::EvalAltResult::ErrorStackOverflow(..)
-                    | rawr::EvalAltResult::ErrorTooManyVariables(..)
+                rawr_runtime::EvalAltResult::ErrorTooManyOperations(..)
+                    | rawr_runtime::EvalAltResult::ErrorStackOverflow(..)
+                    | rawr_runtime::EvalAltResult::ErrorTooManyVariables(..)
             ) =>
         {
             None
@@ -99,7 +99,7 @@ fn outcome(scope: &Scope, result: RawrOutcome) -> Option<String> {
 /// compare — it did not parse, the walker did not survive it, or a limit
 /// decided it.
 fn compare(engine: &Engine, source: &str) -> Option<(String, String)> {
-    let ast = engine.compile(source).ok()?;
+    let ast = rawr_package::Compiler::new(engine).compile(source).ok()?;
 
     let mut walker_scope = Scope::new();
     let walked = walk(engine, &ast, &mut walker_scope)?;

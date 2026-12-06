@@ -1,0 +1,39 @@
+[package]
+name = "rawr-import-generate"
+version = "0.5.24"
+rust-version = "1.91.0"
+edition = "2024"
+publish = false
+description = "The generator rawr-import renders a sealed request's runner source with"
+repository = "https://github.com/airstrike/rawr"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+# The integration tests extract and classify crates through the driver, as
+# rawr-import's own do.
+rustc-driver = ["rawr-import/rustc-driver"]
+test-fixtures = ["rawr-import/test-fixtures"]
+
+[dependencies]
+rawr-identity = { path = "../../identity" }
+rawr-import = { path = ".." }
+rawr-import-model = { path = "../model" }
+rawr-import-vocabulary = { path = "../vocabulary" }
+rawr-std-table = { path = "../../std-table" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml_edit = { package = "rawr-toml-edit", path = "../../toml/edit" }
+
+# Assembly SHA-256 needs an assembler the MSVC toolchain lacks, so Windows
+# hashes in Rust.
+[target.'cfg(not(windows))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
+
+[dev-dependencies]
+# The crate's own tests read manifests as every command does, so a focused
+# `cargo test -p rawr-import-generate` needs no flags.
+rawr-import = { path = "..", features = ["unicode-hosts", "unicode-names"] }
+# The test store (`env::isolate_for_tests`), kept out of the real home.
+rawr-location = { path = "../../location", features = ["test-fixtures"] }

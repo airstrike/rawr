@@ -1,5 +1,5 @@
 error: expecting identifier
-  --> ui_tests/export_mod_junk_arg.rs:11:11
+  --> ui_tests/export_mod_junk_arg.rs:11:15
    |
-11 | #[rawr_fn("wheeeee")]
-   |           ^^^^^^^^^
+11 |     #[rawr_fn("wheeeee")]
+   |               ^^^^^^^^^

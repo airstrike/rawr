@@ -3,7 +3,7 @@
 ///! Test calling script functions
 extern crate test;
 
-use rawr::{Engine, OptimizationLevel};
+use rawr_runtime::{Engine, OptimizationLevel};
 use test::Bencher;
 
 #[bench]

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::profile::{self, Definition as _};
+use rawr_import_model::profile;
+use rawr_import_model::profile::Definition as _;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -31,7 +32,7 @@ impl crate::node::Value for Api {
     const KIND: crate::node::Kind = crate::node::Kind::Api;
     // The current API schema: an action with another is one an older rawr
     // wrote, which the store evicts (#630).
-    const SCHEMA: u32 = crate::api::SCHEMA;
+    const SCHEMA: u32 = crate::api::schema::SCHEMA;
     fn encode(&self) -> Result<Box<[u8]>, crate::node::Error> {
         Ok(Box::from(&b"composition-api"[..]))
     }
@@ -64,7 +65,7 @@ impl profile::Definition<Checked> for Definition {
     }
     fn classify(
         &self,
-        _: &crate::api::Graph<crate::api::Extracted>,
+        _: &rawr_import_model::api::Graph,
         _: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         self.0.fetch_add(1, Ordering::Relaxed);
@@ -87,10 +88,10 @@ impl profile::Definition<Checked> for Definition {
     }
 }
 impl profile::trusted::Operations for &Definition {
-    fn classify<P: crate::api::Phase>(
+    fn classify(
         &self,
-        graph: &crate::api::Graph<P>,
-        output: &mut profile::contract::Builder<'_, P>,
+        graph: &rawr_import_model::api::Graph,
+        output: &mut profile::contract::Builder<'_>,
     ) -> Result<(), profile::Error> {
         let _ = (graph, output);
         self.0.fetch_add(1, Ordering::Relaxed);
@@ -117,7 +118,7 @@ pub(super) fn graph(
     root: &Path,
     calls: &Arc<AtomicUsize>,
     limits: &crate::cargo::Limits,
-) -> crate::api::Graph<crate::api::Extracted> {
+) -> crate::api::fresh::Fresh {
     graph_with_change(
         root,
         calls,
@@ -131,7 +132,7 @@ pub(super) fn graph_with_change(
     calls: &Arc<AtomicUsize>,
     changed: Arc<std::sync::atomic::AtomicBool>,
     limits: &crate::cargo::Limits,
-) -> crate::api::Graph<crate::api::Extracted> {
+) -> crate::api::fresh::Fresh {
     let cargo_home = root.join("cargo-home");
     let context = crate::context::Context::capture(
         root,
@@ -167,32 +168,32 @@ pub(super) fn graph_with_change(
         crate::node::read_set::Retention::from_validated(&api, None).expect("API retention");
     let chain = crate::node::Chain::validated_retained(context, &api, retained)
         .expect("retained API chain");
-    crate::test_fixture::graph().with_node_chain_for_test(chain)
+    crate::api::fresh::Fresh::fixture(rawr_import_model::test_fixture::graph(), Some(chain))
 }
 
-pub(super) fn snapshot(limits: &crate::cargo::Limits) -> crate::surface::Snapshot {
-    let mut builder = crate::surface::Snapshot::builder(limits);
+pub(super) fn snapshot(limits: &crate::cargo::Limits) -> rawr_import_model::surface::Snapshot {
+    let mut builder = rawr_import_model::surface::Snapshot::builder(limits);
     builder.entry("/fixture/Cargo.toml").expect("entry");
     builder.file("/fixture/main.rs", b"Pair").expect("source");
     builder.seal().expect("snapshot")
 }
 
 pub(super) fn demand(
-    contract: &crate::Contract<crate::Classified>,
-    source: crate::surface::Snapshot,
+    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+    source: rawr_import_model::surface::Snapshot,
     limits: &crate::cargo::Limits,
-) -> crate::Demand<crate::Sealed, ()> {
+) -> rawr_import_model::Demand<rawr_import_model::Sealed, ()> {
     let identity = contract
         .outcomes()
         .find(|outcome| outcome.representability().is_demandable())
         .expect("demandable outcome")
         .identity()
-        .clone();
+        .to_identity();
     let mut compiler = contract.compiler((), source, limits).expect("compiler");
     compiler
         .require(
             contract.outcome(&identity).unwrap(),
-            crate::surface::Origin::checked("/fixture/main.rs", 0, 4).expect("origin"),
+            rawr_import_model::surface::Origin::checked("/fixture/main.rs", 0, 4).expect("origin"),
         )
         .expect("require");
     compiler.seal().expect("demand")
@@ -215,15 +216,18 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
         let witnesses = Arc::new(AtomicUsize::new(0));
         let profile_calls = Arc::new(AtomicUsize::new(0));
         let definition = Definition(Arc::clone(&profile_calls));
-        let policy = crate::classify::Policy::standard();
+        let policy = rawr_import_model::classify::Policy::standard();
         let seed = graph(&root.0, &witnesses, &limits);
         if has_profile {
-            profile::classify(&definition, &seed).expect("seed profile");
+            crate::profile::cached::classify(&definition, &seed).expect("seed profile");
         }
         if has_generic {
-            let contract = seed.classify(&policy, &limits).expect("seed generic");
+            let contract = seed
+                .classify_evaluated(&policy, &limits)
+                .expect("seed generic");
             if has_facade {
-                crate::surface::facade::Plan::encode_cached(&contract).expect("seed facade");
+                crate::surface::facade::cached::Cached::encode(contract.value())
+                    .expect("seed facade");
             }
         } else {
             drop(seed);
@@ -279,8 +283,14 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             1,
             "warm checked hit does not compile source"
         );
-        assert_eq!(cold.contract.fingerprint(), warm.contract.fingerprint());
-        assert_eq!(cold.profile.rules_digest(), warm.profile.rules_digest());
+        assert_eq!(
+            cold.contract.value().value().fingerprint(),
+            warm.contract.value().value().fingerprint()
+        );
+        assert_eq!(
+            cold.profile.value().rules_digest(),
+            warm.profile.value().rules_digest()
+        );
         assert_eq!(
             cold.checked.checked_fingerprint(),
             warm.checked.checked_fingerprint()
@@ -290,9 +300,9 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             warm.checked.checked_payload()
         );
         warm.checked
-            .replay_demand((), &warm.contract, source, &limits)
+            .replay_demand((), warm.contract.value().value(), source, &limits)
             .expect("warm symbolic demand replays");
-        let mut edit = crate::surface::Snapshot::builder(&limits);
+        let mut edit = rawr_import_model::surface::Snapshot::builder(&limits);
         edit.entry("/fixture/Cargo.toml").expect("edited entry");
         edit.file("/fixture/main.rs", b"Pair // edited")
             .expect("edited source");
@@ -325,11 +335,17 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             witnesses.load(Ordering::Relaxed) > 0,
             "actual source miss preserves mutable parent validation"
         );
-        assert_eq!(edited.contract.fingerprint(), warm.contract.fingerprint());
-        assert_eq!(edited.profile.rules_digest(), warm.profile.rules_digest());
+        assert_eq!(
+            edited.contract.value().value().fingerprint(),
+            warm.contract.value().value().fingerprint()
+        );
+        assert_eq!(
+            edited.profile.value().rules_digest(),
+            warm.profile.value().rules_digest()
+        );
         edited
             .checked
-            .replay_demand((), &edited.contract, edited_source, &limits)
+            .replay_demand((), edited.contract.value().value(), edited_source, &limits)
             .expect("edited symbolic demand replays");
     }
 }

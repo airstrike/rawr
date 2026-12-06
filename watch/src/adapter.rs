@@ -80,19 +80,19 @@ enum Filter {
     /// watcher restarts the program at each relevant save. A save is
     /// source-only when every path it names is either no input or a Rawr
     /// source with no input or recursive root beneath it.
-    Graph(rawr::reload::source::Inputs),
+    Graph(rawr_package::reload::source::Inputs),
     Direct(Direct),
 }
 
 struct Direct {
-    current: Arc<rawr::reload::source::Inputs>,
+    current: Arc<rawr_package::reload::source::Inputs>,
     staged: Vec<DirectEntry>,
     next: u64,
 }
 
 struct DirectEntry {
     stamp: u64,
-    inputs: Arc<rawr::reload::source::Inputs>,
+    inputs: Arc<rawr_package::reload::source::Inputs>,
     /// Whether the filter held these inputs already when they were staged:
     /// otherwise they registered roots a withdrawal retires.
     held: Held,
@@ -162,7 +162,10 @@ impl Held {
 
 impl Adapter {
     /// Open a raw watcher over one generation's exact resolved graph inputs.
-    pub fn open(graph: &rawr::reload::source::Graph, debounce: Duration) -> Result<Self, Error> {
+    pub fn open(
+        graph: &rawr_package::reload::source::Graph,
+        debounce: Duration,
+    ) -> Result<Self, Error> {
         Self::with_filter(Filter::graph(graph), debounce, true)
     }
 
@@ -170,7 +173,7 @@ impl Adapter {
     /// input union. Replacements update this filter only after all new watcher
     /// roots have registered successfully.
     pub fn open_inputs(
-        inputs: rawr::reload::source::Inputs,
+        inputs: rawr_package::reload::source::Inputs,
         debounce: Duration,
     ) -> Result<Self, Error> {
         Self::with_filter(Filter::direct(inputs), debounce, true)
@@ -178,14 +181,17 @@ impl Adapter {
 
     /// Open a watcher whose native callbacks are disabled for deterministic tests.
     #[cfg(feature = "manual")]
-    pub fn manual(graph: &rawr::reload::source::Graph, debounce: Duration) -> Result<Self, Error> {
+    pub fn manual(
+        graph: &rawr_package::reload::source::Graph,
+        debounce: Duration,
+    ) -> Result<Self, Error> {
         Self::with_filter(Filter::graph(graph), debounce, false)
     }
 
     /// Open a direct input filter with deterministic callback delivery for tests.
     #[cfg(feature = "manual")]
     pub fn manual_inputs(
-        inputs: rawr::reload::source::Inputs,
+        inputs: rawr_package::reload::source::Inputs,
         debounce: Duration,
     ) -> Result<Self, Error> {
         Self::with_filter(Filter::direct(inputs), debounce, false)
@@ -481,7 +487,7 @@ impl Adapter {
     /// save that changes only a source's text stages no root (#1604).
     pub fn prepare_inputs(
         &mut self,
-        inputs: impl Into<Arc<rawr::reload::source::Inputs>>,
+        inputs: impl Into<Arc<rawr_package::reload::source::Inputs>>,
     ) -> Result<StagedInputs, Error> {
         let inputs = inputs.into();
         let (stamp, held) = self.filter.stage(Arc::clone(&inputs))?;
@@ -525,7 +531,7 @@ impl Adapter {
 
     /// Register a successor over the full transport union while retaining the
     /// incumbent. No registration occurs when the union is unchanged.
-    fn prepare(&mut self, inputs: &rawr::reload::source::Inputs) -> Result<(), Error> {
+    fn prepare(&mut self, inputs: &rawr_package::reload::source::Inputs) -> Result<(), Error> {
         let result = (|| {
             let mut wanted = Wanted::default();
             wanted.add(inputs);
@@ -729,7 +735,7 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn add(&mut self, inputs: &rawr::reload::source::Inputs) {
+    fn add(&mut self, inputs: &rawr_package::reload::source::Inputs) {
         self.add_paths(inputs.paths(), inputs.trees(), inputs.unwatched());
     }
 
@@ -857,7 +863,7 @@ fn existing_directory(path: &Path) -> Result<PathBuf, Error> {
 /// Whether a graph filter's `inputs` give `path` only a Rawr source role:
 /// it is an input, a source alone, and no input or recursive root lies
 /// beneath it.
-fn graph_source_only(inputs: &rawr::reload::source::Inputs, path: &Path) -> bool {
+fn graph_source_only(inputs: &rawr_package::reload::source::Inputs, path: &Path) -> bool {
     inputs.contains(path)
         && inputs.is_source_only(path)
         && !inputs
@@ -868,12 +874,12 @@ fn graph_source_only(inputs: &rawr::reload::source::Inputs, path: &Path) -> bool
 }
 
 impl Filter {
-    fn graph(graph: &rawr::reload::source::Graph) -> Self {
-        let inputs = rawr::reload::source::Inputs::from_graph(graph);
+    fn graph(graph: &rawr_package::reload::source::Graph) -> Self {
+        let inputs = rawr_package::reload::source::Inputs::from_graph(graph);
         Self::Graph(inputs)
     }
 
-    fn direct(inputs: rawr::reload::source::Inputs) -> Self {
+    fn direct(inputs: rawr_package::reload::source::Inputs) -> Self {
         Self::Direct(Direct {
             current: Arc::new(inputs),
             staged: Vec::new(),
@@ -1029,7 +1035,10 @@ impl Filter {
     /// Stage `inputs`, and say whether the filter held these inputs
     /// already, the very ones current or staged or the current ones' equal,
     /// whose roots then stand.
-    fn stage(&mut self, inputs: Arc<rawr::reload::source::Inputs>) -> Result<(u64, Held), Error> {
+    fn stage(
+        &mut self,
+        inputs: Arc<rawr_package::reload::source::Inputs>,
+    ) -> Result<(u64, Held), Error> {
         let Self::Direct(state) = self else {
             return Err(Error::FixedFilter);
         };
@@ -1213,11 +1222,12 @@ mod tests {
         fs::write(&candidate_path, "candidate").expect("candidate source writes");
         let candidate_path =
             fs::canonicalize(candidate_path).expect("candidate source canonicalizes");
-        let candidate = current
-            .clone()
-            .with_imported([rawr_import::input::proof::Watch::Exact(
-                candidate_path.clone(),
-            )]);
+        let candidate =
+            current
+                .clone()
+                .with_imported([rawr_import_model::input::proof::Watch::Exact(
+                    candidate_path.clone(),
+                )]);
         let mut filter = Filter::direct(current);
         let change = super::input::Change::from_event(
             &Event::new(EventKind::Modify(ModifyKind::Any)).add_path(candidate_path.clone()),
@@ -1309,7 +1319,7 @@ mod tests {
         let inputs = fixture
             .inputs
             .clone()
-            .with_imported([rawr_import::input::proof::Watch::Exact(missing)]);
+            .with_imported([rawr_import_model::input::proof::Watch::Exact(missing)]);
 
         assert!(!root.join("absent").exists());
         let adapter = Adapter::open_inputs(inputs, Duration::ZERO)
@@ -1329,7 +1339,7 @@ mod tests {
         let candidate = |path: std::path::PathBuf| {
             current
                 .clone()
-                .with_imported([rawr_import::input::proof::Watch::Tree(path)])
+                .with_imported([rawr_import_model::input::proof::Watch::Tree(path)])
         };
         let mut adapter = direct(current.clone());
         let first_stage = adapter.prepare_inputs(candidate(first.clone())).unwrap();
@@ -1385,7 +1395,7 @@ mod tests {
     /// nothing under `target` reaches it.
     #[test]
     fn a_package_s_watched_set_names_its_inputs_and_leaves_out_its_target() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("package-target");
         let root = fs::canonicalize(&fixture.root).unwrap();
         let target = root.join("target");
@@ -1401,7 +1411,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
-        let native = rawr::reload::source::Inputs::imported([
+        let native = rawr_package::reload::source::Inputs::imported([
             Watch::Tree(root.clone()),
             Watch::Exact(root.join("Cargo.toml")),
             Watch::Exact(target.join("rawr/crate/src/main.rs")),
@@ -1523,11 +1533,11 @@ mod tests {
         fs::create_dir_all(target.join("debug")).unwrap();
         let notes = app.join("src/notes.txt");
         fs::write(&notes, "\n").unwrap();
-        let native = rawr::reload::source::Inputs::imported(
+        let native = rawr_package::reload::source::Inputs::imported(
             written
                 .iter()
                 .cloned()
-                .map(rawr_import::input::proof::Watch::Exact),
+                .map(rawr_import_model::input::proof::Watch::Exact),
         )
         .outside(std::slice::from_ref(&target))
         .with_checkouts(&[root.join("home/registry/src")]);
@@ -1573,10 +1583,13 @@ mod tests {
         let fixture = Fixture::new("absent-config");
         let root = fs::canonicalize(&fixture.root).unwrap();
         let config = root.join(".cargo/nested/config.toml");
-        let inputs = fixture
-            .inputs
-            .clone()
-            .with_imported([rawr_import::input::proof::Watch::Exact(config.clone())]);
+        let inputs =
+            fixture
+                .inputs
+                .clone()
+                .with_imported([rawr_import_model::input::proof::Watch::Exact(
+                    config.clone(),
+                )]);
         assert!(inputs.contains(&config));
         assert!(!inputs.contains(&root.join(".cargo")));
         let mut adapter = direct(inputs.clone());
@@ -1633,7 +1646,7 @@ mod tests {
         let inputs = fixture
             .inputs
             .clone()
-            .with_imported([rawr_import::input::proof::Watch::Tree(tree.clone())]);
+            .with_imported([rawr_import_model::input::proof::Watch::Tree(tree.clone())]);
         let mut adapter = direct(inputs.clone());
         assert_eq!(adapter.watch.roots.get(&root), Some(&false));
         let now = Instant::now();
@@ -1664,7 +1677,7 @@ mod tests {
             fixture
                 .inputs
                 .clone()
-                .with_imported([rawr_import::input::proof::Watch::Exact(
+                .with_imported([rawr_import_model::input::proof::Watch::Exact(
                     parent.join("config.toml"),
                 )]);
         let mut adapter = transport(inputs, true);
@@ -1675,7 +1688,7 @@ mod tests {
         assert_eq!(adapter.watch.roots.get(&parent), Some(&false));
     }
 
-    fn direct(inputs: rawr::reload::source::Inputs) -> super::Adapter {
+    fn direct(inputs: rawr_package::reload::source::Inputs) -> super::Adapter {
         transport(inputs, false)
     }
 
@@ -1706,7 +1719,7 @@ mod tests {
 
     #[test]
     fn resident_native_invalidation_survives_notice_coalescing_and_input_commit() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-watermark");
         let native = fixture.source.with_file_name("native.rs");
         let inputs = fixture
@@ -1748,7 +1761,7 @@ mod tests {
     #[test]
     fn ancestor_attribute_change_keeps_resident_but_input_attribute_change_does_not() {
         use notify::event::MetadataKind;
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-ancestor-attribute");
         let cache = fixture.source.parent().unwrap().join("registry");
         let native = cache.join("src/crate/lib.rs");
@@ -1829,7 +1842,7 @@ mod tests {
 
     #[test]
     fn resident_staged_source_role_cannot_hide_current_or_staged_native_overlap() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-overlap");
         let source = fixture.inputs.clone();
         let native = source
@@ -1874,7 +1887,7 @@ mod tests {
 
     #[test]
     fn resident_rename_keeps_mixed_native_paths_dirty_in_both_filters() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         let fixture = Fixture::new("resident-mixed-rename");
         let current = fixture.inputs.clone();
         let native = fixture.source.with_file_name("native");
@@ -1920,7 +1933,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resident_symlink_replacement_preserves_native_identity_in_both_filters() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::os::unix::fs::symlink;
 
         let fixture = Fixture::new("resident-native-symlink");
@@ -1968,7 +1981,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resident_symlink_ancestor_preserves_native_identity_through_event_aliases() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::os::unix::fs::symlink;
 
         let fixture = Fixture::new("resident-native-ancestor-symlink");
@@ -2021,7 +2034,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn resident_symlink_directory_data_and_metadata_revoke_exact_descendants() {
-        use rawr_import::input::proof::Watch;
+        use rawr_import_model::input::proof::Watch;
         use std::os::unix::fs::symlink;
 
         let fixture = Fixture::new("resident-directory-identity");
@@ -2091,7 +2104,7 @@ mod tests {
         assert_eq!(graph.classify(&change), (false, true));
     }
 
-    fn transport(inputs: rawr::reload::source::Inputs, published: bool) -> super::Adapter {
+    fn transport(inputs: rawr_package::reload::source::Inputs, published: bool) -> super::Adapter {
         let filter = if published {
             Filter::Graph(inputs)
         } else {
@@ -2106,7 +2119,7 @@ mod tests {
     struct Fixture {
         root: std::path::PathBuf,
         source: std::path::PathBuf,
-        inputs: rawr::reload::source::Inputs,
+        inputs: rawr_package::reload::source::Inputs,
     }
 
     impl Fixture {
@@ -2122,14 +2135,14 @@ mod tests {
             // the source alone.
             let entry = fs::canonicalize(root.join("src/main.rs")).unwrap();
             let snapshot =
-                rawr::package::snapshot::Snapshot::new(entry.clone(), vec![(entry, MAIN.into())])
+                rawr_package::snapshot::Snapshot::new(entry.clone(), vec![(entry, MAIN.into())])
                     .unwrap();
-            let engine = rawr::Engine::new();
-            let (candidate, _ast) = engine
+            let engine = rawr_runtime::Engine::new();
+            let (candidate, _ast) = rawr_package::Compiler::new(&engine)
                 .compile_package_snapshot_generation_with_top_level(&snapshot, None)
                 .unwrap();
             let source = candidate.source().entry_source().path().to_path_buf();
-            let inputs = rawr::reload::source::Inputs::from_graph(candidate.source());
+            let inputs = rawr_package::reload::source::Inputs::from_graph(candidate.source());
             Self {
                 root,
                 source,

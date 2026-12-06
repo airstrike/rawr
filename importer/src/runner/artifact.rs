@@ -24,7 +24,7 @@ struct File {
 
 impl BuiltArtifactProof {
     pub(crate) fn seal(
-        manifest: &super::manifest::GeneratedManifest,
+        manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
         executable: &Path,
         out_dir: &Path,
         outputs: &[PathBuf],
@@ -33,7 +33,7 @@ impl BuiltArtifactProof {
     }
 
     pub(crate) fn seal_budgeted(
-        manifest: &super::manifest::GeneratedManifest,
+        manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
         executable: &Path,
         out_dir: &Path,
         outputs: &[PathBuf],
@@ -43,7 +43,7 @@ impl BuiltArtifactProof {
     }
 
     fn seal_with_budget(
-        manifest: &super::manifest::GeneratedManifest,
+        manifest: &rawr_import_model::runner::manifest::GeneratedManifest,
         executable: &Path,
         out_dir: &Path,
         outputs: &[PathBuf],
@@ -337,14 +337,14 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let executable = root.join("runner");
-        let length = crate::process::CAPTURE_BYTES as u64 + 1;
+        let length = rawr_import_vocabulary::limits::process::CAPTURE_BYTES as u64 + 1;
         // Sparse: the file reads as zeros and takes no disk space.
         fs::File::create(&executable)
             .unwrap()
             .set_len(length)
             .unwrap();
-        let manifest = crate::runner::manifest::GeneratedManifest::new(
-            crate::bridge::BuildRequestKey::fixture([1; 32]),
+        let manifest = rawr_import_model::runner::manifest::GeneratedManifest::new(
+            rawr_import_model::bridge::BuildRequestKey::new([1; 32]),
             Box::default(),
             Box::default(),
             Box::default(),

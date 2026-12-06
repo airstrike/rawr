@@ -3,7 +3,8 @@
 ///! Test evaluating expressions
 extern crate test;
 
-use rawr::{Engine, OptimizationLevel};
+use rawr_package::Compiler;
+use rawr_runtime::{Engine, OptimizationLevel};
 use test::Bencher;
 
 #[bench]
@@ -13,7 +14,7 @@ fn bench_eval_expression_single(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile_expression(script).unwrap();
+    let ast = Compiler::new(&engine).compile_expression(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -25,7 +26,7 @@ fn bench_eval_expression_number_literal(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile_expression(script).unwrap();
+    let ast = Compiler::new(&engine).compile_expression(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -37,7 +38,7 @@ fn bench_eval_expression_number_operators(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile_expression(script).unwrap();
+    let ast = Compiler::new(&engine).compile_expression(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -54,7 +55,7 @@ fn bench_eval_expression_optimized_simple(bench: &mut Bencher) {
 
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::Simple);
-    let ast = engine.compile_expression(script).unwrap();
+    let ast = Compiler::new(&engine).compile_expression(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -71,7 +72,7 @@ fn bench_eval_expression_optimized_full(bench: &mut Bencher) {
 
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::Full);
-    let ast = engine.compile_expression(script).unwrap();
+    let ast = Compiler::new(&engine).compile_expression(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -88,7 +89,11 @@ fn bench_eval_call_expression(bench: &mut Bencher) {
 
     let engine = Engine::new();
 
-    bench.iter(|| engine.eval_expression::<bool>(script).unwrap());
+    bench.iter(|| {
+        Compiler::new(&engine)
+            .eval_expression::<bool>(script)
+            .unwrap()
+    });
 }
 
 #[bench]
@@ -103,7 +108,7 @@ fn bench_eval_call(bench: &mut Bencher) {
 
     let engine = Engine::new();
 
-    bench.iter(|| engine.eval::<bool>(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).eval::<bool>(script).unwrap());
 }
 
 #[bench]
@@ -118,7 +123,7 @@ fn bench_eval_deeply_nested(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    bench.iter(|| engine.eval::<bool>(script).unwrap());
+    bench.iter(|| Compiler::new(&engine).eval::<bool>(script).unwrap());
 }
 
 #[bench]
@@ -133,7 +138,7 @@ fn bench_eval_loop_number(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -150,7 +155,7 @@ fn bench_eval_loop_strings_build(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -167,7 +172,7 @@ fn bench_eval_loop_strings_no_build(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -199,7 +204,7 @@ fn bench_eval_match(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }
@@ -229,7 +234,7 @@ fn bench_eval_nested_if(bench: &mut Bencher) {
     let mut engine = Engine::new();
     engine.set_optimization_level(OptimizationLevel::None);
 
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
 
     bench.iter(|| engine.run_ast(&ast).unwrap());
 }

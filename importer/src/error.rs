@@ -8,14 +8,30 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum Error {
     /// A content-addressed importer node failed inside the legacy product edge.
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("{source}")]
     Node {
         /// The product transformation being migrated.
         operation: &'static str,
         /// Exact typed-node failure.
         #[source]
-        source: Box<crate::node_parts::Error>,
+        source: Box<crate::node::Error>,
     },
+
+    /// The API graph's own transformations failed: sealing, framing or
+    /// encoding a graph, or the account they charge refusing work.
+    #[error(transparent)]
+    Api(#[from] rawr_import_model::api::Error),
+
+    /// Generic classification failed under its node.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error(transparent)]
+    Classify(#[from] rawr_import_model::classify::Error),
+
+    /// A framework profile failed under its node.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error(transparent)]
+    Profile(#[from] rawr_import_model::profile::Error),
 
     /// Something in the user's Cargo setup or environment that rawr can't
     /// build with, said as Cargo or rustc would say it. A condition only a
@@ -73,10 +89,10 @@ pub enum Error {
 
     /// A Rust future a task runs is not `Send`, so the runner cannot run it.
     #[error(
-        "the future returned by `{function}` cannot be sent between threads safely \
-         ({location}); a task takes only a `Send` future, as iced's `Task::future` and \
-         tokio's `spawn` do, so hold only `Send` values, such as `Arc` in place of `Rc`, \
-         across each `.await`"
+        "rawr can't await the future returned by `{function}` ({location}): it isn't \
+         `Send`, and rawr's futures may be polled on any thread. This is a limit of rawr's \
+         runtime, which rustc doesn't have: hold `Send` values across each `.await`, such \
+         as `Arc` in place of `Rc`"
     )]
     NonSendFuture {
         /// The Rust function whose future is not `Send`.
@@ -131,6 +147,15 @@ pub enum Error {
         /// The structured decoding failure.
         reason: Box<str>,
     },
+
+    /// The probe of the crates whose tables were missing left tables that
+    /// don't answer the program's demand. The preparation starts again and
+    /// probes every crate (D1153.1).
+    #[error(
+        "internal error: the dependencies' extracted tables don't answer the program's \
+         demand; this is a rawr bug"
+    )]
+    Unanswered,
 
     /// A file the build read changed while it ran, named as Cargo names it.
     /// The preparation starts again and takes the edit, as `cargo watch`
@@ -197,8 +222,11 @@ impl Error {
     #[must_use]
     pub fn is_stale(&self) -> bool {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node { source, .. } => source.is_stale(),
-            Self::Changed { .. } => true,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Profile(error) => error.is_stale(),
+            Self::Changed { .. } | Self::Unanswered => true,
             Self::Input { code, .. } => changed(code),
             _ => false,
         }
@@ -211,6 +239,7 @@ impl Error {
     pub(crate) fn drifted(&self) -> bool {
         match self {
             Self::ResolutionDrift { .. } => true,
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node { source, .. } => source.drifted(),
             _ => false,
         }
@@ -222,7 +251,9 @@ impl Error {
     #[must_use]
     pub fn invariant(&self) -> Option<String> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node { source, .. } => source.invariant(),
+            Self::Api(error) => error.invariant(),
             Self::Schema { document, reason } => Some(format!("rawr misread {document}: {reason}")),
             Self::Input { code, reason } if input_condition(code, reason).is_none() => Some(
                 format!("rawr lost track of a build input (`{code}`): {reason}"),

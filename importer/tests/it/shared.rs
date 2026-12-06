@@ -8,11 +8,25 @@
 //! first time it is built.
 
 #![cfg_attr(not(feature = "test-fixtures"), allow(unused_imports))]
+// Two suites share this file: the importer's and the generator's, which
+// alone builds generated crates.
+#![allow(dead_code)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{MutexGuard, OnceLock};
+
+/// The importer's test fixtures, each a crate in its own directory.
+pub fn fixtures() -> PathBuf {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let importer = if manifest.ends_with("importer") {
+        manifest.to_path_buf()
+    } else {
+        manifest.join("..")
+    };
+    importer.join("tests/fixtures")
+}
 
 /// The suite's native Cargo lane, this test's while it holds the guard.
 pub fn lane() -> MutexGuard<'static, rawr_import::cargo::Lane> {
@@ -33,7 +47,7 @@ pub fn build_directory() -> &'static Path {
     static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
     DIRECTORY.get_or_init(|| {
         require_project_targets();
-        let directory = rawr_import::store::isolate_for_tests()
+        let directory = rawr_location::env::isolate_for_tests()
             .parent()
             .expect("the test store has a parent")
             .join("build");

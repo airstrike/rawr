@@ -11,21 +11,12 @@ use std::process::{self, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "rustc-driver")]
-use std::cell::Cell;
-
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt as _;
 
 use crate::{Error, Result};
+use rawr_import_vocabulary::limits::process::{Limits, TAIL_BYTES};
 
-/// Physical child stdout capture bound. `read_bounded` retains at most
-/// this many bytes of one child's stdout and refuses a longer stream as
-/// truncated. It is the 256 MiB envelope held as a safety number: it is
-/// never configurable.
-pub(crate) const CAPTURE_BYTES: usize = 256 * 1024 * 1024;
-/// Physical child stderr tail (1 MiB stream tails).
-pub(crate) const TAIL_BYTES: usize = 1024 * 1024;
 #[cfg(feature = "rustc-driver")]
 const RUST_MIN_STACK_KEY: &str = "RUST_MIN_STACK";
 #[cfg(feature = "rustc-driver")]
@@ -117,13 +108,6 @@ pub(crate) struct Command {
     environment: Box<[(OsString, OsString)]>,
 }
 
-/// Per-stream allocation limits for one child invocation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Limits {
-    stdout: usize,
-    stderr: usize,
-}
-
 /// Bounded bytes and status returned by a launcher.
 pub(crate) struct Output {
     success: bool,
@@ -147,51 +131,7 @@ pub(crate) struct ProductionNative<'native> {
 #[cfg(feature = "rustc-driver")]
 pub(crate) struct EvidenceNative<'native, 'evidence> {
     native: &'native Native,
-    evidence: &'evidence EvidenceSession,
-}
-
-/// One allocation-free command or in-process stage observation.
-#[cfg(feature = "rustc-driver")]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct EvidenceStage {
-    invocations: usize,
-    elapsed: Duration,
-}
-
-/// Fixed private evidence cells; no collection or public protocol carries them.
-#[cfg(feature = "rustc-driver")]
-pub(crate) struct EvidenceSession {
-    build: Cell<EvidenceStage>,
-    probe: Cell<EvidenceStage>,
-    decode: Cell<EvidenceStage>,
-    canonicalization: Cell<EvidenceStage>,
-    graph_sealing: Cell<EvidenceStage>,
-    classification: Cell<EvidenceStage>,
-}
-
-/// The closed in-process stages observed only by canonicalization evidence.
-#[cfg(feature = "rustc-driver")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum EvidenceInlineStage {
-    Decode,
-    Canonicalization,
-    GraphSealing,
-    #[allow(
-        dead_code,
-        reason = "used only by the private nonpublishing classification evidence lane"
-    )]
-    Classification,
-}
-
-/// One fixed snapshot copied into the private canonical report.
-#[cfg(feature = "rustc-driver")]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct EvidenceStages {
-    pub(crate) build: EvidenceStage,
-    pub(crate) probe: EvidenceStage,
-    pub(crate) decode: EvidenceStage,
-    pub(crate) canonicalization: EvidenceStage,
-    pub(crate) graph_sealing: EvidenceStage,
+    evidence: &'evidence rawr_import_model::classify::instrumentation::EvidenceSession,
 }
 
 /// Exact executable paths shared by the two statically separated launch modes.
@@ -229,7 +169,9 @@ pub(crate) trait ProductionReplay: ToolPaths + production_replay::Sealed {
     }
 
     #[cfg(feature = "rustc-driver")]
-    fn evidence_session(&self) -> Option<&EvidenceSession> {
+    fn evidence_session(
+        &self,
+    ) -> Option<&rawr_import_model::classify::instrumentation::EvidenceSession> {
         None
     }
 }
@@ -583,12 +525,31 @@ impl CommandKind {
 }
 
 impl CommandKind {
-    /// The launch progress stage this command belongs to, if any.
-    const fn progress_stage(self) -> Option<usize> {
+    /// The launch progress stage this command belongs to, if any, with
+    /// the step it is: what the command does, in plain words.
+    const fn progress_stage(self) -> Option<(usize, &'static str)> {
         match self {
-            Self::Cargo(CargoAction::AuthoritativeBuild(_) | CargoAction::Clean) => Some(2),
-            Self::Cargo(CargoAction::RunnerBuild(_)) => Some(3),
-            Self::Cargo(_) => Some(1),
+            Self::Cargo(CargoAction::AuthoritativeBuild(_)) => {
+                Some((2, crate::progress::NIGHTLY_CHECK))
+            }
+            Self::Cargo(CargoAction::Clean) => Some((2, "cleaning the dependencies' build")),
+            Self::Cargo(CargoAction::RunnerBuild(_)) => Some((3, "building your program")),
+            Self::Cargo(CargoAction::Metadata) => Some((1, "resolving dependencies with Cargo")),
+            Self::Cargo(CargoAction::UnitBuild(_)) => Some((1, "planning the dependencies' build")),
+            _ => None,
+        }
+    }
+
+    /// The step of a launch this command is outside any stage's Cargo
+    /// child: a toolchain's discovery, the probe reading the dependencies'
+    /// API, rustc expanding a crate's macros.
+    const fn progress_step(self) -> Option<&'static str> {
+        match self {
+            Self::Preflight(_) => Some("identifying the toolchain"),
+            #[cfg(feature = "rustc-driver")]
+            Self::Probe => Some("probing the dependencies' API"),
+            #[cfg(feature = "rustc-driver")]
+            Self::Expand => Some("expanding crate macros with rustc"),
             _ => None,
         }
     }
@@ -617,52 +578,21 @@ impl CargoAction {
     }
 }
 
-impl Limits {
-    pub(crate) const fn stdout(self) -> usize {
-        self.stdout
-    }
-
-    pub(crate) const fn stderr(self) -> usize {
-        self.stderr
-    }
-
-    /// The physical capture bounds for a Cargo child: `CAPTURE_BYTES` of
-    /// stdout and a `TAIL_BYTES` stderr tail.
-    pub(crate) const fn capture() -> Self {
-        Self {
-            stdout: CAPTURE_BYTES,
-            stderr: TAIL_BYTES,
-        }
-    }
-
-    /// The physical bounds for a toolchain-discovery child (`rustup which`),
-    /// whose whole output is a short path: one stream tail on each side.
-    pub(crate) const fn discovery() -> Self {
-        Self {
-            stdout: TAIL_BYTES,
-            stderr: TAIL_BYTES,
-        }
-    }
-
-    /// Arbitrary stream bounds for fixtures only. Production physical slots are
-    /// filled by `capture()` and `discovery()`, never by an accounting number.
-    #[cfg(test)]
-    pub(crate) const fn fixed(stdout: usize, stderr: usize) -> Self {
-        Self { stdout, stderr }
-    }
-}
-
 /// The Rust function whose future a generated runner could not make a
 /// task of because it is not `Send`, with where rustc found its body:
-/// rustc's E0277 at a `task::lazy` call in the runner's adapters.
+/// rustc's E0277 at a `task::Lazy` call in the runner's adapters, whose
+/// call or captures rustc can't yet tell are `Send` when it dispatches.
 fn non_send_future(stderr: &str) -> Option<(Box<str>, Box<str>)> {
     let start = stderr.find("cannot be sent between threads safely")?;
     let block = &stderr[start..];
     let block = &block[..block.find("\nerror").unwrap_or(block.len())];
-    if !block.contains("task::lazy") {
+    if !block.contains("task::lazy") && !block.contains("task::Lazy") {
         return None;
     }
-    let call = block.split("lazy(move || ").nth(1)?;
+    let call = block
+        .split("lazy(move || ")
+        .nth(1)
+        .or_else(|| block.split("Lazy::new(move || ").nth(1))?;
     let function = call[..call.find('(')?].trim();
     let location = block
         .lines()
@@ -670,12 +600,12 @@ fn non_send_future(stderr: &str) -> Option<(Box<str>, Box<str>)> {
         .find(|path| !path.contains("/.cargo/") && !path.contains("rawr_adapters"))
         .map_or_else(
             || "its Rust source".to_owned(),
-            |path| crate::location::copy::program(path.trim()),
+            |path| rawr_location::copy::program(path.trim()),
         );
     Some((function.into(), location.into_boxed_str()))
 }
 
-/// The bound a script type, erased to `rawr::Value`, failed in a
+/// The bound a script type, erased to `rawr_runtime::Value`, failed in a
 /// generated runner: rustc's E0277 naming `Value` (D513.2).
 fn erased_bound(stderr: &str) -> Option<(Box<str>, Box<str>)> {
     let line = stderr
@@ -688,7 +618,7 @@ fn erased_bound(stderr: &str) -> Option<(Box<str>, Box<str>)> {
         let rest = line.split("the trait `").nth(1)?;
         &rest[..rest.find('`')?]
     };
-    if !line.contains("rawr_internal::Value") && !line.contains("rawr::Value") {
+    if !line.contains("rawr_runtime::Value") {
         return None;
     }
     let start = stderr.find(line)?;
@@ -977,7 +907,7 @@ impl Native {
     #[cfg(feature = "rustc-driver")]
     pub(crate) const fn evidence<'native, 'evidence>(
         &'native self,
-        evidence: &'evidence EvidenceSession,
+        evidence: &'evidence rawr_import_model::classify::instrumentation::EvidenceSession,
     ) -> EvidenceNative<'native, 'evidence> {
         EvidenceNative {
             native: self,
@@ -1024,7 +954,9 @@ impl ProductionReplay for ProductionNative<'_> {}
 impl production_replay::Sealed for EvidenceNative<'_, '_> {}
 #[cfg(feature = "rustc-driver")]
 impl ProductionReplay for EvidenceNative<'_, '_> {
-    fn evidence_session(&self) -> Option<&EvidenceSession> {
+    fn evidence_session(
+        &self,
+    ) -> Option<&rawr_import_model::classify::instrumentation::EvidenceSession> {
         Some(self.evidence)
     }
 }
@@ -1044,6 +976,19 @@ impl Cargo {
         );
         execute_production(&self.executable, command, limits)
     }
+}
+
+/// Own the process group `leader` leads, so it ends with this process,
+/// until [`released`].
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn owned(leader: u32) {
+    groups::own(leader);
+}
+
+/// Forget the group [`owned`] took, once its leader is reaped.
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn released(leader: u32) {
+    groups::release(leader);
 }
 
 /// Run the runner build with the project's own Cargo: `cargo` on the
@@ -1081,86 +1026,15 @@ impl Observation for ProductionObservation {
 }
 
 #[cfg(feature = "rustc-driver")]
-impl EvidenceStage {
-    fn observe(mut self, elapsed: Duration) -> Self {
-        self.invocations = self.invocations.saturating_add(1);
-        self.elapsed = self.elapsed.saturating_add(elapsed);
-        self
-    }
-
-    pub(crate) const fn invocations(self) -> usize {
-        self.invocations
-    }
-
-    pub(crate) const fn elapsed(self) -> Duration {
-        self.elapsed
-    }
-}
-
-#[cfg(feature = "rustc-driver")]
-impl EvidenceSession {
-    pub(crate) const fn new() -> Self {
-        const EMPTY: EvidenceStage = EvidenceStage {
-            invocations: 0,
-            elapsed: Duration::ZERO,
-        };
-        Self {
-            build: Cell::new(EMPTY),
-            probe: Cell::new(EMPTY),
-            decode: Cell::new(EMPTY),
-            canonicalization: Cell::new(EMPTY),
-            graph_sealing: Cell::new(EMPTY),
-            classification: Cell::new(EMPTY),
-        }
-    }
-
-    pub(crate) fn observe_inline<T>(
-        &self,
-        stage: EvidenceInlineStage,
-        operation: impl FnOnce() -> Result<T>,
-    ) -> Result<T> {
-        let started = Instant::now();
-        let result = operation();
-        let cell = match stage {
-            EvidenceInlineStage::Decode => &self.decode,
-            EvidenceInlineStage::Canonicalization => &self.canonicalization,
-            EvidenceInlineStage::GraphSealing => &self.graph_sealing,
-            EvidenceInlineStage::Classification => &self.classification,
-        };
-        cell.set(cell.get().observe(started.elapsed()));
-        result
-    }
-
-    pub(crate) fn stages(&self) -> EvidenceStages {
-        EvidenceStages {
-            build: self.build.get(),
-            probe: self.probe.get(),
-            decode: self.decode.get(),
-            canonicalization: self.canonicalization.get(),
-            graph_sealing: self.graph_sealing.get(),
-        }
-    }
-
-    #[allow(
-        dead_code,
-        reason = "read only by the private nonpublishing classification evidence lane"
-    )]
-    pub(crate) const fn classification(&self) -> EvidenceStage {
-        self.classification.get()
-    }
-}
-
-#[cfg(feature = "rustc-driver")]
-impl Observation for EvidenceSession {
+impl Observation for rawr_import_model::classify::instrumentation::EvidenceSession {
     fn record(&self, command: &Command, elapsed: Duration) -> Result<()> {
-        let cell = match command.kind {
+        match command.kind {
             CommandKind::Cargo(
                 CargoAction::AuthoritativeBuild(_) | CargoAction::RunnerBuild(_),
-            ) => &self.build,
-            CommandKind::Probe => &self.probe,
-            _ => return Ok(()),
-        };
-        cell.set(cell.get().observe(elapsed));
+            ) => self.observe_build(elapsed),
+            CommandKind::Probe => self.observe_probe(elapsed),
+            _ => {}
+        }
         Ok(())
     }
 }
@@ -1201,9 +1075,12 @@ fn execute<O: Observation>(
     };
     let stdout_limit = limits.stdout();
     let stderr_limit = limits.stderr();
-    let building = command.kind.progress_stage();
-    if let Some(stage) = building {
-        crate::progress::stage(stage);
+    let building = command.kind.progress_stage().map(|(stage, step)| {
+        crate::progress::stage(stage, step);
+        stage
+    });
+    if let Some(step) = command.kind.progress_step() {
+        crate::progress::phase(step);
     }
     // A resolution's stdout is one large document that says nothing of
     // progress; its stderr can still say Cargo waits for a lock.
@@ -1217,7 +1094,7 @@ fn execute<O: Observation>(
             watch.feed(chunk);
         }
     })?;
-    let stderr_reader = Reader::spawn(stderr, stderr_limit, move |chunk| {
+    let stderr_reader = Reader::spawn_tail(stderr, stderr_limit, move |chunk| {
         if let Some(watch) = &mut stderr_watch {
             watch.feed(chunk);
         }
@@ -1229,7 +1106,10 @@ fn execute<O: Observation>(
     let stdout = stdout_reader.finish("child stdout");
     let stderr = stderr_reader.finish("child stderr");
     let stdout = bounded_bytes("child stdout", stdout_limit, stdout?)?;
-    let stderr = bounded_bytes("child stderr", stderr_limit, stderr?)?;
+    // A stderr past its bound is its tail, as Cargo's last lines say why
+    // a build failed: a build with a long log of warnings is its own
+    // result, never a limit's.
+    let stderr = stderr?.0.into_boxed_slice();
     match command.kind {
         CommandKind::Cargo(CargoAction::UnitBuild(_)) => crate::progress::plan(&stdout),
         CommandKind::Cargo(CargoAction::AuthoritativeBuild(_)) => {
@@ -1237,7 +1117,9 @@ fn execute<O: Observation>(
         }
         #[cfg(feature = "rustc-driver")]
         CommandKind::Probe => crate::progress::probe_ran(took),
-        CommandKind::Cargo(CargoAction::RunnerBuild(_)) => crate::progress::stage(4),
+        CommandKind::Cargo(CargoAction::RunnerBuild(_)) => {
+            crate::progress::stage(4, "starting your program");
+        }
         _ => {}
     }
     Ok(Output {
@@ -1419,7 +1301,7 @@ fn active_driver(
         reason: "neither `CARGO_HOME` nor `HOME` is set, so rawr's home can't be found".into(),
     })?;
     let built = crate::cargo::toolchain::Built::ensure(
-        &crate::store::home(&cargo_home),
+        &rawr_location::env::home_in(&cargo_home),
         identity,
         root,
         command_environment,
@@ -1463,9 +1345,9 @@ fn build_driver(directory: &Path) -> Result<()> {
         let status = process::Command::new(cargo)
             .arg("build")
             .arg("--manifest-path")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-            .args(["-p", "rawr-import", "--features", "rustc-driver"])
-            .args(["--bin", "rawr-import-driver", "--profile", profile])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/driver/Cargo.toml"))
+            .args(["-p", "rawr-import-driver", "--features", "rustc-driver"])
+            .args(["--profile", profile])
             .arg("--target-dir")
             .arg(target)
             .env_remove("CARGO_TARGET_DIR")
@@ -1626,7 +1508,22 @@ impl Reader {
             status: "failed to open output reader".into(),
             stderr: source.to_string().into_boxed_str(),
         })?;
-        let thread = thread::spawn(move || read_bounded(pipe, &told, limit, observe));
+        let thread = thread::spawn(move || read_bounded(pipe, &told, limit, false, observe));
+        Ok(Self { thread, done })
+    }
+
+    /// [`Reader::spawn`], keeping the last `limit` bytes.
+    fn spawn_tail(
+        pipe: impl Read + AsFd + Send + 'static,
+        limit: usize,
+        observe: impl FnMut(&[u8]) + Send + 'static,
+    ) -> Result<Self> {
+        let (told, done) = io::pipe().map_err(|source| Error::Process {
+            program: "child",
+            status: "failed to open output reader".into(),
+            stderr: source.to_string().into_boxed_str(),
+        })?;
+        let thread = thread::spawn(move || read_bounded(pipe, &told, limit, true, observe));
         Ok(Self { thread, done })
     }
 
@@ -1651,11 +1548,13 @@ impl Reader {
 }
 
 /// Read `pipe` to its end of file, or to the point where `told` hangs up
-/// and the pipe holds nothing more to read.
+/// and the pipe holds nothing more to read: its first `limit` bytes, or
+/// its last ones when `tail`.
 fn read_bounded(
     mut pipe: impl Read + AsFd,
     told: &io::PipeReader,
     limit: usize,
+    tail: bool,
     mut observe: impl FnMut(&[u8]),
 ) -> io::Result<(Vec<u8>, usize)> {
     use rustix::event::{poll, PollFd, PollFlags};
@@ -1690,7 +1589,13 @@ fn read_bounded(
         }
         observed = observed.saturating_add(count);
         observe(&chunk[..count]);
-        if retained.len() < limit {
+        if tail {
+            let keep = count.min(limit);
+            let over = (retained.len() + keep).saturating_sub(limit);
+            retained.drain(..over);
+            retained.try_reserve(keep)?;
+            retained.extend_from_slice(&chunk[count - keep..count]);
+        } else if retained.len() < limit {
             let remaining = limit - retained.len();
             let keep = count.min(remaining);
             retained.try_reserve(keep)?;
@@ -1721,19 +1626,19 @@ mod tests {
 
     use super::*;
 
-    /// rustc's E0277 for a bound `rawr::Value` lacks names the bound and
+    /// rustc's E0277 for a bound `rawr_runtime::Value` lacks names the bound and
     /// where the runner calls the item (D513.2).
     #[test]
     fn an_erased_bound_names_the_trait_rawr_value_lacks() {
         let stderr = "   Compiling rawr-generated-runner v0.0.0\n\
-error[E0277]: the trait bound `__rawr_internal::Value: Default` is not satisfied\n   \
---> src/rawr_adapters_demo_0.rs:12:20\n    |\n12  |     let output = demo::make::<__rawr_internal::Value>();\n";
+error[E0277]: the trait bound `__rawr_runtime::Value: Default` is not satisfied\n   \
+--> src/rawr_adapters_demo_0.rs:12:20\n    |\n12  |     let output = demo::make::<__rawr_runtime::Value>();\n";
         let (bound, location) = erased_bound(stderr).unwrap();
         assert_eq!(&*bound, "Default");
         assert_eq!(&*location, "src/rawr_adapters_demo_0.rs:12:20");
         let other = "error[E0277]: the trait `Default` is not implemented for `Vec<Rc<u8>>`\n";
         assert!(erased_bound(other).is_none());
-        let implemented = "error[E0277]: the trait `Hash` is not implemented for `__rawr_internal::Value`\n  --> src/main.rs:3:4\n";
+        let implemented = "error[E0277]: the trait `Hash` is not implemented for `__rawr_runtime::Value`\n  --> src/main.rs:3:4\n";
         assert_eq!(&*erased_bound(implemented).unwrap().0, "Hash");
     }
 

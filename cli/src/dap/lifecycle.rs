@@ -39,7 +39,7 @@ impl Adapter {
         }
         let cwd = tools::absolute(&self.root, arguments["cwd"].as_str());
         // The adapter places its one program once.
-        let mut answers = rawr::project::cargo::Answers::new();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
         tools::place(&cwd, arguments["program"].as_str(), &mut answers)
     }
 

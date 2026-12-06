@@ -11,7 +11,7 @@
 
 <h2 id="not-marked">&ldquo;Its first line is not <code>// rawr</code>&rdquo;</h2>
 <div class="block diag">
-  <pre><code><span class="e">error</span><span class="h">: `/home/you/app/src/main.rs` is not a Rawr file. Its first line is not `// rawr`, and no module it declares starts with it.</span>
+  <pre><code><span class="e">error</span><span class="h">: `src/main.rs` is not a Rawr file. Its first line is not `// rawr`, and no module it declares starts with it.</span>
   <span class="c">= help:</span> add `// rawr` as the first line of the crate root, or of a module it declares, to run it with Rawr</code></pre>
 </div>
 <p>Add the line as the help says. A single <code>.rs</code> file runs without it.</p>
@@ -21,13 +21,13 @@
 <div class="block diag">
   <pre><code><span class="e">error</span><span class="h">: `lib` is not allowed in embedded manifests</span></code></pre>
 </div>
-<p>A script&rsquo;s frontmatter holds a table that cargo refuses in a script, and rawr refuses it with cargo&rsquo;s message. Remove the table, or move the code into a Cargo package. <a href="/docs/run#scripts">Run</a> says how rawr runs a script with dependencies.</p>
+<p>The frontmatter contains a table Cargo does not permit in a script. Remove the table or use a Cargo package. <a href="/docs/run#scripts">Run</a> describes script manifests.</p>
 
 <h2 id="not-installed">A program needs an extension that isn&rsquo;t installed</h2>
 <p><code>rawr run</code> names the missing extension and prints the commands that install it. <a href="/docs/imports#install">Imports</a> lists them too.</p>
 
 <h2 id="project-build">RAWR-ENVIRONMENT-PROJECT-BUILD</h2>
-<p>The project&rsquo;s toolchain is older than the Rust that rawr needs, which is 1.95. Update it with <code>rustup update</code>, or raise the version the project pins. The error can also name a Cargo config that sets a profile for the <code>rawr</code> crate. <a href="/docs/imports#project">Imports</a> explains how rawr builds a project.</p>
+<p>The project toolchain must support Rust 1.95 or newer. <code>rustup update</code> updates installed toolchains. A project pin can select a different compiler. This error can also report a Cargo profile override for rawr. <a href="/docs/imports#project">Imports</a> explains project builds.</p>
 
 <h2 id="which-check">rawr&rsquo;s error or rustc&rsquo;s?</h2>
 <p><code>rawr check</code> prints rawr&rsquo;s result first and rustc&rsquo;s after it.</p>
@@ -37,12 +37,21 @@
 </ul>
 
 <h2 id="first-run-slow">The first run takes minutes</h2>
-<p>With dependencies or iced, the first <code>rawr run</code> compiles them and a runner. Later runs reuse that build. An edit to a marked file needs no native build.</p>
-<p>The first project on a new toolchain or a new rawr also compiles rawr&rsquo;s runtime, once for every project. rawr says so while it compiles. <code>RAWR_RUNTIME_OPT_LEVEL=0</code> makes that compile faster, and scripts slower. <a href="/docs/imports#runtime">Imports</a> explains the runtime.</p>
-<p>The first program on a machine that uses a crate also reads the crate&rsquo;s API with rawr&rsquo;s nightly, which builds the crate&rsquo;s dependencies once more in check mode. That check build is kept once per machine in rawr&rsquo;s home, so a later project checks only its own crates there. Later projects read the crate&rsquo;s API from rawr&rsquo;s home too, including items no earlier program used. <a href="/docs/imports#bindings">Imports</a> explains shared bindings.</p>
+<p>The first <code>rawr run</code> builds native dependencies and a runner. It also prepares crate records. Compatible projects reuse compiled units in the environment and shared crate wheels. <code>rawr env</code> shows which environment the project uses.</p>
+<p>A missing runtime build is compiled with the project&rsquo;s toolchain. <code>RAWR_RUNTIME_OPT_LEVEL=0</code> selects an unoptimized runtime build. This can shorten compilation and increase execution cost. <a href="/docs/imports#runtime">Imports</a> explains the shared runtime.</p>
+<p>Dependency metadata is extracted with rawr&rsquo;s selected nightly. Shared crate records avoid repeating matching extraction work. An incompatible toolchain, feature set or build-script result needs separate records. <a href="/docs/imports#bindings">Imports</a> explains wheels and reuse.</p>
 
 <h2 id="reload">An iced app doesn&rsquo;t pick up a save</h2>
-<p>A save that fails the check prints its error and leaves the last good version running. A save that passes shows at the app&rsquo;s next message, because iced builds the view again only when a message arrives. <a href="/docs/apps#iced-reload">Apps and libraries</a> says what a reload keeps.</p>
+<p>A failed save prints an error. The last good program keeps running. An admitted view edit appears when iced next builds the view after a message. <a href="/docs/apps#iced-reload">Apps and libraries</a> describes reload timing.</p>
+
+<h2 id="source-call">A save reports an unsupported dependency operation</h2>
+<p>The runner interprets supported dependency code that a save first reaches. A resident native type keeps its native representation. An operation without a compatible adapter or source form is refused at its use. The last good program keeps running.</p>
+
+<h2 id="state">A field edit restarts the app</h2>
+<p>Supported program values held through handles migrate in place. Native code that reads a type&rsquo;s fields or layout needs a rebuild when that layout changes. Some types cannot use the handle path. <a href="/docs/apps#fields">Field changes</a> lists its conditions.</p>
+
+<h2 id="panic-after-save">A panic restarts the app after a save</h2>
+<p>A panic in the first call from native code after a swap requests a restart with the saved code. A later panic is the program&rsquo;s own failure. This rule does not turn every panic after an edit into a restart.</p>
 
 <h2 id="report">Reporting a bug</h2>
 <p>If rawr gives a different result than Rust, or rejects Rust it says it supports, report it on <a href="https://github.com/airstrike/rawr/issues">GitHub</a> with a small reproduction.</p>

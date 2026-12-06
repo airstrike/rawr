@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 use wasm_bindgen::prelude::{wasm_bindgen, JsError, JsValue};
 
 use super::{Bindings, Error, Outcome, Program, Universe};
-use crate::{future, Access, Output};
+use rawr_runtime::{future, Access, Output};
 
 /// Where a snippet's package lies, as its paths name it.
 const ROOT: &str = "/universe";
@@ -241,7 +241,7 @@ pub fn prepare() -> Result<(), JsError> {
 pub fn run(manifest: &str, source: &str) -> Result<String, JsError> {
     let root = PathBuf::from(ROOT);
     let files = vec![(root.join("Cargo.toml"), Box::from(manifest))];
-    let features = crate::project::cargo::features::Enabled::default();
+    let features = rawr_runtime::features::Enabled::default();
     SUSPENDABLE.set(true);
     let answer = started(
         root.join("src").join("main.rs"),
@@ -267,7 +267,7 @@ pub fn run(manifest: &str, source: &str) -> Result<String, JsError> {
 /// `cfg` isn't such an array.
 #[wasm_bindgen]
 pub fn start(entry: &str, files: &str, directory: &str, cfg: &str) -> Result<String, JsError> {
-    crate::diagnostic::show_paths_from(PathBuf::from(directory));
+    rawr_runtime::diagnostic::show_paths_from(PathBuf::from(directory));
     let entry = PathBuf::from(entry);
     let mut files = package(files)?;
     let Some(at) = files.iter().position(|(path, _)| *path == entry) else {
@@ -279,8 +279,7 @@ pub fn start(entry: &str, files: &str, directory: &str, cfg: &str) -> Result<Str
     let (_, text) = files.swap_remove(at);
     let lines = serde_json::from_str::<Vec<String>>(cfg)
         .map_err(|error| JsError::new(&format!("rawr: the package's cfg doesn't read: {error}")))?;
-    let features =
-        crate::project::cargo::features::Enabled::of_lines(lines.iter().map(String::as_str));
+    let features = rawr_runtime::features::Enabled::of_lines(lines.iter().map(String::as_str));
     started(entry, text, files, features)
 }
 
@@ -291,7 +290,7 @@ fn started(
     entry: PathBuf,
     text: Box<str>,
     files: Vec<(PathBuf, Box<str>)>,
-    features: crate::project::cargo::features::Enabled,
+    features: rawr_runtime::features::Enabled,
 ) -> Result<String, JsError> {
     prepare()?;
     let Some(universe) = UNIVERSE.take() else {

@@ -15,11 +15,14 @@ manual = []
 [dependencies]
 notify = { package = "rawr-notify", path = "notify" }
 rawr = { path = ".." }
+rawr-package = { path = "../package" }
+rawr-runtime = { path = "../runtime" }
 
 # Waiting for a child's end without reaping it (`exit::wait`).
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.4", features = ["process"] }
 
 [dev-dependencies]
-rawr = { path = "..", features = ["rust-import"] }
-rawr_import = { package = "rawr-import", path = "../importer" }
+rawr-package = { path = "../package", features = ["rust-import"] }
+rawr-resolve = { path = "../resolve" }
+rawr_import_model = { package = "rawr-import-model", path = "../importer/model" }

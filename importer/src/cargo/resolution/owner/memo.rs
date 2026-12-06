@@ -123,7 +123,7 @@ pub(super) struct Memo {
     /// The document's length and digest.
     document: (u64, String),
     external: Vec<crate::extract::ExternalBinding>,
-    context: crate::api::Context,
+    context: rawr_import_model::api::Context,
 }
 
 /// A `Memo` as a run writes it, borrowing what the API is built from.
@@ -139,7 +139,7 @@ struct Written<'a> {
     local_closures: &'a [Box<str>],
     document: (u64, String),
     external: &'a [crate::extract::ExternalBinding],
-    context: &'a crate::api::Context,
+    context: &'a rawr_import_model::api::Context,
 }
 
 impl Memo {
@@ -168,7 +168,7 @@ impl Memo {
     }
 
     /// The API context the resolution was read under.
-    pub(super) const fn context(&self) -> &crate::api::Context {
+    pub(super) const fn context(&self) -> &rawr_import_model::api::Context {
         &self.context
     }
 
@@ -198,6 +198,7 @@ impl Memo {
             .iter()
             .map(|used| Settled::Read {
                 directory: used.directory.clone(),
+                shared: None,
                 key: used.key.clone(),
                 crate_name: used.crate_name.clone(),
                 scripts: used.scripts.clone(),
@@ -231,6 +232,7 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
             crate_name,
             scripts,
             inputs,
+            ..
         } = settled
         else {
             return;
@@ -241,7 +243,7 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
         };
         // Keep the generation actually replayed, never a later publication
         // observed while recording the memo. Replacement here is a miss.
-        if crate::extract::engine::home::generation(directory, key).as_ref() != Some(generation) {
+        if crate::extract::home::generation(directory, key).as_ref() != Some(generation) {
             return;
         }
         entries.push(Used {
@@ -327,7 +329,7 @@ pub(super) fn recall(
     }
     for used in &memo.entries {
         let witness = used.witness(current, witnessed)?;
-        if crate::extract::engine::home::generation(&used.directory, &used.key).as_ref()
+        if crate::extract::home::generation(&used.directory, &used.key).as_ref()
             != Some(&used.generation)
         {
             return None;
@@ -457,9 +459,8 @@ mod tests {
         let root = scratch();
         let rawr = root.join("rawr");
         let bindings = root.join("bindings");
-        crate::extract::engine::home::publish(&bindings, "iced", &[("table.json", b"units")])
-            .unwrap();
-        let (lease, _) = crate::extract::engine::home::read(&bindings, "iced").unwrap();
+        crate::extract::home::publish(&bindings, "iced", &[("table.json", b"units")]).unwrap();
+        let (lease, _) = crate::extract::home::read(&bindings, "iced").unwrap();
         let generations = [("iced".to_owned(), lease.generation().to_owned())];
         drop(lease);
         let manifest = root.join("Cargo.toml");
@@ -480,6 +481,7 @@ mod tests {
         std::fs::write(&declared, "first").unwrap();
         std::fs::create_dir(&tree).unwrap();
         let settled = [Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "iced".to_owned(),
             crate_name: "iced".to_owned(),
@@ -507,7 +509,7 @@ mod tests {
                 materials: &super::super::Materials {
                     document: b"{\"schema\":1}".to_vec(),
                     external: Vec::new(),
-                    context: crate::api::Context::fixture(),
+                    context: rawr_import_model::api::Context::fixture(),
                 },
             },
         );
@@ -534,9 +536,17 @@ mod tests {
         assert_eq!(hits(), before + 1);
         let proof = memo.proof().unwrap();
         let watches = proof.watch().collect::<Vec<_>>();
-        assert!(watches.contains(&crate::input::proof::Watch::Exact(declared.clone())));
-        assert!(watches.contains(&crate::input::proof::Watch::Exact(missing.clone())));
-        assert!(watches.contains(&crate::input::proof::Watch::Tree(tree.clone())));
+        assert!(
+            watches.contains(&rawr_import_model::input::proof::Watch::Exact(
+                declared.clone()
+            ))
+        );
+        assert!(
+            watches.contains(&rawr_import_model::input::proof::Watch::Exact(
+                missing.clone()
+            ))
+        );
+        assert!(watches.contains(&rawr_import_model::input::proof::Watch::Tree(tree.clone())));
         assert_eq!(memo.settled().len(), 1);
         // What the API is built from comes back from disk alone. A document
         // that changed or went missing, and a memo that doesn't decode, are
@@ -575,8 +585,7 @@ mod tests {
         std::fs::remove_file(&lock).unwrap();
         assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_some());
         // A republished entry is a change.
-        crate::extract::engine::home::publish(&bindings, "iced", &[("table.json", b"other")])
-            .unwrap();
+        crate::extract::home::publish(&bindings, "iced", &[("table.json", b"other")]).unwrap();
         assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_none());
         // Replacement after replay but before remembering must not attach
         // the new generation to the old document.
@@ -595,7 +604,7 @@ mod tests {
                 materials: &super::super::Materials {
                     document: b"old document".to_vec(),
                     external: Vec::new(),
-                    context: crate::api::Context::fixture(),
+                    context: rawr_import_model::api::Context::fixture(),
                 },
             },
         );

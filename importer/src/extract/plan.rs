@@ -23,7 +23,7 @@ use crate::cargo::{self, resolution, toolchain, unit};
 use crate::process::{self, Program};
 use crate::{Error, Result};
 
-const PLAN_SCHEMA: u32 = 9;
+const PLAN_SCHEMA: u32 = 10;
 const DIRECTORY: &str = "extraction";
 pub(crate) const PLAN_FILE: &str = "plan.json";
 const PROTOCOL_DIRECTORY: &str = "protocol";
@@ -75,7 +75,7 @@ pub(crate) struct SharedDocument {
 }
 
 /// Why shared bindings gave no document for a plan's demand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Unreplayed {
     /// A selected crate's recorded inputs no longer hold: the demand is of
     /// another build, which its own harness probes (#1794).
@@ -84,6 +84,10 @@ pub(crate) enum Unreplayed {
     /// the demand reaches or could not be read: a probe run again over the
     /// same artifacts may grow it.
     Unanswered,
+    /// Every crate with a table replays this demand, and these crates, by
+    /// unit correlation, have none: a probe of them alone makes theirs
+    /// (D1153.1).
+    Missing(Box<[Box<str>]>),
 }
 
 /// A selected crate's shared entry, checked against the current inputs.
@@ -230,7 +234,7 @@ pub(crate) struct Expansion {
     pub(crate) selected_target: Box<str>,
     pub(crate) dependency_directories: Box<[PathBuf]>,
     /// Each alias, the artifact it names and that artifact's digest.
-    pub(crate) externs: Box<[crate::expand::Extern]>,
+    pub(crate) externs: Box<[rawr_import_vocabulary::expand::Extern]>,
 }
 
 impl Expansion {
@@ -238,7 +242,7 @@ impl Expansion {
         selected_target: &str,
         directories: &[PathBuf],
         entries: &[Entry<Sealed>],
-        macros: Box<[crate::expand::Extern]>,
+        macros: Box<[rawr_import_vocabulary::expand::Extern]>,
     ) -> Self {
         let externs = entries
             .iter()
@@ -601,11 +605,23 @@ impl Plan {
     pub(crate) fn demand(mut self, demand: &[cargo::DemandPath]) -> Result<Self> {
         let mut retained = Vec::new();
         self.allocation.reserve(&mut retained, demand.len())?;
-        for path in demand {
-            retained.push(clone_strings(path, &mut self.allocation)?);
+        for demanded in demand {
+            retained.push(cargo::DemandPath {
+                path: clone_strings(&demanded.path, &mut self.allocation)?,
+                level: demanded.level,
+            });
         }
         self.demand = retained.into_boxed_slice();
         Ok(self)
+    }
+
+    /// This plan with only the selected crates `correlations` names, by unit
+    /// correlation: the probe extracts them alone, and every crate keeps
+    /// its shared key, so the tables of the others stay staged (D1153.1).
+    pub(crate) fn narrow(&mut self, correlations: &[Box<str>]) {
+        let mut entries = std::mem::take(&mut self.entries).into_vec();
+        entries.retain(|entry| correlations.contains(&entry.unit_correlation));
+        self.entries = entries.into_boxed_slice();
     }
 
     /// Let the driver keep and reuse unchanged crates' extraction
@@ -653,7 +669,9 @@ impl Plan {
     /// kept there, even when another crate's is not. No document when a
     /// selected crate is not shared, its entry is not in the home, its
     /// inputs changed, or its table lacks a unit the demand needs: the
-    /// probe extracts then.
+    /// probe extracts then. When the only crates that don't replay are
+    /// some that have no table, [`Unreplayed::Missing`] names them, and
+    /// every other crate's replay is kept in `tables`.
     pub(crate) fn shared_document(
         &self,
         graph: &unit::BuildGraph,
@@ -672,8 +690,8 @@ impl Plan {
         // replay here would answer.
         let entries = self.entries.iter().collect::<Vec<_>>();
         // Each worker observes a file many crates' inputs share once.
-        let (checked, _) = crate::parallel::try_map_with_on(
-            crate::parallel::workers(),
+        let (checked, _) = rawr_import_model::parallel::try_map_with_on(
+            rawr_import_model::parallel::workers(),
             &entries,
             crate::input::bindings::Observed::default,
             |observed, entry| Ok::<_, ()>(self.check_shared(entry, current, observed)),
@@ -685,15 +703,20 @@ impl Plan {
         {
             return Err(Unreplayed::Changed);
         }
-        let held = checked
-            .into_iter()
-            .enumerate()
-            .map(|(index, checked)| match checked {
-                Checked::Held(held) => Some((index, held)),
-                Checked::Changed | Checked::Missing => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Unreplayed::Unanswered)?;
+        let mut held = Vec::with_capacity(checked.len());
+        let mut missing = Vec::new();
+        for (index, checked) in checked.into_iter().enumerate() {
+            match checked {
+                Checked::Held(checked) => held.push((index, checked)),
+                Checked::Changed | Checked::Missing => {
+                    missing.push(self.entries[index].unit_correlation.clone());
+                }
+            }
+        }
+        // A probe of every crate is the ordinary one.
+        if held.is_empty() {
+            return Err(Unreplayed::Unanswered);
+        }
         // Each crate's table replays on its own, across the cores; what binds
         // them together is folded in the entries' order below.
         let artifacts = graph
@@ -702,7 +725,7 @@ impl Plan {
             .map(|output| (output.semantic_key(), output))
             .collect::<BTreeMap<_, _>>();
         let kept: &replayed::Tables = tables;
-        let replayed = crate::parallel::map(&held, |(index, held)| {
+        let replayed = rawr_import_model::parallel::map(&held, |(index, held)| {
             Some(self.replay_shared(*index, held, &artifacts, metadata, kept))
         })
         .ok_or(Unreplayed::Unanswered)?;
@@ -719,6 +742,9 @@ impl Plan {
             return Err(Unreplayed::Unanswered);
         }
         tables.retain(&self.shared_keys());
+        if !missing.is_empty() {
+            return Err(Unreplayed::Missing(missing.into_boxed_slice()));
+        }
         let mut fragments = Vec::new();
         let mut external = BTreeMap::new();
         let mut settled = Vec::new();
@@ -747,6 +773,9 @@ impl Plan {
                 ..
             } = *held;
             settled.push(crate::bindings::Settled::Read {
+                shared: (self.sharing.staged.as_ref() == Some(bindings))
+                    .then(|| self.sharing.directory(shared).cloned())
+                    .flatten(),
                 directory: bindings.clone(),
                 key: shared.key.to_string(),
                 crate_name: opened.meta.crate_name.clone(),
@@ -856,11 +885,19 @@ impl Plan {
         let demand = self
             .demand
             .iter()
-            .filter(|path| {
-                path.first()
+            .filter(|demanded| {
+                demanded
+                    .path
+                    .first()
                     .is_some_and(|first| aliases.iter().any(|alias| **alias == **first))
             })
-            .map(|path| path.iter().map(ToString::to_string).collect::<Vec<_>>())
+            .map(|demanded| engine::Demanded {
+                path: demanded.path.iter().map(ToString::to_string).collect(),
+                level: match demanded.level {
+                    rawr_import_model::crate_demand::Level::Headers => engine::Level::Headers,
+                    rawr_import_model::crate_demand::Level::Selected => engine::Level::Selected,
+                },
+            })
             .collect::<Vec<_>>();
         let seed = engine::Seed::of(&self.demand, &demand);
         let question = replayed::Question::new(
@@ -1091,8 +1128,38 @@ impl Plan {
         &self.protocol_directory
     }
 
+    /// What a crate macro's expansion runs against in `build`, this plan's
+    /// own build: its selected crates' artifacts bound as the probe binds
+    /// them, with no probe run.
+    pub(crate) fn expansion(
+        self,
+        build: &crate::input::build::Build,
+        graph: &unit::BuildGraph,
+        metadata: &unit::Metadata,
+        limits: &cargo::Limits,
+        budget: &crate::node::GraphBudget,
+    ) -> Result<Expansion> {
+        let probe = self.bind(build, graph, limits, Some(budget))?;
+        Ok(Expansion::of(
+            &probe.selected_target,
+            &probe.dependency_directories,
+            &probe.entries,
+            build.macro_libraries(&metadata.declared_packages()),
+        ))
+    }
+
+    /// The packages whose build scripts the closures of the crates this
+    /// plan extracts run, by package id: their outputs decide the tables.
+    pub(crate) fn script_packages(&self) -> std::collections::BTreeSet<&str> {
+        self.entries
+            .iter()
+            .filter_map(|entry| self.sharing.keys.get(&entry.unit_correlation))
+            .flat_map(|shared| shared.scripts.iter().map(AsRef::as_ref))
+            .collect()
+    }
+
     pub(crate) fn command_target(&mut self) -> Result<PathBuf> {
-        self.allocation.clone_path(&self.target_directory)
+        Ok(self.allocation.clone_path(&self.target_directory)?)
     }
 
     /// Run the probe and capture its outputs. `budget` is the budget of the
@@ -1186,7 +1253,16 @@ impl Plan {
                 return Err(extraction("resolution-inventory", "original graph absent"));
             }
         };
-        let selected = build.selected_artifacts(graph, &mut self.allocation)?;
+        let mut selected = build
+            .selected_artifacts(graph, &mut self.allocation)?
+            .into_vec();
+        // A plan narrowed to the crates with no table probes those alone
+        // (D1153.1): the build's other selected crates are not its units.
+        selected.retain(|artifact| {
+            self.entries
+                .iter()
+                .any(|entry| entry.unit_key.as_ref() == artifact.semantic_key.as_ref())
+        });
         if selected.len() != self.entries.len() {
             return Err(extraction(
                 "selected-artifact-cardinality",
@@ -1479,7 +1555,7 @@ impl Probe {
         graph: &unit::BuildGraph,
         metadata: &unit::Metadata,
         limits: &cargo::Limits,
-        evidence: Option<&process::EvidenceSession>,
+        evidence: Option<&rawr_import_model::classify::instrumentation::EvidenceSession>,
     ) -> Result<Capture> {
         self.validate_outputs_with_inventory(build, graph, metadata, limits, evidence, None)
     }
@@ -1490,7 +1566,7 @@ impl Probe {
         graph: &unit::BuildGraph,
         metadata: &unit::Metadata,
         limits: &cargo::Limits,
-        evidence: Option<&process::EvidenceSession>,
+        evidence: Option<&rawr_import_model::classify::instrumentation::EvidenceSession>,
         inventory: Option<(&Path, &resolution::bundle::Inventory<'_>)>,
     ) -> Result<Capture> {
         let expansion = Expansion::of(
@@ -1601,10 +1677,10 @@ impl Probe {
         // were sealed; every check below reads only their handshakes.
         let deferred = inventory.is_some() && evidence.is_none();
         let decoded = match evidence {
-            Some(evidence) => evidence
-                .observe_inline(process::EvidenceInlineStage::Decode, || {
-                    protocol::decode_accounted(&document, limits, &mut allocation)
-                })?,
+            Some(evidence) => evidence.observe_inline(
+                rawr_import_model::classify::instrumentation::EvidenceInlineStage::Decode,
+                || protocol::decode_accounted(&document, limits, &mut allocation),
+            )?,
             None if deferred => protocol::decode_handshakes(&document)?,
             None => protocol::decode_accounted(&document, limits, &mut allocation)?,
         };
@@ -1862,8 +1938,9 @@ impl Probe {
 /// came from (#672), so a table is read only under the build-script outputs
 /// it was made under: this nightly's, which `<key>.scripts` records beside
 /// a table the driver wrote. A table made under others is dropped, and a
-/// settled one is named only when its entry was made under these. Nothing
-/// is copied. Best effort: a table that is not there is extracted.
+/// settled one is named only when its entry was made under these, as
+/// publication compares them (`bindings::made_under`). Nothing is copied.
+/// Best effort: a table that is not there is extracted.
 fn seed(
     reuse: &Path,
     sharing: &mut Sharing,
@@ -1905,7 +1982,8 @@ fn seed(
         let (Some(outputs), Some(bindings)) = (outputs, sharing.directory(shared)) else {
             continue;
         };
-        if crate::bindings::meta(bindings, &shared.key).is_some_and(|meta| meta.scripts == outputs)
+        if crate::bindings::meta(bindings, &shared.key)
+            .is_some_and(|meta| crate::bindings::made_under(&meta.scripts, &outputs))
         {
             kept.insert(
                 shared.key.clone(),
@@ -2044,7 +2122,7 @@ impl Capture {
     /// The invocation each sidecar's handshake names, in canonical order:
     /// what a graph of this capture holds beside its API, read without
     /// decoding any sidecar's body (#1787).
-    pub(super) fn invocations(&mut self) -> Result<Vec<crate::api::Invocation>> {
+    pub(super) fn invocations(&mut self) -> Result<Vec<rawr_import_model::api::Invocation>> {
         let allocation = &mut self.invocations.allocation;
         let mut invocations = Vec::new();
         allocation.reserve(&mut invocations, self.document.fragments.len())?;
@@ -2337,12 +2415,12 @@ impl Sidecars {
     /// read on a core of its own. `None` when a sidecar changed since
     /// capture or is not a handshake followed by a body.
     pub(crate) fn semantic(&self) -> Option<Vec<(Vec<u8>, [u8; 32])>> {
-        self.semantic_on(crate::parallel::workers())
+        self.semantic_on(rawr_import_model::parallel::workers())
     }
 
     /// [`semantic`](Self::semantic) on at most `workers` threads.
     fn semantic_on(&self, workers: usize) -> Option<Vec<(Vec<u8>, [u8; 32])>> {
-        let (sidecars, _) = crate::parallel::try_map_with_on(
+        let (sidecars, _) = rawr_import_model::parallel::try_map_with_on(
             workers,
             &self.0,
             || (),
@@ -2623,7 +2701,7 @@ fn run_nonce(
     frame(&mut bytes, graph.as_bytes(), allocation)?;
     frame(&mut bytes, compiler_commit.as_bytes(), allocation)?;
     frame(&mut bytes, target.as_bytes(), allocation)?;
-    allocation.hex(Sha256::digest(&bytes))
+    Ok(allocation.hex(Sha256::digest(&bytes))?)
 }
 
 fn create_directory(path: &Path, field: &'static str) -> Result<()> {
@@ -2906,8 +2984,7 @@ fn artifact_graph_error(source: crate::node::Error) -> Error {
 }
 
 fn read_bounded_accounted(path: &Path, allocation: &mut Allocation) -> Result<Box<[u8]>> {
-    let result = read_bounded_with_graph(path, Some(&mut *allocation));
-    result.map_err(|error| allocation.failure(error))
+    read_bounded_with_graph(path, Some(&mut *allocation))
 }
 
 fn read_attempts(path: &Path, allocation: &mut Allocation) -> Result<Box<[u8]>> {
@@ -3249,7 +3326,7 @@ mod tests {
         // Terminal only through a genuine cause: a latched account owns no path.
         assert!(matches!(
             paths(&mut Allocation::refused()),
-            Err(Error::Node { operation, .. })
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
     }
@@ -3269,7 +3346,7 @@ mod tests {
         // Terminal only through a genuine cause: a latched account reads nothing.
         assert!(matches!(
             super::read_attempts(&path, &mut Allocation::refused()),
-            Err(Error::Node { operation, .. })
+            Err(Error::Api(rawr_import_model::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         fs::remove_file(path).unwrap();
@@ -3606,7 +3683,10 @@ mod tests {
     /// Sidecar documents append and read without a JSON bound.
     #[test]
     fn sidecar_documents_append_and_read_unbounded() {
-        assert_eq!(crate::process::CAPTURE_BYTES, 256 * 1024 * 1024);
+        assert_eq!(
+            rawr_import_vocabulary::limits::process::CAPTURE_BYTES,
+            256 * 1024 * 1024
+        );
         let mut allocation = Allocation::new(&Limits::standard());
         let mut bytes = Vec::new();
         append(&mut bytes, b"]}", &mut allocation).expect("the document appends");

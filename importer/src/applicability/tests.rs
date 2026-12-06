@@ -1,17 +1,17 @@
 use std::path::{Path, PathBuf};
 
 use super::{call, inventory, resolve, scope, Catalog};
-use crate::api::model;
 use crate::cargo::config::{Dependency, Environment};
 use crate::cargo::{Limits, Request};
-use crate::classify::representability::convert;
 use crate::extract::Policy;
 use crate::process::{test_launch, Native};
+use rawr_import_vocabulary::api::model;
+use rawr_import_vocabulary::classify::representability::convert;
 
 #[test]
 fn independent_facts_prove_closed_obligations_without_any_child_process() {
     let mut lane = crate::store::test_lane();
-    crate::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/independent-proof");
@@ -358,7 +358,7 @@ pub(super) fn capture(
 #[test]
 fn a_capture_splits_its_exports_into_one_entry_per_crate() {
     let mut lane = crate::store::test_lane();
-    crate::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/split-entries");
@@ -410,7 +410,7 @@ fn a_capture_splits_its_exports_into_one_entry_per_crate() {
 #[test]
 fn a_capture_keeps_signed_constants_and_lists_unread_implementations_as_unsupported() {
     let mut lane = crate::store::test_lane();
-    crate::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/constant-headers");
@@ -475,10 +475,10 @@ fn a_capture_keeps_signed_constants_and_lists_unread_implementations_as_unsuppor
 
 #[test]
 fn lowering_calls_prove_from_their_lexical_import_paths() {
-    use crate::surface::application::Call;
+    use rawr_import_vocabulary::surface::application::Call;
 
     let mut lane = crate::store::test_lane();
-    crate::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/lexical-calls");
@@ -578,7 +578,7 @@ fn lowering_calls_prove_from_their_lexical_import_paths() {
 #[test]
 fn a_capture_and_a_promotion_leave_one_copy_of_each_entry() {
     let mut lane = crate::store::test_lane();
-    crate::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/one-copy");

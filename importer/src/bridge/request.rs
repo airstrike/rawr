@@ -6,12 +6,13 @@
 /// ([`drift`], [`misread`], [`unwritable`]), never one of these (#538, D664).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("{0}")]
-    Node(#[source] Box<crate::node_parts::Error>),
+    Node(#[source] Box<crate::node::Error>),
     #[error("{0}")]
     Native(#[from] crate::Error),
     #[error(transparent)]
-    Surface(#[from] crate::surface::Error),
+    Surface(#[from] rawr_import_model::surface::Error),
     #[error("{resource} exceeded limit {limit} with observed size {actual}")]
     Limit {
         resource: &'static str,
@@ -31,6 +32,7 @@ impl Error {
     #[must_use]
     pub fn is_stale(&self) -> bool {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node(error) => error.is_stale(),
             Self::Native(error) => error.is_stale(),
             Self::Surface(_) | Self::Limit { .. } | Self::Allocation | Self::Unwritten(_) => false,
@@ -42,7 +44,7 @@ impl Error {
 /// rawr bug can cause it, so it panics naming the invariant.
 /// Inside a [`trial`], it is that render's [`Error::Unwritten`] instead.
 #[track_caller]
-pub(crate) fn drift(field: &'static str) -> Error {
+pub fn drift(field: &'static str) -> Error {
     if TRIAL.get() {
         return Error::Unwritten(field);
     }
@@ -57,7 +59,7 @@ thread_local! {
 /// `render`, of what the runner may have no Rust for, as a crate trait's
 /// stand-in whose methods' types no program chose (#2698): a type it
 /// can't write is its `Err(Error::Unwritten(..))`, not a rawr bug.
-pub(crate) fn trial<T>(render: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+pub fn trial<T>(render: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     let outer = TRIAL.replace(true);
     let rendered = render();
     TRIAL.set(outer);
@@ -67,13 +69,13 @@ pub(crate) fn trial<T>(render: impl FnOnce() -> Result<T, Error>) -> Result<T, E
 /// rawr can't read back the runner's Cargo.toml or Cargo.lock that it and
 /// Cargo wrote: only a rawr bug can cause it.
 #[track_caller]
-pub(crate) fn misread(reason: impl std::fmt::Display) -> Error {
+pub fn misread(reason: impl std::fmt::Display) -> Error {
     panic!("cannot read back the runner's Cargo.toml or Cargo.lock: {reason}")
 }
 
 /// Writing the runner's source in memory failed, which only a rawr bug
 /// can cause.
 #[track_caller]
-pub(crate) fn unwritable(error: impl std::fmt::Display) -> Error {
+pub fn unwritable(error: impl std::fmt::Display) -> Error {
     panic!("cannot write the runner's generated source in memory: {error}")
 }

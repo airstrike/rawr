@@ -83,7 +83,7 @@ const releaseOf = (sha) => {
 const tool = (name, args = ["--version"]) => run(name, args)?.split("\n")[0] ?? "not installed";
 const driver = tool("rawr-import-driver");
 const driverProtocol = driver.split(" ")[2];
-const mainProtocol = /const PROTOCOL_SCHEMA: u32 = (\d+);/.exec(readFileSync(new URL("../importer/src/driver.rs", import.meta.url), "utf8"))?.[1];
+const mainProtocol = /const PROTOCOL_SCHEMA: u32 = (\d+);/.exec(readFileSync(new URL("../importer/driver/src/main.rs", import.meta.url), "utf8"))?.[1];
 
 const todo = await fetchText("https://rawr.airstrike.fyi/todo");
 // The header's meta block: "Updated <b>date</b> ... <b>version</b>".

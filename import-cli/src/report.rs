@@ -2,16 +2,16 @@
 
 use std::path::Path;
 
-use rawr::diagnostic;
+use rawr_runtime::diagnostic;
 
 /// The report of a package that did not load or check, or one saying its
 /// exact evidence could not be kept.
 #[must_use]
-pub fn package(error: &rawr::package::Error, fallback: diagnostic::Source) -> diagnostic::Report {
+pub fn package(error: &rawr_package::Error, fallback: diagnostic::Source) -> diagnostic::Report {
     error.report().unwrap_or_else(|report_error| {
         report(
             diagnostic::code::ENVIRONMENT_DIAGNOSTIC,
-            format!("cannot report the package's error: {report_error}"),
+            error.unplaced(&report_error),
             Some(fallback),
         )
     })
@@ -139,7 +139,7 @@ fn shown(file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{failure, Task};
-    use rawr::diagnostic;
+    use rawr_runtime::diagnostic;
 
     /// An internal failure reads as rustc's own: an `error:` headline that
     /// says what rawr was doing for which file, and the detail in a note.

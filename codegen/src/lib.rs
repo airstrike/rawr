@@ -3,6 +3,7 @@
 //! # Export an Entire Rust Module to a Rawr `Module`
 //!
 //! ```
+//! use rawr_package::Compiler;
 //! use rawr::{Engine, EvalAltResult, FLOAT};
 //! use rawr::plugin::*;
 //!
@@ -13,11 +14,11 @@
 //!     }
 //! }
 //!
-//! # fn main() -> Result<(), Box<EvalAltResult>> {
+//! # fn main() -> Result<(), rawr_package::eval::Error> {
 //! let mut engine = Engine::new();
 //! engine.register_global_module(exported_module!(advanced_math).into());
 //!
-//! assert_eq!(engine.eval::<FLOAT>("euclidean_distance(0.0, 1.0, 0.0, 42.0)")?, 41.0);
+//! assert_eq!(Compiler::new(&engine).eval::<FLOAT>("euclidean_distance(0.0, 1.0, 0.0, 42.0)")?, 41.0);
 //! #   Ok(())
 //! # }
 //! ```
@@ -42,6 +43,7 @@ mod test;
 /// # Usage
 ///
 /// ```
+/// # use rawr_package::Compiler;
 /// # use rawr::{Engine, Module, EvalAltResult};
 /// use rawr::plugin::*;
 ///
@@ -51,14 +53,14 @@ mod test;
 ///     pub fn bar() -> i64 { 21 }
 /// }
 ///
-/// # fn main() -> Result<(), Box<EvalAltResult>> {
+/// # fn main() -> Result<(), rawr_package::eval::Error> {
 /// let mut engine = Engine::new();
 ///
 /// let module = exported_module!(my_plugin_module);
 ///
 /// engine.register_global_module(module.into());
 ///
-/// assert_eq!(engine.eval::<i64>("foo(bar())")?, 42);
+/// assert_eq!(Compiler::new(&engine).eval::<i64>("foo(bar())")?, 42);
 /// # Ok(())
 /// # }
 /// ```
@@ -82,6 +84,7 @@ pub fn export_module(args: TokenStream, input: TokenStream) -> TokenStream {
 /// # Usage
 ///
 /// ```
+/// # use rawr_package::Compiler;
 /// # use rawr::{Engine, Module, EvalAltResult};
 /// use rawr::plugin::*;
 ///
@@ -91,14 +94,14 @@ pub fn export_module(args: TokenStream, input: TokenStream) -> TokenStream {
 ///     pub fn bar() -> i64 { 21 }
 /// }
 ///
-/// # fn main() -> Result<(), Box<EvalAltResult>> {
+/// # fn main() -> Result<(), rawr_package::eval::Error> {
 /// let mut engine = Engine::new();
 ///
 /// let module = exported_module!(my_plugin_module);
 ///
 /// engine.register_global_module(module.into());
 ///
-/// assert_eq!(engine.eval::<i64>("foo(bar())")?, 42);
+/// assert_eq!(Compiler::new(&engine).eval::<i64>("foo(bar())")?, 42);
 /// # Ok(())
 /// # }
 /// ```
@@ -127,6 +130,7 @@ pub fn exported_module(module_path: TokenStream) -> TokenStream {
 /// # Usage
 ///
 /// ```
+/// # use rawr_package::Compiler;
 /// # use rawr::{Engine, Module, EvalAltResult};
 /// use rawr::plugin::*;
 ///
@@ -136,7 +140,7 @@ pub fn exported_module(module_path: TokenStream) -> TokenStream {
 ///     pub fn bar() -> i64 { 21 }
 /// }
 ///
-/// # fn main() -> Result<(), Box<EvalAltResult>> {
+/// # fn main() -> Result<(), rawr_package::eval::Error> {
 /// let mut engine = Engine::new();
 ///
 /// let mut module = Module::new();
@@ -144,7 +148,7 @@ pub fn exported_module(module_path: TokenStream) -> TokenStream {
 ///
 /// engine.register_global_module(module.into());
 ///
-/// assert_eq!(engine.eval::<i64>("foo(bar())")?, 42);
+/// assert_eq!(Compiler::new(&engine).eval::<i64>("foo(bar())")?, 42);
 /// # Ok(())
 /// # }
 /// ```
@@ -193,7 +197,7 @@ pub fn export_fn(args: TokenStream, input: TokenStream) -> TokenStream {
     }
 
     // This function is deprecated and does not have custom root support
-    let root: Path = syn::parse_quote!(::rawr);
+    let root: Path = syn::parse_quote!(::rawr_runtime);
 
     output.extend(function_def.generate(&root));
     TokenStream::from(output)
@@ -231,7 +235,7 @@ pub fn register_exported_fn(args: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn set_exported_fn(args: TokenStream) -> TokenStream {
     // This function is deprecated and does not have custom root support
-    let root: Path = syn::parse_quote!(::rawr);
+    let root: Path = syn::parse_quote!(::rawr_runtime);
 
     match crate::register::parse_register_macro(args) {
         Ok((module_expr, export_name, rust_mod_path)) => {
@@ -265,7 +269,7 @@ pub fn set_exported_fn(args: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn set_exported_global_fn(args: TokenStream) -> TokenStream {
     // This function is deprecated and does not have custom root support
-    let root: Path = syn::parse_quote!(::rawr);
+    let root: Path = syn::parse_quote!(::rawr_runtime);
 
     match crate::register::parse_register_macro(args) {
         Ok((module_expr, export_name, rust_mod_path)) => {
@@ -298,31 +302,32 @@ pub fn set_exported_global_fn(args: TokenStream) -> TokenStream {
 ///
 /// ```
 /// #[derive(Clone)]
-/// #[rawr::export]
+/// #[rawr_runtime::export]
 /// pub struct Order {
 ///     pub customer: String,
 ///     pub items: i64,
 /// }
 ///
-/// #[rawr::export]
+/// #[rawr_runtime::export]
 /// impl Order {
 ///     pub fn add(&mut self, n: i64) {
 ///         self.items += n;
 ///     }
 /// }
 ///
-/// #[rawr::export]
+/// #[rawr_runtime::export]
 /// fn tax_rate(state: &str) -> f64 {
 ///     if state == "NY" { 0.08875 } else { 0.0 }
 /// }
 ///
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr_package::eval::Error> {
+/// # use rawr_package::Compiler;
 /// let mut shop = rawr::Exports::new("shop");
 /// shop.add::<Order>().add::<tax_rate>();
 /// let mut engine = rawr::Engine::new();
 /// engine.export(shop)?;
 ///
-/// let ast = engine.compile(
+/// let ast = Compiler::new(&engine).compile(
 ///     "use shop::{tax_rate, Order};
 ///      fn more(mut order: Order) -> i64 { order.add(2); order.items }",
 /// )?;
@@ -336,7 +341,7 @@ pub fn set_exported_global_fn(args: TokenStream) -> TokenStream {
 pub fn export(args: TokenStream, input: TokenStream) -> TokenStream {
     let args: proc_macro2::TokenStream = args.into();
     if !args.is_empty() {
-        return syn::Error::new(args.span(), "`#[rawr::export]` takes no arguments")
+        return syn::Error::new(args.span(), "`#[rawr_runtime::export]` takes no arguments")
             .to_compile_error()
             .into();
     }

@@ -3,10 +3,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rawr::reload::source;
 use rawr_cli::color;
 use rawr_import::{process::resident, supervisor::snapshot::attempt::Scope};
+use rawr_package::reload::source;
 
+mod reread;
+
+pub use reread::Base;
 #[cfg(test)]
 mod tests;
 
@@ -23,13 +26,13 @@ mod tests;
 #[derive(Clone, Eq, PartialEq)]
 pub struct Manifests(
     Box<[(PathBuf, Box<str>)]>,
-    Option<rawr::package::Shape>,
+    Option<rawr_package::Shape>,
     Option<Box<str>>,
-    Option<Arc<rawr_import::uses::Uses>>,
+    Option<Arc<rawr_import_model::uses::Uses>>,
 );
 
 impl Manifests {
-    pub fn from_graph(graph: &rawr::package::Graph) -> Self {
+    pub fn from_graph(graph: &rawr_package::Graph) -> Self {
         Self(
             graph
                 .entry_package()
@@ -45,7 +48,7 @@ impl Manifests {
 
     /// These manifests, whose native build's check recorded `uses`.
     #[must_use]
-    pub fn with_uses(mut self, uses: Option<rawr_import::uses::Uses>) -> Self {
+    pub fn with_uses(mut self, uses: Option<rawr_import_model::uses::Uses>) -> Self {
         self.3 = uses.map(Arc::new);
         self
     }
@@ -55,8 +58,8 @@ impl Manifests {
     /// a build with no record of them, by the shape alone.
     fn native_change(
         &self,
-        shape: &rawr::package::Shape,
-        next: &rawr::package::Shape,
+        shape: &rawr_package::Shape,
+        next: &rawr_package::Shape,
     ) -> Option<String> {
         match &self.3 {
             Some(uses) => shape.used_change(next, uses),
@@ -193,11 +196,11 @@ impl Reason {
 /// unwatched. A change there is a build's own write, never a save.
 pub(crate) fn native_inputs(
     project: &std::path::Path,
-    watch: impl IntoIterator<Item = rawr_import::input::proof::Watch>,
+    watch: impl IntoIterator<Item = rawr_import_model::input::proof::Watch>,
 ) -> source::Inputs {
     source::Inputs::imported(watch)
-        .outside(&rawr_import::location::outputs_here(project))
-        .with_checkouts(&rawr_import::location::checkouts_here())
+        .outside(&rawr_location::outputs_here(project))
+        .with_checkouts(&rawr_location::checkouts_here())
 }
 
 /// What a resident save watches: the running native build's inputs,
@@ -205,7 +208,13 @@ pub(crate) fn native_inputs(
 /// save. A save that changes only a marked source's text joins, encodes and
 /// stages nothing again (#1604).
 #[derive(Default)]
-pub(super) struct Watched(Option<Native>);
+pub(super) struct Watched {
+    native: Option<Native>,
+    /// The program the runner last ran against the build its proof names,
+    /// started or swapped in, which a save that changes only the program's
+    /// sources starts from (D1152.1).
+    saved: Option<(rawr_import::input::fingerprint::Fingerprint, reread::Saved)>,
+}
 
 /// One native generation's inputs and the last join with them.
 struct Native {
@@ -224,8 +233,24 @@ struct Joined {
 }
 
 impl Watched {
+    /// What a runner of the build `proof` names watches once it runs
+    /// `base`, which `inputs` watch and it observes as `observation`: the
+    /// first save after a start or a preparation starts from it.
+    pub(super) fn ran(
+        proof: rawr_import::input::fingerprint::Fingerprint,
+        base: Base,
+        inputs: Arc<source::Inputs>,
+        observation: Arc<[u8]>,
+    ) -> Self {
+        Self {
+            native: None,
+            saved: Some((proof, reread::Saved::new(base, inputs, observation))),
+        }
+    }
+
     /// The native inputs of the build `proof` names, derived from `watch`
-    /// unless these are its own and no native event came since.
+    /// unless these are its own and no native event came since. A native
+    /// event, or another build, drops the saved program.
     fn native<I>(
         &mut self,
         proof: rawr_import::input::fingerprint::Fingerprint,
@@ -234,16 +259,57 @@ impl Watched {
         watch: impl FnOnce() -> Result<I, crate::native::Error>,
     ) -> Result<&mut Native, crate::native::Error>
     where
-        I: Iterator<Item = rawr_import::input::proof::Watch>,
+        I: Iterator<Item = rawr_import_model::input::proof::Watch>,
     {
-        if !current || self.0.as_ref().is_none_or(|native| native.proof != proof) {
-            self.0 = Some(Native {
+        if !current
+            || self
+                .saved
+                .as_ref()
+                .is_some_and(|(saved, _)| *saved != proof)
+        {
+            self.saved = None;
+        }
+        if !current
+            || self
+                .native
+                .as_ref()
+                .is_none_or(|native| native.proof != proof)
+        {
+            self.native = Some(Native {
                 proof,
                 inputs: native_inputs(project, watch()?),
                 joined: None,
             });
         }
-        Ok(self.0.as_mut().expect("derived above"))
+        Ok(self.native.as_mut().expect("derived above"))
+    }
+
+    /// The last program run against the build `proof` names.
+    fn saved(
+        &self,
+        proof: &rawr_import::input::fingerprint::Fingerprint,
+    ) -> Option<&reread::Saved> {
+        self.saved
+            .as_ref()
+            .filter(|(saved, _)| saved == proof)
+            .map(|(_, saved)| saved)
+    }
+
+    /// Keep `saved`, swapped in against the build `proof` names.
+    fn keep(&mut self, proof: &rawr_import::input::fingerprint::Fingerprint, saved: reread::Saved) {
+        self.saved = Some((*proof, saved));
+    }
+
+    /// Keep `snapshot`, the last save's read again and swapped in against
+    /// the build `proof` names.
+    fn keep_snapshot(
+        &mut self,
+        proof: &rawr_import::input::fingerprint::Fingerprint,
+        snapshot: source::Snapshot,
+    ) {
+        if let Some((_, saved)) = self.saved.as_mut().filter(|(saved, _)| saved == proof) {
+            saved.set_snapshot(snapshot);
+        }
     }
 }
 
@@ -351,15 +417,15 @@ pub(super) struct Work {
 
 impl Work {
     /// What this process has done so far, its parses through `cells`.
-    pub(super) fn now(cells: &rawr::package::Cells) -> Self {
+    pub(super) fn now(cells: &rawr_package::Cells) -> Self {
         Self {
             parsed: cells.counts().parsed,
             api: rawr_import::progress::work(),
-            registered: rawr::Engine::registered_facades(),
+            registered: rawr_runtime::Engine::registered_facades(),
             roots: rawr_watch::derived_roots(),
-            compared: rawr::package::compare_reads(),
-            loads: rawr::package::Graph::loads(),
-            resolved: rawr_import::location::resolutions(),
+            compared: rawr_package::compare_reads(),
+            loads: rawr_package::Graph::loads(),
+            resolved: rawr_location::resolutions(),
         }
     }
 
@@ -372,14 +438,14 @@ impl Work {
         }
         rawr_import::process::say(format_args!(
             "rawr-import: a save compare-read {} copies, loaded the program {} times, resolved the Rawr directory {} times",
-            rawr::package::compare_reads() - self.compared,
-            rawr::package::Graph::loads() - self.loads,
-            rawr_import::location::resolutions() - self.resolved,
+            rawr_package::compare_reads() - self.compared,
+            rawr_package::Graph::loads() - self.loads,
+            rawr_location::resolutions() - self.resolved,
         ));
     }
 
     /// With `RAWR_VERBOSE`, say what the save since `self` did.
-    pub(super) fn tell(self, cells: &rawr::package::Cells) {
+    pub(super) fn tell(self, cells: &rawr_package::Cells) {
         if !rawr_cli::cells::verbose() {
             return;
         }
@@ -406,7 +472,7 @@ pub(super) enum Attempt {
     Prepare(
         Option<rawr_watch::StagedInputs>,
         Reason,
-        Box<rawr::package::Graph>,
+        Box<rawr_package::Graph>,
     ),
     /// The running program can't take the save, for this reason (D553.6):
     /// it restarts from the save, with no preparation first, and the save's
@@ -418,7 +484,7 @@ pub(super) enum Attempt {
 /// new process of that runner starts the program from when the program
 /// restarts, with no check and no native build (D553.6).
 pub(super) struct Respawn {
-    snapshot: rawr_import::supervisor::snapshot::Bytes,
+    snapshot: rawr_import_model::supervisor::snapshot::Bytes,
     observation: Arc<[u8]>,
 }
 
@@ -427,7 +493,7 @@ impl Respawn {
     /// runner compiled against its own build in the full preparation's
     /// route (#1761).
     pub(super) const fn new(
-        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        snapshot: rawr_import_model::supervisor::snapshot::Bytes,
         observation: Arc<[u8]>,
     ) -> Self {
         Self {
@@ -443,8 +509,14 @@ impl Respawn {
         self,
         lane: &mut super::Lane,
         unchanged: Option<rawr_watch::native::Unchanged>,
-    ) -> Result<rawr_import::supervisor::GenerationKey, crate::native::Error> {
-        lane.respawn(self.snapshot, &self.observation, unchanged)
+    ) -> Result<rawr_import_model::supervisor::GenerationKey, crate::native::Error> {
+        // The runner's rounds may have grown what runs from source as they
+        // compiled the save: the new process reads those records.
+        let snapshot = self
+            .snapshot
+            .carried_now()
+            .map_err(|error| crate::native::Error::Process(error.into()))?;
+        lane.respawn(snapshot, &self.observation, unchanged)
     }
 }
 
@@ -454,23 +526,45 @@ pub(super) fn attempt(
     adapter: &mut rawr_watch::Adapter,
     watch_request: &rawr::reload::scheduler::Request,
     started: Option<rawr_import::process::hot::Started>,
-    revision: rawr_import::supervisor::Revision,
-    target: &rawr::project::Target,
+    revision: rawr_import_model::supervisor::Revision,
+    target: &rawr_resolve::project::Target,
     baseline: &Manifests,
     native_baseline: &rawr_watch::native::Baseline,
     refresh_required: bool,
     watched: &mut Watched,
     scope: &Scope,
-    parser: &rawr::Engine,
-    cells: &rawr::package::Cells,
-    answers: &mut rawr::project::cargo::Answers,
-    diagnostic: &rawr::diagnostic::Source,
-) -> Result<Attempt, rawr::diagnostic::Report> {
+    parser: &rawr_runtime::Engine,
+    cells: &rawr_package::Cells,
+    answers: &mut rawr_resolve::project::cargo::Answers,
+    diagnostic: &rawr_runtime::diagnostic::Source,
+) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
     let native_change = adapter.resident_change(native_baseline);
     let native_current = native_change.is_none();
+    // A save that changes only the program's sources compiles the last
+    // swapped save's snapshot with their texts, and loads no program
+    // (D1152.1).
+    let started = match started {
+        Some(started) if native_current && !refresh_required => {
+            match reread::attempt(
+                lane,
+                adapter,
+                watch_request,
+                native_baseline,
+                started,
+                revision,
+                watched,
+                scope,
+                diagnostic,
+            )? {
+                reread::Reread::Settled(attempt) => return Ok(attempt),
+                reread::Reread::Load(started) => started,
+            }
+        }
+        started => started,
+    };
     let capture = (|| {
         let mut load = || {
-            rawr::package::Graph::load_with_cells(parser, target, cells, answers)
+            rawr_package::Graph::load_with_cells(parser, target, cells, answers)
                 .map_err(|error| crate::report::package(&error, diagnostic.clone()))
         };
         let mut graph = load()?;
@@ -512,15 +606,29 @@ pub(super) fn attempt(
             .join(source::Inputs::from_graph(&graph))
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
         let observation = Arc::clone(&joined.observation);
+        let inputs = Arc::clone(&joined.inputs);
         // Register before the initial source check; this preserves complete
         // current+staged watch coverage throughout candidate work.
         let staged = adapter
-            .prepare_inputs(Arc::clone(&joined.inputs))
+            .prepare_inputs(Arc::clone(&inputs))
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
         let freshness = scope
             .observe(&bytes)
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
-        Ok((bytes, freshness, observation, staged, reason, loaded))
+        let saved = reread::Saved::new(
+            reread::Base::new(snapshot, &loaded),
+            inputs,
+            Arc::clone(&observation),
+        );
+        Ok((
+            bytes,
+            freshness,
+            observation,
+            staged,
+            reason,
+            loaded,
+            (proof, saved),
+        ))
     })();
     let captured = match capture {
         Ok(captured) => captured,
@@ -533,7 +641,7 @@ pub(super) fn attempt(
             return Err(error);
         }
     };
-    let (bytes, freshness, observation, staged, reason, loaded) = captured;
+    let (bytes, freshness, observation, staged, reason, loaded, (proof, saved)) = captured;
     if !adapter.is_current(watch_request) {
         lane.cancel_compile(started)
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
@@ -577,6 +685,7 @@ pub(super) fn attempt(
                     color::label(color::Level::Warning)
                 ));
             }
+            watched.keep(&proof, saved);
             Ok(Attempt::Swapped(Respawn {
                 snapshot: bytes,
                 observation,
@@ -607,7 +716,7 @@ pub(super) fn attempt(
         _ if !adapter.is_current(watch_request) => Ok(Attempt::Settled),
         // The error the runner's compile found, in its own file, as the
         // owner's own compile reports it (#397).
-        resident::Outcome::Source(report) => Err(rawr::diagnostic::Report::decode(&report)
+        resident::Outcome::Source(report) => Err(rawr_runtime::diagnostic::Report::decode(&report)
             .unwrap_or_else(|error| super::framework(error, diagnostic.clone()))),
         resident::Outcome::Resource(reason) => Err(super::framework(reason, diagnostic.clone())),
     }
@@ -619,8 +728,8 @@ pub(super) fn attempt(
 fn obsolete(
     adapter: &mut rawr_watch::Adapter,
     request: &rawr::reload::scheduler::Request,
-    diagnostic: &rawr::diagnostic::Source,
-) -> Result<Attempt, rawr::diagnostic::Report> {
+    diagnostic: &rawr_runtime::diagnostic::Source,
+) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
     if adapter.is_current(request) {
         adapter
             .observe(std::time::Instant::now())
@@ -633,8 +742,8 @@ fn failed(
     error: crate::native::Error,
     adapter: &mut rawr_watch::Adapter,
     request: &rawr::reload::scheduler::Request,
-    diagnostic: &rawr::diagnostic::Source,
-) -> Result<Attempt, rawr::diagnostic::Report> {
+    diagnostic: &rawr_runtime::diagnostic::Source,
+) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
     use crate::native::Error;
     use rawr_import::process::RunnerError;
     // The runner's own watcher revoked the commit: same race as `obsolete`.

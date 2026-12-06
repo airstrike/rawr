@@ -23,6 +23,14 @@ fn edit(path: &Path, from: &str, to: &str) {
     fs::write(path, text.replace(from, to)).unwrap();
 }
 
+/// Whether `text` holds the word `error`, as a diagnostic writes it: the
+/// progress lines name crates such as `thiserror`, which is none.
+fn names_error(text: &str) -> bool {
+    let ident = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    text.match_indices("error")
+        .any(|(at, _)| !text[..at].ends_with(ident))
+}
+
 const DRAW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tui-draw");
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/tui/src");
 
@@ -300,6 +308,44 @@ impl Screen {
     }
 }
 
+/// The events that end what the program drew: a save that failed, a
+/// program that restarts, and one that ended.
+const STOPS: [&str; 3] = ["failed", "restarting", "ended"];
+
+/// How the events file writes `event`.
+fn told(event: &str) -> String {
+    format!("\"event\":\"{event}\"")
+}
+
+/// The lines of the events `text` that are stops.
+fn stops(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| STOPS.iter().any(|stop| line.contains(&told(stop))))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A restart and an end stop a wait for the screen, as a failed save
+/// does: the program that drew it is gone.
+#[test]
+fn a_restart_and_an_end_stop_a_wait_as_a_failure_does() {
+    let text = [
+        r#"{"event":"running"}"#,
+        r#"{"event":"swapped"}"#,
+        r#"{"event":"failed","rendered":"error"}"#,
+        r#"{"event":"queued"}"#,
+        r#"{"event":"restarting","reason":"the program panicked after a save"}"#,
+        r#"{"event":"ended","status":101}"#,
+    ]
+    .join("\n");
+    let stops = stops(&text);
+    let events = stops
+        .iter()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["event"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(events, ["failed", "restarting", "ended"]);
+}
+
 /// `rawr-import run` at a pseudo-terminal, as a shell runs it.
 struct Terminal {
     child: Child,
@@ -308,6 +354,9 @@ struct Terminal {
     screen: Arc<Mutex<Screen>>,
     /// The `RAWR_MCP_EVENTS` file the run writes.
     events: PathBuf,
+    /// How many of the run's stops the test waited for
+    /// ([`Terminal::told`]): any other fails a wait at once.
+    heard: usize,
 }
 
 impl Terminal {
@@ -369,7 +418,15 @@ impl Terminal {
             slave,
             screen,
             events,
+            heard: 0,
         }
+    }
+
+    /// The run's stops, each its event's line: a save that failed, a
+    /// program that restarts, and one that ended. Each ends what the
+    /// program drew, so a wait for anything else fails at one.
+    fn stops(&self) -> Vec<String> {
+        stops(&fs::read_to_string(&self.events).unwrap_or_default())
     }
 
     fn keys(&self, keys: &[u8]) {
@@ -402,9 +459,16 @@ impl Terminal {
     }
 
     /// Wait until `accept` holds for the screen. A terminal that closes
-    /// first fails the test.
+    /// first fails the test, and so does a stop the test didn't wait for
+    /// ([`Terminal::stops`]), with its event.
     fn until(&self, what: &str, accept: impl Fn(&Screen) -> bool) {
         loop {
+            if let Some(stop) = self.stops().get(self.heard) {
+                panic!(
+                    "the run stopped before {what}:\n{stop}\nthe main screen's text:\n{}",
+                    self.main_text()
+                );
+            }
             {
                 let screen = self.screen.lock().unwrap();
                 if accept(&screen) {
@@ -427,13 +491,22 @@ impl Terminal {
         })
     }
 
-    /// Wait for the run to tell `event` in its events. A run that exits
-    /// first fails the test.
+    /// Wait for the run to tell `event` in its events. A stop is the next
+    /// one the test hasn't waited for, and any other stop there fails the
+    /// test, as does a run that exits first.
     fn told(&mut self, event: &str) {
-        let told = format!("\"event\":\"{event}\"");
+        let told = told(event);
         loop {
             let text = fs::read_to_string(&self.events).unwrap_or_default();
-            if text.contains(&told) {
+            if !STOPS.contains(&event) && text.contains(&told) {
+                return;
+            }
+            if let Some(stop) = self.stops().get(self.heard) {
+                assert!(
+                    stop.contains(&told),
+                    "the run stopped before `{event}`:\n{stop}"
+                );
+                self.heard += 1;
                 return;
             }
             assert!(
@@ -471,7 +544,8 @@ impl Terminal {
         nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group), signal).unwrap();
     }
 
-    fn ended(&self, times: usize) {
+    fn ended(&mut self, times: usize) {
+        self.told("ended");
         self.until("the program's end", |screen| {
             screen.main.matches("a save runs it again").count() >= times
         });
@@ -487,9 +561,9 @@ impl Drop for Terminal {
 
 /// D534.6's terminal acceptance, in a pseudo-terminal: a body edit
 /// repaints with no key pressed and keeps the selection; a failing save
-/// writes nothing while the program has the screen; a new field restarts
-/// with one line on a restored screen; and after a restart, a panic and
-/// `q`, `stty -g` is what it was before the run. `q` ends the run with the
+/// writes nothing while the program has the screen; a new field swaps in
+/// with the selection and keys kept (D1164); and after a panic and `q`,
+/// `stty -g` is what it was before the run. `q` ends the run with the
 /// program (#1800).
 #[test]
 fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it() {
@@ -521,16 +595,17 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
     {
         let screen = terminal.screen.lock().unwrap();
         assert!(screen.alternate);
-        assert!(!screen.main.contains("error"), "{}", screen.main);
+        assert!(!names_error(&screen.main), "{}", screen.main);
         assert!(
-            !screen.rows().iter().any(|row| row.contains("error")),
+            !screen.rows().iter().any(|row| names_error(row)),
             "{:#?}",
             screen.rows()
         );
     }
 
-    // A new field restarts the program. The line and the held error print
-    // on the main screen, after the terminal is restored.
+    // A new field swaps in with the program's state kept: native code
+    // holds the app by its handle (D1164), whose value takes the field's
+    // `Default`, so the screen keeps its selection and its keys.
     let text = fs::read_to_string(&app).unwrap();
     let text = text
         .replace("\"tui-two\" +", "\"tui-three\"")
@@ -543,21 +618,15 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
             "            keys: 0,\n            extra: 0,\n",
         );
     fs::write(&app, text).unwrap();
-    terminal.until("the restart line", |screen| {
-        screen
-            .main
-            .contains("rawr: `app::App` changed its fields; restarting the program")
-    });
-    let shown = terminal.main_text();
-    assert!(shown.contains("error"), "{shown}");
-    assert_eq!(
-        shown.matches("restarting the program").count(),
-        1,
-        "{shown}"
+    terminal.shows("tui-three");
+    let rows = terminal.screen.lock().unwrap().rows();
+    assert!(rows.iter().any(|row| row.contains("> beta")), "{rows:#?}");
+    assert!(rows.iter().any(|row| row.contains("keys=1:x")), "{rows:#?}");
+    assert!(
+        !terminal.main_text().contains("restarting the program"),
+        "{}",
+        terminal.main_text()
     );
-    terminal.until("the restarted program", |screen| {
-        screen.alternate && screen.rows().iter().any(|row| row.contains("keys=0:"))
-    });
 
     // A panic ends it, the terminal is as it was, and the run waits for a
     // save.
@@ -569,6 +638,7 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
     // A save runs it again. `q` returns from its `main`, which ends the run
     // with status 0 (#1800), and the terminal is as it was.
     edit(&app, "\"tui-three\"", "\"tui-four\"");
+    terminal.told("restarting");
     terminal.shows("tui-four");
     terminal.keys(b"q");
     let status = terminal.child.wait().unwrap();

@@ -1,5 +1,6 @@
-use rawr::{AST, EvalAltResult};
-use rawr::{Engine, FnPtr, INT, Scope};
+use rawr_package::Compiler;
+use rawr_runtime::{AST, EvalAltResult};
+use rawr_runtime::{Engine, FnPtr, INT, Scope};
 use std::any::TypeId;
 use std::mem::take;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -15,7 +16,7 @@ fn test_closure_call_from_native() {
     });
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let addition = |x: i64, y: i64| x + y;
@@ -38,7 +39,7 @@ fn test_closures() {
 
     // A closure captures a variable the host put in the scope.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval_with_scope::<INT>(
                 &mut scope,
                 "
@@ -52,7 +53,7 @@ fn test_closures() {
 
     // A closure that mutates a captured variable.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut a = 41;
@@ -68,7 +69,7 @@ fn test_closures() {
     engine.register_fn("plus_one", |x: INT| x + 1);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let a = 41;
@@ -81,7 +82,7 @@ fn test_closures() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let a = 40;
@@ -106,7 +107,7 @@ fn test_closures() {
     });
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let a = 41;
@@ -129,7 +130,7 @@ fn test_closures_sharing() {
     engine.register_fn("bar", |x: INT, s: String| s.len() as INT + x);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     let s = "hello";
@@ -142,7 +143,7 @@ fn test_closures_sharing() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<String>(
                 r#"
                     let s = "hello";
@@ -156,7 +157,7 @@ fn test_closures_sharing() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     let s = "hello";
@@ -173,7 +174,7 @@ fn test_closures_sharing() {
 fn test_closures_external() {
     let engine = Engine::new();
 
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 let test = String::from("hello");
@@ -230,7 +231,7 @@ fn test_closures_callback() {
         Arc::new(phaser(callback)) as SingleNode
     });
 
-    let compiled = engine
+    let compiled = Compiler::new(&engine)
         .compile(
             "
                 const FACTOR: i64 = 2;

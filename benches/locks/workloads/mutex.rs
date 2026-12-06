@@ -119,7 +119,7 @@ fn line(name: &str, gaps: &[u64]) {
 "#;
 
 pub fn contended() -> Workload {
-    let script = Script::compile(rawr::Engine::new(), CONTENDED_SOURCE);
+    let script = Script::compile(rawr_runtime::Engine::new(), CONTENDED_SOURCE);
     let about = About {
         name: CONTENDED,
         smells: &["B3"],
@@ -147,10 +147,12 @@ pub fn handoff() -> Workload {
 #[cfg(feature = "counters")]
 fn handoffs(about: About, kind: &'static str) -> Workload {
     let source = format!("{HANDOFF_SOURCE}\nfn main() {{ line(\"gaps\", &{kind}()); }}\nmain();\n");
-    let mut engine = rawr::Engine::new();
-    engine.register_fn("waits", || rawr::counters::Site::CellWait.count() as i64);
+    let mut engine = rawr_runtime::Engine::new();
+    engine.register_fn("waits", || {
+        rawr_runtime::counters::Site::CellWait.count() as i64
+    });
     engine.register_fn("parked", |before: i64| {
-        rawr::counters::wait_above(rawr::counters::Site::CellWait, before as u64)
+        rawr_runtime::counters::wait_above(rawr_runtime::counters::Site::CellWait, before as u64)
     });
     let script = Script::compile(engine, &source);
     Workload::new(about, source, move || {

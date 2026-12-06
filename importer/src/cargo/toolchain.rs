@@ -21,6 +21,8 @@ mod bootstrap;
 mod cached;
 #[cfg(feature = "rustc-driver")]
 mod driver;
+#[cfg(feature = "rustc-driver")]
+mod driver_files;
 mod host;
 mod identity;
 mod selection;
@@ -81,10 +83,10 @@ const CARGO_COMMIT: &str = "59800466c5c41c444d264b1010b4d57e85a7117f";
 pub const HOST: &str = include_str!(concat!(env!("OUT_DIR"), "/toolchain-host"));
 const REQUIRED_COMPONENTS: [&str; 2] = ["rustc-dev", "rust-src"];
 #[cfg(feature = "rustc-driver")]
-const SUPPORTED_PLAN_SCHEMA: u32 = 9;
-// The driver's `PROTOCOL_SCHEMA` (`driver.rs`, `driver/compiler.rs`) and
-// `extract/protocol.rs`'s `SCHEMA` are the same number.
-const SUPPORTED_PROBE_PROTOCOL: u32 = 110;
+const SUPPORTED_PLAN_SCHEMA: u32 = 10;
+// The driver's `PROTOCOL_SCHEMA` (`driver/src/{main, compiler}.rs`) and
+// `extract::PROTOCOL` are the same number.
+const SUPPORTED_PROBE_PROTOCOL: u32 = 122;
 const SUPPORTED_UNIT_SCHEMA: u32 = 1;
 const SUPPORTED_GRAPH_SCHEMA: u32 = 1;
 
@@ -251,7 +253,7 @@ impl Requirement {
         native: &impl ToolPaths,
         current_dir: &Path,
         environment: Box<[(OsString, OsString)]>,
-        limits: process::Limits,
+        limits: rawr_import_vocabulary::limits::process::Limits,
         target: &str,
     ) -> Result<Proof> {
         self.verify_in(native, current_dir, environment, limits, target, None)
@@ -262,7 +264,7 @@ impl Requirement {
         native: &impl ToolPaths,
         current_dir: &Path,
         environment: Box<[(OsString, OsString)]>,
-        limits: process::Limits,
+        limits: rawr_import_vocabulary::limits::process::Limits,
         target: &str,
         budget: Option<&crate::node::GraphBudget>,
     ) -> Result<Proof> {
@@ -676,7 +678,7 @@ fn run(
     operation: process::Preflight,
     current_dir: &Path,
     environment: Box<[(OsString, OsString)]>,
-    limits: process::Limits,
+    limits: rawr_import_vocabulary::limits::process::Limits,
 ) -> Result<Box<[u8]>> {
     let program = operation.program();
     let command = process::Command::preflight(operation, PathBuf::from(current_dir), environment);
@@ -731,14 +733,13 @@ mod tests {
 
     /// rawr's embedded std table was taken with the pinned toolchain
     /// (D711): a bump of `CHANNEL` reruns `scripts/std-table.sh`. Any other
-    /// toolchain's is written with its driver (`driver.rs`).
+    /// toolchain's is written with its driver (`toolchain/driver.rs`).
     #[test]
     fn the_std_table_is_for_the_pinned_toolchain() {
-        let stamp = include_str!("../../../src/std_table/TOOLCHAIN");
         assert_eq!(
-            stamp.split_whitespace().next(),
+            rawr_std_table::TOOLCHAIN.split_whitespace().next(),
             Some(super::CHANNEL),
-            "src/std_table is for another toolchain; run scripts/std-table.sh"
+            "rawr-std-table is for another toolchain; run scripts/std-table.sh"
         );
     }
 

@@ -1,12 +1,15 @@
 use super::*;
 
-fn frame(tag: crate::protocol::Tag, bytes: &[u8]) -> crate::protocol::Frame {
-    crate::protocol::Frame::new(tag, bytes.into()).expect("bounded fixture frame")
+fn frame(
+    tag: rawr_import_model::protocol::Tag,
+    bytes: &[u8],
+) -> rawr_import_model::protocol::Frame {
+    rawr_import_model::protocol::Frame::new(tag, bytes.into()).expect("bounded fixture frame")
 }
 
 #[test]
 fn hot_commit_requires_exact_consumed_identity_and_valid_diagnostic() {
-    use crate::protocol::Tag;
+    use rawr_import_model::protocol::Tag;
     let expected = [7; 48];
     assert!(hot_commit_outcome(frame(Tag::Admitted, &expected), &expected).is_ok());
     let mut payload = expected.to_vec();
@@ -76,13 +79,15 @@ fn consumed_rejection_survives_pin_cleanup_without_claiming_owner_loss() {
 #[test]
 fn hot_observation_payload_accounts_for_the_entire_early_identity() {
     let identity = [19; 56];
-    let maximum = crate::protocol::FRAME_BYTES - 5 - identity.len();
+    let maximum = rawr_import_model::protocol::FRAME_BYTES - 5 - identity.len();
     let payload = observation_payload(&identity, &vec![1; maximum]).unwrap();
-    assert_eq!(payload.len() + 5, crate::protocol::FRAME_BYTES);
+    assert_eq!(payload.len() + 5, rawr_import_model::protocol::FRAME_BYTES);
     assert_eq!(&payload[..56], &identity);
     assert!(matches!(
         observation_payload(&identity, &vec![1; maximum + 1]),
-        Err(Error::Protocol(crate::protocol::Error::Oversized { .. }))
+        Err(Error::Protocol(
+            rawr_import_model::protocol::Error::Oversized { .. }
+        ))
     ));
     assert!(observation_payload(&identity, &[]).is_err());
 }

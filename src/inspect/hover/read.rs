@@ -404,7 +404,7 @@ mod tests {
             .iter()
             .map(|(owner, method)| ((*owner).to_owned(), *method))
             .collect();
-        let engine = crate::Engine::new();
+        let engine = rawr_runtime::Engine::new();
         let tokens = Tokens::of(&engine, code);
         let node = tokens.whole().expect("the code is one expression");
         let answer = Frame::new(&mut ask, written).read(&node, code);

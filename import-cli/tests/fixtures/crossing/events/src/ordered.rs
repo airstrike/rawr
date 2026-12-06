@@ -57,3 +57,16 @@ pub fn named(named: Named) -> Key {
 pub fn unidentified() -> Key {
     Key::Unidentified
 }
+
+/// The largest of `items` by their `Ord`, the last of equal ones, as std's
+/// `max` gives it.
+pub fn largest<T: Ord + Clone>(items: &[T]) -> Option<T> {
+    items.iter().max().cloned()
+}
+
+/// `items` sorted by their `PartialOrd`, unordered ones kept in place.
+pub fn sorted_partially<T: PartialOrd + Clone>(items: &[T]) -> Vec<T> {
+    let mut sorted = items.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    sorted
+}
