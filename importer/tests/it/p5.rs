@@ -195,8 +195,9 @@ pub fn generated(
     rawr_import::supervisor::snapshot::Bytes,
 ) {
     let (request, snapshot) = generation_request(lane, project, mode, lease, source, revision);
-    let manifest =
-        rawr_import::bridge::generate::runner(request).expect("the profile runner files generate");
+    let manifest = request
+        .generate(rawr_import::bridge::generate::generator())
+        .expect("the profile runner files generate");
     (manifest, snapshot)
 }
 

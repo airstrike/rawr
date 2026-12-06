@@ -11,8 +11,9 @@ use crate::node;
 /// idle and size rules retire it (D1179).
 pub(crate) const SCHEMA: u32 = {
     let contract = crate::classify::contract_versions();
+    // 4: the product keeps every rendered file whole (D1180).
     node::reader_schema(
-        3,
+        4,
         &[crate::bridge::request_schema(), contract[0], contract[1]],
     )
 };

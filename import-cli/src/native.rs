@@ -465,7 +465,11 @@ impl<B> Lane<B> {
         B: rawr_import::surface::Runner,
     {
         self.slot
-            .compile(request, snapshot, rawr_import::bridge::generate::runner)
+            .compile(
+                request,
+                snapshot,
+                rawr_import::bridge::generate::generator(),
+            )
             .map_err(Error::Process)
     }
 
@@ -526,7 +530,7 @@ impl<B> Lane<B> {
                 request,
                 snapshot,
                 Some(observation),
-                rawr_import::bridge::generate::runner,
+                rawr_import::bridge::generate::generator(),
             )
             .map_err(Error::Process)
     }

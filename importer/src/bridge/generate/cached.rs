@@ -1,6 +1,9 @@
 //! Content-addressed normalized runner-source generation.
 
+use sha2::{Digest as _, Sha256};
+
 use crate::node;
+use crate::runner::manifest;
 
 // v3: the generated source never reads the Rawr snapshot, so a Rawr-only edit
 // reuses the overlay instead of regenerating identical source.
@@ -9,8 +12,12 @@ use crate::node;
 const DOMAIN: &[u8] = b"rawr.generated.overlay/v4";
 // 2: the product keeps each file's digest, so a hit hashes no file again
 // (#1831).
-const MAGIC: &[u8; 8] = b"RAWROVL2";
-const HEADER_BYTES: usize = 120;
+// 3: the product keeps every file the generator rendered, its build script
+// included, so a hit runs no generator code (D1180).
+const MAGIC: &[u8; 8] = b"RAWROVL3";
+/// The magic, the aggregate, the rows' digest, the file count, the source
+/// map's and the digests' lengths, and eight reserved zero bytes.
+const HEADER_BYTES: usize = 104;
 
 #[cfg(all(test, feature = "test-fixtures"))]
 #[path = "cached/tests.rs"]
@@ -18,6 +25,7 @@ mod retained_tests;
 
 pub(crate) fn materialize<B: crate::surface::Runner>(
     key: super::super::GenerationRequestKey<B>,
+    generator: super::super::Generator<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, super::request::Error> {
     let chain = key.profile.node_chain().cloned().ok_or_else(|| {
         super::request::Error::Node(Box::new(node::Error::State(
@@ -25,12 +33,13 @@ pub(crate) fn materialize<B: crate::surface::Runner>(
         )))
     })?;
     let authority = authority(&key)?;
+    let rows = super::table(&key, generator)?;
     let retained = key.request.runner.is_some() && chain.retention().is_some();
     let (product, overlay) = if retained {
-        evaluate_retained(&chain, &authority, || Product::render(&key))
+        evaluate_retained(&chain, &authority, || render(&key, generator, &rows))
             .map_err(|error| super::request::Error::Node(Box::new(error)))?
     } else {
-        let product = evaluate(&chain, &authority, || Product::render(&key))?;
+        let product = evaluate(&chain, &authority, || render(&key, generator, &rows))?;
         let overlay = if let Some(initial) = chain.retention() {
             let retention = initial
                 .extend_current(&product)
@@ -44,7 +53,7 @@ pub(crate) fn materialize<B: crate::surface::Runner>(
             .map_err(|error| super::request::Error::Node(Box::new(error)))?;
         (node::staging::Owned::Current(product), overlay)
     };
-    let mut manifest = product.value().assemble(key, chain)?;
+    let mut manifest = super::assemble(key, product.value(), rows, Some(chain))?;
     manifest.overlay = Some(overlay);
     Ok(manifest)
 }
@@ -52,16 +61,18 @@ pub(crate) fn materialize<B: crate::surface::Runner>(
 /// Carry owned profile generation to the fresh harness-render consumer.
 pub(crate) fn materialize_historical<B: crate::surface::Runner>(
     key: super::super::GenerationRequestKey<B>,
+    generator: super::super::Generator<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, super::request::Error> {
     use node::staging::{Outcome, Owned, Recipe};
     let super::super::profile::Profile::Historical(pair) = &key.profile else {
-        return materialize(key);
+        return materialize(key, generator);
     };
     let context = pair.context.clone();
     let initial = pair.retention.try_clone().map_err(node_error)?;
     let recipe =
         Recipe::<Product>::from_inputs(&context, &[pair.generated.input()], &authority(&key)?)
             .map_err(node_error)?;
+    let rows = super::table(&key, generator)?;
     let store = context.open_store().map_err(node_error)?;
     let evaluator = node::Evaluator::new(&store, &crate::metrics::Current);
     let outcome = recipe.lookup_owned(&evaluator).map_err(node_error)?;
@@ -78,7 +89,7 @@ pub(crate) fn materialize_historical<B: crate::surface::Runner>(
                         .promote_profile(true, &store)?;
                     // Promotion is after ownership/winner waits, immediately before
                     // the harness read. It replaces the separate parent refresh.
-                    let rendered = Product::render(&key);
+                    let rendered = render(&key, generator, &rows);
                     consumed = Some(key);
                     rendered
                 })?),
@@ -99,13 +110,29 @@ pub(crate) fn materialize_historical<B: crate::surface::Runner>(
             Ok((product, overlay, key, chain))
         })
         .map_err(node_error)?;
-    let mut manifest = product.value().assemble(key, chain)?;
+    let mut manifest = super::assemble(key, product.value(), rows, Some(chain))?;
     manifest.overlay = Some(overlay);
     Ok(manifest)
 }
 
 fn node_error(error: node::Error) -> super::request::Error {
     super::request::Error::Node(Box::new(error))
+}
+
+/// The product of `generator`'s rendering of `key` with `rows`, for the
+/// overlay node a miss runs.
+fn render<B: crate::surface::Runner>(
+    key: &super::super::GenerationRequestKey<B>,
+    generator: super::super::Generator<B>,
+    rows: &[manifest::Entry],
+) -> Result<Product, node::Error> {
+    // Under `RAWR_VERBOSE`, that no kept overlay had these sources
+    // (#2698).
+    if crate::progress::verbose() {
+        crate::process::say("rawr-import: no kept overlay; rendering the runner's sources");
+    }
+    super::rendered(key, generator, rows)
+        .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
 }
 
 /// The overlay's own inputs, under its profile parent: the request's
@@ -182,78 +209,195 @@ fn evaluate_retained(
     }
 }
 
-struct Product {
+/// A kept file: its path in the runner's workspace and its bytes.
+type File = (Box<str>, Box<[u8]>);
+
+/// The overlay node's value: the runner files one generator rendered for a
+/// request, in path order, its source map, the digests the pipeline took of
+/// them, and what they measure with the request's table rows.
+pub(crate) struct Product {
     aggregate: [u8; 32],
     entries: [u8; 32],
-    lock: Box<[u8]>,
-    manifest: Box<[u8]>,
-    source: Box<[u8]>,
+    files: Box<[File]>,
     source_map: Box<[u8]>,
-    /// Each file's digest and then the source map's (`Expected::digests`).
+    /// Each file's digest and then the source map's.
     digests: Box<[u8]>,
 }
 
+/// What a product's files, source map and rows measure: their aggregate
+/// and the rows' digest.
+struct Measure {
+    aggregate: [u8; 32],
+    entries: [u8; 32],
+}
+
 impl Product {
-    fn render<B: crate::surface::Runner>(
-        key: &super::super::GenerationRequestKey<B>,
-    ) -> Result<Self, node::Error> {
-        let transform = |error: super::request::Error| {
-            node::Error::Transform(error.to_string().into_boxed_str())
-        };
-        // Under `RAWR_VERBOSE`, that no kept overlay had these sources
-        // (#2698).
-        if crate::progress::verbose() {
-            crate::process::say("rawr-import: no kept overlay; rendering the runner's sources");
+    /// The product of `rendered`, one generator's rendering for a request
+    /// whose table rows are `rows`: its paths are checked against the
+    /// runner's workspace and each file is hashed once.
+    pub(crate) fn seal(
+        rendered: crate::bridge::Rendered,
+        rows: &[manifest::Entry],
+    ) -> Result<Self, super::request::Error> {
+        let (files, source_map) = rendered.into_parts();
+        check_paths(files.iter().map(|(path, _)| &**path))?;
+        let mut digests = Vec::new();
+        digests
+            .try_reserve_exact(files.len().saturating_add(1).saturating_mul(32))
+            .map_err(|_| super::request::Error::Allocation)?;
+        for (_, bytes) in &files {
+            digests.extend_from_slice(&Sha256::digest(bytes));
         }
-        let signatures = super::Signatures::of(key.request.plans()).map_err(transform)?;
-        let rendered = super::render(&key.request, &key.native, key.profile.value(), &signatures)
-            .map_err(transform)?;
-        let expected = super::expected(&key.request, &rendered, &signatures).map_err(transform)?;
+        digests.extend_from_slice(&Sha256::digest(&source_map));
+        let files = files
+            .into_iter()
+            .map(|(path, bytes)| (path, bytes.into_boxed_slice()))
+            .collect::<Box<[_]>>();
+        let source_map = source_map.into_boxed_slice();
+        let digests = digests.into_boxed_slice();
+        let Measure { aggregate, entries } = measure(&files, &source_map, &digests, rows)?;
         Ok(Self {
-            aggregate: expected.aggregate,
-            entries: expected.entries,
-            digests: expected.digests(),
-            lock: rendered.lock.into_boxed_slice(),
-            manifest: rendered.manifest.into_boxed_slice(),
-            source: rendered.source.into_boxed_slice(),
-            source_map: rendered.source_map.into_boxed_slice(),
+            aggregate,
+            entries,
+            files,
+            source_map,
+            digests,
         })
     }
 
-    fn parts(&self) -> super::Parts<'_> {
-        super::Parts {
-            lock: &self.lock,
-            manifest: &self.manifest,
-            source: &self.source,
-            source_map: &self.source_map,
-        }
-    }
-
-    /// The runner this overlay kept, from its parts and the digests it kept
-    /// of them, which the store checked as it read them: nothing is hashed
-    /// or rendered again, and each file is copied once, into the manifest.
-    fn assemble<B: crate::surface::Runner>(
+    /// The generated manifest of this product's runner for the request
+    /// `build` keys, with its table `rows` and `coverage`, as `generator`
+    /// wrote it, and the manifest's files. The digests it kept, which the
+    /// store checked as it read them, are its files': nothing is hashed or
+    /// rendered again, and each file is copied once, into the manifest.
+    pub(crate) fn manifest(
         &self,
-        key: super::super::GenerationRequestKey<B>,
-        chain: node::Chain,
-    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, super::request::Error> {
-        let signatures = super::Signatures::of(key.request.plans())?;
-        let parts = self.parts();
-        let expected = super::expected_kept(&key.request, &parts, &self.digests, &signatures)?;
-        if expected.aggregate != self.aggregate || expected.entries != self.entries {
+        build: crate::bridge::BuildRequestKey,
+        rows: Box<[manifest::Entry]>,
+        coverage: manifest::coverage::Inventory,
+        generator: crate::generator::Version,
+    ) -> Result<(manifest::GeneratedManifest, Box<[manifest::File]>), super::request::Error> {
+        check_paths(self.files.iter().map(|(path, _)| &**path))?;
+        let measured = measure(&self.files, &self.source_map, &self.digests, &rows)?;
+        if measured.aggregate != self.aggregate || measured.entries != self.entries {
             return Err(super::request::drift("cached normalized generated product"));
         }
-        super::assemble(key, parts, expected, Some(chain), &signatures)
+        let (digests, _) = self.digests.as_chunks::<32>();
+        let mut files = Vec::new();
+        let mut records = Vec::new();
+        files
+            .try_reserve_exact(self.files.len())
+            .map_err(|_| super::request::Error::Allocation)?;
+        records
+            .try_reserve_exact(self.files.len())
+            .map_err(|_| super::request::Error::Allocation)?;
+        for ((path, bytes), digest) in self.files.iter().zip(digests) {
+            files.push(manifest::File::new(path.clone(), bytes.clone(), *digest));
+            records.push(manifest::FileRecord {
+                path: path.clone(),
+                bytes: bytes.len(),
+                digest: *digest,
+            });
+        }
+        let source_map = digests
+            .get(self.files.len())
+            .ok_or_else(|| super::request::drift("cached generated file digests"))?;
+        let files = files.into_boxed_slice();
+        let generated = manifest::GeneratedManifest::with_coverage(
+            build,
+            records.into_boxed_slice(),
+            rows,
+            coverage,
+            self.source_map.clone(),
+            *source_map,
+            generator,
+        );
+        generated.validate(&files).unwrap_or_else(|error| {
+            panic!("rawr's generated runner manifest matches its files: {error}")
+        });
+        Ok((generated, files))
     }
 
     fn encoded_len(&self) -> usize {
-        HEADER_BYTES
-            .saturating_add(self.lock.len())
-            .saturating_add(self.manifest.len())
-            .saturating_add(self.source.len())
+        self.files
+            .iter()
+            .fold(HEADER_BYTES, |total, (path, bytes)| {
+                total
+                    .saturating_add(16)
+                    .saturating_add(path.len())
+                    .saturating_add(bytes.len())
+            })
             .saturating_add(self.source_map.len())
             .saturating_add(self.digests.len())
     }
+}
+
+/// Require `paths` to ascend and each to be where the generator may write
+/// a file in the runner's workspace, with the runner's lock, manifest,
+/// build script and crate root among them.
+fn check_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), super::request::Error> {
+    use crate::runner::workspace::{BUILD_PATH, LOCK_PATH, MANIFEST_PATH, SOURCE_PATH};
+    let mut previous: Option<&str> = None;
+    let mut required =
+        [LOCK_PATH, MANIFEST_PATH, BUILD_PATH, SOURCE_PATH].map(|path| (path, false));
+    for path in paths {
+        let root = required.iter_mut().find(|(required, _)| *required == path);
+        if previous.is_some_and(|previous| previous >= path)
+            || (root.is_none() && !super::generated_source_path(path))
+        {
+            return Err(super::request::drift("generated file paths"));
+        }
+        if let Some((_, found)) = root {
+            *found = true;
+        }
+        previous = Some(path);
+    }
+    if required.iter().any(|(_, found)| !found) {
+        return Err(super::request::drift("generated file paths"));
+    }
+    Ok(())
+}
+
+/// What `files`, each kept with its length and the digest in `digests`,
+/// `source_map`, whose digest ends `digests`, and the table `rows`
+/// measure.
+fn measure(
+    files: &[File],
+    source_map: &[u8],
+    digests: &[u8],
+    rows: &[manifest::Entry],
+) -> Result<Measure, super::request::Error> {
+    if digests.len() != files.len().saturating_add(1).saturating_mul(32) {
+        return Err(super::request::drift("cached generated file digests"));
+    }
+    let (digests, _) = digests.as_chunks::<32>();
+    let mut entry_hasher = Sha256::new();
+    entry_hasher.update(b"rawr.import.generated-entries/v2");
+    for row in rows {
+        entry_hasher.update(row.identity());
+        entry_hasher.update(row.signature());
+        entry_hasher.update(row.arguments().to_le_bytes());
+    }
+    let entries: [u8; 32] = entry_hasher.finalize().into();
+    let mut aggregate = Sha256::new();
+    aggregate.update(b"rawr.import.generated-product/v3");
+    for ((path, bytes), digest) in files.iter().zip(digests) {
+        aggregate.update(u64::try_from(path.len()).unwrap_or(u64::MAX).to_le_bytes());
+        aggregate.update(path.as_bytes());
+        aggregate.update(digest);
+        aggregate.update(u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes());
+    }
+    aggregate.update(digests[files.len()]);
+    aggregate.update(
+        u64::try_from(source_map.len())
+            .unwrap_or(u64::MAX)
+            .to_le_bytes(),
+    );
+    aggregate.update(entries);
+    Ok(Measure {
+        aggregate: aggregate.finalize().into(),
+        entries,
+    })
 }
 
 impl node::Value for Product {
@@ -267,23 +411,22 @@ impl node::Value for Product {
         bytes
             .try_reserve_exact(length)
             .map_err(|_| node::Error::Allocation)?;
+        let word = |value: usize| u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes();
         bytes.extend_from_slice(MAGIC);
         bytes.extend_from_slice(&self.aggregate);
         bytes.extend_from_slice(&self.entries);
-        let parts = [
-            self.lock.as_ref(),
-            self.manifest.as_ref(),
-            self.source.as_ref(),
-            self.source_map.as_ref(),
-            self.digests.as_ref(),
-        ];
-        for part in parts {
-            bytes.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
-        }
+        bytes.extend_from_slice(&word(self.files.len()));
+        bytes.extend_from_slice(&word(self.source_map.len()));
+        bytes.extend_from_slice(&word(self.digests.len()));
         bytes.extend_from_slice(&[0; 8]);
-        for part in parts {
-            bytes.extend_from_slice(part);
+        for (path, file) in &self.files {
+            bytes.extend_from_slice(&word(path.len()));
+            bytes.extend_from_slice(path.as_bytes());
+            bytes.extend_from_slice(&word(file.len()));
+            bytes.extend_from_slice(file);
         }
+        bytes.extend_from_slice(&self.source_map);
+        bytes.extend_from_slice(&self.digests);
         if bytes.len() != length {
             return Err(node::Error::State("overlay encoder length drifted"));
         }
@@ -294,39 +437,47 @@ impl node::Value for Product {
         if bytes.len() < HEADER_BYTES {
             return Err(node::Error::Codec("cached overlay is truncated"));
         }
-        if bytes.get(..8) != Some(MAGIC) || bytes[112..120] != [0; 8] {
+        if bytes.get(..8) != Some(MAGIC) || bytes[96..104] != [0; 8] {
             return Err(node::Error::Codec("cached overlay header changed"));
         }
         let aggregate = array_at(bytes, 8, "cached overlay aggregate is truncated")?;
         let entries = array_at(bytes, 40, "cached overlay entries are truncated")?;
-        let lengths = [
-            usize_at(bytes, 72, "cached overlay lock length is truncated")?,
-            usize_at(bytes, 80, "cached overlay manifest length is truncated")?,
-            usize_at(bytes, 88, "cached overlay source length is truncated")?,
-            usize_at(bytes, 96, "cached overlay source-map length is truncated")?,
-            usize_at(bytes, 104, "cached overlay digests length is truncated")?,
-        ];
-        let expected = lengths
-            .iter()
-            .try_fold(HEADER_BYTES, |total, length| total.checked_add(*length))
-            .ok_or(node::Error::Codec(
-                "cached overlay length is not addressable",
-            ))?;
-        if expected != bytes.len() || lengths[..3].contains(&0) || lengths[4] % 32 != 0 {
+        let count = usize_at(bytes, 72, "cached overlay file count is truncated")?;
+        let source_map_length =
+            usize_at(bytes, 80, "cached overlay source-map length is truncated")?;
+        let digests_length = usize_at(bytes, 88, "cached overlay digests length is truncated")?;
+        // Each file takes at least its two lengths, so no count past what
+        // the bytes can hold reserves anything.
+        if count > (bytes.len() - HEADER_BYTES) / 16
+            || digests_length != count.saturating_add(1).saturating_mul(32)
+        {
             return Err(node::Error::Codec("cached overlay framing changed"));
         }
         let mut offset = HEADER_BYTES;
-        let lock = take_part(bytes, &mut offset, lengths[0])?;
-        let manifest = take_part(bytes, &mut offset, lengths[1])?;
-        let source = take_part(bytes, &mut offset, lengths[2])?;
-        let source_map = take_part(bytes, &mut offset, lengths[3])?;
-        let digests = take_part(bytes, &mut offset, lengths[4])?;
+        let mut files = Vec::new();
+        files
+            .try_reserve_exact(count)
+            .map_err(|_| node::Error::Allocation)?;
+        for _ in 0..count {
+            let length = usize_at(bytes, offset, "cached overlay path length is truncated")?;
+            offset = offset.saturating_add(8);
+            let path = take_part(bytes, &mut offset, length)?;
+            let path = String::from_utf8(path.into_vec())
+                .map_err(|_| node::Error::Codec("cached overlay path is not UTF-8"))?;
+            let length = usize_at(bytes, offset, "cached overlay file length is truncated")?;
+            offset = offset.saturating_add(8);
+            let file = take_part(bytes, &mut offset, length)?;
+            files.push((path.into_boxed_str(), file));
+        }
+        let source_map = take_part(bytes, &mut offset, source_map_length)?;
+        let digests = take_part(bytes, &mut offset, digests_length)?;
+        if offset != bytes.len() {
+            return Err(node::Error::Codec("cached overlay framing changed"));
+        }
         Ok(Self {
             aggregate,
             entries,
-            lock,
-            manifest,
-            source,
+            files: files.into_boxed_slice(),
             source_map,
             digests,
         })
@@ -425,9 +576,7 @@ mod tests {
         Product {
             aggregate: [1; 32],
             entries: [2; 32],
-            lock: Box::from(&b"lock"[..]),
-            manifest: Box::from(&b"manifest"[..]),
-            source: Box::from(&b"source"[..]),
+            files: Box::from([("src/main.rs".into(), Box::from(&b"source"[..]))]),
             source_map: Box::from(&b"map"[..]),
             digests: Box::from(&[3; 64][..]),
         }
@@ -450,33 +599,20 @@ mod tests {
         }
     }
 
-    fn runner_product(key: &crate::bridge::GenerationRequestKey<()>) -> Product {
+    fn runner_product() -> Product {
         const LOCK: &[u8] = b"# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 4\n\n[[package]]\nname = \"rawr-generated-runner\"\nversion = \"0.0.0\"\n";
         const MANIFEST: &[u8] = b"[package]\nname = \"rawr-generated-runner\"\nversion = \"0.0.0\"\nedition = \"2024\"\nbuild = \"build.rs\"\n\n[workspace]\n";
         const SOURCE: &[u8] = b"fn main() {}\n";
-        let source =
-            crate::bridge::generate::encode_sources(&[("src/main.rs".into(), SOURCE.to_vec())])
-                .expect("the overlay runner sources frame");
-        let signatures = crate::bridge::generate::Signatures::of(key.request.plans())
-            .expect("the overlay runner plans sign");
-        let expected = crate::bridge::generate::expected_parts(
-            &key.request,
-            LOCK,
-            MANIFEST,
-            &source,
-            &[],
-            &signatures,
-        )
-        .expect("the overlay runner product measures");
-        Product {
-            aggregate: expected.aggregate,
-            entries: expected.entries,
-            digests: expected.digests(),
-            lock: Box::from(LOCK),
-            manifest: Box::from(MANIFEST),
-            source: source.into_boxed_slice(),
-            source_map: Box::default(),
-        }
+        let rendered = crate::bridge::Rendered::new(
+            vec![
+                ("Cargo.lock".into(), LOCK.to_vec()),
+                ("Cargo.toml".into(), MANIFEST.to_vec()),
+                ("build.rs".into(), super::super::BUILD_SCRIPT.to_vec()),
+                ("src/main.rs".into(), SOURCE.to_vec()),
+            ],
+            Vec::new(),
+        );
+        Product::seal(rendered, &[]).expect("the overlay runner product seals")
     }
 
     fn materialize_fixture(
@@ -487,14 +623,13 @@ mod tests {
         let authority = super::authority(&key).expect("the overlay authority seals");
         let product = super::evaluate(chain, &authority, || {
             executions.fetch_add(1, Ordering::Relaxed);
-            Ok(runner_product(&key))
+            Ok(runner_product())
         })
         .expect("the overlay node evaluates");
         let child = chain.child(&product);
-        let mut manifest = product
-            .value()
-            .assemble(key, chain.clone())
-            .expect("the cached overlay materializes");
+        let mut manifest =
+            super::super::assemble(key, product.value(), Box::default(), Some(chain.clone()))
+                .expect("the cached overlay materializes");
         manifest.overlay = Some(crate::runner::overlay::Overlay::from_current(child).unwrap());
         manifest
     }
@@ -505,10 +640,10 @@ mod tests {
         let bytes = product.encode().expect("the overlay product encodes");
         let decoded = Product::decode(&bytes).expect("the overlay product decodes");
         assert_eq!(decoded.aggregate, [1; 32]);
-        assert_eq!(decoded.source.as_ref(), b"source");
+        assert_eq!(decoded.files[0].1.as_ref(), b"source");
         assert!(Product::decode(&bytes[..bytes.len() - 1]).is_err());
         let mut reserved = bytes.into_vec();
-        reserved[112] = 1;
+        reserved[96] = 1;
         assert!(Product::decode(&reserved).is_err());
     }
 
@@ -546,7 +681,7 @@ mod tests {
         })
         .expect("the warm overlay validates");
         assert_eq!(executions.load(Ordering::Relaxed), 1);
-        assert_eq!(cold.value().source, warm.value().source);
+        assert_eq!(cold.value().files, warm.value().files);
     }
 
     #[test]

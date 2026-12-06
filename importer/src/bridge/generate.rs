@@ -8620,174 +8620,187 @@ pub(super) fn main() {
 }
 "#;
 
-/// A file's digest and length.
-type FileDigest = ([u8; 32], usize);
-
-pub(crate) struct Expected {
-    aggregate: [u8; 32],
-    files: Vec<(Box<str>, FileDigest)>,
-    source_map: FileDigest,
-    entries: [u8; 32],
+/// This generator's handle: its version, the runner table's rows it gives
+/// a request and the runner it renders for one.
+#[must_use]
+pub const fn generator<B: crate::surface::Runner>() -> super::Generator<B> {
+    super::Generator::new(VERSION, entries::<B>, render::<B>)
 }
 
-impl Expected {
-    /// Each file's digest and then the source map's, as an overlay keeps
-    /// them ([`expected_kept`]).
-    fn digests(&self) -> Box<[u8]> {
-        self.files
-            .iter()
-            .map(|(_, (digest, _))| digest)
-            .chain([&self.source_map.0])
-            .flatten()
-            .copied()
-            .collect()
-    }
-}
-
-struct Product {
-    manifest: Vec<u8>,
-    lock: Vec<u8>,
-    source: Vec<u8>,
-    source_map: Vec<u8>,
-    spans: Vec<(EntryIdentity, Box<str>, std::ops::Range<u32>)>,
-}
-
-/// A rendered runner's parts, borrowed from what holds them: a rendering,
-/// or the overlay that kept one.
-struct Parts<'a> {
-    lock: &'a [u8],
-    manifest: &'a [u8],
-    source: &'a [u8],
-    source_map: &'a [u8],
-}
-
-impl Product {
-    fn parts(&self) -> Parts<'_> {
-        Parts {
-            lock: &self.lock,
-            manifest: &self.manifest,
-            source: &self.source,
-            source_map: &self.source_map,
+impl<B: crate::surface::Runner> super::GenerationRequestKey<B> {
+    /// Generate this request's runner with `generator` and seal its
+    /// manifest: the overlay its profile kept, or else `generator`'s
+    /// rendering, whose paths are checked against the runner's workspace
+    /// and whose files are hashed here, with the rows `generator` gives.
+    /// It is the only way to a generated manifest, whose files the
+    /// request's generator rendered for exactly this request, hashed and
+    /// bound here; which crate wrote them is not sealed.
+    ///
+    /// # Errors
+    ///
+    /// The request's sources can't be rendered, or a cache entry it read
+    /// went stale.
+    ///
+    /// # Panics
+    ///
+    /// `generator` is another than the one this request is for.
+    pub fn generate(
+        self,
+        generator: super::Generator<B>,
+    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
+        assert_eq!(
+            self.generator(),
+            generator.version(),
+            "a binary that generates keys its requests for the generator it links"
+        );
+        // A launch is building its runner from here, a build hit included:
+        // its sources are generated first.
+        crate::progress::stage(3, "generating your program's runner");
+        let began = std::time::Instant::now();
+        // Under `RAWR_VERBOSE`, what keys the runner's sources: the build
+        // request key, the rendering key, the profile parent's read-set
+        // receipt, which the kept overlay is found under, and the branch
+        // (#2698).
+        if crate::progress::verbose() {
+            let (branch, receipt) = match &self.profile {
+                super::profile::Profile::Historical(pair) => {
+                    ("historical", Some(pair.generated_fragment().digest()))
+                }
+                profile => match profile.node_chain() {
+                    Some(chain) => ("cached", Some(chain.current_parent().read_set().digest())),
+                    None => ("uncached", None),
+                },
+            };
+            let rendering = self.rendering_key();
+            let hex = |bytes: &[u8]| {
+                bytes
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            };
+            crate::process::say(format_args!(
+                "rawr-import: generating the runner's sources ({branch}): build key {}, rendering key {}, parent receipt {}",
+                hex(self.build.as_bytes()),
+                hex(&rendering),
+                receipt.map_or_else(|| "none".to_owned(), |receipt| receipt.to_string()),
+            ));
         }
-    }
-}
-
-/// Materialize `key`'s normalized runner files once and seal their
-/// manifest.
-///
-/// # Errors
-///
-/// The request's sources can't be rendered, or a cache entry it read went
-/// stale.
-///
-/// # Panics
-///
-/// `key` is for another generator than this one ([`VERSION`]).
-pub fn runner<B: crate::surface::Runner>(
-    key: super::GenerationRequestKey<B>,
-) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-    assert_eq!(
-        key.generator(),
-        VERSION,
-        "a binary that generates keys its requests for the generator it links"
-    );
-    // A launch is building its runner from here, a build hit included:
-    // its sources are generated first.
-    crate::progress::stage(3, "generating your program's runner");
-    let began = std::time::Instant::now();
-    // Under `RAWR_VERBOSE`, what keys the runner's sources: the build
-    // request key, the rendering key, the profile parent's read-set
-    // receipt, which the kept overlay is found under, and the branch
-    // (#2698).
-    if crate::progress::verbose() {
-        let (branch, receipt) = match &key.profile {
-            super::profile::Profile::Historical(pair) => {
-                ("historical", Some(pair.generated_fragment().digest()))
-            }
-            profile => match profile.node_chain() {
-                Some(chain) => ("cached", Some(chain.current_parent().read_set().digest())),
-                None => ("uncached", None),
-            },
+        let generated = if matches!(&self.profile, super::profile::Profile::Historical(_)) {
+            cached::materialize_historical(self, generator)
+        } else if self.profile.node_chain().is_some() {
+            cached::materialize(self, generator)
+        } else {
+            crate::metrics::executed(crate::metrics::NodeKind::Overlay, || {
+                materialize(self, generator)
+            })
         };
-        let rendering = key.rendering_key();
-        let hex = |bytes: &[u8]| {
-            bytes
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        };
-        crate::process::say(format_args!(
-            "rawr-import: generating the runner's sources ({branch}): build key {}, rendering key {}, parent receipt {}",
-            hex(key.build.as_bytes()),
-            hex(&rendering),
-            receipt.map_or_else(|| "none".to_owned(), |receipt| receipt.to_string()),
-        ));
-    }
-    let generated = if matches!(&key.profile, super::profile::Profile::Historical(_)) {
-        cached::materialize_historical(key)
-    } else if key.profile.node_chain().is_some() {
-        cached::materialize(key)
-    } else {
-        crate::metrics::executed(crate::metrics::NodeKind::Overlay, || materialize(key))
-    };
-    crate::progress::runner_generated(
-        began.elapsed(),
+        crate::progress::runner_generated(
+            began.elapsed(),
+            generated
+                .as_ref()
+                .map_or(0, |manifest| manifest.files.len()),
+        );
         generated
-            .as_ref()
-            .map_or(0, |manifest| manifest.files.len()),
-    );
-    generated
+    }
 }
 
+/// `key`'s runner with no profile node: `generator`'s rendering, sealed
+/// with no overlay.
 pub(crate) fn materialize<B: crate::surface::Runner>(
     key: super::GenerationRequestKey<B>,
+    generator: super::Generator<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-    let signatures = Signatures::of(key.request.plans())?;
-    let product = render(&key.request, &key.native, key.profile.value(), &signatures)?;
-    let actual = expected(&key.request, &product, &signatures)?;
-    assemble(key, product.parts(), actual, None, &signatures)
+    let rows = table(&key, generator)?;
+    let product = rendered(&key, generator, &rows)?;
+    assemble(key, &product, rows, None)
 }
 
-fn assemble<B: crate::surface::Runner>(
+/// The runner table's rows `generator` gives `key`, whose first carry its
+/// plans' identities in the plans' order.
+pub(crate) fn table<B: crate::surface::Runner>(
+    key: &super::GenerationRequestKey<B>,
+    generator: super::Generator<B>,
+) -> Result<Box<[crate::runner::manifest::Entry]>, request::Error> {
+    let rows = generator.entries(&key.request)?;
+    let plans = key.request.plans();
+    if rows.len() < plans.len()
+        || plans
+            .iter()
+            .zip(&rows)
+            .any(|(plan, row)| plan.identity().as_bytes() != row.identity())
+    {
+        return Err(request::drift("generated entry identities"));
+    }
+    Ok(rows)
+}
+
+/// `generator`'s rendering of `key`, sealed into an overlay's product with
+/// `rows`: the harness it renders from is read and checked here.
+pub(crate) fn rendered<B: crate::surface::Runner>(
+    key: &super::GenerationRequestKey<B>,
+    generator: super::Generator<B>,
+    rows: &[crate::runner::manifest::Entry],
+) -> Result<cached::Product, request::Error> {
+    let harness = key
+        .native
+        .runner_harness(key.request.allocation.limits().1)?;
+    let paths = key.native.runner_path_packages();
+    let rendering = super::Rendering::new(&key.request, &harness, &paths, key.profile.value());
+    cached::Product::seal(generator.render(&rendering)?, rows)
+}
+
+/// The generated manifest of the runner `product` holds for `key`, with
+/// `rows`, under `chain`, the profile node the overlay was found under.
+pub(crate) fn assemble<B: crate::surface::Runner>(
     mut key: super::GenerationRequestKey<B>,
-    product: Parts<'_>,
-    actual: Expected,
+    product: &cached::Product,
+    rows: Box<[crate::runner::manifest::Entry]>,
     chain: Option<crate::node::Chain>,
-    signatures: &Signatures,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-    let mut contents = vec![
-        (LOCK_PATH, product.lock),
-        (MANIFEST_PATH, product.manifest),
-        (BUILD_PATH, BUILD_SCRIPT),
-    ];
-    contents.extend(decode_sources(product.source)?);
-    if contents.len() != actual.files.len() {
-        return Err(request::drift("generated file cardinality"));
-    }
-    let mut files = Vec::new();
-    let mut file_records = Vec::new();
-    for ((path, bytes), (expected, (digest, length))) in contents.into_iter().zip(&actual.files) {
-        if path != &**expected {
-            return Err(request::drift("generated file paths"));
-        }
-        files.push(crate::runner::manifest::File::new(
-            path,
-            Box::from(bytes),
-            *digest,
-        ));
-        file_records.push(crate::runner::manifest::FileRecord {
-            path: path.into(),
-            bytes: *length,
-            digest: *digest,
-        });
-    }
-    let files = files.into_boxed_slice();
-    let file_records = file_records.into_boxed_slice();
+    // The inventory receives the whole JSON target rather than the remainder
+    // after `total`: the remainder is not a gate, and a generation
+    // already past its target must not turn the inventory's own comparison
+    // into a refusal. It pairs the plans' rows with the plans one to one.
+    let plans = key.request.plans().len();
+    let coverage = crate::runner::manifest::coverage::Inventory::project(
+        &mut key.request,
+        &rows[..plans],
+        key.profile.value(),
+    )?;
+    let (generated, files) = product.manifest(key.build, rows, coverage, key.generator())?;
+    Ok(crate::runner::Manifest {
+        request: key.request,
+        native: key.native,
+        profile: key.profile.into_current()?,
+        revision: key.revision,
+        generated,
+        files,
+        chain,
+        overlay: None,
+        phase: crate::runner::Generated { _private: () },
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn entry(plan: &Plan) -> Result<crate::runner::manifest::Entry, request::Error> {
+    Ok(crate::runner::manifest::Entry::new(
+        *plan.identity().as_bytes(),
+        signature(plan)?,
+        arguments(plan)?,
+    ))
+}
+
+/// The runner table's rows for `request`: each plan's, in the plans'
+/// order, then each variant's matchers, each field's store and its lenders.
+fn entries<B: crate::surface::Runner>(
+    request: &crate::surface::Request<B>,
+) -> Result<Box<[crate::runner::manifest::Entry]>, request::Error> {
+    let plans = request.plans();
+    let signatures = Signatures::of(plans)?;
     // Which fields have a store reads their types' paths, as the source's
     // rendering did, so the entries name the adapters it wrote: a field of
     // a `Vec` of crate values, as a `Scene { cubes: Vec<Cube> }` (#1932).
-    let facade = key
-        .request
+    let facade = request
         .facade_plan()
         .map(|bytes| {
             crate::surface::facade::Plan::decode(bytes)
@@ -8797,27 +8810,17 @@ fn assemble<B: crate::surface::Runner>(
     let _type_paths = TypePaths::install(facade.as_ref());
     let mut entries = Vec::new();
     entries
-        .try_reserve_exact(key.request.plans().len())
+        .try_reserve_exact(plans.len())
         .map_err(|_| request::Error::Allocation)?;
-    for (plan, signature) in key.request.plans().iter().zip(signatures.iter()) {
+    for (plan, signature) in plans.iter().zip(signatures.iter()) {
         entries.push(crate::runner::manifest::Entry::new(
             *plan.identity().as_bytes(),
             *signature,
             arguments(plan)?,
         ));
     }
-    // The inventory receives the whole JSON target rather than the remainder
-    // after `total`: the remainder is not a gate, and a generation
-    // already past its target must not turn the inventory's own comparison
-    // into a refusal.
-    let coverage = crate::runner::manifest::coverage::Inventory::project(
-        &mut key.request,
-        &entries,
-        key.profile.value(),
-    )?;
-    // Each variant's matchers, after the entries the inventory pairs with
-    // plans one to one.
-    for (plan, signature) in key.request.plans().iter().zip(signatures.iter()) {
+    // Each variant's matchers, after the rows paired with plans one to one.
+    for (plan, signature) in plans.iter().zip(signatures.iter()) {
         for matcher in matchers(plan) {
             entries.push(crate::runner::manifest::Entry::new(
                 matcher.identity(plan),
@@ -8849,51 +8852,18 @@ fn assemble<B: crate::surface::Runner>(
             ));
         }
     }
-    let generated = crate::runner::manifest::GeneratedManifest::with_coverage(
-        key.build,
-        file_records,
-        entries.into_boxed_slice(),
-        coverage,
-        Box::from(product.source_map),
-        actual.source_map.0,
-        key.generator(),
-    );
-    generated.validate(&files).unwrap_or_else(|error| {
-        panic!("rawr's generated runner manifest matches its files: {error}")
-    });
-    Ok(crate::runner::Manifest {
-        request: key.request,
-        native: key.native,
-        profile: key.profile.into_current()?,
-        revision: key.revision,
-        generated,
-        files,
-        chain,
-        overlay: None,
-        phase: crate::runner::Generated { _private: () },
-    })
+    Ok(entries.into_boxed_slice())
 }
 
-#[cfg(test)]
-pub(crate) fn entry(plan: &Plan) -> Result<crate::runner::manifest::Entry, request::Error> {
-    Ok(crate::runner::manifest::Entry::new(
-        *plan.identity().as_bytes(),
-        signature(plan)?,
-        arguments(plan)?,
-    ))
-}
-
+/// The runner's files for `rendering`, in path order, and its source map.
 fn render<B: crate::surface::Runner>(
-    request: &crate::surface::Request<B>,
-    native: &crate::input::proof::Proof,
-    profile: &crate::profile::Proof,
-    signatures: &Signatures,
-) -> Result<Product, request::Error> {
+    rendering: &super::Rendering<'_, B>,
+) -> Result<super::Rendered, request::Error> {
     crate::progress::rendered();
-    let harness = native.runner_harness(request.allocation.limits().1)?;
-    let paths = native.runner_path_packages();
+    let request = rendering.request();
+    let signatures = Signatures::of(request.plans())?;
     // Read once for every question of it.
-    let locked = locked::Locked::read(harness.lock())?;
+    let locked = locked::Locked::read(rendering.lock())?;
     let mut hidden = Vec::new();
     let mut sources = Vec::new();
     let mut spans = Vec::new();
@@ -8902,21 +8872,29 @@ fn render<B: crate::surface::Runner>(
         .map_err(|_| request::Error::Allocation)?;
     let members = render_source(
         request.plans(),
-        signatures,
+        &signatures,
         request.fingerprint(),
-        profile,
+        rendering.profile(),
         request.compile_snapshot(),
         request.facade_plan(),
-        (harness.manifest(), &locked, &paths, &mut hidden),
+        (
+            rendering.manifest(),
+            &locked,
+            rendering.path_packages(),
+            &mut hidden,
+        ),
         &mut sources,
         &mut spans,
     )?;
+    if spans.len() != request.plans().len() {
+        return Err(request::drift("adapter span cardinality"));
+    }
     let lock = member::runner_lock(
-        &runner_lock(harness.lock(), &hidden)?,
+        &runner_lock(rendering.lock(), &hidden)?,
         &members.list,
         &members.exclusions(),
     )?;
-    let (manifest, aliases) = runner_manifest_aliased(harness.manifest(), &hidden, &locked)?;
+    let (manifest, aliases) = runner_manifest_aliased(rendering.manifest(), &hidden, &locked)?;
     let manifest = member::runner_manifest(&manifest, &members.list, members.binary.as_deref())?;
     let without = members.without();
     // Read once for every member's manifest.
@@ -8935,127 +8913,19 @@ fn render<B: crate::surface::Runner>(
         }
     }
     alias_crates(&aliases, &members, &mut sources)?;
-    // In path order, as the sources are framed.
+    sources
+        .try_reserve(3)
+        .map_err(|_| request::Error::Allocation)?;
+    sources.extend([
+        (LOCK_PATH.into(), lock),
+        (MANIFEST_PATH.into(), manifest),
+        (BUILD_PATH.into(), BUILD_SCRIPT.to_vec()),
+    ]);
+    // In path order, as the manifest records them.
     sources.sort_by(|(left, _), (right, _)| left.cmp(right));
-    let source = encode_sources(&sources)?;
     let mut source_map = Vec::new();
     super::source_map::write(request, &spans, &mut source_map)?;
-    Ok(Product {
-        manifest,
-        lock,
-        source,
-        source_map,
-        spans,
-    })
-}
-
-fn expected<B>(
-    request: &crate::surface::Request<B>,
-    product: &Product,
-    signatures: &Signatures,
-) -> Result<Expected, request::Error> {
-    if product.spans.len() != request.plans().len() {
-        return Err(request::drift("adapter span cardinality"));
-    }
-    expected_parts(
-        request,
-        &product.lock,
-        &product.manifest,
-        &product.source,
-        &product.source_map,
-        signatures,
-    )
-}
-
-fn expected_parts<B>(
-    request: &crate::surface::Request<B>,
-    lock: &[u8],
-    manifest: &[u8],
-    source: &[u8],
-    source_map_bytes: &[u8],
-    signatures: &Signatures,
-) -> Result<Expected, request::Error> {
-    let mut files: Vec<(Box<str>, FileDigest)> = vec![
-        (LOCK_PATH.into(), digest(lock)),
-        (MANIFEST_PATH.into(), digest(manifest)),
-        (BUILD_PATH.into(), digest(BUILD_SCRIPT)),
-    ];
-    for (path, bytes) in decode_sources(source)? {
-        files.push((path.into(), digest(bytes)));
-    }
-    expected_digested(request, files, digest(source_map_bytes), signatures)
-}
-
-/// [`expected_parts`] of the parts an overlay kept with the digests it kept
-/// of them (`Expected::digests`): each file's and then the source map's,
-/// which the store checked as it read them.
-fn expected_kept<B>(
-    request: &crate::surface::Request<B>,
-    parts: &Parts<'_>,
-    digests: &[u8],
-    signatures: &Signatures,
-) -> Result<Expected, request::Error> {
-    let mut lengths: Vec<(Box<str>, usize)> = vec![
-        (LOCK_PATH.into(), parts.lock.len()),
-        (MANIFEST_PATH.into(), parts.manifest.len()),
-        (BUILD_PATH.into(), BUILD_SCRIPT.len()),
-    ];
-    for (path, bytes) in decode_sources(parts.source)? {
-        lengths.push((path.into(), bytes.len()));
-    }
-    if digests.len() != (lengths.len() + 1) * 32 {
-        return Err(request::drift("cached generated file digests"));
-    }
-    let mut kept = digests.as_chunks::<32>().0.iter().copied();
-    let files = lengths
-        .into_iter()
-        .zip(kept.by_ref())
-        .map(|((path, length), digest)| (path, (digest, length)))
-        .collect();
-    let source_map = kept
-        .next()
-        .map(|digest| (digest, parts.source_map.len()))
-        .ok_or_else(|| request::drift("cached generated file digests"))?;
-    expected_digested(request, files, source_map, signatures)
-}
-
-/// What [`expected_parts`] measures, from each file's digest and length,
-/// the source map's, and each plan's signature.
-fn expected_digested<B>(
-    request: &crate::surface::Request<B>,
-    files: Vec<(Box<str>, FileDigest)>,
-    source_map: FileDigest,
-    signatures: &Signatures,
-) -> Result<Expected, request::Error> {
-    let mut entry_hasher = Sha256::new();
-    entry_hasher.update(b"rawr.import.generated-entries/v1");
-    for (plan, signature) in request.plans().iter().zip(signatures.iter()) {
-        entry_hasher.update(plan.identity().as_bytes());
-        entry_hasher.update(signature);
-        entry_hasher.update(arguments(plan)?.to_le_bytes());
-    }
-    let entries: [u8; 32] = entry_hasher.finalize().into();
-    let mut aggregate = Sha256::new();
-    aggregate.update(b"rawr.import.generated-product/v2");
-    for (path, (digest, length)) in &files {
-        aggregate.update(u64::try_from(path.len()).unwrap_or(u64::MAX).to_le_bytes());
-        aggregate.update(path.as_bytes());
-        aggregate.update(digest);
-        aggregate.update(u64::try_from(*length).unwrap_or(u64::MAX).to_le_bytes());
-    }
-    aggregate.update(source_map.0);
-    aggregate.update(
-        u64::try_from(source_map.1)
-            .unwrap_or(u64::MAX)
-            .to_le_bytes(),
-    );
-    aggregate.update(entries);
-    Ok(Expected {
-        aggregate: aggregate.finalize().into(),
-        files,
-        source_map,
-        entries,
-    })
+    Ok(super::Rendered::new(sources, source_map))
 }
 
 /// A crate a macro's `$crate` names (`__rawr_crate_<name>_<id>`), which the
@@ -11121,46 +10991,6 @@ const SURFACE_PATH: &str = "src/rawr_surface.rs";
 /// The facade plan the runner's module includes as bytes.
 const BINDINGS_PATH: &str = "src/imported_bindings.bin";
 
-/// The generated runner's source files in path order: the facade plan, the
-/// runner's modules and its members' manifests, build scripts and sources
-/// (`member`), framed into one canonical byte string.
-const SOURCES_MAGIC: &[u8; 8] = b"RAWRSRC1";
-
-pub(crate) fn encode_sources(sources: &[(Box<str>, Vec<u8>)]) -> Result<Vec<u8>, request::Error> {
-    let length = sources
-        .iter()
-        .try_fold(SOURCES_MAGIC.len(), |total, (path, bytes)| {
-            total
-                .checked_add(16)?
-                .checked_add(path.len())?
-                .checked_add(bytes.len())
-        });
-    let mut encoded = Vec::new();
-    encoded
-        .try_reserve_exact(length.ok_or(request::Error::Allocation)?)
-        .map_err(|_| request::Error::Allocation)?;
-    encoded.extend_from_slice(SOURCES_MAGIC);
-    for (path, bytes) in sources {
-        encoded.extend_from_slice(&(path.len() as u64).to_le_bytes());
-        encoded.extend_from_slice(path.as_bytes());
-        encoded.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-        encoded.extend_from_slice(bytes);
-    }
-    Ok(encoded)
-}
-
-fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
-    let (head, tail) = bytes.split_at_checked(length)?;
-    *bytes = tail;
-    Some(head)
-}
-
-fn length(bytes: &mut &[u8]) -> Option<usize> {
-    let (head, tail) = bytes.split_first_chunk::<8>()?;
-    *bytes = tail;
-    usize::try_from(u64::from_le_bytes(*head)).ok()
-}
-
 /// Whether `name` is one path segment: no separator and no dot.
 fn plain_segment(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', '.'])
@@ -11170,7 +11000,7 @@ fn plain_segment(name: &str) -> bool {
 /// `.rs` file or a blob of a table's digests in the runner's `src` or its
 /// program's directory, or a member's manifest, build script, `.rs` file or
 /// blob of digests in its `src` (`member`).
-fn generated_source_path(path: &str) -> bool {
+pub(crate) fn generated_source_path(path: &str) -> bool {
     let file = |name: &str| {
         name.strip_suffix(".rs")
             .or_else(|| name.strip_suffix(DIGESTS_EXTENSION)?.strip_suffix('.'))
@@ -11192,35 +11022,6 @@ fn generated_source_path(path: &str) -> bool {
                 && !directory.is_empty()
                 && (file == MANIFEST_PATH || file == BUILD_PATH || source(file))
         })
-}
-
-pub(crate) fn decode_sources(mut bytes: &[u8]) -> Result<Vec<(&str, &[u8])>, request::Error> {
-    let drift = || request::drift("generated source framing");
-    if take(&mut bytes, SOURCES_MAGIC.len()) != Some(SOURCES_MAGIC.as_slice()) {
-        return Err(drift());
-    }
-    let mut sources = Vec::new();
-    while !bytes.is_empty() {
-        let path = length(&mut bytes)
-            .and_then(|path| take(&mut bytes, path))
-            .and_then(|path| std::str::from_utf8(path).ok())
-            .ok_or_else(|| request::drift("generated source framing"))?;
-        let source = length(&mut bytes)
-            .and_then(|source| take(&mut bytes, source))
-            .ok_or_else(|| request::drift("generated source framing"))?;
-        if sources
-            .last()
-            .is_some_and(|(previous, _): &(&str, &[u8])| *previous >= path)
-            || !generated_source_path(path)
-        {
-            return Err(request::drift("generated source paths"));
-        }
-        sources.push((path, source));
-    }
-    if !sources.iter().any(|(path, _)| *path == SOURCE_PATH) {
-        return Err(request::drift("generated source paths"));
-    }
-    Ok(sources)
 }
 
 fn render_profile_projection_bindings(
@@ -32041,10 +31842,6 @@ impl Signatures {
     }
 }
 
-fn digest(bytes: &[u8]) -> FileDigest {
-    (Sha256::digest(bytes).into(), bytes.len())
-}
-
 struct Hashing(Sha256);
 
 impl Write for Hashing {
@@ -33518,13 +33315,17 @@ mod tests {
             .require_runner_profile(Some(facade.node_chain()))
             .expect("exact facade in profile closure");
         let trusted_digest = crate::bridge::semantic_digest(&trusted).expect("owned digest");
-        let trusted_render = super::render(
-            &trusted,
-            &native,
-            &profile,
-            &super::Signatures::of(&trusted.plans).unwrap(),
-        )
-        .expect("owned render");
+        let harness = native
+            .runner_harness(trusted.allocation.limits().1)
+            .expect("fixture harness reads");
+        let paths = native.runner_path_packages();
+        let render = |request: &crate::surface::Request<Effectful<'_>>| {
+            super::render(&crate::bridge::Rendering::new(
+                request, &harness, &paths, &profile,
+            ))
+            .map(crate::bridge::Rendered::into_parts)
+        };
+        let trusted_render = render(&trusted).expect("owned render");
         assert_eq!(
             calls.get(),
             0,
@@ -33534,30 +33335,15 @@ mod tests {
             trusted_digest,
             crate::bridge::semantic_digest(&ordinary).expect("ordinary digest")
         );
-        let ordinary_render = super::render(
-            &ordinary,
-            &native,
-            &profile,
-            &super::Signatures::of(&ordinary.plans).unwrap(),
-        )
-        .expect("ordinary render");
+        let ordinary_render = render(&ordinary).expect("ordinary render");
         assert_eq!(
             calls.get(),
             4,
             "ordinary digest and rendering each retain both callbacks"
         );
-        assert_eq!(trusted_render.manifest, ordinary_render.manifest);
-        assert_eq!(trusted_render.lock, ordinary_render.lock);
-        assert_eq!(trusted_render.source, ordinary_render.source);
-        assert_eq!(trusted_render.source_map, ordinary_render.source_map);
+        assert!(trusted_render == ordinary_render);
         crate::bridge::semantic_digest(&ordinary).expect("repeated ordinary digest");
-        super::render(
-            &ordinary,
-            &native,
-            &profile,
-            &super::Signatures::of(&ordinary.plans).unwrap(),
-        )
-        .expect("repeated ordinary rendering");
+        render(&ordinary).expect("repeated ordinary rendering");
         assert_eq!(
             calls.get(),
             8,
@@ -33578,17 +33364,7 @@ mod tests {
             trusted_digest,
             crate::bridge::semantic_digest(&alternate_mode).expect("mode identity")
         );
-        assert_ne!(
-            trusted_render.source,
-            super::render(
-                &alternate_mode,
-                &native,
-                &profile,
-                &super::Signatures::of(&alternate_mode.plans).unwrap()
-            )
-            .expect("mode rendering")
-            .source
-        );
+        assert!(trusted_render != render(&alternate_mode).expect("mode rendering"));
         assert!(matches!(
             demand()
                 .with_trusted_runner(true, &facade, contract.value())

@@ -8,21 +8,18 @@ use crate::surface::{Demand, Sealed};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod generate;
+#[cfg(not(target_arch = "wasm32"))]
+mod generator;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod profile;
 pub mod request;
 pub(crate) mod source_map;
 
-const REQUEST_SCHEMA: u32 = 12;
-
-/// The generator's entry, which turns a request into its runner's sealed
-/// files: a hot swap takes it from its caller, which links the generator.
 #[cfg(not(target_arch = "wasm32"))]
-pub type Generate<B> =
-    fn(
-        GenerationRequestKey<B>,
-    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error>;
+pub use generator::{Generator, Rendered, Rendering};
+
+const REQUEST_SCHEMA: u32 = 12;
 
 /// Exact pre-build cache lookup identity.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

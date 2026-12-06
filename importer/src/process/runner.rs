@@ -996,18 +996,18 @@ impl<B> Candidate<Admitted, B> {
     }
 
     /// Hot-admit one exact same-surface snapshot without acquiring Cargo or
-    /// replacing the current process, its sources made by `generate`. A
+    /// replacing the current process, its sources made by `generator`. A
     /// miss returns every cold-build input.
     pub fn compile(
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: crate::supervisor::snapshot::Bytes,
-        generate: crate::bridge::Generate<B>,
+        generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Outcome<B>, Error>
     where
         B: crate::surface::Runner,
     {
-        match self.prepare_compile(request, snapshot, generate)? {
+        match self.prepare_compile(request, snapshot, generator)? {
             hot::Preparation::Prepared(prepared) => {
                 self.commit_compile(prepared).map(hot::Outcome::Hit)
             }
@@ -1057,17 +1057,17 @@ impl<B> Candidate<Admitted, B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: crate::supervisor::snapshot::Bytes,
-        generate: crate::bridge::Generate<B>,
+        generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Preparation<B>, Error>
     where
         B: crate::surface::Runner,
     {
         let started = self.begin_compile()?;
-        self.prepare_started_compile(started, request, snapshot, None, generate)
+        self.prepare_started_compile(started, request, snapshot, None, generator)
     }
 
     /// Bind complete inputs to the original child request without refreshing it,
-    /// its sources made by `generate` once the running build takes it.
+    /// its sources made by `generator` once the running build takes it.
     /// Every failure before child preparation cancels that exact early request.
     pub fn prepare_started_compile(
         &mut self,
@@ -1075,7 +1075,7 @@ impl<B> Candidate<Admitted, B> {
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: crate::supervisor::snapshot::Bytes,
         observation: Option<&[u8]>,
-        generate: crate::bridge::Generate<B>,
+        generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Preparation<B>, Error>
     where
         B: crate::surface::Runner,
@@ -1126,7 +1126,7 @@ impl<B> Candidate<Admitted, B> {
             }
             payload.extend_from_slice(&nonce);
             payload.extend_from_slice(request.application_semantic());
-            let mut manifest = generate(request)?;
+            let mut manifest = request.generate(generator)?;
             // A runner a piece grew runs builds no runner node records.
             let mut read_set = if inner.floor.is_some() {
                 manifest.replay_grown(inner.manifest())?

@@ -87,8 +87,9 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
             rawr_import::bridge::generate::VERSION,
         )
         .expect("the concrete request seals");
-    let manifest =
-        rawr_import::bridge::generate::runner(request).expect("the concrete runner generates");
+    let manifest = request
+        .generate(rawr_import::bridge::generate::generator())
+        .expect("the concrete runner generates");
     // The runner, its base and a crate of adapters per imported root (#1670).
     let source = manifest
         .files()

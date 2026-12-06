@@ -562,7 +562,9 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
         rawr_import::bridge::generate::VERSION,
     )
     .unwrap();
-    let generated = rawr_import::bridge::generate::runner(request).unwrap();
+    let generated = request
+        .generate(rawr_import::bridge::generate::generator())
+        .unwrap();
     let carrier = rawr_import::runner::manifest::Carrier::transform(
         &generated.generated_manifest().carrier().unwrap(),
     )

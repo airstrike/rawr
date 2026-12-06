@@ -167,12 +167,12 @@ impl<B> Slot<B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
-        generate: crate::bridge::Generate<B>,
+        generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Outcome<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
     {
-        match self.prepare_compile(request, snapshot, generate)? {
+        match self.prepare_compile(request, snapshot, generator)? {
             hot::Preparation::Prepared(prepared) => {
                 self.commit_compile(prepared).map(hot::Outcome::Hit)
             }
@@ -220,24 +220,24 @@ impl<B> Slot<B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
-        generate: crate::bridge::Generate<B>,
+        generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
     {
         let started = self.begin_compile()?;
-        self.prepare_started_compile(started, request, snapshot, None, generate)
+        self.prepare_started_compile(started, request, snapshot, None, generator)
     }
 
     /// Bind prepared inputs to the child request captured before parent
-    /// work, its sources made by `generate`.
+    /// work, its sources made by `generator`.
     pub fn prepare_started_compile(
         &mut self,
         started: Option<hot::Started>,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
         observation: Option<&[u8]>,
-        generate: crate::bridge::Generate<B>,
+        generator: crate::bridge::Generator<B>,
     ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
@@ -249,7 +249,7 @@ impl<B> Slot<B> {
                     .current
                     .as_mut()
                     .ok_or(crate::process::RunnerError::NoCurrent)?
-                    .prepare_started_compile(started, request, snapshot, observation, generate);
+                    .prepare_started_compile(started, request, snapshot, observation, generator);
                 match result {
                     Ok(outcome) => outcome,
                     Err(error) => {

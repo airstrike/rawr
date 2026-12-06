@@ -181,11 +181,14 @@ impl Fixture {
         )
         .unwrap();
         let manifest = if generator == crate::bridge::generate::VERSION {
-            crate::bridge::generate::runner(request)
+            request.generate(crate::bridge::generate::generator())
         } else {
             // This generator's entry refuses another's request; the overlay
             // materializes as that generator's would.
-            crate::bridge::generate::cached::materialize(request)
+            crate::bridge::generate::cached::materialize(
+                request,
+                crate::bridge::generate::generator(),
+            )
         }
         .unwrap();
         assert_eq!(

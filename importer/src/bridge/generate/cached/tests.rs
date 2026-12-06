@@ -121,9 +121,7 @@ fn product() -> Product {
     Product {
         aggregate: [1; 32],
         entries: [2; 32],
-        lock: Box::from(&b"lock"[..]),
-        manifest: Box::from(&b"manifest"[..]),
-        source: Box::from(&b"source"[..]),
+        files: Box::from([("src/main.rs".into(), Box::from(&b"source"[..]))]),
         source_map: Box::from(&b"map"[..]),
         digests: Box::from(&[3; 64][..]),
     }
@@ -160,7 +158,7 @@ fn retained_overlay_miss_checks_ancestors_once_and_hit_skips_rendering() {
         "the established hit does not replay ancestors"
     );
     assert_eq!(digest(&warm), digest(&cold));
-    assert_eq!(warm.value().source, cold.value().source);
+    assert_eq!(warm.value().files, cold.value().files);
 }
 
 #[test]

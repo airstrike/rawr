@@ -72,13 +72,13 @@ fn is_adapter_module(path: &str) -> bool {
 fn one_adapter_change_rewrites_only_its_module_file() {
     let project = rawr_import::store::TestProject::new("rawr-p3-modules");
     let sources = |surface: p3::Surface| {
-        rawr_import::bridge::generate::runner(
-            p3::request_at(project.path(), b"exact p3 surface", surface).0,
-        )
-        .expect("the generated manifest seals")
-        .files()
-        .map(|file| (file.path().to_owned(), file.bytes().to_vec()))
-        .collect::<Vec<_>>()
+        p3::request_at(project.path(), b"exact p3 surface", surface)
+            .0
+            .generate(rawr_import::bridge::generate::generator())
+            .expect("the generated manifest seals")
+            .files()
+            .map(|file| (file.path().to_owned(), file.bytes().to_vec()))
+            .collect::<Vec<_>>()
     };
     let before = sources(p3::Surface::Complete);
     assert_eq!(

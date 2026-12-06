@@ -308,7 +308,8 @@ fn execute_request<B: rawr_import::surface::Runner>(
     supervisor: &mut rawr_import::supervisor::Owner,
     start: bool,
 ) {
-    let manifest = rawr_import::bridge::generate::runner(request)
+    let manifest = request
+        .generate(rawr_import::bridge::generate::generator())
         .expect("the generated-owner fixture materializes");
     let built = manifest
         .build(lane, cache)
@@ -702,7 +703,8 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
     )
     .expect("the cold generated-owner request seals");
     let build = cold_request.build_request_key();
-    let generated = rawr_import::bridge::generate::runner(cold_request)
+    let generated = cold_request
+        .generate(rawr_import::bridge::generate::generator())
         .expect("the cold generated-owner fixture materializes");
     let built = generated
         .build(&mut lane, &cache)
@@ -740,7 +742,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
         .prepare_compile(
             aborted_request,
             aborted_transport,
-            rawr_import::bridge::generate::runner,
+            rawr_import::bridge::generate::generator(),
         )
         .expect("the owner prepares the revocable Rawr-only edit")
     {
@@ -772,7 +774,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
         .prepare_compile(
             hot_request,
             hot_transport,
-            rawr_import::bridge::generate::runner,
+            rawr_import::bridge::generate::generator(),
         )
         .expect("the owner prepares the admitted Rawr-only edit")
     {
