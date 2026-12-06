@@ -205,7 +205,7 @@ impl<B> Lane<B> {
         let built = generated
             .build(&mut self.cargo, &self.cache)
             .map_err(Error::Build)?;
-        rawr_import::universe::deliver(&built).map_err(Error::Deliver)?;
+        rawr_import::universe::delivery::deliver(&built).map_err(Error::Deliver)?;
         Ok(built)
     }
 
@@ -621,7 +621,7 @@ pub enum Error {
     Import(rawr_import::Error),
     Cache(rawr_import::cache::entry::Error),
     Build(rawr_import::runner::BuildError),
-    Deliver(rawr_import::universe::Error),
+    Deliver(rawr_import::universe::delivery::Error),
     Process(rawr_import::process::RunnerError),
     Bootstrap(rawr_import::supervisor::bootstrap::Error),
     Supervisor(rawr_import::supervisor::Error),

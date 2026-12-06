@@ -55,8 +55,8 @@ pub fn main(arguments: Vec<OsString>) -> ExitCode {
     }
     // The directory its caller takes the runner from (#1752), a universe's
     // or a project's that `run --web` serves.
-    if let Some(directory) = std::env::var_os(rawr_import::universe::DIRECTORY) {
-        rawr_import::universe::deliver_into(std::path::Path::new(&directory));
+    if let Some(directory) = std::env::var_os(rawr_import::universe::delivery::DIRECTORY) {
+        rawr_import::universe::delivery::deliver_into(std::path::Path::new(&directory));
     }
     let arguments = match rawr_cli::target_arguments(arguments) {
         Ok(arguments) => arguments,
@@ -223,7 +223,7 @@ fn program(
     rawr_cli::cells::keep("rawr-import", &loaded.cells, &loaded.graph);
     // A program that imports no Rust runs on the base language, unless the
     // caller takes its runner: that runner is rawr and std alone.
-    if !loaded.graph.declares_rust_import() && !rawr_import::universe::delivers() {
+    if !loaded.graph.declares_rust_import() && !rawr_import::universe::delivery::delivers() {
         return rawr_cli::on_base(loaded, check, arguments, handed);
     }
     let rawr_cli::base::Loaded { target, graph, .. } = loaded;

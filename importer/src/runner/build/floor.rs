@@ -59,10 +59,10 @@ pub(super) struct Floor {
 /// Whether a runner built for `target` stands on a floor. One built for
 /// another target than the host's, as a browser's, one built on a platform
 /// without rpaths, and one delivered out of its bundle, as `?play`'s image
-/// and `run --web` take theirs (`universe::deliver`), link their crates
+/// and `run --web` take theirs (`universe::delivery::deliver`), link their crates
 /// statically, as the floor is an rlib too.
 pub(super) fn applies(target: &str) -> bool {
-    cfg!(unix) && target == crate::cargo::toolchain::HOST && !crate::universe::delivers()
+    cfg!(unix) && target == crate::cargo::toolchain::HOST && !crate::universe::delivery::delivers()
 }
 
 impl Floor {

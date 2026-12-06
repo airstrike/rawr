@@ -1504,7 +1504,7 @@ fn initial_watched_program(
     )?;
     if let Some(foreign) = initial.built.foreign_target() {
         // A caller that takes the runner says where it runs.
-        if !rawr_import::universe::delivers() {
+        if !rawr_import::universe::delivery::delivers() {
             rawr_import::process::say(format_args!(
                 "rawr: the runner is built for `{foreign}`, which this machine can't run, so it \
                  doesn't start"
@@ -1517,7 +1517,7 @@ fn initial_watched_program(
     // ?play starts one as the server its snippets run on: the build is the
     // whole run, and the program doesn't run here, where it would reach
     // everything a program `rawr run` runs reaches.
-    if rawr_import::universe::enabled() && rawr_import::universe::delivers() {
+    if rawr_import::universe::enabled() && rawr_import::universe::delivery::delivers() {
         drop(lane.shutdown());
         return Ok(None);
     }

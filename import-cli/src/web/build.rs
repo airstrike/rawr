@@ -107,7 +107,7 @@ impl Build {
 
     /// Build the runner and pack it with the page, unless the page has it.
     pub(super) fn run(&mut self) -> Result<Built, Error> {
-        let runner = self.runner.join(rawr_import::universe::RUNNER);
+        let runner = self.runner.join(rawr_import::universe::delivery::RUNNER);
         let _ = std::fs::remove_file(&runner);
         let executable = std::env::current_exe().map_err(|source| Error::Spawn {
             program: "rawr-import".to_owned(),
@@ -121,7 +121,7 @@ impl Build {
             .arg(&self.location)
             .env("CARGO_BUILD_TARGET", TARGET)
             .env("CARGO_TARGET_DIR", &self.cargo)
-            .env(rawr_import::universe::DIRECTORY, &self.runner)
+            .env(rawr_import::universe::delivery::DIRECTORY, &self.runner)
             .status()
             .map_err(|source| Error::Spawn {
                 program: "rawr-import run".to_owned(),
