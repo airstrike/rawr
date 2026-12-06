@@ -588,7 +588,7 @@ pub(super) fn sites(
     engine: &Engine,
 ) -> BTreeMap<(rawr_runtime::program::source::Id, Position), ImmutableString> {
     let mut blocks = BTreeMap::<_, Vec<&item::Function>>::new();
-    for shell in program.items.iter() {
+    for shell in program.items().iter() {
         if let item::Kind::Function(function) = &shell.kind
             && function.body.static_item
             && let Some(block) = shell.scope()
@@ -608,7 +608,7 @@ pub(super) fn sites(
                 .body
                 .text
                 .as_deref()
-                .unwrap_or_else(|| program.source.text_at(source));
+                .unwrap_or_else(|| program.source().text_at(source));
             let declaration = Span::new(function.header.span.start(), function.body.span.end());
             let tokens = lex_rust(engine, &source_span(text, declaration));
             hash_tokens(

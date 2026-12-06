@@ -981,7 +981,7 @@ pub(super) fn write_default_dispatcher(
     models: &Models,
     ops: &mut Vec<ExecutableOp>,
 ) {
-    let Some(shell) = program.items.iter().find(|shell| {
+    let Some(shell) = program.items().iter().find(|shell| {
         item_generics(&shell.kind)
             .into_iter()
             .any(|generic| generic.bounds.contains(capability::Kind::Default))

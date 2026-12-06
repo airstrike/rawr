@@ -294,7 +294,9 @@ pub(crate) fn revealed(
         .unwrap_or_else(|_| panic!("the fixture reveals"));
     format!(
         "{:?}\n{:?}\n{:?}",
-        program.instances, program.items, program.methods
+        program.instances(),
+        program.items(),
+        program.methods()
     )
 }
 
@@ -311,7 +313,7 @@ pub(crate) fn instances(
     super::reveal(engine, &mut program, &host, allocation, kept)
         .unwrap_or_else(|_| panic!("the fixture reveals"));
     program
-        .instances
+        .instances()
         .templates
         .iter()
         .flat_map(|(template, listed)| {
@@ -350,9 +352,9 @@ pub(crate) fn reads(
         None,
     )
     .unwrap();
-    let source = (0..program.source.texts().count())
+    let source = (0..program.source().texts().count())
         .map(rawr_runtime::program::source::Id::from_index)
-        .find(|source| program.source.identity_at(*source).ends_with(file))
+        .find(|source| program.source().identity_at(*source).ends_with(file))
         .unwrap();
     (
         interface.of(source).key(b""),

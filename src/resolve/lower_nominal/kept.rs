@@ -761,7 +761,7 @@ impl<'e> Readings<'e> {
         };
         if self.first && self.loaded.insert(body.source) {
             let entry = disk::Entry {
-                identity: body.program.source.identity_at(body.source),
+                identity: body.program.source().identity_at(body.source),
                 kind: disk::Kind::Readings,
                 key: &READINGS,
             };
@@ -807,7 +807,7 @@ impl<'e> Readings<'e> {
                 Purpose::Demand(_) => key,
                 Purpose::Calls | Purpose::Erased => {
                     let mut digest = Sha256::new();
-                    framed(&mut digest, body.program.source.identity_at(body.source));
+                    framed(&mut digest, body.program.source().identity_at(body.source));
                     framed(&mut digest, &format!("{:?}", body.key));
                     digest.update([u8::from(matches!(body.purpose, Purpose::Erased))]);
                     digest.finalize().into()
@@ -909,7 +909,7 @@ impl<'e> Readings<'e> {
                     .map(move |scanned| (key, scanned))
             });
             let entry = disk::Entry {
-                identity: program.source.identity_at(*source),
+                identity: program.source().identity_at(*source),
                 kind: disk::Kind::Readings,
                 key: &READINGS,
             };
@@ -966,10 +966,10 @@ impl Pass {
         let of_source = self.sources.entry(source).or_insert_with(|| {
             Parts::new()
                 .written(Input::Identity, |digest| {
-                    framed(digest, program.source.identity_at(source));
+                    framed(digest, program.source().identity_at(source));
                 })
                 .written(Input::Text, |digest| {
-                    framed(digest, program.source.text_at(source));
+                    framed(digest, program.source().text_at(source));
                 })
                 .with(Input::Index, index(source))
                 .and(interface.revealed(source))
@@ -1010,7 +1010,7 @@ impl Pass {
         let text = self.texts.entry(body.source).or_insert_with(|| {
             Parts::new()
                 .written(Input::Text, |digest| {
-                    framed(digest, program.source.text_at(body.source));
+                    framed(digest, program.source().text_at(body.source));
                 })
                 .and(interface.opened(body.source))
         });
@@ -1033,10 +1033,10 @@ fn own(program: &Program, source: source::Id, bodies: &[Body<'_>]) -> Parts {
     }
     Parts::new()
         .written(Input::Identity, |digest| {
-            framed(digest, program.source.identity_at(source));
+            framed(digest, program.source().identity_at(source));
         })
         .written(Input::Text, |digest| {
-            framed(digest, program.source.text_at(source));
+            framed(digest, program.source().text_at(source));
         })
         .with(Input::Bodies, written.0.finalize().into())
 }
@@ -1194,7 +1194,7 @@ impl<'e> Session<'e> {
         Some(Key {
             part,
             source,
-            identity: program.source.identity_at(source),
+            identity: program.source().identity_at(source),
             digest,
         })
     }
@@ -1583,11 +1583,11 @@ impl<'e> Checks<'e> {
             let _ = write!(written, "{key:?}");
             body.write_key(&mut written);
         }
-        let identity = program.source.identity_at(source);
+        let identity = program.source().identity_at(source);
         let parts = Parts::new()
             .written(Input::Identity, |digest| framed(digest, identity))
             .written(Input::Text, |digest| {
-                framed(digest, program.source.text_at(source));
+                framed(digest, program.source().text_at(source));
             })
             .with(Input::Bodies, written.0.finalize().into())
             .and(self.interface.of(source));
@@ -1778,7 +1778,7 @@ fn interface(
     let kept = lowerings
         .native
         .take()
-        .filter(|(at, native)| *at == registered && native.is_of(&program.own));
+        .filter(|(at, native)| *at == registered && native.is_of(program.own()));
     let native = kept.map_or_else(
         || {
             rawr_runtime::Shared::new(Native::outlined(program, &models.host, |image, held| {
@@ -2139,7 +2139,7 @@ mod tests {
             let models =
                 super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
             let key = program
-                .items
+                .items()
                 .iter()
                 .find_map(|shell| shell.key.clone().filter(|key| key.name() == "f"))
                 .unwrap();
@@ -2154,7 +2154,7 @@ mod tests {
             readings.begin(&program, &models);
             let reading = super::Reading {
                 program: &program,
-                source: program.source.entry(),
+                source: program.source().entry(),
                 key: &key,
                 purpose: super::Purpose::Demand(&node),
             };
@@ -2211,12 +2211,12 @@ mod tests {
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
         let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let mut lowerings = super::Lowerings::new();
-        let source = program.source.entry();
+        let source = program.source().entry();
         // An earlier check lowered the source, reading `read`; this one
         // reuses what it found and lowers nothing.
         let mut checks = super::Checks::open(&engine, &mut lowerings, &program, &models).unwrap();
         let key = checks.key(source, &program, std::iter::empty());
-        let identity = program.source.identity_at(source);
+        let identity = program.source().identity_at(source);
         checks.earlier.insert(
             identity.into(),
             super::Checked {
@@ -2250,8 +2250,8 @@ mod tests {
         let runtime =
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
         let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
-        let source = program.source.entry();
-        let identity = program.source.identity_at(source);
+        let source = program.source().entry();
+        let identity = program.source().identity_at(source);
         let mut first = super::Lowerings::new();
         first.store_checks(super::Disk::new(home.clone()));
         let mut checks = super::Checks::open(&engine, &mut first, &program, &models).unwrap();

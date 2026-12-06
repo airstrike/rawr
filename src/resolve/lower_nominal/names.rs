@@ -71,11 +71,11 @@ impl<'a> Parser<'a> {
                     header: &rawr_runtime::item::Header| {
             let namespace = self.models.namespaces.get(source)?;
             (*source != self.models.context
-                && namespace.package == here.package
+                && namespace.package() == here.package()
                 && header.scope.is_none()
                 && namespace.opens_to(header.visibility.as_ref(), here))
             .then(|| {
-                let modules = namespace.modules.iter().map(ImmutableString::as_str);
+                let modules = namespace.modules().iter().map(ImmutableString::as_str);
                 std::iter::once("crate")
                     .chain(modules)
                     .chain([name])

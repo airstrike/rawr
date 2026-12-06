@@ -361,6 +361,21 @@ impl Script {
             text,
         }
     }
+
+    /// The source the statements are in.
+    pub(crate) const fn source(&self) -> program::source::Id {
+        self.source
+    }
+
+    /// The module the source is.
+    pub(crate) const fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    /// The statements outside the source's items.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 pub(crate) struct LoweringFailure {
@@ -691,6 +706,145 @@ impl Program {
     #[allow(dead_code)]
     pub(crate) const fn builtin_methods(&self) -> &[method::Definition] {
         &self.builtin_methods
+    }
+
+    /// The default bodies checked at their traits, which no impl receives
+    /// (#191).
+    pub(crate) const fn checked_defaults(&self) -> &[method::Definition] {
+        &self.checked_defaults
+    }
+
+    /// The function each body's qualified path names, by the path's span.
+    pub(crate) const fn qualified_functions(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, Span), rawr_runtime::item::Key> {
+        &self.qualified_functions
+    }
+
+    /// The type each body's qualified path names as an owner, by the path's
+    /// span.
+    pub(crate) const fn qualified_owners(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, Span), type_def::Identity> {
+        &self.qualified_owners
+    }
+
+    /// The type alias a body's path names through a module, by the path's
+    /// span.
+    pub(crate) const fn qualified_aliases(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, Span), resolved::Alias> {
+        &self.qualified_aliases
+    }
+
+    /// The type each pattern's qualified path names as an owner, by the
+    /// path's span.
+    pub(crate) const fn qualified_pattern_owners(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, Span), type_def::Identity> {
+        &self.qualified_pattern_owners
+    }
+
+    /// Qualified expression paths into a `.rs` module, by path span,
+    /// spelled through the app's crate name.
+    pub(crate) const fn qualified_rust(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, Span), Box<[ImmutableString]>> {
+        &self.qualified_rust
+    }
+
+    /// The crate trait a body's path names through a module, by the span
+    /// of the trait's path, as the name the trait is known by.
+    pub(crate) const fn qualified_traits(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, Span), ImmutableString> {
+        &self.qualified_traits
+    }
+
+    /// The name each source writes a crate trait by, when another module's
+    /// trait has that name too, with each name a block's trait has there.
+    pub(crate) const fn trait_names(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, ImmutableString), Known> {
+        &self.trait_names
+    }
+
+    /// The app crate's name, when a marked root's `async fn main` names a
+    /// runtime's entry (D513.4).
+    pub(crate) const fn entry_crate(&self) -> Option<&ImmutableString> {
+        self.entry_crate.as_ref()
+    }
+
+    /// The marked types of a native root the runner holds as their
+    /// mirrors, each by its package and path, with its Rust path (#1249).
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn mirrors(
+        &self,
+    ) -> &BTreeMap<Box<[ImmutableString]>, Box<[ImmutableString]>> {
+        &self.mirrors
+    }
+
+    /// Whether the crate root is native Rust whose marked modules rawr
+    /// interprets (D501).
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn native_root(&self) -> bool {
+        self.native_root
+    }
+
+    /// The roots of the facades of the program's own crate and its
+    /// binary's.
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn own(&self) -> &[ImmutableString] {
+        &self.own
+    }
+
+    /// The crates a package's manifest names, as rustc's extern prelude
+    /// has them. `None` for a source compiled alone.
+    pub(crate) const fn crates(&self) -> Option<&extern_prelude::Prelude> {
+        self.crates.as_ref()
+    }
+
+    /// The type aliases each source names, declared or imported.
+    pub(crate) const fn aliases(
+        &self,
+    ) -> &BTreeMap<(program::source::Id, ImmutableString), resolved::Alias> {
+        &self.aliases
+    }
+
+    /// Each source's statements outside its items.
+    pub(crate) fn scripts(&self) -> &[Script] {
+        &self.scripts
+    }
+
+    /// What native code holds of the program, when it runs under a native
+    /// root.
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn native(&self) -> Option<&std::rc::Rc<native::Capture>> {
+        self.native.as_ref()
+    }
+
+    /// The generic functions compiled once per instantiation (D629).
+    pub(crate) const fn instances(&self) -> &Instances {
+        &self.instances
+    }
+
+    /// Each source's original imports with their lexical scopes (D652).
+    pub(crate) const fn lexical(
+        &self,
+    ) -> &BTreeMap<program::source::Id, Box<[rawr_runtime::item::Use]>> {
+        &self.lexical
+    }
+
+    /// Where rustc puts a `use` it suggests in each source's module.
+    pub(crate) const fn placements(
+        &self,
+    ) -> &BTreeMap<program::source::Id, rawr_runtime::Position> {
+        &self.placements
+    }
+
+    /// The program's own `macro_rules!` macros and their scopes.
+    pub(crate) const fn macros(&self) -> &macros::Table {
+        &self.macros
     }
 }
 

@@ -221,9 +221,9 @@ impl Interface {
         // every struct whole (#1885).
         let drops = models.std_traits.contains("Drop");
         let namespaces = program
-            .scripts
+            .scripts()
             .iter()
-            .map(|script| (script.source, &script.namespace))
+            .map(|script| (script.source(), script.namespace()))
             .collect::<BTreeMap<_, _>>();
         let key = declarations.key(program, &outlines, &scopes, native, drops);
         let walks = &mut remembered.walks_made;
@@ -232,10 +232,10 @@ impl Interface {
             Some(declarations.walked(&outlines, &scopes, &namespaces, drops))
         })?;
         let opened_sources = program
-            .scripts
+            .scripts()
             .iter()
-            .filter(|script| opened(&script.namespace))
-            .map(|script| script.source)
+            .filter(|script| opened(script.namespace()))
+            .map(|script| script.source())
             .collect::<HashSet<_>>();
         let types = declarations.types(program, &opened_sources);
         let instanced = Instanced::new(program, &opened_sources, &types);
@@ -248,7 +248,7 @@ impl Interface {
             // What the program resolved of the source's own names.
             let mut written = Written(Sha256::new());
             let aliases = program
-                .aliases
+                .aliases()
                 .range(from(source))
                 .take_while(|((at, _), _)| *at == source);
             for ((at, name), alias) in aliases {
@@ -258,7 +258,7 @@ impl Interface {
                     .ok()?;
             }
             let trait_names = program
-                .trait_names
+                .trait_names()
                 .range(from(source))
                 .take_while(|((at, _), _)| *at == source);
             for ((at, name), path) in trait_names {
@@ -338,13 +338,13 @@ impl Instanced {
         types: &BTreeMap<Box<str>, [u8; 32]>,
     ) -> Self {
         let functions = program
-            .items
+            .items()
             .iter()
             .filter_map(|shell| Some((shell.key.as_ref()?, shell.source)));
         let methods = program
-            .methods
+            .methods()
             .iter()
-            .chain(&program.builtin_methods)
+            .chain(program.builtin_methods())
             .map(|definition| (definition.key(), definition.source()));
         let at = functions
             .chain(methods)
@@ -352,7 +352,7 @@ impl Instanced {
             .collect::<HashMap<_, _>>();
         let mut sources = BTreeMap::<source::Id, BTreeSet<&str>>::new();
         let mut instances = BTreeMap::new();
-        for (template, each) in &program.instances.templates {
+        for (template, each) in &program.instances().templates {
             let Some(source) = at.get(template) else {
                 continue;
             };
@@ -394,7 +394,7 @@ fn declared(named: &BTreeSet<&str>, types: &BTreeMap<Box<str>, [u8; 32]>) -> [u8
 /// generic items (`rawr_runtime::naming::is_name`).
 fn opened(namespace: &crate::resolve::Namespace) -> bool {
     namespace
-        .modules
+        .modules()
         .first()
         .is_some_and(|module| rawr_runtime::naming::is_name(module))
 }
@@ -435,23 +435,23 @@ impl Instances {
         mut disk: Option<&mut Disk>,
     ) -> Option<Self> {
         let functions = program
-            .items
+            .items()
             .iter()
             .filter_map(|shell| match &shell.kind {
                 item::Kind::Function(definition) => Some((shell.key.as_ref()?, definition)),
                 _ => None,
             })
-            .filter(|(key, _)| program.instances.types.contains_key(*key))
+            .filter(|(key, _)| program.instances().types.contains_key(*key))
             .collect::<BTreeMap<_, _>>();
         let methods = program
-            .methods
+            .methods()
             .iter()
-            .chain(&program.builtin_methods)
-            .filter(|definition| program.instances.types.contains_key(definition.key()))
+            .chain(program.builtin_methods())
+            .filter(|definition| program.instances().types.contains_key(definition.key()))
             .map(|definition| (definition.key(), definition))
             .collect::<BTreeMap<_, _>>();
         let mut templates = BTreeMap::new();
-        for (template, instances) in &program.instances.templates {
+        for (template, instances) in &program.instances().templates {
             let mut each = Vec::with_capacity(instances.len());
             for (names, key) in instances {
                 let function = functions.get(key).copied();
@@ -557,7 +557,7 @@ impl Calls {
     /// Each body's calls in `program`.
     pub(super) fn new(program: &Program) -> Option<Self> {
         let mut written = BTreeMap::<&rawr_runtime::item::Key, Written>::new();
-        for ((caller, span), names) in &program.instances.calls {
+        for ((caller, span), names) in &program.instances().calls {
             let written = written
                 .entry(caller)
                 .or_insert_with(|| Written(Sha256::new()));
@@ -582,7 +582,7 @@ impl Calls {
     fn by_source(program: &Program) -> Option<BTreeMap<Option<source::Id>, [u8; 32]>> {
         let callers = callers(program);
         let mut written = BTreeMap::<Option<source::Id>, Written>::new();
-        for ((caller, span), names) in &program.instances.calls {
+        for ((caller, span), names) in &program.instances().calls {
             write!(
                 of(&mut written, callers.get(caller).copied()),
                 "{caller:?}|{span:?}|{names:?}|"
@@ -635,13 +635,13 @@ impl Native {
             .filter(|held| {
                 held.is_path_crate()
                     || program
-                        .own
+                        .own()
                         .iter()
                         .any(|own| own.as_str() == held.root().to_string())
             })
             .collect::<Vec<_>>();
         Self {
-            own: program.own.clone(),
+            own: program.own().into(),
             roots: held
                 .iter()
                 .map(|held| held.root().to_string().into())
@@ -722,7 +722,7 @@ fn every(
         for index in 0..outlines.sources.len() {
             framed(
                 &mut written.0,
-                program.source.identity_at(source::Id::from_index(index)),
+                program.source().identity_at(source::Id::from_index(index)),
             );
         }
         Ok(())
@@ -731,22 +731,25 @@ fn every(
         write!(
             written,
             "{:?}|{:?}|{:?}|{:?}",
-            program.package, program.std_traits, program.entry_crate, program.crates,
+            program.package(),
+            program.std_traits(),
+            program.entry_crate(),
+            program.crates(),
         )
     })?;
     // Each source's statements outside its items, its items blank: by its
     // tokens, as a body's length changes how many blanks it is, and a
     // comment is none.
     let scripts = section(|written| {
-        for (script, outline) in program.scripts.iter().zip(&outlines.scripts) {
-            write!(written, "{:?}|{:?}|", script.source, script.namespace)?;
+        for (script, outline) in program.scripts().iter().zip(&outlines.scripts) {
+            write!(written, "{:?}|{:?}|", script.source(), script.namespace())?;
             written.0.update(outline.tokens);
         }
         Ok(())
     })?;
     // What every macro lookup reads (#1730), and the `IndexMut` bodies,
     // which a body's lowering reads with their places: at those places.
-    let macros = section(|written| program.macros.write_interface(written))?;
+    let macros = section(|written| program.macros().write_interface(written))?;
     let index_mut = section(|written| write!(written, "{:?}", models.index_mut))?;
     // What a call whose body isn't one of the program's resolved.
     let unowned = section(|written| {
@@ -963,7 +966,7 @@ impl<'p> Declarations<'p> {
             digests,
             mut disk,
         } = digesting;
-        let items = program.items.iter().collect::<Vec<_>>();
+        let items = program.items().iter().collect::<Vec<_>>();
         // What the program holds of each item beside its shell: its type,
         // the methods its impl or trait declares, its instances.
         let mut held = vec![Vec::<Held<'p>>::new(); items.len()];
@@ -973,7 +976,7 @@ impl<'p> Declarations<'p> {
             .enumerate()
             .map(|(index, shell)| (shell.id, index))
             .collect::<HashMap<_, _>>();
-        for definition in program.types.iter() {
+        for definition in program.types().iter() {
             match by_id.get(&definition.item()) {
                 Some(index) => held[*index].push(Held::Type(definition)),
                 None => unheld.push(Held::Type(definition)),
@@ -985,7 +988,7 @@ impl<'p> Declarations<'p> {
             .enumerate()
             .filter_map(|(index, shell)| Some((shell.key.as_ref()?, index)))
             .collect::<HashMap<_, _>>();
-        for definition in program.methods.iter().chain(&program.builtin_methods) {
+        for definition in program.methods().iter().chain(program.builtin_methods()) {
             match within.item(definition.source(), definition.name_span().start()) {
                 Some(index) => {
                     by_key.entry(definition.key()).or_insert(index);
@@ -994,7 +997,7 @@ impl<'p> Declarations<'p> {
                 None => unheld.push(Held::Method(definition)),
             }
         }
-        for (index, instances) in &program.instances.impls {
+        for (index, instances) in &program.instances().impls {
             match held.get_mut(*index) {
                 Some(held) => held.push(Held::Impl(instances)),
                 None => unheld.push(Held::Impl(instances)),
@@ -1002,13 +1005,13 @@ impl<'p> Declarations<'p> {
         }
         // A template's instances, which reveal found its sources' calls
         // take: the template's, as a source that names it reads them.
-        for (key, instances) in &program.instances.templates {
+        for (key, instances) in &program.instances().templates {
             match by_key.get(key) {
                 Some(index) => held[*index].push(Held::Template(key, instances)),
                 None => unheld.push(Held::Template(key, instances)),
             }
         }
-        for (key, types) in &program.instances.types {
+        for (key, types) in &program.instances().types {
             match by_key.get(key) {
                 Some(index) => held[*index].push(Held::Instance(key, types)),
                 None => unheld.push(Held::Instance(key, types)),
@@ -1022,7 +1025,7 @@ impl<'p> Declarations<'p> {
                 .iter()
                 .filter_map(|(key, index)| Some((key.island_path()?.1, *index)))
                 .collect::<HashMap<_, _>>();
-            for native in &program.instances.natives {
+            for native in &program.instances().natives {
                 match by_path.get(native.path.as_str()) {
                     Some(index) => held[*index].push(Held::Native(native)),
                     None => unheld.push(Held::Native(native)),
@@ -1061,7 +1064,7 @@ impl<'p> Declarations<'p> {
         // its name, as a source that holds a value of it names the type or
         // reaches a declaration that does (#1740).
         let mirrors = items.len() + native.entries().len();
-        for (offset, (path, rust)) in program.mirrors.iter().enumerate() {
+        for (offset, (path, rust)) in program.mirrors().iter().enumerate() {
             let named = path.last().into_iter().chain(rust.last());
             for name in named {
                 let number = *names.entry(name.as_str()).or_insert_with(|| {
@@ -1073,8 +1076,8 @@ impl<'p> Declarations<'p> {
         }
         // Each `macro_rules!` definition, after them: by its name, as a
         // call writes it (#1730).
-        let macros = mirrors + program.mirrors.len();
-        for (offset, definition) in program.macros.definitions().enumerate() {
+        let macros = mirrors + program.mirrors().len();
+        for (offset, definition) in program.macros().definitions().enumerate() {
             let number = *names.entry(definition.name()).or_insert_with(|| {
                 declaring.push(Vec::new());
                 declaring.len() - 1
@@ -1082,10 +1085,10 @@ impl<'p> Declarations<'p> {
             declaring[number].push((macros + offset, Declared::Any));
         }
         let declares = scopes.declares(&names);
-        let mut declarations = Vec::with_capacity(macros + program.macros.definitions().count());
+        let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
             let outline = outlines.sources.get(shell.source.index());
-            let identity = program.source.identity_at(shell.source);
+            let identity = program.source().identity_at(shell.source);
             let item = Item {
                 outline: outline.map(|outline| outline.key),
                 identity,
@@ -1102,12 +1105,12 @@ impl<'p> Declarations<'p> {
                         "{identity}|{:?}|{:?}|{:?}|{kind:?}|",
                         shell.key, shell.span, shell.facades,
                     )?;
-                    write_held(held, &program.instances, written)
+                    write_held(held, program.instances(), written)
                 })?;
                 let (outside, lowered) = match outline {
                     Some(outline) => (
-                        outside(item, outline, places.as_ref(), &program.instances)?,
-                        lowered(item, outline, places.as_ref(), &program.instances)?,
+                        outside(item, outline, places.as_ref(), program.instances())?,
+                        lowered(item, outline, places.as_ref(), program.instances())?,
                     ),
                     None => (None, None),
                 };
@@ -1117,7 +1120,7 @@ impl<'p> Declarations<'p> {
                     lowered,
                 })
             };
-            let found = match item.key(&program.instances) {
+            let found = match item.key(program.instances()) {
                 Some(key) => digests.get_or_make(engine, disk.as_deref_mut(), &key, make),
                 None => make(),
             }?;
@@ -1145,29 +1148,29 @@ impl<'p> Declarations<'p> {
                 writes,
             });
         }
-        for mirror in &program.mirrors {
+        for mirror in program.mirrors() {
             declarations.push(Declaration {
                 digest: Digest::plain(digest(None, |written| write!(written, "{mirror:?}"))?),
                 source: None,
                 writes: Vec::new(),
             });
         }
-        for definition in program.macros.definitions() {
+        for definition in program.macros().definitions() {
             let span = definition.span();
             let outline = outlines.sources.get(definition.source().index());
             let places = outline.map(|outline| outline.places.between(span.start(), span.end()));
             // Its text alone: `source_span` keeps the lines before it, which
             // a declaration a save adds above it would change.
             let text =
-                super::tokens::source_span(program.source.text_at(definition.source()), span);
+                super::tokens::source_span(program.source().text_at(definition.source()), span);
             let text = text.trim();
             let digest = digest(places.as_ref(), |written| {
                 write!(
                     written,
                     "{}|",
-                    program.source.identity_at(definition.source())
+                    program.source().identity_at(definition.source())
                 )?;
-                program.macros.write_definition(definition, written)?;
+                program.macros().write_definition(definition, written)?;
                 write!(written, "{}|{text}", text.len())
             })?;
             // A call expands it in its own module: what it writes may name
@@ -1186,7 +1189,7 @@ impl<'p> Declarations<'p> {
             });
         }
         everywhere.0.update(digest(None, |written| {
-            write_held(&unheld, &program.instances, written)
+            write_held(&unheld, program.instances(), written)
         })?);
         Some(Self {
             names,
@@ -1283,13 +1286,15 @@ impl<'p> Declarations<'p> {
         }
         // A namespace's, a prelude's and a name's `Debug` can't fail to
         // write.
-        for script in &program.scripts {
-            let _ = write!(written, "{:?}|{:?}|", script.source, script.namespace);
+        for script in program.scripts() {
+            let _ = write!(written, "{:?}|{:?}|", script.source(), script.namespace());
         }
         let _ = write!(
             written,
             "{:?}|{:?}|{:?}|",
-            program.crates, program.own, native.roots
+            program.crates(),
+            program.own(),
+            native.roots
         );
         let mut names = vec![""; self.declaring.len()];
         for (name, number) in &self.names {
@@ -1418,7 +1423,7 @@ impl<'p> Declarations<'p> {
         opened: &HashSet<source::Id>,
     ) -> BTreeMap<Box<str>, [u8; 32]> {
         let mut types = BTreeMap::new();
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let name = match &shell.kind {
                 item::Kind::Struct(declaration) => &declaration.name.text,
                 item::Kind::Enum(declaration) => &declaration.name.text,
@@ -1860,8 +1865,8 @@ fn declared_names<'k>(
                 .into_iter()
                 .map(|(name, key)| {
                     let here = key.zip(namespace).is_some_and(|(key, namespace)| {
-                        key.package() == namespace.package.as_str()
-                            && key.modules() == &*namespace.modules
+                        key.package() == namespace.package().as_str()
+                            && key.modules() == namespace.modules()
                     });
                     (
                         name,
@@ -2011,7 +2016,7 @@ struct Names<'p> {
 impl<'p> Scopes<'p> {
     fn new(program: &'p Program, outlines: &'p Outlines, native: &Native) -> Self {
         let mut declared = vec![HashSet::new(); outlines.sources.len()];
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let name = match &shell.kind {
                 item::Kind::Struct(declaration) => &declaration.name,
                 item::Kind::Enum(declaration) => &declaration.name,
@@ -2024,31 +2029,31 @@ impl<'p> Scopes<'p> {
             }
         }
         let crates = program
-            .own
+            .own()
             .iter()
             .map(|own| own.as_str())
             .chain(native.roots.iter().map(AsRef::as_ref))
             .map(str::to_owned);
         let roots = program
-            .own
+            .own()
             .iter()
             .map(|own| own.replace('-', "_"))
             .collect::<Vec<_>>();
         let mut modules = HashMap::<String, Option<source::Id>>::new();
-        for script in &program.scripts {
+        for script in program.scripts() {
             for root in &roots {
                 let path = std::iter::once(root.as_str())
                     .chain(
                         script
-                            .namespace
-                            .modules
+                            .namespace()
+                            .modules()
                             .iter()
                             .map(|module| module.as_str()),
                     )
                     .collect::<Vec<_>>()
                     .join("::");
-                let found = modules.entry(path).or_insert(Some(script.source));
-                if *found != Some(script.source) {
+                let found = modules.entry(path).or_insert(Some(script.source()));
+                if *found != Some(script.source()) {
                     *found = None;
                 }
             }
@@ -2056,11 +2061,11 @@ impl<'p> Scopes<'p> {
         let mut scopes = Self {
             sources: Vec::with_capacity(outlines.sources.len()),
             namespaces: program
-                .scripts
+                .scripts()
                 .iter()
-                .map(|script| (script.source, &script.namespace))
+                .map(|script| (script.source(), script.namespace()))
                 .collect(),
-            foreign: program.crates.as_ref(),
+            foreign: program.crates(),
             native: crates
                 .flat_map(|name| [name.replace('-', "_"), name])
                 .collect(),
@@ -2275,14 +2280,14 @@ fn meaningful(attributes: &mut Box<[rawr_runtime::item::Attribute]>) {
 /// The source of each function's and method's body, by its key.
 fn callers(program: &Program) -> BTreeMap<&rawr_runtime::item::Key, source::Id> {
     program
-        .items
+        .items()
         .iter()
         .filter_map(|shell| Some((shell.key.as_ref()?, shell.source)))
         .chain(
             program
-                .methods
+                .methods()
                 .iter()
-                .chain(&program.builtin_methods)
+                .chain(program.builtin_methods())
                 .map(|definition| (definition.key(), definition.source())),
         )
         .collect()
@@ -2293,22 +2298,22 @@ fn callers(program: &Program) -> BTreeMap<&rawr_runtime::item::Key, source::Id> 
 /// `Calls`'.
 fn own(program: &Program) -> Option<BTreeMap<Option<source::Id>, [u8; 32]>> {
     let mut written = BTreeMap::<Option<source::Id>, Written>::new();
-    for ((source, span), key) in &program.qualified_functions {
+    for ((source, span), key) in program.qualified_functions() {
         write!(of(&mut written, Some(*source)), "f{span:?}|{key:?}|").ok()?;
     }
-    for ((source, span), owner) in &program.qualified_owners {
+    for ((source, span), owner) in program.qualified_owners() {
         write!(of(&mut written, Some(*source)), "o{span:?}|{owner:?}|").ok()?;
     }
-    for ((source, span), owner) in &program.qualified_pattern_owners {
+    for ((source, span), owner) in program.qualified_pattern_owners() {
         write!(of(&mut written, Some(*source)), "p{span:?}|{owner:?}|").ok()?;
     }
-    for ((source, span), path) in &program.qualified_rust {
+    for ((source, span), path) in program.qualified_rust() {
         write!(of(&mut written, Some(*source)), "r{span:?}|{path:?}|").ok()?;
     }
-    for ((source, span), name) in &program.qualified_traits {
+    for ((source, span), name) in program.qualified_traits() {
         write!(of(&mut written, Some(*source)), "t{span:?}|{name:?}|").ok()?;
     }
-    for (source, imports) in &program.lexical {
+    for (source, imports) in program.lexical() {
         write!(of(&mut written, Some(*source)), "l{imports:?}|").ok()?;
     }
     Some(
@@ -2696,7 +2701,7 @@ fn outlines(
     mut disk: Option<&mut Disk>,
 ) -> Outlines {
     let mut bodies = BTreeMap::<source::Id, Vec<Span>>::new();
-    for shell in program.items.iter() {
+    for shell in program.items().iter() {
         if let item::Kind::Function(function) = &shell.kind
             && !function.body.constant
             && function.body.text.is_none()
@@ -2707,7 +2712,7 @@ fn outlines(
                 .push(function.body.span);
         }
     }
-    for definition in program.methods.iter().chain(&program.builtin_methods) {
+    for definition in program.methods().iter().chain(program.builtin_methods()) {
         if !definition.constant() && definition.body_text().is_none() {
             bodies
                 .entry(definition.source())
@@ -2747,14 +2752,14 @@ fn outlines(
         outline
     };
     let sources = program
-        .source
+        .source()
         .texts()
         .enumerate()
         .map(|(index, text)| {
             let source = source::Id::from_index(index);
             let spans = bodies.get(&source).map_or(&[][..], Vec::as_slice);
             outline(
-                program.source.identity_at(source),
+                program.source().identity_at(source),
                 Text::Source,
                 text,
                 spans,
@@ -2762,11 +2767,11 @@ fn outlines(
         })
         .collect();
     let scripts = program
-        .scripts
+        .scripts()
         .iter()
         .map(|script| {
-            let identity = program.source.identity_at(script.source);
-            outline(identity, Text::Script, &script.text, &[])
+            let identity = program.source().identity_at(script.source());
+            outline(identity, Text::Script, script.text(), &[])
         })
         .collect();
     Outlines { sources, scripts }
@@ -2888,15 +2893,15 @@ mod tests {
             disk.read::<Outline>(&engine, entry)
         };
         for (index, outline) in lexed.sources.iter().enumerate() {
-            let identity = program.source.identity_at(source::Id::from_index(index));
+            let identity = program.source().identity_at(source::Id::from_index(index));
             assert_eq!(
                 kept(identity, Text::Source, outline, &mut disk).as_ref(),
                 Some(outline),
                 "the runner kept the outline it lexed of the source"
             );
         }
-        for (script, outline) in program.scripts.iter().zip(&lexed.scripts) {
-            let identity = program.source.identity_at(script.source);
+        for (script, outline) in program.scripts().iter().zip(&lexed.scripts) {
+            let identity = program.source().identity_at(script.source());
             assert_eq!(
                 kept(identity, Text::Script, outline, &mut disk).as_ref(),
                 Some(outline),

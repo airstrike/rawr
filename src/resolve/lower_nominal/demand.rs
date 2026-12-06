@@ -190,16 +190,20 @@ pub(super) struct Templates<'p>(BTreeMap<&'p rawr_runtime::item::Key, Template<'
 
 impl<'p> Templates<'p> {
     pub(super) fn new(program: &'p Program) -> Self {
-        let templates = &program.instances.templates;
+        let templates = &program.instances().templates;
         let mut by = BTreeMap::new();
         // A method's key is its own before a function's of the same key.
-        for definition in program.methods.iter().chain(program.builtin_methods.iter()) {
+        for definition in program
+            .methods()
+            .iter()
+            .chain(program.builtin_methods().iter())
+        {
             if templates.contains_key(definition.key()) {
                 by.entry(definition.key())
                     .or_insert(Template::Method(definition));
             }
         }
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             if let (item::Kind::Function(definition), Some(key)) = (&shell.kind, &shell.key)
                 && templates.contains_key(key)
             {
@@ -254,7 +258,7 @@ impl Node {
         let mut types = Sha256::new();
         types.update(format!("{names:?}"));
         let mut selections = Sha256::new();
-        selections.update(format!("{:?}", program.instances.selections.get(key)));
+        selections.update(format!("{:?}", program.instances().selections.get(key)));
         let found = std::cell::RefCell::new(BTreeSet::new());
         for (_, ty) in fixed {
             super::ty::contains(ty, &|ty| {
@@ -377,14 +381,15 @@ fn impl_templates(
     fixed: &[(ImmutableString, Ty)],
     pending: &mut Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)>,
 ) {
-    let Some(item::Kind::Impl(implementation)) = program.items.get(index).map(|shell| &shell.kind)
+    let Some(item::Kind::Impl(implementation)) =
+        program.items().get(index).map(|shell| &shell.kind)
     else {
         return;
     };
     for function in implementation.functions.iter() {
         if let item::Lowering::NominalMethod(id) = function.body.lowering
-            && let Some(definition) = program.methods.get(id.index())
-            && program.instances.templates.contains_key(definition.key())
+            && let Some(definition) = program.methods().get(id.index())
+            && program.instances().templates.contains_key(definition.key())
         {
             pending.push((definition.key().clone(), fixed.to_vec()));
         }
@@ -399,7 +404,7 @@ fn impl_templates(
 fn defaulted(program: &Program) -> Vec<Seed> {
     let declared = struct_generics(program);
     let mut seeds = Vec::new();
-    for (index, shell) in program.items.iter().enumerate() {
+    for (index, shell) in program.items().iter().enumerate() {
         let item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
@@ -469,7 +474,7 @@ fn defaulted(program: &Program) -> Vec<Seed> {
 /// up. The first struct of a definition is its own.
 fn struct_generics(program: &Program) -> BTreeMap<rawr_runtime::type_def::Id, &[item::Generic]> {
     let mut declared = BTreeMap::new();
-    for shell in program.items.iter() {
+    for shell in program.items().iter() {
         if let item::Kind::Struct(struct_) = &shell.kind {
             declared
                 .entry(struct_.definition)
@@ -483,20 +488,23 @@ fn defaulted_templates(
     program: &Program,
 ) -> Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)> {
     let declared = struct_generics(program);
-    let functions = program.items.iter().filter_map(|shell| match &shell.kind {
-        item::Kind::Function(definition) => Some((
-            shell.key.as_ref()?,
-            &definition.generics[..],
-            definition
-                .parameters
-                .iter()
-                .map(|parameter| &parameter.ty)
-                .chain(definition.output.as_ref())
-                .collect::<Vec<_>>(),
-        )),
-        _ => None,
-    });
-    let methods = program.methods.iter().map(|definition| {
+    let functions = program
+        .items()
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Function(definition) => Some((
+                shell.key.as_ref()?,
+                &definition.generics[..],
+                definition
+                    .parameters
+                    .iter()
+                    .map(|parameter| &parameter.ty)
+                    .chain(definition.output.as_ref())
+                    .collect::<Vec<_>>(),
+            )),
+            _ => None,
+        });
+    let methods = program.methods().iter().map(|definition| {
         (
             definition.key(),
             definition.generics(),
@@ -510,7 +518,7 @@ fn defaulted_templates(
     });
     let mut templates = Vec::new();
     for (key, generics, signature) in functions.chain(methods) {
-        if generics.is_empty() || !opened(key) || !program.instances.templates.contains_key(key) {
+        if generics.is_empty() || !opened(key) || !program.instances().templates.contains_key(key) {
             continue;
         }
         let mut candidates = generics
@@ -728,7 +736,7 @@ fn read_one(
     let mut dependencies = BTreeSet::new();
     let mut failure = None;
     // This round's generic reads, which the round's models predate.
-    let selections = program.instances.selections.get(key).cloned();
+    let selections = program.instances().selections.get(key).cloned();
     let setup =
         |parser: &mut Parser<'_>, generics: &[item::Generic], parameters: &[item::Parameter]| {
             parser.symbolic_only = true;
@@ -784,7 +792,7 @@ fn read_one(
             let text = source_span(
                 definition
                     .body_text()
-                    .unwrap_or_else(|| program.source.text_at(definition.source())),
+                    .unwrap_or_else(|| program.source().text_at(definition.source())),
                 definition.body(),
             );
             match Parser::for_method(
@@ -833,7 +841,7 @@ fn read_one(
                     .body
                     .text
                     .as_deref()
-                    .unwrap_or_else(|| program.source.text_at(shell.source)),
+                    .unwrap_or_else(|| program.source().text_at(shell.source)),
                 &definition.body,
             );
             let mut parser = Parser::for_function(
@@ -961,7 +969,7 @@ mod tests {
         .unwrap();
         let key = |name: &str| {
             program
-                .items
+                .items()
                 .iter()
                 .find_map(|shell| shell.key.clone().filter(|key| key.name() == name))
                 .unwrap()

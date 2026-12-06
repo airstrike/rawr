@@ -99,7 +99,7 @@ pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
         }
         if !lowered_sources.contains_key(&source)
             && let (Some(checks), Some(key)) = (checks.as_mut(), keys.get(&source))
-            && let Some(kept) = checks.reuse(program.source.identity_at(source), *key, &models)
+            && let Some(kept) = checks.reuse(program.source().identity_at(source), *key, &models)
         {
             kept.outside
                 .charge(allocation)
@@ -162,7 +162,7 @@ pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
                 eprintln!(
                     "rawr: {} in `{}` binds nothing: {error}",
                     key.name(),
-                    program.source.identity_at(source)
+                    program.source().identity_at(source)
                 );
             }
             dropped.push(Dropped {
@@ -218,7 +218,7 @@ pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
         for (source, (found, lowered)) in lowered_sources {
             if let (true, Some(key)) = (lowered, keys.get(&source)) {
                 checks.keep(
-                    program.source.identity_at(source),
+                    program.source().identity_at(source),
                     *key,
                     found.uses,
                     found.dependencies,
@@ -243,7 +243,7 @@ pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
     // What the templates' generic reads reach at the crates' own types,
     // bound up front (`Instances::ahead`).
     let own = uses.len();
-    uses.extend(program.instances.ahead.iter().cloned());
+    uses.extend(program.instances().ahead.iter().cloned());
     one_spelling(&mut uses);
     let mut prepared = uses[own..].to_vec();
     prepared.sort_unstable();
@@ -362,7 +362,7 @@ struct CheckedBody<'p> {
 /// per instantiation is lowered as its instances only (D629).
 #[cfg(feature = "rust-import")]
 fn checked_bodies(program: &Program) -> Vec<CheckedBody<'_>> {
-    let functions = program.items.iter().filter_map(|shell| {
+    let functions = program.items().iter().filter_map(|shell| {
         let item::Kind::Function(definition) = &shell.kind else {
             return None;
         };
@@ -370,7 +370,7 @@ fn checked_bodies(program: &Program) -> Vec<CheckedBody<'_>> {
             .key
             .as_ref()
             .expect("resolved functions retain stable item keys");
-        if program.instances.templates.contains_key(key) {
+        if program.instances().templates.contains_key(key) {
             return None;
         }
         Some(CheckedBody {
@@ -382,25 +382,25 @@ fn checked_bodies(program: &Program) -> Vec<CheckedBody<'_>> {
     // An impl for a crate's or a builtin type is checked as the crate's own
     // are, so the native items its body uses are demanded too.
     let methods = program
-        .methods
+        .methods()
         .iter()
-        .chain(&program.builtin_methods)
-        .filter(|definition| !program.instances.templates.contains_key(definition.key()))
+        .chain(program.builtin_methods())
+        .filter(|definition| !program.instances().templates.contains_key(definition.key()))
         .map(|definition| CheckedBody {
             body: Body::Method(definition),
             source: definition.source(),
             key: Some(definition.key()),
         });
     let script = program
-        .scripts
+        .scripts()
         .iter()
-        .find(|script| script.source == program.source.entry())
+        .find(|script| script.source() == program.source().entry())
         .expect("resolved package programs retain their entry script");
     functions
         .chain(methods)
         .chain(std::iter::once(CheckedBody {
             body: Body::Script(script),
-            source: script.source,
+            source: script.source(),
             key: None,
         }))
         .collect()
@@ -495,43 +495,40 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
         Method(usize),
     }
     let opaque = |output: Option<&resolved::Type>| output.is_some_and(resolved::Type::has_opaque);
-    let mut pending = program
-        .items
-        .iter()
-        .enumerate()
-        .filter(|(_, shell)| {
-            matches!(&shell.kind, item::Kind::Function(definition)
+    let mut pending =
+        program
+            .items()
+            .iter()
+            .enumerate()
+            .filter(|(_, shell)| {
+                matches!(&shell.kind, item::Kind::Function(definition)
                 if opaque(definition.output.as_ref()))
-                && !shell
-                    .key
-                    .as_ref()
-                    .is_some_and(|key| program.instances.templates.contains_key(key))
-        })
-        .map(|(index, _)| Pending::Function(index))
-        .chain(
-            // A program's methods, and those of its impls for builtin
-            // types, as a crate's `impl<T: Fn(&S) -> W> ViewFn<S> for T`
-            // run from source is for every callable (`FN_OWNER`).
-            program
-                .methods
-                .iter()
-                .enumerate()
-                .chain(
-                    program
-                        .builtin_methods
-                        .iter()
-                        .enumerate()
-                        .map(|(index, definition)| {
+                    && !shell
+                        .key
+                        .as_ref()
+                        .is_some_and(|key| program.instances().templates.contains_key(key))
+            })
+            .map(|(index, _)| Pending::Function(index))
+            .chain(
+                // A program's methods, and those of its impls for builtin
+                // types, as a crate's `impl<T: Fn(&S) -> W> ViewFn<S> for T`
+                // run from source is for every callable (`FN_OWNER`).
+                program
+                    .methods()
+                    .iter()
+                    .enumerate()
+                    .chain(program.builtin_methods().iter().enumerate().map(
+                        |(index, definition)| {
                             (crate::resolve::BUILTIN_METHOD_IDS + index, definition)
-                        }),
-                )
-                .filter(|(_, definition)| {
-                    opaque(Some(definition.output()))
-                        && !program.instances.templates.contains_key(definition.key())
-                })
-                .map(|(index, _)| Pending::Method(index)),
-        )
-        .collect::<Vec<_>>();
+                        },
+                    ))
+                    .filter(|(_, definition)| {
+                        opaque(Some(definition.output()))
+                            && !program.instances().templates.contains_key(definition.key())
+                    })
+                    .map(|(index, _)| Pending::Method(index)),
+            )
+            .collect::<Vec<_>>();
     // Generic functions compiled per instantiation (D629) take part round
     // by round: a call's types may come from a revealed output, and an
     // instance's own output may be opaque.
@@ -548,7 +545,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
         for &added in added.iter().rev() {
             match added {
                 Added::Function(index) => {
-                    if let item::Kind::Function(definition) = &program.items[index].kind
+                    if let item::Kind::Function(definition) = &program.items()[index].kind
                         && opaque(definition.output.as_ref())
                     {
                         pending.insert(0, Pending::Function(index));
@@ -580,7 +577,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
         let mut first_unknown = None;
         // A reveal's failure is the program's, so a miss against native
         // code it meets is recorded as the lowering's would be (#2004).
-        let native = program.native.clone();
+        let native = program.native().cloned();
         for &next in &pending {
             let mut uses = Vec::new();
             let mut dependencies = BTreeSet::new();
@@ -590,7 +587,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
             let recovered;
             let (source, result) = match next {
                 Pending::Function(index) => {
-                    let shell = &program.items[index];
+                    let shell = &program.items()[index];
                     let item::Kind::Function(definition) = &shell.kind else {
                         unreachable!("pending functions are function items");
                     };
@@ -599,7 +596,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
                             .body
                             .text
                             .as_deref()
-                            .unwrap_or_else(|| program.source.text_at(shell.source)),
+                            .unwrap_or_else(|| program.source().text_at(shell.source)),
                         &definition.body,
                     );
                     let output = definition
@@ -651,7 +648,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
                     let body_source = source_span(
                         definition
                             .body_text()
-                            .unwrap_or_else(|| program.source.text_at(definition.source())),
+                            .unwrap_or_else(|| program.source().text_at(definition.source())),
                         definition.body(),
                     );
                     let mut lower =
@@ -1180,10 +1177,10 @@ impl<'p> Held<'p> {
                 .map(type_def::Definition::id)
                 .collect(),
             functions: program
-                .items
+                .items()
                 .iter()
                 .filter_map(|shell| shell.key.as_ref())
-                .chain(program.methods.iter().map(method::Definition::key))
+                .chain(program.methods().iter().map(method::Definition::key))
                 .collect(),
         }
     }
@@ -1326,7 +1323,7 @@ pub(super) fn take_impl_uses(parser: &mut Parser<'_>) -> Vec<ImplUse> {
 #[cfg(feature = "rust-import")]
 pub(super) fn instance_templates(program: &mut Program) -> bool {
     let templates = program
-        .items
+        .items()
         .iter()
         .filter_map(|shell| match &shell.kind {
             item::Kind::Function(definition) if instanced(definition) => shell.key.clone(),
@@ -1334,14 +1331,14 @@ pub(super) fn instance_templates(program: &mut Program) -> bool {
         })
         .chain(
             program
-                .methods
+                .methods()
                 .iter()
                 .filter(|definition| instanced_method(definition))
                 .map(|definition| definition.key().clone()),
         )
         .chain(
             program
-                .builtin_methods
+                .builtin_methods()
                 .iter()
                 .filter(|definition| {
                     instanced_crate_impl(definition) || instanced_method(definition)
@@ -1396,7 +1393,7 @@ pub(super) fn instance_templates(program: &mut Program) -> bool {
             }
         }
     }
-    !program.instances.templates.is_empty()
+    !program.instances().templates.is_empty()
 }
 
 /// The generic functions and methods whose signatures name no crate type
@@ -1418,7 +1415,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
     // `into_content` calls a generic compiled per instantiation: rustc
     // selects its impl at each call's types.
     let traits = program
-        .items
+        .items()
         .iter()
         .filter_map(|shell| match &shell.kind {
             item::Kind::Trait(declared) => Some(declared.name.text.clone()),
@@ -1427,7 +1424,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         .collect::<BTreeSet<_>>();
     // A function's or method's key, with its index among its kind.
     let mut candidates = program
-        .items
+        .items()
         .iter()
         .enumerate()
         .filter_map(|(index, shell)| match &shell.kind {
@@ -1438,7 +1435,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         })
         .chain(
             program
-                .methods
+                .methods()
                 .iter()
                 .enumerate()
                 .filter(|(_, definition)| {
@@ -1452,7 +1449,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         )
         .chain(
             program
-                .builtin_methods
+                .builtin_methods()
                 .iter()
                 .filter(|definition| {
                     definition.owner().builtin_code() == Some(crate::resolve::BLANKET_OWNER)
@@ -1467,7 +1464,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                     )
                 }),
         )
-        .filter(|(key, _)| !program.instances.templates.contains_key(key))
+        .filter(|(key, _)| !program.instances().templates.contains_key(key))
         .collect::<Vec<_>>();
     // One native code calls at the types its check recorded is compiled per
     // instantiation whatever its body reaches, as `Sidebar::into_element`
@@ -1476,13 +1473,13 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let called = program
-            .instances
+            .instances()
             .natives
             .iter()
             .map(|native| native.path.as_str())
             .collect::<BTreeSet<_>>();
         let native = program
-            .items
+            .items()
             .iter()
             .filter_map(|shell| match &shell.kind {
                 item::Kind::Function(definition) if !definition.generics.is_empty() => {
@@ -1492,7 +1489,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
             })
             .chain(
                 program
-                    .methods
+                    .methods()
                     .iter()
                     .filter(|definition| !definition.generics().is_empty())
                     .map(|definition| definition.key().clone()),
@@ -1505,7 +1502,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         for key in native {
             program.instances.templates.entry(key).or_default();
         }
-        candidates.retain(|(key, _)| !program.instances.templates.contains_key(key));
+        candidates.retain(|(key, _)| !program.instances().templates.contains_key(key));
     }
     for _ in 0..MAX_INSTANCE_ROUNDS {
         if candidates.is_empty() {
@@ -1524,7 +1521,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         let mut promoted = Vec::new();
         for (key, candidate) in &candidates {
             let source = match *candidate {
-                Added::Function(index) => program.items[index].source,
+                Added::Function(index) => program.items()[index].source,
                 Added::Method(index) => method_at(program, index).source(),
             };
             let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
@@ -1546,7 +1543,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                 };
                 let (reaches, templates) = match *candidate {
                     Added::Function(index) => {
-                        let shell = &program.items[index];
+                        let shell = &program.items()[index];
                         let item::Kind::Function(definition) = &shell.kind else {
                             return Ok(kept::Found::default());
                         };
@@ -1555,7 +1552,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                                 .body
                                 .text
                                 .as_deref()
-                                .unwrap_or_else(|| program.source.text_at(shell.source)),
+                                .unwrap_or_else(|| program.source().text_at(shell.source)),
                             &definition.body,
                         );
                         let mut parser = Parser::for_function(
@@ -1581,7 +1578,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                         let body_source = source_span(
                             definition
                                 .body_text()
-                                .unwrap_or_else(|| program.source.text_at(definition.source())),
+                                .unwrap_or_else(|| program.source().text_at(definition.source())),
                             definition.body(),
                         );
                         match Parser::for_method(
@@ -1635,7 +1632,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         }
         candidates.retain(|(key, _)| !promoted.contains(key));
     }
-    Ok(!program.instances.templates.is_empty())
+    Ok(!program.instances().templates.is_empty())
 }
 
 /// Whether a body read with its parameters erased touches a crate's types
@@ -1658,8 +1655,8 @@ fn reaches_host(parser: &mut Parser<'_>) -> bool {
 #[cfg(feature = "rust-import")]
 fn method_at(program: &Program, index: usize) -> &method::Definition {
     match index.checked_sub(crate::resolve::BUILTIN_METHOD_IDS) {
-        Some(index) => &program.builtin_methods[index],
-        None => &program.methods[index],
+        Some(index) => &program.builtin_methods()[index],
+        None => &program.methods()[index],
     }
 }
 
@@ -1679,23 +1676,23 @@ fn select_templates(
 ) -> Vec<(rawr_runtime::item::Key, crate::resolve::Selections)> {
     let mut selected = Vec::new();
     for key in templates {
-        if program.instances.selections.contains_key(key) {
+        if program.instances().selections.contains_key(key) {
             continue;
         }
         let mut uses = Vec::new();
         let mut dependencies = BTreeSet::new();
         let mut reads = Vec::new();
         let mut allocation_failure = None;
-        let function = program.items.iter().find_map(|shell| match &shell.kind {
+        let function = program.items().iter().find_map(|shell| match &shell.kind {
             item::Kind::Function(definition) if shell.key.as_ref() == Some(key) => {
                 Some((shell, definition))
             }
             _ => None,
         });
         let method = program
-            .methods
+            .methods()
             .iter()
-            .chain(program.builtin_methods.iter())
+            .chain(program.builtin_methods().iter())
             .find(|definition| definition.key() == key);
         let source = match (function, method) {
             (Some((shell, _)), _) => shell.source,
@@ -1718,7 +1715,7 @@ fn select_templates(
                         .body
                         .text
                         .as_deref()
-                        .unwrap_or_else(|| program.source.text_at(shell.source)),
+                        .unwrap_or_else(|| program.source().text_at(shell.source)),
                     &definition.body,
                 );
                 let mut parser = Parser::for_function(
@@ -1744,7 +1741,7 @@ fn select_templates(
                 let body_source = source_span(
                     definition
                         .body_text()
-                        .unwrap_or_else(|| program.source.text_at(definition.source())),
+                        .unwrap_or_else(|| program.source().text_at(definition.source())),
                     definition.body(),
                 );
                 match Parser::for_method(
@@ -1906,14 +1903,14 @@ fn stood_types(
     models: &Models,
 ) -> Option<Vec<(Vec<Ty>, String)>> {
     let generics = match program
-        .methods
+        .methods()
         .iter()
-        .chain(program.builtin_methods.iter())
+        .chain(program.builtin_methods().iter())
         .find(|definition| definition.key() == template)
     {
         Some(definition) => definition.generics(),
         None => match &program
-            .items
+            .items()
             .iter()
             .find(|shell| shell.key.as_ref() == Some(template))?
             .kind
@@ -1980,7 +1977,7 @@ fn given_types(
         .map(|argument| resolved::substitute_parameters(argument, substituted))
         .collect::<Vec<_>>();
     let mut given = Vec::new();
-    for shell in &program.items {
+    for shell in program.items() {
         let item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
@@ -2095,17 +2092,17 @@ fn placed<'k>(
         return placed;
     }
     let builtin = program
-        .builtin_methods
+        .builtin_methods()
         .iter()
         .enumerate()
         .map(|(at, definition)| (definition.key(), Placed::Builtin(at)));
     let methods = program
-        .methods
+        .methods()
         .iter()
         .enumerate()
         .map(|(at, definition)| (definition.key(), Placed::Method(at)));
     let functions = program
-        .items
+        .items()
         .iter()
         .enumerate()
         .filter_map(|(at, shell)| Some((shell.key.as_ref()?, Placed::Function(at))));
@@ -2131,7 +2128,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
     mut readings: Option<&mut kept::Readings<'_>>,
 ) -> Result<Vec<Added>, crate::resolve::ImportedFailure> {
     let templates = program
-        .instances
+        .instances()
         .templates
         .keys()
         .cloned()
@@ -2163,7 +2160,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut impl_uses = Vec::new();
         let mut seeds = Vec::new();
         crate::resolve::steps::next("reveal › instance round: reading bodies");
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let item::Kind::Function(definition) = &shell.kind else {
                 continue;
             };
@@ -2180,7 +2177,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                         .body
                         .text
                         .as_deref()
-                        .unwrap_or_else(|| program.source.text_at(shell.source)),
+                        .unwrap_or_else(|| program.source().text_at(shell.source)),
                     &definition.body,
                 );
                 let mut uses = Vec::new();
@@ -2248,7 +2245,11 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         }
         // A builtin type's methods too, as an impl for every type of a bound
         // `IntoIterator`, whose instance calls `Content::with_children`.
-        for definition in program.methods.iter().chain(program.builtin_methods.iter()) {
+        for definition in program
+            .methods()
+            .iter()
+            .chain(program.builtin_methods().iter())
+        {
             if templates.contains(definition.key()) {
                 continue;
             }
@@ -2257,7 +2258,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 let body_source = source_span(
                     definition
                         .body_text()
-                        .unwrap_or_else(|| program.source.text_at(definition.source())),
+                        .unwrap_or_else(|| program.source().text_at(definition.source())),
                     definition.body(),
                 );
                 let mut uses = Vec::new();
@@ -2338,11 +2339,11 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut keyed =
             BTreeMap::<(rawr_runtime::item::Key, Vec<ImmutableString>), ImmutableString>::new();
         #[cfg(not(target_arch = "wasm32"))]
-        for native in &program.instances.natives {
+        for native in &program.instances().natives {
             // The template native code's call names: a function, or a
             // method, by the path the running program's calls find it by.
             let Some(template) = program
-                .instances
+                .instances()
                 .templates
                 .keys()
                 .find(|key| {
@@ -2353,7 +2354,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             else {
                 continue;
             };
-            let instances = &program.instances.templates[&template];
+            let instances = &program.instances().templates[&template];
             let types = native
                 .types
                 .iter()
@@ -2402,7 +2403,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     }
                 })
                 .or_insert_with(|| Some(names.clone().into_boxed_slice()));
-            let Some(instances) = program.instances.templates.get(&template) else {
+            let Some(instances) = program.instances().templates.get(&template) else {
                 continue;
             };
             let known = instances
@@ -2421,7 +2422,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // touch a crate's types is an instance of the impl, and of each of
         // its functions.
         for (index, types, arguments) in impl_uses {
-            let Some(known) = program.instances.impls.get(&index) else {
+            let Some(known) = program.instances().impls.get(&index) else {
                 continue;
             };
             let tys = types.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>();
@@ -2449,12 +2450,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             else {
                 continue;
             };
-            let item::Kind::Impl(implementation) = &program.items[index].kind else {
+            let item::Kind::Impl(implementation) = &program.items()[index].kind else {
                 continue;
             };
             for function in implementation.functions.iter() {
                 if let item::Lowering::NominalMethod(id) = function.body.lowering
-                    && let Some(definition) = program.methods.get(id.index())
+                    && let Some(definition) = program.methods().get(id.index())
                 {
                     added.push(definition.key().clone(), names.clone(), tys.clone());
                 }
@@ -2478,7 +2479,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let held = Held::of(program);
         let carried = readings.as_deref().map_or(&[][..], kept::Readings::carried);
         for carried in carried {
-            let Some(instances) = program.instances.templates.get(&carried.template) else {
+            let Some(instances) = program.instances().templates.get(&carried.template) else {
                 continue;
             };
             if !carried.types.iter().all(|ty| held.holds(ty)) {
@@ -2503,7 +2504,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut added = added.list;
         added.retain(|(template, names, _)| {
             let listed = program
-                .instances
+                .instances()
                 .templates
                 .get(template)
                 .is_some_and(|listed| {
@@ -2752,7 +2753,7 @@ impl Programs {
             return programs;
         }
         programs.mains = program
-            .items
+            .items()
             .iter()
             .filter(|shell| matches!(shell.kind, item::Kind::Function(_)))
             .filter_map(|shell| shell.key.as_ref())
@@ -2761,7 +2762,7 @@ impl Programs {
             .collect();
         // A source is its file's module, the shortest its items are in.
         let mut modules = BTreeMap::<_, &[ImmutableString]>::new();
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let Some(key) = shell.key.as_ref() else {
                 continue;
             };
@@ -2909,7 +2910,7 @@ pub(super) fn native_impls(
     programs: &Programs,
 ) -> Result<Vec<NativeImpl>, crate::resolve::ImportedFailure> {
     let mut impls = Vec::new();
-    for (index, shell) in program.items.iter().enumerate() {
+    for (index, shell) in program.items().iter().enumerate() {
         let item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
@@ -2976,7 +2977,7 @@ pub(super) fn native_impls(
         // An impl compiled for each use a crate's bound makes of it (D629)
         // is one impl of the runner's per instance, at its types; any other
         // is one, at its own parameters.
-        let instances = match program.instances.impls.get(&index) {
+        let instances = match program.instances().impls.get(&index) {
             Some(instances) => instances.iter().map(Some).collect::<Vec<_>>(),
             None => vec![None],
         };
@@ -3130,8 +3131,8 @@ pub(super) fn native_impl(
             // An impl for a crate's type numbers its functions apart
             // (`resolve::BUILTIN_METHOD_IDS`).
             let definition = match id.index().checked_sub(crate::resolve::BUILTIN_METHOD_IDS) {
-                Some(index) => program.builtin_methods.get(index),
-                None => program.methods.get(id.index()),
+                Some(index) => program.builtin_methods().get(index),
+                None => program.methods().get(id.index()),
             };
             let Some(definition) = definition else {
                 continue;
@@ -3151,7 +3152,8 @@ pub(super) fn native_impl(
                         ) else {
                             continue;
                         };
-                        let Some(found) = program.methods.iter().find(|method| method.key() == key)
+                        let Some(found) =
+                            program.methods().iter().find(|method| method.key() == key)
                         else {
                             continue;
                         };
@@ -3298,7 +3300,7 @@ mod tests {
         )
         .unwrap();
         let (function, pick) = program
-            .items
+            .items()
             .iter()
             .enumerate()
             .find_map(|(at, shell)| match &shell.kind {
@@ -3309,7 +3311,7 @@ mod tests {
             })
             .unwrap();
         let (method, get) = program
-            .methods
+            .methods()
             .iter()
             .enumerate()
             .find(|(_, definition)| definition.name() == "get")

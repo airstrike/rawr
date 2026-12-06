@@ -95,10 +95,10 @@ pub(crate) fn with_uses<A: rawr_runtime::host::ImportAllocation>(
         optimization_level,
         kept,
         Some(ImportedContext {
-            native: program.native.as_deref(),
+            native: program.native().map(std::rc::Rc::as_ref),
             allocation,
             failure: &mut allocation_failure,
-            source: program.source.entry(),
+            source: program.source().entry(),
             uses: &mut uses,
             dependencies: &mut dependencies,
             reads: &mut reads,
@@ -146,7 +146,7 @@ impl<'a> Body<'a> {
             Self::Method(definition) | Self::MethodInstance(definition, ..) => {
                 (definition.source().index(), definition.body().start())
             }
-            Self::Script(script) => (script.source.index(), Position::START),
+            Self::Script(script) => (script.source().index(), Position::START),
         }
     }
 
@@ -199,7 +199,7 @@ impl<'a> Body<'a> {
         match self {
             Self::Function(shell, _) | Self::Instance(shell, ..) => shell.source,
             Self::Method(definition) | Self::MethodInstance(definition, ..) => definition.source(),
-            Self::Script(script) => script.source,
+            Self::Script(script) => script.source(),
         }
     }
 
@@ -211,7 +211,7 @@ impl<'a> Body<'a> {
             Self::Method(definition) => Some(definition.key()),
             Self::Script(_) | Self::Instance(..) | Self::MethodInstance(..) => None,
         };
-        key.is_some_and(|key| program.instances.templates.contains_key(key))
+        key.is_some_and(|key| program.instances().templates.contains_key(key))
     }
 
     /// The template whose generic read this body is (D1115).
@@ -237,7 +237,7 @@ impl<'a> Body<'a> {
                         .body
                         .text
                         .as_deref()
-                        .unwrap_or_else(|| program.source.text_at(shell.source)),
+                        .unwrap_or_else(|| program.source().text_at(shell.source)),
                     &definition.body,
                 )
                 .into()
@@ -245,11 +245,11 @@ impl<'a> Body<'a> {
             Self::Method(definition) | Self::MethodInstance(definition, ..) => source_span(
                 definition
                     .body_text()
-                    .unwrap_or_else(|| program.source.text_at(definition.source())),
+                    .unwrap_or_else(|| program.source().text_at(definition.source())),
                 definition.body(),
             )
             .into(),
-            Self::Script(script) => script.text.as_str().into(),
+            Self::Script(script) => script.text().into(),
         }
     }
 
@@ -277,7 +277,7 @@ impl<'a> Body<'a> {
                     super::interface::framed(&mut written.0, text);
                 }
             }
-            Self::Script(script) => super::interface::framed(&mut written.0, &script.text),
+            Self::Script(script) => super::interface::framed(&mut written.0, script.text()),
         }
     }
 }
@@ -378,7 +378,7 @@ impl Assembly {
                 if let Some(instance) = &instance {
                     self.symbol_rewrites.insert(
                         generated_name.as_str().into(),
-                        if unit.program.source.is_aggregate() {
+                        if unit.program.source().is_aggregate() {
                             private_function_name(instance)
                         } else {
                             instance.name().into()
@@ -473,8 +473,8 @@ impl Assembly {
             }
             Body::Script(script) => {
                 let offset = self.generated.body(
-                    script.source,
-                    source_full_span(unit.program.source.text_at(script.source)),
+                    script.source(),
+                    source_full_span(unit.program.source().text_at(script.source())),
                     &lowered.source,
                     &lowered.locations,
                 );
@@ -484,7 +484,7 @@ impl Assembly {
                     &mut self.locations,
                     offset,
                     None,
-                    script.source,
+                    script.source(),
                     lowered.locations,
                 );
                 self.number(&body.numbering(unit), lowered.ops, lowered.patterns);
@@ -559,7 +559,7 @@ fn lower_part(
         let outline = session
             .as_ref()
             .is_some_and(|(_, part)| *part == kept::Part::Bodies)
-            .then(|| outline(unit.program.source.text_at(unit.source), bodies));
+            .then(|| outline(unit.program.source().text_at(unit.source), bodies));
         for body in bodies {
             let text = body.text(unit.program);
             let instance = match body {
@@ -762,7 +762,7 @@ fn lower_body<'a>(
                 &parameters,
                 &demand.types,
             );
-            let source = unit.program.source.text_at(shell.source);
+            let source = unit.program.source().text_at(shell.source);
             parser.qualify_bound_methods(unit.engine, &definition.generics, bound, source);
             parser.qualify_parameter_paths(unit.engine, &definition.generics, &parameters, source);
             parser
@@ -805,7 +805,7 @@ fn lower_body<'a>(
                 &parameters,
                 &demand.types,
             );
-            let source = unit.program.source.text_at(definition.source());
+            let source = unit.program.source().text_at(definition.source());
             parser.qualify_bound_methods(unit.engine, definition.generics(), bound, source);
             parser.qualify_parameter_paths(unit.engine, definition.generics(), &parameters, source);
             parser
@@ -885,7 +885,7 @@ fn lower_instances(
 ) -> Result<(), LoweringFailure> {
     let shells = unit
         .program
-        .items
+        .items()
         .iter()
         .filter_map(|shell| match &shell.kind {
             item::Kind::Function(definition) => Some((shell.key.clone()?, (shell, definition))),
@@ -906,9 +906,9 @@ fn lower_instances(
         }
         let method = unit
             .program
-            .methods
+            .methods()
             .iter()
-            .chain(&unit.program.builtin_methods)
+            .chain(unit.program.builtin_methods())
             .find(|definition| demand.method() && definition.key() == &demand.template);
         let function = shells.get(&demand.template).copied();
         let source = match (method, function) {
@@ -1003,7 +1003,7 @@ fn erased_needed(
         }
         if let Some(shell) = unit
             .program
-            .items
+            .items()
             .iter()
             .find(|shell| shell.key.as_ref() == Some(&template))
             && let item::Kind::Function(definition) = &shell.kind
@@ -1012,9 +1012,9 @@ fn erased_needed(
         }
         if let Some(definition) = unit
             .program
-            .methods
+            .methods()
             .iter()
-            .chain(&unit.program.builtin_methods)
+            .chain(unit.program.builtin_methods())
             .find(|definition| definition.key() == &template)
         {
             return Err(erased_failure(unit, Body::Method(definition)));
@@ -1202,9 +1202,9 @@ pub(super) fn lower_with_context(
 ) -> Result<Output, LoweringFailure> {
     crate::resolve::steps::next("lower › symbols and bounds");
     let mut symbol_rewrites: BTreeMap<ImmutableString, ImmutableString> = program
-        .methods
+        .methods()
         .iter()
-        .chain(&program.builtin_methods)
+        .chain(program.builtin_methods())
         .map(|definition| {
             (
                 method_name(definition).into(),
@@ -1217,8 +1217,8 @@ pub(super) fn lower_with_context(
     // for std (`abs(x)` of `x.abs()`, `v.push(x)`) is never one of them,
     // and that name reaches only the runtime's own function, as rustc
     // resolves a method before any free function.
-    let aggregate = program.source.is_aggregate();
-    symbol_rewrites.extend(program.items.iter().flat_map(|shell| {
+    let aggregate = program.source().is_aggregate();
+    symbol_rewrites.extend(program.items().iter().flat_map(|shell| {
         let item::Kind::Function(function) = &shell.kind else {
             return Vec::new();
         };
@@ -1243,7 +1243,7 @@ pub(super) fn lower_with_context(
     // `type Output: Clone;`: each impl's associated type has its trait's
     // bounds, its owner the trait's supertraits, and its trait arguments
     // the trait's bounds on its parameters, as Rust checks at the impl.
-    for shell in program.items.iter() {
+    for shell in program.items().iter() {
         let item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
@@ -1279,7 +1279,7 @@ pub(super) fn lower_with_context(
     // Bodies are checked in the order the program writes them, so the
     // first error reported is the first rustc reports.
     let mut bodies = program
-        .items
+        .items()
         .iter()
         .filter_map(|shell| match &shell.kind {
             item::Kind::Function(definition) => Some(Body::Function(shell, definition)),
@@ -1287,9 +1287,9 @@ pub(super) fn lower_with_context(
         })
         .chain(
             program
-                .methods
+                .methods()
                 .iter()
-                .chain(&program.builtin_methods)
+                .chain(program.builtin_methods())
                 .map(Body::Method),
         )
         .collect::<Vec<_>>();
@@ -1323,7 +1323,7 @@ pub(super) fn lower_with_context(
     let mut pieces = splice::Pieces::default();
     // The default bodies no impl receives, checked at their traits (#191):
     // each a source's bodies written after it don't precede.
-    let mut checks = program.checked_defaults.iter().collect::<Vec<_>>();
+    let mut checks = program.checked_defaults().iter().collect::<Vec<_>>();
     checks.sort_by_key(|definition| Body::Method(definition).written_at());
     let mut checks = checks.into_iter().peekable();
     // A source's bodies are lowered together, their ops and patterns
@@ -1406,9 +1406,9 @@ pub(super) fn lower_with_context(
     pieces.written(assembly.generated.len(), None);
 
     let script = program
-        .scripts
+        .scripts()
         .iter()
-        .find(|script| script.source == program.source.entry())
+        .find(|script| script.source() == program.source().entry())
         .expect("resolved single-source programs retain their root script");
     lower_part(
         &Unit {
@@ -1416,8 +1416,8 @@ pub(super) fn lower_with_context(
             program,
             models: &models,
             scope,
-            source: script.source,
-            numbering: format!("{}s", script.source.index()).into(),
+            source: script.source(),
+            numbering: format!("{}s", script.source().index()).into(),
         },
         &mut assembly,
         &[Body::Script(script)],
@@ -1431,7 +1431,7 @@ pub(super) fn lower_with_context(
     #[cfg(feature = "rust-import")]
     pieces.written(
         assembly.generated.len(),
-        Some((script.source, kept::Part::Script)),
+        Some((script.source(), kept::Part::Script)),
     );
     // The instances the script's statements bind come after them, which
     // its value ends.
@@ -1441,11 +1441,11 @@ pub(super) fn lower_with_context(
             program,
             models: &models,
             scope,
-            source: script.source,
+            source: script.source(),
             numbering: ImmutableString::new(),
         },
         &mut assembly,
-        Some(script.source),
+        Some(script.source()),
         #[cfg(feature = "rust-import")]
         imported.as_mut(),
     )?;
@@ -1457,7 +1457,7 @@ pub(super) fn lower_with_context(
             program,
             models: &models,
             scope,
-            source: script.source,
+            source: script.source(),
             numbering: ImmutableString::new(),
         },
         &assembly,

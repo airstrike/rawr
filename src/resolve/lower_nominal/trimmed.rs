@@ -161,7 +161,7 @@ pub(super) fn glob_names(program: &Program) -> BTreeSet<ImmutableString> {
     FOUND.with_borrow_mut(|found| {
         let mut kept = HashMap::with_capacity(found.len());
         let mut names = BTreeSet::new();
-        for (source, imports) in &program.lexical {
+        for (source, imports) in program.lexical() {
             let globbed = imports
                 .iter()
                 .filter_map(|used| match &used.tree {
@@ -181,7 +181,7 @@ pub(super) fn glob_names(program: &Program) -> BTreeSet<ImmutableString> {
                 continue;
             }
             let key = Globbed {
-                text: Box::from(program.source.text_at(*source)),
+                text: Box::from(program.source().text_at(*source)),
                 names: globbed,
             };
             let written = match found.remove_entry(&key) {

@@ -347,7 +347,7 @@ impl Models {
         engine: &Engine,
     ) -> Self {
         let definitions: BTreeMap<_, _> = program
-            .types
+            .types()
             .iter()
             .cloned()
             .map(|definition| (definition.id(), definition))
@@ -359,7 +359,7 @@ impl Models {
         let mut inherent =
             BTreeMap::<(type_def::Id, ImmutableString), Vec<method::Definition>>::new();
         for method in program
-            .methods
+            .methods()
             .iter()
             .filter(|method| method.conversion().is_none() && method.trait_name().is_none())
         {
@@ -380,7 +380,7 @@ impl Models {
         let mut trait_methods =
             BTreeMap::<(type_def::Id, ImmutableString), Vec<method::Definition>>::new();
         let mut impls = BTreeSet::new();
-        for method in program.methods.iter().chain(&program.builtin_methods) {
+        for method in program.methods().iter().chain(program.builtin_methods()) {
             if let Some(trait_name) = method.trait_name() {
                 if method.reference_self().is_none() {
                     impls.insert((trait_name.clone(), method.owner()));
@@ -392,7 +392,7 @@ impl Models {
             }
         }
         let traits = program
-            .items
+            .items()
             .iter()
             .filter_map(|shell| match &shell.kind {
                 item::Kind::Trait(declared) => {
@@ -406,12 +406,12 @@ impl Models {
         let mut traits = traits;
         let mut std_traits = BTreeSet::new();
         let bounds = program
-            .items
+            .items()
             .iter()
             .flat_map(|shell| item_generics(&shell.kind))
             .flat_map(|generic| generic.traits.iter())
             // `type Item: Into<String>;` bounds by a prelude trait too.
-            .chain(program.items.iter().flat_map(|shell| {
+            .chain(program.items().iter().flat_map(|shell| {
                 match &shell.kind {
                     item::Kind::Trait(declared) => declared
                         .associated_bounds
@@ -449,8 +449,8 @@ impl Models {
         // std's `Error`, which `Box<dyn Error>` names without an impl, and
         // each std trait a body names a trait object of (`Vec<Box<dyn
         // Display>>`), as the program's scope has it.
-        let uses = crate::resolve::std_trait::uses(&program.items);
-        let objects = trait_objects(engine, program.source.texts());
+        let uses = crate::resolve::std_trait::uses(program.items());
+        let objects = trait_objects(engine, program.source().texts());
         let named = objects.iter().filter_map(|segments| {
             let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
             let name = *segments.last()?;
@@ -509,13 +509,14 @@ impl Models {
         }
         let mut conversions = BTreeMap::<type_def::Id, Vec<method::Definition>>::new();
         for method in program
-            .methods
+            .methods()
             .iter()
-            .chain(&program.builtin_methods)
+            .chain(program.builtin_methods())
             // A conversion compiled per instantiation is chosen as its
             // template, which binds its instance (D629).
             .filter(|method| {
-                method.conversion().is_some() && !program.instances.types.contains_key(method.key())
+                method.conversion().is_some()
+                    && !program.instances().types.contains_key(method.key())
             })
         {
             conversions
@@ -531,7 +532,7 @@ impl Models {
         let mut block_functions = Blocks::new();
         let mut block_imports = Blocks::<item::Binding>::new();
 
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let nominal = match &shell.kind {
                 item::Kind::Struct(item) => Nominal::Struct {
                     definition: definitions[&item.definition].clone(),
@@ -561,7 +562,7 @@ impl Models {
             by_identity.insert(nominal.identity(), nominal);
         }
 
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             if let item::Kind::Function(function) = &shell.kind {
                 let key = shell
                     .key
@@ -599,12 +600,12 @@ impl Models {
             .collect::<BTreeSet<_>>();
         let mut block_scopes = BTreeMap::<_, Vec<Span>>::new();
         let mut module_names = BTreeSet::new();
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let item::Kind::Use(item) = &shell.kind else {
                 continue;
             };
             let blocks = program
-                .lexical
+                .lexical()
                 .get(&shell.source)
                 .and_then(|imports| use_blocks(imports, item.span));
             for binding in &item.bindings {
@@ -787,7 +788,7 @@ impl Models {
         let mut impl_bounds = BTreeMap::<_, Vec<obligation::Impl>>::new();
         let mut reference_impls = BTreeMap::<_, Vec<obligation::Impl>>::new();
         let mut trait_instances = BTreeMap::<ImmutableString, Vec<Box<[resolved::Type]>>>::new();
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let item::Kind::Impl(implementation) = &shell.kind else {
                 continue;
             };
@@ -925,7 +926,7 @@ impl Models {
         // The prelude's `Into` has one per target a bound names too, as
         // `T: Into<u32>`, whose dispatcher runs std's `From` of the value's
         // runtime type.
-        for shell in program.items.iter() {
+        for shell in program.items().iter() {
             let (generics, functions): (&[item::Generic], &[item::Function]) = match &shell.kind {
                 item::Kind::Function(function) => (&function.generics, &[]),
                 item::Kind::Impl(implementation) => {
@@ -1076,7 +1077,7 @@ impl Models {
 
         // An alias of a script type names it in expressions too:
         // `Alias { .. }` and `Alias::new()`.
-        for ((source, name), alias) in &program.aliases {
+        for ((source, name), alias) in program.aliases() {
             if let Some(target) = &alias.target
                 && let resolved::Type::Path(path) = &**target
                 && let resolved::Target::Script { definition, .. } = &path.target
@@ -1089,8 +1090,8 @@ impl Models {
             }
         }
         // A derive's expansion names what its item's source does (#593).
-        let mut aliases = program.aliases.clone();
-        for (expansion, item, derive) in program.source.expansions() {
+        let mut aliases = program.aliases().clone();
+        for (expansion, item, derive) in program.source().expansions() {
             inherit_block_names(&block_nominals, &mut by_name, item, derive, expansion);
             inherit_block_names(&block_functions, &mut functions, item, derive, expansion);
             inherit_block_names(&block_imports, &mut imports, item, derive, expansion);
@@ -1113,7 +1114,7 @@ impl Models {
         #[cfg(feature = "rust-import")]
         super::ty::lower_mirrors(std::sync::Arc::clone(&mirrored));
         #[cfg(feature = "rust-import")]
-        let native_projected = native_projected(&program.items, &host);
+        let native_projected = native_projected(program.items(), &host);
         // `impl<T: Program> Program for &T` of a crate whose associated
         // types are `T`'s: `<&Ticker as Program>::State` is Ticker's.
         #[cfg(feature = "rust-import")]
@@ -1139,9 +1140,9 @@ impl Models {
             workspace: program.workspace().cloned(),
             imports,
             macro_imports,
-            lexical: program.lexical.clone(),
-            trait_imports: trait_imports(&program.items),
-            placements: program.placements.clone(),
+            lexical: program.lexical().clone(),
+            trait_imports: trait_imports(program.items()),
+            placements: program.placements().clone(),
             block_scopes,
             by_name,
             block_nominals,
@@ -1153,34 +1154,34 @@ impl Models {
             host_variants,
             by_definition,
             by_identity,
-            qualified_functions: program.qualified_functions.clone(),
-            qualified_owners: program.qualified_owners.clone(),
-            qualified_aliases: program.qualified_aliases.clone(),
-            qualified_pattern_owners: program.qualified_pattern_owners.clone(),
-            qualified_rust: program.qualified_rust.clone(),
-            qualified_traits: program.qualified_traits.clone(),
-            trait_names: program.trait_names.clone(),
-            entry_crate: program.entry_crate.clone(),
+            qualified_functions: program.qualified_functions().clone(),
+            qualified_owners: program.qualified_owners().clone(),
+            qualified_aliases: program.qualified_aliases().clone(),
+            qualified_pattern_owners: program.qualified_pattern_owners().clone(),
+            qualified_rust: program.qualified_rust().clone(),
+            qualified_traits: program.qualified_traits().clone(),
+            trait_names: program.trait_names().clone(),
+            entry_crate: program.entry_crate().cloned(),
             #[cfg(feature = "rust-import")]
-            mirrors: program.mirrors.keys().cloned().collect(),
+            mirrors: program.mirrors().keys().cloned().collect(),
             #[cfg(feature = "rust-import")]
-            native_root: program.native_root,
+            native_root: program.native_root(),
             #[cfg(feature = "rust-import")]
             mirrored,
-            crates: program.crates.clone(),
+            crates: program.crates().cloned(),
             aliases,
             namespaces: program
-                .scripts
+                .scripts()
                 .iter()
-                .map(|script| (script.source, script.namespace.clone()))
+                .map(|script| (script.source(), script.namespace().clone()))
                 .collect(),
             files: program
-                .scripts
+                .scripts()
                 .iter()
                 .map(|script| {
                     (
-                        script.source,
-                        program.source.identity_at(script.source).into(),
+                        script.source(),
+                        program.source().identity_at(script.source()).into(),
                     )
                 })
                 .collect(),
@@ -1192,7 +1193,7 @@ impl Models {
             glob_names: super::trimmed::glob_names(program),
             impls,
             static_impls: program
-                .items
+                .items()
                 .iter()
                 .filter_map(|shell| match &shell.kind {
                     item::Kind::Impl(implementation) if implementation.statics => {
@@ -1215,9 +1216,9 @@ impl Models {
             #[cfg(feature = "rust-import")]
             native_projected: Shared::new(native_projected),
             std_traits,
-            opaque_outputs: Shared::new(opaque_outputs(&program.items)),
+            opaque_outputs: Shared::new(opaque_outputs(program.items())),
             index_mut: program
-                .methods
+                .methods()
                 .iter()
                 .filter(|definition| {
                     definition.name() == "index_mut"
@@ -1233,7 +1234,7 @@ impl Models {
                         return None;
                     }
                     let text = source_span(
-                        program.source.text_at(definition.source()),
+                        program.source().text_at(definition.source()),
                         definition.body(),
                     );
                     Some((definition.owner(), (parameter.name.text.clone(), text)))
@@ -1249,19 +1250,19 @@ impl Models {
                 .map(|(key, _)| key.clone())
                 .collect(),
             functions_by_key,
-            sources: program.source.table().clone(),
-            entry: program.source.entry(),
-            instances: program.instances.clone(),
+            sources: program.source().table().clone(),
+            entry: program.source().entry(),
+            instances: program.instances().clone(),
             templates: program
-                .items
+                .items()
                 .iter()
                 .filter_map(|shell| {
                     let item::Kind::Function(function) = &shell.kind else {
                         return None;
                     };
                     let key = shell.key.as_ref()?;
-                    if program.instances.templates.contains_key(key)
-                        || program.instances.types.contains_key(key)
+                    if program.instances().templates.contains_key(key)
+                        || program.instances().types.contains_key(key)
                     {
                         return None;
                     }
@@ -1269,13 +1270,13 @@ impl Models {
                 })
                 .chain(
                     program
-                        .methods
+                        .methods()
                         .iter()
-                        .chain(&program.builtin_methods)
+                        .chain(program.builtin_methods())
                         .filter_map(|definition| {
                             let key = definition.key();
-                            if program.instances.templates.contains_key(key)
-                                || program.instances.types.contains_key(key)
+                            if program.instances().templates.contains_key(key)
+                                || program.instances().types.contains_key(key)
                             {
                                 return None;
                             }
@@ -1286,11 +1287,11 @@ impl Models {
                         }),
                 )
                 .collect(),
-            macros: program.macros.clone(),
+            macros: program.macros().clone(),
             laid_out: laid_out(program, engine),
             macro_rules: macro_rules(program, engine),
             script_impls: program
-                .items
+                .items()
                 .iter()
                 .enumerate()
                 .filter_map(|(index, shell)| {
@@ -1340,7 +1341,7 @@ impl Models {
                 .collect(),
         };
         Self {
-            context: program.source.entry(),
+            context: program.source().entry(),
             tables: Shared::new(tables),
             global_head: None,
             parameter_head: None,
@@ -1935,17 +1936,17 @@ impl Models {
         let (source, declared) = self.traits.get(name)?;
         let module = self.namespaces.get(source)?;
         let here = self.namespaces.get(&self.context)?;
-        let root = if module.package == here.package {
+        let root = if module.package() == here.package() {
             "crate"
         } else {
-            module.package.as_str()
+            module.package().as_str()
         };
         // A trait two modules declare is known by its path; its own name
         // is the path's last segment.
         let own = declared.name.text.rsplit("::").next()?;
         Some(
             std::iter::once(root)
-                .chain(module.modules.iter().map(ImmutableString::as_str))
+                .chain(module.modules().iter().map(ImmutableString::as_str))
                 .chain(std::iter::once(own))
                 .collect::<Vec<_>>()
                 .join("::"),
@@ -2140,11 +2141,11 @@ fn macro_rules(program: &Program, engine: &Engine) -> MacroRules {
     FOUND.with_borrow_mut(|found| {
         let mut pass = super::by_text::Pass::new(found);
         program
-            .macros
+            .macros()
             .definitions()
             .map(|definition| {
                 let text = source_span(
-                    program.source.text_at(definition.source()),
+                    program.source().text_at(definition.source()),
                     definition.span(),
                 );
                 let rules = pass.read(&text, |text| {
@@ -2181,15 +2182,15 @@ fn laid_out_reading(
     pass: &mut super::by_text::Pass<'_, Inner>,
 ) -> LaidOut {
     let mut laid_out = BTreeMap::new();
-    for index in 0..program.source.texts().count() {
+    for index in 0..program.source().texts().count() {
         let source = rawr_runtime::program::source::Id::from_index(index);
-        for expansion in program.macros.expansions(source) {
+        for expansion in program.macros().expansions(source) {
             let lines = |line: usize| u16::try_from(line).unwrap_or(u16::MAX);
             let span = Span::new(
                 Position::new(lines(expansion.lines().0), 1),
                 Position::new(lines(expansion.lines().1), u16::MAX),
             );
-            let text = source_span(program.source.text_at(source), span);
+            let text = source_span(program.source().text_at(source), span);
             let inner = pass.read(&text, |text| {
                 let mut tokens = lex_rust(engine, text);
                 tokens.pop_if(|(token, _)| *token == Token::EOF);
