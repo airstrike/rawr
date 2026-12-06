@@ -12,7 +12,7 @@ use crate::diagnostic::{self, code, Report};
 use crate::eval::Caches;
 use crate::func::{locked_read, locked_write, Locked};
 use crate::host::export::Value;
-use crate::package::eval;
+use crate::package::{eval, Compiler};
 use crate::program::signatures::{self, Signatures, Ty};
 use crate::resolve::compile;
 use crate::{
@@ -216,7 +216,8 @@ fn compile(
     source: diagnostic::Source,
     path: Option<&Path>,
 ) -> Result<Program, compile::Error> {
-    let (mut ast, signatures) = engine.compile_script(source.text(), source.identity())?;
+    let (mut ast, signatures) =
+        Compiler::new(engine).compile_script(source.text(), source.identity())?;
     if path.is_some() {
         ast.set_source(source.identity());
     }
