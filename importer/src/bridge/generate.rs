@@ -8660,6 +8660,69 @@ impl Product {
     }
 }
 
+/// Materialize `key`'s normalized runner files once and seal their
+/// manifest.
+///
+/// # Errors
+///
+/// The request's sources can't be rendered, or a cache entry it read went
+/// stale.
+pub fn runner<B: crate::surface::Runner>(
+    key: super::GenerationRequestKey<B>,
+) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
+    // A launch is building its runner from here, a build hit included:
+    // its sources are generated first.
+    crate::progress::stage(3, "generating your program's runner");
+    let began = std::time::Instant::now();
+    // Under `RAWR_VERBOSE`, what keys the runner's sources: the build
+    // request key, the rendering key, the profile parent's read-set
+    // receipt, which the kept overlay is found under, and the branch
+    // (#2698).
+    if crate::progress::verbose() {
+        let (branch, receipt) = match &key.profile {
+            super::profile::Profile::Historical(pair) => {
+                ("historical", Some(pair.generated_fragment().digest()))
+            }
+            profile => match profile.node_chain() {
+                Some(chain) => ("cached", Some(chain.current_parent().read_set().digest())),
+                None => ("uncached", None),
+            },
+        };
+        let rendering = super::rendering_key(
+            &key.request,
+            &key.native,
+            key.profile.value(),
+            key.semantic(),
+        );
+        let hex = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        crate::process::say(format_args!(
+            "rawr-import: generating the runner's sources ({branch}): build key {}, rendering key {}, parent receipt {}",
+            hex(key.build.as_bytes()),
+            hex(&rendering),
+            receipt.map_or_else(|| "none".to_owned(), |receipt| receipt.to_string()),
+        ));
+    }
+    let generated = if matches!(&key.profile, super::profile::Profile::Historical(_)) {
+        cached::materialize_historical(key)
+    } else if key.profile.node_chain().is_some() {
+        cached::materialize(key)
+    } else {
+        crate::metrics::executed(crate::metrics::NodeKind::Overlay, || materialize(key))
+    };
+    crate::progress::runner_generated(
+        began.elapsed(),
+        generated
+            .as_ref()
+            .map_or(0, |manifest| manifest.files.len()),
+    );
+    generated
+}
+
 pub(crate) fn materialize<B: crate::surface::Runner>(
     key: super::GenerationRequestKey<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {

@@ -33,9 +33,7 @@ pub fn generated() -> &'static rawr_import::runner::Manifest<rawr_import::runner
 pub fn generated_at(
     root: &Path,
 ) -> rawr_import::runner::Manifest<rawr_import::runner::Generated, ()> {
-    request_at(root, SNAPSHOT_SOURCE, Surface::Complete)
-        .0
-        .generate()
+    rawr_import::bridge::generate::runner(request_at(root, SNAPSHOT_SOURCE, Surface::Complete).0)
         .expect("the deterministic generated manifest seals")
 }
 

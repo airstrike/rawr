@@ -57,11 +57,11 @@ fn consuming_builder_generates_one_ordered_single_invocation_replay() {
     let proof = contract.into_native_proof();
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the revision exists");
-    let manifest = demand
+    let request = demand
         .request(proof, rawr_import::profile::Proof::neutral(), revision)
-        .expect("the builder request seals")
-        .generate()
-        .expect("the builder runner generates");
+        .expect("the builder request seals");
+    let manifest =
+        rawr_import::bridge::generate::runner(request).expect("the builder runner generates");
     // The runner, its base and a crate of adapters per imported root (#1670).
     let source = manifest
         .files()

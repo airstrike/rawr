@@ -1210,7 +1210,7 @@ fn derived_suffix(
         )
         .unwrap();
     semantic[6] = *request.build_request_key().as_bytes();
-    let manifest = request.generate().unwrap();
+    let manifest = crate::bridge::generate::runner(request).unwrap();
     semantic[7] = manifest.generated_manifest().digest();
     let files = manifest
         .files

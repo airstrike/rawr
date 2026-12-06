@@ -78,11 +78,11 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
     let proof = contract.into_native_proof();
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
-    let manifest = demand
+    let request = demand
         .request(proof, rawr_import::profile::Proof::neutral(), revision)
-        .expect("the concrete request seals")
-        .generate()
-        .expect("the concrete runner generates");
+        .expect("the concrete request seals");
+    let manifest =
+        rawr_import::bridge::generate::runner(request).expect("the concrete runner generates");
     // The runner, its base and a crate of adapters per imported root (#1670).
     let source = manifest
         .files()

@@ -1687,7 +1687,8 @@ mod tests {
                                 .expect("the full-DAG runner revision seals"),
                         )
                         .expect("the full-DAG generation request seals");
-                        let generated = request.generate().expect("the full-DAG overlay validates");
+                        let generated = crate::bridge::generate::runner(request)
+                            .expect("the full-DAG overlay validates");
                         let cache = crate::cache::Writer::new(context.project())
                             .expect("the full-DAG local runner cache binds");
                         let built = generated

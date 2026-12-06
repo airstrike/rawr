@@ -54,7 +54,7 @@ fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
             )
             .expect("owned request");
         witnesses.store(0, Ordering::Relaxed);
-        let manifest = request.generate().expect("retained overlay");
+        let manifest = crate::bridge::generate::runner(request).expect("retained overlay");
         let overlay = manifest.overlay.as_ref().expect("overlay receipt");
         assert!(overlay.retention().is_some());
         assert_eq!(witnesses.load(Ordering::Relaxed), if warm { 0 } else { 1 });
@@ -720,7 +720,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
                 )
                 .unwrap()
         };
-        let manifest = request.generate().unwrap();
+        let manifest = crate::bridge::generate::runner(request).unwrap();
         assert!(
             manifest.profile.node_chain().is_some(),
             "current proof before runner build"
@@ -822,8 +822,7 @@ fn stale_entries_after_the_check_report_stale() {
         .request_retained(native(), pair, owner.revision().unwrap())
         .unwrap();
     changed.store(true, Ordering::Relaxed);
-    let error = request
-        .generate()
+    let error = crate::bridge::generate::runner(request)
         .map(drop)
         .expect_err("a stale request is never generated");
     assert!(error.is_stale(), "{error:?}");
@@ -869,5 +868,5 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
         )
         .unwrap();
     changed.store(true, Ordering::Relaxed);
-    assert!(request.generate().is_err());
+    assert!(crate::bridge::generate::runner(request).is_err());
 }

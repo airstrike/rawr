@@ -167,11 +167,12 @@ impl<B> Slot<B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
+        generate: crate::bridge::Generate<B>,
     ) -> Result<hot::Outcome<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
     {
-        match self.prepare_compile(request, snapshot)? {
+        match self.prepare_compile(request, snapshot, generate)? {
             hot::Preparation::Prepared(prepared) => {
                 self.commit_compile(prepared).map(hot::Outcome::Hit)
             }
@@ -219,21 +220,24 @@ impl<B> Slot<B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
+        generate: crate::bridge::Generate<B>,
     ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
     {
         let started = self.begin_compile()?;
-        self.prepare_started_compile(started, request, snapshot, None)
+        self.prepare_started_compile(started, request, snapshot, None, generate)
     }
 
-    /// Bind prepared inputs to the child request captured before parent work.
+    /// Bind prepared inputs to the child request captured before parent
+    /// work, its sources made by `generate`.
     pub fn prepare_started_compile(
         &mut self,
         started: Option<hot::Started>,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
         observation: Option<&[u8]>,
+        generate: crate::bridge::Generate<B>,
     ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
@@ -245,7 +249,7 @@ impl<B> Slot<B> {
                     .current
                     .as_mut()
                     .ok_or(crate::process::RunnerError::NoCurrent)?
-                    .prepare_started_compile(started, request, snapshot, observation);
+                    .prepare_started_compile(started, request, snapshot, observation, generate);
                 match result {
                     Ok(outcome) => outcome,
                     Err(error) => {

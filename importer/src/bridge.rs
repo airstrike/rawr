@@ -7,7 +7,7 @@ use sha2::{Digest as _, Sha256};
 use crate::surface::{Demand, Sealed};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod generate;
+pub mod generate;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod profile;
@@ -25,6 +25,15 @@ const REQUEST_SCHEMA: u32 = 12;
 /// key also carries the rawr sources' digest (#1712), so there this
 /// version matters for a development checkout and the store's eviction.
 const GENERATOR_VERSION: u32 = 542;
+
+/// The generator's entry, which turns a request into its runner's sealed
+/// files ([`generate::runner`]): a hot swap takes it from its caller, which
+/// links the generator.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Generate<B> =
+    fn(
+        GenerationRequestKey<B>,
+    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error>;
 
 /// Exact pre-build cache lookup identity.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -464,68 +473,6 @@ impl<B> GenerationRequestKey<B> {
             ));
         }
         Some("the native build's settings changed".to_owned())
-    }
-
-    /// Materialize normalized runner files once and seal their manifest.
-    pub fn generate(
-        self,
-    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error>
-    where
-        B: crate::surface::Runner,
-    {
-        // A launch is building its runner from here, a build hit included:
-        // its sources are generated first.
-        crate::progress::stage(3, "generating your program's runner");
-        let began = std::time::Instant::now();
-        // Under `RAWR_VERBOSE`, what keys the runner's sources: the build
-        // request key, the rendering key, the profile parent's read-set
-        // receipt, which the kept overlay is found under, and the branch
-        // (#2698).
-        if crate::progress::verbose() {
-            let (branch, receipt) = match &self.profile {
-                profile::Profile::Historical(pair) => {
-                    ("historical", Some(pair.generated_fragment().digest()))
-                }
-                profile => match profile.node_chain() {
-                    Some(chain) => ("cached", Some(chain.current_parent().read_set().digest())),
-                    None => ("uncached", None),
-                },
-            };
-            let rendering = rendering_key(
-                &self.request,
-                &self.native,
-                self.profile.value(),
-                self.semantic(),
-            );
-            let hex = |bytes: &[u8]| {
-                bytes
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
-            };
-            crate::process::say(format_args!(
-                "rawr-import: generating the runner's sources ({branch}): build key {}, rendering key {}, parent receipt {}",
-                hex(self.build.as_bytes()),
-                hex(&rendering),
-                receipt.map_or_else(|| "none".to_owned(), |receipt| receipt.to_string()),
-            ));
-        }
-        let generated = if matches!(&self.profile, profile::Profile::Historical(_)) {
-            generate::cached::materialize_historical(self)
-        } else if self.profile.node_chain().is_some() {
-            generate::cached::materialize(self)
-        } else {
-            crate::metrics::executed(crate::metrics::NodeKind::Overlay, || {
-                generate::materialize(self)
-            })
-        };
-        crate::progress::runner_generated(
-            began.elapsed(),
-            generated
-                .as_ref()
-                .map_or(0, |manifest| manifest.files.len()),
-        );
-        generated
     }
 }
 

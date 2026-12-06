@@ -170,7 +170,7 @@ impl Fixture {
             &limits,
         )
         .unwrap();
-        let manifest = request.generate().unwrap();
+        let manifest = crate::bridge::generate::runner(request).unwrap();
         assert_eq!(
             manifest.chain.as_ref().unwrap().parent().action(),
             profile.parent().action(),

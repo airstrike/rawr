@@ -458,7 +458,9 @@ impl<B> Lane<B> {
     where
         B: rawr_import::surface::Runner,
     {
-        self.slot.compile(request, snapshot).map_err(Error::Process)
+        self.slot
+            .compile(request, snapshot, rawr_import::bridge::generate::runner)
+            .map_err(Error::Process)
     }
 
     /// The native build for `revision`'s miss failed: the running runner
@@ -513,7 +515,13 @@ impl<B> Lane<B> {
         B: rawr_import::surface::Runner,
     {
         self.slot
-            .prepare_started_compile(started, request, snapshot, Some(observation))
+            .prepare_started_compile(
+                started,
+                request,
+                snapshot,
+                Some(observation),
+                rawr_import::bridge::generate::runner,
+            )
             .map_err(Error::Process)
     }
 

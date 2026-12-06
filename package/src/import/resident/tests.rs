@@ -554,15 +554,14 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
         .unwrap();
     let root = GenerationRoot::new();
     let mut supervisor = rawr_import::supervisor::Owner::new();
-    let generated = rawr_import::bridge::fixture_generation_from_demand(
+    let request = rawr_import::bridge::fixture_generation_from_demand(
         demand.seal().unwrap(),
         rawr_import::profile::Proof::neutral(),
         &root.0,
         supervisor.revision().unwrap(),
     )
-    .unwrap()
-    .generate()
     .unwrap();
+    let generated = rawr_import::bridge::generate::runner(request).unwrap();
     let carrier = rawr_import::runner::manifest::Carrier::transform(
         &generated.generated_manifest().carrier().unwrap(),
     )
