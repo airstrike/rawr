@@ -1,22 +1,9 @@
 //! Module that defines the public compilation API of [`Engine`].
 
 use crate::parser::{ParseResult, ParseState};
-use crate::{program, Engine, Scope, Shared, AST};
+use crate::{Engine, Scope, AST};
 
 impl Engine {
-    /// Bind one intact executable bundle to the exact host engine that compiled it.
-    ///
-    /// The authority adopts the executable's existing generation. The bundle
-    /// is consumed as a whole; callers cannot replace its stable metadata,
-    /// AST, or compiler-support section independently.
-    #[must_use = "authorization failures must be handled"]
-    pub fn authorize(
-        self: &Shared<Self>,
-        executable: program::Executable,
-    ) -> Result<program::Authority, program::Error> {
-        program::Authority::new(self.clone(), executable)
-    }
-
     /// Parse the lowered program text the evaluator runs. Only text the
     /// compiler generated reaches this parser; user input is checked as Rust.
     pub(crate) fn compile_legacy_script_with_scope_raw(

@@ -65,9 +65,15 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
   methods, which runtime code calls and which return `EvalAltResult`
   (D1169.2): `eval_ast`, `eval_ast_with_scope`, `eval_ast_with_scope_raw`,
   `run_ast`, `run_ast_with_scope`, `eval_binary_op`, `eval_fn_call`,
-  `eval_fn_call_with_arguments`, `authorize`,
-  `compile_legacy_script_with_scope_raw` and `compile_legacy_piece`. Their
-  compile-from-source bodies are `package::Compiler`'s methods (Phase 7).
+  `eval_fn_call_with_arguments`, `compile_legacy_script_with_scope_raw`
+  and `compile_legacy_piece`. Their compile-from-source bodies are
+  `package::Compiler`'s methods (Phase 7). `Engine::authorize` became
+  `program::Authority::new(engine, executable)` in `rawr-package` (done,
+  D1175.4). `api::hosted` holds the execution surface `Authority`'s body
+  calls, which takes no metadata: `Engine::{call_hosted, eval_hosted,
+  next_hosted}`, beside `AST::{kept_statics, machine_body}` in
+  `ast::admission`, `Engine::origin`'s opaque `program::Origin` and a plain
+  `pub` `GenerationId::issue` (done, D1175.5).
 - `capability`, without its derive resolution (`resolve`, `Derive`,
   `Expanded`), which goes to `rawr-resolve` (Phase 8).
 - `diagnostic`, without `adapter`, `arguments`, `arm`, `requirement`,

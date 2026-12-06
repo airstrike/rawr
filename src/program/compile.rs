@@ -60,5 +60,5 @@ pub fn authority(
     script: impl AsRef<str>,
 ) -> Result<program::Authority, Error> {
     let executable = Compiler::new(engine).compile_executable(script)?;
-    engine.authorize(executable).map_err(Into::into)
+    program::Authority::new(engine, executable).map_err(Into::into)
 }

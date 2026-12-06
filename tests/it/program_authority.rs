@@ -1,5 +1,5 @@
 use rawr::package::Compiler;
-use rawr::program::{Aspect, Error};
+use rawr::program::{Aspect, Authority, Error};
 use rawr::{Dynamic, Engine, Shared, item};
 
 fn symbolic(authority: &rawr::program::Authority, name: &str, kind: item::Kind) -> item::Value {
@@ -67,7 +67,7 @@ fn retained_function_rebinds_and_invokes_equivalent_new_executable() {
     let old = rawr::program::compile::authority(&engine, source).unwrap();
     let retained = symbolic(&old, "add_one", item::Kind::Function);
     let executable = Compiler::new(&engine).compile_executable(source).unwrap();
-    let current = engine.authorize(executable).unwrap();
+    let current = Authority::new(&engine, executable).unwrap();
 
     assert_ne!(old.generation(), current.generation());
     assert_eq!(current.rebind(&retained).unwrap(), retained);
@@ -222,8 +222,8 @@ fn executable_issues_the_generation_adopted_by_authority() {
 
     assert_ne!(first_generation, second_generation);
 
-    let first_authority = engine.authorize(first).unwrap();
-    let second_authority = engine.authorize(second).unwrap();
+    let first_authority = Authority::new(&engine, first).unwrap();
+    let second_authority = Authority::new(&engine, second).unwrap();
     assert_eq!(first_authority.generation(), first_generation);
     assert_eq!(second_authority.generation(), second_generation);
 }
@@ -234,7 +234,7 @@ fn authority_requires_the_exact_engine_that_compiled_the_executable() {
     let other = Shared::new(Engine::new());
     let executable = Compiler::new(&compiler).compile_executable("pub fn answer() -> i64 { 42 }").unwrap();
 
-    assert!(matches!(other.authorize(executable), Err(Error::EngineOriginMismatch)));
+    assert!(matches!(Authority::new(&other, executable), Err(Error::EngineOriginMismatch)));
 }
 
 #[test]
@@ -243,8 +243,8 @@ fn raw_engines_issue_distinct_origins_lazily() {
     let other = Shared::new(Engine::new_raw());
     let executable = Compiler::new(&compiler).compile_executable("40 + 2").unwrap();
 
-    assert!(matches!(other.authorize(executable), Err(Error::EngineOriginMismatch)));
+    assert!(matches!(Authority::new(&other, executable), Err(Error::EngineOriginMismatch)));
 
     let executable = Compiler::new(&compiler).compile_executable("40 + 2").unwrap();
-    assert!(compiler.authorize(executable).is_ok());
+    assert!(Authority::new(&compiler, executable).is_ok());
 }

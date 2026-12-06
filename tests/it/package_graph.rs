@@ -142,7 +142,7 @@ fn unit_and_tuple_structs_through_module_paths() {
     let engine = Shared::new(Engine::new());
 
     let executable = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 42);
@@ -169,7 +169,7 @@ fn public_type_aliases_are_read_across_modules() {
     let engine = Shared::new(Engine::new());
 
     let executable = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 42);
@@ -216,7 +216,7 @@ fn rust_module_privacy_paths_and_constants() {
     let executable = rawr::package::Compiler::new(&engine)
         .compile_package_executable(&target, &mut answers)
         .unwrap_or_else(|error| panic!("{error}"));
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 32 + 8 + 8);
@@ -237,7 +237,7 @@ fn crate_paths_reach_root_imports_from_inline_modules() {
     let executable = rawr::package::Compiler::new(&engine)
         .compile_package_executable(&target, &mut answers)
         .unwrap_or_else(|error| panic!("{error}"));
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 3 + 2 + 20);
@@ -269,7 +269,7 @@ fn imported_functions_lower_once_with_module_qualified_runtime_symbols() {
     let engine = Shared::new(Engine::new());
 
     let executable = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     let left = authority
         .items()
@@ -693,7 +693,7 @@ fn rust_use_forms_and_qualified_types() {
     let executable = rawr::package::Compiler::new(&engine)
         .compile_package_executable(&target, &mut answers)
         .unwrap_or_else(|error| panic!("{error}"));
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 5 + 10);
 
@@ -730,7 +730,7 @@ fn two_modules_declare_their_own_trait_of_one_name() {
     let executable = rawr::package::Compiler::new(&engine)
         .compile_package_executable(&target, &mut answers)
         .unwrap_or_else(|error| panic!("{error}"));
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 9 + 8 + 1 + 25 + 7 + 100);
 }
@@ -761,7 +761,7 @@ fn a_crate_traits_function_is_called_through_its_module_path() {
         let executable = rawr::package::Compiler::new(&engine)
             .compile_package_executable(&target, &mut answers)
             .unwrap_or_else(|error| panic!("{case}: {error}"));
-        let authority = engine.authorize(executable).unwrap();
+        let authority = rawr::program::Authority::new(&engine, executable).unwrap();
         let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
         assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 9 + 4 + 1 + 7, "{case}");
     }
@@ -786,7 +786,7 @@ fn an_imported_crate_trait_is_implemented_by_its_name() {
     let executable = rawr::package::Compiler::new(&engine)
         .compile_package_executable(&target, &mut answers)
         .unwrap_or_else(|error| panic!("{error}"));
-    let authority = engine.authorize(executable).unwrap();
+    let authority = rawr::program::Authority::new(&engine, executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 4);
 }

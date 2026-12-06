@@ -1089,7 +1089,7 @@ pub fn view() -> Button { button().style(|base, pressed| shade(base, pressed) + 
 "#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-    let authority = engine.authorize(executable).unwrap();
+    let authority = crate::program::Authority::new(&engine, executable).unwrap();
     let closure = authority
         .items()
         .find(|value| value.key().name().contains("{closure#"))
@@ -1135,7 +1135,7 @@ pub fn both() -> (Button, Button) { (Panel.view(), view()) }
 "#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-    let authority = engine.authorize(executable).unwrap();
+    let authority = crate::program::Authority::new(&engine, executable).unwrap();
     let mut results = authority
         .items()
         .filter(|value| value.key().name().contains("{closure#"))
@@ -11863,7 +11863,7 @@ fn language_held_callables_rebind_to_a_new_generation_by_stable_identity() {
         let executable = Compiler::new(&engine)
             .compile_executable(source)
             .unwrap_or_else(|error| panic!("{error}"));
-        let authority = engine.authorize(executable).unwrap();
+        let authority = crate::program::Authority::new(&engine, executable).unwrap();
         let items = authority.items().cloned().collect::<Vec<_>>();
         let program = crate::island::shared(
             authority,

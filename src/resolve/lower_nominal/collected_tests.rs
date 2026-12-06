@@ -178,7 +178,7 @@ fn executable_use_collection_retains_concrete_types_and_static_operands() {
         ordinary.runtime_requirements()
     );
     assert_eq!(executable.host_dependencies(), ordinary.host_dependencies());
-    let authority = crate::program::Authority::new(engine, executable).unwrap();
+    let authority = crate::program::Authority::new(&engine, executable).unwrap();
     let run = authority
         .items()
         .find(|item| item.key().name() == "run")
@@ -233,7 +233,7 @@ fn imported_function_called_by_name_and_full_path_runs() {
         &engine,
         "use native::{apply, identity, increment};\npub fn run() -> i64 { apply(native::identity(identity(41)), increment) }\n",
     );
-    let authority = crate::program::Authority::new(engine, executable).unwrap();
+    let authority = crate::program::Authority::new(&engine, executable).unwrap();
     let run = authority
         .items()
         .find(|item| item.key().name() == "run")
@@ -1332,7 +1332,7 @@ pub fn run() -> i64 {
     engine.register_host_facade(instance_facade()).unwrap();
     let engine = Shared::new(engine);
     let (executable, collected) = parity(&engine, SOURCE);
-    let authority = crate::program::Authority::new(engine, executable).unwrap();
+    let authority = crate::program::Authority::new(&engine, executable).unwrap();
     let run = authority
         .items()
         .find(|item| item.key().name() == "run")

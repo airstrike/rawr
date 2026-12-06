@@ -71,8 +71,7 @@ impl Catalog {
         engine: &crate::Shared<crate::Engine>,
         runtime: host::runtime::Registry,
     ) -> Result<super::bound::BoundCatalog, super::installation::Error> {
-        let authority = engine
-            .authorize(self.executable)
+        let authority = program::Authority::new(engine, self.executable)
             .map_err(super::installation::Error::Origin)?;
         runtime
             .validate(

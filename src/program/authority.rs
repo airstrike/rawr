@@ -28,13 +28,24 @@ impl fmt::Debug for Authority {
 }
 
 impl Authority {
-    pub(crate) fn new(engine: Shared<Engine>, executable: Executable) -> Result<Self, Error> {
+    /// Authorize one intact executable against the exact engine that
+    /// compiled it.
+    ///
+    /// The authority adopts the executable's existing generation. The
+    /// executable is consumed whole: no caller replaces its stable
+    /// metadata, AST or compiler support apart.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::EngineOriginMismatch`] when `engine` didn't compile
+    /// `executable`.
+    pub fn new(engine: &Shared<Engine>, executable: Executable) -> Result<Self, Error> {
         if engine.origin() != executable.origin() {
             return Err(Error::EngineOriginMismatch);
         }
 
         Ok(Self {
-            engine,
+            engine: engine.clone(),
             executable: Shared::new(executable),
         })
     }
