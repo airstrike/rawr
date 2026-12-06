@@ -211,7 +211,7 @@ impl RetainedCategory {
 }
 
 /// Fixed scalar decomposition of exact recursively retained Graph ownership.
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RetainedEvidence {
     pub(crate) context: Usage,
@@ -230,7 +230,7 @@ pub(crate) struct RetainedEvidence {
     pub(crate) total: Usage,
 }
 
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 impl RetainedEvidence {
     pub(crate) fn category_sum(self) -> Option<Usage> {
         [
@@ -345,7 +345,7 @@ impl Retained {
             })
     }
 
-    #[cfg(feature = "rustc-driver")]
+    #[cfg(any(test, feature = "test-fixtures"))]
     fn evidence(&self) -> Option<RetainedEvidence> {
         let total = self.usage();
         if self.categories_sum()? != total {
@@ -816,7 +816,7 @@ impl<P: Phase> Graph<P> {
         Some((usage.items, usage.bytes))
     }
 
-    #[cfg(feature = "rustc-driver")]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn retained_evidence(&self) -> Option<RetainedEvidence> {
         self.recount_retained()?.evidence()
     }

@@ -1555,7 +1555,7 @@ impl Probe {
         graph: &unit::BuildGraph,
         metadata: &unit::Metadata,
         limits: &cargo::Limits,
-        evidence: Option<&process::EvidenceSession>,
+        evidence: Option<&crate::classify::instrumentation::EvidenceSession>,
     ) -> Result<Capture> {
         self.validate_outputs_with_inventory(build, graph, metadata, limits, evidence, None)
     }
@@ -1566,7 +1566,7 @@ impl Probe {
         graph: &unit::BuildGraph,
         metadata: &unit::Metadata,
         limits: &cargo::Limits,
-        evidence: Option<&process::EvidenceSession>,
+        evidence: Option<&crate::classify::instrumentation::EvidenceSession>,
         inventory: Option<(&Path, &resolution::bundle::Inventory<'_>)>,
     ) -> Result<Capture> {
         let expansion = Expansion::of(
@@ -1677,10 +1677,10 @@ impl Probe {
         // were sealed; every check below reads only their handshakes.
         let deferred = inventory.is_some() && evidence.is_none();
         let decoded = match evidence {
-            Some(evidence) => evidence
-                .observe_inline(process::EvidenceInlineStage::Decode, || {
-                    protocol::decode_accounted(&document, limits, &mut allocation)
-                })?,
+            Some(evidence) => evidence.observe_inline(
+                crate::classify::instrumentation::EvidenceInlineStage::Decode,
+                || protocol::decode_accounted(&document, limits, &mut allocation),
+            )?,
             None if deferred => protocol::decode_handshakes(&document)?,
             None => protocol::decode_accounted(&document, limits, &mut allocation)?,
         };

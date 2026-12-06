@@ -52,6 +52,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod hook;
+
 const STAGES: [&str; 4] = [
     "resolving dependencies",
     "building API",
@@ -387,6 +389,7 @@ fn report(state: &mut State) {
 /// each caller writes for itself.
 fn printer() -> &'static mpsc::Sender<Event> {
     PRINTER.get_or_init(|| {
+        hook::install(counted);
         let (sender, events) = mpsc::channel();
         let printer = Printer::new(Box::new(std::io::stderr()), std::io::stderr().is_terminal());
         let _ = std::thread::Builder::new()
@@ -1248,6 +1251,18 @@ pub(crate) fn uncounted<T>(work: impl FnOnce() -> T) -> T {
 
 /// Add to the current round's count of one stage; outside a round, or
 /// [`uncounted`], nothing is counted.
+/// Take a count the model reports (`hook`).
+fn counted(count: hook::Count) {
+    match count {
+        hook::Count::Classified(definitions) => classified(definitions),
+        hook::Count::Generated(outcomes) => generated(outcomes),
+        hook::Count::Headed(units) => headed(units),
+        hook::Count::Sited(paths) => sited(paths),
+        hook::Count::Joined(members) => joined(members),
+        hook::Count::GenericMembers(members) => generic_members(members),
+    }
+}
+
 fn count_round(stage: fn(&mut Round) -> &mut usize, amount: usize) {
     if !UNCOUNTED.get() {
         let _ = send(Event::Count { stage, amount });

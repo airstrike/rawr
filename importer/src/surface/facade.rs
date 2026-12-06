@@ -1443,7 +1443,7 @@ impl Plan {
             building[index].apply(&contribution, &mut variants, &mut named_traits)?;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        crate::progress::generated(
+        crate::progress::hook::generated(
             generated
                 .as_ref()
                 .map_or(paths, contribution::Contributions::fresh),
@@ -1781,7 +1781,7 @@ impl Plan {
         }
         let (headed, kept_headers) = heads.finish();
         #[cfg(not(target_arch = "wasm32"))]
-        crate::progress::headed(headed);
+        crate::progress::hook::headed(headed);
         for (root, path, identity, variant) in variants {
             let Ok(index) = facades.binary_search_by(|facade| facade.root.cmp(&root)) else {
                 continue;
@@ -1815,7 +1815,7 @@ impl Plan {
                 .as_deref(),
         )?;
         #[cfg(not(target_arch = "wasm32"))]
-        crate::progress::sited(sites.fresh);
+        crate::progress::hook::sited(sites.fresh);
         let bytes = serde_json::to_vec(&Self {
             schema: SCHEMA,
             aliases: sites.aliases.into_boxed_slice(),

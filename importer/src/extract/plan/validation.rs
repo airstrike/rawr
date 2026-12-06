@@ -808,7 +808,7 @@ fn shared_validator_preserves_the_narrow_decode_observation() {
                 let probe = script(layout, vec![step])
                     .run(|| probe.run(&native.production(), &limits))
                     .expect("only the cold portion has a launch capability")?;
-                let evidence = process::EvidenceSession::new();
+                let evidence = crate::classify::instrumentation::EvidenceSession::new();
                 let result = script(layout, Vec::new())
                     .run(|| {
                         probe.validate_outputs(

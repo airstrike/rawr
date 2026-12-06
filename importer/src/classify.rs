@@ -14,6 +14,7 @@ use crate::contract::{self, Classified, Contract};
 pub(crate) mod cached;
 #[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
 pub(crate) mod flags;
+pub mod instrumentation;
 mod items;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod kept;
@@ -689,9 +690,9 @@ type CallableTraits = (
     api::identity::Definition,
 );
 
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) const EVIDENCE_RETAINED_ITEMS: usize = 6_000_000;
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) const EVIDENCE_RETAINED_BYTES: usize = 3_221_225_472;
 
 #[derive(Clone, Copy)]
@@ -708,7 +709,7 @@ impl Authority {
         }
     }
 
-    #[cfg(feature = "rustc-driver")]
+    #[cfg(any(test, feature = "test-fixtures"))]
     const fn evidence() -> Self {
         Self {
             items: EVIDENCE_RETAINED_ITEMS,
@@ -718,7 +719,7 @@ impl Authority {
 }
 
 /// Private move-only authority for a scalar-only, nonpublishing classification attempt.
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[allow(
     dead_code,
     reason = "the private capability is consumed only by explicitly governed evidence attempts"
@@ -728,7 +729,7 @@ pub(crate) struct EvidenceCapability {
 }
 
 /// Allocation-free scalar decomposition of one completed classification transaction.
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(
     dead_code,
@@ -758,7 +759,7 @@ pub(crate) struct ClassificationEvidence {
 }
 
 /// Exact deep retained byte categories; scratch is deliberately separate.
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(
     dead_code,
@@ -773,15 +774,13 @@ pub(crate) struct ClassificationBytes {
     pub(crate) canonical: usize,
 }
 
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[derive(Debug, thiserror::Error)]
 #[allow(
     dead_code,
-    reason = "the private evidence lane preserves process and classifier failure classes"
+    reason = "the private evidence lane preserves classifier failure classes"
 )]
 pub(crate) enum EvidenceError {
-    #[error(transparent)]
-    Process(#[from] crate::Error),
     #[error(transparent)]
     Classification(#[from] Error),
     #[error("classification scalar evidence does not match retained ownership")]
@@ -4468,7 +4467,7 @@ fn recount_retained_usage(
     Some((audit.items, audit.bytes))
 }
 
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[allow(
     dead_code,
     clippy::too_many_arguments,
@@ -4482,7 +4481,7 @@ pub(crate) fn classification_evidence(
     canonical_bytes: usize,
     final_usage: contract::Usage,
     scratch_bytes: usize,
-    stage: crate::process::EvidenceStage,
+    stage: instrumentation::EvidenceStage,
 ) -> Option<ClassificationEvidence> {
     let graph_usage = graph.allocation();
     let graph_retained = graph.retained_evidence()?;
@@ -5231,7 +5230,7 @@ impl Serialize for Laid<'_, ImplementationRecord> {
 
 impl api::Graph<api::Extracted> {
     /// Consume an authenticated Graph into the private scalar-only evidence lane.
-    #[cfg(feature = "rustc-driver")]
+    #[cfg(any(test, feature = "test-fixtures"))]
     #[allow(
         dead_code,
         reason = "minted only by an explicitly selected private evidence attempt"
@@ -5501,7 +5500,7 @@ impl<P: api::Phase> api::Graph<P> {
         let (definitions, outcomes, canonical, fingerprint, allocation, resolved) = result?;
         let items = gathered.finish(&context);
         #[cfg(not(target_arch = "wasm32"))]
-        crate::progress::classified(items.fresh().definitions);
+        crate::progress::hook::classified(items.fresh().definitions);
         let support = context.support;
         let scratch_bytes = context.scratch_bytes.get();
         Ok((
@@ -6004,23 +6003,19 @@ impl SupportLedger {
     }
 }
 
-#[cfg(feature = "rustc-driver")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[allow(
     dead_code,
     reason = "called only by an explicitly selected private evidence attempt"
 )]
 impl EvidenceCapability {
     pub(crate) fn measure(self, policy: &Policy) -> Result<ClassificationEvidence, EvidenceError> {
-        let session = crate::process::EvidenceSession::new();
-        let mut classified = None;
-        session.observe_inline(crate::process::EvidenceInlineStage::Classification, || {
-            classified = Some(
+        let session = instrumentation::EvidenceSession::new();
+        let (contract, scratch_bytes) =
+            session.observe_inline(instrumentation::EvidenceInlineStage::Classification, || {
                 self.graph
-                    .classify_with_scratch(policy, Authority::evidence()),
-            );
-            Ok(())
-        })?;
-        let (contract, scratch_bytes) = classified.ok_or(EvidenceError::Cardinality)??;
+                    .classify_with_scratch(policy, Authority::evidence())
+            })?;
         let stage = session.classification();
         let evidence = contract
             .classification_evidence(scratch_bytes, stage)
@@ -21742,11 +21737,8 @@ mod tests {
         let unchanged = super::Authority::production(&graph_only);
         assert_eq!(unchanged.items, authority.items);
         assert_eq!(unchanged.bytes, authority.bytes);
-        #[cfg(feature = "rustc-driver")]
-        {
-            assert_eq!(super::Authority::evidence().items, 6_000_000);
-            assert_eq!(super::Authority::evidence().bytes, 3_221_225_472);
-        }
+        assert_eq!(super::Authority::evidence().items, 6_000_000);
+        assert_eq!(super::Authority::evidence().bytes, 3_221_225_472);
     }
 
     #[cfg(feature = "rustc-driver")]
@@ -21800,7 +21792,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "rustc-driver")]
     #[test]
     fn classification_evidence_is_scalar_exact_and_nonpublishing() {
         let authority = super::Authority::evidence();
@@ -21855,7 +21846,6 @@ mod tests {
         assert!(!std::mem::needs_drop::<super::ClassificationEvidence>());
     }
 
-    #[cfg(feature = "rustc-driver")]
     #[test]
     fn classification_evidence_streams_exact_implementation_and_associated_counts() {
         let zero = crate::test_fixture::representability_families()

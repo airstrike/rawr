@@ -1262,7 +1262,7 @@ impl Request {
         lane: &mut Lane,
         native: &Native,
         limits: &Limits,
-        evidence: &process::EvidenceSession,
+        evidence: &crate::classify::instrumentation::EvidenceSession,
     ) -> Result<Resolution> {
         let native = native.evidence(evidence);
         let _lease_owner = acquire_lease(&self, "acquire resolution cache lease")?;

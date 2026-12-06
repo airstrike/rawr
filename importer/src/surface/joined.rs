@@ -280,7 +280,7 @@ impl Index {
                     .then(|| (graph.surface_definition(definition.id()), name.into()))
             })
             .collect();
-        crate::progress::generic_members(generic);
+        crate::progress::hook::generic_members(generic);
         Self {
             by_trait,
             by_identity,

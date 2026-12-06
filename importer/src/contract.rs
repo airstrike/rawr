@@ -38,6 +38,7 @@ pub struct Contract<P: Phase> {
     definitions: std::sync::Arc<[crate::classify::DefinitionPlan]>,
     outcomes: std::sync::Arc<[crate::classify::OutcomeRecord]>,
     /// How many bytes the canonical classified encoding is.
+    #[allow(dead_code, reason = "read only by the classification evidence lane")]
     canonical: usize,
     fingerprint: fingerprint::Fingerprint,
     allocation: Usage,
@@ -462,7 +463,7 @@ impl Contract<Classified> {
         (self.allocation.items, self.allocation.bytes)
     }
 
-    #[cfg(feature = "rustc-driver")]
+    #[cfg(any(test, feature = "test-fixtures"))]
     #[allow(
         dead_code,
         reason = "used only by the private nonpublishing classification evidence lane"
@@ -470,7 +471,7 @@ impl Contract<Classified> {
     pub(crate) fn classification_evidence(
         &self,
         scratch_bytes: usize,
-        stage: crate::process::EvidenceStage,
+        stage: crate::classify::instrumentation::EvidenceStage,
     ) -> Option<crate::classify::ClassificationEvidence> {
         crate::classify::classification_evidence(
             &self.graph,

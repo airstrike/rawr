@@ -85,7 +85,7 @@ impl Settled {
             SealMode::Direct => seal_graph(),
             #[cfg(feature = "rustc-driver")]
             SealMode::Evidence(session) => session.observe_inline(
-                crate::process::EvidenceInlineStage::GraphSealing,
+                crate::classify::instrumentation::EvidenceInlineStage::GraphSealing,
                 seal_graph,
             ),
             #[cfg(not(feature = "rustc-driver"))]

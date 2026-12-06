@@ -262,7 +262,7 @@ fn canonical_evidence_returns_only_scalars_without_cache_publication() {
     let mut invocations = Invocations::seal_document_with_allocation(&document, allocation)
         .expect("fixture capture seals");
     invocations.allocation.moved_document();
-    let session = crate::process::EvidenceSession::new();
+    let session = crate::classify::instrumentation::EvidenceSession::new();
 
     crate::cache::reset_publications();
     let evidence = canonicalize_evidence_document(
@@ -2787,7 +2787,7 @@ fn evidence(fragments: &[Value]) -> CanonicalizationEvidence {
     let mut invocations = Invocations::seal_document_with_allocation(&document, allocation)
         .expect("the evidence fixture handshakes seal");
     invocations.allocation.moved_document();
-    let session = crate::process::EvidenceSession::new();
+    let session = crate::classify::instrumentation::EvidenceSession::new();
     let evidence = canonicalize_evidence_document(
         document,
         invocations,

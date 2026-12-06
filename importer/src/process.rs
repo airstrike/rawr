@@ -11,9 +11,6 @@ use std::process::{self, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "rustc-driver")]
-use std::cell::Cell;
-
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt as _;
 
@@ -147,51 +144,7 @@ pub(crate) struct ProductionNative<'native> {
 #[cfg(feature = "rustc-driver")]
 pub(crate) struct EvidenceNative<'native, 'evidence> {
     native: &'native Native,
-    evidence: &'evidence EvidenceSession,
-}
-
-/// One allocation-free command or in-process stage observation.
-#[cfg(feature = "rustc-driver")]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct EvidenceStage {
-    invocations: usize,
-    elapsed: Duration,
-}
-
-/// Fixed private evidence cells; no collection or public protocol carries them.
-#[cfg(feature = "rustc-driver")]
-pub(crate) struct EvidenceSession {
-    build: Cell<EvidenceStage>,
-    probe: Cell<EvidenceStage>,
-    decode: Cell<EvidenceStage>,
-    canonicalization: Cell<EvidenceStage>,
-    graph_sealing: Cell<EvidenceStage>,
-    classification: Cell<EvidenceStage>,
-}
-
-/// The closed in-process stages observed only by canonicalization evidence.
-#[cfg(feature = "rustc-driver")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum EvidenceInlineStage {
-    Decode,
-    Canonicalization,
-    GraphSealing,
-    #[allow(
-        dead_code,
-        reason = "used only by the private nonpublishing classification evidence lane"
-    )]
-    Classification,
-}
-
-/// One fixed snapshot copied into the private canonical report.
-#[cfg(feature = "rustc-driver")]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct EvidenceStages {
-    pub(crate) build: EvidenceStage,
-    pub(crate) probe: EvidenceStage,
-    pub(crate) decode: EvidenceStage,
-    pub(crate) canonicalization: EvidenceStage,
-    pub(crate) graph_sealing: EvidenceStage,
+    evidence: &'evidence crate::classify::instrumentation::EvidenceSession,
 }
 
 /// Exact executable paths shared by the two statically separated launch modes.
@@ -229,7 +182,7 @@ pub(crate) trait ProductionReplay: ToolPaths + production_replay::Sealed {
     }
 
     #[cfg(feature = "rustc-driver")]
-    fn evidence_session(&self) -> Option<&EvidenceSession> {
+    fn evidence_session(&self) -> Option<&crate::classify::instrumentation::EvidenceSession> {
         None
     }
 }
@@ -1000,7 +953,7 @@ impl Native {
     #[cfg(feature = "rustc-driver")]
     pub(crate) const fn evidence<'native, 'evidence>(
         &'native self,
-        evidence: &'evidence EvidenceSession,
+        evidence: &'evidence crate::classify::instrumentation::EvidenceSession,
     ) -> EvidenceNative<'native, 'evidence> {
         EvidenceNative {
             native: self,
@@ -1047,7 +1000,7 @@ impl ProductionReplay for ProductionNative<'_> {}
 impl production_replay::Sealed for EvidenceNative<'_, '_> {}
 #[cfg(feature = "rustc-driver")]
 impl ProductionReplay for EvidenceNative<'_, '_> {
-    fn evidence_session(&self) -> Option<&EvidenceSession> {
+    fn evidence_session(&self) -> Option<&crate::classify::instrumentation::EvidenceSession> {
         Some(self.evidence)
     }
 }
@@ -1117,86 +1070,15 @@ impl Observation for ProductionObservation {
 }
 
 #[cfg(feature = "rustc-driver")]
-impl EvidenceStage {
-    fn observe(mut self, elapsed: Duration) -> Self {
-        self.invocations = self.invocations.saturating_add(1);
-        self.elapsed = self.elapsed.saturating_add(elapsed);
-        self
-    }
-
-    pub(crate) const fn invocations(self) -> usize {
-        self.invocations
-    }
-
-    pub(crate) const fn elapsed(self) -> Duration {
-        self.elapsed
-    }
-}
-
-#[cfg(feature = "rustc-driver")]
-impl EvidenceSession {
-    pub(crate) const fn new() -> Self {
-        const EMPTY: EvidenceStage = EvidenceStage {
-            invocations: 0,
-            elapsed: Duration::ZERO,
-        };
-        Self {
-            build: Cell::new(EMPTY),
-            probe: Cell::new(EMPTY),
-            decode: Cell::new(EMPTY),
-            canonicalization: Cell::new(EMPTY),
-            graph_sealing: Cell::new(EMPTY),
-            classification: Cell::new(EMPTY),
-        }
-    }
-
-    pub(crate) fn observe_inline<T>(
-        &self,
-        stage: EvidenceInlineStage,
-        operation: impl FnOnce() -> Result<T>,
-    ) -> Result<T> {
-        let started = Instant::now();
-        let result = operation();
-        let cell = match stage {
-            EvidenceInlineStage::Decode => &self.decode,
-            EvidenceInlineStage::Canonicalization => &self.canonicalization,
-            EvidenceInlineStage::GraphSealing => &self.graph_sealing,
-            EvidenceInlineStage::Classification => &self.classification,
-        };
-        cell.set(cell.get().observe(started.elapsed()));
-        result
-    }
-
-    pub(crate) fn stages(&self) -> EvidenceStages {
-        EvidenceStages {
-            build: self.build.get(),
-            probe: self.probe.get(),
-            decode: self.decode.get(),
-            canonicalization: self.canonicalization.get(),
-            graph_sealing: self.graph_sealing.get(),
-        }
-    }
-
-    #[allow(
-        dead_code,
-        reason = "read only by the private nonpublishing classification evidence lane"
-    )]
-    pub(crate) const fn classification(&self) -> EvidenceStage {
-        self.classification.get()
-    }
-}
-
-#[cfg(feature = "rustc-driver")]
-impl Observation for EvidenceSession {
+impl Observation for crate::classify::instrumentation::EvidenceSession {
     fn record(&self, command: &Command, elapsed: Duration) -> Result<()> {
-        let cell = match command.kind {
+        match command.kind {
             CommandKind::Cargo(
                 CargoAction::AuthoritativeBuild(_) | CargoAction::RunnerBuild(_),
-            ) => &self.build,
-            CommandKind::Probe => &self.probe,
-            _ => return Ok(()),
-        };
-        cell.set(cell.get().observe(elapsed));
+            ) => self.observe_build(elapsed),
+            CommandKind::Probe => self.observe_probe(elapsed),
+            _ => {}
+        }
         Ok(())
     }
 }

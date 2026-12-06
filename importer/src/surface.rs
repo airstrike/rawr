@@ -1135,7 +1135,7 @@ impl<'contract, B> Compiler<'contract, B> {
                 .map(|entry| &entry.identity)
                 .collect::<std::collections::BTreeSet<_>>()
                 .len();
-            crate::progress::joined(added);
+            crate::progress::hook::joined(added);
         }
         self.entries.append(&mut self.anticipated);
         self.entries.sort_unstable();

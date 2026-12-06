@@ -69,13 +69,13 @@ pub struct CanonicalizationEvidence {
     #[cfg(test)]
     counters: EvidenceCounters,
     #[cfg(all(test, feature = "rustc-driver"))]
-    stages: crate::process::EvidenceStages,
+    stages: crate::classify::instrumentation::EvidenceStages,
 }
 
 #[cfg(feature = "rustc-driver")]
 struct EvidenceCapability {
     publication: Publication,
-    session: crate::process::EvidenceSession,
+    session: crate::classify::instrumentation::EvidenceSession,
 }
 
 #[cfg(all(feature = "rustc-driver", feature = "test-fixtures"))]
@@ -377,7 +377,7 @@ pub fn measure_canonicalization(
     native: &crate::process::Native,
     limits: &cargo::Limits,
 ) -> Result<CanonicalizationEvidence> {
-    let session = crate::process::EvidenceSession::new();
+    let session = crate::classify::instrumentation::EvidenceSession::new();
     let resolution = request.resolve_evidence(lane, native, limits, &session)?;
     resolution.publication(lane, native, limits, |resolution| {
         let publication = resolution.into_extraction_uncached(limits)?;
@@ -430,7 +430,7 @@ pub fn verify_facade_surface(
     expected_items: &[&str],
     rejected_paths: &[&str],
 ) -> Result<()> {
-    let session = crate::process::EvidenceSession::new();
+    let session = crate::classify::instrumentation::EvidenceSession::new();
     let resolution = request.resolve_evidence(lane, native, limits, &session)?;
     resolution.publication(lane, native, limits, |resolution| {
         let publication = resolution.into_extraction_uncached(limits)?;
@@ -1272,7 +1272,7 @@ struct FixedClosure {
 enum SealMode<'evidence> {
     Direct,
     #[cfg(feature = "rustc-driver")]
-    Evidence(&'evidence crate::process::EvidenceSession),
+    Evidence(&'evidence crate::classify::instrumentation::EvidenceSession),
     #[cfg(not(feature = "rustc-driver"))]
     Marker(std::marker::PhantomData<&'evidence ()>),
 }
@@ -2002,7 +2002,7 @@ impl Allocation {
     }
 
     #[cfg(feature = "rustc-driver")]
-    fn report_evidence(&self, stages: crate::process::EvidenceStages) {
+    fn report_evidence(&self, stages: crate::classify::instrumentation::EvidenceStages) {
         let Some(evidence) = self.evidence else {
             return;
         };
@@ -2910,7 +2910,7 @@ fn canonicalize_evidence_document(
     policy: Policy,
     context: &api::Context,
     limits: &cargo::Limits,
-    session: &crate::process::EvidenceSession,
+    session: &crate::classify::instrumentation::EvidenceSession,
 ) -> Result<CanonicalizationEvidence> {
     let Invocations {
         authority,
@@ -2920,7 +2920,7 @@ fn canonicalize_evidence_document(
     let mut allocation = allocation.into_evidence(limits, population)?;
     allocation.retain(policy.usage)?;
     let result = session.observe_inline(
-        crate::process::EvidenceInlineStage::Canonicalization,
+        crate::classify::instrumentation::EvidenceInlineStage::Canonicalization,
         || {
             canonicalize_fragments(
                 document.fragments,
