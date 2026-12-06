@@ -28,6 +28,7 @@ pub(crate) mod similar;
 mod std_hash;
 pub(crate) mod std_path;
 pub(crate) mod std_trait;
+pub(crate) mod steps;
 pub mod tail;
 pub(crate) mod type_ref;
 

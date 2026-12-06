@@ -483,7 +483,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
     allocation: &mut A,
     kept: Option<&mut kept::Lowerings>,
 ) -> Result<(), crate::resolve::ImportedFailure> {
-    crate::package::compile::steps::next("reveal › instance templates");
+    crate::resolve::steps::next("reveal › instance templates");
     instance_templates(program);
     // The instances the runner's earlier compiles added, which its rounds
     // add again (D1165.1).
@@ -572,7 +572,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
             }
             continue;
         }
-        crate::package::compile::steps::next("reveal › opaque outputs");
+        crate::resolve::steps::next("reveal › opaque outputs");
         let runtime = crate::resolve::model::mirroring(
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
             program,
@@ -1516,7 +1516,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         if candidates.is_empty() {
             break;
         }
-        crate::package::compile::steps::next("reveal › erased bodies round");
+        crate::resolve::steps::next("reveal › erased bodies round");
         let runtime = crate::resolve::model::mirroring(
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
             program,
@@ -2142,7 +2142,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         .cloned()
         .collect::<BTreeSet<_>>();
     {
-        crate::package::compile::steps::next("reveal › instance round: models and interface");
+        crate::resolve::steps::next("reveal › instance round: models and interface");
         let runtime = crate::resolve::model::mirroring(
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
             program,
@@ -2152,7 +2152,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         if let Some(readings) = readings.as_deref_mut() {
             readings.begin(program, &models);
         }
-        crate::package::compile::steps::next("reveal › instance round: selecting templates");
+        crate::resolve::steps::next("reveal › instance round: selecting templates");
         let mut ahead = Vec::new();
         let selections =
             select_templates(engine, program, &models, &templates, allocation, &mut ahead);
@@ -2167,7 +2167,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         )>::new();
         let mut impl_uses = Vec::new();
         let mut seeds = Vec::new();
-        crate::package::compile::steps::next("reveal › instance round: reading bodies");
+        crate::resolve::steps::next("reveal › instance round: reading bodies");
         for shell in program.items.iter() {
             let item::Kind::Function(definition) = &shell.kind else {
                 continue;
@@ -2323,7 +2323,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         }
         // The opened bodies the runner's fixed arguments settle, read for
         // their native uses alone (decision 3), each once per check.
-        crate::package::compile::steps::next("reveal › instance round: demanded instances");
+        crate::resolve::steps::next("reveal › instance round: demanded instances");
         let mut done = std::mem::take(&mut program.instances.demanded);
         let mut demanded = super::demand::read(
             engine,
@@ -2335,7 +2335,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         );
         program.instances.demanded = done;
         program.instances.ahead.append(&mut demanded);
-        crate::package::compile::steps::next("reveal › instance round: natives' instances");
+        crate::resolve::steps::next("reveal › instance round: natives' instances");
         let mut added = Adding::default();
         // Each instance native code calls a template at, named by the key
         // its trampoline calls it by, ahead of marked callers', which then
@@ -2392,7 +2392,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         }
         // Two calls a macro gives one span may take two instances: neither
         // is known by its span.
-        crate::package::compile::steps::next("reveal › instance round: calls' instances");
+        crate::resolve::steps::next("reveal › instance round: calls' instances");
         let mut calls =
             BTreeMap::<(rawr_runtime::item::Key, Span), Option<Box<[ImmutableString]>>>::new();
         for (caller, template, types, call) in found {
@@ -2479,7 +2479,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // and types the program still has, at the types the generation that
         // added it lowered it at (D1165.1, D1152.2), after the round's own
         // uses, which come first.
-        crate::package::compile::steps::next("reveal › instance round: carried instances");
+        crate::resolve::steps::next("reveal › instance round: carried instances");
         let held = Held::of(program);
         for carried in &program.instances.carried {
             let Some(instances) = program.instances.templates.get(&carried.template) else {
@@ -2502,7 +2502,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // One instance is added once, however many uses reach it, in this
         // round or an earlier one: a carried impl function and the impl's
         // use alike, as its name is its identity (D1141.3).
-        crate::package::compile::steps::next("reveal › instance round: inserting instances");
+        crate::resolve::steps::next("reveal › instance round: inserting instances");
         let mut once = BTreeSet::new();
         let mut added = added.list;
         added.retain(|(template, names, _)| {

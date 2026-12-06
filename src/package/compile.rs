@@ -2,7 +2,6 @@
 
 #[cfg(feature = "rust-import")]
 pub(crate) mod captured;
-pub(crate) mod steps;
 
 use crate::{project, resolve};
 use rawr_runtime::{Engine, Scope};

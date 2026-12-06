@@ -104,7 +104,7 @@ impl Output {
         let engine = compiler.engine();
         // The compile's steps, said once it ends, a round that stops at a
         // miss included (#2698).
-        let _steps = super::steps::Collect::begin("load");
+        let _steps = crate::resolve::steps::Collect::begin("load");
         let reuse = cache.as_deref_mut().map_or(Reuse::Fresh, Reuse::Kept);
         #[cfg(not(target_arch = "wasm32"))]
         let settle = |(_, rounds): &(reload::source::Graph, package::import::Rounds),
@@ -144,7 +144,7 @@ impl Output {
         let (read, rounds) = lowered.read;
         #[cfg(target_arch = "wasm32")]
         let (read,) = lowered.read;
-        super::steps::next("make the candidate");
+        crate::resolve::steps::next("make the candidate");
         let parses = cache.and_then(|cache| cache.parses());
         let candidate = reload::Candidate::from_package_plain(
             lowered.executable,
@@ -294,7 +294,7 @@ fn lower<A: host::ImportAllocation, T>(
     let engine = compiler.engine();
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = crate::project::cargo::Answers::new();
-    super::steps::next("load");
+    crate::resolve::steps::next("load");
     let (loaded, mut cache) = match reuse {
         Reuse::Fresh => (
             package::Graph::load_snapshot(engine, snapshot, &mut answers),
@@ -316,9 +316,9 @@ fn lower<A: host::ImportAllocation, T>(
             Error::Source(error)
         }
     })?;
-    super::steps::next("expand crate macros");
+    crate::resolve::steps::next("expand crate macros");
     let expanded = graph.expand_crate_macros(engine.host_registry());
-    super::steps::next("capture native uses");
+    crate::resolve::steps::next("capture native uses");
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
     // The program modules that bind prepared items, whose failure only a
@@ -326,7 +326,7 @@ fn lower<A: host::ImportAllocation, T>(
     #[cfg(not(target_arch = "wasm32"))]
     let bindings = graph.entry_package().crate_source_bindings(graph.sources());
     let native = resolve::native::Capture::from_graph(&graph, allocation)?;
-    super::steps::next("resolve");
+    crate::resolve::steps::next("resolve");
     let program = expanded
         .and_then(|()| {
             let kept = cache
@@ -400,7 +400,7 @@ fn lower<A: host::ImportAllocation, T>(
     };
     #[cfg(target_arch = "wasm32")]
     let settled = |_: usize, _: &resolve::Error| false;
-    super::steps::next("lower");
+    crate::resolve::steps::next("lower");
     let (executable, imported) = resolve::lower_package_with_uses(
         engine,
         cache.map(package::import::resident::Cache::lowerings),

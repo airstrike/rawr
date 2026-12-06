@@ -392,7 +392,7 @@ pub(crate) fn resolve_kept(
     native: Option<std::rc::Rc<super::native::Capture>>,
     kept: &mut Resolutions,
 ) -> Result<Program, Failure> {
-    crate::package::compile::steps::next("resolve › declaring units");
+    crate::resolve::steps::next("resolve › declaring units");
     let cell = RefCell::new(std::mem::take(kept));
     let resolved = Resolver::new(graph, registry, native, Some(&cell)).and_then(Resolver::resolve);
     *kept = cell.into_inner();
@@ -1332,11 +1332,11 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve(mut self) -> Result<Program, Failure> {
-        crate::package::compile::steps::next("resolve › validating exports");
+        crate::resolve::steps::next("resolve › validating exports");
         super::std_trait::begin();
         self.validate_restrictions()?;
         self.validate_exports()?;
-        crate::package::compile::steps::next("resolve › macros and qualified paths");
+        crate::resolve::steps::next("resolve › macros and qualified paths");
         let qualified_pattern_owners = self.resolve_qualified_pattern_owners()?;
         let mut shells = Vec::new();
         let mut scripts = Vec::new();
@@ -1379,7 +1379,7 @@ impl<'a> Resolver<'a> {
         // the names the blocks around it bind there, which the expansion
         // sees as its item does (#1631).
         let derives = self.derive_sites();
-        crate::package::compile::steps::next("resolve › units");
+        crate::resolve::steps::next("resolve › units");
         let mut around = BTreeMap::<source::Id, BTreeMap<ImmutableString, resolved::Target>>::new();
         // The crate root's names, which a recorded instance's types are
         // written in (D869).
@@ -1487,7 +1487,7 @@ impl<'a> Resolver<'a> {
                 },
             ));
         }
-        crate::package::compile::steps::next("resolve › natives");
+        crate::resolve::steps::next("resolve › natives");
         // A unit the pass went on past fails it before a later failure,
         // which the unit's may cause.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -1496,7 +1496,7 @@ impl<'a> Resolver<'a> {
             .map_err(|failure| self.passed().unwrap_or(failure))?;
         // A unit the pass went on past left its types declared and no
         // shell of them.
-        crate::package::compile::steps::next("resolve › definitions");
+        crate::resolve::steps::next("resolve › definitions");
         let went_past = self
             .tolerated
             .is_some_and(|(_, others)| !others.borrow().is_empty());
@@ -1543,7 +1543,7 @@ impl<'a> Resolver<'a> {
             }
             _ => Err(failure),
         };
-        crate::package::compile::steps::next("resolve › methods");
+        crate::resolve::steps::next("resolve › methods");
         let methods = super::resolve_methods(
             &mut shells,
             &definitions,
@@ -1556,10 +1556,10 @@ impl<'a> Resolver<'a> {
         let (methods, builtin_methods, checked_defaults, std_traits) = methods
             .map_err(unimported)?
             .expect("a pass that went past an item keeps its failure");
-        crate::package::compile::steps::next("resolve › functions");
+        crate::resolve::steps::next("resolve › functions");
         super::elided_lifetimes(&shells).map_err(unimported)?;
         super::resolve_functions(&mut shells).map_err(unimported)?;
-        crate::package::compile::steps::next("resolve › assembling the program");
+        crate::resolve::steps::next("resolve › assembling the program");
         scripts.sort_by_key(|(source, ..)| source.index());
         let source_maps = scripts
             .iter()
