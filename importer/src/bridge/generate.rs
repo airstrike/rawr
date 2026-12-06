@@ -21315,23 +21315,6 @@ fn slot_lend(mutable: bool, ty: &convert::Type, unnamed: bool) -> Option<SlotLen
     })
 }
 
-/// Whether a slot lends its function a borrow of `ty`, `&mut` where
-/// `mutable` (`slot_lend`), whatever its output: a use whose slot takes a
-/// borrow no slot lends runs from source.
-#[must_use]
-pub fn slot_lends(mutable: bool, ty: &convert::Type) -> bool {
-    slot_lend(mutable, ty, true).is_some()
-}
-
-/// Whether a script closure that captures, in a slot of its own kind,
-/// takes a borrow of `ty` (`render_callable_closure`): what a slot lends,
-/// and a number, `bool` or `char`, whose value crosses and, `&mut`, comes
-/// back.
-#[must_use]
-pub fn closure_lends(mutable: bool, ty: &convert::Type) -> bool {
-    slot_lends(mutable, ty) || borrowed_scalar(ty).is_some()
-}
-
 /// The Rust name of `ty` when a closure takes a borrow of it by its value
 /// (`render_callable_closure`): a number, `bool`, `char` or `()`, as
 /// `iced::run(|_: &mut (), _: ()| {}, view)` takes its state.
@@ -28942,7 +28925,7 @@ fn render_proxies(output: &mut Vec<u8>) -> Result<(), request::Error> {
     let krate = PROXY_CRATE.with_borrow(Clone::clone);
     output.extend_from_slice(HELD_SOURCE.as_bytes());
     output.extend_from_slice(CLASS_SOURCE.as_bytes());
-    for trait_name in CLASS_TRAITS {
+    for trait_name in crate::class::CLASS_TRAITS {
         output.extend_from_slice(class_impl(trait_name).as_bytes());
     }
     // Each module path's proxies, nested as the script nests them.
@@ -29023,24 +29006,7 @@ pub trait __RawrHeld: Sized {
 /// How the runner's code names its class (D1125.1).
 const CLASS: &str = "crate::__RawrClass";
 
-/// The std traits the runner's class (D1125.1) implements, each through
-/// the program's impl for the value's own type, or as its derive does
-/// (D1125.5): the one list the generator writes the class's impls from
-/// ([`class_impl`]) and the check reads, so a bound on a program type held
-/// as the class asks only these of it (`beyond_class`, D1137.4). It has no
-/// `Default` and no `Copy`, so a use that needs one runs from source
-/// (D1125.2(a), D1124.3).
-pub const CLASS_TRAITS: [&str; 7] = [
-    "Clone",
-    "Debug",
-    "Display",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-];
-
-/// The class's impl of `trait_name`, one of [`CLASS_TRAITS`].
+/// The class's impl of `trait_name`, one of [`crate::class::CLASS_TRAITS`].
 fn class_impl(trait_name: &str) -> &'static str {
     match trait_name {
         "Clone" => {
@@ -29116,8 +29082,8 @@ fn class_impl(trait_name: &str) -> &'static str {
 }
 
 /// The runner's class (D1125.1), at its crate root: a program value of any
-/// type, which a value's own type tags. Its std impls are [`CLASS_TRAITS`]'s
-/// ([`class_impl`]).
+/// type, which a value's own type tags. Its std impls are
+/// [`crate::class::CLASS_TRAITS`]'s ([`class_impl`]).
 const CLASS_SOURCE: &str =
     "/// A program value of any type where native generic code takes a Rust type
 /// (D1125.1). The value's own type is its tag.
@@ -32352,16 +32318,64 @@ mod tests {
         assert_eq!(super::raw_path("crate::fmt::Write"), "crate::fmt::Write");
     }
 
-    /// A slot lends its function the unit and a place of a copied string,
-    /// but no borrow of a number, as `&i64` of `Fn(&F::Unit)` at a `Unit`
-    /// of `i64`: such a use runs from source (D1120.2).
+    /// The lends policy the lowering reads (`crate::lends`) is what a
+    /// slot and a script closure lend where a generation names no type of
+    /// its own (D1120.2).
     #[test]
-    fn a_slot_lends_no_borrow_of_a_number() {
-        use crate::classify::representability::convert::{Builtin, Type};
-        assert!(super::slot_lends(false, &Type::Unit));
-        assert!(super::slot_lends(true, &Type::Builtin(Builtin::String)));
-        assert!(!super::slot_lends(false, &Type::Builtin(Builtin::I64)));
-        assert!(!super::slot_lends(true, &Type::Builtin(Builtin::Bool)));
+    fn the_lends_policy_is_what_a_slot_lends_outside_a_generation() {
+        use crate::classify::representability::convert::{Builtin, Holder, Type};
+        let nominal = |definition, arguments: Vec<Type>| Type::Nominal {
+            definition,
+            arguments: arguments.into(),
+        };
+        let crate_type = rawr_identity::Definition::authenticated([7; 32]);
+        let borrowed = Type::Borrowed {
+            mutable: false,
+            ty: Box::new(Type::Builtin(Builtin::Str)),
+        };
+        let types = [
+            Type::Unit,
+            Type::Builtin(Builtin::String),
+            Type::Builtin(Builtin::Str),
+            Type::Builtin(Builtin::I64),
+            Type::Builtin(Builtin::Bool),
+            Type::Sequence {
+                element: Box::new(Type::Builtin(Builtin::U8)),
+                owned: true,
+                length: None,
+            },
+            Type::Option(Box::new(Type::Builtin(Builtin::I64))),
+            nominal(crate_type, Vec::new()),
+            nominal(crate_type, vec![borrowed.clone()]),
+            nominal(crate::surface::identity::value(), Vec::new()),
+            nominal(crate::surface::identity::duration(), Vec::new()),
+            borrowed,
+            Type::Script {
+                path: "app::State".into(),
+                arguments: Box::new([]),
+                holder: Holder::Proxy,
+            },
+            Type::Script {
+                path: "app::State".into(),
+                arguments: Box::new([]),
+                holder: Holder::Mirror,
+            },
+        ];
+        for ty in &types {
+            for mutable in [false, true] {
+                assert_eq!(
+                    crate::lends::slot_lends(mutable, ty),
+                    super::slot_lend(mutable, ty, true).is_some(),
+                    "a slot's borrow of {ty:?}, mutable {mutable}"
+                );
+                assert_eq!(
+                    crate::lends::closure_lends(mutable, ty),
+                    super::slot_lend(mutable, ty, true).is_some()
+                        || super::borrowed_scalar(ty).is_some(),
+                    "a closure's borrow of {ty:?}, mutable {mutable}"
+                );
+            }
+        }
     }
 
     use super::{
@@ -33977,7 +33991,6 @@ mod tests {
     /// number's, so the generated closure names its input's type.
     #[test]
     fn a_closure_borrows_unit_by_its_value() {
-        assert!(super::closure_lends(true, &Type::Unit));
         assert_eq!(super::borrowed_scalar(&Type::Unit), Some("()"));
     }
 }

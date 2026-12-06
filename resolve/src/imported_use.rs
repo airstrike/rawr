@@ -24,7 +24,7 @@ pub struct ImportedUse {
     #[cfg_attr(feature = "rust-import", serde(default))]
     pub beyond_class: bool,
     /// One of its slots takes a borrow of a value no slot lends its
-    /// function (`rawr_import::bridge::slot_lends`), as a program's
+    /// function (`rawr_import::lends::slot_lends`), as a program's
     /// `show(&i64)` filling `Fn(&F::Unit)`, so the use runs from source.
     #[cfg_attr(feature = "rust-import", serde(default))]
     pub unlent: bool,

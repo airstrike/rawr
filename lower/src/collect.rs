@@ -945,7 +945,7 @@ impl<'a> Parser<'a> {
         };
         // What the class lacks of the std traits the runner's generator
         // implements for it (`CLASS_TRAITS`, D1137.4).
-        let lacks = |kind: &Kind| !rawr_import::bridge::CLASS_TRAITS.contains(&kind.name());
+        let lacks = |kind: &Kind| !rawr_import::class::CLASS_TRAITS.contains(&kind.name());
         let structural = [
             Kind::Copy,
             Kind::Clone,
@@ -1120,7 +1120,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Whether a script function one of `slots` names takes a borrow of a
-    /// value no slot lends it (`rawr_import::bridge::slot_lends`), among
+    /// value no slot lends it (`rawr_import::lends::slot_lends`), among
     /// the call's `operands` (each with whether it is the receiver), as a
     /// program's `show(&i64)` fills `pump`'s `Fn(&F::Unit)` at a `Unit` of
     /// `i64`: no runner holds the use (D1120.2).
@@ -1148,9 +1148,9 @@ impl<'a> Parser<'a> {
                 // A closure in a slot of its own kind takes what a Rust
                 // closure the generator writes takes (`closure_lends`).
                 let lends = if slot.is_closure() {
-                    rawr_import::bridge::closure_lends
+                    rawr_import::lends::closure_lends
                 } else {
-                    rawr_import::bridge::slot_lends
+                    rawr_import::lends::slot_lends
                 };
                 inputs.iter().any(|input| {
                     let Ty::Reference { mutable, target } = self.inference.resolve(input) else {
@@ -1209,7 +1209,7 @@ pub fn asks_beyond_class(name: &str) -> bool {
         "Product",
         "Any",
     ];
-    MADE.contains(&name) && !rawr_import::bridge::CLASS_TRAITS.contains(&name)
+    MADE.contains(&name) && !rawr_import::class::CLASS_TRAITS.contains(&name)
 }
 
 /// The types an impl member's call gives the parameters of its impl's

@@ -363,7 +363,7 @@ impl<'g> Impls<'g> {
         }
         if let convert::Type::Script { holder, .. } = &goal.ty
             && holder.is_proxy()
-            && crate::bridge::CLASS_TRAITS
+            && crate::class::CLASS_TRAITS
                 .iter()
                 .any(|name| self.is_std(goal.trait_identity, name))
             && goal.arguments.iter().all(|argument| *argument == goal.ty)
