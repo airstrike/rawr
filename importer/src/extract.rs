@@ -89,6 +89,64 @@ struct FacadeSurfaceEvidenceCapability {
 }
 
 /// Transform the compiler sidecars retained by a completed resolution.
+/// The context of a graph extracted under `metadata`, `build_unit`,
+/// `selected`, `toolchain`, `target`, `profile` and `universe`, its owned
+/// values charged to `allocation`.
+#[cfg(feature = "rustc-driver")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a context is made of every resolution authority the build read"
+)]
+pub(crate) fn context(
+    metadata: &cargo::unit::Metadata,
+    build_unit: &cargo::unit::BuildGraph,
+    selected: &[cargo::Selection],
+    toolchain: &cargo::toolchain::Proof,
+    target: &str,
+    profile: &str,
+    universe: Option<cargo::universe::Proof>,
+    allocation: &mut Allocation,
+) -> Result<api::Context> {
+    let roles = selected
+        .iter()
+        .map(|selection| {
+            selection
+                .roles()
+                .iter()
+                .map(cargo::config::Role::as_str)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let selections = selected
+        .iter()
+        .zip(&roles)
+        .map(|(selection, roles)| api::context::Selected {
+            alias: selection.alias(),
+            package_id: selection.package_id(),
+            roles,
+        })
+        .collect::<Vec<_>>();
+    let parts = api::context::Parts {
+        graph_schema: toolchain.schemas().graph(),
+        probe_schema: toolchain.schemas().probe(),
+        metadata: *metadata.digest().as_bytes(),
+        build_unit: *build_unit.digest().as_bytes(),
+        toolchain_channel: toolchain.channel(),
+        compiler_commit: toolchain.rustc_commit(),
+        cargo_commit: toolchain.cargo_commit(),
+        host: toolchain.host(),
+        target,
+        profile,
+        universe: universe.map(|proof| api::context::Universe {
+            semantic: *proof.semantic().as_bytes(),
+            complete: *proof.complete().as_bytes(),
+            final_lock: *proof.final_lock().as_bytes(),
+        }),
+        selections: &selections,
+    };
+    Ok(allocation.lend(|account| api::Context::new(&parts, account))?)
+}
+
 #[cfg(feature = "rustc-driver")]
 pub fn from_resolution(
     resolution: cargo::Resolution,
@@ -134,7 +192,7 @@ pub(crate) fn from_owner_parts(
         retention,
         &crate::metrics::Current,
         |stored| {
-            let context = api::Context::from_resolution_parts(
+            let context = self::context(
                 metadata,
                 build_unit,
                 selected,
@@ -197,7 +255,7 @@ pub(crate) fn materialize_owner(
     limits: &cargo::Limits,
     reading: Option<&Reading>,
 ) -> Result<api::Graph<api::Captured>> {
-    let context = api::Context::from_resolution_parts(
+    let context = context(
         metadata,
         build_unit,
         selected,
@@ -311,7 +369,7 @@ pub(crate) fn shared_context(
     limits: &cargo::Limits,
 ) -> Result<api::Context> {
     let mut allocation = Allocation::new(limits);
-    api::Context::from_resolution_parts(
+    context(
         metadata,
         build_unit,
         selected,
@@ -917,7 +975,7 @@ impl Publication {
         limits: &cargo::Limits,
     ) -> Result<Self> {
         let mut capture = capture;
-        let context = api::Context::from_resolution_parts(
+        let context = context(
             metadata,
             build_unit,
             selected,
@@ -1657,13 +1715,7 @@ impl Allocation {
     }
 
     pub(crate) fn owned(&mut self, value: &str) -> api::Result<Box<str>> {
-        self.string(value)?;
-        let mut owned = String::new();
-        if let Err(error) = owned.try_reserve_exact(value.len()) {
-            return Err(self.allocation_failure("owned string allocation", error));
-        }
-        owned.push_str(value);
-        Ok(owned.into_boxed_str())
+        self.lend(|account| account.owned(value))
     }
 
     pub(crate) fn hex(&mut self, bytes: impl AsRef<[u8]>) -> api::Result<Box<str>> {

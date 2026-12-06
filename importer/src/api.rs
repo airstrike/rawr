@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 #[cfg(feature = "rustc-driver")]
-use crate::cargo::{self, unit};
+use crate::cargo;
 
 mod account;
+pub mod context;
 pub(crate) mod decode;
 mod error;
 pub(crate) mod frame;
@@ -542,7 +543,7 @@ enum Semantic {
 
 /// Canonical semantic evidence for one Cargo artifact and metadata-probe correlation.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) struct Invocation {
+pub struct Invocation {
     package_id: Box<str>,
     root_aliases: Box<[Box<str>]>,
     target: Box<str>,
@@ -567,12 +568,17 @@ pub(crate) struct Invocation {
 /// the build's, and the graph a cold build gives is the graph a warm one
 /// gives, byte for byte.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) struct Artifact {
-    pub(crate) length: u64,
-    pub(crate) digest: Box<str>,
-    pub(crate) profile: Box<str>,
-    pub(crate) crate_hash: Box<str>,
-    pub(crate) stable_crate_id: Box<str>,
+pub struct Artifact {
+    /// The artifact's length in bytes.
+    pub length: u64,
+    /// The SHA-256 of its bytes, in hex.
+    pub digest: Box<str>,
+    /// The profile it was built in.
+    pub profile: Box<str>,
+    /// The crate's SVH.
+    pub crate_hash: Box<str>,
+    /// The crate's stable crate id.
+    pub stable_crate_id: Box<str>,
 }
 
 /// Exact Cargo/toolchain inputs that contextualize one extracted graph.
@@ -1789,11 +1795,15 @@ fn nominal_self_of(implementation: &model::Implementation) -> Option<&identity::
 }
 
 impl Invocation {
+    /// The invocation these plain values name, as the pipeline correlated
+    /// them from Cargo's unit and the compiler's handshake. They prove
+    /// nothing: sealing checks only that no unit occurs twice.
     #[allow(
         clippy::too_many_arguments,
         reason = "the proof-bundle constructor requires every correlated invocation authority"
     )]
-    pub(crate) fn new(
+    #[must_use]
+    pub fn new(
         package_id: Box<str>,
         root_aliases: Box<[Box<str>]>,
         target: Box<str>,
@@ -1882,58 +1892,6 @@ impl Artifact {
 }
 
 impl Context {
-    #[cfg(feature = "rustc-driver")]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_resolution_parts(
-        metadata: &unit::Metadata,
-        build_unit: &unit::BuildGraph,
-        selected: &[cargo::Selection],
-        toolchain: &cargo::toolchain::Proof,
-        target: &str,
-        profile: &str,
-        universe: Option<cargo::universe::Proof>,
-        allocation: &mut crate::extract::Allocation,
-    ) -> crate::Result<Self> {
-        let build_unit = build_unit.digest();
-        allocation.items(1)?;
-        let mut selections = Vec::new();
-        allocation.reserve(&mut selections, selected.len())?;
-        for selection in selected {
-            allocation.items(1)?;
-            let mut roles = Vec::new();
-            let selected_roles = selection.roles();
-            for role in selected_roles.iter() {
-                allocation.reserve(&mut roles, 1)?;
-                roles.push(allocation.owned(role.as_str())?);
-            }
-            selections.push(Selection {
-                alias: allocation.owned(selection.alias())?,
-                package_id: allocation.owned(selection.package_id())?,
-                roles: roles.into_boxed_slice(),
-            });
-        }
-        selections.sort_unstable_by(|left, right| left.alias.cmp(&right.alias));
-        Ok(Self {
-            graph_schema: toolchain.schemas().graph(),
-            probe_schema: toolchain.schemas().probe(),
-            canonicalizer: CANONICALIZER_VERSION,
-            metadata: *metadata.digest().as_bytes(),
-            build_unit: *build_unit.as_bytes(),
-            toolchain_channel: allocation.owned(toolchain.channel())?,
-            compiler_commit: allocation.owned(toolchain.rustc_commit())?,
-            cargo_commit: allocation.owned(toolchain.cargo_commit())?,
-            host: allocation.owned(toolchain.host())?,
-            target: allocation.owned(target)?,
-            profile: allocation.owned(profile)?,
-            // The universe as it resolves, so another Rawr build of the
-            // same universe names the same API.
-            resolution_universe: universe.map_or([0; 32], |proof| *proof.semantic().as_bytes()),
-            resolution_proof: universe.map_or([0; 32], |proof| *proof.complete().as_bytes()),
-            final_lock: universe.map(|proof| *proof.final_lock().as_bytes()),
-            selections: selections.into_boxed_slice(),
-        })
-    }
-
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn fixture() -> Self {
         Self::fixture_with_universe(None)

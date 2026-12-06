@@ -136,6 +136,22 @@ impl Account {
             .map_err(|source| self.allocation_failure("owned container allocation", source))
     }
 
+    /// A copy of `value`, charged one item and its length.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::reserve`].
+    pub fn owned(&mut self, value: &str) -> Result<Box<str>> {
+        self.items(1)?;
+        self.bytes(value.len())?;
+        let mut owned = String::new();
+        owned
+            .try_reserve_exact(value.len())
+            .map_err(|source| self.allocation_failure("owned string allocation", source))?;
+        owned.push_str(value);
+        Ok(owned.into_boxed_str())
+    }
+
     /// An allocator failure while allocating `operation`: it latches the
     /// account.
     pub fn allocation_failure(

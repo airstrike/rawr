@@ -189,7 +189,7 @@ impl Ready {
             |policy| {
                 let sidecars = sidecars.semantic()?;
                 let mut allocation = crate::extract::Allocation::new(limits);
-                let context = crate::api::Context::from_resolution_parts(
+                let context = crate::extract::context(
                     &memo_decoded.metadata,
                     &memo_decoded.graph,
                     &memo_decoded.selected,
