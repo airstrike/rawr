@@ -382,6 +382,7 @@ impl Changed {
              // floor lacks, and the tables of the build it grows to.\n\
              extern crate rawr as __rawr_internal;\n\
              extern crate rawr_runtime as __rawr_runtime;\n\
+             extern crate rawr_package as __rawr_package;\n\
              extern crate rawr_generated_runner_floor as __rawr_floor;\n\
              use ::rawr_generated_runner_base::*;\n",
         );

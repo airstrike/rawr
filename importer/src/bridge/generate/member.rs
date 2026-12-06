@@ -188,6 +188,7 @@ pub(super) fn floor_root(
         .filter(|key| {
             key != crate::cargo::config::INTERNAL_ALIAS
                 && key != crate::cargo::config::RUNTIME_ALIAS
+                && key != crate::cargo::config::PACKAGE_ALIAS
         });
     let loaded = members
         .iter()

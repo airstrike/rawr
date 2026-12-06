@@ -4,8 +4,9 @@
 //! project's build directory, they cost about 85 s on every project's first
 //! `rawr run` (T280). Instead, the user's cargo compiles them once into
 //! `runtime/<key>` in rawr's home, on the project's toolchain, and each
-//! runner links that copy: `extern crate rawr as __rawr_internal;` and
-//! `extern crate rawr_runtime as __rawr_runtime;` in each crate root, and
+//! runner links that copy: `extern crate rawr as __rawr_internal;`,
+//! `extern crate rawr_runtime as __rawr_runtime;` and
+//! `extern crate rawr_package as __rawr_package;` in each crate root, and
 //! link search paths from its build script (D614, D1168.3).
 //!
 //! The key covers everything that changes the compiled runtime: rawr's
@@ -45,7 +46,9 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 use toml_edit::{DocumentMut, Item, Table};
 
-use crate::cargo::config::{COMPILER_PACKAGES, INTERNAL_ALIAS, RUNTIME_ALIAS, RUNTIME_PACKAGE};
+use crate::cargo::config::{
+    COMPILER_PACKAGES, INTERNAL_ALIAS, PACKAGE_ALIAS, PACKAGE_TIER, RUNTIME_ALIAS, RUNTIME_PACKAGE,
+};
 use crate::node;
 
 mod build;
@@ -54,7 +57,7 @@ mod source;
 pub(crate) mod users;
 
 /// What an entry's key covers: its build's base key and the host's digest.
-const DOMAIN: &[u8] = b"rawr.runtime/v5";
+const DOMAIN: &[u8] = b"rawr.runtime/v6";
 /// The shared runtime's wrapper package, which only depends on `rawr`.
 const PACKAGE: &str = "rawr-shared-runtime";
 /// The generated runner's package in its lockfile.
@@ -339,6 +342,7 @@ impl Runtime {
             .and_then(Item::as_table_like_mut)
         {
             dependencies.remove(RUNTIME_ALIAS);
+            dependencies.remove(PACKAGE_ALIAS);
         }
         let root = dependency
             .as_table_like()
@@ -414,7 +418,7 @@ impl Runtime {
             at += line.len();
         }
         format!(
-            "{}extern crate rawr as {INTERNAL_ALIAS};\nextern crate rawr_runtime as {RUNTIME_ALIAS};\n{}",
+            "{}extern crate rawr as {INTERNAL_ALIAS};\nextern crate rawr_runtime as {RUNTIME_ALIAS};\nextern crate rawr_package as {PACKAGE_ALIAS};\n{}",
             &text[..at],
             &text[at..]
         )
@@ -578,8 +582,8 @@ fn is_runner(package: &Table) -> bool {
 }
 
 /// A package in the runner's lockfile, other than the runner and its
-/// members, that depends on `rawr`, such as rawr-iced, or on rawr's runtime,
-/// other than `rawr` itself and its compiler crates.
+/// members, that depends on `rawr`, such as rawr-iced, or on rawr's runtime
+/// or its package tier, other than `rawr` itself and its compiler crates.
 fn rawr_dependent(lock: &str) -> Option<String> {
     let document = lock.parse::<DocumentMut>().ok()?;
     let packages = document.get("package")?.as_array_of_tables()?;
@@ -601,7 +605,9 @@ fn rawr_dependent(lock: &str) -> Option<String> {
                         let name = dependency
                             .as_str()
                             .and_then(|text| text.split_whitespace().next());
-                        name == Some("rawr") || name == Some(RUNTIME_PACKAGE)
+                        name == Some("rawr")
+                            || name == Some(RUNTIME_PACKAGE)
+                            || name == Some(PACKAGE_TIER)
                     })
                 })
         })
@@ -609,9 +615,10 @@ fn rawr_dependent(lock: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The lock `document` without the `rawr` and `rawr-runtime` dependencies
-/// of the runner and its members, and every package that only they reached. `None`, with
-/// `document` as it was, when it has no runner.
+/// The lock `document` without the `rawr`, `rawr-runtime` and
+/// `rawr-package` dependencies of the runner and its members, and every
+/// package that only they reached. `None`, with `document` as it was, when
+/// it has no runner.
 fn prune_lock(document: &mut DocumentMut) -> Option<()> {
     let packages = document.get_mut("package")?.as_array_of_tables_mut()?;
     let root = packages.iter().position(|package| {
@@ -624,7 +631,7 @@ fn prune_lock(document: &mut DocumentMut) -> Option<()> {
                 let name = dependency
                     .as_str()
                     .and_then(|text| text.split_whitespace().next());
-                name != Some("rawr") && name != Some(RUNTIME_PACKAGE)
+                name != Some("rawr") && name != Some(RUNTIME_PACKAGE) && name != Some(PACKAGE_TIER)
             });
         }
     }
@@ -1450,7 +1457,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         let main = runtime.main("#![forbid(unsafe_code)]\nstatic A: u8 = 0;\n");
         assert_eq!(
             main,
-            "#![forbid(unsafe_code)]\nextern crate rawr as __rawr_internal;\nextern crate rawr_runtime as __rawr_runtime;\nstatic A: u8 = 0;\n"
+            "#![forbid(unsafe_code)]\nextern crate rawr as __rawr_internal;\nextern crate rawr_runtime as __rawr_runtime;\nextern crate rawr_package as __rawr_package;\nstatic A: u8 = 0;\n"
         );
         let script = runtime
             .build_script("fn main() {\n    println!(\"cargo:rerun-if-changed=x\");\n}\n")

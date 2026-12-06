@@ -8,113 +8,108 @@ use std::sync::{
     Arc,
 };
 const COMPILED_SURFACE: [u8; 32] = [42; 32];
-mod __rawr_internal {
+mod __rawr_package {
     pub mod reload {
         pub struct Candidate(pub usize);
     }
-    pub mod package {
-        pub mod snapshot {
-            pub struct Snapshot(pub u8);
-        }
-        pub mod import {
-            pub mod resident {
-                use crate::{Arc, AtomicBool, AtomicUsize};
-                pub struct Owner {
-                    pub revision: Arc<AtomicUsize>,
-                    pub compiled: Arc<AtomicUsize>,
-                    pub eligible: Arc<AtomicBool>,
+    pub mod snapshot {
+        pub struct Snapshot(pub u8);
+    }
+    pub mod import {
+        pub mod resident {
+            use crate::{Arc, AtomicBool, AtomicUsize};
+            pub struct Owner {
+                pub revision: Arc<AtomicUsize>,
+                pub compiled: Arc<AtomicUsize>,
+                pub eligible: Arc<AtomicBool>,
+            }
+            pub struct Compiled(pub crate::__rawr_package::reload::Candidate);
+            impl Compiled {
+                pub fn into_parts(
+                    self,
+                ) -> (crate::__rawr_package::reload::Candidate, [u8; 32], [u8; 32])
+                {
+                    (self.0, [22; 32], [23; 32])
                 }
-                pub struct Compiled(pub crate::__rawr_internal::reload::Candidate);
-                impl Compiled {
-                    pub fn into_parts(
+            }
+            pub enum Outcome {
+                Compiled(Compiled),
+                NeedsPreparation,
+            }
+            /// What the engine's compiles kept, which the protocol lends each.
+            pub struct Cache;
+            /// A compile's error, which the runner sends as its report's text.
+            pub struct Failure(pub &'static str);
+            impl Failure {
+                pub fn reported(&self) -> Reported {
+                    Reported(self.0)
+                }
+            }
+            pub struct Reported(&'static str);
+            impl Reported {
+                pub fn encode(&self) -> String {
+                    self.0.to_owned()
+                }
+            }
+            pub enum Error {
+                Source(Failure),
+                Resource(&'static str),
+            }
+            impl std::fmt::Display for Error {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("fixture compiler error")
+                }
+            }
+            pub mod wire {
+                pub struct Attempt([u8; 100]);
+                pub struct Compiled([u8; 197]);
+                impl Attempt {
+                    pub fn decode<'a>(
+                        payload: &'a [u8],
+                        original: &[u8; 56],
+                    ) -> std::io::Result<(Self, &'a [u8])> {
+                        let (header, snapshot) = payload
+                            .split_first_chunk::<100>()
+                            .ok_or_else(|| std::io::Error::other("fixture framing"))?;
+                        if header[..4] != 1_u32.to_le_bytes()
+                            || header[4..60] != *original
+                            || header[60..68] == [0; 8]
+                            || snapshot.len() != 1
+                            || header[68..] != [snapshot[0]; 32]
+                        {
+                            return Err(std::io::Error::other("fixture correlation"));
+                        }
+                        Ok((Self(*header), snapshot))
+                    }
+                    pub fn response_header(&self) -> &[u8] {
+                        &self.0
+                    }
+                    pub fn compiled(
                         self,
-                    ) -> (
-                        crate::__rawr_internal::reload::Candidate,
-                        [u8; 32],
-                        [u8; 32],
-                    ) {
-                        (self.0, [22; 32], [23; 32])
+                        carrier: [u8; 32],
+                        coverage: [u8; 32],
+                        semantic: Option<[u8; 32]>,
+                    ) -> Compiled {
+                        let mut bytes = [0; 197];
+                        bytes[..100].copy_from_slice(&self.0);
+                        bytes[100..132].copy_from_slice(&carrier);
+                        bytes[132..164].copy_from_slice(&coverage);
+                        if let Some(semantic) = semantic {
+                            bytes[164] = 1;
+                            bytes[165..].copy_from_slice(&semantic);
+                        }
+                        Compiled(bytes)
                     }
                 }
-                pub enum Outcome {
-                    Compiled(Compiled),
-                    NeedsPreparation,
-                }
-                /// What the engine's compiles kept, which the protocol lends each.
-                pub struct Cache;
-                /// A compile's error, which the runner sends as its report's text.
-                pub struct Failure(pub &'static str);
-                impl Failure {
-                    pub fn reported(&self) -> Reported {
-                        Reported(self.0)
+                impl Compiled {
+                    pub fn key(&self) -> [u8; 32] {
+                        [self.0[36] + 10; 32]
                     }
-                }
-                pub struct Reported(&'static str);
-                impl Reported {
-                    pub fn encode(&self) -> String {
-                        self.0.to_owned()
+                    pub fn encode(&self) -> &[u8] {
+                        &self.0
                     }
-                }
-                pub enum Error {
-                    Source(Failure),
-                    Resource(&'static str),
-                }
-                impl std::fmt::Display for Error {
-                    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                        f.write_str("fixture compiler error")
-                    }
-                }
-                pub mod wire {
-                    pub struct Attempt([u8; 100]);
-                    pub struct Compiled([u8; 197]);
-                    impl Attempt {
-                        pub fn decode<'a>(
-                            payload: &'a [u8],
-                            original: &[u8; 56],
-                        ) -> std::io::Result<(Self, &'a [u8])> {
-                            let (header, snapshot) = payload
-                                .split_first_chunk::<100>()
-                                .ok_or_else(|| std::io::Error::other("fixture framing"))?;
-                            if header[..4] != 1_u32.to_le_bytes()
-                                || header[4..60] != *original
-                                || header[60..68] == [0; 8]
-                                || snapshot.len() != 1
-                                || header[68..] != [snapshot[0]; 32]
-                            {
-                                return Err(std::io::Error::other("fixture correlation"));
-                            }
-                            Ok((Self(*header), snapshot))
-                        }
-                        pub fn response_header(&self) -> &[u8] {
-                            &self.0
-                        }
-                        pub fn compiled(
-                            self,
-                            carrier: [u8; 32],
-                            coverage: [u8; 32],
-                            semantic: Option<[u8; 32]>,
-                        ) -> Compiled {
-                            let mut bytes = [0; 197];
-                            bytes[..100].copy_from_slice(&self.0);
-                            bytes[100..132].copy_from_slice(&carrier);
-                            bytes[132..164].copy_from_slice(&coverage);
-                            if let Some(semantic) = semantic {
-                                bytes[164] = 1;
-                                bytes[165..].copy_from_slice(&semantic);
-                            }
-                            Compiled(bytes)
-                        }
-                    }
-                    impl Compiled {
-                        pub fn key(&self) -> [u8; 32] {
-                            [self.0[36] + 10; 32]
-                        }
-                        pub fn encode(&self) -> &[u8] {
-                            &self.0
-                        }
-                        pub fn advance_receipt(&self, previous: [u8; 32]) -> [u8; 32] {
-                            previous.map(|byte| byte ^ self.key()[0])
-                        }
+                    pub fn advance_receipt(&self, previous: [u8; 32]) -> [u8; 32] {
+                        previous.map(|byte| byte ^ self.key()[0])
                     }
                 }
             }
@@ -190,7 +185,7 @@ mod __rawr_profile {
         pub fn install(
             &self,
             pending: PendingInstall,
-            candidate: __rawr_internal::reload::Candidate,
+            candidate: __rawr_package::reload::Candidate,
         ) -> Result<(), InstallError> {
             if pending.0 != self.revision.load(Ordering::SeqCst) {
                 return Err(InstallError);
@@ -211,15 +206,13 @@ mod __rawr_profile {
         }
     }
     pub fn compile_resident(
-        owner: &__rawr_internal::package::import::resident::Owner,
-        snapshot: &__rawr_internal::package::snapshot::Snapshot,
-        _: &mut __rawr_internal::package::import::resident::Cache,
+        owner: &__rawr_package::import::resident::Owner,
+        snapshot: &__rawr_package::snapshot::Snapshot,
+        _: &mut __rawr_package::import::resident::Cache,
         _: &ApplicationContract,
-    ) -> Result<
-        __rawr_internal::package::import::resident::Outcome,
-        __rawr_internal::package::import::resident::Error,
-    > {
-        use __rawr_internal::package::import::resident::{Compiled, Error, Failure, Outcome};
+    ) -> Result<__rawr_package::import::resident::Outcome, __rawr_package::import::resident::Error>
+    {
+        use __rawr_package::import::resident::{Compiled, Error, Failure, Outcome};
         let serial = owner.compiled.fetch_add(1, Ordering::SeqCst) + 1;
         match snapshot.0 {
             1 => return Ok(Outcome::NeedsPreparation),
@@ -245,7 +238,7 @@ mod __rawr_profile {
             _ => {}
         }
         Ok(Outcome::Compiled(Compiled(
-            __rawr_internal::reload::Candidate(serial),
+            __rawr_package::reload::Candidate(serial),
         )))
     }
 }
@@ -256,19 +249,19 @@ fn invoke_rejection(_: &[u8; 32], _: &Error) -> Vec<u8> {
     vec![]
 }
 fn compile_live(
-    _: &__rawr_internal::package::import::resident::Owner,
+    _: &__rawr_package::import::resident::Owner,
     _: &__rawr_profile::ApplicationContract,
     bytes: &[u8],
     _: &mut impl FnMut(u8) -> std::io::Result<()>,
-) -> std::io::Result<Option<__rawr_internal::reload::Candidate>> {
+) -> std::io::Result<Option<__rawr_package::reload::Candidate>> {
     if bytes == [1] {
         return Err(std::io::Error::other("compile failed"));
     }
-    Ok(Some(__rawr_internal::reload::Candidate(0)))
+    Ok(Some(__rawr_package::reload::Candidate(0)))
 }
-fn decode_snapshot(bytes: &[u8]) -> std::io::Result<__rawr_internal::package::snapshot::Snapshot> {
+fn decode_snapshot(bytes: &[u8]) -> std::io::Result<__rawr_package::snapshot::Snapshot> {
     match bytes {
-        [scenario] => Ok(__rawr_internal::package::snapshot::Snapshot(*scenario)),
+        [scenario] => Ok(__rawr_package::snapshot::Snapshot(*scenario)),
         _ => Err(std::io::Error::other("fixture snapshot")),
     }
 }
@@ -294,7 +287,7 @@ fn session() -> Session {
     let eligible = Arc::new(AtomicBool::new(true));
     let revoke_on_eligibility = Arc::new(AtomicBool::new(false));
     let refresh = Arc::new(AtomicBool::new(false));
-    let owner = __rawr_internal::package::import::resident::Owner {
+    let owner = __rawr_package::import::resident::Owner {
         revision: revision.clone(),
         compiled: compiled.clone(),
         eligible: eligible.clone(),
@@ -313,7 +306,7 @@ fn session() -> Session {
             server,
             [7; 32],
             [8; 32],
-            (owner, __rawr_internal::package::import::resident::Cache),
+            (owner, __rawr_package::import::resident::Cache),
             __rawr_profile::ApplicationContract,
             transport,
         )

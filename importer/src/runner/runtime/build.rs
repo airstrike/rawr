@@ -458,6 +458,20 @@ fn publish(entry: &Path, key: &str, messages: &[u8]) -> Result<(), node::Error> 
                 .into_boxed_str(),
         ));
     }
+    // And the package tier (D1168.3).
+    let package = files
+        .keys()
+        .filter(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("librawr_package-") && name.ends_with(".rlib")
+        })
+        .count();
+    if package != 1 {
+        return Err(node::Error::Transform(
+            format!("rawr's runtime build named {package} `rawr_package` libraries, not one")
+                .into_boxed_str(),
+        ));
+    }
     let id = std::process::id();
     let staging = entry.join(format!(".lib-{id}"));
     let _ = fs::remove_dir_all(&staging);

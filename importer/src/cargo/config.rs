@@ -55,9 +55,14 @@ pub(crate) const INTERNAL_ALIAS: &str = "__rawr_internal";
 pub(crate) const RUNTIME_ALIAS: &str = "__rawr_runtime";
 /// rawr's runtime crate, a dependency of `rawr` in its `runtime` directory.
 pub(crate) const RUNTIME_PACKAGE: &str = "rawr-runtime";
+/// The name generated code reaches rawr's package tier by (D1168.3).
+pub(crate) const PACKAGE_ALIAS: &str = "__rawr_package";
+/// rawr's package tier, a dependency of `rawr` in its `package` directory.
+pub(crate) const PACKAGE_TIER: &str = "rawr-package";
 /// rawr's compiler crates between the runtime and `rawr`, which `rawr`
-/// depends on and a runner reaches only through it (D1168.3).
-pub(crate) const COMPILER_PACKAGES: &[&str] = &["rawr-resolve", "rawr-lower"];
+/// depends on and a runner reaches only through it, the package tier
+/// beside its alias (D1168.3).
+pub(crate) const COMPILER_PACKAGES: &[&str] = &["rawr-resolve", "rawr-lower", PACKAGE_TIER];
 
 type EnvironmentValue = (Box<str>, Box<str>);
 
@@ -1629,7 +1634,7 @@ fn validated_alias(alias: &str) -> Result<Box<str>> {
 }
 
 fn validated_library_alias(alias: &str) -> Result<Box<str>> {
-    if alias == INTERNAL_ALIAS || alias == RUNTIME_ALIAS {
+    if alias == INTERNAL_ALIAS || alias == RUNTIME_ALIAS || alias == PACKAGE_ALIAS {
         return Err(Error::Request {
             reason: format!("the dependency name `{alias}` is reserved by rawr").into_boxed_str(),
         });

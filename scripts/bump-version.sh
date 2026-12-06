@@ -20,7 +20,7 @@ import re
 import sys
 
 CRATES = [".", "codegen", "canonical", "cli", "importer", "importer/embedded", "directory",
-          "toml", "import-cli", "hot", "identity", "macros", "location", "lower", "play", "reload", "resolve", "runtime", "std-table",
+          "toml", "import-cli", "hot", "identity", "macros", "location", "lower", "package", "play", "reload", "resolve", "runtime", "std-table",
           "watch", "web", "shells/tui", "shells/gui"]
 
 def package_version(text):
@@ -59,18 +59,20 @@ for crate in CRATES:
     text = text[:start] + f'version = "{new}"' + text[end:]
     text = text.replace(f'rawr_codegen = {{ version = "{old}", path = "codegen" }}',
                         f'rawr_codegen = {{ version = "{new}", path = "codegen" }}')
-    text = text.replace(f'rawr = {{ path = "..", version = "{old}"',
-                        f'rawr = {{ path = "..", version = "{new}"')
+    text = text.replace(f'rawr-package = {{ path = "../package", version = "{old}" }}',
+                        f'rawr-package = {{ path = "../package", version = "{new}" }}')
     text = text.replace(f'rawr_codegen = {{ version = "{old}", path = "../codegen" }}',
                         f'rawr_codegen = {{ version = "{new}", path = "../codegen" }}')
     text = text.replace(f'package = "rawr-runtime", version = "{old}"',
                         f'package = "rawr-runtime", version = "{new}"')
-    text = text.replace(f'rawr-runtime = {{ path = "../runtime", version = "{old}" }}',
-                        f'rawr-runtime = {{ path = "../runtime", version = "{new}" }}')
+    text = text.replace(f'rawr-runtime = {{ path = "../runtime", version = "{old}"',
+                        f'rawr-runtime = {{ path = "../runtime", version = "{new}"')
     text = text.replace(f'package = "rawr-resolve", version = "{old}"',
                         f'package = "rawr-resolve", version = "{new}"')
     text = text.replace(f'package = "rawr-lower", version = "{old}"',
                         f'package = "rawr-lower", version = "{new}"')
+    text = text.replace(f'package = "rawr-package", version = "{old}"',
+                        f'package = "rawr-package", version = "{new}"')
     writes.append((path, text))
 for path, text in writes + [("Cargo.lock", lock)]:
     open(path, "w").write(text)
