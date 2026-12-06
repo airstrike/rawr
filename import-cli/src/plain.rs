@@ -1268,15 +1268,16 @@ fn prepare_round(
                             // test` builds it.
                             let parsed = cells.counts().parsed;
                             let lowered = checked.checked_sources();
-                            let compiled = checker.compile_imported_with_applications(
-                                contract,
-                                facade,
-                                snapshot,
-                                &applications,
-                                &cells,
-                                checked,
-                                answers,
-                            );
+                            let compiled = rawr::package::Compiler::new(checker)
+                                .compile_imported_with_applications(
+                                    contract,
+                                    facade,
+                                    snapshot,
+                                    &applications,
+                                    &cells,
+                                    checked,
+                                    answers,
+                                );
                             rawr_import::progress::parsed(cells.counts().parsed - parsed);
                             rawr_import::progress::lowered(checked.checked_sources() - lowered);
                             let error = match compiled {

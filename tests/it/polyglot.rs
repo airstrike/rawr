@@ -366,7 +366,9 @@ fn the_app_crate_is_imported_and_a_rawr_module_uses_its_rust_module() {
     let snapshot = rawr::reload::source::Snapshot::from_graph(&source);
     assert!(snapshot.inputs().paths().iter().any(|path| path.ends_with("src/model.rs")));
     assert!(!snapshot.inputs().is_source_only(&project.path().join("src/model.rs")));
-    let demand = engine.compile_imported(&contract, snapshot).expect("crate::model::Thing resolves and type-checks");
+    let demand = rawr::package::Compiler::new(&engine)
+        .compile_imported(&contract, snapshot)
+        .expect("crate::model::Thing resolves and type-checks");
     assert!(demand.entries().len() >= 2, "Thing::new and doubled are demanded");
 
     // An edit to the `.rs` module reaches the next import, and a
@@ -377,7 +379,9 @@ fn the_app_crate_is_imported_and_a_rawr_module_uses_its_rust_module() {
     let graph = Graph::load(&engine, &target, &mut answers).unwrap();
     let contract = import(&graph);
     let snapshot = rawr::reload::source::Snapshot::from_graph(&rawr::reload::source::Graph::from_package(&graph));
-    engine.compile_imported(&contract, snapshot).expect("the new pub(crate) Rust method is imported");
+    rawr::package::Compiler::new(&engine)
+        .compile_imported(&contract, snapshot)
+        .expect("the new pub(crate) Rust method is imported");
     let copy = fs::read_to_string(project.path().join("target/rawr/crate/src/model.rs")).unwrap();
     assert!(copy.contains("    pub        fn tripled"), "{copy}");
 }

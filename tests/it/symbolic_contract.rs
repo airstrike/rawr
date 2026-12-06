@@ -38,7 +38,7 @@ fn real_extracted_contract_is_snapshot_bound_positioned_and_symbolic() {
     let engine = Engine::new();
 
     let positive = Fixture::new("use fixture::integer_only; integer_only()\n");
-    let demand = engine
+    let demand = package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &positive.source))
         .expect("the extracted free function type-checks symbolically");
     assert_eq!(demand.entries().len(), 1);
@@ -47,7 +47,7 @@ fn real_extracted_contract_is_snapshot_bound_positioned_and_symbolic() {
     assert!(!demand.canonical_bytes().is_empty());
 
     let pathless_return = Fixture::new("use fixture::make_record; let value = make_record();\n");
-    let pathless_demand = engine
+    let pathless_demand = package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &pathless_return.source))
         .expect("a free return stays semantic when its type has same-facade aliases");
     assert_eq!(pathless_demand.entries().len(), 1);
@@ -55,7 +55,7 @@ fn real_extracted_contract_is_snapshot_bound_positioned_and_symbolic() {
     // `RecordA` and `RecordB` re-export the one `Record`, so rustc reads the
     // returned value's field without naming any alias.
     let aliased_member = Fixture::new("use fixture::make_record; make_record().left\n");
-    engine
+    package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &aliased_member.source))
         .expect("a field of a type with same-facade aliases reads as rustc reads it");
 
@@ -74,7 +74,7 @@ let opaque = private_record();
 opaque.visible
 "#,
     );
-    let grammar_demand = engine
+    let grammar_demand = package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &grammar.source))
         .expect("all admitted constructor forms and readable public fields stay symbolic");
     assert!(grammar_demand.entries().len() >= 10);
@@ -86,7 +86,7 @@ opaque.visible
         "use fixture::Record; Record::ONE\n",
     ] {
         let associated = Fixture::new(source);
-        engine
+        package::Compiler::new(&engine)
             .compile_imported(&contract, snapshot(&engine, &associated.source))
             .expect("associated function, constant, and receiver mode remain symbolic");
     }
@@ -94,7 +94,7 @@ opaque.visible
     let mut recursive_aliases = Vec::new();
     for root in ["fixture", "fixture_b"] {
         let alias = Fixture::new(&format!("use {root}::Record; let value = Record {{ left: 1, right: 2 }}; value.recursive().left\n"));
-        let demand = engine
+        let demand = package::Compiler::new(&engine)
             .compile_imported(&contract, snapshot(&engine, &alias.source))
             .expect("recursive output remains on its exact selected facade alias");
         recursive_aliases.push(
@@ -109,7 +109,7 @@ opaque.visible
     assert_ne!(recursive_aliases[0], recursive_aliases[1]);
 
     let duplicate = Fixture::new("use fixture::integer_only; let first = integer_only(); integer_only()\n");
-    let duplicated = engine
+    let duplicated = package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &duplicate.source))
         .expect("duplicate positioned uses remain valid demand");
     assert_eq!(duplicated.entries().len(), 2);
@@ -118,7 +118,7 @@ opaque.visible
     assert_ne!(entries[0].origin(), entries[1].origin());
 
     let deferred = Fixture::new("use fixture::PrimitiveAlias; PrimitiveAlias\n");
-    let error = match engine.compile_imported(&contract, snapshot(&engine, &deferred.source)) {
+    let error = match package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &deferred.source)) {
         Ok(_) => panic!("a contract-known deferred import must reject"),
         Err(error) => error,
     };
@@ -128,11 +128,11 @@ opaque.visible
     assert!(!report.external_labels().is_empty());
 
     let namespace_collision = Fixture::new("use fixture::ImplSurface; ImplSurface\n");
-    let first = engine
+    let first = package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &namespace_collision.source))
         .expect("an admitted type sibling resolves without unavailable value evidence");
     let repeated_collision = Fixture::new("use fixture::ImplSurface; ImplSurface\n");
-    let second = engine
+    let second = package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &repeated_collision.source))
         .expect("the admitted sibling remains deterministic");
     assert_eq!(first.fingerprint(), second.fingerprint());
@@ -143,7 +143,7 @@ opaque.visible
     );
 
     let unknown = Fixture::new("use fixture::missing; missing\n");
-    let error = match engine.compile_imported(&contract, snapshot(&engine, &unknown.source)) {
+    let error = match package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &unknown.source)) {
         Ok(_) => panic!("a genuinely unknown import must reject"),
         Err(error) => error,
     };
@@ -162,7 +162,7 @@ opaque.visible
         "use fixture::PrivateRecord; PrivateRecord { visible: 1 }\n",
     ] {
         let invalid = Fixture::new(source);
-        let error = match engine.compile_imported(&contract, snapshot(&engine, &invalid.source)) {
+        let error = match package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &invalid.source)) {
             Ok(_) => panic!("invalid admitted imported grammar must reject: {source}"),
             Err(error) => error,
         };
@@ -177,7 +177,7 @@ opaque.visible
     let stale = Fixture::new("use fixture::integer_only; integer_only()\n");
     let stale_snapshot = snapshot(&engine, &stale.source);
     fs::write(&stale.source, "use fixture::integer_only; integer_only() // changed\n").expect("fixture body changes after snapshot");
-    let error = match engine.compile_imported(&contract, stale_snapshot) {
+    let error = match package::Compiler::new(&engine).compile_imported(&contract, stale_snapshot) {
         Ok(_) => panic!("stale source cannot mint sealed demand"),
         Err(error) => error,
     };
@@ -196,14 +196,14 @@ fn a_path_through_a_reexported_crate_is_demanded_then_resolves() {
     let source = Fixture::new("use outer::inner_api::nested::deeper; let value = deeper();\n");
 
     let undemanded = reexport_contract(&mut lane, &source.root, &native, &limits, &[]);
-    let error = match engine.compile_imported(&undemanded, snapshot(&engine, &source.source)) {
+    let error = match package::Compiler::new(&engine).compile_imported(&undemanded, snapshot(&engine, &source.source)) {
         Ok(_) => panic!("an unextracted path through the alias cannot resolve"),
         Err(error) => error,
     };
     assert_eq!(error.rust_demand(), Some("outer::inner_api::nested::deeper"));
 
     let demanded = reexport_contract(&mut lane, &source.root, &native, &limits, &["outer", "inner_api", "nested", "deeper"]);
-    let demand = engine
+    let demand = package::Compiler::new(&engine)
         .compile_imported(&demanded, snapshot(&engine, &source.source))
         .expect("the demanded path resolves and its call type-checks");
     assert!(
@@ -213,7 +213,7 @@ fn a_path_through_a_reexported_crate_is_demanded_then_resolves() {
     );
 
     let unrelated = Fixture::new("use outer::missing; missing()\n");
-    let error = match engine.compile_imported(&undemanded, snapshot(&engine, &unrelated.source)) {
+    let error = match package::Compiler::new(&engine).compile_imported(&undemanded, snapshot(&engine, &unrelated.source)) {
         Ok(_) => panic!("a missing path outside the alias stays unknown"),
         Err(error) => error,
     };
@@ -241,7 +241,7 @@ fn a_remembered_crate_demand_resolves_on_the_first_attempt() {
     assert_eq!(remembered, [rawr_import::crate_demand::Demanded::selected(path)]);
     let segments = remembered[0].path.split("::").collect::<Vec<_>>();
     let contract = reexport_contract(&mut lane, &source.root, &native, &limits, &segments);
-    engine
+    package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &source.source))
         .expect("the remembered demand resolves on the first attempt");
 }
@@ -256,7 +256,7 @@ fn a_typo_in_a_demanded_path_is_unresolved_without_demand() {
     let engine = Engine::new();
     let source = Fixture::new("use app::widget::buton; buton(1)\n");
     let contract = demand_contract(&mut lane, &source.root, &native, &limits, &["app::widget::Button", "app::widget::buton"]);
-    let error = match engine.compile_imported(&contract, snapshot(&engine, &source.source)) {
+    let error = match package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &source.source)) {
         Ok(_) => panic!("a typo cannot resolve"),
         Err(error) => error,
     };
@@ -276,7 +276,7 @@ fn a_glob_import_expands_and_resolves() {
     let engine = Engine::new();
     let source = Fixture::new("use app::widget::*; let value = slider(1); let made = button(2); Button::new(3)\n");
     let contract = demand_contract(&mut lane, &source.root, &native, &limits, &["app::widget::*"]);
-    engine
+    package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot(&engine, &source.source))
         .expect("the names the glob binds resolve and type-check");
 }
@@ -291,13 +291,15 @@ fn a_path_the_index_holds_is_demanded_once_then_resolves() {
     let engine = Engine::new();
     let source = Fixture::new("use app::widget::{Button, slider}; let value = slider(1); Button::new(2)\n");
     let first = demand_contract(&mut lane, &source.root, &native, &limits, &["app::widget::Button"]);
-    let error = match engine.compile_imported(&first, snapshot(&engine, &source.source)) {
+    let error = match package::Compiler::new(&engine).compile_imported(&first, snapshot(&engine, &source.source)) {
         Ok(_) => panic!("an undemanded item is not extracted"),
         Err(error) => error,
     };
     assert_eq!(error.rust_miss(), Some("app::widget::slider"));
     let second = demand_contract(&mut lane, &source.root, &native, &limits, &["app::widget::Button", "app::widget::slider"]);
-    engine.compile_imported(&second, snapshot(&engine, &source.source)).expect("the demanded path resolves");
+    package::Compiler::new(&engine)
+        .compile_imported(&second, snapshot(&engine, &source.source))
+        .expect("the demanded path resolves");
 }
 
 /// One compilation reports everything a body misses, past its first miss,
@@ -310,7 +312,7 @@ fn every_miss_is_demanded_at_once() {
     let engine = Engine::new();
     let source = Fixture::new("fn first() -> i64 {\n    let label = app::widget::button(2).label;\n    let value = app::widget::slider(1).value();\n    label + value\n}\nfn second() -> i64 { app::widget::slider(3).value() }\nfirst() + second()\n");
     let first = demand_contract(&mut lane, &source.root, &native, &limits, &["app::widget::Button"]);
-    let error = match engine.compile_imported(&first, snapshot(&engine, &source.source)) {
+    let error = match package::Compiler::new(&engine).compile_imported(&first, snapshot(&engine, &source.source)) {
         Ok(_) => panic!("undemanded items are not extracted"),
         Err(error) => error,
     };
@@ -318,7 +320,9 @@ fn every_miss_is_demanded_at_once() {
     assert_eq!(missed.first(), Some(&"app::widget::button"), "the first miss is reported: {missed:?}");
     assert!(missed.contains(&"app::widget::slider"), "a later statement's miss is asked for with it: {missed:?}");
     let all = demand_contract(&mut lane, &source.root, &native, &limits, &["app::widget::Button", "app::widget::slider", "app::widget::button"]);
-    engine.compile_imported(&all, snapshot(&engine, &source.source)).expect("every demanded path resolves");
+    package::Compiler::new(&engine)
+        .compile_imported(&all, snapshot(&engine, &source.source))
+        .expect("every demanded path resolves");
 }
 
 fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import::Contract<rawr_import::Classified> {

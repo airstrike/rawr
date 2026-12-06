@@ -168,7 +168,7 @@ pub enum Error {
     Host(#[from] host::Error),
 }
 
-impl crate::Engine {
+impl super::Compiler<'_> {
     /// Compile one classified Rust API contract against exact Rawr source bytes.
     ///
     /// This transform performs static name resolution and body type-checking
@@ -262,8 +262,8 @@ impl crate::Engine {
             .map_err(Error::from)
             .map_err(super::Error::import)?;
         let mut graph = match cells {
-            Some(cells) => super::Graph::load_with_cells(self, &target, cells, answers)?,
-            None => super::Graph::load(self, &target, answers)?,
+            Some(cells) => super::Graph::load_with_cells(self.engine(), &target, cells, answers)?,
+            None => super::Graph::load(self.engine(), &target, answers)?,
         };
         let project = graph.entry_package().root().to_path_buf();
         let current_source = crate::reload::source::Graph::from_package(&graph);
@@ -533,13 +533,12 @@ impl crate::Engine {
             kept.named().append(&mut named);
         }
         let symbolic = match crate::resolve::lower_imported(
-            self,
+            self.engine(),
             &mut program,
             &registry,
             &mut allocation,
             kept.map(Kept::lowerings),
-            self.imported_native()
-                .map(|native| *native.carrier().identity()),
+            self.native().map(|native| *native.carrier().identity()),
             &|miss| refuses(contract, miss, &paths),
         ) {
             Ok(uses) => match unresolved_uses(&sources, &unresolved) {
@@ -3414,7 +3413,7 @@ fn shape_usage(representability: &Representability) -> Result<(usize, usize), Er
     }
 }
 
-impl crate::Engine {
+impl super::Compiler<'_> {
     /// This compiler's registry with `contract`'s facades installed and
     /// `applications` admitted. The registry the check `kept` installed for
     /// the same API and over the same registry of this compiler's is
@@ -3427,7 +3426,7 @@ impl crate::Engine {
         allocation: &mut rawr_import::contract::Allocation,
         kept: Option<&mut Kept>,
     ) -> Result<crate::Shared<host::Registry>, Error> {
-        let own = self.host_registry().share();
+        let own = self.engine().host_registry().share();
         let shared = match kept
             .as_deref()
             .and_then(|kept| kept.registry(&own, contract))
