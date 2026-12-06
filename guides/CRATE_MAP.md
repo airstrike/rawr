@@ -60,8 +60,14 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
 
 **Modules, split.**
 
-- `api`, without `compile`, `eval`, `run`, `files` and `script`, which go to
-  `rawr-package` (Phase 7).
+- `api`, without `files` and `script`, which go to `rawr-package`.
+  `api::compile`, `api::eval` and `api::run` keep `Engine`'s runtime
+  methods, which runtime code calls and which return `EvalAltResult`
+  (D1169.2): `eval_ast`, `eval_ast_with_scope`, `eval_ast_with_scope_raw`,
+  `run_ast`, `run_ast_with_scope`, `eval_binary_op`, `eval_fn_call`,
+  `eval_fn_call_with_arguments`, `authorize`,
+  `compile_legacy_script_with_scope_raw` and `compile_legacy_piece`. Their
+  compile-from-source bodies are `package::Compiler`'s methods (Phase 7).
 - `capability`, without its derive resolution (`resolve`, `Derive`,
   `Expanded`), which goes to `rawr-resolve` (Phase 8).
 - `diagnostic`, without `adapter`, `arguments`, `arm`, `requirement`,
@@ -251,8 +257,9 @@ the modules together, the `Parser` struct and its constructors.
 **Modules.** `package`, with `import::runner::account` whole (D1170.7),
 `resolve::package` (with `kept`, `scope`, `tables`), `host::image` without
 its outline data, `program::compile` with `compile_authority` (D1169.6),
-and from `api` the `compile`, `eval`, `run`, `files` and `script` modules
-on the compile-API type (Phase 7).
+and from `api` the `files` and `script` modules. The compile-from-source
+methods are `package::Compiler`'s, in `package::compiler`, beside the free
+functions `eval` and `run` (Phase 7).
 
 **Symbols it gains.**
 
@@ -479,8 +486,8 @@ accessor.
 | `diagnostic::requirement` | `resolve::{Requirement, Site}` | move up with `adapter` (`resolve::report`); `definition` and `implemented` go with it, since only `adapter` uses the three | 6 |
 | `diagnostic::report` | `resolve::macro_rules::written` | none after `macro_rules` moves | 5 |
 | `signature` | `resolve::type_ref::Type` | move down | 5 |
-| `api::{compile, eval, run, files, script}` | `package::compile`, `layer`, `parse`, `project`, `reload` | move up (`package::Compiler`) | 7 |
-| 37 `impl Engine` blocks | — | the runtime keeps those in `api`, `eval`, `func`, `engine`, `optimizer`, `parser`, `tokenizer`, `serde::metadata`, `host::export`, `program::hosted`; those in `package::import`, `package::import::resident`, `package::import::runner`, `account` and `api::{compile, eval, run, files, script}` move to `package::Compiler`. Phase 6 adds `package::Compiler` with the final error types and moves the callers once; Phase 7 moves the bodies (D1169.7) | 6, 7 |
+| `api::{compile, eval, run, files, script}` | `package::compile`, `layer`, `parse`, `project`, `reload` | move up: the compile-from-source bodies are `package::Compiler`'s; `api::{compile, eval, run}` keep only `Engine`'s runtime methods, and `api::{files, script}` go to `rawr-package` whole | 7 |
+| 37 `impl Engine` blocks | — | the runtime keeps those in `api` (with the runtime methods of `api::{compile, eval, run}`), `eval`, `func`, `engine`, `optimizer`, `parser`, `tokenizer`, `serde::metadata`, `host::export`, `program::hosted`. Phase 6 added `package::Compiler` with the final error types; Phase 7 moved onto it the compile-from-source bodies of `api::{compile, eval, run, files}` and `compile_package`, `compile_package_with_positions`, `compile_package_tests`, `compile_package_executable` and the three `compile_package_snapshot*`, each caller moving once (D1169.7), and `api::script`'s block became `Program::call`. The blocks in `package::import`, `package::import::resident` (with `compile_package_snapshot_resident_plain`, `compile_package_snapshot_covered` and `compile_covered`), `package::import::runner` and `account` read the imported native metadata and move with it, once its owner is decided (D1170.7) | 6, 7 |
 | `engine`'s `pub(crate)` fields | read from other modules | accessor | 4 |
 
 ### Edges Phase 5 left in place
