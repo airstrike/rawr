@@ -21,6 +21,7 @@ pub mod class;
 pub mod classify;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod contract;
+pub mod crate_demand;
 mod error;
 pub mod expand;
 pub mod generator;
@@ -63,8 +64,6 @@ pub mod composition;
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod context;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod crate_demand;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod deps;
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
