@@ -33,8 +33,8 @@ placements; "Decided placements" points to them.
 | `rawr-runtime` (`runtime/`) | values, the interpreter, a compiled program's model and native interop | `rawr-codegen`, `rawr-toml-edit`, `rawr-identity` (feature `rust-import`) |
 | `rawr-resolve` (`resolve/`) | name resolution and checking of one program, and the compile error | `rawr-runtime`, `rawr-import` (feature `rust-import`) |
 | `rawr-lower` (`lower/`) | the nominal lowering | `rawr-runtime`, `rawr-resolve`, `rawr-import` (feature `rust-import`) |
-| `rawr-package` (`package/`) | packages, package resolution, imports and their accounting, the compile pipeline and the compile API | everything below, `rawr-import`, `rawr-location` |
-| `rawr` (`.`) | sessions, reload, the debugger, the playground, the bins | everything below |
+| `rawr-package` (`package/`) | packages, package resolution, imports and their accounting, the compile pipeline and the compile API | everything below, `rawr-import`, `rawr-identity`, `rawr-location` (feature `rust-import`) |
+| `rawr` (`.`) | sessions, reload's scheduler, the debugger, the playground, the bins | everything below, `rawr-import` (feature `rust-import`, for the universe) |
 
 `rawr-resolve` and `rawr-lower` depend on `rawr-import`, as D1171 allows: an
 optional dependency that each crate's own `rust-import` turns on. The lowering
@@ -393,19 +393,48 @@ functions `eval` and `run` (Phase 7). No `impl Engine` block is left in it:
   `support::Pending` keep their `ImportAllocation` impls, since they are
   this crate's types.
 
-`account::tests::carrier()` is built only under `cfg(test)`. Tests in other
-crates that need it need a fixtures feature.
+The test helpers the top tier's tests read are the `fixtures` modules
+`compile::captured::fixtures` (the iced and native facades, `compiler`,
+`preview_runtime`, `structure`) and `import::runner::account::fixtures`
+(`carrier`, `carrier_entries`, `carrier_bytes`), plain `pub` under
+`test-fixtures` (done, D1176.5).
 
-**Features.** `rust-import` (turns on `rawr-lower/rust-import` and
-`dep:rawr_import`, `dep:rawr_location`, `dep:thiserror`, `dep:rmp-serde`),
-`rust-import-driver`, `rust-import-driver-tests`, `syntax`, `debugging`.
+**Features.** `rust-import` (turns on the runtime's, `rawr-resolve`'s and
+`rawr-lower`'s, and `dep:rawr_import`, `dep:rawr_identity`,
+`dep:rawr_location`, `dep:thiserror`, `dep:rmp-serde`, `dep:serde`),
+`syntax`, `internals` and `grain` (each turns on the runtime's),
+`debugging` (turns on `internals`, the runtime's and `rawr-lower`'s), and
+`test-fixtures` (turns on the test fixtures of the crates below and
+rawr-import's). `rust-import-driver` and `rust-import-driver-tests` stay
+`rawr`'s: only `tests/` checks them.
 
 **Dependencies.** Everything below, optional `rawr-import`,
-`rawr-location`, `thiserror`, `rmp-serde`, `serde_json`, `sha2`,
-`toml_edit`, `futures-core`.
+`rawr-identity`, `rawr-location`, `thiserror`, `rmp-serde` and `serde`,
+and `ahash`, `once_cell`, `futures-core`, `sha2`, `rawr-toml-edit` and
+`serde_json`.
 
-**Root file end state.** `package/src/lib.rs` is today's `src/package.rs`
-plus the declarations of the modules it gains.
+**Extracted (Phase 14).** The crate is `package/`, package `rawr-package`,
+with `package/src/lib.rs` as its root. Its build script is rawr's former
+one: it digests its own sources, the importer's and codegen's, with the
+runtime's, the resolver's and the lowering's digests, into
+`RAWR_BUILD_DIGEST` (D1168.4, D1171 condition 4), and its cell encoding
+into `RAWR_PARSER_DIGEST`. It has no `links` key: no crate above reads its
+digest, and `rawr` has no build script. `missing_docs` is allowed, as in
+the crates below. The embedding API's root items (`eval`, `run`,
+`eval_file`, `run_file`, `Func`, `Parameters`, `Script`) are its root
+re-exports, and `compiler.rs` names the error module as `crate::eval`
+beside the `eval` function. The edges this map missed were cut before the
+move: `inspect::Located` made the top tier's `inspect::Program`, which
+paired an engine with a native through the package-private
+`Compiler::lending` (now `Located::compiler`, D1174.2, and
+`Program::of`/`from_located`); and the top tier's tests called helpers
+inside the package tier's test modules (now the `fixtures` modules). The
+runtime build lists rawr-package in `config::COMPILER_PACKAGES`, and
+generated runner text reaches it as `__rawr_package`.
+
+**Root file end state.** `package/src/lib.rs` is the former `package`
+module's file plus the declarations of `api`, `host`, `inspect`, `program`
+and `reload` and the embedding API's re-exports.
 
 ### `rawr`
 
@@ -415,7 +444,18 @@ plus the declarations of the modules it gains.
 
 **Features.** `default`, `std`, and each feature above forwarded under the
 same name to the crates that check it, so generated runner manifests that
-enable `debugging`, `rust-import` and `std` keep working.
+enable `debugging`, `rust-import` and `std` keep working. Its `rust-import`
+turns on the runtime's and `rawr-package`'s and its own optional
+`rawr-import` and `thiserror`, which the universe names.
+
+**Extracted (Phase 14).** `rawr` holds only the top and has no build
+script. It re-exports nothing (D1168.2). Its dependents name the
+narrowest crates: `cli` takes `rawr-package` (with `syntax`) beside `rawr`
+(with `debugging`); `import-cli`, `watch` and `play` take `rawr-package`
+beside `rawr`; `web`, `benches/locks`, codegen's tests,
+`codegen/tests/custom_root` and `examples/rules` take `rawr-package` alone;
+`fuzz` takes `rawr-runtime` alone; `play/snippet`, which used nothing of
+`rawr`, takes neither.
 
 **Root file end state.** `src/lib.rs` holds the crate docs and the module
 declarations. Bins, tests and dependents name the lower crates directly.
@@ -671,6 +711,9 @@ Phase 5 booked these and did not move them. Each is cut as below.
 | `package::compile`, `package::import`, `package::error` | `reload::source::{Graph, Snapshot, Error}` | move down (`reload::source` to `rawr-package`) | 11 |
 | `resolve::package` (the `Program { .. }` literal) | `resolve::Program`'s private fields | done: `Program::assemble` (`resolve::assembly`) runs the last passes over `assembly::Parts` (D1170.3) | 11 |
 | `resolve::package` | about 50 `resolve` items it reaches through `super::` | done: they are `pub(crate)`, with accessors for `Namespace` and `LocatedError` and constructors for `Namespace` and `Script`; Phase 12 makes them `pub` | 11 |
+| `inspect::Located` (`program`, `program_from`) | the top tier's `inspect::Program` | done: `inspect::Program::of(&located)` and `Program::from_located(&located, snapshot)` read `Located`'s borrowing accessors (`entry`, `positions`, `snapshot`, `parses`) | 14 |
+| `inspect::Program::compiler` (top tier) | `Compiler::lending` (package-private, D1174.2) | done: `Located::compiler(engine)` lends the native of the compile that placed it, and `Program` keeps that `Located` | 14 |
+| the top tier's tests (`inspect::evaluate`, `universe::tests`) | `compile::captured::{tests, native_tests}` and `account::tests` helpers | done: the helpers moved to `fixtures` modules, plain `pub` under `test-fixtures` (D1176.5) | 14 |
 
 Phase 11 left these `#[cfg(test)]` items that `rawr-package`'s tests read
 in the lower tiers. Each extraction makes them plain `pub` under its
@@ -762,12 +805,16 @@ types, becomes a free function there too.
 
 ## Generated code
 
-Generated runner code names rawr through `__rawr_internal` and the
-runtime through `__rawr_runtime` (done, Phase 10). Each prefix goes to one
-crate alias. Before Phase 14 the `rawr-package` and `rawr` rows stay on
-`__rawr_internal`, which names the top crate. A runner's manifest names
-`rawr-runtime` as `__rawr_runtime` beside rawr, and the shared runtime puts
-`extern crate rawr_runtime as __rawr_runtime;` in each crate root and each
+Generated runner code names rawr through `__rawr_internal`, the runtime
+through `__rawr_runtime` (done, Phase 10) and the package tier through
+`__rawr_package` (done, Phase 14). Each prefix goes to one crate alias. The
+package tier's paths lose their `package::` segment under its alias
+(`__rawr_package::import::resident::Owner`, `__rawr_package::reload::Candidate`).
+The top crate stays on `__rawr_internal`, not the `__rawr` the table
+names. A runner's manifest names `rawr-runtime` as `__rawr_runtime` and
+`rawr-package` as `__rawr_package` beside rawr, and the shared runtime puts
+`extern crate rawr_runtime as __rawr_runtime;` and
+`extern crate rawr_package as __rawr_package;` in each crate root and each
 grown piece. The runtime build's wrapper package is `rawr-shared-runtime`.
 
 | Prefix | Crate | Alias |
@@ -799,18 +846,24 @@ All four were fixed in Phase 10's move commit.
 ## Check commands
 
 The wasm32 command passed at Phase 10 with `-p rawr-runtime`, at
-Phase 12 with `-p rawr-runtime -p rawr-resolve`, and at Phase 13 with
-`-p rawr-runtime -p rawr-resolve -p rawr-lower`. The grain and fuzz
-commands have not been run.
+Phase 12 with `-p rawr-runtime -p rawr-resolve`, at Phase 13 with
+`-p rawr-runtime -p rawr-resolve -p rawr-lower`, and at Phase 14 with
+`-p rawr-package` too, building no rawr-import. At Phase 14 the
+runtime's grain command passed. rawr's grain targets (`tests/grain`,
+`tests/it/nominal_match.rs`'s grain tests) and the fuzz targets fail to
+compile: they call `Engine::compile`, `eval_with_scope` and
+`run_with_scope`, which left `Engine` at Phase 7.
 
 - **wasm32.**
   `RUSTFLAGS='--cfg getrandom_backend="wasm_js"' cargo check -p rawr-web --target wasm32-unknown-unknown`
   with its own `CARGO_TARGET_DIR`. From Phase 10, add `-p rawr-runtime`,
-  from Phase 12, `-p rawr-resolve`, and from Phase 13, `-p rawr-lower`.
+  from Phase 12, `-p rawr-resolve`, from Phase 13, `-p rawr-lower`, and
+  from Phase 14, `-p rawr-package`.
 - **grain.** `cargo check -p rawr --features grain --all-targets`. From
   Phase 10, `cargo check -p rawr-runtime --features grain --all-targets`.
 - **fuzz.** `cargo check --manifest-path fuzz/Cargo.toml` with its own
-  `CARGO_TARGET_DIR`. The fuzz crate is its own workspace.
+  `CARGO_TARGET_DIR`. The fuzz crate is its own workspace. From Phase 14
+  it depends on `rawr-runtime` alone.
 
 ## Decided placements
 
