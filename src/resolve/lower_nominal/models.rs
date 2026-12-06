@@ -850,7 +850,10 @@ impl Models {
             // `impl PartialEq<Feet> for Meters` is no comparison of a
             // `Meters` with itself, which the capability is.
             let at_self = crate::capability::Kind::from_derive(&name.text).is_none()
-                || crate::capability::compares_with_self(trait_arguments, &implementation.owner);
+                || crate::resolve::derive::compares_with_self(
+                    trait_arguments,
+                    &implementation.owner,
+                );
             if at_self {
                 impls.insert((name.text.clone(), *definition));
                 impl_bounds

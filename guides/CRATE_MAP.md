@@ -476,7 +476,7 @@ accessor.
 | `host`, `host::facade`, `host::runtime` | `host::image::Held` (fields of the registry, the facade and the runtime registry) | inversion: the runtime's `host::Source` trait object, which `rawr-package`'s `host::image` fills | 9 |
 | `host::runtime` (`Registry.imported_receipt`) | `package::import::runner::account::Receipt` | done: the field holds `Keep` (D1170.7) | 8 |
 | `host` (`ImportAllocation::support_owner`) | `package::import::runner::account::support::Owner` | done: it returns `Option<Keep>` (D1170.7) | 8 |
-| `capability` | `resolve::{item, std_path, type_ref, Error, Expansion, LocatedError, attribute::unknown, full_type_name}`, `package::{expansion_path, snapshot::Snapshot}` | move up: derive resolution goes to `resolve::derive` | 8 |
+| `capability` | `resolve::{item, std_path, type_ref, Error, Expansion, LocatedError, attribute::unknown, full_type_name}`, `package::{expansion_path, snapshot::Snapshot}` | done: derive resolution (`resolve`, `Request`, `Derive`, `Loaded`, `Expanded`, `type_supports`, `compares_with_self`, `builtin_supports`) and its tests are `resolve::derive`; `capability` keeps `Kind`, `Set` and `Fingerprint`, and `Set` gained `BitOrAssign` and `BitAnd` | 8 |
 | `item` | `signature::Fingerprint` | none: runtime | — |
 | `island` | `reload::installation::Bootstrap` | inversion: `publish` takes the runtime parts of a bootstrap (proof bundle) | 8 |
 | `island` | `reload::{Generation, Candidate}` (`refusal`) | move up to `rawr-package` | 8 |

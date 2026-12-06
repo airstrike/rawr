@@ -345,7 +345,7 @@ pub struct Graph {
     /// Each crate derive whose expansion was loaded beside its item, by the
     /// derive's source and span: the macro the expansion came from (#593)
     /// and the helper attributes it declares (#2516).
-    expanded: BTreeMap<(source::Id, Span), crate::capability::Loaded>,
+    expanded: BTreeMap<(source::Id, Span), crate::resolve::derive::Loaded>,
     /// Each item whose kept expansion is of its text before an edit
     /// (#1040), with the derives that are due again.
     #[cfg(feature = "rust-import")]
@@ -1538,7 +1538,7 @@ impl Graph {
     /// Each crate derive whose expansion was loaded beside its item, by the
     /// derive's source and span as written: the macro it came from and the
     /// helper attributes it declares.
-    pub(crate) fn expanded(&self) -> crate::capability::Expanded {
+    pub(crate) fn expanded(&self) -> crate::resolve::derive::Expanded {
         self.expanded
             .iter()
             .map(|(&(source, span), loaded)| {
@@ -1641,7 +1641,7 @@ struct Builder<'a> {
     /// Those macros' definitions as written, which a native module's
     /// copy is built with.
     inherited_text: Vec<ImmutableString>,
-    expanded: BTreeMap<(source::Id, Span), crate::capability::Loaded>,
+    expanded: BTreeMap<(source::Id, Span), crate::resolve::derive::Loaded>,
     #[cfg(feature = "rust-import")]
     stale: Vec<rawr_import::expand::Item>,
     /// The kept expansion sources the load read (`load_expansion`).
@@ -3351,7 +3351,7 @@ impl<'a> Builder<'a> {
         self.units.push(Unit { source: id, parsed });
         self.expanded.insert(
             (item_source, derived.attribute),
-            crate::capability::Loaded { resolved, helpers },
+            crate::resolve::derive::Loaded { resolved, helpers },
         );
         Ok(())
     }

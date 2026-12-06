@@ -478,12 +478,12 @@ impl<'a> Parser<'a> {
             Ty::ProfileMapper { .. } => false,
             #[cfg(feature = "rust-import")]
             Ty::ProfileMessage { payload, .. } => self.type_provides(&payload, capability),
-            Ty::Bool => crate::capability::builtin_supports("bool", capability),
-            Ty::Char => crate::capability::builtin_supports("char", capability),
-            Ty::Int(_) => crate::capability::builtin_supports("i64", capability),
-            Ty::Float(_) => crate::capability::builtin_supports("f64", capability),
+            Ty::Bool => crate::resolve::derive::builtin_supports("bool", capability),
+            Ty::Char => crate::resolve::derive::builtin_supports("char", capability),
+            Ty::Int(_) => crate::resolve::derive::builtin_supports("i64", capability),
+            Ty::Float(_) => crate::resolve::derive::builtin_supports("f64", capability),
             Ty::String | Ty::UnsizedStr | Ty::Str => {
-                crate::capability::builtin_supports("String", capability)
+                crate::resolve::derive::builtin_supports("String", capability)
             }
             // A range is an iterator where its element steps.
             range @ (Ty::InclusiveRange(_)
@@ -493,14 +493,16 @@ impl<'a> Parser<'a> {
             | Ty::OpenRange(..)) => self
                 .range_provides(&range, capability)
                 .expect("a range type has std's range parts"),
-            Ty::ParseError(error) => crate::capability::builtin_supports(error.name(), capability),
+            Ty::ParseError(error) => {
+                crate::resolve::derive::builtin_supports(error.name(), capability)
+            }
             // `fmt::Arguments<'_>` is `Copy` and writes its text.
             Ty::Arguments => matches!(
                 capability,
                 capability::Kind::Clone | capability::Kind::Copy | capability::Kind::Debug
             ),
-            Ty::Ordering => crate::capability::builtin_supports("Ordering", capability),
-            Ty::Time(time) => crate::capability::builtin_supports(time.name(), capability),
+            Ty::Ordering => crate::resolve::derive::builtin_supports("Ordering", capability),
+            Ty::Time(time) => crate::resolve::derive::builtin_supports(time.name(), capability),
             // A borrow is neither `Send` nor `'static` by rawr's facts.
             Ty::Reference { .. } => false,
             // Maps and sets are `Send` and `'static` as their keys and

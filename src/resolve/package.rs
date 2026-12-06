@@ -239,7 +239,7 @@ struct Resolver<'a> {
     /// ([`Resolver::write_trait_names`]).
     trait_spellings: BTreeSet<ImmutableString>,
     /// Each crate derive whose expansion the graph loaded (#593).
-    expanded: crate::capability::Expanded,
+    expanded: crate::resolve::derive::Expanded,
     /// The marked types of a native root that rawr's copy of the crate
     /// mirrors, by their package and path, each with its Rust path from
     /// the crate's name (`Graph::island_mirrors`, #1249).
@@ -6826,11 +6826,11 @@ fn finish_definitions(
     declarations: Vec<type_def::Declaration>,
     items: &[item::Shell],
     host: &crate::host::Registry,
-    expanded: &crate::capability::Expanded,
+    expanded: &crate::resolve::derive::Expanded,
     went_past: bool,
 ) -> Result<Vec<type_def::Definition>, LocatedError> {
     let mut schemas = BTreeMap::new();
-    let capabilities = crate::capability::resolve(items, host, expanded)?;
+    let capabilities = crate::resolve::derive::resolve(items, host, expanded)?;
     for shell in items {
         match &shell.kind {
             item::Kind::Struct(item) => {

@@ -5,6 +5,7 @@ pub(crate) mod block;
 pub(crate) mod borrowck;
 pub mod compile;
 mod default_check;
+pub(crate) mod derive;
 mod error;
 pub(crate) mod extern_prelude;
 pub(crate) mod forced_trim;
@@ -1373,7 +1374,7 @@ impl Symbols {
     ) -> Result<Vec<type_def::Definition>, LocatedError> {
         let mut schemas = BTreeMap::new();
         let capabilities =
-            crate::capability::resolve(items, host, &crate::capability::Expanded::new())?;
+            crate::resolve::derive::resolve(items, host, &crate::resolve::derive::Expanded::new())?;
 
         for shell in items {
             match &shell.kind {
