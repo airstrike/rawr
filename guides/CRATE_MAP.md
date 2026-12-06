@@ -206,8 +206,12 @@ what moved down), `method`, `layer`, `splice`, `project` (without
 `frontmatter` and `cargo::features`). `resolve::native` and
 `resolve::record` stay in `resolve` (D1170.3). `Program.native` holds a
 `native::Capture`, about 10 signatures in `resolve` and `type_ref` name
-`native::Site`, and `Instances.natives` holds `record::Native`, which the
-lowering reads.
+`native::Site`, and `Program.natives` holds `record::Native`, which the
+lowering reads. The lowering reads `Program`, `Script` and `Namespace`
+through borrowing accessors, and adds a program's instances and reveals
+its opaque outputs only through `resolve::instantiation` (D1178); the
+instance tables are the lowering's (`lower_nominal::instances`), beside the
+program in `Revealed`.
 
 **Symbols it gains.**
 

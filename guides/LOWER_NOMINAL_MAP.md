@@ -97,7 +97,8 @@ Modules are named by their symbols; line numbers drift.
 
 | Module | Concern | Symbols |
 |---|---|---|
-| `imported` | crate instantiation | `imported`, `reveal` and their helpers |
+| `imported` | crate instantiation | `imported`, `Revealed`, `reveal` and their helpers |
+| `instances` | the instance tables the reveal fills (D1178) | `Instances`, `Instance`, `Selections`, `InstanceTraitBound`, `ImplInstance`, `Demanded` |
 | `surface` | crate surface types | `imported_surface_type`, `instance_surface_type`, `ImportedUse` |
 | `host_signature` | crate signatures at a call | `select_host_signature_form`, `instantiate_host_signature`, `instantiate_host_type` |
 | `host_call` | crate calls, values and fields | `parse_host_method`, `call_host_function`, `parse_host_macro`, `read_imported_field`, `ImportedContext` |
