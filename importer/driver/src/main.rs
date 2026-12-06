@@ -80,7 +80,7 @@ mod attempt_protocol;
 const PLAN_SCHEMA: u32 = 10;
 // One number in four places: `compiler.rs`, the importer's
 // `src/cargo/toolchain.rs` (`SUPPORTED_PROBE_PROTOCOL`) and
-// `src/extract/protocol.rs` (`SCHEMA`) move with it.
+// `src/extract.rs` (`PROTOCOL`) move with it.
 const PROTOCOL_SCHEMA: u32 = 122;
 /// The commit of the nightly this driver was built with, which it reads
 /// metadata of and names in its version.

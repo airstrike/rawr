@@ -1858,7 +1858,7 @@ impl Context {
     fn fixture_with_universe_proof(universe: Option<[u8; 32]>, proof: Option<[u8; 32]>) -> Self {
         Self {
             graph_schema: 1,
-            probe_schema: crate::extract::protocol::SCHEMA,
+            probe_schema: crate::extract::PROTOCOL,
             canonicalizer: CANONICALIZER_VERSION,
             metadata: [6; 32],
             build_unit: [9; 32],

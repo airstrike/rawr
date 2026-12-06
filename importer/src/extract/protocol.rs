@@ -12,9 +12,8 @@ std::thread_local! {
     static ACCOUNTED_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The driver's `PROTOCOL_SCHEMA` (`driver/src/{main, compiler}.rs`) and
-/// `cargo/toolchain.rs`'s `SUPPORTED_PROBE_PROTOCOL` are the same number.
-pub(crate) const SCHEMA: u32 = 122;
+/// The extraction protocol a probe document names ([`super::PROTOCOL`]).
+pub(crate) const SCHEMA: u32 = super::PROTOCOL;
 
 #[cfg(all(test, feature = "rustc-driver"))]
 #[test]

@@ -85,7 +85,7 @@ const REQUIRED_COMPONENTS: [&str; 2] = ["rustc-dev", "rust-src"];
 #[cfg(feature = "rustc-driver")]
 const SUPPORTED_PLAN_SCHEMA: u32 = 10;
 // The driver's `PROTOCOL_SCHEMA` (`driver/src/{main, compiler}.rs`) and
-// `extract/protocol.rs`'s `SCHEMA` are the same number.
+// `extract::PROTOCOL` are the same number.
 const SUPPORTED_PROBE_PROTOCOL: u32 = 122;
 const SUPPORTED_UNIT_SCHEMA: u32 = 1;
 const SUPPORTED_GRAPH_SCHEMA: u32 = 1;

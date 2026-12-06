@@ -148,7 +148,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // generic bodies make (D1157.1). Schema 120 reads each function of a
 // crate's generic trait impl for a demanded type, as `From::from` of
 // `impl<M, T> From<Text<T>> for Element<M, T>` (D1158.2, D1159). `main.rs`,
-// the importer's `src/cargo/toolchain.rs` and `src/extract/protocol.rs`
+// the importer's `src/cargo/toolchain.rs` and `src/extract.rs` (`PROTOCOL`)
 // hold the same number and move with it. Schema 122 writes each elaborated supertrait of a crate's
 // trait by its crate and definition path, whichever crate extracts it.
 const PROTOCOL_SCHEMA: u32 = 122;

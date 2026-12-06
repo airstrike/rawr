@@ -22,8 +22,8 @@ pub enum Error {
 }
 
 impl Error {
-    /// Whether a cache entry this step read went stale before it was used
-    /// (`crate::Error::is_stale`), so the run prepares again (#613).
+    /// Whether a cache entry this step read went stale before it was used,
+    /// so the run prepares again (#613).
     #[must_use]
     pub fn is_stale(&self) -> bool {
         match self {
