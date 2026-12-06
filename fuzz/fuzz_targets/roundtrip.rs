@@ -85,7 +85,7 @@ fn outcome(
 
 fuzz_target!(|source: String| {
     let engine = engine();
-    let Ok(ast) = engine.compile(&source) else {
+    let Ok(ast) = rawr_package::Compiler::new(&engine).compile(&source) else {
         return;
     };
 

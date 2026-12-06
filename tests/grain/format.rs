@@ -46,7 +46,7 @@ fn run(engine: &Engine, program: Program) -> Outcome {
 
 fn run_stock(engine: &Engine, source: &str) -> Outcome {
     let mut scope = Scope::new();
-    let ast = engine.compile(source).expect("corpus scripts parse");
+    let ast = rawr_package::Compiler::new(engine).compile(source).expect("corpus scripts parse");
     let result = engine.eval_ast_with_scope::<Dynamic>(&mut scope, &ast);
 
     snapshot(&scope, result)
@@ -57,7 +57,7 @@ fn writable(engine: &Engine) -> Vec<(&'static str, &'static str, Vec<u8>)> {
     corpus::CASES
         .iter()
         .filter_map(|case| {
-            let ast = engine.compile(case.source).ok()?;
+            let ast = rawr_package::Compiler::new(engine).compile(case.source).ok()?;
             let bytes = Compiler::new().compile(&ast).write().ok()?;
             Some((case.name, case.source, bytes))
         })
@@ -171,7 +171,7 @@ fn a_golden_artifact_written_by_an_older_build_still_runs() {
     {
         let engine = corpus::engine();
         let source = std::fs::read_to_string(GOLDEN_SOURCE).expect("the golden source is checked in");
-        let ast = engine.compile_with_scope(&golden_scope(), &source).expect("the golden source must parse");
+        let ast = rawr_package::Compiler::new(&engine).compile_with_scope(&golden_scope(), &source).expect("the golden source must parse");
         let program = Compiler::new().compile(&ast);
         assert_eq!(program.residual_count(), 0, "the golden source must lower whole, or the artifact covers less than it claims: {:?}", program.first_unsupported(),);
 
@@ -282,7 +282,7 @@ fn a_chain_rooted_at_a_name_survives_the_round_trip() {
 
     let mut checked = Scope::new();
     seed(&mut checked);
-    let ast = engine.compile_with_scope(&checked, source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile_with_scope(&checked, source).expect("must compile");
     let program = Compiler::new().compile(&ast);
     assert_eq!(program.residual_count(), 0, "the chain must lower");
     let bytes = program.write().expect("must be writable");
@@ -324,7 +324,7 @@ fn refusing_to_write_names_the_construct_responsible() {
         // Nor is a pattern taking an `Option` apart, which lowers to a switch.
         ("let o = Some(3); if let Some(x) = o { x } else { 0 }", "switch"),
     ] {
-        let ast = engine.compile(source).expect("must compile");
+        let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
         let program = Compiler::new().compile(&ast);
 
         assert!(program.residual_count() > 0, "{source:?} must still fragment, or this test has gone stale",);
@@ -356,7 +356,7 @@ fn script_functions_survive_the_round_trip() {
         // than an error, so there is nothing left here to compare.
         "fn bad(x: i64) -> i64 { x / 0 } bad(1)",
     ] {
-        let ast = engine.compile(source).expect("must compile");
+        let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
         let program = Compiler::new().compile(&ast);
         assert!(!program.functions().is_empty(), "{source:?} must compile its functions, not leave them to the walker",);
 
@@ -387,7 +387,7 @@ fn sample(engine: &Engine) -> Vec<u8> {
     );
     let mut scope = Scope::new();
     scope.push("w", corpus::Widget::default());
-    let ast = engine.compile_with_scope(&scope, &source).expect("must compile");
+    let ast = rawr_package::Compiler::new(engine).compile_with_scope(&scope, &source).expect("must compile");
     Compiler::new().compile(&ast).write().expect("the sample must be writable")
 }
 
@@ -508,7 +508,7 @@ fn a_stripped_program_reports_an_address_the_host_can_resolve() {
     let source = "let mut w = widget(1);\nbump(w);\nbump_then_fail(w)";
 
     // Host: compile, split.
-    let ast = engine.compile(source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
     let full = Compiler::new().compile(&ast);
     let expected = run_stock(&engine, source);
     let (shipped, table) = full.write_stripped().expect("must be writable");
@@ -545,8 +545,8 @@ fn a_stripped_program_reports_an_address_the_host_can_resolve() {
 fn a_table_from_a_different_program_is_refused() {
     let engine = corpus::engine();
 
-    let short = Compiler::new().compile(&engine.compile("let a: i64 = 1; a + 1").unwrap());
-    let long = Compiler::new().compile(&engine.compile("let mut a: i64 = 1; while a < 9 { a += 1; } a").unwrap());
+    let short = Compiler::new().compile(&rawr_package::Compiler::new(&engine).compile("let a: i64 = 1; a + 1").unwrap());
+    let long = Compiler::new().compile(&rawr_package::Compiler::new(&engine).compile("let mut a: i64 = 1; while a < 9 { a += 1; } a").unwrap());
 
     let (_, long_table) = long.write_stripped().expect("must be writable");
     let (short_bytes, _) = short.write_stripped().expect("must be writable");
@@ -576,7 +576,7 @@ fn stripping_positions_shrinks_the_artifact() {
     let mut tables = 0usize;
 
     for (name, _, full) in writable(&engine) {
-        let ast = engine.compile(corpus::CASES.iter().find(|c| c.name == name).unwrap().source);
+        let ast = rawr_package::Compiler::new(&engine).compile(corpus::CASES.iter().find(|c| c.name == name).unwrap().source);
         let program = Compiler::new().compile(&ast.unwrap());
         let (stripped, table) = program.write_stripped().expect("must be writable");
 

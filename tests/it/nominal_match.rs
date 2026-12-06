@@ -818,10 +818,11 @@ fn nominal_pattern_walk_positions_and_hashes_retain_the_private_proof() {
 #[test]
 #[cfg(feature = "grain")]
 fn grain_preserves_nominal_matches_as_ast_residuals() {
-    use rawr_runtime::grain::{Compiler, Vm};
+    use rawr_runtime::grain;
+    use rawr_runtime::grain::Vm;
 
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Value(i64) }
@@ -830,7 +831,7 @@ fn grain_preserves_nominal_matches_as_ast_residuals() {
             "#,
         )
         .unwrap();
-    let program = Compiler::new().compile(&ast);
+    let program = grain::Compiler::new().compile(&ast);
 
     assert!(program.residual_count() > 0);
     assert_eq!(Vm::new(&engine).eval(&program).unwrap().as_int().unwrap(), 42);
@@ -839,8 +840,9 @@ fn grain_preserves_nominal_matches_as_ast_residuals() {
 #[test]
 #[cfg(feature = "grain")]
 fn grain_links_nominal_support_for_fully_lowered_wildcards() {
+    use rawr_runtime::grain;
+    use rawr_runtime::grain::Vm;
     use rawr_runtime::grain::format::WriteError;
-    use rawr_runtime::grain::{Compiler, Vm};
 
     let engine = Engine::new();
     for source in [
@@ -858,8 +860,8 @@ fn grain_links_nominal_support_for_fully_lowered_wildcards() {
             }
         "#,
     ] {
-        let ast = engine.compile(source).unwrap();
-        let program = Compiler::new().compile(&ast);
+        let ast = Compiler::new(&engine).compile(source).unwrap();
+        let program = grain::Compiler::new().compile(&ast);
 
         assert_eq!(Vm::new(&engine).eval(&program).unwrap().as_int().unwrap(), 42);
         assert!(matches!(program.write(), Err(WriteError::HasCompilerSupport)), "nominal support must be an explicit artifact boundary: {:?}", program.write());
@@ -869,11 +871,12 @@ fn grain_links_nominal_support_for_fully_lowered_wildcards() {
 #[test]
 #[cfg(feature = "grain")]
 fn grain_wildcard_match_rejects_stale_nested_schema() {
-    use rawr_runtime::grain::{Compiler, Vm};
+    use rawr_runtime::grain;
+    use rawr_runtime::grain::Vm;
 
     let engine = Engine::new();
-    let stale = engine.eval::<Dynamic>("enum Message { Value(i64) } Message::Value(42)").unwrap();
-    let ast = engine
+    let stale = Compiler::new(&engine).eval::<Dynamic>("enum Message { Value(i64) } Message::Value(42)").unwrap();
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Value(bool) }
@@ -883,7 +886,7 @@ fn grain_wildcard_match_rejects_stale_nested_schema() {
             "#,
         )
         .unwrap();
-    let program = Compiler::new().compile(&ast);
+    let program = grain::Compiler::new().compile(&ast);
 
     let error = Vm::new(&engine).call_fn::<i64>(&mut Scope::new(), &program, "inspect", (stale,)).unwrap_err();
 

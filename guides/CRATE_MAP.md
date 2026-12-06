@@ -848,11 +848,11 @@ All four were fixed in Phase 10's move commit.
 The wasm32 command passed at Phase 10 with `-p rawr-runtime`, at
 Phase 12 with `-p rawr-runtime -p rawr-resolve`, at Phase 13 with
 `-p rawr-runtime -p rawr-resolve -p rawr-lower`, and at Phase 14 with
-`-p rawr-package` too, building no rawr-import. At Phase 14 the
-runtime's grain command passed. rawr's grain targets (`tests/grain`,
-`tests/it/nominal_match.rs`'s grain tests) and the fuzz targets fail to
-compile: they call `Engine::compile`, `eval_with_scope` and
-`run_with_scope`, which left `Engine` at Phase 7.
+`-p rawr-package` too, building no rawr-import. After Phase 14 all three
+commands pass. rawr's grain targets (`tests/grain`,
+`tests/it/nominal_match.rs`'s grain tests) and the fuzz targets compile
+through `rawr_package::Compiler`, since `Engine::compile`,
+`eval_with_scope` and `run_with_scope` left `Engine` at Phase 7 (D1169.7).
 
 - **wasm32.**
   `RUSTFLAGS='--cfg getrandom_backend="wasm_js"' cargo check -p rawr-web --target wasm32-unknown-unknown`
@@ -863,7 +863,7 @@ compile: they call `Engine::compile`, `eval_with_scope` and
   Phase 10, `cargo check -p rawr-runtime --features grain --all-targets`.
 - **fuzz.** `cargo check --manifest-path fuzz/Cargo.toml` with its own
   `CARGO_TARGET_DIR`. The fuzz crate is its own workspace. From Phase 14
-  it depends on `rawr-runtime` alone.
+  it depends on `rawr-runtime` and `rawr-package`.
 
 ## Decided placements
 

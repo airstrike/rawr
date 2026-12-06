@@ -180,7 +180,7 @@ fn allocation_footprint() {
     let engine = Engine::new();
 
     let engine_cost = measure(Engine::new);
-    let ast = measure(|| engine.compile(SCRIPT).expect("script must compile"));
+    let ast = measure(|| rawr_package::Compiler::new(&engine).compile(SCRIPT).expect("script must compile"));
     let program = measure(|| Compiler::new().compile(&ast.value));
 
     let source_bytes = SCRIPT.len() as isize;
@@ -215,7 +215,7 @@ fn allocation_footprint() {
     for repeats in [1usize, 4, 16] {
         let source = LOADABLE.repeat(repeats);
 
-        let tree = measure(|| engine.compile(&source).expect("must compile"));
+        let tree = measure(|| rawr_package::Compiler::new(&engine).compile(&source).expect("must compile"));
         let program = Compiler::new().compile(&tree.value);
         assert_eq!(program.residual_count(), 0, "LOADABLE must lower completely, or this measures the walker",);
 

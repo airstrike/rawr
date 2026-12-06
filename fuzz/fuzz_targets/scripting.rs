@@ -1,4 +1,5 @@
 #![no_main]
+use rawr_package::Compiler;
 use rawr_runtime::{Dynamic, Engine, OptimizationLevel};
 
 use arbitrary::Arbitrary;
@@ -49,7 +50,7 @@ fuzz_target!(|ctx: Ctx| {
         scope.set_or_push(var_name, value);
     }
 
-    match engine.eval_with_scope::<Dynamic>(&mut scope, &script) {
+    match Compiler::new(&engine).eval_with_scope::<Dynamic>(&mut scope, &script) {
         Ok(val) => {
             if val.is_array() {
                 _ = black_box(val.clone().into_array().unwrap());

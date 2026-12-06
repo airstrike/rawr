@@ -23,7 +23,7 @@ use rawr_runtime::{Dynamic, Engine, EvalAltResult, Scope};
 const SPIN: &str = "loop { }";
 
 fn run_vm(engine: &Engine, source: &str) -> Result<Dynamic, Box<EvalAltResult>> {
-    let ast = engine.compile(source).expect("must compile");
+    let ast = rawr_package::Compiler::new(engine).compile(source).expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     assert_eq!(program.residual_count(), 0, "{source:?} must be fully lowered, or this tests rawr rather than the VM",);
@@ -81,7 +81,7 @@ fn a_loop_with_its_tick_removed_still_hits_the_limit() {
     let mut engine = Engine::new();
     engine.set_max_operations(10_000);
 
-    let ast = engine.compile(SPIN).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile(SPIN).expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     // Where the tick sits inside the code, and what the code looks like, so the
@@ -111,7 +111,7 @@ fn the_walker_agrees_the_loop_is_stopped() {
     let mut engine = Engine::new();
     engine.set_max_operations(10_000);
 
-    let ast = engine.compile(SPIN).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile(SPIN).expect("must compile");
     let err = engine.eval_ast_with_scope::<Dynamic>(&mut Scope::new(), &ast).expect_err("rawr must stop it too");
 
     assert!(matches!(*err, EvalAltResult::ErrorTooManyOperations(..)), "expected ErrorTooManyOperations, got {err:?}",);
@@ -132,7 +132,7 @@ fn interpolation_respects_the_string_limit() {
     engine.set_max_string_size(16);
 
     let source = r#"let a = "0123456789"; format!("{a}{a}{a}")"#;
-    let ast = engine.compile(source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
     let program = Compiler::new().compile(&ast);
     assert_eq!(program.residual_count(), 0, "must be lowered, not walked");
 
@@ -151,7 +151,7 @@ fn ticking_does_not_disturb_a_bounded_loop() {
     engine.set_max_operations(10_000);
 
     let source = "let mut i: i64 = 0; loop { i += 1; if i > 100 { break i; } }";
-    let ast = engine.compile(source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
 
     let program = Compiler::new().compile(&ast);
     let vm = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program).expect("bounded loop must finish");

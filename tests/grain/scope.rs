@@ -51,7 +51,7 @@ fn agree(source: &str, build: impl Fn(&mut Scope), lowered: bool) {
 fn agree_with(engine: &Engine, source: &str, build: impl Fn(&mut Scope), lowered: bool) {
     let mut checked = Scope::new();
     build(&mut checked);
-    let ast = engine.compile_with_scope(&checked, source).expect("must compile");
+    let ast = rawr_package::Compiler::new(engine).compile_with_scope(&checked, source).expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     assert_eq!(program.residual_count() == 0, lowered, "{source:?} fragments: {:?}", program.first_unsupported(),);
@@ -220,7 +220,7 @@ fn a_caller_constant_can_be_read_but_not_assigned() {
     let mut scope = Scope::new();
     constant(&mut scope);
     for source in ["mode = 2; mode", "mode += 1; mode"] {
-        let err = engine.compile_with_scope(&scope, source).expect_err("a constant is not assignable");
+        let err = rawr_package::Compiler::new(&engine).compile_with_scope(&scope, source).expect_err("a constant is not assignable");
         assert!(err.to_string().contains("immutable"), "{source:?}: {err}");
     }
 }
@@ -230,7 +230,7 @@ fn a_caller_constant_can_be_read_but_not_assigned() {
 #[test]
 fn a_script_function_name_is_not_a_variable() {
     let engine = corpus::engine();
-    let ast = engine.compile("fn helper() -> i64 { 1 } let f = helper; f()").expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile("fn helper() -> i64 { 1 } let f = helper; f()").expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     assert!(
@@ -255,7 +255,7 @@ fn a_closure_pointer_is_late_bound() {
     let engine = corpus::engine();
     let source = "let f = |x: i64| x + 1; f";
 
-    let ast = engine.compile(source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
     let program = Compiler::new().compile(&ast);
     assert_eq!(program.residual_count(), 0, "the closure must lower");
 
@@ -276,7 +276,9 @@ fn a_closure_pointer_is_late_bound() {
 #[test]
 fn a_compiled_function_can_be_called_by_name() {
     let engine = corpus::engine();
-    let ast = engine.compile(r#"fn add(a: i64, b: i64) -> i64 { a + b } fn boom() -> i64 { panic!("7") } 0"#).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine)
+        .compile(r#"fn add(a: i64, b: i64) -> i64 { a + b } fn boom() -> i64 { panic!("7") } 0"#)
+        .expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     let mut vm = Vm::new(&engine);
@@ -311,7 +313,9 @@ fn a_compiled_function_can_be_called_by_name() {
 #[test]
 fn call_fn_mirrors_the_engines() {
     let engine = corpus::engine();
-    let ast = engine.compile("fn add(a: i64, b: i64) -> i64 { a + b } let marker: i64 = 10; 0").expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine)
+        .compile("fn add(a: i64, b: i64) -> i64 { a + b } let marker: i64 = 10; 0")
+        .expect("must compile");
     let program = Compiler::new().compile(&ast);
 
     let mut vm = Vm::new(&engine);
@@ -368,7 +372,7 @@ fn the_compiler_says_whether_a_program_makes_function_pointers() {
         ("fn t(x: i64) -> i64 { x } fn apply(f: fn(i64) -> i64) -> i64 { f(1) } apply(t)", true),
         ("let a = vec![1, 2]; a.iter().map(|x| x + 1).collect::<Vec<i64>>()", true),
     ] {
-        let ast = engine.compile(source).expect("must compile");
+        let ast = rawr_package::Compiler::new(&engine).compile(source).expect("must compile");
         let program = Compiler::new().compile(&ast);
         assert_eq!(program.makes_fn_pointers(), expected, "for {source:?}",);
 
@@ -390,7 +394,7 @@ fn a_program_reading_caller_state_can_be_written() {
     scope.push("brightness", 5 as INT);
     scope.push("mode", "chase".to_string());
 
-    let ast = engine.compile_with_scope(&scope, source).expect("must compile");
+    let ast = rawr_package::Compiler::new(&engine).compile_with_scope(&scope, source).expect("must compile");
     let program = Compiler::new().compile(&ast);
     let bytes = program.write().expect("must be writable");
 

@@ -3,6 +3,7 @@ use std::{hint::black_box, time::Instant};
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
+use rawr_package::Compiler;
 use rawr_runtime::{
     serde::{from_dynamic, to_dynamic},
     Dynamic, Engine, OptimizationLevel, Scope,
@@ -96,7 +97,7 @@ fuzz_target!(|ctx: Ctx| {
     if let Ok(dynamic) = to_dynamic(ctx.all_types) {
         scope.push_dynamic("x", dynamic);
     }
-    match engine.run_with_scope(&mut scope, &script) {
+    match Compiler::new(&engine).run_with_scope(&mut scope, &script) {
         Ok(_) => {
             if let Some(value) = scope.get_value::<Dynamic>("x") {
                 let _: Result<AllTypes, _> = black_box(from_dynamic(&value));

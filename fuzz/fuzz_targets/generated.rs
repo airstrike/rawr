@@ -99,7 +99,7 @@ fn outcome(scope: &Scope, result: RawrOutcome) -> Option<String> {
 /// compare — it did not parse, the walker did not survive it, or a limit
 /// decided it.
 fn compare(engine: &Engine, source: &str) -> Option<(String, String)> {
-    let ast = engine.compile(source).ok()?;
+    let ast = rawr_package::Compiler::new(engine).compile(source).ok()?;
 
     let mut walker_scope = Scope::new();
     let walked = walk(engine, &ast, &mut walker_scope)?;
