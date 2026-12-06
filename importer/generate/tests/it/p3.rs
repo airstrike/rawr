@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rawr_import::cargo::config::{Dependency, Environment};
 use rawr_import::classify::representability::Representability;
@@ -35,7 +35,7 @@ pub fn generated_at(
 ) -> rawr_import::runner::Manifest<rawr_import::runner::Generated, ()> {
     request_at(root, SNAPSHOT_SOURCE, Surface::Complete)
         .0
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the deterministic generated manifest seals")
 }
 
@@ -261,14 +261,9 @@ where
             proof,
             rawr_import::node::Evaluated::fixture(profile, chain.clone()),
             revision,
-            rawr_import::bridge::generate::VERSION,
+            rawr_import_generate::VERSION,
         ),
-        None => demand.request(
-            proof,
-            profile,
-            revision,
-            rawr_import::bridge::generate::VERSION,
-        ),
+        None => demand.request(proof, profile, revision, rawr_import_generate::VERSION),
     }
     .expect("the exact generation request seals");
     (request, snapshot_transport_with(&entry, source))
@@ -366,13 +361,7 @@ fn request(root: &Path, limits: &rawr_import::cargo::Limits) -> rawr_import::car
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P3 environment is sealable");
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let importer = if manifest.ends_with("importer") {
-        manifest
-    } else {
-        manifest.join("../importer")
-    };
-    let fixture = fs::canonicalize(importer.join("tests/fixtures/symbolic-api"))
+    let fixture = fs::canonicalize(crate::shared::fixtures().join("symbolic-api"))
         .expect("the immutable symbolic fixture exists");
     rawr_import::cargo::Request::builder(root, &root.join("target/rawr/cache"), limits)
         .expect("the limits-bound request builder seals")

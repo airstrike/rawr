@@ -155,8 +155,9 @@ impl Native {
     }
 
     /// How many scopes keep this decoded metadata alive.
-    #[cfg(test)]
-    pub(crate) fn owners(&self) -> usize {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn owners(&self) -> usize {
         Arc::strong_count(&self.inner)
     }
 

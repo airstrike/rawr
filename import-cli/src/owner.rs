@@ -1031,8 +1031,7 @@ fn session(
                         };
                         let (request, snapshot) = miss.into_parts();
                         let record = request.kept().ok();
-                        let generated =
-                            request.generate(rawr_import::bridge::generate::generator());
+                        let generated = request.generate(rawr_import_generate::generator());
                         // A running `main` whose save needs only adapters
                         // its build lacks grows a piece into its runner
                         // and takes the save in place (D1149).
@@ -1769,7 +1768,7 @@ fn prepare_on_lane(
             }
             None => {
                 let record = request.kept().ok();
-                let generated = match request.generate(rawr_import::bridge::generate::generator()) {
+                let generated = match request.generate(rawr_import_generate::generator()) {
                     Ok(generated) => generated,
                     Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
                     Err(error) => return Err(framework(error, source.clone()).into()),

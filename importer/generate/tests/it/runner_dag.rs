@@ -262,7 +262,7 @@ fn execute_runner(project: &std::path::Path, snapshot: u8, start: bool) -> Count
             snapshot,
             supervisor.revision().expect("the runner revision seals"),
             &rawr_import::cargo::Limits::standard(),
-            rawr_import::bridge::generate::VERSION,
+            rawr_import_generate::VERSION,
         )
         .expect("the lifecycle-owner fixture request seals");
         execute_request(
@@ -282,7 +282,7 @@ fn execute_runner(project: &std::path::Path, snapshot: u8, start: bool) -> Count
             snapshot,
             supervisor.revision().expect("the runner revision seals"),
             &rawr_import::cargo::Limits::standard(),
-            rawr_import::bridge::generate::VERSION,
+            rawr_import_generate::VERSION,
         )
         .expect("the generated-owner fixture request seals");
         execute_request(
@@ -309,7 +309,7 @@ fn execute_request<B: rawr_import::surface::Runner>(
     start: bool,
 ) {
     let manifest = request
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the generated-owner fixture materializes");
     let built = manifest
         .build(lane, cache)
@@ -699,12 +699,12 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
         cold_snapshot,
         supervisor.revision().expect("the cold revision seals"),
         &rawr_import::cargo::Limits::standard(),
-        rawr_import::bridge::generate::VERSION,
+        rawr_import_generate::VERSION,
     )
     .expect("the cold generated-owner request seals");
     let build = cold_request.build_request_key();
     let generated = cold_request
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the cold generated-owner fixture materializes");
     let built = generated
         .build(&mut lane, &cache)
@@ -734,7 +734,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
             .revision()
             .expect("the revoked hot revision seals"),
         &rawr_import::cargo::Limits::standard(),
-        rawr_import::bridge::generate::VERSION,
+        rawr_import_generate::VERSION,
     )
     .expect("the revoked Rawr-only request seals");
     assert_eq!(aborted_request.build_request_key(), build);
@@ -742,7 +742,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
         .prepare_compile(
             aborted_request,
             aborted_transport,
-            rawr_import::bridge::generate::generator(),
+            rawr_import_generate::generator(),
         )
         .expect("the owner prepares the revocable Rawr-only edit")
     {
@@ -766,7 +766,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
             .revision()
             .expect("the admitted hot revision seals"),
         &rawr_import::cargo::Limits::standard(),
-        rawr_import::bridge::generate::VERSION,
+        rawr_import_generate::VERSION,
     )
     .expect("the admitted Rawr-only request seals");
     assert_eq!(hot_request.build_request_key(), build);
@@ -774,7 +774,7 @@ fn rawr_only_hot_edit_reuses_one_admitted_owner_without_build_work() {
         .prepare_compile(
             hot_request,
             hot_transport,
-            rawr_import::bridge::generate::generator(),
+            rawr_import_generate::generator(),
         )
         .expect("the owner prepares the admitted Rawr-only edit")
     {
@@ -907,7 +907,7 @@ fn identical_runner_restores_from_shared_node_without_cargo() {
 #[test]
 #[ignore = "launched only by the fresh-process full owner DAG proof"]
 fn full_owner_dag_worker() {
-    rawr_import::cargo::resolution::worker::run(Some(rawr_import::bridge::generate::generator()));
+    rawr_import::cargo::resolution::worker::run(Some(rawr_import_generate::generator()));
 }
 
 /// The full owner DAG, the generated runner included, reuses every node in

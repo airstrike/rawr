@@ -282,10 +282,7 @@ impl Object {
     }
 
     /// This object with each of its trait's arguments mapped by `map`.
-    pub(crate) fn try_map<E>(
-        &self,
-        mut map: impl FnMut(&Type) -> Result<Type, E>,
-    ) -> Result<Self, E> {
+    pub fn try_map<E>(&self, mut map: impl FnMut(&Type) -> Result<Type, E>) -> Result<Self, E> {
         let call = match &self.call {
             Some(call) => Some(Box::new(Call {
                 inputs: call.inputs.iter().map(&mut map).collect::<Result<_, _>>()?,

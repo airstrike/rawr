@@ -10,7 +10,7 @@ fn same_surface_hot_admits_and_changed_surface_returns_one_cold_continuation() {
     let (initial, initial_snapshot) =
         p3::dag_request_at(&root, &chain, b"initial body", p3::Surface::Complete);
     let generated = initial
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the initial surface generates");
     let mut lane = crate::shared::lane();
     let built = generated
@@ -32,11 +32,7 @@ fn same_surface_hot_admits_and_changed_surface_returns_one_cold_continuation() {
         p3::Surface::Complete,
     );
     let hot = current
-        .compile(
-            same,
-            same_snapshot,
-            rawr_import::bridge::generate::generator(),
-        )
+        .compile(same, same_snapshot, rawr_import_generate::generator())
         .expect("the same surface hot-admits");
     let rawr_import::process::hot::Outcome::Hit(hot_key) = hot else {
         panic!("the identical bridge surface must not invoke Cargo")
@@ -51,11 +47,7 @@ fn same_surface_hot_admits_and_changed_surface_returns_one_cold_continuation() {
         p3::Surface::First,
     );
     let miss = current
-        .compile(
-            changed,
-            changed_snapshot,
-            rawr_import::bridge::generate::generator(),
-        )
+        .compile(changed, changed_snapshot, rawr_import_generate::generator())
         .expect("surface comparison itself is side-effect free");
     let rawr_import::process::hot::Outcome::Miss(miss) = miss else {
         panic!("a changed adapter table must close the hot gate")
@@ -63,7 +55,7 @@ fn same_surface_hot_admits_and_changed_surface_returns_one_cold_continuation() {
     assert_eq!(current.key(), hot_key);
     let (changed, changed_snapshot) = miss.into_parts();
     let generated = changed
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the sole cold continuation generates");
     let mut lane = crate::shared::lane();
     let changed = generated

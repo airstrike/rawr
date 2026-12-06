@@ -456,7 +456,7 @@ pub struct Constant {
 }
 
 impl Constant {
-    pub(crate) const fn literal(ty: Box<str>, value: Box<str>) -> Self {
+    pub const fn literal(ty: Box<str>, value: Box<str>) -> Self {
         Self { ty, value }
     }
 

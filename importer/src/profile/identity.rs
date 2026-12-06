@@ -23,7 +23,7 @@ impl Identity {
         Self(digest.finalize().into())
     }
 
-    pub(crate) const fn as_bytes(&self) -> &[u8; 32] {
+    pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 
@@ -44,7 +44,7 @@ impl Version {
         Self(version)
     }
 
-    pub(crate) const fn get(self) -> u32 {
+    pub const fn get(self) -> u32 {
         self.0
     }
 

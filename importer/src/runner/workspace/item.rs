@@ -4,7 +4,7 @@
 //! name (`program`).
 
 /// One top-level item of a generated source.
-pub(crate) struct Item<'a> {
+pub struct Item<'a> {
     /// Its text, from the end of the item before it.
     pub(crate) text: &'a str,
     /// The name it declares, or the type its `impl` is for.
@@ -17,13 +17,40 @@ pub(crate) struct Item<'a> {
     pub(crate) implements: Option<String>,
 }
 
+impl<'a> Item<'a> {
+    /// Its text, from the end of the item before it.
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
+        self.text
+    }
+
+    /// The name it declares, or the type its `impl` is for.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Whether it declares its name, where an `impl` names a type declared
+    /// elsewhere.
+    #[must_use]
+    pub const fn declares(&self) -> bool {
+        self.declares
+    }
+
+    /// The last segment of the trait an `impl` implements.
+    #[must_use]
+    pub fn implements(&self) -> Option<&str> {
+        self.implements.as_deref()
+    }
+}
+
 /// The words before an item's keyword: its visibility and qualifiers.
 const QUALIFIERS: [&str; 8] = [
     "pub", "unsafe", "async", "extern", "crate", "super", "in", "self",
 ];
 
 /// The items of `source` in order. Their texts join to `source`.
-pub(crate) fn split(source: &str) -> Vec<Item<'_>> {
+pub fn split(source: &str) -> Vec<Item<'_>> {
     let mut items = Vec::new();
     let mut start = 0;
     let mut depth = 0_usize;

@@ -84,11 +84,11 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
             proof,
             rawr_import::profile::Proof::neutral(),
             revision,
-            rawr_import::bridge::generate::VERSION,
+            rawr_import_generate::VERSION,
         )
         .expect("the concrete request seals");
     let manifest = request
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the concrete runner generates");
     // The runner, its base and a crate of adapters per imported root (#1670).
     let source = manifest

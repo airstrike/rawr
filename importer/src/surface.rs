@@ -8,12 +8,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::contract::{Classified, Contract};
 
-#[doc(hidden)]
-pub(crate) mod adapter;
+pub mod adapter;
 pub mod application;
 pub mod builder;
 pub mod callable;
-#[doc(hidden)]
 pub mod facade;
 pub mod headers;
 pub mod identity;

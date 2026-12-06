@@ -971,31 +971,31 @@ impl EventProjection {
         }
     }
 
-    pub(crate) const fn profile(&self) -> &[u8; 32] {
+    pub const fn profile(&self) -> &[u8; 32] {
         &self.profile
     }
 
-    pub(crate) const fn profile_version(&self) -> u32 {
+    pub const fn profile_version(&self) -> u32 {
         self.profile_version
     }
 
-    pub(crate) const fn profile_rules(&self) -> &[u8; 32] {
+    pub const fn profile_rules(&self) -> &[u8; 32] {
         &self.profile_rules
     }
 
-    pub(crate) const fn profile_source(&self) -> &[u8; 32] {
+    pub const fn profile_source(&self) -> &[u8; 32] {
         &self.profile_source
     }
 
-    pub(crate) const fn profile_projection(&self) -> &[u8; 32] {
+    pub const fn profile_projection(&self) -> &[u8; 32] {
         &self.profile_projection
     }
 
-    pub(crate) const fn source(&self) -> rawr_identity::Definition {
+    pub const fn source(&self) -> rawr_identity::Definition {
         self.source
     }
 
-    pub(crate) const fn target(&self) -> rawr_identity::Definition {
+    pub const fn target(&self) -> rawr_identity::Definition {
         self.target
     }
 

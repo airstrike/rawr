@@ -60,7 +60,7 @@ pub struct Application {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) struct Invocation {
+pub struct Invocation {
     #[serde(with = "crate::hex")]
     pub(crate) identity: [u8; 32],
     #[serde(with = "crate::hex")]
@@ -90,10 +90,54 @@ pub(crate) struct Invocation {
     pub(crate) traits: Box<[Path]>,
 }
 
-pub(crate) type Path = Box<[Box<str>]>;
+pub type Path = Box<[Box<str>]>;
+
+impl Invocation {
+    /// The receiver's ownership at the call.
+    #[must_use]
+    pub const fn ownership(&self) -> ownership::Receiver {
+        self.ownership
+    }
+
+    /// The receiver's native spelling.
+    #[must_use]
+    pub const fn native_receiver(&self) -> &Type {
+        &self.native_receiver
+    }
+
+    /// The inputs' native spellings, in order.
+    #[must_use]
+    pub const fn native_inputs(&self) -> &[Type] {
+        &self.native_inputs
+    }
+
+    /// The output's native spelling.
+    #[must_use]
+    pub const fn native_output(&self) -> &Type {
+        &self.native_output
+    }
+
+    /// The expression the call is made through.
+    #[must_use]
+    pub const fn expression(&self) -> &Expression {
+        &self.expression
+    }
+
+    /// The prelude the call's scope glob-imports, if any.
+    #[must_use]
+    pub const fn prelude(&self) -> Option<&Path> {
+        self.prelude.as_ref()
+    }
+
+    /// The traits the call's scope imports.
+    #[must_use]
+    pub const fn traits(&self) -> &[Path] {
+        &self.traits
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) enum Expression {
+pub enum Expression {
     /// The source value is a place of T, reached through the adapter's &T.
     Method { name: Box<str> },
     /// The source explicitly passed &T to its chosen trait's method.
@@ -102,7 +146,7 @@ pub(crate) enum Expression {
 
 /// A public native spelling proved to denote the exact closed semantic type.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) enum Type {
+pub enum Type {
     Primitive(Box<str>),
     Export { path: Path, arguments: Box<[Type]> },
     Tuple(Box<[Type]>),
@@ -156,10 +200,19 @@ impl Application {
         &self.invocation.call.name
     }
 
-    /// Encode a set of applications for a generated runner.
-    #[doc(hidden)]
-    pub fn encode_all(applications: &[Self]) -> Result<Vec<u8>, super::Error> {
-        serde_json::to_vec(applications).map_err(|_| super::Error::Encoding)
+    /// Encode the applications `invocations` call through, each a sealed
+    /// demand's, for a generated runner. The bytes prove nothing: a runner
+    /// binds each application it decodes to an adapter its demand generated.
+    pub fn encode_all<'a>(
+        invocations: impl IntoIterator<Item = &'a Invocation>,
+    ) -> Result<Vec<u8>, super::Error> {
+        let applications = invocations
+            .into_iter()
+            .map(|invocation| Self {
+                invocation: invocation.clone(),
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_vec(&applications).map_err(|_| super::Error::Encoding)
     }
 
     /// Decode a generated runner's applications. Each must still be bound

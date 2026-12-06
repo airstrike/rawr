@@ -37,11 +37,11 @@ pub struct Plan {
 
 /// Stable private identity for one generated table entry.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub(crate) struct EntryIdentity(#[serde(with = "crate::hex")] [u8; 32]);
+pub struct EntryIdentity(#[serde(with = "crate::hex")] [u8; 32]);
 
 /// The closed Phase-3 operation payload after selecting one structural member.
 #[derive(Deserialize, Serialize)]
-pub(crate) enum Operation {
+pub enum Operation {
     Declaration {
         kind: Declaration,
         parameters: Box<[signature::Parameter]>,
@@ -130,7 +130,7 @@ pub(crate) enum Operation {
 
 /// One fully resolved native call inside a single-invocation builder replay.
 #[derive(Deserialize, Serialize)]
-pub(crate) struct BuilderStep {
+pub struct BuilderStep {
     plan: Plan,
     rawr: super::Origin,
     arguments: Box<[u32]>,
@@ -139,14 +139,14 @@ pub(crate) struct BuilderStep {
 
 /// One compile-time imported function item rooted inside its containing call.
 #[derive(Deserialize, Serialize)]
-pub(crate) struct FunctionItem {
+pub struct FunctionItem {
     position: u32,
     plan: Box<Plan>,
 }
 
 /// One non-authoritative profile event mapper selected at an exact formal.
 #[derive(Clone, Copy, Deserialize, Serialize)]
-pub(crate) struct EventMapper {
+pub struct EventMapper {
     position: u32,
     seal: [u8; 16],
     projection: super::instance::EventProjection,
@@ -154,14 +154,14 @@ pub(crate) struct EventMapper {
 
 /// The exact declaration family for a type-only demanded entry.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) enum Declaration {
+pub enum Declaration {
     Struct,
     Enum,
 }
 
 /// One selected structural field without the rest of its parent declaration.
 #[derive(Deserialize, Serialize)]
-pub(crate) struct Field {
+pub struct Field {
     name: Box<str>,
     index: u32,
     ty: convert::Type,
@@ -366,48 +366,46 @@ impl Plan {
         }
     }
 
-    pub(crate) fn application_invocation(
-        &self,
-    ) -> Option<&crate::surface::application::Invocation> {
+    pub fn application_invocation(&self) -> Option<&crate::surface::application::Invocation> {
         self.application.as_deref()
     }
 
     /// The script's impls that cross with the instance's script types
     /// (D594).
-    pub(crate) fn impls(&self) -> &[crate::surface::instance::ScriptImpl] {
+    pub fn impls(&self) -> &[crate::surface::instance::ScriptImpl] {
         &self.impls
     }
 
-    pub(crate) const fn identity(&self) -> EntryIdentity {
+    pub const fn identity(&self) -> EntryIdentity {
         self.identity
     }
 
-    pub(crate) const fn selector(&self) -> Option<&[u8; 32]> {
+    pub const fn selector(&self) -> Option<&[u8; 32]> {
         self.selector.as_ref()
     }
 
     /// The definition the selector selects in, at any of its paths.
-    pub(crate) const fn definition(&self) -> Option<rawr_identity::Definition> {
+    pub const fn definition(&self) -> Option<rawr_identity::Definition> {
         self.definition
     }
 
-    pub(crate) const fn export(&self) -> &api::Export {
+    pub const fn export(&self) -> &api::Export {
         &self.export
     }
 
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 
-    pub(crate) const fn origin(&self) -> &representability::origin::Set {
+    pub const fn origin(&self) -> &representability::origin::Set {
         &self.origin
     }
 
-    pub(crate) const fn operation(&self) -> &Operation {
+    pub const fn operation(&self) -> &Operation {
         &self.operation
     }
 
-    pub(crate) fn structural_instance(&self) -> &[convert::Type] {
+    pub fn structural_instance(&self) -> &[convert::Type] {
         match &self.operation {
             Operation::StructConstructor { instance, .. }
             | Operation::StructField { instance, .. }
@@ -416,7 +414,7 @@ impl Plan {
         }
     }
 
-    pub(crate) fn builder_steps(&self) -> Option<&[BuilderStep]> {
+    pub fn builder_steps(&self) -> Option<&[BuilderStep]> {
         match &self.operation {
             Operation::Builder { steps } => Some(steps),
             _ => None,
@@ -436,13 +434,13 @@ fn reject_unresolved_structural_parameters(
 }
 
 impl EntryIdentity {
-    pub(crate) const fn as_bytes(&self) -> &[u8; 32] {
+    pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 }
 
 impl Field {
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 
@@ -451,7 +449,7 @@ impl Field {
         self.index
     }
 
-    pub(crate) const fn ty(&self) -> &convert::Type {
+    pub const fn ty(&self) -> &convert::Type {
         &self.ty
     }
 
@@ -462,43 +460,43 @@ impl Field {
 }
 
 impl BuilderStep {
-    pub(crate) const fn plan(&self) -> &Plan {
+    pub const fn plan(&self) -> &Plan {
         &self.plan
     }
 
-    pub(crate) const fn rawr(&self) -> &super::Origin {
+    pub const fn rawr(&self) -> &super::Origin {
         &self.rawr
     }
 
-    pub(crate) const fn arguments(&self) -> &[u32] {
+    pub const fn arguments(&self) -> &[u32] {
         &self.arguments
     }
 
-    pub(crate) const fn is_construct(&self) -> bool {
+    pub const fn is_construct(&self) -> bool {
         self.construct
     }
 }
 
 impl FunctionItem {
-    pub(crate) const fn position(&self) -> u32 {
+    pub const fn position(&self) -> u32 {
         self.position
     }
 
-    pub(crate) const fn plan(&self) -> &Plan {
+    pub const fn plan(&self) -> &Plan {
         &self.plan
     }
 }
 
 impl EventMapper {
-    pub(crate) const fn position(&self) -> u32 {
+    pub const fn position(&self) -> u32 {
         self.position
     }
 
-    pub(crate) const fn seal(&self) -> &[u8; 16] {
+    pub const fn seal(&self) -> &[u8; 16] {
         &self.seal
     }
 
-    pub(crate) const fn projection(&self) -> &super::instance::EventProjection {
+    pub const fn projection(&self) -> &super::instance::EventProjection {
         &self.projection
     }
 }

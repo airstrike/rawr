@@ -5,15 +5,15 @@ use std::collections::BTreeMap;
 use serde::ser::SerializeSeq as _;
 use serde::{Serialize, Serializer};
 
-use crate::surface;
+use rawr_import::surface;
 
 #[derive(Serialize)]
 struct Record<'a> {
     identity: &'a [u8; 32],
     file: &'a str,
     generated: std::ops::Range<u32>,
-    rust_source: &'a crate::api::model::Span,
-    rust_declaration: &'a crate::api::model::Span,
+    rust_source: &'a rawr_import::api::model::Span,
+    rust_declaration: &'a rawr_import::api::model::Span,
     rawr: &'a surface::Origin,
 }
 
@@ -26,12 +26,12 @@ pub(crate) fn write<B, W>(
         std::ops::Range<u32>,
     )],
     writer: W,
-) -> Result<(), crate::bridge::request::Error>
+) -> Result<(), rawr_import::bridge::request::Error>
 where
     W: std::io::Write,
 {
     let records = Borrowed { request, spans };
-    serde_json::to_writer(writer, &records).map_err(crate::bridge::request::unwritable)
+    serde_json::to_writer(writer, &records).map_err(rawr_import::bridge::request::unwritable)
 }
 
 struct Borrowed<'a, B> {

@@ -53,7 +53,7 @@ const HARNESS_VERSION: &str = "0.0.0";
 const HARNESS_EDITION: &str = "2024";
 /// The harness table that holds Rawr's own crate, which the generated
 /// runner moves to its `[dependencies]`.
-pub(crate) const BUILD_DEPENDENCIES: &str = "build-dependencies";
+pub const BUILD_DEPENDENCIES: &str = "build-dependencies";
 const PROFILE_DEFAULT: &str = "dev";
 /// Physical bound on the directory entries swept when retiring stale
 /// temporaries from a Rawr-owned resolution harness. Fixed at the 4,096 figure

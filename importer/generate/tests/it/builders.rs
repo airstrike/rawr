@@ -63,11 +63,11 @@ fn consuming_builder_generates_one_ordered_single_invocation_replay() {
             proof,
             rawr_import::profile::Proof::neutral(),
             revision,
-            rawr_import::bridge::generate::VERSION,
+            rawr_import_generate::VERSION,
         )
         .expect("the builder request seals");
     let manifest = request
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the builder runner generates");
     // The runner, its base and a crate of adapters per imported root (#1670).
     let source = manifest

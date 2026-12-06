@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml_edit::{DocumentMut, Item, Table};
 
 use super::request;
-use crate::runner::workspace;
-use crate::runner::workspace::member::{DIRECTORY, RUNNER};
+use rawr_import::runner::workspace;
+use rawr_import::runner::workspace::member::{DIRECTORY, RUNNER};
 
 /// The base's package.
 const BASE_PACKAGE: &str = "rawr-generated-runner-base";
@@ -178,9 +178,9 @@ pub(super) fn floor_root(
         .flat_map(|table| workspace::member::rebased(table, without).into_iter())
         .map(|(key, _)| key.to_string())
         .filter(|key| {
-            key != crate::cargo::config::INTERNAL_ALIAS
-                && key != crate::cargo::config::RUNTIME_ALIAS
-                && key != crate::cargo::config::PACKAGE_ALIAS
+            key != rawr_import::cargo::config::INTERNAL_ALIAS
+                && key != rawr_import::cargo::config::RUNTIME_ALIAS
+                && key != rawr_import::cargo::config::PACKAGE_ALIAS
         });
     let loaded = members
         .iter()

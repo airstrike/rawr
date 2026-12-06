@@ -7,8 +7,6 @@ use sha2::{Digest as _, Sha256};
 use crate::surface::{Demand, Sealed};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod generate;
-#[cfg(not(target_arch = "wasm32"))]
 mod generation;
 #[cfg(not(target_arch = "wasm32"))]
 mod generator;
@@ -16,7 +14,6 @@ mod generator;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod profile;
 pub mod request;
-pub(crate) mod source_map;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use generator::{Generator, Rendered, Rendering};
@@ -253,7 +250,7 @@ pub(crate) fn semantic_digest<B: crate::surface::Runner>(
 /// type's item by this path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub(crate) fn facade_item_path(plan: &crate::surface::adapter::Plan) -> String {
+pub fn facade_item_path(plan: &crate::surface::adapter::Plan) -> String {
     let mut segments = std::iter::once(plan.export().root_alias())
         .chain(plan.export().path())
         .collect::<Vec<_>>();

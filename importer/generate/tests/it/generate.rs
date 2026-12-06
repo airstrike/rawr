@@ -74,7 +74,7 @@ fn one_adapter_change_rewrites_only_its_module_file() {
     let sources = |surface: p3::Surface| {
         p3::request_at(project.path(), b"exact p3 surface", surface)
             .0
-            .generate(rawr_import::bridge::generate::generator())
+            .generate(rawr_import_generate::generator())
             .expect("the generated manifest seals")
             .files()
             .map(|file| (file.path().to_owned(), file.bytes().to_vec()))

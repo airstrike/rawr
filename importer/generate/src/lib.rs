@@ -5,18 +5,18 @@ use std::io::{self, Write};
 use sha2::{Digest as _, Sha256};
 use toml_edit::{value, DocumentMut, Item};
 
-use super::request;
-use crate::classify::representability::convert;
-use crate::classify::representability::signature::{Lifetime, Written};
-use crate::runner::workspace;
-use crate::runner::workspace::item;
-use crate::runner::workspace::{
+use around::Around;
+use rawr_identity::ownership::Receiver;
+use rawr_import::bridge::request;
+use rawr_import::classify::representability::convert;
+use rawr_import::classify::representability::signature::{Lifetime, Written};
+use rawr_import::runner::workspace;
+use rawr_import::runner::workspace::item;
+use rawr_import::runner::workspace::{
     BINDINGS_PATH, BUILD_PATH, DIGESTS_EXTENSION, LIBRARY_PATH, LOCK_PATH, MANIFEST_PATH,
     PROGRAM_DIRECTORY, SOURCE_PATH, TABLES_PATH, TABLE_DIGESTS_PATH,
 };
-use crate::surface::adapter::{EntryIdentity, Operation, Plan};
-use around::Around;
-use rawr_identity::ownership::Receiver;
+use rawr_import::surface::adapter::{EntryIdentity, Operation, Plan};
 
 mod around;
 mod family;
@@ -28,6 +28,7 @@ mod object;
 mod opaques;
 mod place;
 mod program;
+mod source_map;
 
 /// The generated runner's version: the source this module writes (the
 /// runner's templates, its adapters and the bindings it emits for each
@@ -39,9 +40,9 @@ mod program;
 /// key also carries the rawr sources' digest (#1712), so there this
 /// version matters for a development checkout. Only the generator and the
 /// binaries that generate name it: below them it is the request's value.
-pub const VERSION: crate::generator::Version = crate::generator::Version::new(542);
+pub const VERSION: rawr_import::generator::Version = rawr_import::generator::Version::new(542);
 
-const TOP_LEVEL_SOURCE: &[u8] = include_bytes!("generate/top_level.rs");
+const TOP_LEVEL_SOURCE: &[u8] = include_bytes!("top_level.rs");
 /// The runner's build script. It names only itself as its input: the
 /// manifest carrier is included by the source ([`MANIFEST_CARRIER`]), whose
 /// file rustc tracks, so a change of demand reruns no build script.
@@ -8622,15 +8623,15 @@ pub(super) fn main() {
 /// This generator's handle: its version, the runner table's rows it gives
 /// a request and the runner it renders for one.
 #[must_use]
-pub const fn generator<B: crate::surface::Runner>() -> super::Generator<B> {
-    super::Generator::new(VERSION, entries::<B>, render::<B>)
+pub const fn generator<B: rawr_import::surface::Runner>() -> rawr_import::bridge::Generator<B> {
+    rawr_import::bridge::Generator::new(VERSION, entries::<B>, render::<B>)
 }
 
 /// The runner table's rows for `request`: each plan's, in the plans'
 /// order, then each variant's matchers, each field's store and its lenders.
-fn entries<B: crate::surface::Runner>(
-    request: &crate::surface::Request<B>,
-) -> Result<Box<[crate::runner::manifest::Entry]>, request::Error> {
+fn entries<B: rawr_import::surface::Runner>(
+    request: &rawr_import::surface::Request<B>,
+) -> Result<Box<[rawr_import::runner::manifest::Entry]>, request::Error> {
     let plans = request.plans();
     let signatures = Signatures::of(plans)?;
     // Which fields have a store reads their types' paths, as the source's
@@ -8639,7 +8640,7 @@ fn entries<B: crate::surface::Runner>(
     let facade = request
         .facade_plan()
         .map(|bytes| {
-            crate::surface::facade::Plan::decode(bytes)
+            rawr_import::surface::facade::Plan::decode(bytes)
                 .map_err(|_| request::drift("generated profile bindings plan"))
         })
         .transpose()?;
@@ -8649,7 +8650,7 @@ fn entries<B: crate::surface::Runner>(
         .try_reserve_exact(plans.len())
         .map_err(|_| request::Error::Allocation)?;
     for (plan, signature) in plans.iter().zip(signatures.iter()) {
-        entries.push(crate::runner::manifest::Entry::new(
+        entries.push(rawr_import::runner::manifest::Entry::new(
             *plan.identity().as_bytes(),
             *signature,
             arguments(plan)?,
@@ -8658,7 +8659,7 @@ fn entries<B: crate::surface::Runner>(
     // Each variant's matchers, after the rows paired with plans one to one.
     for (plan, signature) in plans.iter().zip(signatures.iter()) {
         for matcher in matchers(plan) {
-            entries.push(crate::runner::manifest::Entry::new(
+            entries.push(rawr_import::runner::manifest::Entry::new(
                 matcher.identity(plan),
                 *signature,
                 1,
@@ -8666,7 +8667,7 @@ fn entries<B: crate::surface::Runner>(
         }
         // Each field's store, after them.
         if has_store(plan) {
-            entries.push(crate::runner::manifest::Entry::new(
+            entries.push(rawr_import::runner::manifest::Entry::new(
                 store_identity(plan),
                 *signature,
                 2,
@@ -8674,14 +8675,14 @@ fn entries<B: crate::surface::Runner>(
         }
         // And its lenders.
         if has_lender(plan) {
-            entries.push(crate::runner::manifest::Entry::new(
+            entries.push(rawr_import::runner::manifest::Entry::new(
                 lender_identity(plan),
                 *signature,
                 1,
             ));
         }
         if has_lender(plan) {
-            entries.push(crate::runner::manifest::Entry::new(
+            entries.push(rawr_import::runner::manifest::Entry::new(
                 mutable_lender_identity(plan),
                 *signature,
                 1,
@@ -8692,10 +8693,10 @@ fn entries<B: crate::surface::Runner>(
 }
 
 /// The runner's files for `rendering`, in path order, and its source map.
-fn render<B: crate::surface::Runner>(
-    rendering: &super::Rendering<'_, B>,
-) -> Result<super::Rendered, request::Error> {
-    crate::progress::rendered();
+fn render<B: rawr_import::surface::Runner>(
+    rendering: &rawr_import::bridge::Rendering<'_, B>,
+) -> Result<rawr_import::bridge::Rendered, request::Error> {
+    rawr_import::progress::rendered();
     let request = rendering.request();
     let signatures = Signatures::of(request.plans())?;
     // Read once for every question of it.
@@ -8760,8 +8761,8 @@ fn render<B: crate::surface::Runner>(
     // In path order, as the manifest records them.
     sources.sort_by(|(left, _), (right, _)| left.cmp(right));
     let mut source_map = Vec::new();
-    super::source_map::write(request, &spans, &mut source_map)?;
-    Ok(super::Rendered::new(sources, source_map))
+    crate::source_map::write(request, &spans, &mut source_map)?;
+    Ok(rawr_import::bridge::Rendered::new(sources, source_map))
 }
 
 /// A crate a macro's `$crate` names (`__rawr_crate_<name>_<id>`), which the
@@ -8785,7 +8786,7 @@ fn hidden_crate(
     segment: &str,
 ) -> Option<HiddenCrate> {
     let name = segment
-        .strip_prefix(crate::api::ledger::CRATE_SEGMENT)?
+        .strip_prefix(rawr_import::api::ledger::CRATE_SEGMENT)?
         .rsplit_once('_')?
         .0;
     let mut found = lock.of_crate(name);
@@ -8821,7 +8822,8 @@ fn hidden_crate(
 fn hidden_dependency(hidden: &HiddenCrate) -> toml_edit::InlineTable {
     let mut table = toml_edit::InlineTable::new();
     table.insert("package", hidden.package.as_str().into());
-    if let Some((url, reference)) = crate::cargo::config::GitReference::parse_source(&hidden.source)
+    if let Some((url, reference)) =
+        rawr_import::cargo::config::GitReference::parse_source(&hidden.source)
     {
         table.insert("git", url.into());
         if let Some((key, value)) = reference.key_value() {
@@ -8965,7 +8967,10 @@ type Aliases = Vec<(String, String)>;
 fn runtime_dependency(rawr: &Item) -> Option<Item> {
     let path = rawr.as_table_like()?.get("path")?.as_str()?;
     let mut runtime = toml_edit::InlineTable::new();
-    runtime.insert("package", crate::cargo::config::RUNTIME_PACKAGE.into());
+    runtime.insert(
+        "package",
+        rawr_import::cargo::config::RUNTIME_PACKAGE.into(),
+    );
     runtime.insert("path", format!("{path}/runtime").into());
     runtime.insert("default-features", false.into());
     Some(Item::Value(toml_edit::Value::InlineTable(runtime)))
@@ -8976,7 +8981,7 @@ fn runtime_dependency(rawr: &Item) -> Option<Item> {
 fn package_dependency(rawr: &Item) -> Option<Item> {
     let path = rawr.as_table_like()?.get("path")?.as_str()?;
     let mut package = toml_edit::InlineTable::new();
-    package.insert("package", crate::cargo::config::PACKAGE_TIER.into());
+    package.insert("package", rawr_import::cargo::config::PACKAGE_TIER.into());
     package.insert("path", format!("{path}/package").into());
     Some(Item::Value(toml_edit::Value::InlineTable(package)))
 }
@@ -9012,7 +9017,7 @@ fn runner_manifest_aliased(
     document.remove("lib");
     // Rawr's own crate is a build dependency of the harness, which builds no
     // unit of it. The runner links it, and its build script must not.
-    if let Some(item) = document.remove(crate::cargo::BUILD_DEPENDENCIES) {
+    if let Some(item) = document.remove(rawr_import::cargo::BUILD_DEPENDENCIES) {
         let build = item.into_table().map_err(|_| {
             request::misread("final-form harness build dependencies are not a table")
         })?;
@@ -9032,7 +9037,7 @@ fn runner_manifest_aliased(
                 }
                 continue;
             }
-            let internal = key == crate::cargo::config::INTERNAL_ALIAS;
+            let internal = key == rawr_import::cargo::config::INTERNAL_ALIAS;
             let runtime = internal.then(|| runtime_dependency(&item)).flatten();
             let tier = internal.then(|| package_dependency(&item)).flatten();
             dependencies.insert(&key, item);
@@ -9040,10 +9045,10 @@ fn runner_manifest_aliased(
             // through their own names, so the runner names them beside rawr,
             // whose `runtime` and `package` directories hold them (D1168.3).
             if let Some(runtime) = runtime {
-                dependencies.insert(crate::cargo::config::RUNTIME_ALIAS, runtime);
+                dependencies.insert(rawr_import::cargo::config::RUNTIME_ALIAS, runtime);
             }
             if let Some(tier) = tier {
-                dependencies.insert(crate::cargo::config::PACKAGE_ALIAS, tier);
+                dependencies.insert(rawr_import::cargo::config::PACKAGE_ALIAS, tier);
             }
         }
         dependencies.sort_values();
@@ -9218,8 +9223,8 @@ type Harness<'a> = (
 fn render_source(
     plans: &[Plan],
     signatures: &Signatures,
-    surface: crate::surface::Fingerprint,
-    profile: &crate::profile::Proof,
+    surface: rawr_import::surface::Fingerprint,
+    profile: &rawr_import::profile::Proof,
     compile_snapshot: bool,
     facade_plan: Option<&[u8]>,
     (manifest, lock, paths, hidden): Harness<'_>,
@@ -9233,7 +9238,7 @@ fn render_source(
     }
     let facade = facade_plan
         .map(|bytes| {
-            crate::surface::facade::Plan::decode(bytes)
+            rawr_import::surface::facade::Plan::decode(bytes)
                 .map_err(|_| request::drift("generated profile bindings plan"))
         })
         .transpose()?;
@@ -9262,7 +9267,7 @@ fn render_source(
         stamps,
         ";\npub(super) static COMPILE_SNAPSHOT: bool = {compile_snapshot};\n\
          #[allow(dead_code)]\npub(super) static UNIVERSE: bool = {};",
-        crate::universe::enabled()
+        rawr_import::universe::enabled()
     )
     .map_err(request::unwritable)?;
     // The traits every adapter has in scope, in the base, which each crate
@@ -9332,10 +9337,12 @@ fn render_source(
             // defines it, which the runner depends on as Rust's `$crate`
             // reaches it (`HiddenCrate`).
             for path in facade.traits() {
-                if path.contains(crate::api::ledger::CRATE_SEGMENT) {
+                if path.contains(rawr_import::api::ledger::CRATE_SEGMENT) {
                     let Some((segment, rest)) = path
                         .split("::")
-                        .position(|segment| segment.starts_with(crate::api::ledger::CRATE_SEGMENT))
+                        .position(|segment| {
+                            segment.starts_with(rawr_import::api::ledger::CRATE_SEGMENT)
+                        })
                         .map(|at| {
                             let segments = path.split("::").collect::<Vec<_>>();
                             (segments[at].to_owned(), segments[at + 1..].join("::"))
@@ -9478,7 +9485,7 @@ fn render_source(
         let definition = plan
             .definition()
             .ok_or_else(|| request::drift("generated structural definition"))?;
-        let instance = crate::surface::instance::key(plan.structural_instance());
+        let instance = rawr_import::surface::instance::key(plan.structural_instance());
         if !written.insert((
             plan.export().root_alias(),
             definition,
@@ -9544,7 +9551,7 @@ fn render_source(
     output
         .write_all(SHELL_SOURCE)
         .map_err(request::unwritable)?;
-    if crate::universe::debugged() {
+    if rawr_import::universe::debugged() {
         output
             .write_all(SHELL_DEBUGGER)
             .map_err(request::unwritable)?;
@@ -9663,7 +9670,7 @@ fn render_source(
         )?;
         write_program(program_files, &proxies, sources)?;
     }
-    crate::progress::tables_split(table.len(), structural.len());
+    rawr_import::progress::tables_split(table.len(), structural.len());
     let mut tables = b"static ADAPTER_MODULES: &[&[Adapter]] = &[\n".to_vec();
     tables.extend_from_slice(&table);
     tables.extend_from_slice(b"];\n\n");
@@ -9875,8 +9882,8 @@ impl Support {
         let declares = families
             .iter()
             .chain(&impls)
-            .filter(|found| found.declares)
-            .filter_map(|found| found.name.as_deref())
+            .filter(|found| found.declares())
+            .filter_map(|found| found.name())
             .collect::<std::collections::BTreeSet<_>>();
         for found in families.iter().chain(&impls) {
             // A frame's keys and tables sort with the frame. An impl of a
@@ -9884,21 +9891,19 @@ impl Support {
             // trait, so rustc's orphan rule finds the trait in its crate, as
             // `RawrOpaque0` for a crate's `Hover<impl Widget, ..>` (#2001).
             let name = found
-                .name
-                .as_deref()
+                .name()
                 .filter(|name| declares.contains(name))
                 .or_else(|| {
                     found
-                        .implements
-                        .as_deref()
+                        .implements()
                         .filter(|implemented| declares.contains(implemented))
                 })
-                .or(found.name.as_deref())
+                .or(found.name())
                 .map(|name| frame::owner(name).unwrap_or(name));
             match name.and_then(|name| by_name.get(name)) {
                 Some(&at) => {
-                    groups[at].1.push(found.text);
-                    declared[at] |= found.declares;
+                    groups[at].1.push(found.text());
+                    declared[at] |= found.declares();
                     group_of.push(at);
                 }
                 None => {
@@ -9906,8 +9911,8 @@ impl Support {
                         by_name.insert(name, groups.len());
                     }
                     group_of.push(groups.len());
-                    groups.push((name.map(str::to_owned), vec![found.text]));
-                    declared.push(found.declares);
+                    groups.push((name.map(str::to_owned), vec![found.text()]));
+                    declared.push(found.declares());
                 }
             }
         }
@@ -9941,15 +9946,15 @@ impl Support {
         }
         for (index, found) in families.iter().enumerate() {
             let files = support.files(sorted[group_of[index]]);
-            files.families.extend_from_slice(found.text.as_bytes());
+            files.families.extend_from_slice(found.text().as_bytes());
         }
         for (index, found) in impls.iter().enumerate() {
             let files = support.files(sorted[group_of[families.len() + index]]);
-            files.impls.extend_from_slice(found.text.as_bytes());
+            files.impls.extend_from_slice(found.text().as_bytes());
         }
         for found in item::split(traits) {
-            let files = support.files(program.names(found.text));
-            files.traits.extend_from_slice(found.text.as_bytes());
+            let files = support.files(program.names(found.text()));
+            files.traits.extend_from_slice(found.text().as_bytes());
         }
         let (named, unnamed): (Vec<_>, Vec<_>) = registrations
             .iter()
@@ -9976,7 +9981,7 @@ impl Support {
 /// the toolchain the runner builds with: a crate type's operator is an
 /// impl of one of them.
 fn operator_traits() -> Vec<String> {
-    let read = crate::cargo::toolchain::std_table()
+    let read = rawr_import::cargo::toolchain::std_table()
         .and_then(|directory| std::fs::read_to_string(directory.join("paths.tsv")).ok());
     read.as_deref()
         .unwrap_or(rawr_std_table::PATHS)
@@ -10327,13 +10332,13 @@ fn hidden_spelling(path: &str) -> Option<String> {
     let segments = path.split("::").collect::<Vec<_>>();
     let at = segments
         .iter()
-        .position(|segment| segment.starts_with(crate::api::ledger::CRATE_SEGMENT))?;
+        .position(|segment| segment.starts_with(rawr_import::api::ledger::CRATE_SEGMENT))?;
     (at + 1 < segments.len()).then(|| format!("::{}", segments[at..].join("::")))
 }
 
 /// Each `::__rawr_crate_<name>_<id>` crate a generated source names, once.
 fn hidden_segments(source: &[u8]) -> std::collections::BTreeSet<String> {
-    let marker = format!("::{}", crate::api::ledger::CRATE_SEGMENT);
+    let marker = format!("::{}", rawr_import::api::ledger::CRATE_SEGMENT);
     let mut found = std::collections::BTreeSet::new();
     let Ok(text) = std::str::from_utf8(source) else {
         return found;
@@ -10349,7 +10354,7 @@ fn hidden_segments(source: &[u8]) -> std::collections::BTreeSet<String> {
 }
 
 /// The path of the facade item the adapter is for, as the runtime's facade
-/// names it ([`super::facade_item_path`]), where a member of an opaque type
+/// names it ([`rawr_import::bridge::facade_item_path`]), where a member of an opaque type
 /// this generation renders is that type's own.
 fn facade_item_path(plan: &Plan) -> String {
     // A member of an opaque type is the opaque type's own, as each of the
@@ -10363,7 +10368,7 @@ fn facade_item_path(plan: &Plan) -> String {
     {
         return format!("{owner}::{}", plan.name());
     }
-    super::facade_item_path(plan)
+    rawr_import::bridge::facade_item_path(plan)
 }
 
 /// The key a call of this adapter's instance carries, or zeros for an
@@ -10397,7 +10402,7 @@ fn instance_key(plan: &Plan) -> [u8; 32] {
                     (function.position(), selector)
                 })
                 .collect::<Vec<_>>();
-            crate::surface::instance::key_with_items(substitutions, constants, slots, &items)
+            rawr_import::surface::instance::key_with_items(substitutions, constants, slots, &items)
         }
         _ => [0; 32],
     }
@@ -10490,7 +10495,7 @@ fn span_offset(output: &[u8]) -> Result<u32, request::Error> {
 /// names its types and modules as it likes, and none meets a runner item
 /// at the crate root, where the proxies are (#1163). It is not named as
 /// the base's runtime is, which the program's adapters and impls in the
-/// binary reach as `crate::__rawr_runner`, as a crate of adapters does
+/// binary reach as `rawr_import::__rawr_runner`, as a crate of adapters does
 /// (#1793).
 const RUNNER_PATH: &str = "src/rawr_runner.rs";
 /// The name the tables read their digests by.
@@ -10577,7 +10582,7 @@ fn root_main() -> String {
          #[cfg(not(target_arch = \"wasm32\"))]\n    \
          __rawr_package::instances::identify({:?});\n    \
          __rawr_main::main()\n}}\n",
-        crate::host::carried_digest()
+        rawr_import::host::carried_digest()
     )
 }
 /// What the runner's module and each crate of adapters' module import from
@@ -10709,13 +10714,13 @@ fn render_application_helpers<'p>(
         };
         let name = identity_name("application", plan);
         writeln!(output, "#[no_implicit_prelude]\n#[allow(unused_imports, dead_code, non_snake_case)]\npub(crate) mod {name} {{").map_err(encoding)?;
-        if let Some(prelude) = &invocation.prelude {
+        if let Some(prelude) = invocation.prelude() {
             writeln!(output, "    use ::{}::*;", prelude.join("::")).map_err(encoding)?;
         }
-        for path in invocation.traits.iter() {
+        for path in invocation.traits() {
             writeln!(output, "    use ::{} as _;", path.join("::")).map_err(encoding)?;
         }
-        let lent = match invocation.ownership {
+        let lent = match invocation.ownership() {
             rawr_identity::ownership::Receiver::Shared => "&",
             rawr_identity::ownership::Receiver::Mutable => "&mut ",
             rawr_identity::ownership::Receiver::Owned => "",
@@ -10728,27 +10733,27 @@ fn render_application_helpers<'p>(
             "    #[track_caller]\n    pub(crate) fn call(receiver: {lent}"
         )
         .map_err(encoding)?;
-        render_native(&invocation.native_receiver, output)?;
-        for (index, input) in invocation.native_inputs.iter().enumerate() {
+        render_native(invocation.native_receiver(), output)?;
+        for (index, input) in invocation.native_inputs().iter().enumerate() {
             write!(output, ", argument_{index}: ").map_err(encoding)?;
             render_native(input, output)?;
         }
         output.write_all(b") -> ").map_err(encoding)?;
-        render_native(&invocation.native_output, output)?;
+        render_native(invocation.native_output(), output)?;
         output.write_all(b" {\n        ").map_err(encoding)?;
         let mut arguments = Vec::new();
-        argument_list(invocation.native_inputs.len(), 0, &mut arguments)?;
+        argument_list(invocation.native_inputs().len(), 0, &mut arguments)?;
         let arguments = String::from_utf8(arguments).map_err(request::unwritable)?;
-        match &invocation.expression {
-            crate::surface::application::Expression::Method { name } if lent.is_empty() => {
+        match invocation.expression() {
+            rawr_import::surface::application::Expression::Method { name } if lent.is_empty() => {
                 writeln!(output, "receiver.{name}({arguments})").map_err(encoding)?;
             }
-            crate::surface::application::Expression::Method { name } => {
+            rawr_import::surface::application::Expression::Method { name } => {
                 // The source's receiver is a place of the type: method
                 // lookup starts there, not at the adapter's reference.
                 writeln!(output, "(*receiver).{name}({arguments})").map_err(encoding)?;
             }
-            crate::surface::application::Expression::Ufcs { path, name } => {
+            rawr_import::surface::application::Expression::Ufcs { path, name } => {
                 let separator = if arguments.is_empty() { "" } else { ", " };
                 writeln!(
                     output,
@@ -10766,15 +10771,10 @@ fn render_application_helpers<'p>(
 /// Render the encoded applications of every plan, which the runner's
 /// driver installs.
 fn render_applications(plans: &[Plan], output: &mut Vec<u8>) -> Result<(), request::Error> {
-    let applications = plans
-        .iter()
-        .filter_map(Plan::application_invocation)
-        .map(|invocation| crate::surface::application::Application {
-            invocation: invocation.clone(),
-        })
-        .collect::<Vec<_>>();
-    let encoded = crate::surface::application::Application::encode_all(&applications)
-        .map_err(request::unwritable)?;
+    let encoded = rawr_import::surface::application::Application::encode_all(
+        plans.iter().filter_map(Plan::application_invocation),
+    )
+    .map_err(request::unwritable)?;
     output
         .write_all(b"pub(crate) static APPLICATIONS: &[u8] = &")
         .map_err(request::unwritable)?;
@@ -10783,10 +10783,10 @@ fn render_applications(plans: &[Plan], output: &mut Vec<u8>) -> Result<(), reque
 }
 
 fn render_native(
-    ty: &crate::surface::application::Type,
+    ty: &rawr_import::surface::application::Type,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
-    use crate::surface::application::Type;
+    use rawr_import::surface::application::Type;
     let encoding = request::unwritable;
     match ty {
         Type::Primitive(name) => output.write_all(name.as_bytes()).map_err(encoding),
@@ -10825,8 +10825,8 @@ fn render_native(
 const SURFACE_PATH: &str = "src/rawr_surface.rs";
 
 fn render_profile_projection_bindings(
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     output
@@ -10934,8 +10934,8 @@ fn returns_values(plan: &Plan) -> bool {
         } if !matches!(
             signature.guard(),
             Some(
-                crate::classify::representability::signature::Guard::Mutable
-                    | crate::classify::representability::signature::Guard::OptionMutable
+                rawr_import::classify::representability::signature::Guard::Mutable
+                    | rawr_import::classify::representability::signature::Guard::OptionMutable
             )
         ) =>
         {
@@ -10954,7 +10954,7 @@ fn holds_value(ty: &convert::Type) -> bool {
         // A native value, `Sender<rawr::Value>` too, is attested by its own
         // witness; only a script value in its place comes back as itself.
         convert::Type::Nominal { definition, .. } => {
-            *definition == crate::surface::identity::value()
+            *definition == rawr_import::surface::identity::value()
         }
         convert::Type::Option(element) | convert::Type::Sequence { element, .. } => {
             holds_value(element)
@@ -10969,7 +10969,7 @@ fn holds_value(ty: &convert::Type) -> bool {
 /// A script value an erased generic takes or gives (D513.2).
 /// Whether `signature` is a trait's method of its impl for `&str`, which
 /// Rawr calls on its string (`surface::text`).
-fn str_member(signature: &crate::classify::representability::signature::Signature) -> bool {
+fn str_member(signature: &rawr_import::classify::representability::signature::Signature) -> bool {
     matches!(
         signature.instance(),
         Some(convert::Type::Builtin(
@@ -10980,7 +10980,7 @@ fn str_member(signature: &crate::classify::representability::signature::Signatur
 
 fn is_value(ty: &convert::Type) -> bool {
     matches!(ty, convert::Type::Nominal { definition, .. }
-        if *definition == crate::surface::identity::value())
+        if *definition == rawr_import::surface::identity::value())
 }
 
 fn witness_mode(plan: &Plan) -> u8 {
@@ -11069,7 +11069,7 @@ fn plain_value(ty: &convert::Type) -> bool {
         convert::Type::Tuple(members) => members.iter().all(plain_value),
         // One of std's types Rawr's std holds as its own, as `PathBuf`.
         convert::Type::Nominal { definition, .. } => {
-            crate::surface::identity::std_clone(definition.as_bytes())
+            rawr_import::surface::identity::std_clone(definition.as_bytes())
         }
         _ => false,
     }
@@ -11228,20 +11228,22 @@ fn lendable(ty: &convert::Type) -> bool {
 fn variant_pattern(
     path: &str,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
 ) -> String {
     let bound = (0..fields.len()).map(|index| format!("field_{index}"));
     match form {
-        crate::api::model::FieldForm::Unit => format!("{path}::{name}"),
-        crate::api::model::FieldForm::Tuple if fields.is_empty() => format!("{path}::{name}(..)"),
-        crate::api::model::FieldForm::Record if fields.is_empty() => {
+        rawr_import::api::model::FieldForm::Unit => format!("{path}::{name}"),
+        rawr_import::api::model::FieldForm::Tuple if fields.is_empty() => {
+            format!("{path}::{name}(..)")
+        }
+        rawr_import::api::model::FieldForm::Record if fields.is_empty() => {
             format!("{path}::{name} {{ .. }}")
         }
-        crate::api::model::FieldForm::Tuple => {
+        rawr_import::api::model::FieldForm::Tuple => {
             format!("{path}::{name}({})", bound.collect::<Vec<_>>().join(", "))
         }
-        crate::api::model::FieldForm::Record => format!(
+        rawr_import::api::model::FieldForm::Record => format!(
             "{path}::{name} {{ {} }}",
             fields
                 .iter()
@@ -11258,15 +11260,15 @@ fn variant_pattern(
 fn field_pattern(
     path: &str,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     index: usize,
 ) -> String {
     match (form, fields.get(index)) {
-        (crate::api::model::FieldForm::Tuple, Some(_)) => {
+        (rawr_import::api::model::FieldForm::Tuple, Some(_)) => {
             format!("{path}::{name}({}field_0, ..)", "_, ".repeat(index))
         }
-        (crate::api::model::FieldForm::Record, Some(field)) => {
+        (rawr_import::api::model::FieldForm::Record, Some(field)) => {
             format!("{path}::{name} {{ {}: field_0, .. }}", field.name())
         }
         _ => variant_pattern(path, name, form, &[]),
@@ -11289,12 +11291,13 @@ fn render_matcher(
     else {
         return Ok(());
     };
-    let lent = |field: &crate::surface::adapter::Field| lendable(field.ty());
+    let lent = |field: &rawr_import::surface::adapter::Field| lendable(field.ty());
     // Through `&T`, a slice of crate values, as `children: &'static
     // [Block]`, is lent where it is too, and a `&str` beside it is copied
     // (#1291).
-    let shared =
-        |field: &crate::surface::adapter::Field| lent(field) || lent_elements(field.ty()).is_some();
+    let shared = |field: &rawr_import::surface::adapter::Field| {
+        lent(field) || lent_elements(field.ty()).is_some()
+    };
     let path = rust_path(plan);
     // The value's type, at a generic enum's instance.
     let ty = structural_type(plan);
@@ -11554,8 +11557,8 @@ fn render_copied_fields(
 fn render_moved_fields(
     plan: &Plan,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let path = rust_path(plan);
@@ -11592,8 +11595,8 @@ fn render_moved_fields(
 fn render_lent_fields(
     plan: &Plan,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     mutable: bool,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -11672,8 +11675,8 @@ fn render_lent_fields(
 fn render_projected_fields(
     plan: &Plan,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let path = rust_path(plan);
@@ -11775,8 +11778,8 @@ fn render_projected_fields(
 fn lent_field_slice(
     plan: &Plan,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     index: usize,
     element: &convert::Type,
     witness: &str,
@@ -11808,8 +11811,8 @@ fn render_lent_field(
     plan: &Plan,
     matcher: Matcher,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     index: usize,
     element: &convert::Type,
     output: &mut Vec<u8>,
@@ -11834,8 +11837,8 @@ fn render_lent_field(
 fn render_borrowed_field(
     plan: &Plan,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     field: u32,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -11865,8 +11868,8 @@ fn render_borrowed_field(
 fn render_projection(
     plan: &Plan,
     name: &str,
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     index: usize,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -12154,7 +12157,11 @@ fn render_structural_row(
         output
             .write_all(b".with_instance(")
             .map_err(request::unwritable)?;
-        digests.write(TABLE_DIGESTS, &crate::surface::instance::key(types), output)?;
+        digests.write(
+            TABLE_DIGESTS,
+            &rawr_import::surface::instance::key(types),
+            output,
+        )?;
         output.write_all(b")").map_err(request::unwritable)?;
     }
     output.write_all(b",\n").map_err(request::unwritable)
@@ -12179,7 +12186,7 @@ use __rawr_runtime::host::structural::{Kind as RawrKind, Row as RawrRow};\n";
 fn field_part(
     plan: &Plan,
     name: &str,
-    facade: Option<&crate::surface::facade::Plan>,
+    facade: Option<&rawr_import::surface::facade::Plan>,
 ) -> Option<Part> {
     let whole = structural_type(plan);
     if carries_lifetimes(&whole) {
@@ -12604,8 +12611,8 @@ fn within_lent(lent: &[(usize, bool, String)], body: String) -> String {
 fn lent_inputs_of(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
 ) -> Result<Vec<(usize, bool, String)>, request::Error> {
     if method_message(plan, cohort, profile, facade)?.is_none() && replay(plan, profile)?.is_none()
     {
@@ -12782,8 +12789,8 @@ fn region_operand(
 fn render_adapter(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let encoding = request::unwritable;
@@ -13265,7 +13272,7 @@ fn slice_inputs(plan: &Plan) -> Result<Vec<SliceInput>, request::Error> {
 /// (`runtime_inputs`) is taken by value at a type that names `'static`
 /// (`Signature::lasting`).
 fn lasting_value(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     position: usize,
 ) -> bool {
     signature
@@ -13282,7 +13289,7 @@ fn lasting_value(
 /// (`runtime_inputs`) is a shared reference at `'static`
 /// (`Signature::statics`).
 fn lasting_input(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     position: usize,
 ) -> bool {
     signature
@@ -13969,8 +13976,8 @@ fn borrows_inputs(plan: &Plan) -> Result<bool, request::Error> {
 fn opaque_table_source(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
 ) -> Result<Option<String>, request::Error> {
     let returned = match plan.operation() {
         Operation::Function {
@@ -14272,8 +14279,8 @@ fn made_entry_body(
     plan: &Plan,
     kind: Made,
     cohort: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     returned: &convert::Type,
 ) -> Result<String, request::Error> {
     if let Made::Variant(Some(matcher)) = kind {
@@ -14514,7 +14521,7 @@ fn opaque_holes(ty: &str) -> Vec<usize> {
 fn call_signature(
     plan: &Plan,
 ) -> Option<(
-    &crate::classify::representability::signature::Signature,
+    &rawr_import::classify::representability::signature::Signature,
     &[convert::Type],
     usize,
 )> {
@@ -14536,7 +14543,7 @@ fn call_signature(
 /// Each input a call takes at run time, with its argument index: a static
 /// function item takes none.
 fn runtime_inputs(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     offset: usize,
 ) -> impl Iterator<Item = (usize, &convert::Type)> {
     signature
@@ -14555,14 +14562,14 @@ fn runtime_inputs(
 fn render_adapter_body(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let around = ReachedAround::enter();
     let start = output.len();
     render_adapter_steps(plan, cohort, profile, facade, output)?;
-    crate::progress::adapter_rendered(operation_kind(plan), output.len() - start);
+    rawr_import::progress::adapter_rendered(operation_kind(plan), output.len() - start);
     let scopes = around.scopes();
     let openings = scopes
         .iter()
@@ -14596,8 +14603,8 @@ fn operation_kind(plan: &Plan) -> &'static str {
 fn render_adapter_steps(
     plan: &Plan,
     cohort: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     REGIONAL_CLOSURES.with_borrow_mut(Vec::clear);
@@ -15057,7 +15064,7 @@ fn render_adapter_steps(
                 let lazy = matches!(
                     substitute(signature.output(), signature, substitutions)?,
                     convert::Type::Nominal { definition, .. }
-                        if *definition == crate::surface::identity::future()
+                        if *definition == rawr_import::surface::identity::future()
                 );
                 // An opaque output that borrows crate values its call takes
                 // lives beside them in one value (#846).
@@ -15359,7 +15366,7 @@ fn render_adapter_steps(
                 // methods took slots. A slot lends a native value `&mut`
                 // too, as `Frame::with_save` lends its frame, and a closure
                 // that captures crosses as the closure Rawr makes.
-                let lends = |crossing: &crate::classify::representability::callable::Call| {
+                let lends = |crossing: &rawr_import::classify::representability::callable::Call| {
                     crossing.inputs().iter().all(|input| {
                         match instantiated(input, signature, substitutions) {
                             Some(convert::Type::Borrowed { mutable: true, ty })
@@ -15941,7 +15948,7 @@ fn render_adapter_steps(
 /// `button(content: W)` (Rust's `&'static str`).
 fn lends_str(
     input: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> bool {
     match input {
@@ -15964,7 +15971,7 @@ fn lends_str(
 /// `strftime(&self, format: &'f F)`.
 fn lends_made(
     input: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> bool {
     matches!(input, convert::Type::Borrowed { mutable: false, .. })
@@ -15977,7 +15984,7 @@ fn lends_made(
 /// Whether the instance fills the type parameter `input` with `&str`.
 fn fills_with_str(
     input: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> bool {
     matches!(input, convert::Type::Parameter(_))
@@ -15995,7 +16002,7 @@ fn fills_with_str(
 /// nothing shorter.
 fn static_str(
     input: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> bool {
     let convert::Type::Parameter(index) = input else {
@@ -16015,7 +16022,7 @@ fn static_str(
 /// `Fragment<'_>` borrows its object, keeps nothing borrowed past the
 /// call, so it opens none.
 fn instance_opens(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> bool {
     !copied_text(signature.output()) && signature.scope().is_some()
@@ -16044,11 +16051,11 @@ fn copied_text(ty: &convert::Type) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn render_opening(
     plan: &Plan,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
-    functions: &[crate::surface::adapter::FunctionItem],
-    mappers: &[crate::surface::adapter::EventMapper],
+    functions: &[rawr_import::surface::adapter::FunctionItem],
+    mappers: &[rawr_import::surface::adapter::EventMapper],
     container_parameters: usize,
     associated: bool,
     output: &mut Vec<u8>,
@@ -16188,7 +16195,7 @@ fn render_opening(
 /// so no text is copied.
 fn render_str_receiver(
     plan: &Plan,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -16270,11 +16277,11 @@ fn render_str_receiver(
 #[allow(clippy::too_many_arguments)]
 fn render_anchored_opening(
     plan: &Plan,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
-    functions: &[crate::surface::adapter::FunctionItem],
-    mappers: &[crate::surface::adapter::EventMapper],
+    functions: &[rawr_import::surface::adapter::FunctionItem],
+    mappers: &[rawr_import::surface::adapter::EventMapper],
     container_parameters: usize,
     associated: bool,
     output: &mut Vec<u8>,
@@ -16288,7 +16295,7 @@ fn render_anchored_opening(
         || !kept_places(signature, substitutions)?.is_empty()
         || !mappers.is_empty()
         || signature.parameters().iter().any(|parameter| {
-            parameter.kind() == crate::classify::representability::signature::Kind::Callable
+            parameter.kind() == rawr_import::classify::representability::signature::Kind::Callable
         })
     {
         return Ok(Ending::Falls);
@@ -16456,7 +16463,7 @@ enum Ending {
 /// `Column::with_children([left, right])` takes `span(&name)` and
 /// `span("right")` at one lifetime, as rustc infers it (#1335).
 fn render_static_opening(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     returned: &convert::Type,
     call: &str,
@@ -16504,7 +16511,7 @@ fn render_static_opening(
 /// crate implements for the type itself, where rustc proves it for that
 /// type (`DefaultProbe`).
 fn render_imported_defaults(
-    facade: Option<&crate::surface::facade::Plan>,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let encoding = request::unwritable;
@@ -16516,7 +16523,7 @@ fn render_imported_defaults(
     let mut seen = std::collections::BTreeSet::new();
     for owner in facade
         .into_iter()
-        .flat_map(crate::surface::facade::Plan::facades)
+        .flat_map(rawr_import::surface::facade::Plan::facades)
     {
         for ty in owner.types() {
             if !ty.default()
@@ -16531,7 +16538,7 @@ fn render_imported_defaults(
             else {
                 continue;
             };
-            if path.contains(crate::api::ledger::CRATE_SEGMENT) {
+            if path.contains(rawr_import::api::ledger::CRATE_SEGMENT) {
                 continue;
             }
             let give = if FACADE_VALUES.with_borrow(|values| values.contains(ty.identity())) {
@@ -16624,7 +16631,7 @@ fn render_anchored_output(
 /// lifetime. Each lent input is reached there as it is, never copied. A
 /// call taking no such lend makes its output as it does elsewhere.
 fn render_anchored_given(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -16688,7 +16695,7 @@ fn render_anchored_given(
 /// Whether an input of the call is a native value that carries a lifetime,
 /// as a widget a view made does.
 fn lifetime_inputs(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<bool, request::Error> {
     for input in signature.inputs() {
@@ -16727,7 +16734,7 @@ struct FrameCopies {
 }
 
 fn frame_copies(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<FrameCopies, request::Error> {
     let copies = copied_inputs(signature);
@@ -16799,7 +16806,7 @@ fn frame_copies(
 /// as iced's `overlay<'b>(&'b mut self, tree: &'b mut Tree, ..)` keeps
 /// its tree, each with the crate type it borrows, written.
 fn kept_mutable_inputs(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Vec<KeptInput>, request::Error> {
     if signature.scope() != Some(rawr_identity::signature::Scope::Borrows) {
@@ -16838,7 +16845,7 @@ fn render_lending_call(
     plan: &Plan,
     path: &str,
     receiver: Receiver,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -17056,7 +17063,7 @@ fn render_method_opening(
     plan: &Plan,
     path: &str,
     receiver: Receiver,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -17317,7 +17324,7 @@ fn render_method_opening(
 #[allow(clippy::too_many_arguments)]
 fn lent_opening(
     receiver: Receiver,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     container: &str,
     call: &str,
     converted: &str,
@@ -17457,7 +17464,7 @@ fn arena_anchored(
 /// frame shares with its pins, or a lend native code keeps it reaches in
 /// the anchored region (`ViewedArgument`).
 fn kept_inputs(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Vec<KeptInput>, request::Error> {
     if signature.scope() != Some(rawr_identity::signature::Scope::Borrows) {
@@ -17514,7 +17521,7 @@ fn render_scoped_receiver(
     plan: &Plan,
     path: &str,
     receiver: Receiver,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -17766,7 +17773,7 @@ fn render_scoped_receiver(
 /// has no such branch. Nothing for another call.
 fn render_scoped_input(
     plan: &Plan,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     crossed: Crossed<'_>,
     output: &mut Vec<u8>,
@@ -17939,7 +17946,7 @@ fn render_scoped_input(
 fn render_receiver_kept(
     plan: &Plan,
     path: &str,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -18037,7 +18044,7 @@ fn render_receiver_kept(
 fn scoped_receiver_call(
     plan: &Plan,
     receiver: Receiver,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -18723,8 +18730,8 @@ fn declare_ops(plans: &[Plan], ty: &convert::Type) -> Result<(), request::Error>
 /// takes them (`render_callable_closure`), so an elided lifetime stays
 /// higher-ranked. None when one has no Rust spelling.
 fn boxed_closure(
-    closure: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    closure: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Option<String>, request::Error> {
     let mut inputs = Vec::new();
@@ -18750,7 +18757,7 @@ fn render_borrowed_receiver(
     plan: &Plan,
     path: &str,
     receiver: Receiver,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -18943,7 +18950,7 @@ fn render_borrowed_receiver(
 /// which a native place reaches where they are. A slice of scalars is
 /// still a copy, which Rawr's array patterns match (D558 slice 2).
 fn lent_slice(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Option<convert::Type> {
     if !signature.inputs().is_empty() {
@@ -18957,7 +18964,7 @@ fn lent_slice(
 /// slice is lent in place as [`lent_slice`]'s is; and the type the input
 /// borrows.
 fn lent_slice_of_input(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Option<(convert::Type, convert::Type)> {
     let [convert::Type::Borrowed { mutable: false, ty }] = signature.inputs() else {
@@ -18970,7 +18977,7 @@ fn lent_slice_of_input(
 /// The element of a `&[T]` output a call lends in place, for
 /// [`lent_slice`] and [`lent_slice_of_input`].
 fn lent_output_slice(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Option<convert::Type> {
     if signature.guard().is_some() || signature.scope().is_some() {
@@ -19032,7 +19039,7 @@ fn lent_elements(ty: &convert::Type) -> Option<&convert::Type> {
 fn render_lent_slice(
     plan: &Plan,
     path: &str,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -19072,7 +19079,7 @@ fn render_lent_slice(
 /// at each operation.
 fn render_lent_slice_of_input(
     plan: &Plan,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -19150,14 +19157,14 @@ fn render_lender_slice(
 fn render_scoped_guard(
     plan: &Plan,
     path: &str,
-    guard: crate::classify::representability::signature::Guard,
-    signature: &crate::classify::representability::signature::Signature,
+    guard: rawr_import::classify::representability::signature::Guard,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
-    use crate::classify::representability::signature::Guard;
+    use rawr_import::classify::representability::signature::Guard;
     let encoding = request::unwritable;
     let mut container = Vec::new();
     render_container_path(
@@ -19371,7 +19378,7 @@ fn borrowed_std(target: &convert::Type) -> Option<String> {
     let convert::Type::Nominal { definition, .. } = target else {
         return None;
     };
-    std_value(target).filter(|_| !crate::surface::identity::std_clone(definition.as_bytes()))
+    std_value(target).filter(|_| !rawr_import::surface::identity::std_clone(definition.as_bytes()))
 }
 
 /// A `&self` method that takes nothing else and gives a `&T` of one of
@@ -19385,7 +19392,7 @@ fn render_borrowed_std(
     plan: &Plan,
     path: &str,
     rust: &str,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -19447,14 +19454,14 @@ fn render_guard(
     plan: &Plan,
     path: &str,
     receiver: Receiver,
-    guard: crate::classify::representability::signature::Guard,
-    signature: &crate::classify::representability::signature::Signature,
+    guard: rawr_import::classify::representability::signature::Guard,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
-    use crate::classify::representability::signature::Guard;
+    use rawr_import::classify::representability::signature::Guard;
     let encoding = request::unwritable;
     let borrow = if matches!(receiver, Receiver::Mutable) {
         "arguments.arena.mutable"
@@ -19766,9 +19773,9 @@ fn arguments(plan: &Plan) -> Result<u32, request::Error> {
 }
 
 fn render_builder(
-    steps: &[crate::surface::adapter::BuilderStep],
+    steps: &[rawr_import::surface::adapter::BuilderStep],
     replay: bool,
-    profile: Option<&crate::profile::Proof>,
+    profile: Option<&rawr_import::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for (index, step) in steps.iter().enumerate() {
@@ -19831,7 +19838,7 @@ fn render_builder(
                 }
             }
             Operation::StructConstructor { form, fields, .. } if step.is_construct() => {
-                let types = fields.iter().map(crate::surface::adapter::Field::ty);
+                let types = fields.iter().map(rawr_import::surface::adapter::Field::ty);
                 if !replay {
                     render_builder_field_arguments(types, step.arguments(), output)?;
                 }
@@ -19891,8 +19898,8 @@ fn render_builder_arguments(
 }
 
 fn render_builder_inputs(
-    steps: &[crate::surface::adapter::BuilderStep],
-    profile: &crate::profile::Proof,
+    steps: &[rawr_import::surface::adapter::BuilderStep],
+    profile: &rawr_import::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for step in steps {
@@ -19921,7 +19928,7 @@ fn render_builder_inputs(
             }
             Operation::StructConstructor { fields, .. } if step.is_construct() => {
                 render_builder_field_arguments(
-                    fields.iter().map(crate::surface::adapter::Field::ty),
+                    fields.iter().map(rawr_import::surface::adapter::Field::ty),
                     step.arguments(),
                     output,
                 )?;
@@ -19936,9 +19943,9 @@ fn render_builder_inputs(
 
 fn render_builder_function_arguments(
     inputs: &[convert::Type],
-    mappers: &[crate::surface::adapter::EventMapper],
+    mappers: &[rawr_import::surface::adapter::EventMapper],
     arguments: &[u32],
-    profile: Option<&crate::profile::Proof>,
+    profile: Option<&rawr_import::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let mut mappers = mappers.iter().peekable();
@@ -19974,10 +19981,10 @@ fn render_builder_function_arguments(
 
 fn builder_function_argument_list(
     inputs: &[convert::Type],
-    mappers: &[crate::surface::adapter::EventMapper],
+    mappers: &[rawr_import::surface::adapter::EventMapper],
     arguments: &[u32],
     replay: bool,
-    profile: Option<&crate::profile::Proof>,
+    profile: Option<&rawr_import::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let mut mappers = mappers.iter().peekable();
@@ -20085,15 +20092,15 @@ fn builder_typed_argument_list(
 }
 
 fn render_builder_constructor(
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     arguments: &[u32],
     replay: bool,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match form {
-        crate::api::model::FieldForm::Unit => Ok(()),
-        crate::api::model::FieldForm::Tuple => {
+        rawr_import::api::model::FieldForm::Unit => Ok(()),
+        rawr_import::api::model::FieldForm::Tuple => {
             output.write_all(b"(").map_err(request::unwritable)?;
             if replay {
                 builder_typed_argument_list(
@@ -20110,7 +20117,7 @@ fn render_builder_constructor(
             }
             output.write_all(b")").map_err(request::unwritable)
         }
-        crate::api::model::FieldForm::Record => {
+        rawr_import::api::model::FieldForm::Record => {
             output.write_all(b" { ").map_err(request::unwritable)?;
             for (index, (field, position)) in fields.iter().zip(arguments).enumerate() {
                 if index != 0 {
@@ -20142,7 +20149,7 @@ fn unraw_rust_path(plan: &Plan) -> String {
         path.push_str("::");
         path.push_str(segment);
     }
-    if !path.contains(crate::api::ledger::CRATE_SEGMENT) {
+    if !path.contains(rawr_import::api::ledger::CRATE_SEGMENT) {
         return path;
     }
     // A macro's `$crate` path, which Rust cannot write: the root's own
@@ -20164,7 +20171,7 @@ fn unraw_rust_path(plan: &Plan) -> String {
             let segments = path.split("::").collect::<Vec<_>>();
             match segments
                 .iter()
-                .position(|segment| segment.starts_with(crate::api::ledger::CRATE_SEGMENT))
+                .position(|segment| segment.starts_with(rawr_import::api::ledger::CRATE_SEGMENT))
             {
                 Some(at) => format!("::{}", segments[at..].join("::")),
                 None => path,
@@ -20177,13 +20184,15 @@ fn unraw_rust_path(plan: &Plan) -> String {
 /// struct and `Alias {}` a unit one, where `Alias(a)` and `Alias` are
 /// E0423, since an alias names no constructor function or constant.
 fn render_constructor(
-    form: crate::api::model::FieldForm,
-    fields: &[crate::surface::adapter::Field],
+    form: rawr_import::api::model::FieldForm,
+    fields: &[rawr_import::surface::adapter::Field],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match form {
-        crate::api::model::FieldForm::Unit => output.write_all(b" {}").map_err(request::unwritable),
-        crate::api::model::FieldForm::Tuple => {
+        rawr_import::api::model::FieldForm::Unit => {
+            output.write_all(b" {}").map_err(request::unwritable)
+        }
+        rawr_import::api::model::FieldForm::Tuple => {
             output.write_all(b" { ").map_err(request::unwritable)?;
             for (index, field) in fields.iter().enumerate() {
                 if index != 0 {
@@ -20194,7 +20203,7 @@ fn render_constructor(
             }
             output.write_all(b" }").map_err(request::unwritable)
         }
-        crate::api::model::FieldForm::Record => {
+        rawr_import::api::model::FieldForm::Record => {
             output.write_all(b" { ").map_err(request::unwritable)?;
             for (index, field) in fields.iter().enumerate() {
                 if index != 0 {
@@ -20213,7 +20222,7 @@ fn render_constructor(
 /// Rawr, the field type's default, which `()` and `PhantomData` both have.
 fn render_field_value(
     index: usize,
-    field: &crate::surface::adapter::Field,
+    field: &rawr_import::surface::adapter::Field,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     if matches!(field.ty(), convert::Type::Unit) {
@@ -20235,7 +20244,7 @@ enum Replay<'a> {
 
 fn replay<'a>(
     plan: &'a Plan,
-    profile: &crate::profile::Proof,
+    profile: &rawr_import::profile::Proof,
 ) -> Result<Option<Replay<'a>>, request::Error> {
     let Some((output, signature, substitutions)) = projected_output(plan) else {
         return Ok(None);
@@ -20289,8 +20298,8 @@ fn replay<'a>(
 fn method_message<'a>(
     plan: &'a Plan,
     cohort: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
 ) -> Result<Option<&'a convert::Type>, request::Error> {
     let Operation::Method {
         receiver: Receiver::Owned,
@@ -20395,7 +20404,7 @@ fn method_message<'a>(
 
 fn projected_event_message<'a>(
     arguments: &'a [convert::Type],
-    signature: &'a crate::classify::representability::signature::Signature,
+    signature: &'a rawr_import::classify::representability::signature::Signature,
     substitutions: &'a [convert::Type],
     mapper: &[u8; 16],
 ) -> Result<&'a convert::Type, request::Error> {
@@ -20417,10 +20426,10 @@ fn projected_event_message<'a>(
 
 fn event_mapper(
     plan: &Plan,
-) -> Result<Option<&crate::surface::adapter::EventMapper>, request::Error> {
+) -> Result<Option<&rawr_import::surface::adapter::EventMapper>, request::Error> {
     fn retain<'a>(
-        selected: &mut Option<&'a crate::surface::adapter::EventMapper>,
-        mappers: &'a [crate::surface::adapter::EventMapper],
+        selected: &mut Option<&'a rawr_import::surface::adapter::EventMapper>,
+        mappers: &'a [rawr_import::surface::adapter::EventMapper],
     ) -> Result<(), request::Error> {
         for mapper in mappers {
             if selected.replace(mapper).is_some() {
@@ -20456,7 +20465,7 @@ fn projected_output(
     plan: &Plan,
 ) -> Option<(
     &convert::Type,
-    &crate::classify::representability::signature::Signature,
+    &rawr_import::classify::representability::signature::Signature,
     &[convert::Type],
 )> {
     match plan.operation() {
@@ -20501,7 +20510,7 @@ fn projected_output(
 
 fn render_replay_insert(
     replay: Replay<'_>,
-    facade: Option<&crate::surface::facade::Plan>,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match replay {
@@ -20538,7 +20547,7 @@ fn render_replay_insert(
 
 fn render_rust_type(
     ty: &convert::Type,
-    facade: &crate::surface::facade::Plan,
+    facade: &rawr_import::surface::facade::Plan,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match ty {
@@ -20584,7 +20593,7 @@ fn render_rust_type(
         } => {
             let ty = facade
                 .facades()
-                .flat_map(crate::surface::facade::Facade::types)
+                .flat_map(rawr_import::surface::facade::Facade::types)
                 .find(|ty| ty.identity() == definition.as_bytes())
                 .ok_or_else(|| request::drift("generated projection message type"))?;
             output
@@ -20667,10 +20676,10 @@ fn render_rust_type(
 }
 
 fn render_arguments_with_profile(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     offset: usize,
-    profile: &crate::profile::Proof,
+    profile: &rawr_import::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for (index, ty) in signature.inputs().iter().enumerate() {
@@ -20686,9 +20695,9 @@ fn render_arguments_with_profile(
 }
 
 fn dynamic_function_arity(
-    signature: &crate::classify::representability::signature::Signature,
-    functions: &[crate::surface::adapter::FunctionItem],
-    mappers: &[crate::surface::adapter::EventMapper],
+    signature: &rawr_import::classify::representability::signature::Signature,
+    functions: &[rawr_import::surface::adapter::FunctionItem],
+    mappers: &[rawr_import::surface::adapter::EventMapper],
 ) -> Result<usize, request::Error> {
     let mut dynamic = 0_usize;
     let mut selected = functions.iter().peekable();
@@ -20736,8 +20745,8 @@ fn dynamic_function_arity(
 /// what each parameter takes and gives (D594).
 #[derive(Clone, Copy, Default)]
 struct Crossed<'a> {
-    slots: &'a [crate::surface::instance::Slot],
-    crossings: &'a [crate::classify::representability::callable::Call],
+    slots: &'a [rawr_import::surface::instance::Slot],
+    crossings: &'a [rawr_import::classify::representability::callable::Call],
 }
 
 impl<'a> Crossed<'a> {
@@ -20746,13 +20755,17 @@ impl<'a> Crossed<'a> {
     /// closure holding what it captured, as each of iced's `Task::sip`'s
     /// callables takes one.
     ///
-    /// [`Slot::closure`]: crate::surface::instance::Slot::closure
+    /// [`Slot::closure`]: rawr_import::surface::instance::Slot::closure
     fn closure_at(
         &self,
         position: usize,
         ty: &convert::Type,
-    ) -> Option<&'a crate::classify::representability::callable::Call> {
-        self.find(position, ty, crate::surface::instance::Slot::is_closure)
+    ) -> Option<&'a rawr_import::classify::representability::callable::Call> {
+        self.find(
+            position,
+            ty,
+            rawr_import::surface::instance::Slot::is_closure,
+        )
     }
 
     /// The call of the slot at input `position`, when one fills it.
@@ -20760,7 +20773,7 @@ impl<'a> Crossed<'a> {
         &self,
         position: usize,
         ty: &convert::Type,
-    ) -> Option<&'a crate::classify::representability::callable::Call> {
+    ) -> Option<&'a rawr_import::classify::representability::callable::Call> {
         self.find(position, ty, |slot| !slot.is_closure() && !slot.is_native())
     }
 
@@ -20768,13 +20781,13 @@ impl<'a> Crossed<'a> {
     /// crate's own callable value fills ([`Slot::native`]), as the `impl
     /// Fn(B) -> O` of iced's `Function::with` does.
     ///
-    /// [`Slot::native`]: crate::surface::instance::Slot::native
+    /// [`Slot::native`]: rawr_import::surface::instance::Slot::native
     fn native_at<'c>(
         &self,
         position: usize,
         ty: &convert::Type,
-        call: Option<&'c crate::classify::representability::callable::Call>,
-    ) -> Option<&'c crate::classify::representability::callable::Call>
+        call: Option<&'c rawr_import::classify::representability::callable::Call>,
+    ) -> Option<&'c rawr_import::classify::representability::callable::Call>
     where
         'a: 'c,
     {
@@ -20798,8 +20811,8 @@ impl<'a> Crossed<'a> {
         &self,
         position: usize,
         ty: &convert::Type,
-        kind: impl Fn(&crate::surface::instance::Slot) -> bool,
-    ) -> Option<&'a crate::classify::representability::callable::Call> {
+        kind: impl Fn(&rawr_import::surface::instance::Slot) -> bool,
+    ) -> Option<&'a rawr_import::classify::representability::callable::Call> {
         // A borrow of the parameter, as the `&self` of a trait's method
         // over a callable `Self` takes the function that fills it.
         let ty = match ty {
@@ -20903,8 +20916,8 @@ fn borrowed_scalar(ty: &convert::Type) -> Option<&'static str> {
 fn render_slot(
     local: usize,
     index: usize,
-    call: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    call: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -21324,12 +21337,12 @@ fn render_slot(
 
 #[allow(clippy::too_many_arguments)]
 fn render_function_arguments(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    functions: &[crate::surface::adapter::FunctionItem],
-    mappers: &[crate::surface::adapter::EventMapper],
-    profile: Option<&crate::profile::Proof>,
-    call: Option<&crate::classify::representability::callable::Call>,
+    functions: &[rawr_import::surface::adapter::FunctionItem],
+    mappers: &[rawr_import::surface::adapter::EventMapper],
+    profile: Option<&rawr_import::profile::Proof>,
+    call: Option<&rawr_import::classify::representability::callable::Call>,
     crossed: Crossed<'_>,
     offset: usize,
     output: &mut Vec<u8>,
@@ -21474,11 +21487,11 @@ fn render_function_arguments(
 }
 
 fn function_argument_list(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    functions: &[crate::surface::adapter::FunctionItem],
-    mappers: &[crate::surface::adapter::EventMapper],
-    profile: Option<&crate::profile::Proof>,
+    functions: &[rawr_import::surface::adapter::FunctionItem],
+    mappers: &[rawr_import::surface::adapter::EventMapper],
+    profile: Option<&rawr_import::profile::Proof>,
     crossed: Crossed<'_>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -21610,8 +21623,8 @@ fn function_argument_list(
 }
 
 fn validate_event_projection(
-    mapper: &crate::surface::adapter::EventMapper,
-    profile: &crate::profile::Proof,
+    mapper: &rawr_import::surface::adapter::EventMapper,
+    profile: &rawr_import::profile::Proof,
 ) -> Result<(), request::Error> {
     let witness = mapper.projection();
     if witness.profile() != profile.identity().as_bytes()
@@ -21739,7 +21752,7 @@ fn render_take_profile(
     local: usize,
     index: usize,
     ty: &convert::Type,
-    profile: &crate::profile::Proof,
+    profile: &rawr_import::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     if is_projection_target(ty, profile) {
@@ -21759,7 +21772,7 @@ fn render_take_profile(
     render_take(local, index, ty, output)
 }
 
-fn is_projection_target(ty: &convert::Type, profile: &crate::profile::Proof) -> bool {
+fn is_projection_target(ty: &convert::Type, profile: &rawr_import::profile::Proof) -> bool {
     let convert::Type::Nominal { definition, .. } = ty else {
         return false;
     };
@@ -21770,9 +21783,9 @@ fn is_projection_target(ty: &convert::Type, profile: &crate::profile::Proof) -> 
 }
 
 fn replay_argument_list(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    profile: &crate::profile::Proof,
+    profile: &rawr_import::profile::Proof,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     for (index, ty) in signature.inputs().iter().enumerate() {
@@ -21792,7 +21805,7 @@ fn replay_argument_list(
 }
 
 fn render_arguments_with(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     offset: usize,
     output: &mut Vec<u8>,
@@ -21819,9 +21832,9 @@ fn render_take_input(
     local: usize,
     index: usize,
     ty: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    profile: Option<&crate::profile::Proof>,
+    profile: Option<&rawr_import::profile::Proof>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     // `fmt::Arguments`, as log's `__private_api::log` takes: Rawr's text of
@@ -22370,7 +22383,7 @@ fn render_take_input(
     if let convert::Type::Borrowed { mutable: false, .. } = ty
         && let convert::Type::Borrowed { ty: lent, .. } = substituted(ty, signature, substitutions)?
         && matches!(&*lent, convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::value())
+            if *definition == rawr_import::surface::identity::value())
     {
         return writeln!(
             output,
@@ -22920,7 +22933,7 @@ fn holds_borrow(ty: &convert::Type) -> bool {
 /// value (`render_lease`), a value made for the call, or what a type that
 /// holds borrows leases (`Lease`). Empty when no input borrows.
 fn future_borrows(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<String, request::Error> {
     let mut rebound = String::new();
@@ -23136,14 +23149,15 @@ fn render_reached_around(local: usize, index: usize, rust: &str) -> String {
 /// `F: FnOnce() -> R` is.
 fn callable_parameter(
     ty: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
 ) -> bool {
     let convert::Type::Parameter(index) = ty else {
         return false;
     };
     signature.parameters().iter().any(|parameter| {
         parameter.index() == *index
-            && parameter.kind() == crate::classify::representability::signature::Kind::Callable
+            && parameter.kind()
+                == rawr_import::classify::representability::signature::Kind::Callable
     })
 }
 
@@ -23157,8 +23171,8 @@ fn callable_parameter(
 fn render_take_callable(
     local: usize,
     index: usize,
-    call: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    call: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -23264,7 +23278,7 @@ fn render_take_callable(
 fn boxed_callable(ty: &convert::Type) -> Option<&convert::Type> {
     match ty {
         convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::callable() =>
+            if *definition == rawr_import::surface::identity::callable() =>
         {
             Some(ty)
         }
@@ -23285,8 +23299,11 @@ fn boxed_callable(ty: &convert::Type) -> Option<&convert::Type> {
 /// FnMut(..)` of iced's `Operation::traverse`).
 fn borrowed_closure<'c>(
     ty: &convert::Type,
-    call: &'c crate::classify::representability::callable::Call,
-) -> Option<(&'c crate::classify::representability::callable::Call, bool)> {
+    call: &'c rawr_import::classify::representability::callable::Call,
+) -> Option<(
+    &'c rawr_import::classify::representability::callable::Call,
+    bool,
+)> {
     match ty {
         convert::Type::Borrowed { mutable, ty }
             if **ty == convert::Type::Parameter(call.parameter()) =>
@@ -23301,7 +23318,7 @@ fn borrowed_closure<'c>(
 /// `on_toggle_maybe(f: Option<F>)` takes it.
 fn optional_callable(
     ty: &convert::Type,
-    call: &crate::classify::representability::callable::Call,
+    call: &rawr_import::classify::representability::callable::Call,
 ) -> bool {
     matches!(ty, convert::Type::Option(inner)
         if **inner == convert::Type::Parameter(call.parameter()))
@@ -23313,8 +23330,8 @@ fn optional_callable(
 fn render_take_optional_callable(
     local: usize,
     index: usize,
-    call: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    call: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -23340,8 +23357,8 @@ fn render_take_optional_callable(
 /// call is. Not one a type parameter names, as `W` of iced's `lazy` or
 /// `responsive`, whose closure-filled argument is at `'static` (D761).
 fn regional(
-    call: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    call: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Option<String>, request::Error> {
     if !matches!(call.output(), convert::Type::Nominal { .. }) {
@@ -23353,8 +23370,8 @@ fn regional(
 /// The family of the output of the closure `call` fills, at the instance's
 /// types, when that output carries a lifetime.
 fn carried_family(
-    call: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    call: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Option<String>, request::Error> {
     let returned = substituted(call.output(), signature, substitutions)?;
@@ -23402,8 +23419,8 @@ fn plain_nominal(ty: &convert::Type) -> Option<&rawr_identity::Definition> {
 fn render_callable_closure(
     witnesses: Witnesses<'_>,
     source: &str,
-    call: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    call: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     regional: Option<(&str, &str)>,
 ) -> Result<String, request::Error> {
@@ -23821,7 +23838,7 @@ fn deferred_closure_body(count: usize, witnessed: bool, rust: &str, body: &str) 
 }
 
 fn render_fields(
-    fields: &[crate::surface::adapter::Field],
+    fields: &[rawr_import::surface::adapter::Field],
     offset: usize,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -25239,7 +25256,7 @@ fn nominal_future_output(ty: &convert::Type) -> Option<convert::Type> {
         NOMINAL_FUTURES.with_borrow(|futures| futures.get(definition.as_bytes()).cloned())?;
     // A synthetic position is the `Output` of the future its argument is,
     // as `T::Output` of tokio's `Timeout<T>` (`signature::with_awaited`).
-    let synthetic = crate::classify::representability::signature::FUTURE_OUTPUT;
+    let synthetic = rawr_import::classify::representability::signature::FUTURE_OUTPUT;
     output.with_parameters(&|index| {
         let argument = arguments.get(usize::try_from(index & !synthetic).ok()?)?;
         if index & synthetic == 0 {
@@ -25254,14 +25271,14 @@ fn nominal_future_output(ty: &convert::Type) -> Option<convert::Type> {
 /// A Rust future, which no crate's type names.
 fn is_future(ty: &convert::Type) -> bool {
     matches!(ty, convert::Type::Nominal { definition, .. }
-        if *definition == crate::surface::identity::future())
+        if *definition == rawr_import::surface::identity::future())
 }
 
 /// std's `task::Context`, which native code is lent of the polling task's
 /// waker.
 fn is_context(ty: &convert::Type) -> bool {
     matches!(ty, convert::Type::Nominal { definition, .. }
-        if *definition == crate::surface::identity::context())
+        if *definition == rawr_import::surface::identity::context())
 }
 
 /// `T` of std's `task::Poll<T>`, which crosses as an `Option` of `T`:
@@ -25271,7 +25288,7 @@ fn poll_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::poll() => match arguments.as_ref() {
+        } if *definition == rawr_import::surface::identity::poll() => match arguments.as_ref() {
             [element] => Some(element),
             _ => None,
         },
@@ -25337,7 +25354,7 @@ fn copy_macro(target: &convert::Type) -> &'static str {
     };
     match target {
         convert::Type::Nominal { definition, .. }
-            if crate::surface::identity::std_clone(definition.as_bytes()) =>
+            if rawr_import::surface::identity::std_clone(definition.as_bytes()) =>
         {
             "std_copy"
         }
@@ -25353,8 +25370,10 @@ fn std_value(ty: &convert::Type) -> Option<String> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if arguments.is_empty() => crate::surface::identity::std_path(definition.as_bytes())
-            .map(|path| format!("std::{path}")),
+        } if arguments.is_empty() => {
+            rawr_import::surface::identity::std_path(definition.as_bytes())
+                .map(|path| format!("std::{path}"))
+        }
         _ => None,
     }
 }
@@ -25362,7 +25381,7 @@ fn std_value(ty: &convert::Type) -> Option<String> {
 /// The Rust path of std's `Duration` or `Instant`, when `ty` is one, or of
 /// `Infallible`, which no value crosses as.
 fn std_time(ty: &convert::Type) -> Option<&'static str> {
-    use crate::surface::identity;
+    use rawr_import::surface::identity;
     match ty {
         convert::Type::Nominal { definition, .. } if *definition == identity::infallible() => {
             Some("std::convert::Infallible")
@@ -25387,7 +25406,7 @@ fn dyn_callable(ty: &convert::Type) -> Option<(&[convert::Type], &convert::Type)
     let convert::Type::Nominal { definition, .. } = boxed_element(ty)? else {
         return None;
     };
-    if *definition != crate::surface::identity::callable() {
+    if *definition != rawr_import::surface::identity::callable() {
         return None;
     }
     let convert::Type::Nominal { arguments, .. } = boxed_element(ty)? else {
@@ -25434,7 +25453,7 @@ fn bare_callable(ty: &convert::Type) -> Option<(&[convert::Type], &convert::Type
     else {
         return None;
     };
-    if *definition != crate::surface::identity::callable() {
+    if *definition != rawr_import::surface::identity::callable() {
         return None;
     }
     let (output, inputs) = arguments.split_last()?;
@@ -25451,7 +25470,7 @@ fn render_boxed_closure(
     rust: &str,
     value: &str,
 ) -> Result<String, request::Error> {
-    use crate::classify::representability::{callable, signature};
+    use rawr_import::classify::representability::{callable, signature};
     let call = callable::Call::new(0, inputs.into(), output.clone());
     let signature = signature::Signature::new(Box::default(), inputs.into(), output.clone());
     let closure = render_callable_closure(
@@ -25474,7 +25493,7 @@ fn boxed_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::boxed() => match arguments.as_ref() {
+        } if *definition == rawr_import::surface::identity::boxed() => match arguments.as_ref() {
             [element] => Some(element),
             _ => None,
         },
@@ -25498,7 +25517,7 @@ fn std_generic(ty: &convert::Type) -> Option<(String, &convert::Type)> {
             definition,
             arguments,
         } => match arguments.as_ref() {
-            [element] => crate::surface::identity::std_path(definition.as_bytes())
+            [element] => rawr_import::surface::identity::std_path(definition.as_bytes())
                 .map(|path| (format!("std::{path}"), element)),
             _ => None,
         },
@@ -25515,7 +25534,7 @@ fn counted_element(ty: &convert::Type) -> Option<(&'static str, &convert::Type)>
             definition,
             arguments,
         } => {
-            let arc = crate::surface::identity::counter(definition.as_bytes())?;
+            let arc = rawr_import::surface::identity::counter(definition.as_bytes())?;
             let [element] = arguments.as_ref() else {
                 return None;
             };
@@ -25536,7 +25555,7 @@ fn keyed_element(ty: &convert::Type) -> Option<(&'static str, &[convert::Type])>
             definition,
             arguments,
         } => Some((
-            crate::surface::identity::keyed_kind(definition.as_bytes())?,
+            rawr_import::surface::identity::keyed_kind(definition.as_bytes())?,
             arguments,
         )),
         _ => None,
@@ -25579,7 +25598,7 @@ fn range_inclusive_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::range_inclusive() => {
+        } if *definition == rawr_import::surface::identity::range_inclusive() => {
             match arguments.as_ref() {
                 [element] => Some(element),
                 _ => None,
@@ -25596,10 +25615,12 @@ fn items_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::iterator() => match arguments.as_ref() {
-            [item] => Some(item),
-            _ => None,
-        },
+        } if *definition == rawr_import::surface::identity::iterator() => {
+            match arguments.as_ref() {
+                [item] => Some(item),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -25616,7 +25637,7 @@ fn future_output(ty: &convert::Type) -> Option<&convert::Type> {
     let [element] = arguments.as_ref() else {
         return None;
     };
-    (*definition == crate::surface::identity::future()).then_some(element)
+    (*definition == rawr_import::surface::identity::future()).then_some(element)
 }
 
 /// Project an iced `Task<T>`, or a Rust future of `T`, into the facade's
@@ -25645,7 +25666,7 @@ fn render_give_task(
 }
 
 fn render_give_with(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     value: &str,
     output: &mut Vec<u8>,
@@ -25682,7 +25703,7 @@ fn render_give_with(
 /// value it took `&mut` through its proxy (#1008), in order: empty when
 /// the call gives its value alone.
 fn copied_back(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<String, request::Error> {
     let mut copies = copied_inputs(signature);
@@ -25754,7 +25775,7 @@ fn given_back(
 /// Rawr's array or string, by position, with the type it converts as
 /// (D558 slice 2).
 fn copied_inputs(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
 ) -> Vec<(usize, convert::Type)> {
     signature
         .inputs()
@@ -25823,7 +25844,7 @@ fn is_made_for_call(ty: &convert::Type) -> bool {
 /// `Option<rawr::Value>` where `T` is erased (D513.2).
 fn substituted(
     ty: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<convert::Type, request::Error> {
     instantiated(ty, signature, substitutions)
@@ -25835,7 +25856,7 @@ fn substituted(
 /// declaration plan does not.
 fn instantiated(
     ty: &convert::Type,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Option<convert::Type> {
     let all = |types: &[convert::Type]| {
@@ -25974,7 +25995,7 @@ fn unlengthed() -> request::Error {
 
 fn substitute<'a>(
     ty: &'a convert::Type,
-    signature: &'a crate::classify::representability::signature::Signature,
+    signature: &'a rawr_import::classify::representability::signature::Signature,
     substitutions: &'a [convert::Type],
 ) -> Result<&'a convert::Type, request::Error> {
     substitution(ty, signature, substitutions)
@@ -25985,7 +26006,7 @@ fn substitute<'a>(
 /// parameter, or `None` when the plan does not instantiate it.
 fn substitution<'a>(
     ty: &'a convert::Type,
-    signature: &'a crate::classify::representability::signature::Signature,
+    signature: &'a rawr_import::classify::representability::signature::Signature,
     substitutions: &'a [convert::Type],
 ) -> Option<&'a convert::Type> {
     let convert::Type::Parameter(index) = ty else {
@@ -25997,18 +26018,19 @@ fn substitution<'a>(
     // checked, where the instance doesn't name one (D527). The synthetic
     // output of a callable `impl Into<T>` converts from is the instance's
     // (D551.6).
-    let synthetic = crate::classify::representability::signature::FUTURE_OUTPUT;
+    let synthetic = rawr_import::classify::representability::signature::FUTURE_OUTPUT;
     if index & synthetic != 0
         && signature.parameters().iter().any(|parameter| {
             parameter.index() == index & !synthetic
-                && parameter.kind() == crate::classify::representability::signature::Kind::Future
+                && parameter.kind()
+                    == rawr_import::classify::representability::signature::Kind::Future
         })
     {
         if let Some(given) = signature
             .parameters()
             .iter()
             .filter(|parameter| {
-                parameter.kind() == crate::classify::representability::signature::Kind::Type
+                parameter.kind() == rawr_import::classify::representability::signature::Kind::Type
             })
             .position(|parameter| parameter.index() == *index)
             .and_then(|position| substitutions.get(position))
@@ -26018,7 +26040,7 @@ fn substitution<'a>(
         }
         static VALUE: std::sync::OnceLock<convert::Type> = std::sync::OnceLock::new();
         return Some(VALUE.get_or_init(|| convert::Type::Nominal {
-            definition: crate::surface::identity::value(),
+            definition: rawr_import::surface::identity::value(),
             arguments: Box::default(),
         }));
     }
@@ -26026,7 +26048,8 @@ fn substitution<'a>(
     // to name: its input takes the closure (`render_take_callable`).
     if signature.parameters().iter().any(|parameter| {
         parameter.index() == *index
-            && parameter.kind() == crate::classify::representability::signature::Kind::Callable
+            && parameter.kind()
+                == rawr_import::classify::representability::signature::Kind::Callable
     }) {
         static CLOSURE: convert::Type = convert::Type::Unit;
         return Some(&CLOSURE);
@@ -26035,7 +26058,7 @@ fn substitution<'a>(
         .parameters()
         .iter()
         .filter(|parameter| {
-            parameter.kind() == crate::classify::representability::signature::Kind::Type
+            parameter.kind() == rawr_import::classify::representability::signature::Kind::Type
         })
         .position(|parameter| parameter.index() == *index)?;
     substitutions.get(position)
@@ -26059,8 +26082,8 @@ fn render_constant(
 }
 
 struct GenericPartition<'a> {
-    container_parameters: &'a [crate::classify::representability::signature::Parameter],
-    item_parameters: &'a [crate::classify::representability::signature::Parameter],
+    container_parameters: &'a [rawr_import::classify::representability::signature::Parameter],
+    item_parameters: &'a [rawr_import::classify::representability::signature::Parameter],
     container_types: &'a [convert::Type],
     item_types: &'a [convert::Type],
     container_constants: &'a [convert::Constant],
@@ -26068,7 +26091,7 @@ struct GenericPartition<'a> {
 }
 
 fn partition_generics<'a>(
-    signature: &'a crate::classify::representability::signature::Signature,
+    signature: &'a rawr_import::classify::representability::signature::Signature,
     substitutions: &'a [convert::Type],
     constants: &'a [convert::Constant],
     container_parameters: usize,
@@ -26080,27 +26103,27 @@ fn partition_generics<'a>(
     let container_type_count = container
         .iter()
         .filter(|parameter| {
-            parameter.kind() == crate::classify::representability::signature::Kind::Type
+            parameter.kind() == rawr_import::classify::representability::signature::Kind::Type
         })
         .count();
     let container_constant_count = container
         .iter()
         .filter(|parameter| {
-            parameter.kind() == crate::classify::representability::signature::Kind::Constant
+            parameter.kind() == rawr_import::classify::representability::signature::Kind::Constant
         })
         .count();
     let total_type_count = signature
         .parameters()
         .iter()
         .filter(|parameter| {
-            parameter.kind() == crate::classify::representability::signature::Kind::Type
+            parameter.kind() == rawr_import::classify::representability::signature::Kind::Type
         })
         .count();
     let total_constant_count = signature
         .parameters()
         .iter()
         .filter(|parameter| {
-            parameter.kind() == crate::classify::representability::signature::Kind::Constant
+            parameter.kind() == rawr_import::classify::representability::signature::Kind::Constant
         })
         .count();
     if total_type_count != substitutions.len() || total_constant_count != constants.len() {
@@ -26120,7 +26143,7 @@ fn partition_generics<'a>(
 
 fn render_function_path(
     plan: &Plan,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -26170,7 +26193,7 @@ fn render_function_path(
 
 fn render_container_path(
     path: &str,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -26188,7 +26211,7 @@ fn render_container_path(
     // (`surface::slice`).
     let instance = signature.instance().and_then(|instance| match instance {
         convert::Type::Object(object) => object::dyn_type(object),
-        instance if crate::surface::slice::is_instance(instance) => Some("[_]".to_owned()),
+        instance if rawr_import::surface::slice::is_instance(instance) => Some("[_]".to_owned()),
         instance => concrete_type(instance),
     });
     if let Some(instance) = instance {
@@ -26215,7 +26238,7 @@ fn render_container_path(
             .container_parameters
             .iter()
             .filter_map(|parameter| {
-                use crate::classify::representability::signature::Kind;
+                use rawr_import::classify::representability::signature::Kind;
                 match parameter.kind() {
                     Kind::Type => given.next().map(|ty| (parameter.index(), ty)),
                     Kind::Callable | Kind::Future => {
@@ -26542,14 +26565,14 @@ struct Owned {
 /// Rust spelling.
 #[allow(clippy::type_complexity)]
 fn opaque_traits<'s>(
-    signature: &'s crate::classify::representability::signature::Signature,
+    signature: &'s rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     returned: &convert::Type,
     trait_path: fn(&[u8; 32]) -> Option<String>,
     core_iterator: bool,
 ) -> Result<
     Option<(
-        &'s crate::classify::representability::signature::Opaque,
+        &'s rawr_import::classify::representability::signature::Opaque,
         Vec<([u8; 32], String, Vec<String>)>,
     )>,
     request::Error,
@@ -26602,9 +26625,9 @@ fn opaque_traits<'s>(
     // that declares it, or else on the first, which reaches a supertrait's.
     // The marks of a future, an iterator or a callable are no trait's.
     let marks = [
-        *crate::surface::identity::future().as_bytes(),
-        *crate::surface::identity::iterator().as_bytes(),
-        *crate::surface::identity::callable().as_bytes(),
+        *rawr_import::surface::identity::future().as_bytes(),
+        *rawr_import::surface::identity::iterator().as_bytes(),
+        *rawr_import::surface::identity::callable().as_bytes(),
     ];
     for (associated, position) in opaque.associated() {
         if marks.contains(&associated.trait_identity()) {
@@ -26635,10 +26658,10 @@ fn opaque_traits<'s>(
 /// `markdown::parse(..) -> impl Iterator<Item = Item> + '_` binds it:
 /// core's trait, which no facade declares.
 fn iterator_path(
-    opaque: &crate::classify::representability::signature::Opaque,
+    opaque: &rawr_import::classify::representability::signature::Opaque,
     identity: &[u8; 32],
 ) -> Option<String> {
-    let mark = *crate::surface::identity::iterator().as_bytes();
+    let mark = *rawr_import::surface::identity::iterator().as_bytes();
     let (_, item) = opaque
         .associated()
         .iter()
@@ -26683,9 +26706,9 @@ fn written_bounds(traits: &[([u8; 32], String, Vec<String>)]) -> impl Iterator<I
 }
 
 /// The bounds of the opaque output of `signature` at `substitutions`, as
-/// `Widget<crate::Message, ..>`, when Rust can write them.
+/// `Widget<rawr_import::Message, ..>`, when Rust can write them.
 fn opaque_bounds(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Option<String>, request::Error> {
     let returned = substituted(signature.output(), signature, substitutions)?;
@@ -26697,7 +26720,7 @@ fn opaque_bounds(
 /// as `SomeTrait<Out = u32>` of a `Wrapper<impl SomeTrait<Out = u32>>`,
 /// when Rust can write them.
 fn declared_bounds(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     opaque: &convert::Type,
 ) -> Result<Option<String>, request::Error> {
@@ -26714,7 +26737,7 @@ fn declared_bounds(
 /// in (`Owned`), or `None` when the output isn't one, or its traits or
 /// arguments have no Rust spelling.
 fn lent_cell(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Option<Owned>, request::Error> {
     // Only an output the classifier read as borrowing its inputs, whose
@@ -26809,7 +26832,7 @@ fn render_receiver_cell(
     plan: &Plan,
     cohort: &[Plan],
     owned: &Owned,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -26857,7 +26880,7 @@ fn render_receiver_cell(
 /// each an owned value's type and name (`Owned`): `None` when there are
 /// none, or the output isn't an opaque type whose traits Rust can write.
 fn owned_cell(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     owners: Vec<(String, String)>,
 ) -> Result<Option<Owned>, request::Error> {
@@ -26943,7 +26966,7 @@ impl Implementor<'_> {
 /// or a type of one of its methods has no Rust spelling.
 fn render_forwards(
     arguments: &[String],
-    forwarding: &crate::classify::representability::signature::Forwarding,
+    forwarding: &rawr_import::classify::representability::signature::Forwarding,
     implementor: Implementor<'_>,
 ) -> Option<Forwards> {
     let mut traits = Vec::new();
@@ -27485,7 +27508,7 @@ impl KeptPlace {
 /// The places a scope frame's output keeps ([`KeptPlace`]), at least one of
 /// them `&mut`; empty for any other call.
 fn kept_places(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Vec<KeptPlace>, request::Error> {
     if signature.scope() != Some(rawr_identity::signature::Scope::Opens) {
@@ -27531,7 +27554,7 @@ fn kept_places(
 /// or of the runner out of any region, instead of lending it for the call
 /// alone (D568).
 fn views_natives(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<bool, request::Error> {
     let returned = substituted(signature.output(), signature, substitutions)?;
@@ -27564,7 +27587,7 @@ fn views_natives(
 /// call's output keeps (`Signature::lends`), as iced's `markdown::parse(
 /// &str)` gives an opaque iterator that borrows it.
 fn kept_str(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     position: usize,
     declared: &convert::Type,
 ) -> bool {
@@ -27582,7 +27605,7 @@ fn kept_str(
 /// the call alone, so a value native code lent a script function fills it
 /// as rustc lets the borrow pass on (#1406).
 fn keeps_borrow(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     position: usize,
     declared: &convert::Type,
 ) -> bool {
@@ -27594,7 +27617,7 @@ fn keeps_borrow(
 /// call shares with its pins (`views_natives`): a `&[T]` of crate values,
 /// or a `&T` of one, or an `Option` of one, the output keeps.
 fn viewed_input(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     position: usize,
     declared: &convert::Type,
@@ -27660,7 +27683,7 @@ impl Drop for PinnedStrings {
 /// `view<'a>(title: &str, theme: &'a Theme)` borrows its title for the
 /// call alone (#1509).
 fn lends_str_to_output(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<bool, request::Error> {
     let kept = |position: usize, input: &convert::Type| {
@@ -27881,7 +27904,7 @@ fn spelled_scoped(ty: &convert::Type, opaque: &mut Option<OpaqueSpelling<'_>>) -
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::callable() => {
+        } if *definition == rawr_import::surface::identity::callable() => {
             let (output, inputs) = arguments.split_last()?;
             let inputs = inputs
                 .iter()
@@ -27973,7 +27996,9 @@ fn carries_lifetime_or_borrow(ty: &convert::Type) -> bool {
 /// `Url::scheme`: Rawr's strings can't point into native memory, so the
 /// text is copied there (D568). The borrow checker keeps the receiver
 /// borrowed while the `&str` is used (D572).
-fn lent_copy(signature: &crate::classify::representability::signature::Signature) -> &'static str {
+fn lent_copy(
+    signature: &rawr_import::classify::representability::signature::Signature,
+) -> &'static str {
     match signature.output() {
         convert::Type::Borrowed { mutable: false, ty }
             if matches!(**ty, convert::Type::Sequence { .. }) =>
@@ -28137,7 +28162,7 @@ fn family(text: String, lifetimes: Lifetimes) -> Option<family::Family> {
 /// named by what it is, never by its position among the others, so a
 /// build that adds or drops items leaves every other item's name, and the
 /// crate that declares them, as they were.
-pub(super) fn content_name(key: &[u8]) -> String {
+pub(crate) fn content_name(key: &[u8]) -> String {
     Sha256::digest(key)[..8]
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -28240,7 +28265,7 @@ fn family_of(ty: &convert::Type) -> Option<family::Family> {
 fn clones(ty: &convert::Type) -> bool {
     match ty {
         convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::callable() =>
+            if *definition == rawr_import::surface::identity::callable() =>
         {
             false
         }
@@ -28484,7 +28509,7 @@ fn render_proxies(output: &mut Vec<u8>) -> Result<(), request::Error> {
     let krate = PROXY_CRATE.with_borrow(Clone::clone);
     output.extend_from_slice(HELD_SOURCE.as_bytes());
     output.extend_from_slice(CLASS_SOURCE.as_bytes());
-    for trait_name in crate::class::CLASS_TRAITS {
+    for trait_name in rawr_import::class::CLASS_TRAITS {
         output.extend_from_slice(class_impl(trait_name).as_bytes());
     }
     // Each module path's proxies, nested as the script nests them.
@@ -28565,7 +28590,7 @@ pub trait __RawrHeld: Sized {
 /// How the runner's code names its class (D1125.1).
 const CLASS: &str = "crate::__RawrClass";
 
-/// The class's impl of `trait_name`, one of [`crate::class::CLASS_TRAITS`].
+/// The class's impl of `trait_name`, one of [`rawr_import::class::CLASS_TRAITS`].
 fn class_impl(trait_name: &str) -> &'static str {
     match trait_name {
         "Clone" => {
@@ -28642,7 +28667,7 @@ fn class_impl(trait_name: &str) -> &'static str {
 
 /// The runner's class (D1125.1), at its crate root: a program value of any
 /// type, which a value's own type tags. Its std impls are
-/// [`crate::class::CLASS_TRAITS`]'s ([`class_impl`]).
+/// [`rawr_import::class::CLASS_TRAITS`]'s ([`class_impl`]).
 const CLASS_SOURCE: &str =
     "/// A program value of any type where native generic code takes a Rust type
 /// (D1125.1). The value's own type is its tag.
@@ -28847,8 +28872,8 @@ fn names_parameter(ty: &convert::Type) -> bool {
 /// (D558.3), and a native value it owns through the arena.
 fn render_impls(
     plans: &[Plan],
-    profile: &crate::profile::Proof,
-    facade: Option<&crate::surface::facade::Plan>,
+    profile: &rawr_import::profile::Proof,
+    facade: Option<&rawr_import::surface::facade::Plan>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let impls = plans
@@ -28884,8 +28909,8 @@ fn render_impls(
 /// (`render_frame`): the runner's plans and what renders them.
 struct Cohort<'a> {
     plans: &'a [Plan],
-    profile: &'a crate::profile::Proof,
-    facade: Option<&'a crate::surface::facade::Plan>,
+    profile: &'a rawr_import::profile::Proof,
+    facade: Option<&'a rawr_import::surface::facade::Plan>,
 }
 
 /// A script impl's header as Rust writes it, each script type as the
@@ -28897,13 +28922,13 @@ struct Header<'a> {
     owner: String,
     /// The trait's arguments, which its opaque outputs are read at.
     arguments: Box<[String]>,
-    outputs: Option<&'a crate::classify::representability::signature::Outputs>,
+    outputs: Option<&'a rawr_import::classify::representability::signature::Outputs>,
 }
 
 impl<'a> Header<'a> {
     fn of(
-        script: &crate::surface::instance::ScriptImpl,
-        facade: Option<&'a crate::surface::facade::Plan>,
+        script: &rawr_import::surface::instance::ScriptImpl,
+        facade: Option<&'a rawr_import::surface::facade::Plan>,
     ) -> Result<Self, request::Error> {
         let drift = request::drift;
         let generics = script.generics();
@@ -28956,7 +28981,7 @@ impl<'a> Header<'a> {
 /// another program type, as one impl (`render_impls`): each function calls
 /// the impl of the type of the value that tells them apart (`Tagged`).
 fn render_impl(
-    group: &[&crate::surface::instance::ScriptImpl],
+    group: &[&rawr_import::surface::instance::ScriptImpl],
     cohort: &Cohort<'_>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
@@ -29047,10 +29072,10 @@ impl Tagged {
     /// `function`'s members across `group`. `None` for a group of one impl,
     /// whose function calls its member alone.
     fn of(
-        group: &[&crate::surface::instance::ScriptImpl],
-        function: &crate::surface::instance::ScriptImplFunction,
+        group: &[&rawr_import::surface::instance::ScriptImpl],
+        function: &rawr_import::surface::instance::ScriptImplFunction,
     ) -> Result<Option<Self>, request::Error> {
-        use crate::surface::instance::ImplReceiver;
+        use rawr_import::surface::instance::ImplReceiver;
         if group.len() < 2 {
             return Ok(None);
         }
@@ -29142,13 +29167,13 @@ impl Tagged {
 /// the facade's header of it has them (`signature::Outputs`).
 fn trait_outputs<'a>(
     path: &str,
-    facade: Option<&'a crate::surface::facade::Plan>,
-) -> Option<&'a crate::classify::representability::signature::Outputs> {
+    facade: Option<&'a rawr_import::surface::facade::Plan>,
+) -> Option<&'a rawr_import::classify::representability::signature::Outputs> {
     let identity = PATH_IDENTITIES
         .with_borrow(|identities| identities.get(path.trim_start_matches("::")).copied())?;
     facade?
         .facades()
-        .flat_map(crate::surface::facade::Facade::trait_headers)
+        .flat_map(rawr_import::surface::facade::Facade::trait_headers)
         .find(|header| *header.identity() == identity)?
         .outputs()
 }
@@ -29157,7 +29182,7 @@ fn trait_outputs<'a>(
 /// as Rust writes them: what a function of the impl gives where its body
 /// reveals a type no Rust signature names (#2013).
 struct Revealed<'a> {
-    outputs: &'a crate::classify::representability::signature::Outputs,
+    outputs: &'a rawr_import::classify::representability::signature::Outputs,
     arguments: &'a [String],
 }
 
@@ -29216,13 +29241,13 @@ enum Callee<'a> {
 /// One function of a script impl, as `render_impls` writes it, or of a
 /// trait's stand-in (`object::render_stand_ins`).
 fn render_impl_function(
-    function: &crate::surface::instance::ScriptImplFunction,
+    function: &rawr_import::surface::instance::ScriptImplFunction,
     callee: Callee<'_>,
     generics: &[Box<str>],
     frame: Option<&frame::Frame>,
     revealed: Option<&Revealed<'_>>,
 ) -> Result<String, request::Error> {
-    use crate::surface::instance::ImplReceiver;
+    use rawr_import::surface::instance::ImplReceiver;
     use std::fmt::Write as _;
     let drift = request::drift;
     let mut parameters = Vec::new();
@@ -29704,7 +29729,7 @@ fn render_impl_function(
 /// out of that region at the lifetime.
 #[allow(clippy::too_many_arguments)]
 fn render_lending_function(
-    function: &crate::surface::instance::ScriptImplFunction,
+    function: &rawr_import::surface::instance::ScriptImplFunction,
     entered: &str,
     parameters: &[String],
     values: &str,
@@ -29780,10 +29805,10 @@ fn render_lending_function(
 /// borrows from its receiver (#2001), where it takes one by reference: a
 /// value of the arena, whose type carries no lifetime.
 fn receiver_borrow(
-    receiver: crate::surface::instance::ImplReceiver,
+    receiver: rawr_import::surface::instance::ImplReceiver,
     returned: &convert::Type,
 ) -> Option<String> {
-    use crate::surface::instance::ImplReceiver;
+    use rawr_import::surface::instance::ImplReceiver;
     if !matches!(receiver, ImplReceiver::Shared | ImplReceiver::Mutable) {
         return None;
     }
@@ -30061,8 +30086,8 @@ fn render_families(output: &mut Vec<u8>) -> Result<(), request::Error> {
 
 /// The type `alias` names when it passes its own parameters on, all and
 /// in order, as `type Text<'a, Theme = ..> = core::Text<'a, Theme>` does.
-fn passed_on(alias: &crate::surface::facade::TypeAlias) -> Option<[u8; 32]> {
-    let crate::surface::facade::Type::Nominal {
+fn passed_on(alias: &rawr_import::surface::facade::TypeAlias) -> Option<[u8; 32]> {
+    let rawr_import::surface::facade::Type::Nominal {
         identity,
         arguments,
     } = alias.target()
@@ -30071,7 +30096,7 @@ fn passed_on(alias: &crate::surface::facade::TypeAlias) -> Option<[u8; 32]> {
     };
     (arguments.len() == alias.parameters().len()
         && arguments.iter().zip(alias.parameters()).all(|(argument, parameter)| {
-            matches!(argument, crate::surface::facade::Type::Parameter(name) if **name == *parameter)
+            matches!(argument, rawr_import::surface::facade::Type::Parameter(name) if **name == *parameter)
         }))
     .then_some(*identity)
 }
@@ -30081,7 +30106,7 @@ struct TypePaths;
 
 impl TypePaths {
     /// An imported type that renders is an ordinary scoped type (D594).
-    fn install(facade: Option<&crate::surface::facade::Plan>) -> Self {
+    fn install(facade: Option<&rawr_import::surface::facade::Plan>) -> Self {
         place::clear();
         TRAIT_DEFAULTS.with_borrow_mut(std::collections::BTreeMap::clear);
         TYPE_PATHS.with_borrow_mut(|paths| {
@@ -30090,10 +30115,11 @@ impl TypePaths {
                 values.clear();
                 // A type's own spelling through its root comes before a
                 // macro's `$crate` path to it, which Rust cannot write.
-                let through_crate = |path: &str| path.contains(crate::api::ledger::CRATE_SEGMENT);
+                let through_crate =
+                    |path: &str| path.contains(rawr_import::api::ledger::CRATE_SEGMENT);
                 let types = facade
                     .into_iter()
-                    .flat_map(crate::surface::facade::Plan::facades)
+                    .flat_map(rawr_import::surface::facade::Plan::facades)
                     .flat_map(|owner| owner.types().map(move |ty| (owner, ty)));
                 let (plain, through): (Vec<_>, Vec<_>) =
                     types.partition(|(_, ty)| !through_crate(ty.path()));
@@ -30101,7 +30127,7 @@ impl TypePaths {
                     let path = format!("{}::{}", owner.root(), ty.path());
                     // The facade's own value at this path, as a view's
                     // builder takes `iced::Length` (D558 tier 2).
-                    let facade = *crate::surface::identity::facade(&path).as_bytes();
+                    let facade = *rawr_import::surface::identity::facade(&path).as_bytes();
                     // Rust spells a keyword segment raw, as naga's
                     // `valid::r#type::Disalignment`.
                     let spelled = raw_path(&path);
@@ -30115,7 +30141,7 @@ impl TypePaths {
                 // spells it.
                 for owner in facade
                     .into_iter()
-                    .flat_map(crate::surface::facade::Plan::facades)
+                    .flat_map(rawr_import::surface::facade::Plan::facades)
                 {
                     for alias in owner
                         .type_aliases()
@@ -30134,7 +30160,7 @@ impl TypePaths {
                 // `$crate` reaches it (`HiddenCrate`, T476).
                 for (owner, ty) in through {
                     let path = format!("{}::{}", owner.root(), ty.path());
-                    let facade = *crate::surface::identity::facade(&path).as_bytes();
+                    let facade = *rawr_import::surface::identity::facade(&path).as_bytes();
                     let spelled = raw_path(&hidden_spelling(&path).unwrap_or_else(|| path.clone()));
                     values.insert(facade);
                     paths.entry(facade).or_insert_with(|| spelled.clone());
@@ -30146,14 +30172,16 @@ impl TypePaths {
             paths.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(crate::surface::facade::Plan::facades)
+                .flat_map(rawr_import::surface::facade::Plan::facades)
             {
                 for item in owner.items().filter(|item| {
                     matches!(
                         item.kind(),
-                        crate::surface::facade::ItemKind::Function
-                            | crate::surface::facade::ItemKind::Constant
-                    ) && !item.path().contains(crate::api::ledger::CRATE_SEGMENT)
+                        rawr_import::surface::facade::ItemKind::Function
+                            | rawr_import::surface::facade::ItemKind::Constant
+                    ) && !item
+                        .path()
+                        .contains(rawr_import::api::ledger::CRATE_SEGMENT)
                 }) {
                     paths
                         .entry(item.selector().fingerprint())
@@ -30165,7 +30193,7 @@ impl TypePaths {
             opaque.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(crate::surface::facade::Plan::facades)
+                .flat_map(rawr_import::surface::facade::Plan::facades)
             {
                 opaque.extend(owner.types().filter(|ty| ty.opaque()).map(|ty| {
                     let associated = ty.associated().map(|(_, _, position)| position).collect();
@@ -30175,10 +30203,10 @@ impl TypePaths {
         });
         OPAQUE_CALLABLES.with_borrow_mut(|callables| {
             callables.clear();
-            let callable = *crate::surface::identity::callable().as_bytes();
+            let callable = *rawr_import::surface::identity::callable().as_bytes();
             for owner in facade
                 .into_iter()
-                .flat_map(crate::surface::facade::Plan::facades)
+                .flat_map(rawr_import::surface::facade::Plan::facades)
             {
                 callables.extend(owner.types().filter(|ty| ty.opaque()).filter_map(|ty| {
                     let marked = |name: &str| {
@@ -30196,10 +30224,10 @@ impl TypePaths {
         });
         OPAQUE_FUTURES.with_borrow_mut(|futures| {
             futures.clear();
-            let future = *crate::surface::identity::future().as_bytes();
+            let future = *rawr_import::surface::identity::future().as_bytes();
             for owner in facade
                 .into_iter()
-                .flat_map(crate::surface::facade::Plan::facades)
+                .flat_map(rawr_import::surface::facade::Plan::facades)
             {
                 futures.extend(owner.types().filter(|ty| ty.opaque()).filter_map(|ty| {
                     ty.associated()
@@ -30212,7 +30240,7 @@ impl TypePaths {
             futures.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(crate::surface::facade::Plan::facades)
+                .flat_map(rawr_import::surface::facade::Plan::facades)
             {
                 futures.extend(owner.types().filter_map(|ty| {
                     ty.future_source()
@@ -30224,7 +30252,7 @@ impl TypePaths {
             copy.clear();
             for owner in facade
                 .into_iter()
-                .flat_map(crate::surface::facade::Plan::facades)
+                .flat_map(rawr_import::surface::facade::Plan::facades)
             {
                 copy.extend(
                     owner
@@ -30242,7 +30270,7 @@ impl TypePaths {
                     traits.clear();
                     for owner in facade
                         .into_iter()
-                        .flat_map(crate::surface::facade::Plan::facades)
+                        .flat_map(rawr_import::surface::facade::Plan::facades)
                     {
                         for ty in owner.types() {
                             let lifetimes = Lifetimes {
@@ -30281,7 +30309,7 @@ impl TypePaths {
                     // reached through it finds the type's family.
                     for owner in facade
                         .into_iter()
-                        .flat_map(crate::surface::facade::Plan::facades)
+                        .flat_map(rawr_import::surface::facade::Plan::facades)
                     {
                         for alias in owner.type_aliases() {
                             let Some(identity) = passed_on(alias) else {
@@ -30305,7 +30333,7 @@ impl TypePaths {
         let mut through = Vec::new();
         for owner in facade
             .into_iter()
-            .flat_map(crate::surface::facade::Plan::facades)
+            .flat_map(rawr_import::surface::facade::Plan::facades)
         {
             for header in owner.trait_headers() {
                 TRAIT_DEFAULTS.with_borrow_mut(|defaults| {
@@ -30317,7 +30345,7 @@ impl TypePaths {
                 PATH_IDENTITIES.with_borrow_mut(|identities| {
                     identities.entry(path.clone()).or_insert(*header.identity());
                 });
-                if path.contains(crate::api::ledger::CRATE_SEGMENT) {
+                if path.contains(rawr_import::api::ledger::CRATE_SEGMENT) {
                     through.push((*header.identity(), path));
                 } else {
                     TYPE_PATHS.with_borrow_mut(|paths| {
@@ -30442,7 +30470,7 @@ fn at_static_str(ty: &convert::Type) -> convert::Type {
 /// `(u32, &'static str)`, which a `'static` task takes (#1700). `None` when
 /// there is none.
 fn opaque_pinned_strings(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Option<Box<[convert::Type]>> {
     fn captures(ty: &convert::Type, index: u32) -> bool {
@@ -30475,7 +30503,7 @@ fn opaque_pinned_strings(
         .parameters()
         .iter()
         .filter(|parameter| {
-            parameter.kind() == crate::classify::representability::signature::Kind::Type
+            parameter.kind() == rawr_import::classify::representability::signature::Kind::Type
         })
         .enumerate()
     {
@@ -30532,8 +30560,8 @@ fn callable_box(inputs: &[String], output: &str) -> String {
 /// The boxed callable a call's callable parameter `call` takes where a
 /// crate's own callable value fills it ([`boxed_callable_type`]).
 fn boxed_call(
-    call: &crate::classify::representability::callable::Call,
-    signature: &crate::classify::representability::signature::Signature,
+    call: &rawr_import::classify::representability::callable::Call,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<String, request::Error> {
     let spelled = |ty: &convert::Type| {
@@ -30653,7 +30681,7 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         }
         convert::Type::Builtin(builtin) => builtin.rust_name()?.to_owned(),
         convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::value() =>
+            if *definition == rawr_import::surface::identity::value() =>
         {
             "__rawr_runtime::Value".to_owned()
         }
@@ -30689,7 +30717,7 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::callable() => {
+        } if *definition == rawr_import::surface::identity::callable() => {
             let (output, inputs) = arguments.split_last()?;
             let inputs = inputs
                 .iter()
@@ -30854,7 +30882,7 @@ fn borrowed_target(ty: &convert::Type) -> Option<String> {
 fn render_method_head(
     name: &str,
     receiver: Receiver,
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -30909,7 +30937,7 @@ fn render_method_head(
 /// spelling. A trait no facade spells is at `owner`, the path of the trait
 /// the method is a member of ([`is_trait_member`]), when the caller has it.
 fn through_trait(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     owner: Option<&str>,
 ) -> Result<Option<String>, request::Error> {
@@ -30962,13 +30990,15 @@ fn through_trait(
 /// for a number, an object or a slice (`surface::scalar`, `surface::object`,
 /// `surface::slice`), which has no path of its own, so its container's path
 /// is the trait's.
-fn is_trait_member(signature: &crate::classify::representability::signature::Signature) -> bool {
+fn is_trait_member(
+    signature: &rawr_import::classify::representability::signature::Signature,
+) -> bool {
     signature.through().is_some()
         && signature.instance().is_some_and(|instance| {
             matches!(
                 instance,
                 convert::Type::Builtin(_) | convert::Type::Object(_)
-            ) || crate::surface::slice::is_instance(instance)
+            ) || rawr_import::surface::slice::is_instance(instance)
         })
 }
 
@@ -30984,7 +31014,7 @@ fn demanded_trait(plan: &Plan) -> Option<String> {
 }
 
 fn render_item_turbofish(
-    signature: &crate::classify::representability::signature::Signature,
+    signature: &rawr_import::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     container_parameters: usize,
@@ -31001,7 +31031,7 @@ fn render_item_turbofish(
 }
 
 fn render_generic_arguments(
-    parameters: &[crate::classify::representability::signature::Parameter],
+    parameters: &[rawr_import::classify::representability::signature::Parameter],
     substitutions: &[convert::Type],
     constants: &[convert::Constant],
     opening: &[u8],
@@ -31025,7 +31055,7 @@ fn render_generic_arguments(
         }
         // An argument's `impl Trait` takes no generic argument (E0632).
         if parameter.name().starts_with("impl ") || parameter.is_argument_impl() {
-            if parameter.kind() == crate::classify::representability::signature::Kind::Type {
+            if parameter.kind() == rawr_import::classify::representability::signature::Kind::Type {
                 type_index += 1;
             }
             continue;
@@ -31035,7 +31065,7 @@ fn render_generic_arguments(
             .map_err(request::unwritable)?;
         written += 1;
         match parameter.kind() {
-            crate::classify::representability::signature::Kind::Type => {
+            rawr_import::classify::representability::signature::Kind::Type => {
                 let ty = substitutions
                     .get(type_index)
                     .ok_or_else(|| request::drift("generated type substitution cardinality"))?;
@@ -31128,15 +31158,15 @@ fn render_generic_arguments(
                     })
                     .map_err(request::unwritable)?;
             }
-            crate::classify::representability::signature::Kind::Constant => {
+            rawr_import::classify::representability::signature::Kind::Constant => {
                 let constant = constants
                     .get(constant_index)
                     .ok_or_else(|| request::drift("generated const substitution cardinality"))?;
                 constant_index += 1;
                 render_constant(constant, output)?;
             }
-            crate::classify::representability::signature::Kind::Callable
-            | crate::classify::representability::signature::Kind::Future => {
+            rawr_import::classify::representability::signature::Kind::Callable
+            | rawr_import::classify::representability::signature::Kind::Future => {
                 output.write_all(b"_").map_err(request::unwritable)?;
             }
         }
@@ -31152,7 +31182,7 @@ fn render_generic_arguments(
 
 enum ProducerInputs<'a> {
     Types(&'a [convert::Type]),
-    Fields(&'a [crate::surface::adapter::Field]),
+    Fields(&'a [rawr_import::surface::adapter::Field]),
     Empty,
 }
 
@@ -31163,7 +31193,9 @@ impl ProducerInputs<'_> {
             Self::Fields(_) | Self::Empty => None,
         };
         let fields = match self {
-            Self::Fields(fields) => Some(fields.iter().map(crate::surface::adapter::Field::ty)),
+            Self::Fields(fields) => {
+                Some(fields.iter().map(rawr_import::surface::adapter::Field::ty))
+            }
             Self::Types(_) | Self::Empty => None,
         };
         types
@@ -31873,12 +31905,12 @@ mod tests {
         assert_eq!(super::raw_path("crate::fmt::Write"), "crate::fmt::Write");
     }
 
-    /// The lends policy the lowering reads (`crate::lends`) is what a
+    /// The lends policy the lowering reads (`rawr_import::lends`) is what a
     /// slot and a script closure lend where a generation names no type of
     /// its own (D1120.2).
     #[test]
     fn the_lends_policy_is_what_a_slot_lends_outside_a_generation() {
-        use crate::classify::representability::convert::{Builtin, Holder, Type};
+        use rawr_import::classify::representability::convert::{Builtin, Holder, Type};
         let nominal = |definition, arguments: Vec<Type>| Type::Nominal {
             definition,
             arguments: arguments.into(),
@@ -31902,8 +31934,8 @@ mod tests {
             Type::Option(Box::new(Type::Builtin(Builtin::I64))),
             nominal(crate_type, Vec::new()),
             nominal(crate_type, vec![borrowed.clone()]),
-            nominal(crate::surface::identity::value(), Vec::new()),
-            nominal(crate::surface::identity::duration(), Vec::new()),
+            nominal(rawr_import::surface::identity::value(), Vec::new()),
+            nominal(rawr_import::surface::identity::duration(), Vec::new()),
             borrowed,
             Type::Script {
                 path: "app::State".into(),
@@ -31919,12 +31951,12 @@ mod tests {
         for ty in &types {
             for mutable in [false, true] {
                 assert_eq!(
-                    crate::lends::slot_lends(mutable, ty),
+                    rawr_import::lends::slot_lends(mutable, ty),
                     super::slot_lend(mutable, ty, true).is_some(),
                     "a slot's borrow of {ty:?}, mutable {mutable}"
                 );
                 assert_eq!(
-                    crate::lends::closure_lends(mutable, ty),
+                    rawr_import::lends::closure_lends(mutable, ty),
                     super::slot_lend(mutable, ty, true).is_some()
                         || super::borrowed_scalar(ty).is_some(),
                     "a closure's borrow of {ty:?}, mutable {mutable}"
@@ -31938,8 +31970,8 @@ mod tests {
         LIFECYCLE_PROFILE_RUNNER_MAIN, NEUTRAL_PROFILE_HOST_SOURCE, NEUTRAL_PROFILE_SOURCE,
         PROFILE_RUNNER_MAIN, RUNNER_MAIN, RUNTIME_SOURCE, SHELL_SOURCE,
     };
-    use crate::classify::representability::convert::{Builtin, Constant, Type};
-    use crate::classify::representability::signature::{Kind, Parameter, Signature};
+    use rawr_import::classify::representability::convert::{Builtin, Constant, Type};
+    use rawr_import::classify::representability::signature::{Kind, Parameter, Signature};
 
     /// An adapter has std's operator traits in scope, as std's table lists
     /// `core::ops`' stable traits, and none an unstable feature gates.
@@ -31987,7 +32019,7 @@ mod tests {
     /// coerces to the `&dyn Page` a native function takes.
     #[test]
     fn a_mirror_no_native_signature_names_is_its_alias_not_the_class() {
-        use crate::classify::representability::convert::{Holder, Type};
+        use rawr_import::classify::representability::convert::{Holder, Type};
         let ty = Type::Borrowed {
             mutable: false,
             ty: Box::new(Type::Script {
@@ -32008,7 +32040,7 @@ mod tests {
     /// spells both as the class.
     #[test]
     fn two_script_types_render_one_class_and_two_aliases() {
-        use crate::classify::representability::convert::{Holder, Type};
+        use rawr_import::classify::representability::convert::{Holder, Type};
         super::PROXIES.with_borrow_mut(std::collections::BTreeMap::clear);
         let script = |path: &str, arguments: Vec<Type>| Type::Script {
             path: path.into(),
@@ -32059,7 +32091,7 @@ mod tests {
     fn a_type_no_root_path_reaches_is_named_through_its_crate() {
         let segment = format!(
             "{}iced_core_18998c4171898b8e",
-            crate::api::ledger::CRATE_SEGMENT
+            rawr_import::api::ledger::CRATE_SEGMENT
         );
         assert_eq!(
             super::hidden_spelling(&format!("iced::{segment}::widget::Map")),
@@ -32083,7 +32115,7 @@ mod tests {
     /// and comes back checked against the type it stands for (D513.2).
     #[test]
     fn an_erased_script_type_crosses_as_rawr_value_and_comes_back_checked() {
-        use crate::surface::identity;
+        use rawr_import::surface::identity;
         let value = || Type::Nominal {
             definition: identity::value(),
             arguments: Box::default(),
@@ -32142,7 +32174,7 @@ mod tests {
     /// value the call gives back for it is stored in the borrowed place.
     #[test]
     fn a_script_closure_takes_a_numbers_place_and_gives_it_back() {
-        use crate::classify::representability::callable::Call;
+        use rawr_import::classify::representability::callable::Call;
         let mut callable = Parameter::new(0, "F".into(), Kind::Type);
         callable.mark_callable();
         let signature = Signature::new(
@@ -32150,7 +32182,7 @@ mod tests {
             Box::from([Type::Parameter(0)]),
             Type::Unit,
         );
-        let number = Type::Builtin(crate::classify::representability::convert::Builtin::I64);
+        let number = Type::Builtin(rawr_import::classify::representability::convert::Builtin::I64);
         let call = Call::new(
             0,
             Box::from([Type::Borrowed {
@@ -32179,7 +32211,7 @@ mod tests {
     /// closure, or the box native code made is taken, never only the box.
     #[test]
     fn a_boxed_closure_type_with_no_call_takes_the_programs_callable() {
-        use crate::surface::identity;
+        use rawr_import::surface::identity;
         let signature = Signature::new(
             Box::from([Parameter::new(0, "B".into(), Kind::Type)]),
             Box::from([Type::Parameter(0)]),
@@ -32221,8 +32253,8 @@ mod tests {
     /// it with an evaluation of its own (D513.7 b).
     #[test]
     fn a_script_closure_fills_an_fn_once_parameter() {
-        use crate::classify::representability::callable::Call;
-        use crate::surface::identity;
+        use rawr_import::classify::representability::callable::Call;
+        use rawr_import::surface::identity;
         let mut callable = Parameter::new(0, "F".into(), Kind::Type);
         callable.mark_callable();
         let signature = Signature::new(
@@ -32390,7 +32422,7 @@ mod tests {
     /// no E0034 (#2698).
     #[test]
     fn a_std_trait_no_facade_names_is_called_through_its_std_path() {
-        let trait_identity = crate::surface::identity::facade("core::convert::From");
+        let trait_identity = rawr_import::surface::identity::facade("core::convert::From");
         let signature = Signature::new(Box::default(), Box::default(), Type::Unit).with_through(
             Some(Type::Nominal {
                 definition: trait_identity,
@@ -32531,10 +32563,10 @@ mod tests {
         // iced's `operation::Text::text(&self) -> Fragment<'_>`: the
         // stand-in's method gives the trait's `Cow`, not a `String`
         // (E0053).
-        let function = crate::surface::instance::ScriptImplFunction::new(
+        let function = rawr_import::surface::instance::ScriptImplFunction::new(
             "text".into(),
             Box::default(),
-            crate::surface::instance::ImplReceiver::Shared,
+            rawr_import::surface::instance::ImplReceiver::Shared,
             Box::default(),
             Type::Builtin(Builtin::Text),
         );
@@ -32556,8 +32588,8 @@ mod tests {
         // `<dyn operation::Text as Text>::text(&self) -> Fragment<'_>`:
         // the `Cow` is copied into Rawr's text at once, so the call needs
         // no `'static` opening that would hold the object (E0597).
-        use crate::classify::representability::signature::Signature;
         use rawr_identity::signature::Scope;
+        use rawr_import::classify::representability::signature::Signature;
         let signature = |output| {
             Signature::new(Box::default(), Box::default(), output).with_scope(Some(Scope::Borrows))
         };
@@ -33015,7 +33047,7 @@ mod tests {
             LIFECYCLE_PROFILE_RUNNER_MAIN,
         ];
         #[cfg(feature = "test-fixtures")]
-        sources.push(crate::profile::FIXTURE_LIFECYCLE_SOURCE);
+        sources.push(rawr_import::profile::FIXTURE_LIFECYCLE_SOURCE);
         for source in sources {
             let source = std::str::from_utf8(source).expect("runner source is UTF-8");
             let bare = source
@@ -33041,7 +33073,7 @@ mod tests {
             &path,
             format!(
                 "{framing}\n{live}\n{}",
-                include_str!("generate/live_protocol_fixture.rs")
+                include_str!("live_protocol_fixture.rs")
             ),
         )
         .unwrap();
@@ -33294,12 +33326,12 @@ mod tests {
         for element in [
             Type::Inferred,
             Type::Nominal {
-                definition: crate::surface::identity::value(),
+                definition: rawr_import::surface::identity::value(),
                 arguments: Box::default(),
             },
         ] {
             let future = Type::Nominal {
-                definition: crate::surface::identity::future(),
+                definition: rawr_import::surface::identity::future(),
                 arguments: Box::new([element]),
             };
             let mut rendered = Vec::new();
@@ -33318,7 +33350,7 @@ mod tests {
     #[test]
     fn a_counted_string_crosses_as_rusts_pointer_to_it() {
         let counted = Type::Nominal {
-            definition: crate::surface::identity::counted(true),
+            definition: rawr_import::surface::identity::counted(true),
             arguments: Box::new([Type::Builtin(Builtin::String)]),
         };
         let mut rendered = String::new();

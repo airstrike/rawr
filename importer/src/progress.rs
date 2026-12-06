@@ -710,13 +710,13 @@ thread_local! {
 
 /// Mark the runner's sources as rendered by this thread's generation, not
 /// kept from an earlier rendering (#1821).
-pub(crate) fn rendered() {
+pub fn rendered() {
     RENDERED.set(true);
 }
 
 /// With `RAWR_VERBOSE`, say how the runner's tables split: the adapter
 /// table's lines and the structural rows (`runner::workspace::TABLES_PATH`).
-pub(crate) fn tables_split(adapters: usize, structural: usize) {
+pub fn tables_split(adapters: usize, structural: usize) {
     if verbose() {
         say(&format!(
             "rawr-import: the runner's tables hold {:.1} MB of adapter lines and {:.1} MB of \
@@ -757,7 +757,7 @@ static ADAPTERS: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usiz
 
 /// Count one adapter body of `kind`, `bytes` long, toward the next
 /// [`runner_generated`].
-pub(crate) fn adapter_rendered(kind: &'static str, bytes: usize) {
+pub fn adapter_rendered(kind: &'static str, bytes: usize) {
     if !verbose() {
         return;
     }

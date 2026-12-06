@@ -196,7 +196,7 @@ pub fn generated(
 ) {
     let (request, snapshot) = generation_request(lane, project, mode, lease, source, revision);
     let manifest = request
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the profile runner files generate");
     (manifest, snapshot)
 }
@@ -271,14 +271,9 @@ pub fn generation_request(
             native,
             rawr_import::node::Evaluated::fixture(profile, chain.clone()),
             revision,
-            rawr_import::bridge::generate::VERSION,
+            rawr_import_generate::VERSION,
         ),
-        None => demand.request(
-            native,
-            profile,
-            revision,
-            rawr_import::bridge::generate::VERSION,
-        ),
+        None => demand.request(native, profile, revision, rawr_import_generate::VERSION),
     }
     .expect("the profile generation request seals");
     (request, snapshot_transport(&limits, &entry, source))
@@ -341,13 +336,7 @@ fn request(root: &Path, limits: &rawr_import::cargo::Limits) -> rawr_import::car
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P5 environment is sealable");
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let importer = if manifest.ends_with("importer") {
-        manifest
-    } else {
-        manifest.join("../importer")
-    };
-    let fixture = fs::canonicalize(importer.join("tests/fixtures/profile-clock"))
+    let fixture = fs::canonicalize(crate::shared::fixtures().join("profile-clock"))
         .expect("the unchanged profile fixture exists");
     rawr_import::cargo::Request::builder(root, &root.join("target/rawr/cache"), limits)
         .expect("the P5 request builder seals")

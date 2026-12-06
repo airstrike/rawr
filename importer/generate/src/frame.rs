@@ -40,8 +40,8 @@ impl Frame {
     /// of `function`'s own parameters that its signature or a call in the
     /// cohort names.
     pub(super) fn of(
-        script: &crate::surface::instance::ScriptImpl,
-        function: &crate::surface::instance::ScriptImplFunction,
+        script: &rawr_import::surface::instance::ScriptImpl,
+        function: &rawr_import::surface::instance::ScriptImplFunction,
         cohort: &super::Cohort<'_>,
     ) -> Result<Self, request::Error> {
         let drift = request::drift;
@@ -72,7 +72,8 @@ impl Frame {
             {
                 continue;
             }
-            let Some((method, index, projection)) = crate::surface::opaque::parameter_of(&path)
+            let Some((method, index, projection)) =
+                rawr_import::surface::opaque::parameter_of(&path)
             else {
                 continue;
             };
@@ -243,7 +244,7 @@ impl Frame {
     /// that reach them.
     pub(super) fn render(
         &self,
-        script: &crate::surface::instance::ScriptImpl,
+        script: &rawr_import::surface::instance::ScriptImpl,
         cohort: &super::Cohort<'_>,
     ) -> Result<String, request::Error> {
         let Self {
@@ -482,7 +483,7 @@ fn kept(ty: &convert::Type) -> bool {
     };
     super::TYPE_PATHS
         .with_borrow(|paths| paths.get(definition.as_bytes()).cloned())
-        .is_some_and(|path| crate::surface::opaque::parameter_of(&path).is_some())
+        .is_some_and(|path| rawr_import::surface::opaque::parameter_of(&path).is_some())
 }
 
 /// The opaque type a frame keeps that `plan` names without taking a value
@@ -532,7 +533,7 @@ pub(super) fn static_entry(
 /// them, where a bound of one of its generic functions names one: the
 /// header names them then, so the function's own bounds can (#593).
 pub(super) fn named_lifetimes(
-    script: &crate::surface::instance::ScriptImpl,
+    script: &rawr_import::surface::instance::ScriptImpl,
 ) -> Option<&[Box<str>]> {
     let names = script.lifetime_names();
     let named = script.functions().iter().any(|function| {
@@ -551,7 +552,7 @@ pub(super) fn named_lifetimes(
 
 /// The types a plan's call takes and gives, at its substitutions.
 fn plan_types(plan: &Plan) -> Result<Vec<convert::Type>, request::Error> {
-    use crate::surface::adapter::Operation;
+    use rawr_import::surface::adapter::Operation;
     let (signature, substitutions) = match plan.operation() {
         Operation::Function {
             signature,

@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{concrete_type, render_from_dynamic, request, TYPE_PATHS};
-use crate::classify::representability::convert;
-use crate::classify::representability::object::{
+use rawr_identity::object::Pointer;
+use rawr_import::classify::representability::convert;
+use rawr_import::classify::representability::object::{
     Method, Object, Supertrait, ARGUMENTS, CALLABLE, PROGRAM,
 };
-use rawr_identity::object::Pointer;
 
 /// A type the facade implements a trait for that the adapter coerces a
 /// program's value of to the trait's object.
@@ -49,13 +49,13 @@ thread_local! {
 /// Read each implementor of each trait the facade's impls are of, once
 /// `TYPE_PATHS` names the facade's types, and each trait's vtable its
 /// header holds (`Outputs::object`).
-pub(super) fn install(facade: Option<&crate::surface::facade::Plan>) {
+pub(super) fn install(facade: Option<&rawr_import::surface::facade::Plan>) {
     VTABLES.with_borrow_mut(|vtables| {
         vtables.clear();
         let headers = facade
             .into_iter()
-            .flat_map(crate::surface::facade::Plan::facades)
-            .flat_map(crate::surface::facade::Facade::trait_headers);
+            .flat_map(rawr_import::surface::facade::Plan::facades)
+            .flat_map(rawr_import::surface::facade::Facade::trait_headers);
         for header in headers {
             if let Some(outputs) = header
                 .outputs()
@@ -71,8 +71,8 @@ pub(super) fn install(facade: Option<&crate::surface::facade::Plan>) {
         implementors.clear();
         let headers = facade
             .into_iter()
-            .flat_map(crate::surface::facade::Plan::facades)
-            .flat_map(crate::surface::facade::Facade::impls)
+            .flat_map(rawr_import::surface::facade::Plan::facades)
+            .flat_map(rawr_import::surface::facade::Facade::impls)
             .filter(|header| header.parameters().len() == 0 && header.arguments().is_empty());
         for header in headers {
             let Some(implementor) = implementor(header.self_type()) else {
@@ -104,7 +104,7 @@ struct StandIn {
 thread_local! {
     /// The vtable of each trait whose header has one, by the trait's
     /// identity, for one generation.
-    static VTABLES: RefCell<BTreeMap<[u8; 32], crate::classify::representability::signature::Outputs>> =
+    static VTABLES: RefCell<BTreeMap<[u8; 32], rawr_import::classify::representability::signature::Outputs>> =
         const { RefCell::new(BTreeMap::new()) };
     /// Each stand-in an arm made, by its object's type behind a `Box`, or
     /// `None` where its trait's impl can't be written, for one generation.
@@ -212,7 +212,7 @@ fn render_stand_in(
     let defaulted = |method: &Method| {
         method.provided()
             && (!super::carries_lifetime(method.output())
-                || method.receiver() == crate::surface::instance::ImplReceiver::Mutable)
+                || method.receiver() == rawr_import::surface::instance::ImplReceiver::Mutable)
     };
     let defaults = format!("{name}Defaults");
     let mut impls = String::new();
@@ -273,7 +273,7 @@ fn render_stand_in_methods(
     defaults: &str,
     defaulted: impl Fn(&Method) -> bool,
 ) -> Result<Option<(String, String)>, request::Error> {
-    use crate::surface::instance::ImplReceiver;
+    use rawr_import::surface::instance::ImplReceiver;
     let mut body = String::new();
     let mut required = String::new();
     for method in implemented.methods {
@@ -281,7 +281,7 @@ fn render_stand_in_methods(
             || method.name().to_owned(),
             |position| Supertrait::key(position, method.name()),
         );
-        let function = crate::surface::instance::ScriptImplFunction::new(
+        let function = rawr_import::surface::instance::ScriptImplFunction::new(
             method.name().into(),
             Box::default(),
             method.receiver(),
@@ -379,8 +379,8 @@ fn program_arm(object: &Object, rust: &str) -> Result<Option<String>, request::E
 
 /// The implementor an impl's self type is, when the adapter coerces a
 /// program's value of it.
-fn implementor(ty: &crate::surface::facade::Type) -> Option<Implementor> {
-    use crate::surface::facade::Type;
+fn implementor(ty: &rawr_import::surface::facade::Type) -> Option<Implementor> {
+    use rawr_import::surface::facade::Type;
     let builtin = match ty {
         Type::Bool => Some(convert::Builtin::Bool),
         Type::Char => Some(convert::Builtin::Char),
@@ -392,7 +392,7 @@ fn implementor(ty: &crate::surface::facade::Type) -> Option<Implementor> {
     if let Some(builtin) = builtin {
         let converted = convert::Type::Builtin(builtin);
         return Some(Implementor {
-            tag: crate::classify::representability::object::tag(&converted)?,
+            tag: rawr_import::classify::representability::object::tag(&converted)?,
             kind: Kind::Primitive(builtin),
         });
     }
@@ -418,7 +418,7 @@ fn implementor(ty: &crate::surface::facade::Type) -> Option<Implementor> {
         arguments: Box::default(),
     };
     Some(Implementor {
-        tag: crate::classify::representability::object::tag(&converted)?,
+        tag: rawr_import::classify::representability::object::tag(&converted)?,
         kind: Kind::Native(path),
     })
 }
@@ -635,7 +635,7 @@ fn closure(
     source: &str,
     coerced: &str,
 ) -> Result<Option<Closure>, request::Error> {
-    use crate::classify::representability::{callable, signature};
+    use rawr_import::classify::representability::{callable, signature};
     let Some(call) = object.call() else {
         return Ok(None);
     };

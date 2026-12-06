@@ -56,7 +56,7 @@ pub struct Call {
 }
 
 impl Call {
-    pub(crate) const fn new(
+    pub const fn new(
         parameter: u32,
         inputs: Box<[super::convert::Type]>,
         output: super::convert::Type,

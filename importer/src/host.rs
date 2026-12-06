@@ -90,7 +90,7 @@ fn embedded() -> Option<&'static Embedded> {
 /// The identity of the Rawr sources this process carries: the installed
 /// sources' digest, or zero when it carries none.
 #[must_use]
-pub(crate) fn carried_digest() -> [u8; 32] {
+pub fn carried_digest() -> [u8; 32] {
     embedded().map_or([0; 32], |embedded| embedded.digest)
 }
 

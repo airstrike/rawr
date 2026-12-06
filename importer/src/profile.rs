@@ -26,7 +26,7 @@ const VERSION: u32 = 15;
 const OWNER_SCHEMA: u32 = 9;
 
 #[cfg(feature = "test-fixtures")]
-pub(crate) const FIXTURE_LIFECYCLE_SOURCE: &[u8] = br#"
+pub const FIXTURE_LIFECYCLE_SOURCE: &[u8] = br#"
 mod __rawr_profile {
     #[derive(Clone)]
     pub struct ApplicationContract;
@@ -485,7 +485,7 @@ impl Proof {
 
     /// Borrow the stable compiled-profile owner identity. Current application
     /// evidence is deliberately excluded and is rebound during preparation.
-    pub(crate) const fn owner_fingerprint(&self) -> &[u8; 32] {
+    pub const fn owner_fingerprint(&self) -> &[u8; 32] {
         &self.owner
     }
 
@@ -494,15 +494,15 @@ impl Proof {
         &self.application
     }
 
-    pub(crate) const fn identity(&self) -> Identity {
+    pub const fn identity(&self) -> Identity {
         self.identity
     }
 
-    pub(crate) const fn version(&self) -> Version {
+    pub const fn version(&self) -> Version {
         self.version
     }
 
-    pub(crate) const fn rules_digest(&self) -> &[u8; 32] {
+    pub const fn rules_digest(&self) -> &[u8; 32] {
         &self.rules
     }
 
@@ -520,23 +520,21 @@ impl Proof {
 
     /// Return whether this exact profile selected the generated native product
     /// lifecycle protocol before runner materialization.
-    #[doc(hidden)]
     #[must_use]
     pub const fn owns_product_lifecycle(&self) -> bool {
         self.product_lifecycle
     }
 
     /// Borrow deterministic generated source for runner materialization.
-    #[doc(hidden)]
     pub fn generated_source(&self) -> &[u8] {
         &self.source
     }
 
-    pub(crate) const fn projections(&self) -> &[contract::Projection] {
+    pub const fn projections(&self) -> &[contract::Projection] {
         &self.projections
     }
 
-    pub(crate) const fn alias_targets(&self) -> &[contract::AliasTarget] {
+    pub const fn alias_targets(&self) -> &[contract::AliasTarget] {
         &self.aliases
     }
 
@@ -552,7 +550,7 @@ impl Proof {
         &self.endpoints
     }
 
-    pub(crate) fn source_for_projection(
+    pub fn source_for_projection(
         &self,
         projection: &contract::Projection,
     ) -> Option<&contract::ProjectionSourceSite> {

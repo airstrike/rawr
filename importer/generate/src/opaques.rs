@@ -11,8 +11,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use crate::classify::representability::convert;
-use crate::surface::adapter::Plan;
+use rawr_import::classify::representability::convert;
+use rawr_import::surface::adapter::Plan;
 
 use super::request;
 
@@ -88,7 +88,7 @@ impl Opaques {
             {
                 declared.insert(super::opaque_key(given));
             }
-            if let crate::surface::adapter::Operation::EnumVariant { instance, .. } =
+            if let rawr_import::surface::adapter::Operation::EnumVariant { instance, .. } =
                 plan.operation()
                 && let Some(opaque) = instance.iter().find_map(super::first_opaque)
             {

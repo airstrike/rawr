@@ -79,10 +79,8 @@ fn request(root: &Path, limits: &Limits) -> Request {
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P4 environment is sealable");
-    let fixture = fs::canonicalize(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generic-api"),
-    )
-    .expect("the immutable generic fixture exists");
+    let fixture = fs::canonicalize(crate::shared::fixtures().join("generic-api"))
+        .expect("the immutable generic fixture exists");
     Request::builder(root, &root.join("target/rawr/cache"), limits)
         .expect("the P4 request builder seals")
         .environment(environment)

@@ -1032,7 +1032,7 @@ impl Parameter {
         self.default.as_ref()
     }
 
-    pub(crate) fn mark_callable(&mut self) {
+    pub fn mark_callable(&mut self) {
         self.kind = Kind::Callable;
     }
 
@@ -1048,7 +1048,7 @@ impl Parameter {
 }
 
 impl Signature {
-    pub(crate) fn new(
+    pub fn new(
         parameters: Box<[Parameter]>,
         inputs: Box<[super::convert::Type]>,
         output: super::convert::Type,
@@ -1089,7 +1089,7 @@ impl Signature {
         &self.opaques
     }
 
-    pub(crate) fn with_through(mut self, through: Option<super::convert::Type>) -> Self {
+    pub fn with_through(mut self, through: Option<super::convert::Type>) -> Self {
         self.through = through;
         self
     }
@@ -1102,7 +1102,7 @@ impl Signature {
         self.through.as_ref()
     }
 
-    pub(crate) fn with_through_std(mut self, path: Option<Box<str>>) -> Self {
+    pub fn with_through_std(mut self, path: Option<Box<str>>) -> Self {
         self.through_std = path;
         self
     }
@@ -1113,7 +1113,7 @@ impl Signature {
         self.through_std.as_deref()
     }
 
-    pub(crate) fn with_lasting(mut self, lasting: Box<[u32]>) -> Self {
+    pub fn with_lasting(mut self, lasting: Box<[u32]>) -> Self {
         self.lasting = lasting;
         self
     }
@@ -1125,7 +1125,7 @@ impl Signature {
         &self.lasting
     }
 
-    pub(crate) fn with_instance(mut self, instance: Option<super::convert::Type>) -> Self {
+    pub fn with_instance(mut self, instance: Option<super::convert::Type>) -> Self {
         self.instance = instance;
         self
     }
@@ -1161,7 +1161,7 @@ impl Signature {
         self
     }
 
-    pub(crate) fn with_scope(mut self, scope: Option<Scope>) -> Self {
+    pub fn with_scope(mut self, scope: Option<Scope>) -> Self {
         self.scope = scope;
         self
     }

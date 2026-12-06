@@ -50,15 +50,15 @@ const WRAPPER_ENVIRONMENT: [&str; 4] = [
 pub(crate) const LOADER_PATH: &str = "LD_LIBRARY_PATH";
 const INTERNAL_ENVIRONMENT_PREFIX: &str = "RAWR_IMPORT_";
 const UNSTABLE_ENVIRONMENT_PREFIX: &str = "CARGO_UNSTABLE_";
-pub(crate) const INTERNAL_ALIAS: &str = "__rawr_internal";
+pub const INTERNAL_ALIAS: &str = "__rawr_internal";
 /// The name generated code reaches rawr's runtime crate by (D1168.3).
-pub(crate) const RUNTIME_ALIAS: &str = "__rawr_runtime";
+pub const RUNTIME_ALIAS: &str = "__rawr_runtime";
 /// rawr's runtime crate, a dependency of `rawr` in its `runtime` directory.
-pub(crate) const RUNTIME_PACKAGE: &str = "rawr-runtime";
+pub const RUNTIME_PACKAGE: &str = "rawr-runtime";
 /// The name generated code reaches rawr's package tier by (D1168.3).
-pub(crate) const PACKAGE_ALIAS: &str = "__rawr_package";
+pub const PACKAGE_ALIAS: &str = "__rawr_package";
 /// rawr's package tier, a dependency of `rawr` in its `package` directory.
-pub(crate) const PACKAGE_TIER: &str = "rawr-package";
+pub const PACKAGE_TIER: &str = "rawr-package";
 /// rawr's compiler crates between the runtime and `rawr`, which `rawr`
 /// depends on and a runner reaches only through it, the package tier
 /// beside its alias (D1168.3).

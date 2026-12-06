@@ -10,7 +10,7 @@ fn admitted_generation_compiles_and_evaluates_the_exact_snapshot() {
 
     let (request, snapshot) = p3::compiled_request_at(&root, b"let answer = 40 + 2; answer");
     let generated = request
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the compiling runner generates");
     let mut lane = crate::shared::lane();
     let built = generated
@@ -24,7 +24,7 @@ fn admitted_generation_compiles_and_evaluates_the_exact_snapshot() {
 
     let (request, snapshot) = p3::compiled_request_at(&root, b"throw \"evaluated snapshot\"");
     let generated = request
-        .generate(rawr_import::bridge::generate::generator())
+        .generate(rawr_import_generate::generator())
         .expect("the rejecting runner generates");
     let mut lane = crate::shared::lane();
     let built = generated
