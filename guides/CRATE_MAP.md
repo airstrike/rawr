@@ -580,8 +580,9 @@ Phase 8. The rest fall into three groups.
    `representability::object::{Pointer, Auto}`,
    `representability::signature::Scope`, and `surface::opaque::declared`,
    10 paths). These go into a new crate, `rawr-identity`, which both
-   rawr-import and the runtime depend on. rawr-import re-exports them at
-   their old paths. `host::type_def::ImportedSelector` names
+   rawr-import and the runtime depend on. Every caller names them as
+   `rawr_identity::…`, and rawr-import keeps no re-export at their old paths
+   (D1168.2, D1172.8). `host::type_def::ImportedSelector` names
    rawr-identity's `Selector`.
 3. **Errors, allocation and flags** (`surface::Error`,
    `contract::Allocation`, `universe::set`,
