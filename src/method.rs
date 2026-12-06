@@ -435,7 +435,7 @@ impl Definition {
     }
 
     /// Name the hidden type of an opaque `impl Trait` output, as its body
-    /// revealed it (`lower_nominal::reveal`); the signature then has it.
+    /// revealed it (`Program::reveal_output`); the signature then has it.
     #[cfg(feature = "rust-import")]
     pub(crate) fn reveal_output(&mut self, output: resolved::Type) {
         self.fingerprint = signature::Fingerprint::function(

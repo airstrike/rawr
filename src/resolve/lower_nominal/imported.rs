@@ -14,6 +14,8 @@ use super::{
 #[cfg(feature = "rust-import")]
 use crate::method;
 #[cfg(feature = "rust-import")]
+use crate::resolve::instantiation::{Instantiated, Instantiation, Member};
+#[cfg(feature = "rust-import")]
 use crate::resolve::{item, Error, LoweringFailure, Program};
 use rawr_runtime::resolved;
 use rawr_runtime::{type_def, ImmutableString, Span};
@@ -489,46 +491,35 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
     // whose reading reads something that changed (#1646).
     let mut readings = kept.map(|kept| kept::Readings::open(engine, kept));
     let instancing = body_templates(engine, program, host, allocation, readings.as_mut())?;
-    #[derive(Clone, Copy)]
-    enum Pending {
-        Function(usize),
-        Method(usize),
-    }
     let opaque = |output: Option<&resolved::Type>| output.is_some_and(resolved::Type::has_opaque);
-    let mut pending =
-        program
-            .items()
-            .iter()
-            .enumerate()
-            .filter(|(_, shell)| {
-                matches!(&shell.kind, item::Kind::Function(definition)
+    let mut pending = program
+        .items()
+        .iter()
+        .enumerate()
+        .filter(|(_, shell)| {
+            matches!(&shell.kind, item::Kind::Function(definition)
                 if opaque(definition.output.as_ref()))
-                    && !shell
-                        .key
-                        .as_ref()
-                        .is_some_and(|key| program.instances().templates.contains_key(key))
-            })
-            .map(|(index, _)| Pending::Function(index))
-            .chain(
-                // A program's methods, and those of its impls for builtin
-                // types, as a crate's `impl<T: Fn(&S) -> W> ViewFn<S> for T`
-                // run from source is for every callable (`FN_OWNER`).
-                program
-                    .methods()
-                    .iter()
-                    .enumerate()
-                    .chain(program.builtin_methods().iter().enumerate().map(
-                        |(index, definition)| {
-                            (crate::resolve::BUILTIN_METHOD_IDS + index, definition)
-                        },
-                    ))
-                    .filter(|(_, definition)| {
-                        opaque(Some(definition.output()))
-                            && !program.instances().templates.contains_key(definition.key())
-                    })
-                    .map(|(index, _)| Pending::Method(index)),
-            )
-            .collect::<Vec<_>>();
+                && !shell
+                    .key
+                    .as_ref()
+                    .is_some_and(|key| program.instances().templates.contains_key(key))
+        })
+        .map(|(index, _)| Member::Function(index))
+        .chain(
+            // A program's methods, and those of its impls for builtin
+            // types, as a crate's `impl<T: Fn(&S) -> W> ViewFn<S> for T`
+            // run from source is for every callable (`FN_OWNER`).
+            program
+                .methods()
+                .iter()
+                .chain(program.builtin_methods())
+                .filter(|definition| {
+                    opaque(Some(definition.output()))
+                        && !program.instances().templates.contains_key(definition.key())
+                })
+                .map(|definition| Member::Method(definition.id())),
+        )
+        .collect::<Vec<_>>();
     // Generic functions compiled per instantiation (D629) take part round
     // by round: a call's types may come from a revealed output, and an
     // instance's own output may be opaque.
@@ -544,16 +535,16 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
         // nothing reports the instance's own failure first.
         for &added in added.iter().rev() {
             match added {
-                Added::Function(index) => {
+                Member::Function(index) => {
                     if let item::Kind::Function(definition) = &program.items()[index].kind
                         && opaque(definition.output.as_ref())
                     {
-                        pending.insert(0, Pending::Function(index));
+                        pending.insert(0, added);
                     }
                 }
-                Added::Method(index) => {
-                    if opaque(Some(method_at(program, index).output())) {
-                        pending.insert(0, Pending::Method(index));
+                Member::Method(id) => {
+                    if opaque(Some(program.method(id).output())) {
+                        pending.insert(0, added);
                     }
                 }
             }
@@ -586,7 +577,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
             let mut allocation_failure = None;
             let recovered;
             let (source, result) = match next {
-                Pending::Function(index) => {
+                Member::Function(index) => {
                     let shell = &program.items()[index];
                     let item::Kind::Function(definition) = &shell.kind else {
                         unreachable!("pending functions are function items");
@@ -643,8 +634,8 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
                     recovered = more;
                     (shell.source, result)
                 }
-                Pending::Method(index) => {
-                    let definition = method_at(program, index);
+                Member::Method(id) => {
+                    let definition = program.method(id);
                     let body_source = source_span(
                         definition
                             .body_text()
@@ -738,21 +729,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
             ));
         }
         for (next, output) in revealed {
-            match next {
-                Pending::Function(index) => {
-                    if let item::Kind::Function(definition) = &mut program.items[index].kind
-                        && let Some(written) = definition.output.replace(output)
-                    {
-                        definition.lifetimes.written_output = Some(Box::new(written));
-                    }
-                }
-                Pending::Method(index) => {
-                    match index.checked_sub(crate::resolve::BUILTIN_METHOD_IDS) {
-                        Some(builtin) => program.builtin_methods[builtin].reveal_output(output),
-                        None => program.methods[index].reveal_output(output),
-                    }
-                }
-            }
+            program.reveal_output(next, output);
         }
         pending = waiting;
     }
@@ -1118,14 +1095,6 @@ pub(super) fn instanced_crate_impl(definition: &method::Definition) -> bool {
         })
 }
 
-/// An item `instance_round` added: a function item's index, or a method's.
-#[cfg(feature = "rust-import")]
-#[derive(Clone, Copy)]
-pub(super) enum Added {
-    Function(usize),
-    Method(usize),
-}
-
 /// What names an instance among its template's: a digest of the names of
 /// the types its parameters take, so one instance has one name in every
 /// generation, whatever order a generation adds its instances in (D1141.3,
@@ -1429,7 +1398,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         .enumerate()
         .filter_map(|(index, shell)| match &shell.kind {
             item::Kind::Function(definition) if !definition.generics.is_empty() => {
-                shell.key.clone().map(|key| (key, Added::Function(index)))
+                shell.key.clone().map(|key| (key, Member::Function(index)))
             }
             _ => None,
         })
@@ -1445,7 +1414,12 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                             .is_none_or(|name| traits.contains(name))
                         && definition.builtin_owner().is_none()
                 })
-                .map(|(index, definition)| (definition.key().clone(), Added::Method(index))),
+                .map(|(index, definition)| {
+                    (
+                        definition.key().clone(),
+                        Member::Method(method::Id::from_index(index)),
+                    )
+                }),
         )
         .chain(
             program
@@ -1457,12 +1431,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                             .trait_name()
                             .is_some_and(|name| traits.contains(name))
                 })
-                .map(|definition| {
-                    (
-                        definition.key().clone(),
-                        Added::Method(definition.id().index()),
-                    )
-                }),
+                .map(|definition| (definition.key().clone(), Member::Method(definition.id()))),
         )
         .filter(|(key, _)| !program.instances().templates.contains_key(key))
         .collect::<Vec<_>>();
@@ -1521,8 +1490,8 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         let mut promoted = Vec::new();
         for (key, candidate) in &candidates {
             let source = match *candidate {
-                Added::Function(index) => program.items()[index].source,
-                Added::Method(index) => method_at(program, index).source(),
+                Member::Function(index) => program.items()[index].source,
+                Member::Method(id) => program.method(id).source(),
             };
             let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
                         reads: &mut Vec<kept::Read>| {
@@ -1542,7 +1511,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                     reads,
                 };
                 let (reaches, templates) = match *candidate {
-                    Added::Function(index) => {
+                    Member::Function(index) => {
                         let shell = &program.items()[index];
                         let item::Kind::Function(definition) = &shell.kind else {
                             return Ok(kept::Found::default());
@@ -1573,8 +1542,8 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                         let templates = called_templates(&parser);
                         (reaches_host(&mut parser), templates)
                     }
-                    Added::Method(index) => {
-                        let definition = method_at(program, index);
+                    Member::Method(id) => {
+                        let definition = program.method(id);
                         let body_source = source_span(
                             definition
                                 .body_text()
@@ -1647,17 +1616,6 @@ fn reaches_host(parser: &mut Parser<'_>) -> bool {
         || take_instance_calls(parser)
             .iter()
             .any(|(_, types, _)| types.iter().any(names_param))
-}
-
-/// The method numbered `index` among `program`'s methods, those of impls
-/// for a crate's or a builtin type numbered apart
-/// (`resolve::BUILTIN_METHOD_IDS`).
-#[cfg(feature = "rust-import")]
-fn method_at(program: &Program, index: usize) -> &method::Definition {
-    match index.checked_sub(crate::resolve::BUILTIN_METHOD_IDS) {
-        Some(index) => &program.builtin_methods()[index],
-        None => &program.methods()[index],
-    }
 }
 
 /// The generic read of each of `templates` not read yet (D629): the crate
@@ -1771,64 +1729,6 @@ fn select_templates(
         selected.push((key.clone(), selections.into_boxed_slice()));
     }
     selected
-}
-
-/// The instance `id` of the method template `definition` at `types`, the
-/// types of its generic parameters, whose names are `names`: listed among
-/// the template's instances, its body reading each parameter as its type.
-#[cfg(feature = "rust-import")]
-pub(super) fn method_instance(
-    instances: &mut crate::resolve::Instances,
-    models: &Models,
-    definition: &method::Definition,
-    names: Vec<ImmutableString>,
-    types: &[Ty],
-    id: method::Id,
-    keyed: Option<&ImmutableString>,
-) -> method::Definition {
-    let template = definition.key();
-    let listed = instances
-        .templates
-        .get_mut(template)
-        .expect("each template is listed");
-    // A trait impl's function keeps its trait in its name, by which native
-    // code reaches it (`Widget<M, T, R>::draw#1`); one native code calls
-    // is named by the key its trampoline calls it by (D869).
-    let name: ImmutableString = match keyed {
-        Some(key) => format!("{}#{key}", template.name()).into(),
-        None => format!("{}#{}", template.name(), identity_suffix(&names)).into(),
-    };
-    let key = template.renamed(name.clone());
-    listed.push((names.into_boxed_slice(), key.clone()));
-    let span = definition.name_span();
-    let substituted = definition
-        .generics()
-        .iter()
-        .zip(types)
-        .map(|(generic, ty)| {
-            let named = named_type(ty, models, span)
-                .expect("an instance's types are each one a signature names");
-            (generic.name.text.clone(), named)
-        })
-        .collect::<Box<[_]>>();
-    let instance = definition.instance(id, key.clone(), name, |ty| {
-        substitute_parameters(ty, &substituted)
-    });
-    let conversions =
-        into_conversions(definition.parameters(), definition.generics(), &substituted);
-    if !conversions.is_empty() {
-        instances.conversions.insert(key.clone(), conversions);
-    }
-    let bounds = instance_bounds(definition.generics(), &substituted);
-    if !bounds.is_empty() {
-        instances.bounds.insert(key.clone(), bounds);
-    }
-    let trait_bounds = instance_trait_bounds(definition.generics(), &substituted);
-    if !trait_bounds.is_empty() {
-        instances.trait_bounds.insert(key.clone(), trait_bounds);
-    }
-    instances.types.insert(key, substituted);
-    instance
 }
 
 /// The crate-trait bounds `generics` declare, at the types `substituted`
@@ -2067,53 +1967,6 @@ impl Adding {
     }
 }
 
-/// Where a template is declared, among a program's builtin methods, its
-/// methods or its function items, by its index there.
-#[cfg(feature = "rust-import")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Placed {
-    Builtin(usize),
-    Method(usize),
-    Function(usize),
-}
-
-/// Where `program` declares each of `templates`: its first builtin method
-/// of the key, else its first method, else its first function item, as an
-/// instance is placed beside its template. One walk of the program finds
-/// them all.
-#[cfg(feature = "rust-import")]
-fn placed<'k>(
-    program: &Program,
-    templates: impl Iterator<Item = &'k rawr_runtime::item::Key>,
-) -> BTreeMap<rawr_runtime::item::Key, Placed> {
-    let wanted = templates.collect::<BTreeSet<_>>();
-    let mut placed = BTreeMap::new();
-    if wanted.is_empty() {
-        return placed;
-    }
-    let builtin = program
-        .builtin_methods()
-        .iter()
-        .enumerate()
-        .map(|(at, definition)| (definition.key(), Placed::Builtin(at)));
-    let methods = program
-        .methods()
-        .iter()
-        .enumerate()
-        .map(|(at, definition)| (definition.key(), Placed::Method(at)));
-    let functions = program
-        .items()
-        .iter()
-        .enumerate()
-        .filter_map(|(at, shell)| Some((shell.key.as_ref()?, Placed::Function(at))));
-    for (key, at) in builtin.chain(methods).chain(functions) {
-        if wanted.contains(key) {
-            placed.entry(key.clone()).or_insert(at);
-        }
-    }
-    placed
-}
-
 /// Polymorphic recursion would make instances without end.
 #[cfg(feature = "rust-import")]
 pub(super) const MAX_INSTANCE_ROUNDS: usize = 32;
@@ -2126,7 +1979,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
     host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut readings: Option<&mut kept::Readings<'_>>,
-) -> Result<Vec<Added>, crate::resolve::ImportedFailure> {
+) -> Result<Vec<Member>, crate::resolve::ImportedFailure> {
     let templates = program
         .instances()
         .templates
@@ -2528,93 +2381,26 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         }
         // Where each template is, found in one walk of the program rather
         // than one per instance.
-        let placed = placed(program, added.iter().map(|(template, ..)| template));
-        // A function of an impl for a crate's type has its instances beside
-        // it, named as such impls' functions are.
-        let (added_builtin, added): (Vec<_>, Vec<_>) = added
-            .into_iter()
-            .partition(|(key, ..)| matches!(placed.get(key), Some(Placed::Builtin(_))));
-        let mut builtin_methods = std::mem::take(&mut program.builtin_methods).into_vec();
-        let mut added_builtin_methods = Vec::with_capacity(added_builtin.len());
-        for (template, names, types) in added_builtin {
-            let Some(&Placed::Builtin(at)) = placed.get(&template) else {
-                unreachable!("a builtin template is an impl's function");
+        let placed = program.places(added.iter().map(|(template, ..)| template));
+        let mut wanted = Vec::with_capacity(added.len());
+        let mut listed = Vec::with_capacity(added.len());
+        for (template, names, types) in added {
+            let member = *placed
+                .get(&template)
+                .expect("a listed template is a function item or a method");
+            let (generics, span) = match member {
+                Member::Function(index) => {
+                    let item::Kind::Function(definition) = &program.items()[index].kind else {
+                        unreachable!("templates are function items");
+                    };
+                    (&definition.generics[..], definition.name.span)
+                }
+                Member::Method(id) => {
+                    let definition = program.method(id);
+                    (definition.generics(), definition.name_span())
+                }
             };
-            let definition = builtin_methods[at].clone();
-            let id =
-                method::Id::from_index(crate::resolve::BUILTIN_METHOD_IDS + builtin_methods.len());
-            added_builtin_methods.push(Added::Method(id.index()));
-            let key = keyed.get(&(template.clone(), names.clone())).cloned();
-            builtin_methods.push(method_instance(
-                &mut program.instances,
-                &models,
-                &definition,
-                names,
-                &types,
-                id,
-                key.as_ref(),
-            ));
-        }
-        program.builtin_methods = builtin_methods.into_boxed_slice();
-        // A method's instance is a method of its owner, beside the others.
-        let (added_methods, added): (Vec<_>, Vec<_>) = added
-            .into_iter()
-            .partition(|(key, ..)| matches!(placed.get(key), Some(Placed::Method(_))));
-        let mut methods = std::mem::take(&mut program.methods).into_vec();
-        let first_method = methods.len();
-        for (template, names, types) in added_methods {
-            let Some(&Placed::Method(at)) = placed.get(&template) else {
-                unreachable!("a method template is a method");
-            };
-            let definition = methods[at].clone();
-            let id = method::Id::from_index(methods.len());
-            let key = keyed.get(&(template.clone(), names.clone())).cloned();
-            methods.push(method_instance(
-                &mut program.instances,
-                &models,
-                &definition,
-                names,
-                &types,
-                id,
-                key.as_ref(),
-            ));
-        }
-        let added_methods = (first_method..methods.len()).map(Added::Method);
-        program.methods = methods.into_boxed_slice();
-        let mut items = std::mem::take(&mut program.items).into_vec();
-        let first = items.len();
-        let next = items
-            .iter()
-            .map(|shell| shell.id.index())
-            .max()
-            .map_or(0, |index| index + 1);
-        for (offset, (template, names, types)) in added.into_iter().enumerate() {
-            let Some(&Placed::Function(at)) = placed.get(&template) else {
-                unreachable!("a template is a function item");
-            };
-            let shell = items[at].clone();
-            let item::Kind::Function(definition) = &shell.kind else {
-                unreachable!("templates are function items");
-            };
-            let instances = program
-                .instances
-                .templates
-                .get_mut(&template)
-                .expect("each template is listed");
-            let name: ImmutableString = match keyed.get(&(template.clone(), names.clone())) {
-                Some(key) => format!("{}#{key}", definition.name.text).into(),
-                None => format!("{}#{}", definition.name.text, identity_suffix(&names)).into(),
-            };
-            let key = rawr_runtime::item::Key::new(
-                template.package().into(),
-                template.modules().to_vec().into_boxed_slice(),
-                name.clone(),
-                rawr_runtime::item::Kind::Function,
-            );
-            instances.push((names.into_boxed_slice(), key.clone()));
-            let span = definition.name.span;
-            let substituted = definition
-                .generics
+            let substituted = generics
                 .iter()
                 .zip(&types)
                 .map(|(generic, ty)| {
@@ -2623,52 +2409,52 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     (generic.name.text.clone(), named)
                 })
                 .collect::<Box<[_]>>();
-            let mut instance = definition.clone();
-            instance.name.text = name;
-            instance.generics = Box::default();
-            // The signature says what each parameter borrows, as the
-            // template writes it (`Lifetimes::written_parameters`).
-            if instance.lifetimes.written_parameters.is_none() {
-                instance.lifetimes.written_parameters = Some(
-                    definition
-                        .parameters
-                        .iter()
-                        .map(|parameter| parameter.ty.clone())
-                        .collect(),
-                );
-            }
-            for parameter in instance.parameters.iter_mut() {
-                parameter.ty = substitute_parameters(&parameter.ty, &substituted);
-            }
-            instance.output = instance
-                .output
-                .as_ref()
-                .map(|output| substitute_parameters(output, &substituted));
-            // Elision reads the template's output, as rustc reads the
-            // generic signature (`method::Definition::instance`).
-            if instance.lifetimes.written_output.is_none() {
-                instance.lifetimes.written_output = definition.output.clone().map(Box::new);
-            }
-            instance.lifetimes.bounds = instance
-                .lifetimes
-                .bounds
-                .iter()
-                .filter(|(bounded, _)| !substituted.iter().any(|(name, _)| name == bounded))
-                .cloned()
-                .collect();
-            let conversions =
-                into_conversions(&definition.parameters, &definition.generics, &substituted);
+            // A trait impl's function keeps its trait in its name, by which
+            // native code reaches it (`Widget<M, T, R>::draw#1`); one native
+            // code calls is named by the key its trampoline calls it by
+            // (D869).
+            let suffix = match keyed.get(&(template.clone(), names.clone())) {
+                Some(key) => key.clone(),
+                None => identity_suffix(&names).into(),
+            };
+            wanted.push(Instantiation::new(member, suffix, substituted.clone()));
+            listed.push((template, member, names, substituted));
+        }
+        let instantiated = program.instantiate(wanted);
+        for ((template, member, names, substituted), instance) in
+            listed.into_iter().zip(&instantiated)
+        {
+            let key = instance.key();
+            program
+                .instances
+                .templates
+                .get_mut(&template)
+                .expect("each template is listed")
+                .push((names.into_boxed_slice(), key.clone()));
+            let (parameters, generics) = match member {
+                Member::Function(index) => {
+                    let item::Kind::Function(definition) = &program.items()[index].kind else {
+                        unreachable!("templates are function items");
+                    };
+                    (&definition.parameters[..], &definition.generics[..])
+                }
+                Member::Method(id) => {
+                    let definition = program.method(id);
+                    (definition.parameters(), definition.generics())
+                }
+            };
+            let conversions = into_conversions(parameters, generics, &substituted);
+            let bounds = instance_bounds(generics, &substituted);
+            let trait_bounds = instance_trait_bounds(generics, &substituted);
             if !conversions.is_empty() {
                 program
                     .instances
                     .conversions
                     .insert(key.clone(), conversions);
             }
-            let bounds = instance_bounds(&definition.generics, &substituted);
             if !bounds.is_empty() {
                 program.instances.bounds.insert(key.clone(), bounds);
             }
-            let trait_bounds = instance_trait_bounds(&definition.generics, &substituted);
             if !trait_bounds.is_empty() {
                 program
                     .instances
@@ -2676,23 +2462,15 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     .insert(key.clone(), trait_bounds);
             }
             program.instances.types.insert(key.clone(), substituted);
-            items.push(item::Shell {
-                id: rawr_runtime::item::Id::from_index(next + offset),
-                key: Some(key),
-                kind: item::Kind::Function(instance),
-                ..shell
-            });
         }
         // An instance of a function of an impl for a crate's type is read
         // for its calls in the next round too, as iced's `Tree::diff` at a
-        // widget's types calls `Self::new` at them.
-        let indices = (first..items.len())
-            .map(Added::Function)
-            .chain(added_methods)
-            .chain(added_builtin_methods)
-            .collect();
-        program.items = items.into_boxed_slice();
-        Ok(indices)
+        // widget's types calls `Self::new` at them. Function items come
+        // first, then methods, those of impls for builtin and crate types
+        // last, each in the order added (`Member`'s order).
+        let mut members: Vec<Member> = instantiated.iter().map(Instantiated::member).collect();
+        members.sort_unstable();
+        Ok(members)
     }
 }
 
@@ -3128,13 +2906,7 @@ pub(super) fn native_impl(
             let item::Lowering::NominalMethod(id) = function.body.lowering else {
                 continue;
             };
-            // An impl for a crate's type numbers its functions apart
-            // (`resolve::BUILTIN_METHOD_IDS`).
-            let definition = match id.index().checked_sub(crate::resolve::BUILTIN_METHOD_IDS) {
-                Some(index) => program.builtin_methods().get(index),
-                None => program.methods().get(id.index()),
-            };
-            let Some(definition) = definition else {
+            let Some(definition) = program.get_method(id) else {
                 continue;
             };
             // At an instance, the function's instance, whose signature is at
@@ -3278,7 +3050,9 @@ pub(super) fn native_impl(
 
 #[cfg(all(test, feature = "rust-import"))]
 mod tests {
-    use super::{Adding, Placed};
+    use super::Adding;
+    use crate::method;
+    use crate::resolve::instantiation::Member;
     use crate::resolve::item;
 
     /// A round finds where each template of the instances it adds is in
@@ -3317,9 +3091,12 @@ mod tests {
             .find(|(_, definition)| definition.name() == "get")
             .map(|(at, definition)| (at, definition.key().clone()))
             .unwrap();
-        let placed = super::placed(&program, [&pick, &get, &pick].into_iter());
-        assert_eq!(placed.get(&pick), Some(&Placed::Function(function)));
-        assert_eq!(placed.get(&get), Some(&Placed::Method(method)));
+        let placed = program.places([&pick, &get, &pick]);
+        assert_eq!(placed.get(&pick), Some(&Member::Function(function)));
+        assert_eq!(
+            placed.get(&get),
+            Some(&Member::Method(method::Id::from_index(method)))
+        );
         assert_eq!(placed.len(), 2, "only the templates asked for are placed");
 
         let mut added = Adding::default();

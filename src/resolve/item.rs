@@ -572,6 +572,54 @@ pub(crate) struct Function {
     pub sized_self: Option<Span>,
 }
 
+impl Function {
+    /// This function's instance named `name`, compiled for one
+    /// instantiation of its generic parameters (D629): `types` gives each
+    /// parameter by name its type there, at which its signature is
+    /// written, and the instance has no generic parameters of its own. Its
+    /// body reads them as those types.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn instance(
+        &self,
+        name: rawr_runtime::ImmutableString,
+        types: &[(rawr_runtime::ImmutableString, resolved::Type)],
+    ) -> Self {
+        let mut instance = self.clone();
+        instance.name.text = name;
+        instance.generics = Box::default();
+        // The signature says what each parameter borrows, as the template
+        // writes it (`Lifetimes::written_parameters`).
+        if instance.lifetimes.written_parameters.is_none() {
+            instance.lifetimes.written_parameters = Some(
+                self.parameters
+                    .iter()
+                    .map(|parameter| parameter.ty.clone())
+                    .collect(),
+            );
+        }
+        for parameter in instance.parameters.iter_mut() {
+            parameter.ty = resolved::substitute_parameters(&parameter.ty, types);
+        }
+        instance.output = instance
+            .output
+            .as_ref()
+            .map(|output| resolved::substitute_parameters(output, types));
+        // Elision reads the template's output, as rustc reads the generic
+        // signature (`method::Definition::instance`).
+        if instance.lifetimes.written_output.is_none() {
+            instance.lifetimes.written_output = self.output.clone().map(Box::new);
+        }
+        instance.lifetimes.bounds = instance
+            .lifetimes
+            .bounds
+            .iter()
+            .filter(|(bounded, _)| !types.iter().any(|(name, _)| name == bounded))
+            .cloned()
+            .collect();
+        instance
+    }
+}
+
 /// An `impl Bounds` a function's output writes (D1109): the type parameter
 /// its opaque type is, and the type parameters in scope it captures, its
 /// function's and its impl's, in the order its type's arguments fill them

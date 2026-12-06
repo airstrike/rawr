@@ -15,6 +15,8 @@ mod forward;
 pub(crate) mod imported_use;
 pub(crate) mod imports;
 mod infinite;
+#[cfg(feature = "rust-import")]
+pub(crate) mod instantiation;
 mod intrinsic;
 pub(crate) mod item;
 pub(crate) mod lower_nominal;
