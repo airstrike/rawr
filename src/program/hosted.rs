@@ -1,6 +1,5 @@
-//! What a program compiled by [`Compiler::compile`](crate::package::Compiler::compile)
-//! needs from its engine's exported items (D43 as D494 item 15 scopes it to
-//! embedders).
+//! What a compiled program needs from its engine's exported items (D43 as
+//! D494 item 15 scopes it to embedders).
 //!
 //! The program is its own generation. On its first evaluation it is bound
 //! against its exact facade dependencies: an engine of another origin, a

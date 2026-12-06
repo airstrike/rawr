@@ -203,9 +203,8 @@ impl Key {
 
 /// A persistent symbolic reference to executable Rawr intent.
 ///
-/// Values contain only stable structural metadata. Invocation requires a
-/// [`program::Authority`](crate::program::Authority) from a concrete compiled
-/// generation.
+/// Values contain only stable structural metadata. Invocation requires the
+/// authority of a concrete compiled generation.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Value {

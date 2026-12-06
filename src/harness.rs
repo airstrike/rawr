@@ -135,7 +135,7 @@ fn message(payload: &(dyn Any + Send)) -> &str {
 }
 
 /// What the tests that run printed since the last test ended, when the
-/// engines they run on [capture](crate::package::test::harness::capture) it.
+/// engines they run on capture it.
 static CAPTURED: Mutex<String> = Mutex::new(String::new());
 
 /// Add `text` to what the running test printed.
