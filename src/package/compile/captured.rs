@@ -329,10 +329,22 @@ fn lower<A: host::ImportAllocation, T>(
     crate::resolve::steps::next("resolve");
     let program = expanded
         .and_then(|()| {
-            let kept = cache
-                .as_deref_mut()
-                .map(package::import::resident::Cache::lowerings);
-            resolve::lower_nominal::kept::resolve(engine, graph, native.clone(), kept)
+            // A compile lent a cache reuses each unit's resolution an
+            // earlier compile kept there while what it reads is as it was
+            // (#1876).
+            match cache.as_deref_mut() {
+                Some(cache) => resolve::package::resolve_kept(
+                    graph,
+                    engine.host_registry(),
+                    Some(native.clone()),
+                    cache.resolutions(),
+                ),
+                None => resolve::package::resolve_captured(
+                    graph,
+                    engine.host_registry(),
+                    native.clone(),
+                ),
+            }
         })
         .map_err(|failure| {
             // A crate derive whose item changed, or a crate macro's

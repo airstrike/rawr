@@ -76,7 +76,6 @@ use super::ty::Ty;
 use super::Parser;
 use crate::resolve::imported_use::ImportedUse;
 use crate::resolve::miss::{self, Family, Misses};
-use crate::resolve::package::Resolutions;
 use crate::resolve::Program;
 use rawr_import::expand::kept::Named;
 use rawr_runtime::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
@@ -470,8 +469,6 @@ pub(crate) struct Lowerings {
     checked: usize,
     /// Where a runner keeps them for the next runner (#1638).
     disk: Option<Disk>,
-    /// What this compiler's compiles resolved of each unit (#1876).
-    resolutions: Resolutions,
     /// Under `RAWR_VERBOSE`, the inputs of each reading's key and stamp
     /// as the reveals before read them, by the reading's identity, which
     /// a reading that misses is told apart from (D1167.1).
@@ -514,7 +511,6 @@ impl Lowerings {
             checks_disk: None,
             checked: 0,
             disk: None,
-            resolutions: Resolutions::new(),
             readings_read: BTreeMap::new(),
             named: Named::new(),
             carried: Vec::new(),
@@ -613,26 +609,6 @@ impl Lowerings {
 impl Default for Lowerings {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// `graph` resolved, misses against native code recorded in `native`: a
-/// compile lent `kept` reuses each unit's resolution an earlier compile
-/// kept there while what it reads is as it was (#1876).
-pub(crate) fn resolve(
-    engine: &Engine,
-    graph: crate::package::Graph,
-    native: std::rc::Rc<crate::resolve::native::Capture>,
-    kept: Option<&mut Lowerings>,
-) -> Result<Program, crate::resolve::package::Failure> {
-    match kept {
-        Some(kept) => crate::resolve::package::resolve_kept(
-            graph,
-            engine.host_registry(),
-            Some(native),
-            &mut kept.resolutions,
-        ),
-        None => crate::resolve::package::resolve_captured(graph, engine.host_registry(), native),
     }
 }
 

@@ -25,6 +25,8 @@ mod tests;
 pub struct Cache {
     parses: package::Cells,
     lowerings: crate::resolve::lower_nominal::Lowerings,
+    /// What its compiles resolved of each unit (#1876).
+    resolutions: crate::resolve::package::Resolutions,
     /// What Cargo answered its compiles' loads, for as long as the runner
     /// holds the cache.
     answers: crate::project::cargo::Answers,
@@ -282,6 +284,7 @@ impl Cache {
         Self {
             parses: package::Cells::in_memory(),
             lowerings: crate::resolve::lower_nominal::Lowerings::new(),
+            resolutions: crate::resolve::package::Resolutions::new(),
             answers: crate::project::cargo::Answers::new(),
             carried: package::crate_source::Carried::default(),
             loaded: None,
@@ -302,6 +305,7 @@ impl Cache {
         Self {
             parses: package::Cells::new(directory.join("parse")).remember(),
             lowerings,
+            resolutions: crate::resolve::package::Resolutions::new(),
             answers: crate::project::cargo::Answers::new(),
             carried: package::crate_source::Carried::default(),
             loaded: None,
@@ -391,6 +395,12 @@ impl Cache {
     /// Its lowerings, which a compile reuses and keeps its own in.
     pub(crate) fn lowerings(&mut self) -> &mut crate::resolve::lower_nominal::Lowerings {
         &mut self.lowerings
+    }
+
+    /// Its resolutions of each unit, which a compile reuses while what a
+    /// unit's read is as it was, and keeps its own in (#1876).
+    pub(crate) fn resolutions(&mut self) -> &mut crate::resolve::package::Resolutions {
+        &mut self.resolutions
     }
 }
 
