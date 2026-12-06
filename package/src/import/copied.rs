@@ -36,7 +36,7 @@ pub(super) fn program(
 /// copy's path below the workspace, as Cargo names it, under the nearest
 /// of `project`'s directories that has it.
 fn program_file(copied: &str, project: &Path) -> Option<PathBuf> {
-    let relative = rawr_import::location::copy::program(copied);
+    let relative = rawr_location::copy::program(copied);
     if relative == copied {
         return None;
     }

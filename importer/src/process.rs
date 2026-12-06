@@ -646,7 +646,7 @@ fn non_send_future(stderr: &str) -> Option<(Box<str>, Box<str>)> {
         .find(|path| !path.contains("/.cargo/") && !path.contains("rawr_adapters"))
         .map_or_else(
             || "its Rust source".to_owned(),
-            |path| crate::location::copy::program(path.trim()),
+            |path| rawr_location::copy::program(path.trim()),
         );
     Some((function.into(), location.into_boxed_str()))
 }
