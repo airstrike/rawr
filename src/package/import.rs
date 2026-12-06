@@ -1117,12 +1117,11 @@ fn begin_step(step: &'static str) {
 /// The core future facade's type a projected identity names, by its path
 /// there: a Rust future, a task's `Context` or its `Poll<T>`.
 fn core_future_type(identity: &[u8; 32]) -> Option<&'static str> {
-    use rawr_import::surface::identity::Definition;
     [
-        (Definition::future(), "future::Future"),
-        (Definition::context(), "future::Context"),
-        (Definition::waker(), "future::Waker"),
-        (Definition::poll(), "future::Poll"),
+        (rawr_import::surface::identity::future(), "future::Future"),
+        (rawr_import::surface::identity::context(), "future::Context"),
+        (rawr_import::surface::identity::waker(), "future::Waker"),
+        (rawr_import::surface::identity::poll(), "future::Poll"),
     ]
     .into_iter()
     .find_map(|(definition, path)| (definition.as_bytes() == identity).then_some(path))
@@ -3931,8 +3930,8 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
                 definition,
                 arguments,
             } => {
-                if !rawr_import::surface::identity::Definition::is_projected(definition.as_bytes())
-                    && *definition != rawr_import::surface::identity::Definition::callable()
+                if !rawr_import::surface::identity::is_projected(definition.as_bytes())
+                    && *definition != rawr_import::surface::identity::callable()
                 {
                     named.insert(*definition.as_bytes());
                 }
@@ -4172,7 +4171,7 @@ fn build(
         let shape = crate::Shared::new(host::type_def::Shape::Opaque);
         // An iterator, as `impl Iterator<Item = T>` is, whatever bound
         // makes it one (`Definition::iterator`'s mark).
-        let iterator = rawr_import::surface::identity::Definition::iterator();
+        let iterator = rawr_import::surface::identity::iterator();
         let implemented = associated
             .iter()
             .any(|(identity, ..)| identity == iterator.as_bytes())
@@ -5155,7 +5154,7 @@ fn lends(signature: &representability::signature::Signature) -> u32 {
 /// any `impl Future`, crosses as.
 fn is_future(ty: &representability::convert::Type) -> bool {
     matches!(ty, representability::convert::Type::Nominal { definition, .. }
-        if *definition == rawr_import::surface::identity::Definition::future())
+        if *definition == rawr_import::surface::identity::future())
 }
 
 /// The inputs of `signature`, by bit, whose `&mut` value keeps the
@@ -5781,8 +5780,8 @@ fn ty_ok(
             arguments,
         } => {
             (declared.contains(definition)
-                || rawr_import::surface::identity::Definition::is_projected(definition.as_bytes())
-                || *definition == rawr_import::surface::identity::Definition::callable())
+                || rawr_import::surface::identity::is_projected(definition.as_bytes())
+                || *definition == rawr_import::surface::identity::callable())
                 && arguments.iter().all(|ty| ty_ok(ty, declared))
         }
         Type::FunctionItem { input, output } | Type::Result(input, output) => {
@@ -6108,7 +6107,7 @@ impl Types {
                 // itertools' `cartesian_product(self, other: J)`: an iterator
                 // of its item, which a program's iterator fills, as it is in
                 // the `Product<Self, J::IntoIter>` the call gives.
-                if *definition == rawr_import::surface::identity::Definition::iterator()
+                if *definition == rawr_import::surface::identity::iterator()
                     && converted.len() == 1
                     && let Some(item) = converted.pop()
                 {
@@ -6117,7 +6116,7 @@ impl Types {
                 // A script closure where a signature names its type, as
                 // iced's `Widget::map` gives `Map<Self, F, Message>`: the
                 // closure's type, as the input that takes it is (T417).
-                if *definition == rawr_import::surface::identity::Definition::callable() {
+                if *definition == rawr_import::surface::identity::callable() {
                     let (output, inputs) = arguments
                         .split_last()
                         .expect("a type parameter's index names a declared parameter");
@@ -6138,8 +6137,7 @@ impl Types {
                 // std's `Cell`, `RefCell` or `Mutex`: rawr's cell of that
                 // kind, which an owned value moves into and out of
                 // (D1139.1).
-                if let Some(kind) =
-                    rawr_import::surface::identity::Definition::std_cell(definition.as_bytes())
+                if let Some(kind) = rawr_import::surface::identity::std_cell(definition.as_bytes())
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
@@ -6147,21 +6145,18 @@ impl Types {
                 }
                 // std's `PathBuf`, `io::Error` and the others Rawr's std
                 // holds as their Rust values: Rawr's std's own type.
-                if let Some(path) =
-                    rawr_import::surface::identity::Definition::std_path(definition.as_bytes())
+                if let Some(path) = rawr_import::surface::identity::std_path(definition.as_bytes())
                 {
                     let std = crate::std_facade::definition().export_type(path)?;
                     return Ok(host::type_ref::Type::external(std, converted)?);
                 }
-                if *definition == rawr_import::surface::identity::Definition::duration()
-                    && converted.is_empty()
+                if *definition == rawr_import::surface::identity::duration() && converted.is_empty()
                 {
                     return Ok(host::type_ref::Type::builtin(
                         host::type_ref::Builtin::Duration,
                     ));
                 }
-                if *definition == rawr_import::surface::identity::Definition::instant()
-                    && converted.is_empty()
+                if *definition == rawr_import::surface::identity::instant() && converted.is_empty()
                 {
                     return Ok(host::type_ref::Type::builtin(
                         host::type_ref::Builtin::Instant,
@@ -6169,21 +6164,21 @@ impl Types {
                 }
                 // core's `RangeInclusive<T>`: Rawr's range of `T`'s kind of
                 // number.
-                if *definition == rawr_import::surface::identity::Definition::range_inclusive()
+                if *definition == rawr_import::surface::identity::range_inclusive()
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
                     return Ok(host::type_ref::Type::range_inclusive_of(element));
                 }
                 // alloc's `Box<T>`: rawr's `Box` (D711 step 5).
-                if *definition == rawr_import::surface::identity::Definition::boxed()
+                if *definition == rawr_import::surface::identity::boxed()
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
                     return Ok(host::type_ref::Type::boxed(element));
                 }
                 // A thread's `JoinHandle<T>` a crate gives: rawr's (#1266).
-                if *definition == rawr_import::surface::identity::Definition::join_handle()
+                if *definition == rawr_import::surface::identity::join_handle()
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {
@@ -6191,7 +6186,7 @@ impl Types {
                 }
                 // std's map or set: rawr's of its kind (#777).
                 if let Some(kind) =
-                    rawr_import::surface::identity::Definition::keyed_kind(definition.as_bytes())
+                    rawr_import::surface::identity::keyed_kind(definition.as_bytes())
                 {
                     return Ok(host::type_ref::Type::keyed(
                         kind,
@@ -6200,8 +6195,7 @@ impl Types {
                 }
                 // alloc's `Rc<T>` or `Arc<T>` of a crate's type: rawr's,
                 // standing for the crate's own pointer (#775).
-                if let Some(arc) =
-                    rawr_import::surface::identity::Definition::counter(definition.as_bytes())
+                if let Some(arc) = rawr_import::surface::identity::counter(definition.as_bytes())
                     && converted.len() == 1
                     && let Some(element) = converted.pop()
                 {

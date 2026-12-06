@@ -267,7 +267,7 @@ pub(super) fn imported_surface_type(
             element => {
                 imported.retain_checked(Some(1), Some(std::mem::size_of::<Type>()))?;
                 Type::Nominal {
-                    definition: rawr_import::surface::identity::Definition::range_inclusive(),
+                    definition: rawr_import::surface::identity::range_inclusive(),
                     arguments: Box::new([imported_surface_type(
                         inference, models, &element, operation, imported,
                     )?]),
@@ -277,7 +277,7 @@ pub(super) fn imported_surface_type(
         Ty::InclusiveOf(element) => {
             imported.retain_checked(Some(1), Some(std::mem::size_of::<Type>()))?;
             Type::Nominal {
-                definition: rawr_import::surface::identity::Definition::range_inclusive(),
+                definition: rawr_import::surface::identity::range_inclusive(),
                 arguments: Box::new([imported_surface_type(
                     inference, models, element, operation, imported,
                 )?]),
@@ -318,7 +318,7 @@ pub(super) fn imported_surface_type(
                 inference, models, output, operation, imported,
             )?);
             Type::Nominal {
-                definition: rawr_import::surface::identity::Definition::callable(),
+                definition: rawr_import::surface::identity::callable(),
                 arguments: converted.into_boxed_slice(),
             }
         }
@@ -337,7 +337,7 @@ pub(super) fn imported_surface_type(
         // f)` gives back what `f` returns: rawr's holder for it, which a
         // later `Future` bound polls as the script future (#551).
         Ty::Host { proof, .. } if is_core_future(proof) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::value(),
+            definition: rawr_import::surface::identity::value(),
             arguments: Box::default(),
         },
         Ty::Host { proof, arguments } => {
@@ -358,7 +358,7 @@ pub(super) fn imported_surface_type(
         // holds the two `cartesian_product` took: the native iterator that
         // pulls from it (`future::Items`).
         Ty::Iter(item, _, _) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::iterator(),
+            definition: rawr_import::surface::identity::iterator(),
             arguments: Box::new([imported_surface_type(
                 inference, models, item, operation, imported,
             )?]),
@@ -374,7 +374,7 @@ pub(super) fn imported_surface_type(
                 return Err(unsupported_type_argument(ty.name(models), operation));
             }
             Type::Nominal {
-                definition: rawr_import::surface::identity::Definition::join_handle(),
+                definition: rawr_import::surface::identity::join_handle(),
                 arguments: Box::new([element]),
             }
         }
@@ -400,7 +400,7 @@ pub(super) fn imported_surface_type(
         // A `Box<T>`: alloc's, which a crate's signature names (D711
         // step 5).
         Ty::Boxed(inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::boxed(),
+            definition: rawr_import::surface::identity::boxed(),
             arguments: Box::new([imported_surface_type(
                 inference, models, inner, operation, imported,
             )?]),
@@ -414,32 +414,30 @@ pub(super) fn imported_surface_type(
                 )?);
             }
             Type::Nominal {
-                definition: rawr_import::surface::identity::Definition::keyed(kind.name()),
+                definition: rawr_import::surface::identity::keyed(kind.name()),
                 arguments: converted.into_boxed_slice(),
             }
         }
         // An `Rc<T>` or `Arc<T>` of a crate's type, which stands for the
         // crate's own pointer (#775).
         Ty::Counted(counter, inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::counted(
-                *counter == Counter::Arc,
-            ),
+            definition: rawr_import::surface::identity::counted(*counter == Counter::Arc),
             arguments: Box::new([imported_surface_type(
                 inference, models, inner, operation, imported,
             )?]),
         },
         Ty::Time(Time::Duration) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::duration(),
+            definition: rawr_import::surface::identity::duration(),
             arguments: Box::default(),
         },
         Ty::Time(Time::Instant) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::instant(),
+            definition: rawr_import::surface::identity::instant(),
             arguments: Box::default(),
         },
         // std's `Infallible`, iced's `Never`: the message of a view that
         // sends none, as `impl Widget<Never>` fixes it.
         Ty::ParseError(ParseError::Infallible) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::infallible(),
+            definition: rawr_import::surface::identity::infallible(),
             arguments: Box::default(),
         },
         // A `&dyn Trait` of a crate's trait the program holds, as iced's
@@ -568,7 +566,7 @@ pub(super) fn imported_surface_type(
             )
         }
         ty if erased(ty) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::value(),
+            definition: rawr_import::surface::identity::value(),
             arguments: Box::default(),
         },
         // A type still unknown here is one rustc can't infer either.
@@ -810,16 +808,16 @@ pub(super) fn host_surface_definition(
     let path = definition.path();
     // A task's `Context`, `Waker` and `Poll`, the core future's own.
     match path.as_str() {
-        crate::future::facade::CONTEXT => return Some(Definition::context()),
-        crate::future::facade::WAKER => return Some(Definition::waker()),
-        crate::future::facade::POLL => return Some(Definition::poll()),
+        crate::future::facade::CONTEXT => return Some(rawr_import::surface::identity::context()),
+        crate::future::facade::WAKER => return Some(rawr_import::surface::identity::waker()),
+        crate::future::facade::POLL => return Some(rawr_import::surface::identity::poll()),
         _ => {}
     }
-    let std = Definition::std(
+    let std = rawr_import::surface::identity::std(
         path.strip_prefix(crate::std_facade::ROOT)?
             .strip_prefix("::")?,
     );
-    Definition::std_path(std.as_bytes())
+    rawr_import::surface::identity::std_path(std.as_bytes())
         .is_some()
         .then_some(std)
 }
@@ -1195,12 +1193,12 @@ pub(super) fn instance_surface_type(
         Ty::InclusiveRange(kind) => match inference.resolve(&Ty::Int(*kind)) {
             Ty::Int(Int::I64 | Int::Var(_)) => Type::Builtin(Builtin::InclusiveRange),
             element => Type::Nominal {
-                definition: rawr_import::surface::identity::Definition::range_inclusive(),
+                definition: rawr_import::surface::identity::range_inclusive(),
                 arguments: Box::new([instance_surface_type(inference, models, &element)?]),
             },
         },
         Ty::InclusiveOf(element) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::range_inclusive(),
+            definition: rawr_import::surface::identity::range_inclusive(),
             arguments: Box::new([instance_surface_type(inference, models, element)?]),
         },
         Ty::Range(element) => {
@@ -1222,7 +1220,7 @@ pub(super) fn instance_surface_type(
         },
         // A script future, as `imported_surface_type` has it (#551).
         Ty::Host { proof, .. } if is_core_future(proof) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::value(),
+            definition: rawr_import::surface::identity::value(),
             arguments: Box::default(),
         },
         Ty::Host { proof, arguments } => Type::Nominal {
@@ -1265,42 +1263,40 @@ pub(super) fn instance_surface_type(
             ))
         }
         Ty::Boxed(inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::boxed(),
+            definition: rawr_import::surface::identity::boxed(),
             arguments: Box::new([instance_surface_type(inference, models, inner)?]),
         },
         // A program's iterator a crate value holds (`future::Items`).
         Ty::Iter(item, _, _) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::iterator(),
+            definition: rawr_import::surface::identity::iterator(),
             arguments: Box::new([instance_surface_type(inference, models, item)?]),
         },
         // A thread's `JoinHandle`, as `imported_surface_type` has it.
         Ty::Thread(super::thread::Kind::JoinHandle, element) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::join_handle(),
+            definition: rawr_import::surface::identity::join_handle(),
             arguments: Box::new([instance_surface_type(inference, models, element)?]),
         },
         Ty::Counted(counter, inner) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::counted(
-                *counter == Counter::Arc,
-            ),
+            definition: rawr_import::surface::identity::counted(*counter == Counter::Arc),
             arguments: Box::new([instance_surface_type(inference, models, inner)?]),
         },
         Ty::Keyed(kind, members) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::keyed(kind.name()),
+            definition: rawr_import::surface::identity::keyed(kind.name()),
             arguments: members
                 .iter()
                 .map(|member| instance_surface_type(inference, models, member))
                 .collect::<Option<_>>()?,
         },
         Ty::Time(Time::Duration) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::duration(),
+            definition: rawr_import::surface::identity::duration(),
             arguments: Box::default(),
         },
         Ty::Time(Time::Instant) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::instant(),
+            definition: rawr_import::surface::identity::instant(),
             arguments: Box::default(),
         },
         Ty::ParseError(ParseError::Infallible) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::infallible(),
+            definition: rawr_import::surface::identity::infallible(),
             arguments: Box::default(),
         },
         // A script closure a crate value holds, as `Map<W, F, A>` does: the
@@ -1310,7 +1306,7 @@ pub(super) fn instance_surface_type(
         | Ty::Fn { inputs, output }
         | Ty::FnItem { inputs, output, .. }
         | Ty::FnChoice { inputs, output, .. } => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::callable(),
+            definition: rawr_import::surface::identity::callable(),
             arguments: inputs
                 .iter()
                 .chain([&**output])
@@ -1418,7 +1414,7 @@ pub(super) fn instance_surface_type(
             holder: models.holder(*definition),
         },
         ty if erased(ty) => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::value(),
+            definition: rawr_import::surface::identity::value(),
             arguments: Box::default(),
         },
         _ => return None,
@@ -1500,7 +1496,7 @@ pub(super) fn holds_value(ty: &rawr_import::classify::representability::convert:
             definition,
             arguments,
         } => {
-            *definition == rawr_import::surface::identity::Definition::value()
+            *definition == rawr_import::surface::identity::value()
                 || arguments.iter().any(holds_value)
         }
         Type::Script { arguments, .. } | Type::Tuple(arguments) => {
@@ -1532,9 +1528,7 @@ pub(super) fn holds_crate_value(
 ) -> bool {
     use rawr_import::classify::representability::convert::Type;
     match ty {
-        Type::Nominal { definition, .. } => {
-            *definition != rawr_import::surface::identity::Definition::value()
-        }
+        Type::Nominal { definition, .. } => *definition != rawr_import::surface::identity::value(),
         Type::Tuple(members) => members.iter().any(holds_crate_value),
         Type::Option(element)
         | Type::Sequence { element, .. }
@@ -1569,7 +1563,7 @@ pub(super) fn is_erased(ty: &rawr_import::classify::representability::convert::T
             definition,
             arguments,
         } => {
-            *definition == rawr_import::surface::identity::Definition::value()
+            *definition == rawr_import::surface::identity::value()
                 || arguments.iter().any(is_erased)
         }
         Type::Tuple(members) => members.iter().any(is_erased),

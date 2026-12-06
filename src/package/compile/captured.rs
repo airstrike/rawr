@@ -965,7 +965,7 @@ fn spelled(ty: &convert::Type, registry: &host::Registry) -> String {
     };
     let named = |definition: &Definition| {
         let bytes = definition.as_bytes();
-        Definition::std_path(bytes)
+        rawr_import::surface::identity::std_path(bytes)
             .map(|path| format!("std::{path}"))
             .or_else(|| {
                 registry

@@ -940,7 +940,7 @@ fn a_script_future_crosses_as_a_crate_type_argument_as_its_holder() {
         arguments: Box::new([super::Ty::Unit]),
     };
     let holder = convert::Type::Nominal {
-        definition: identity::Definition::value(),
+        definition: identity::value(),
         arguments: Box::default(),
     };
     let inference = super::Inference::default();

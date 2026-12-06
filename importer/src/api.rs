@@ -1760,7 +1760,7 @@ impl<P: Phase> Graph<P> {
         self.lookup.surface.get_or_init(|| {
             self.definitions
                 .iter()
-                .map(|definition| crate::surface::identity::Definition::of(definition.id()))
+                .map(|definition| crate::surface::identity::of(definition.id()))
                 .collect()
         })
     }
@@ -1775,7 +1775,7 @@ impl<P: Phase> Graph<P> {
         // defines it: no read of the graph.
         self.find_definition(id)
             .and_then(|index| self.surface_identities().get(index).copied())
-            .unwrap_or_else(|| crate::surface::identity::Definition::of(id))
+            .unwrap_or_else(|| crate::surface::identity::of(id))
     }
 
     fn lookup(&self) -> &Lookup {

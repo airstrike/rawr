@@ -62,7 +62,7 @@ impl Catalog<'_> {
             .flat_map(|partition| partition.preludes.iter())
         {
             if prelude.module.unit().crate_name() == krate && prelude.edition.as_ref() == edition {
-                let id = identity::Definition::of(&prelude.module);
+                let id = identity::of(&prelude.module);
                 if result.is_some_and(|previous| previous != id) {
                     return None;
                 }
@@ -104,8 +104,7 @@ impl Catalog<'_> {
                 .values()
                 .flat_map(|partition| partition.preludes.iter())
                 .filter(|prelude| {
-                    identity::Definition::of(&prelude.module) == *module
-                        && prelude.edition == request.edition
+                    identity::of(&prelude.module) == *module && prelude.edition == request.edition
                 })
                 .collect::<Vec<_>>();
             if matching.is_empty() || matching.iter().any(|prelude| *prelude != matching[0]) {

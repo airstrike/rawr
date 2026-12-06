@@ -97,7 +97,7 @@ impl Catalog<'_> {
             Ok(candidates) if candidates.len() > 1 => {
                 let declarations = candidates
                     .iter()
-                    .map(|candidate| surface::identity::Definition::of(&candidate.declaration))
+                    .map(|candidate| surface::identity::of(&candidate.declaration))
                     .collect::<Box<[_]>>();
                 match self.conclusion("ambiguous", &request, scope, &declarations) {
                     Some(fingerprint) => Outcome::Ambiguous(Ambiguity {
@@ -199,7 +199,7 @@ impl Catalog<'_> {
                     .values()
                     .flat_map(|partition| partition.preludes.iter())
                     .find(|prelude| {
-                        surface::identity::Definition::of(&prelude.module) == *module
+                        surface::identity::of(&prelude.module) == *module
                             && prelude.edition.as_ref() == scope.edition()
                     })
                     .ok_or(resolve::Failure::Unknown(
@@ -529,7 +529,7 @@ impl Catalog<'_> {
             .state
             .implementations
             .iter()
-            .map(surface::identity::Definition::of)
+            .map(surface::identity::of)
             .collect::<Box<[_]>>();
         let mut fingerprint = Sha256::new();
         fingerprint.update(b"rawr.import.applicability.proof/v1");
@@ -550,8 +550,8 @@ impl Catalog<'_> {
         Ok(Proof {
             request: request.clone(),
             scope: scope.clone(),
-            declaration: surface::identity::Definition::of(&candidate.declaration),
-            trait_id: surface::identity::Definition::of(&candidate.trait_id),
+            declaration: surface::identity::of(&candidate.declaration),
+            trait_id: surface::identity::of(&candidate.trait_id),
             trait_arguments,
             output,
             implementations,
@@ -628,7 +628,7 @@ impl Catalog<'_> {
             ),
             model::Type::Definition { id, arguments } if self.definitions.contains_key(id) => {
                 convert::Type::Nominal {
-                    definition: surface::identity::Definition::of(id),
+                    definition: surface::identity::of(id),
                     arguments: arguments
                         .iter()
                         .map(|argument| match argument {

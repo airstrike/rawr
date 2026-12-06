@@ -3075,7 +3075,7 @@ impl<'graph> Context<'graph> {
                 let count = u32::try_from(inputs.len()).ok()?;
                 let returned = Type::Parameter(IMPL_PARAMETER | count);
                 let this = Type::Nominal {
-                    definition: crate::surface::identity::Definition::callable(),
+                    definition: crate::surface::identity::callable(),
                     arguments: (0..count)
                         .map(|input| Type::Parameter(IMPL_PARAMETER | input))
                         .chain([returned.clone()])
@@ -6396,7 +6396,7 @@ fn field_type_nameable(
             // Or a type Rawr declares itself, as std's `PathBuf` and
             // `Duration` are.
             (nominal.contains(definition)
-                || crate::surface::identity::Definition::is_projected(definition.as_bytes()))
+                || crate::surface::identity::is_projected(definition.as_bytes()))
                 && arguments
                     .iter()
                     .all(|argument| field_type_nameable(argument, nominal))
@@ -6647,8 +6647,8 @@ fn type_nameable(
             // Rawr declares a future, a duration, an instant and the like
             // itself; no Rust definition names them. A boxed closure is
             // `Box<dyn Fn(A..) -> B>` of its arguments.
-            if crate::surface::identity::Definition::is_projected(definition.as_bytes())
-                || *definition == crate::surface::identity::Definition::callable()
+            if crate::surface::identity::is_projected(definition.as_bytes())
+                || *definition == crate::surface::identity::callable()
                 || names.opaque.contains(definition.as_bytes())
             {
                 return (true, assumed);
@@ -6780,7 +6780,7 @@ fn plan_evidence(
     definitions: &[DefinitionPlan],
     definition: &model::Definition,
 ) -> Result<OutcomeEvidence, Error> {
-    let definition = crate::surface::identity::Definition::of(definition.id());
+    let definition = crate::surface::identity::of(definition.id());
     let index = definitions
         .binary_search_by_key(&definition, DefinitionPlan::definition)
         .map_err(|_| Error::Cardinality)?;
@@ -7222,7 +7222,7 @@ impl<'graph> Context<'graph> {
                             && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()) =>
                     {
                         crate::surface::identity::Selector::Method {
-                            item: crate::surface::identity::Definition::text_member(
+                            item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7251,7 +7251,7 @@ impl<'graph> Context<'graph> {
                             && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()) =>
                     {
                         crate::surface::identity::Selector::AssociatedFunction {
-                            item: crate::surface::identity::Definition::text_member(
+                            item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7266,7 +7266,7 @@ impl<'graph> Context<'graph> {
                             .is_some() =>
                     {
                         crate::surface::identity::Selector::AssociatedFunction {
-                            item: crate::surface::identity::Definition::text_member(
+                            item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7280,7 +7280,7 @@ impl<'graph> Context<'graph> {
                         if self.shared_provided(implementation, definition) =>
                     {
                         crate::surface::identity::Selector::Method {
-                            item: crate::surface::identity::Definition::text_member(
+                            item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7297,7 +7297,7 @@ impl<'graph> Context<'graph> {
                         if trait_member(implementation, definition) =>
                     {
                         crate::surface::identity::Selector::AssociatedFunction {
-                            item: crate::surface::identity::Definition::text_member(
+                            item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
                             ),
@@ -7638,10 +7638,7 @@ impl<'graph> Context<'graph> {
                             if parameter_opaque_id(id) =>
                         {
                             crate::surface::identity::Selector::Method {
-                                item: crate::surface::identity::Definition::self_member(
-                                    id,
-                                    method.id(),
-                                ),
+                                item: crate::surface::identity::self_member(id, method.id()),
                                 receiver,
                             }
                         }
@@ -7649,10 +7646,7 @@ impl<'graph> Context<'graph> {
                             if parameter_opaque_id(id) =>
                         {
                             crate::surface::identity::Selector::AssociatedFunction {
-                                item: crate::surface::identity::Definition::self_member(
-                                    id,
-                                    method.id(),
-                                ),
+                                item: crate::surface::identity::self_member(id, method.id()),
                             }
                         }
                         selector => selector,
@@ -7841,10 +7835,7 @@ impl<'graph> Context<'graph> {
                 continue;
             }
             let selector = crate::surface::identity::Selector::AssociatedFunction {
-                item: crate::surface::identity::Definition::self_member(
-                    definition.id(),
-                    method.id(),
-                ),
+                item: crate::surface::identity::self_member(definition.id(), method.id()),
             };
             self.retain_selector(&selector)?;
             let identity = crate::surface::identity::Identity::imported(export, None, selector)?;
@@ -8015,7 +8006,7 @@ impl<'graph> Context<'graph> {
                 signature.output().clone(),
             );
             let selector = crate::surface::identity::Selector::AssociatedFunction {
-                item: crate::surface::identity::Definition::object_member(trait_id, method.id()),
+                item: crate::surface::identity::object_member(trait_id, method.id()),
             };
             self.retain_selector(&selector)?;
             let identity = crate::surface::identity::Identity::imported(export, None, selector)?;
@@ -8270,7 +8261,7 @@ impl<'graph> Context<'graph> {
             Err(Failure::Operational(error)) => return Err(error),
         };
         let selector = crate::surface::identity::Selector::AssociatedFunction {
-            item: crate::surface::identity::Definition::self_member(definition.id(), id),
+            item: crate::surface::identity::self_member(definition.id(), id),
         };
         self.retain_selector(&selector)?;
         let identity = crate::surface::identity::Identity::imported(export, None, selector)?;
@@ -10099,7 +10090,7 @@ impl<'graph> Context<'graph> {
         &self,
         input: &model::Type,
     ) -> Option<representability::convert::Type> {
-        use crate::surface::identity::Definition;
+        use crate::surface::identity;
         if let Ok(input) = self.convert_value(input) {
             return Some(input);
         }
@@ -10148,13 +10139,13 @@ impl<'graph> Context<'graph> {
             representability::convert::Type::Nominal { definition, .. } => {
                 !mutable
                     || !([
-                        Definition::value(),
-                        Definition::duration(),
-                        Definition::instant(),
-                        Definition::infallible(),
+                        identity::value(),
+                        identity::duration(),
+                        identity::instant(),
+                        identity::infallible(),
                     ]
                     .contains(definition)
-                        || Definition::std_path(definition.as_bytes()).is_some())
+                        || identity::std_path(definition.as_bytes()).is_some())
             }
             _ => false,
         };
@@ -11256,7 +11247,7 @@ impl<'graph> Context<'graph> {
         }
         let value = self.convert(ty).ok()?;
         matches!(&value, Type::Nominal { definition, .. }
-            if crate::surface::identity::Definition::std_path(definition.as_bytes()).is_none())
+            if crate::surface::identity::std_path(definition.as_bytes()).is_none())
         .then(|| representability::constant::Plan::lasting(value))
     }
 
@@ -11428,8 +11419,8 @@ impl<'graph> Context<'graph> {
             // A task's `Waker`, as futures's `noop_waker_ref` gives: Rawr
             // holds it as Rust's own value, a clone of the waker.
             representability::convert::Type::Nominal { definition, .. }
-                if crate::surface::identity::Definition::std_clone(definition.as_bytes())
-                    || *definition == crate::surface::identity::Definition::waker() =>
+                if crate::surface::identity::std_clone(definition.as_bytes())
+                    || *definition == crate::surface::identity::waker() =>
             {
                 Some(held)
             }
@@ -12411,7 +12402,7 @@ impl<'graph> Context<'graph> {
                             output,
                             *callable,
                             &representability::convert::Type::Nominal {
-                                definition: crate::surface::identity::Definition::callable(),
+                                definition: crate::surface::identity::callable(),
                                 arguments: converted.into_iter().chain([returned]).collect(),
                             },
                         ),
@@ -12862,9 +12853,9 @@ impl<'graph> Context<'graph> {
             None => representability::convert::Type::Unit,
         };
         Some(representability::convert::Type::Nominal {
-            definition: crate::surface::identity::Definition::boxed(),
+            definition: crate::surface::identity::boxed(),
             arguments: Box::new([representability::convert::Type::Nominal {
-                definition: crate::surface::identity::Definition::callable(),
+                definition: crate::surface::identity::callable(),
                 arguments: converted.into_iter().chain([output]).collect(),
             }]),
         })
@@ -13316,29 +13307,29 @@ impl<'graph> Context<'graph> {
                     // `standard: PhantomData<S>`.
                     Some(Std::PhantomData) => Type::Unit,
                     Some(Std::Duration) => Type::Nominal {
-                        definition: crate::surface::identity::Definition::duration(),
+                        definition: crate::surface::identity::duration(),
                         arguments: Box::default(),
                     },
                     Some(Std::Instant) => Type::Nominal {
-                        definition: crate::surface::identity::Definition::instant(),
+                        definition: crate::surface::identity::instant(),
                         arguments: Box::default(),
                     },
                     // A task's `Context`, which a crate borrows `&mut` only:
                     // the core future's, its lifetime the borrow's.
                     Some(Std::Context) => Type::Nominal {
-                        definition: crate::surface::identity::Definition::context(),
+                        definition: crate::surface::identity::context(),
                         arguments: Box::default(),
                     },
                     // A task's `Waker`, as futures's `noop_waker_ref` gives:
                     // the core future's, Rust's own value.
                     Some(Std::Waker) => Type::Nominal {
-                        definition: crate::surface::identity::Definition::waker(),
+                        definition: crate::surface::identity::waker(),
                         arguments: Box::default(),
                     },
                     // `Poll<T>`, as tokio's `poll_budget_available` gives
                     // `Poll<()>`: the core future's `Poll` of `T`.
                     Some(Std::Poll) => Type::Nominal {
-                        definition: crate::surface::identity::Definition::poll(),
+                        definition: crate::surface::identity::poll(),
                         arguments: Box::new([self.convert(
                             std_binding::type_argument(arguments, 0).ok_or(
                                 representability::reject::Kind::UnsupportedGenericArgument,
@@ -13356,7 +13347,7 @@ impl<'graph> Context<'graph> {
                             converted.push(self.convert(argument)?);
                         }
                         Type::Nominal {
-                            definition: crate::surface::identity::Definition::std(path),
+                            definition: crate::surface::identity::std(path),
                             arguments: converted.into_boxed_slice(),
                         }
                     }
@@ -13383,7 +13374,7 @@ impl<'graph> Context<'graph> {
                             let crate_type = matches!(
                                 &element,
                                 Type::Nominal { definition, .. }
-                                    if !crate::surface::identity::Definition::is_projected(
+                                    if !crate::surface::identity::is_projected(
                                         definition.as_bytes(),
                                     )
                             );
@@ -13399,7 +13390,7 @@ impl<'graph> Context<'graph> {
                                 );
                             }
                             Type::Nominal {
-                                definition: crate::surface::identity::Definition::range_inclusive(),
+                                definition: crate::surface::identity::range_inclusive(),
                                 arguments: Box::new([element]),
                             }
                         }
@@ -13511,7 +13502,7 @@ impl<'graph> Context<'graph> {
                     // A `Box<T>`: rawr's `Box`, which holds its value as
                     // itself, boxed where the crate takes it.
                     Some(Std::Box) => Type::Nominal {
-                        definition: crate::surface::identity::Definition::boxed(),
+                        definition: crate::surface::identity::boxed(),
                         arguments: Box::new([self.convert(
                             std_binding::type_argument(arguments, 0).ok_or(
                                 representability::reject::Kind::UnsupportedGenericArgument,
@@ -13585,12 +13576,12 @@ impl<'graph> Context<'graph> {
                             .convert(std_binding::type_argument(arguments, 0).ok_or_else(unrun)?)?;
                         match &element {
                             Type::Nominal { definition, .. }
-                                if !crate::surface::identity::Definition::is_projected(
+                                if !crate::surface::identity::is_projected(
                                     definition.as_bytes(),
                                 ) =>
                             {
                                 Type::Nominal {
-                                    definition: crate::surface::identity::Definition::counted(arc),
+                                    definition: crate::surface::identity::counted(arc),
                                     arguments: Box::new([element]),
                                 }
                             }
@@ -13623,7 +13614,7 @@ impl<'graph> Context<'graph> {
                             return Err(not_run().into());
                         }
                         Type::Nominal {
-                            definition: crate::surface::identity::Definition::keyed(name),
+                            definition: crate::surface::identity::keyed(name),
                             arguments: converted.into_boxed_slice(),
                         }
                     }
@@ -13635,7 +13626,7 @@ impl<'graph> Context<'graph> {
                     // whose `join` makes the thread's `T` rawr's. Where it
                     // crosses is `Type::handles_cross`'s (#1266, #1274).
                     Some(Std::JoinHandle) => Type::Nominal {
-                        definition: crate::surface::identity::Definition::join_handle(),
+                        definition: crate::surface::identity::join_handle(),
                         arguments: Box::new([self.convert_value(
                             std_binding::type_argument(arguments, 0).ok_or(
                                 representability::reject::Kind::StdNotRun(
@@ -13997,7 +13988,7 @@ impl<'graph> Context<'graph> {
             if name == "Output" && self.is_core_trait(&trait_id, "Future") {
                 associated.push((
                     representability::signature::Associated::new(
-                        *crate::surface::identity::Definition::future().as_bytes(),
+                        *crate::surface::identity::future().as_bytes(),
                         name.into(),
                     ),
                     position,
@@ -14009,7 +14000,7 @@ impl<'graph> Context<'graph> {
             if name == "Item" && self.is_core_trait(&trait_id, "Iterator") {
                 associated.push((
                     representability::signature::Associated::new(
-                        *crate::surface::identity::Definition::iterator().as_bytes(),
+                        *crate::surface::identity::iterator().as_bytes(),
                         name.into(),
                     ),
                     position,
@@ -14021,7 +14012,7 @@ impl<'graph> Context<'graph> {
         // each input one more argument, marked with the output's,
         // so the value fills a callable parameter of that shape
         // as itself (`Definition::callable`).
-        let callable = *crate::surface::identity::Definition::callable().as_bytes();
+        let callable = *crate::surface::identity::callable().as_bytes();
         if let Some((inputs, output)) = self
             .opaque_call(bounds)
             .filter(|_| taken(callable, "Output"))
@@ -14186,7 +14177,7 @@ impl<'graph> Context<'graph> {
         // projection of the function's parameter it names is that
         // projection's synthetic parameter, as the signature's own are.
         Ok(representability::convert::Type::Nominal {
-            definition: crate::surface::identity::Definition::future(),
+            definition: crate::surface::identity::future(),
             arguments: Box::from([self.convert_value(&rewrite(&output))?]),
         })
     }
@@ -16166,7 +16157,7 @@ fn reaches_only_exported(
 ) -> bool {
     match ty {
         model::Type::Definition { id, arguments } => {
-            exported.contains(&crate::surface::identity::Definition::of(id))
+            exported.contains(&crate::surface::identity::of(id))
                 && arguments.iter().all(|argument| match argument {
                     model::Argument::Type(ty) => reaches_only_exported(ty, exported),
                     model::Argument::Lifetime(_) | model::Argument::Const(_) => true,
@@ -16527,7 +16518,7 @@ fn leased(ty: representability::convert::Type) -> Result<representability::conve
             Type::Borrowed { mutable: true, ty } => match &**ty {
                 Type::Sequence { .. } | Type::Builtin(Builtin::String) => false,
                 Type::Nominal { definition, .. } => {
-                    crate::surface::identity::Definition::std_path(definition.as_bytes()).is_none()
+                    crate::surface::identity::std_path(definition.as_bytes()).is_none()
                 }
                 _ => true,
             },
@@ -17840,9 +17831,7 @@ fn names_parameter(ty: &representability::convert::Type, index: u32) -> bool {
 fn output_boxes(ty: &representability::convert::Type) -> bool {
     use representability::convert::Type;
     match ty {
-        Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::Definition::callable() =>
-        {
+        Type::Nominal { definition, .. } if *definition == crate::surface::identity::callable() => {
             true
         }
         Type::Nominal { arguments, .. }
@@ -17921,7 +17910,7 @@ fn futurize(
     match ty {
         Type::Parameter(index) if futures.iter().any(|(future, _)| *future == index) => {
             Type::Nominal {
-                definition: crate::surface::identity::Definition::future(),
+                definition: crate::surface::identity::future(),
                 arguments: Box::from([Type::Parameter(
                     representability::signature::future_output(index),
                 )]),
@@ -19014,10 +19003,10 @@ fn export_name_ref(export: &api::identity::Export) -> &str {
 }
 
 fn selector(definition: &model::Definition) -> Result<crate::surface::identity::Selector, Error> {
-    use crate::surface::identity::{Definition, Selector};
+    use crate::surface::identity::Selector;
     use model::{Kind, Owner};
 
-    let item = Definition::of(definition.id());
+    let item = crate::surface::identity::of(definition.id());
     Ok(match definition.kind() {
         Kind::Rejected { class, .. } => match class {
             model::RejectedClass::Declaration => Selector::Declaration,
@@ -19827,7 +19816,7 @@ mod tests {
         let graph_definitions = contract
             .raw_graph()
             .definitions()
-            .map(|definition| crate::surface::identity::Definition::of(definition.id()))
+            .map(|definition| crate::surface::identity::of(definition.id()))
             .collect::<std::collections::BTreeSet<_>>();
         let planned_definitions = contract
             .definition_plans()
@@ -19855,7 +19844,7 @@ mod tests {
 
     #[test]
     fn selectors_are_exact_to_item_receiver_and_member() {
-        use crate::surface::identity::{Definition, Field, Selector};
+        use crate::surface::identity::{Field, Selector};
 
         let standard = crate::limits::Limits::standard();
         let contract = crate::test_fixture::graph()
@@ -19866,7 +19855,7 @@ mod tests {
         let Selector::Function { item } = function.identity().selector() else {
             panic!("fixture function retains its exact selector")
         };
-        let wrong_item = Definition::of(
+        let wrong_item = crate::surface::identity::of(
             contract
                 .raw_graph()
                 .definitions()
@@ -20599,7 +20588,7 @@ mod tests {
         else {
             panic!("`list` gives a future");
         };
-        assert_eq!(*definition, crate::surface::identity::Definition::future());
+        assert_eq!(*definition, crate::surface::identity::future());
         let [Type::Result(ok, _)] = arguments.as_ref() else {
             panic!("the future gives a `Result`: {arguments:?}");
         };
@@ -20625,7 +20614,7 @@ mod tests {
             "{:?}",
             download.signature().output()
         );
-        assert!(!crate::surface::identity::Definition::is_projected(
+        assert!(!crate::surface::identity::is_projected(
             definition.as_bytes()
         ));
     }
@@ -22015,7 +22004,7 @@ mod tests {
             .expect("fixture context is bounded");
         let types = (0..TYPES)
             .map(|index| super::representability::convert::Type::Nominal {
-                definition: crate::surface::identity::Definition::of(&definition_in(
+                definition: crate::surface::identity::of(&definition_in(
                     &graph,
                     &format!("S{index}"),
                 )),

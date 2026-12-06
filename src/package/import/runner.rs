@@ -95,49 +95,49 @@ fn semantic_type(
     identity: &[u8; 32],
     arguments: Box<[host::type_ref::Type]>,
 ) -> Result<Option<host::type_ref::Type>, host::Error> {
-    use rawr_import::surface::identity::Definition;
     if let Some(path) = super::core_future_type(identity) {
         let future = crate::future::facade::definition()?.export_type(path)?;
         return host::type_ref::Type::external(future, arguments).map(Some);
     }
     // std's `Cell`, `RefCell` or `Mutex`: rawr's cell (D1139.1).
-    if let Some(kind) = Definition::std_cell(identity)
+    if let Some(kind) = rawr_import::surface::identity::std_cell(identity)
         && arguments.len() == 1
     {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::cell(kind, element)));
     }
-    if let Some(path) = Definition::std_path(identity) {
+    if let Some(path) = rawr_import::surface::identity::std_path(identity) {
         let std = crate::std_facade::definition().export_type(path)?;
         return host::type_ref::Type::external(std, arguments).map(Some);
     }
     // Rust's `Box<T>`: rawr's `Box` (D711 step 5).
-    if identity == Definition::boxed().as_bytes() && arguments.len() == 1 {
+    if identity == rawr_import::surface::identity::boxed().as_bytes() && arguments.len() == 1 {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::boxed(element)));
     }
     // A thread's `JoinHandle<T>` a crate gives: rawr's (#1266).
-    if identity == Definition::join_handle().as_bytes() && arguments.len() == 1 {
+    if identity == rawr_import::surface::identity::join_handle().as_bytes() && arguments.len() == 1
+    {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::join_handle(element)));
     }
     // std's map or set: rawr's of its kind (#777).
-    if let Some(kind) = Definition::keyed_kind(identity) {
+    if let Some(kind) = rawr_import::surface::identity::keyed_kind(identity) {
         return Ok(Some(host::type_ref::Type::keyed(kind, arguments)));
     }
     // Rust's `Rc<T>` or `Arc<T>` of a crate's type: rawr's (#775).
-    if let Some(arc) = Definition::counter(identity)
+    if let Some(arc) = rawr_import::surface::identity::counter(identity)
         && arguments.len() == 1
     {
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::counted(arc, element)));
     }
-    if identity == Definition::duration().as_bytes() && arguments.is_empty() {
+    if identity == rawr_import::surface::identity::duration().as_bytes() && arguments.is_empty() {
         return Ok(Some(host::type_ref::Type::builtin(
             host::type_ref::Builtin::Duration,
         )));
     }
-    if identity == Definition::instant().as_bytes() && arguments.is_empty() {
+    if identity == rawr_import::surface::identity::instant().as_bytes() && arguments.is_empty() {
         return Ok(Some(host::type_ref::Type::builtin(
             host::type_ref::Builtin::Instant,
         )));
@@ -1504,21 +1504,21 @@ pub(crate) fn ty(source: &facade::Type) -> Result<host::type_ref::Type, Error> {
                 .into_boxed_slice();
             // core's `RangeInclusive<T>`: Rawr's range of `T`'s kind of
             // number.
-            if identity == rawr_import::surface::identity::Definition::range_inclusive().as_bytes()
+            if identity == rawr_import::surface::identity::range_inclusive().as_bytes()
                 && let [element] = &*arguments
             {
                 return Ok(host::type_ref::Type::range_inclusive_of(element.clone()));
             }
             // A program's iterator a crate takes or holds, as itertools'
             // `Product<Self, J::IntoIter>` does: an iterator of its item.
-            if identity == rawr_import::surface::identity::Definition::iterator().as_bytes()
+            if identity == rawr_import::surface::identity::iterator().as_bytes()
                 && let [item] = &*arguments
             {
                 return Ok(host::type_ref::Type::iterator(item.clone()));
             }
             // A script closure a crate value holds, as iced's `Map<W, F, A>`
             // from `Widget::map` does: the closure's type (T417).
-            if identity == rawr_import::surface::identity::Definition::callable().as_bytes() {
+            if identity == rawr_import::surface::identity::callable().as_bytes() {
                 let (output, inputs) = arguments
                     .split_last()
                     .expect("a callable type names its output");

@@ -283,7 +283,7 @@ pub(crate) struct Headers<'g, 'f, P: api::Phase> {
 }
 
 fn identity(id: &api::identity::Definition) -> [u8; 32] {
-    *crate::surface::identity::Definition::of(id).as_bytes()
+    *crate::surface::identity::of(id).as_bytes()
 }
 
 /// A digest that stands for a yes, beside [`api::reads::ABSENT`] for a no.
@@ -804,7 +804,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
             .chain([output.map_or(Some(convert::Type::Unit), |output| self.ty(output))])
             .collect::<Option<Box<[_]>>>()?;
         Some(convert::Type::Nominal {
-            definition: crate::surface::identity::Definition::callable(),
+            definition: crate::surface::identity::callable(),
             arguments,
         })
     }
@@ -870,7 +870,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
         });
         Some(ImplBound {
             ty: self.ty(ty)?,
-            trait_identity: *crate::surface::identity::Definition::callable().as_bytes(),
+            trait_identity: *crate::surface::identity::callable().as_bytes(),
             arguments: Box::new([self.callable(inputs, output)?]),
         })
     }

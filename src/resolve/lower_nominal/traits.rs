@@ -177,7 +177,7 @@ impl<'a> Parser<'a> {
         // signature fixes the impl's parameters in it, as rustc infers
         // `State` and `Message` of `impl<T: Fn(&mut State, Message) -> C>
         // UpdateFn<State, Message> for T` from the function `T` is.
-        if identity == *rawr_import::surface::identity::Definition::callable().as_bytes() {
+        if identity == *rawr_import::surface::identity::callable().as_bytes() {
             let ty = self.known_by_written_output(ty);
             return match arguments {
                 [call] if !matches!(ty, Ty::Infer(_)) && !self.unify_type(call, &ty) => {

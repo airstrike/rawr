@@ -773,7 +773,7 @@ impl<'g> Owners<'g> {
             let entry = owners.unit(id.shared_unit());
             owners
                 .surface
-                .insert(crate::surface::identity::Definition::of(id), entry);
+                .insert(crate::surface::identity::of(id), entry);
         }
         owners
     }
@@ -1246,11 +1246,8 @@ mod tests {
         );
         let shared = sources.unit_entry(&unit);
         assert!(shared.shared(), "a registry crate's entry is shared");
-        let item = crate::surface::identity::Definition::of(&Definition::new(
-            unit,
-            "1".into(),
-            Namespace::Type,
-        ));
+        let item =
+            crate::surface::identity::of(&Definition::new(unit, "1".into(), Namespace::Type));
         let owners = super::Owners {
             units: HashMap::new(),
             surface: BTreeMap::from([(item, shared.clone())]),

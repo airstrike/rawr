@@ -107,7 +107,7 @@ impl Catalog<'_> {
                     .values()
                     .flat_map(|partition| &partition.preludes)
                     .find(|prelude| {
-                        crate::surface::identity::Definition::of(&prelude.module) == *module
+                        crate::surface::identity::of(&prelude.module) == *module
                             && prelude.edition.as_ref() == proof.scope().edition()
                     })
                     .ok_or(Error::Unsupported("effective prelude domain is absent"))?;
@@ -254,7 +254,7 @@ impl Catalog<'_> {
                         && segments[..module.len()] == module[..]
                     {
                         push(
-                            crate::surface::identity::Definition::of(target),
+                            crate::surface::identity::of(target),
                             std::iter::once(root.clone())
                                 .chain(segments.iter().map(|segment| (*segment).into()))
                                 .collect(),

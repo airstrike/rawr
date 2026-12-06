@@ -45,7 +45,7 @@ impl Wanted {
         Self {
             targets: definitions
                 .iter()
-                .map(|id| crate::surface::identity::Definition::of(id))
+                .map(|id| crate::surface::identity::of(id))
                 .collect(),
             unnamed: exports
                 .iter()

@@ -880,7 +880,7 @@ impl<'graph, P: crate::api::Phase> Builder<'graph, P> {
         self.insert(
             Kind::Definition,
             index,
-            *crate::surface::identity::Definition::of(definition.id()).as_bytes(),
+            *crate::surface::identity::of(definition.id()).as_bytes(),
         )
     }
 
@@ -948,9 +948,9 @@ fn evidence_matches_graph(
 ) -> bool {
     let index = usize::try_from(evidence.index).unwrap_or(usize::MAX);
     let digest = match evidence.kind {
-        Kind::Definition => graph.definition_at(index).map(|definition| {
-            *crate::surface::identity::Definition::of(definition.id()).as_bytes()
-        }),
+        Kind::Definition => graph
+            .definition_at(index)
+            .map(|definition| *crate::surface::identity::of(definition.id()).as_bytes()),
         Kind::Export => graph.exports().nth(index).map(|export| match export {
             crate::api::ledger::Path::Imported(export) => {
                 *crate::surface::identity::Export::imported(export).as_bytes()

@@ -1559,7 +1559,7 @@ fn event_projection(
         else {
             continue;
         };
-        let trait_identity = identity::Definition::of(trait_id);
+        let trait_identity = identity::of(trait_id);
         if trait_identity == widget_trait_identity
             && definition_type(implementation.self_type(), source_definition)
             && trait_arguments
@@ -1619,7 +1619,7 @@ fn exact_model_definition<'graph>(
 ) -> Result<&'graph crate::api::model::Definition, Error> {
     let mut candidates = graph
         .definitions()
-        .filter(|definition| identity::Definition::of(definition.id()) == *identity);
+        .filter(|definition| identity::of(definition.id()) == *identity);
     let definition = candidates.next().ok_or(Error::InstanceMismatch)?;
     if candidates.next().is_some() {
         return Err(Error::InstanceMismatch);
@@ -1766,9 +1766,9 @@ fn predicate_proofs(
         };
         let mut completed = None;
         for proof in contract.raw_graph().scalar_predicate_proofs() {
-            if identity::Definition::of(proof.owner()) != owner
+            if identity::of(proof.owner()) != owner
                 || proof.parameter() != predicate.parameter()
-                || identity::Definition::of(proof.trait_id()) != predicate.trait_definition()
+                || identity::of(proof.trait_id()) != predicate.trait_definition()
                 || proof.scalar() != scalar
             {
                 continue;
@@ -1796,14 +1796,14 @@ fn predicate_proofs(
                 || implementation.generics().predicates().len() != 0
                 || !implementation
                     .relevance()
-                    .any(|definition| identity::Definition::of(definition) == owner)
+                    .any(|definition| identity::of(definition) == owner)
             {
                 continue;
             }
             let crate::api::model::Trait::Trait { id, .. } = implementation.trait_ref() else {
                 continue;
             };
-            if identity::Definition::of(id) != predicate.trait_definition()
+            if identity::of(id) != predicate.trait_definition()
                 || !model_type_matches(implementation.self_type(), concrete)
             {
                 continue;
@@ -1853,7 +1853,7 @@ fn model_type_matches(
                 arguments: converted,
             },
         ) => {
-            identity::Definition::of(id) == *definition
+            identity::of(id) == *definition
                 && arguments.len() == converted.len()
                 && arguments.iter().zip(converted).all(|(argument, converted)| {
                     matches!(argument, Argument::Type(model) if model_type_matches(model, converted))

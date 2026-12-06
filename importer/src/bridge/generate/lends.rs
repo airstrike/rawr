@@ -105,7 +105,7 @@ fn lent_bounds(
         .opaques()
         .iter()
         .find(|opaque| opaque.definition() == definition.as_bytes())?;
-    let mark = *crate::surface::identity::Definition::iterator().as_bytes();
+    let mark = *crate::surface::identity::iterator().as_bytes();
     let (_, position) = opaque
         .associated()
         .iter()

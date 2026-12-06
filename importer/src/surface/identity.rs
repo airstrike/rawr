@@ -315,264 +315,6 @@ std::thread_local! {
 }
 
 impl Definition {
-    pub(crate) fn of(definition: &api::Definition) -> Self {
-        #[cfg(test)]
-        DEFINITION_DIGESTS.with(|digests| digests.set(digests.get().saturating_add(1)));
-        let mut framed = Framed::new(DEFINITION_DOMAIN);
-        framed.definition(definition);
-        Self(framed.finish())
-    }
-
-    /// The method `method` of the trait impl `implementation` for `&str`,
-    /// called on Rawr's string (`surface::text`). A trait's provided method
-    /// is one definition every impl shares, so the impl tells this one from
-    /// the same method of another impl at the same type arguments.
-    pub(crate) fn text_member(implementation: &api::Definition, method: &api::Definition) -> Self {
-        let mut framed = Framed::new(TEXT_MEMBER_DOMAIN);
-        framed.definition(implementation);
-        framed.definition(method);
-        Self(framed.finish())
-    }
-
-    /// The method `method` of the trait `trait_id` as a function generic
-    /// over the trait's `Self`, called on a program's own type that
-    /// implements the trait (`surface::member`).
-    pub(crate) fn self_member(trait_id: &api::Definition, method: &api::Definition) -> Self {
-        let mut framed = Framed::new(SELF_MEMBER_DOMAIN);
-        framed.definition(trait_id);
-        framed.definition(method);
-        Self(framed.finish())
-    }
-
-    /// The method `method` of the trait `trait_id` as a function of the
-    /// trait's object, called on a `&dyn Trait` (`surface::object`).
-    pub(crate) fn object_member(trait_id: &api::Definition, method: &api::Definition) -> Self {
-        let mut framed = Framed::new(OBJECT_MEMBER_DOMAIN);
-        framed.definition(trait_id);
-        framed.definition(method);
-        Self(framed.finish())
-    }
-
-    /// The type a Rust future of `T` crosses as: iced's `Task<T>`. Any
-    /// crate may return one, so no crate's own types declare it.
-    #[must_use]
-    pub fn future() -> Self {
-        Self(PROJECTED.future)
-    }
-
-    /// The type a script closure has where a crate's signature names the
-    /// closure's type `F` beyond the input that takes it, as iced's
-    /// `Widget::map(self, f: F) -> Map<Self, F, Message>` does: Rust's
-    /// `Box<dyn Fn(A..) -> B>`, whose arguments are its inputs, then its
-    /// output (T417).
-    #[must_use]
-    pub fn callable() -> Self {
-        Self(PROJECTED.callable)
-    }
-
-    /// The type a program's iterator has where a crate's signature takes
-    /// an iterator, as itertools' `cartesian_product(self, other: J)` over
-    /// `Self: Iterator` and `J: IntoIterator`: `rawr::future::Items<T>`,
-    /// whose one argument is the item, which pulls from the program's
-    /// iterator on each `next()`.
-    #[must_use]
-    pub fn iterator() -> Self {
-        Self(PROJECTED.iterator)
-    }
-
-    /// Rust's `std::time::Duration`, which crosses by value as Rawr's own
-    /// `Duration`. It lives in `core`, which no crate's facade declares.
-    #[must_use]
-    pub fn duration() -> Self {
-        Self(PROJECTED.duration)
-    }
-
-    /// Rust's `std::ops::RangeInclusive<T>` of a float or of a type
-    /// parameter, at its one argument `T`: Rawr's `RangeInclusive<f64>` or
-    /// `RangeInclusive<i64>` as `T` is a float or an integer, as a crate's
-    /// `slider(range: RangeInclusive<T>, value: T, ..)` takes either. It
-    /// lives in `core`, which no crate's facade declares.
-    #[must_use]
-    pub fn range_inclusive() -> Self {
-        Self(PROJECTED.range_inclusive)
-    }
-
-    /// Rust's `Box<T>`, which crosses as rawr's `Box`, a value it holds as
-    /// itself (D711 step 5). It lives in `alloc`, which no crate's facade
-    /// declares.
-    #[must_use]
-    pub fn boxed() -> Self {
-        Self(PROJECTED.boxed)
-    }
-
-    /// Rust's `Rc<T>` (`arc` false) or `Arc<T>` of a crate's `T`, which
-    /// crosses as rawr's counted pointer whose value is the crate's own
-    /// pointer, made in the runner (#775). It lives in `alloc`, which no
-    /// crate's facade declares.
-    #[must_use]
-    pub fn counted(arc: bool) -> Self {
-        Self(PROJECTED.counted[usize::from(arc)])
-    }
-
-    /// Whether these bytes name Rust's `Arc` (`Some(true)`) or `Rc`
-    /// (`Some(false)`), as [`Self::counted`] names them.
-    #[must_use]
-    pub fn counter(bytes: &[u8; 32]) -> Option<bool> {
-        PROJECTED
-            .counted
-            .iter()
-            .position(|counted| counted == bytes)
-            .map(|arc| arc == 1)
-    }
-
-    /// Rust's `std::thread::JoinHandle<T>` a crate's function gives, of a
-    /// `T` that crosses by value, which crosses as rawr's thread handle:
-    /// its `join` waits for the crate's thread and gives its `T` as rawr's
-    /// (#1266). It lives in `std`, which no crate's facade declares.
-    #[must_use]
-    pub fn join_handle() -> Self {
-        Self(PROJECTED.join_handle)
-    }
-
-    /// std's `task::Context`, which crosses as the core future's context,
-    /// the waker of the task that polls: native code is lent a `Context`
-    /// of that waker. It lives in `core`, which no crate's facade declares.
-    #[must_use]
-    pub fn context() -> Self {
-        Self(PROJECTED.context)
-    }
-
-    /// std's `task::Waker`, which crosses as the core future's waker, Rust's
-    /// own value, as futures's `task::noop_waker_ref` gives one. It lives in
-    /// `core`, which no crate's facade declares.
-    #[must_use]
-    pub fn waker() -> Self {
-        Self(PROJECTED.waker)
-    }
-
-    /// std's `task::Poll<T>`, which crosses as the core future's `Poll`, an
-    /// `Option` of `T` at runtime: `Some` is `Ready`. It lives in `core`,
-    /// which no crate's facade declares.
-    #[must_use]
-    pub fn poll() -> Self {
-        Self(PROJECTED.poll)
-    }
-
-    /// std's keyed collection `name` (`HashMap`, `HashSet`, `BTreeMap` or
-    /// `BTreeSet`), which crosses as rawr's collection of that kind (#777).
-    /// It lives in `std` or `alloc`, which no crate's facade declares.
-    #[must_use]
-    pub fn keyed(name: &str) -> Self {
-        let mut framed = Framed::new(KEYED_DOMAIN);
-        framed.strings([name].into_iter());
-        Self(framed.finish())
-    }
-
-    /// The keyed collection these bytes name, as [`Self::keyed`] names it.
-    #[must_use]
-    pub fn keyed_kind(bytes: &[u8; 32]) -> Option<&'static str> {
-        PROJECTED
-            .keyed
-            .iter()
-            .position(|keyed| keyed == bytes)
-            .map(|index| KEYED[index])
-    }
-
-    /// Rust's `std::time::Instant`, which crosses by value as Rawr's own
-    /// `Instant`. It lives in `std`, which no crate's facade declares.
-    #[must_use]
-    pub fn instant() -> Self {
-        Self(PROJECTED.instant)
-    }
-
-    /// Rust's `std::convert::Infallible`, which iced re-exports as `Never`:
-    /// a type argument no value has, as the message of a view that sends
-    /// none (`impl Widget<Never>`). It lives in `core`, which no crate's
-    /// facade declares.
-    #[must_use]
-    pub fn infallible() -> Self {
-        Self(PROJECTED.infallible)
-    }
-
-    /// A script value where a generic item is instantiated at a script type
-    /// (D513.2): the runner builds the item at `rawr::Value`, and each value
-    /// that comes back is checked against the script type it stands for.
-    #[must_use]
-    pub fn value() -> Self {
-        Self(PROJECTED.value)
-    }
-
-    /// A value of the facade type at `path`, as `iced::Length`, which a
-    /// script value holds as the Rust value itself: an imported view type's
-    /// argument the facade declares (D558 tier 2).
-    #[must_use]
-    pub fn facade(path: &str) -> Self {
-        let mut framed = Framed::new(FACADE_DOMAIN);
-        framed.strings([path].into_iter());
-        Self(framed.finish())
-    }
-
-    /// std's type at `path` under `std`, one the std binding holds
-    /// (`classify::std_binding`), which crosses as the Rust value Rawr's own
-    /// std holds.
-    #[must_use]
-    pub fn std(path: &str) -> Self {
-        let mut framed = Framed::new(STD_DOMAIN);
-        framed.strings([path].into_iter());
-        Self(framed.finish())
-    }
-
-    /// The std type a sysroot definition at `path` (its crate, modules and
-    /// name) is, when the std binding holds it or a borrowed form of it.
-    #[must_use]
-    pub fn std_definition(path: &[&str]) -> Option<Self> {
-        crate::classify::std_binding::held_path(path).map(Self::std)
-    }
-
-    /// The path under `std` of the std type these bytes name.
-    #[must_use]
-    pub fn std_path(bytes: &[u8; 32]) -> Option<&'static str> {
-        PROJECTED.held(bytes).map(|(path, _)| path)
-    }
-
-    /// The name of rawr's cell (`Cell`, `RefCell` or `Mutex`) the std type
-    /// these bytes name is, when it is one of std's cells (D1139.1).
-    #[must_use]
-    pub fn std_cell(bytes: &[u8; 32]) -> Option<&'static str> {
-        Self::std_path(bytes).and_then(crate::classify::std_binding::cell)
-    }
-
-    /// Whether these bytes name one of std's held types that is `Clone`,
-    /// which Rawr holds as its own value as it holds a `String`.
-    #[must_use]
-    pub fn std_clone(bytes: &[u8; 32]) -> bool {
-        PROJECTED.held(bytes).is_some_and(|(_, clone)| clone)
-    }
-
-    /// Whether these bytes name a type rawr declares for a Rust value no
-    /// imported crate declares: a future, a program's iterator, a duration,
-    /// an instant, an inclusive range, a box, an `Rc` or an `Arc`, a keyed
-    /// collection, a thread's `JoinHandle`, a task's `Context`, `Waker` or `Poll`,
-    /// `Infallible`, one of std's held types or a script value.
-    #[must_use]
-    pub fn is_projected(bytes: &[u8; 32]) -> bool {
-        Self::std_path(bytes).is_some()
-            || *bytes == Self::future().0
-            || *bytes == Self::iterator().0
-            || *bytes == Self::duration().0
-            || *bytes == Self::instant().0
-            || *bytes == Self::infallible().0
-            || *bytes == Self::range_inclusive().0
-            || *bytes == Self::boxed().0
-            || Self::counter(bytes).is_some()
-            || Self::keyed_kind(bytes).is_some()
-            || *bytes == Self::join_handle().0
-            || *bytes == Self::context().0
-            || *bytes == Self::waker().0
-            || *bytes == Self::poll().0
-            || *bytes == Self::value().0
-    }
-
     /// Reconstitute one semantic definition digest carried by an authenticated
     /// installed imported facade.
     #[doc(hidden)]
@@ -586,6 +328,267 @@ impl Definition {
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+}
+
+pub(crate) fn of(definition: &api::Definition) -> Definition {
+    #[cfg(test)]
+    DEFINITION_DIGESTS.with(|digests| digests.set(digests.get().saturating_add(1)));
+    let mut framed = Framed::new(DEFINITION_DOMAIN);
+    framed.definition(definition);
+    Definition::authenticated(framed.finish())
+}
+
+/// The method `method` of the trait impl `implementation` for `&str`,
+/// called on Rawr's string (`surface::text`). A trait's provided method
+/// is one definition every impl shares, so the impl tells this one from
+/// the same method of another impl at the same type arguments.
+pub(crate) fn text_member(
+    implementation: &api::Definition,
+    method: &api::Definition,
+) -> Definition {
+    let mut framed = Framed::new(TEXT_MEMBER_DOMAIN);
+    framed.definition(implementation);
+    framed.definition(method);
+    Definition::authenticated(framed.finish())
+}
+
+/// The method `method` of the trait `trait_id` as a function generic
+/// over the trait's `Self`, called on a program's own type that
+/// implements the trait (`surface::member`).
+pub(crate) fn self_member(trait_id: &api::Definition, method: &api::Definition) -> Definition {
+    let mut framed = Framed::new(SELF_MEMBER_DOMAIN);
+    framed.definition(trait_id);
+    framed.definition(method);
+    Definition::authenticated(framed.finish())
+}
+
+/// The method `method` of the trait `trait_id` as a function of the
+/// trait's object, called on a `&dyn Trait` (`surface::object`).
+pub(crate) fn object_member(trait_id: &api::Definition, method: &api::Definition) -> Definition {
+    let mut framed = Framed::new(OBJECT_MEMBER_DOMAIN);
+    framed.definition(trait_id);
+    framed.definition(method);
+    Definition::authenticated(framed.finish())
+}
+
+/// The type a Rust future of `T` crosses as: iced's `Task<T>`. Any
+/// crate may return one, so no crate's own types declare it.
+#[must_use]
+pub fn future() -> Definition {
+    Definition::authenticated(PROJECTED.future)
+}
+
+/// The type a script closure has where a crate's signature names the
+/// closure's type `F` beyond the input that takes it, as iced's
+/// `Widget::map(self, f: F) -> Map<Self, F, Message>` does: Rust's
+/// `Box<dyn Fn(A..) -> B>`, whose arguments are its inputs, then its
+/// output (T417).
+#[must_use]
+pub fn callable() -> Definition {
+    Definition::authenticated(PROJECTED.callable)
+}
+
+/// The type a program's iterator has where a crate's signature takes
+/// an iterator, as itertools' `cartesian_product(self, other: J)` over
+/// `Self: Iterator` and `J: IntoIterator`: `rawr::future::Items<T>`,
+/// whose one argument is the item, which pulls from the program's
+/// iterator on each `next()`.
+#[must_use]
+pub fn iterator() -> Definition {
+    Definition::authenticated(PROJECTED.iterator)
+}
+
+/// Rust's `std::time::Duration`, which crosses by value as Rawr's own
+/// `Duration`. It lives in `core`, which no crate's facade declares.
+#[must_use]
+pub fn duration() -> Definition {
+    Definition::authenticated(PROJECTED.duration)
+}
+
+/// Rust's `std::ops::RangeInclusive<T>` of a float or of a type
+/// parameter, at its one argument `T`: Rawr's `RangeInclusive<f64>` or
+/// `RangeInclusive<i64>` as `T` is a float or an integer, as a crate's
+/// `slider(range: RangeInclusive<T>, value: T, ..)` takes either. It
+/// lives in `core`, which no crate's facade declares.
+#[must_use]
+pub fn range_inclusive() -> Definition {
+    Definition::authenticated(PROJECTED.range_inclusive)
+}
+
+/// Rust's `Box<T>`, which crosses as rawr's `Box`, a value it holds as
+/// itself (D711 step 5). It lives in `alloc`, which no crate's facade
+/// declares.
+#[must_use]
+pub fn boxed() -> Definition {
+    Definition::authenticated(PROJECTED.boxed)
+}
+
+/// Rust's `Rc<T>` (`arc` false) or `Arc<T>` of a crate's `T`, which
+/// crosses as rawr's counted pointer whose value is the crate's own
+/// pointer, made in the runner (#775). It lives in `alloc`, which no
+/// crate's facade declares.
+#[must_use]
+pub fn counted(arc: bool) -> Definition {
+    Definition::authenticated(PROJECTED.counted[usize::from(arc)])
+}
+
+/// Whether these bytes name Rust's `Arc` (`Some(true)`) or `Rc`
+/// (`Some(false)`), as [`counted`] names them.
+#[must_use]
+pub fn counter(bytes: &[u8; 32]) -> Option<bool> {
+    PROJECTED
+        .counted
+        .iter()
+        .position(|counted| counted == bytes)
+        .map(|arc| arc == 1)
+}
+
+/// Rust's `std::thread::JoinHandle<T>` a crate's function gives, of a
+/// `T` that crosses by value, which crosses as rawr's thread handle:
+/// its `join` waits for the crate's thread and gives its `T` as rawr's
+/// (#1266). It lives in `std`, which no crate's facade declares.
+#[must_use]
+pub fn join_handle() -> Definition {
+    Definition::authenticated(PROJECTED.join_handle)
+}
+
+/// std's `task::Context`, which crosses as the core future's context,
+/// the waker of the task that polls: native code is lent a `Context`
+/// of that waker. It lives in `core`, which no crate's facade declares.
+#[must_use]
+pub fn context() -> Definition {
+    Definition::authenticated(PROJECTED.context)
+}
+
+/// std's `task::Waker`, which crosses as the core future's waker, Rust's
+/// own value, as futures's `task::noop_waker_ref` gives one. It lives in
+/// `core`, which no crate's facade declares.
+#[must_use]
+pub fn waker() -> Definition {
+    Definition::authenticated(PROJECTED.waker)
+}
+
+/// std's `task::Poll<T>`, which crosses as the core future's `Poll`, an
+/// `Option` of `T` at runtime: `Some` is `Ready`. It lives in `core`,
+/// which no crate's facade declares.
+#[must_use]
+pub fn poll() -> Definition {
+    Definition::authenticated(PROJECTED.poll)
+}
+
+/// std's keyed collection `name` (`HashMap`, `HashSet`, `BTreeMap` or
+/// `BTreeSet`), which crosses as rawr's collection of that kind (#777).
+/// It lives in `std` or `alloc`, which no crate's facade declares.
+#[must_use]
+pub fn keyed(name: &str) -> Definition {
+    let mut framed = Framed::new(KEYED_DOMAIN);
+    framed.strings([name].into_iter());
+    Definition::authenticated(framed.finish())
+}
+
+/// The keyed collection these bytes name, as [`keyed`] names it.
+#[must_use]
+pub fn keyed_kind(bytes: &[u8; 32]) -> Option<&'static str> {
+    PROJECTED
+        .keyed
+        .iter()
+        .position(|keyed| keyed == bytes)
+        .map(|index| KEYED[index])
+}
+
+/// Rust's `std::time::Instant`, which crosses by value as Rawr's own
+/// `Instant`. It lives in `std`, which no crate's facade declares.
+#[must_use]
+pub fn instant() -> Definition {
+    Definition::authenticated(PROJECTED.instant)
+}
+
+/// Rust's `std::convert::Infallible`, which iced re-exports as `Never`:
+/// a type argument no value has, as the message of a view that sends
+/// none (`impl Widget<Never>`). It lives in `core`, which no crate's
+/// facade declares.
+#[must_use]
+pub fn infallible() -> Definition {
+    Definition::authenticated(PROJECTED.infallible)
+}
+
+/// A script value where a generic item is instantiated at a script type
+/// (D513.2): the runner builds the item at `rawr::Value`, and each value
+/// that comes back is checked against the script type it stands for.
+#[must_use]
+pub fn value() -> Definition {
+    Definition::authenticated(PROJECTED.value)
+}
+
+/// A value of the facade type at `path`, as `iced::Length`, which a
+/// script value holds as the Rust value itself: an imported view type's
+/// argument the facade declares (D558 tier 2).
+#[must_use]
+pub fn facade(path: &str) -> Definition {
+    let mut framed = Framed::new(FACADE_DOMAIN);
+    framed.strings([path].into_iter());
+    Definition::authenticated(framed.finish())
+}
+
+/// std's type at `path` under `std`, one the std binding holds
+/// (`classify::std_binding`), which crosses as the Rust value Rawr's own
+/// std holds.
+#[must_use]
+pub fn std(path: &str) -> Definition {
+    let mut framed = Framed::new(STD_DOMAIN);
+    framed.strings([path].into_iter());
+    Definition::authenticated(framed.finish())
+}
+
+/// The std type a sysroot definition at `path` (its crate, modules and
+/// name) is, when the std binding holds it or a borrowed form of it.
+#[must_use]
+pub fn std_definition(path: &[&str]) -> Option<Definition> {
+    crate::classify::std_binding::held_path(path).map(std)
+}
+
+/// The path under `std` of the std type these bytes name.
+#[must_use]
+pub fn std_path(bytes: &[u8; 32]) -> Option<&'static str> {
+    PROJECTED.held(bytes).map(|(path, _)| path)
+}
+
+/// The name of rawr's cell (`Cell`, `RefCell` or `Mutex`) the std type
+/// these bytes name is, when it is one of std's cells (D1139.1).
+#[must_use]
+pub fn std_cell(bytes: &[u8; 32]) -> Option<&'static str> {
+    std_path(bytes).and_then(crate::classify::std_binding::cell)
+}
+
+/// Whether these bytes name one of std's held types that is `Clone`,
+/// which Rawr holds as its own value as it holds a `String`.
+#[must_use]
+pub fn std_clone(bytes: &[u8; 32]) -> bool {
+    PROJECTED.held(bytes).is_some_and(|(_, clone)| clone)
+}
+
+/// Whether these bytes name a type rawr declares for a Rust value no
+/// imported crate declares: a future, a program's iterator, a duration,
+/// an instant, an inclusive range, a box, an `Rc` or an `Arc`, a keyed
+/// collection, a thread's `JoinHandle`, a task's `Context`, `Waker` or `Poll`,
+/// `Infallible`, one of std's held types or a script value.
+#[must_use]
+pub fn is_projected(bytes: &[u8; 32]) -> bool {
+    std_path(bytes).is_some()
+        || bytes == future().as_bytes()
+        || bytes == iterator().as_bytes()
+        || bytes == duration().as_bytes()
+        || bytes == instant().as_bytes()
+        || bytes == infallible().as_bytes()
+        || bytes == range_inclusive().as_bytes()
+        || bytes == boxed().as_bytes()
+        || counter(bytes).is_some()
+        || keyed_kind(bytes).is_some()
+        || bytes == join_handle().as_bytes()
+        || bytes == context().as_bytes()
+        || bytes == waker().as_bytes()
+        || bytes == poll().as_bytes()
+        || bytes == value().as_bytes()
 }
 
 impl Export {
@@ -848,7 +851,7 @@ impl Identity {
         implementation: Option<&model::Implementation>,
         selector: Selector,
     ) -> Result<Self, crate::classify::Error> {
-        let definition = Definition::of(export.target());
+        let definition = of(export.target());
         let export = Export::imported(export);
         let implementation = implementation.map(Implementation::of);
         Ok(Self::seal(
@@ -869,7 +872,7 @@ impl Identity {
         selector: Selector,
     ) -> Self {
         Self::seal(
-            Some(Definition::of(export.target())),
+            Some(of(export.target())),
             Export::imported(export),
             Some(implementation),
             selector,
@@ -2125,7 +2128,7 @@ const fn reexport_kind(kind: ledger::ReexportKind) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Definition, Export, Framed, Selector};
+    use super::{Export, Framed, Selector};
     use crate::api::{identity as api, ledger, model};
     use crate::classify::Policy;
 
@@ -2208,7 +2211,7 @@ mod tests {
                 api::Namespace::Value,
             ),
         ] {
-            assert_ne!(Definition::of(&base), Definition::of(&changed));
+            assert_ne!(super::of(&base), super::of(&changed));
         }
     }
 

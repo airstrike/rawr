@@ -261,10 +261,7 @@ fn write<P: api::Phase>(
     Ok(match unit {
         Unit::Trait { path, trait_id } => Headed::Trait(
             headers
-                .trait_header(
-                    path,
-                    crate::surface::identity::Definition::of(trait_id).as_bytes(),
-                )
+                .trait_header(path, crate::surface::identity::of(trait_id).as_bytes())
                 .map(trait_header)
                 .transpose()?
                 .map(|header| header.map(Box::new)),

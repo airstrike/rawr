@@ -2580,7 +2580,7 @@ impl<'a> Parser<'a> {
         let Ty::Host { proof, arguments } = self.inference.resolve(ty) else {
             return None;
         };
-        let callable = *rawr_import::surface::identity::Definition::callable().as_bytes();
+        let callable = *rawr_import::surface::identity::callable().as_bytes();
         let argument = |name: &str| {
             proof
                 .definition

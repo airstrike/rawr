@@ -11355,7 +11355,7 @@ fn holds_value(ty: &convert::Type) -> bool {
         // A native value, `Sender<rawr::Value>` too, is attested by its own
         // witness; only a script value in its place comes back as itself.
         convert::Type::Nominal { definition, .. } => {
-            *definition == crate::surface::identity::Definition::value()
+            *definition == crate::surface::identity::value()
         }
         convert::Type::Option(element) | convert::Type::Sequence { element, .. } => {
             holds_value(element)
@@ -11381,7 +11381,7 @@ fn str_member(signature: &crate::classify::representability::signature::Signatur
 
 fn is_value(ty: &convert::Type) -> bool {
     matches!(ty, convert::Type::Nominal { definition, .. }
-        if *definition == crate::surface::identity::Definition::value())
+        if *definition == crate::surface::identity::value())
 }
 
 fn witness_mode(plan: &Plan) -> u8 {
@@ -11470,7 +11470,7 @@ fn plain_value(ty: &convert::Type) -> bool {
         convert::Type::Tuple(members) => members.iter().all(plain_value),
         // One of std's types Rawr's std holds as its own, as `PathBuf`.
         convert::Type::Nominal { definition, .. } => {
-            crate::surface::identity::Definition::std_clone(definition.as_bytes())
+            crate::surface::identity::std_clone(definition.as_bytes())
         }
         _ => false,
     }
@@ -15459,7 +15459,7 @@ fn render_adapter_steps(
                 let lazy = matches!(
                     substitute(signature.output(), signature, substitutions)?,
                     convert::Type::Nominal { definition, .. }
-                        if *definition == crate::surface::identity::Definition::future()
+                        if *definition == crate::surface::identity::future()
                 );
                 // An opaque output that borrows crate values its call takes
                 // lives beside them in one value (#846).
@@ -19775,8 +19775,7 @@ fn borrowed_std(target: &convert::Type) -> Option<String> {
     let convert::Type::Nominal { definition, .. } = target else {
         return None;
     };
-    std_value(target)
-        .filter(|_| !crate::surface::identity::Definition::std_clone(definition.as_bytes()))
+    std_value(target).filter(|_| !crate::surface::identity::std_clone(definition.as_bytes()))
 }
 
 /// A `&self` method that takes nothing else and gives a `&T` of one of
@@ -22792,7 +22791,7 @@ fn render_take_input(
     if let convert::Type::Borrowed { mutable: false, .. } = ty
         && let convert::Type::Borrowed { ty: lent, .. } = substituted(ty, signature, substitutions)?
         && matches!(&*lent, convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::Definition::value())
+            if *definition == crate::surface::identity::value())
     {
         return writeln!(
             output,
@@ -23686,7 +23685,7 @@ fn render_take_callable(
 fn boxed_callable(ty: &convert::Type) -> Option<&convert::Type> {
     match ty {
         convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::Definition::callable() =>
+            if *definition == crate::surface::identity::callable() =>
         {
             Some(ty)
         }
@@ -25678,14 +25677,14 @@ fn nominal_future_output(ty: &convert::Type) -> Option<convert::Type> {
 /// A Rust future, which no crate's type names.
 fn is_future(ty: &convert::Type) -> bool {
     matches!(ty, convert::Type::Nominal { definition, .. }
-        if *definition == crate::surface::identity::Definition::future())
+        if *definition == crate::surface::identity::future())
 }
 
 /// std's `task::Context`, which native code is lent of the polling task's
 /// waker.
 fn is_context(ty: &convert::Type) -> bool {
     matches!(ty, convert::Type::Nominal { definition, .. }
-        if *definition == crate::surface::identity::Definition::context())
+        if *definition == crate::surface::identity::context())
 }
 
 /// `T` of std's `task::Poll<T>`, which crosses as an `Option` of `T`:
@@ -25695,12 +25694,10 @@ fn poll_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::Definition::poll() => {
-            match arguments.as_ref() {
-                [element] => Some(element),
-                _ => None,
-            }
-        }
+        } if *definition == crate::surface::identity::poll() => match arguments.as_ref() {
+            [element] => Some(element),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -25763,7 +25760,7 @@ fn copy_macro(target: &convert::Type) -> &'static str {
     };
     match target {
         convert::Type::Nominal { definition, .. }
-            if crate::surface::identity::Definition::std_clone(definition.as_bytes()) =>
+            if crate::surface::identity::std_clone(definition.as_bytes()) =>
         {
             "std_copy"
         }
@@ -25779,10 +25776,8 @@ fn std_value(ty: &convert::Type) -> Option<String> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if arguments.is_empty() => {
-            crate::surface::identity::Definition::std_path(definition.as_bytes())
-                .map(|path| format!("std::{path}"))
-        }
+        } if arguments.is_empty() => crate::surface::identity::std_path(definition.as_bytes())
+            .map(|path| format!("std::{path}")),
         _ => None,
     }
 }
@@ -25790,18 +25785,18 @@ fn std_value(ty: &convert::Type) -> Option<String> {
 /// The Rust path of std's `Duration` or `Instant`, when `ty` is one, or of
 /// `Infallible`, which no value crosses as.
 fn std_time(ty: &convert::Type) -> Option<&'static str> {
-    use crate::surface::identity::Definition;
+    use crate::surface::identity;
     match ty {
-        convert::Type::Nominal { definition, .. } if *definition == Definition::infallible() => {
+        convert::Type::Nominal { definition, .. } if *definition == identity::infallible() => {
             Some("std::convert::Infallible")
         }
-        convert::Type::Nominal { definition, .. } if *definition == Definition::duration() => {
+        convert::Type::Nominal { definition, .. } if *definition == identity::duration() => {
             Some("std::time::Duration")
         }
-        convert::Type::Nominal { definition, .. } if *definition == Definition::instant() => {
+        convert::Type::Nominal { definition, .. } if *definition == identity::instant() => {
             Some("std::time::Instant")
         }
-        convert::Type::Nominal { definition, .. } if *definition == Definition::waker() => {
+        convert::Type::Nominal { definition, .. } if *definition == identity::waker() => {
             Some("std::task::Waker")
         }
         _ => None,
@@ -25815,7 +25810,7 @@ fn dyn_callable(ty: &convert::Type) -> Option<(&[convert::Type], &convert::Type)
     let convert::Type::Nominal { definition, .. } = boxed_element(ty)? else {
         return None;
     };
-    if *definition != crate::surface::identity::Definition::callable() {
+    if *definition != crate::surface::identity::callable() {
         return None;
     }
     let convert::Type::Nominal { arguments, .. } = boxed_element(ty)? else {
@@ -25862,7 +25857,7 @@ fn bare_callable(ty: &convert::Type) -> Option<(&[convert::Type], &convert::Type
     else {
         return None;
     };
-    if *definition != crate::surface::identity::Definition::callable() {
+    if *definition != crate::surface::identity::callable() {
         return None;
     }
     let (output, inputs) = arguments.split_last()?;
@@ -25902,12 +25897,10 @@ fn boxed_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::Definition::boxed() => {
-            match arguments.as_ref() {
-                [element] => Some(element),
-                _ => None,
-            }
-        }
+        } if *definition == crate::surface::identity::boxed() => match arguments.as_ref() {
+            [element] => Some(element),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -25928,7 +25921,7 @@ fn std_generic(ty: &convert::Type) -> Option<(String, &convert::Type)> {
             definition,
             arguments,
         } => match arguments.as_ref() {
-            [element] => crate::surface::identity::Definition::std_path(definition.as_bytes())
+            [element] => crate::surface::identity::std_path(definition.as_bytes())
                 .map(|path| (format!("std::{path}"), element)),
             _ => None,
         },
@@ -25945,7 +25938,7 @@ fn counted_element(ty: &convert::Type) -> Option<(&'static str, &convert::Type)>
             definition,
             arguments,
         } => {
-            let arc = crate::surface::identity::Definition::counter(definition.as_bytes())?;
+            let arc = crate::surface::identity::counter(definition.as_bytes())?;
             let [element] = arguments.as_ref() else {
                 return None;
             };
@@ -25966,7 +25959,7 @@ fn keyed_element(ty: &convert::Type) -> Option<(&'static str, &[convert::Type])>
             definition,
             arguments,
         } => Some((
-            crate::surface::identity::Definition::keyed_kind(definition.as_bytes())?,
+            crate::surface::identity::keyed_kind(definition.as_bytes())?,
             arguments,
         )),
         _ => None,
@@ -26009,7 +26002,7 @@ fn range_inclusive_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::Definition::range_inclusive() => {
+        } if *definition == crate::surface::identity::range_inclusive() => {
             match arguments.as_ref() {
                 [element] => Some(element),
                 _ => None,
@@ -26026,12 +26019,10 @@ fn items_element(ty: &convert::Type) -> Option<&convert::Type> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::Definition::iterator() => {
-            match arguments.as_ref() {
-                [item] => Some(item),
-                _ => None,
-            }
-        }
+        } if *definition == crate::surface::identity::iterator() => match arguments.as_ref() {
+            [item] => Some(item),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -26048,7 +26039,7 @@ fn future_output(ty: &convert::Type) -> Option<&convert::Type> {
     let [element] = arguments.as_ref() else {
         return None;
     };
-    (*definition == crate::surface::identity::Definition::future()).then_some(element)
+    (*definition == crate::surface::identity::future()).then_some(element)
 }
 
 /// Project an iced `Task<T>`, or a Rust future of `T`, into the facade's
@@ -26450,7 +26441,7 @@ fn substitution<'a>(
         }
         static VALUE: std::sync::OnceLock<convert::Type> = std::sync::OnceLock::new();
         return Some(VALUE.get_or_init(|| convert::Type::Nominal {
-            definition: crate::surface::identity::Definition::value(),
+            definition: crate::surface::identity::value(),
             arguments: Box::default(),
         }));
     }
@@ -27034,9 +27025,9 @@ fn opaque_traits<'s>(
     // that declares it, or else on the first, which reaches a supertrait's.
     // The marks of a future, an iterator or a callable are no trait's.
     let marks = [
-        *crate::surface::identity::Definition::future().as_bytes(),
-        *crate::surface::identity::Definition::iterator().as_bytes(),
-        *crate::surface::identity::Definition::callable().as_bytes(),
+        *crate::surface::identity::future().as_bytes(),
+        *crate::surface::identity::iterator().as_bytes(),
+        *crate::surface::identity::callable().as_bytes(),
     ];
     for (associated, position) in opaque.associated() {
         if marks.contains(&associated.trait_identity()) {
@@ -27070,7 +27061,7 @@ fn iterator_path(
     opaque: &crate::classify::representability::signature::Opaque,
     identity: &[u8; 32],
 ) -> Option<String> {
-    let mark = *crate::surface::identity::Definition::iterator().as_bytes();
+    let mark = *crate::surface::identity::iterator().as_bytes();
     let (_, item) = opaque
         .associated()
         .iter()
@@ -28313,7 +28304,7 @@ fn spelled_scoped(ty: &convert::Type, opaque: &mut Option<OpaqueSpelling<'_>>) -
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::Definition::callable() => {
+        } if *definition == crate::surface::identity::callable() => {
             let (output, inputs) = arguments.split_last()?;
             let inputs = inputs
                 .iter()
@@ -28672,7 +28663,7 @@ fn family_of(ty: &convert::Type) -> Option<family::Family> {
 fn clones(ty: &convert::Type) -> bool {
     match ty {
         convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::Definition::callable() =>
+            if *definition == crate::surface::identity::callable() =>
         {
             false
         }
@@ -30551,7 +30542,7 @@ impl TypePaths {
                     let path = format!("{}::{}", owner.root(), ty.path());
                     // The facade's own value at this path, as a view's
                     // builder takes `iced::Length` (D558 tier 2).
-                    let facade = *crate::surface::identity::Definition::facade(&path).as_bytes();
+                    let facade = *crate::surface::identity::facade(&path).as_bytes();
                     // Rust spells a keyword segment raw, as naga's
                     // `valid::r#type::Disalignment`.
                     let spelled = raw_path(&path);
@@ -30584,7 +30575,7 @@ impl TypePaths {
                 // `$crate` reaches it (`HiddenCrate`, T476).
                 for (owner, ty) in through {
                     let path = format!("{}::{}", owner.root(), ty.path());
-                    let facade = *crate::surface::identity::Definition::facade(&path).as_bytes();
+                    let facade = *crate::surface::identity::facade(&path).as_bytes();
                     let spelled = raw_path(&hidden_spelling(&path).unwrap_or_else(|| path.clone()));
                     values.insert(facade);
                     paths.entry(facade).or_insert_with(|| spelled.clone());
@@ -30625,7 +30616,7 @@ impl TypePaths {
         });
         OPAQUE_CALLABLES.with_borrow_mut(|callables| {
             callables.clear();
-            let callable = *crate::surface::identity::Definition::callable().as_bytes();
+            let callable = *crate::surface::identity::callable().as_bytes();
             for owner in facade
                 .into_iter()
                 .flat_map(crate::surface::facade::Plan::facades)
@@ -30646,7 +30637,7 @@ impl TypePaths {
         });
         OPAQUE_FUTURES.with_borrow_mut(|futures| {
             futures.clear();
-            let future = *crate::surface::identity::Definition::future().as_bytes();
+            let future = *crate::surface::identity::future().as_bytes();
             for owner in facade
                 .into_iter()
                 .flat_map(crate::surface::facade::Plan::facades)
@@ -31103,7 +31094,7 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         }
         convert::Type::Builtin(builtin) => builtin.rust_name()?.to_owned(),
         convert::Type::Nominal { definition, .. }
-            if *definition == crate::surface::identity::Definition::value() =>
+            if *definition == crate::surface::identity::value() =>
         {
             "__rawr_internal::Value".to_owned()
         }
@@ -31139,7 +31130,7 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         convert::Type::Nominal {
             definition,
             arguments,
-        } if *definition == crate::surface::identity::Definition::callable() => {
+        } if *definition == crate::surface::identity::callable() => {
             let (output, inputs) = arguments.split_last()?;
             let inputs = inputs
                 .iter()
@@ -32489,9 +32480,9 @@ mod tests {
     /// and comes back checked against the type it stands for (D513.2).
     #[test]
     fn an_erased_script_type_crosses_as_rawr_value_and_comes_back_checked() {
-        use crate::surface::identity::Definition;
+        use crate::surface::identity;
         let value = || Type::Nominal {
-            definition: Definition::value(),
+            definition: identity::value(),
             arguments: Box::default(),
         };
         assert_eq!(
@@ -32516,7 +32507,7 @@ mod tests {
             Box::from([Parameter::new(0, "T".into(), Kind::Type)]),
             Box::default(),
             Type::Nominal {
-                definition: Definition::future(),
+                definition: identity::future(),
                 arguments: Box::from([Type::Option(Box::new(Type::Parameter(0)))]),
             },
         );
@@ -32537,7 +32528,7 @@ mod tests {
         // A native value of an erased instance is attested by its own
         // witness, not checked as a script value.
         let sender = Type::Nominal {
-            definition: Definition::future(),
+            definition: identity::future(),
             arguments: Box::from([value()]),
         };
         assert!(!super::holds_value(&sender));
@@ -32585,18 +32576,18 @@ mod tests {
     /// closure, or the box native code made is taken, never only the box.
     #[test]
     fn a_boxed_closure_type_with_no_call_takes_the_programs_callable() {
-        use crate::surface::identity::Definition;
+        use crate::surface::identity;
         let signature = Signature::new(
             Box::from([Parameter::new(0, "B".into(), Kind::Type)]),
             Box::from([Type::Parameter(0)]),
             Type::Unit,
         );
         let value = Type::Nominal {
-            definition: Definition::value(),
+            definition: identity::value(),
             arguments: Box::default(),
         };
         let boot = Type::Nominal {
-            definition: Definition::callable(),
+            definition: identity::callable(),
             arguments: Box::from([value]),
         };
         let mut take = Vec::new();
@@ -32628,7 +32619,7 @@ mod tests {
     #[test]
     fn a_script_closure_fills_an_fn_once_parameter() {
         use crate::classify::representability::callable::Call;
-        use crate::surface::identity::Definition;
+        use crate::surface::identity;
         let mut callable = Parameter::new(0, "F".into(), Kind::Type);
         callable.mark_callable();
         let signature = Signature::new(
@@ -32640,7 +32631,7 @@ mod tests {
         assert!(!super::callable_parameter(&Type::Parameter(1), &signature));
         let call = Call::new(0, Box::default(), Type::Parameter(1));
         let value = Type::Nominal {
-            definition: Definition::value(),
+            definition: identity::value(),
             arguments: Box::default(),
         };
         let mut take = Vec::new();
@@ -32665,7 +32656,7 @@ mod tests {
             0,
             Box::default(),
             Type::Nominal {
-                definition: Definition::future(),
+                definition: identity::future(),
                 arguments: Box::default(),
             },
         );
@@ -32796,7 +32787,7 @@ mod tests {
     /// no E0034 (#2698).
     #[test]
     fn a_std_trait_no_facade_names_is_called_through_its_std_path() {
-        let trait_identity = crate::surface::identity::Definition::facade("core::convert::From");
+        let trait_identity = crate::surface::identity::facade("core::convert::From");
         let signature = Signature::new(Box::default(), Box::default(), Type::Unit).with_through(
             Some(Type::Nominal {
                 definition: trait_identity,
@@ -33900,12 +33891,12 @@ mod tests {
         for element in [
             Type::Inferred,
             Type::Nominal {
-                definition: crate::surface::identity::Definition::value(),
+                definition: crate::surface::identity::value(),
                 arguments: Box::default(),
             },
         ] {
             let future = Type::Nominal {
-                definition: crate::surface::identity::Definition::future(),
+                definition: crate::surface::identity::future(),
                 arguments: Box::new([element]),
             };
             let mut rendered = Vec::new();
@@ -33924,7 +33915,7 @@ mod tests {
     #[test]
     fn a_counted_string_crosses_as_rusts_pointer_to_it() {
         let counted = Type::Nominal {
-            definition: crate::surface::identity::Definition::counted(true),
+            definition: crate::surface::identity::counted(true),
             arguments: Box::new([Type::Builtin(Builtin::String)]),
         };
         let mut rendered = String::new();

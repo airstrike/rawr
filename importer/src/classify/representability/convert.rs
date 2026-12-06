@@ -354,7 +354,7 @@ impl Type {
     /// does.
     #[must_use]
     pub fn crosses_by_value(&self) -> bool {
-        use crate::surface::identity::Definition;
+        use crate::surface::identity;
         match self {
             Self::Unit | Self::Builtin(_) => true,
             Self::Option(element)
@@ -368,15 +368,15 @@ impl Type {
             Self::Nominal {
                 definition,
                 arguments,
-            } if *definition == Definition::poll() => arguments.iter().all(Self::crosses_by_value),
+            } if *definition == identity::poll() => arguments.iter().all(Self::crosses_by_value),
             Self::Nominal {
                 definition,
                 arguments,
             } => {
                 arguments.is_empty()
-                    && (Definition::std_path(definition.as_bytes()).is_some()
-                        || *definition == Definition::duration()
-                        || *definition == Definition::instant())
+                    && (identity::std_path(definition.as_bytes()).is_some()
+                        || *definition == identity::duration()
+                        || *definition == identity::instant())
             }
             _ => false,
         }
@@ -390,7 +390,7 @@ impl Type {
             Self::Nominal {
                 definition,
                 arguments,
-            } if *definition == crate::surface::identity::Definition::join_handle() => {
+            } if *definition == crate::surface::identity::join_handle() => {
                 match arguments.as_ref() {
                     [element] => Some(element),
                     _ => None,
@@ -415,7 +415,7 @@ impl Type {
             Self::Nominal {
                 definition,
                 arguments,
-            } if *definition == crate::surface::identity::Definition::callable() => {
+            } if *definition == crate::surface::identity::callable() => {
                 arguments.split_last().is_none_or(|(output, inputs)| {
                     output.handles_cross(taken)
                         && inputs.iter().all(|input| input.handles_cross(!taken))

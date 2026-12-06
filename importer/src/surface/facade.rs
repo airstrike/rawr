@@ -1289,8 +1289,8 @@ impl Type {
                 identity,
                 arguments,
             } => {
-                if !crate::surface::identity::Definition::is_projected(identity)
-                    && *identity != *crate::surface::identity::Definition::callable().as_bytes()
+                if !crate::surface::identity::is_projected(identity)
+                    && *identity != *crate::surface::identity::callable().as_bytes()
                 {
                     named.insert(*identity);
                 }
@@ -1336,8 +1336,8 @@ impl Type {
                 // iced's `Widget::map` holds, is declared as the demand's
                 // facade declares it (T417).
                 (declared.contains(identity)
-                    || crate::surface::identity::Definition::is_projected(identity)
-                    || *identity == *crate::surface::identity::Definition::callable().as_bytes())
+                    || crate::surface::identity::is_projected(identity)
+                    || *identity == *crate::surface::identity::callable().as_bytes())
                     && arguments.iter().all(|ty| ty.declared(declared))
             }
             Self::FunctionItem { input, output }
@@ -1649,8 +1649,7 @@ impl Plan {
                             .into_boxed_slice();
                         let parameters = super::opaque::parameters(parameters, &associated);
                         let iterator = associated.iter().any(|(associated, _)| {
-                            associated.trait_identity()
-                                == *super::identity::Definition::iterator().as_bytes()
+                            associated.trait_identity() == *super::identity::iterator().as_bytes()
                         });
                         types.try_reserve(1).map_err(|_| super::Error::Allocation)?;
                         types.push(TypeDefinition::new(
@@ -2846,8 +2845,8 @@ impl AliasSite {
             path: path(export.key().path()),
             namespace: Namespace::Type,
             export: *super::identity::Export::imported(export).as_bytes(),
-            alias: *super::identity::Definition::of(alias.id()).as_bytes(),
-            target: *super::identity::Definition::of(target.id()).as_bytes(),
+            alias: *super::identity::of(alias.id()).as_bytes(),
+            target: *super::identity::of(target.id()).as_bytes(),
             parameters,
             selector: [0; 32],
         };
@@ -3203,7 +3202,7 @@ fn operation_site_from_definition(
     else {
         return Ok(None);
     };
-    let definition_identity = *super::identity::Definition::of(definition.id()).as_bytes();
+    let definition_identity = *super::identity::of(definition.id()).as_bytes();
     let mut formals = Vec::new();
     formals
         .try_reserve_exact(generics.parameters().len())
@@ -3260,7 +3259,7 @@ fn abi_site_from_definition(
         path: path(export.key().path()),
         namespace: Namespace::Type,
         export: *super::identity::Export::imported(export).as_bytes(),
-        definition: *super::identity::Definition::of(definition.id()).as_bytes(),
+        definition: *super::identity::of(definition.id()).as_bytes(),
         shape: Sha256::digest(canonical).into(),
         selector: [0; 32],
     };

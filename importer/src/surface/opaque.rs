@@ -30,7 +30,7 @@ pub fn identities<P: api::Phase>(graph: &api::Graph<P>) -> BTreeSet<[u8; 32]> {
 fn collect(ty: &model::Type, found: &mut BTreeSet<[u8; 32]>) {
     match ty {
         model::Type::ImplTrait { id, .. } => {
-            found.insert(*crate::surface::identity::Definition::of(id).as_bytes());
+            found.insert(*crate::surface::identity::of(id).as_bytes());
         }
         model::Type::Definition { arguments, .. } => {
             for argument in arguments.iter() {
@@ -188,8 +188,8 @@ pub fn parameters(
 ) -> Box<[Box<str>]> {
     let mut names = named.into_vec();
     let marks = [
-        *crate::surface::identity::Definition::future().as_bytes(),
-        *crate::surface::identity::Definition::iterator().as_bytes(),
+        *crate::surface::identity::future().as_bytes(),
+        *crate::surface::identity::iterator().as_bytes(),
     ];
     for (associated, position) in associated {
         // The mark that the type is a future or an iterator names the same

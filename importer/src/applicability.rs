@@ -149,7 +149,7 @@ impl<'facts> Catalog<'facts> {
                 {
                     return Err(Error::Definition(definition.id().def_path_hash().into()));
                 }
-                let identity = surface::identity::Definition::of(definition.id());
+                let identity = surface::identity::of(definition.id());
                 if let Some(previous) = identities.insert(identity, definition.id())
                     && previous != definition.id()
                 {
@@ -211,7 +211,7 @@ impl<'facts> Catalog<'facts> {
                 && key.root_alias() == root
                 && key.path().eq(path.iter().copied())
             {
-                let identity = surface::identity::Definition::of(target);
+                let identity = surface::identity::of(target);
                 if selected.is_some_and(|previous| previous != identity) {
                     return None;
                 }
