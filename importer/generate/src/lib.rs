@@ -9043,19 +9043,30 @@ fn runner_manifest_aliased(
                 }
                 continue;
             }
-            let internal = key == rawr_import::cargo::config::INTERNAL_ALIAS;
-            let runtime = internal.then(|| runtime_dependency(&item)).flatten();
-            let tier = internal.then(|| package_dependency(&item)).flatten();
             dependencies.insert(&key, item);
-            // Generated code reaches the runtime and the package tier
-            // through their own names, so the runner names them beside rawr,
-            // whose `runtime` and `package` directories hold them (D1168.3).
-            if let Some(runtime) = runtime {
-                dependencies.insert(rawr_import::cargo::config::RUNTIME_ALIAS, runtime);
-            }
-            if let Some(tier) = tier {
-                dependencies.insert(rawr_import::cargo::config::PACKAGE_ALIAS, tier);
-            }
+        }
+        dependencies.sort_values();
+    }
+    // Generated code reaches the runtime and the package tier through their
+    // own names, so the runner names them beside rawr, whose `runtime` and
+    // `package` directories hold them (D1168.3), whichever table of the
+    // harness named rawr.
+    if let Some(dependencies) = document
+        .get_mut("dependencies")
+        .and_then(Item::as_table_mut)
+        && let Some(rawr) = dependencies
+            .get(rawr_import::cargo::config::INTERNAL_ALIAS)
+            .cloned()
+    {
+        if let Some(runtime) = runtime_dependency(&rawr) {
+            dependencies
+                .entry(rawr_import::cargo::config::RUNTIME_ALIAS)
+                .or_insert(runtime);
+        }
+        if let Some(tier) = package_dependency(&rawr) {
+            dependencies
+                .entry(rawr_import::cargo::config::PACKAGE_ALIAS)
+                .or_insert(tier);
         }
         dependencies.sort_values();
     }
@@ -32739,6 +32750,23 @@ mod tests {
             assert_eq!(dependencies[alias]["package"].as_str(), Some(package));
             assert_eq!(dependencies[alias]["path"].as_str(), Some(path));
         }
+        // A harness that names rawr as a plain dependency, as the runner
+        // fixture's does, gives the runner the same two beside it.
+        let harness = b"[workspace]\n\n[package]\nname = \"rawr-resolution-harness\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\npath = \"src/lib.rs\"\n\n[dependencies.__rawr_internal]\npackage = \"rawr\"\npath = \"/rawr\"\n";
+        let manifest = super::runner_manifest(harness, &[]).unwrap();
+        let document = std::str::from_utf8(&manifest)
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        let dependencies = document["dependencies"].as_table().unwrap();
+        assert_eq!(
+            dependencies["__rawr_runtime"]["path"].as_str(),
+            Some("/rawr/runtime")
+        );
+        assert_eq!(
+            dependencies["__rawr_package"]["path"].as_str(),
+            Some("/rawr/package")
+        );
     }
 
     /// A path crate a macro's `$crate` names, which the project reaches only
