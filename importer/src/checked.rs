@@ -243,27 +243,22 @@ impl Product {
         sha2::Sha256::digest(&self.demand).into()
     }
 
-    /// Replay this demand with plans already resolved under its contract.
+    /// Replay this demand with the plans `resolution` records.
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn replay_resolved<B>(
         &self,
         brand: B,
-        contract: Resolved,
-        allocation: crate::contract::Allocation,
+        resolution: &crate::surface::Resolution,
         snapshot: crate::surface::Snapshot,
         limits: &crate::cargo::Limits,
-        plans: Vec<crate::surface::adapter::Plan>,
     ) -> Result<crate::Demand<crate::Sealed, B>, Error> {
         crate::Demand::replay_resolved(
             &self.demand,
             (self.retained_items, self.retained_bytes),
             brand,
-            contract.fingerprint,
-            contract.api,
-            allocation,
+            resolution,
             snapshot,
             limits,
-            plans,
         )
         .map_err(Error::Surface)
     }
@@ -429,14 +424,6 @@ impl Error {
         matches!(self, Self::Node(error) if error.is_stale())
             || matches!(self, Self::Surface(crate::surface::Error::Canonical))
     }
-}
-
-/// The contract a resolved demand replays under: its identity, its generic
-/// node, and what the API it classified means (`api::semantic::Home`).
-#[cfg(feature = "rustc-driver")]
-pub(crate) struct Resolved {
-    pub(crate) fingerprint: crate::contract::fingerprint::Fingerprint,
-    pub(crate) api: crate::api::Fingerprint,
 }
 
 #[cfg(all(test, feature = "test-fixtures"))]

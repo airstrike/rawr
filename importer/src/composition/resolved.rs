@@ -10,63 +10,25 @@
 //! checked demand bytes must be the ones its plans were resolved for; anything
 //! else is a miss and the full path runs unchanged.
 
-use serde::{Deserialize, Serialize};
-
 use super::{Facade, Generic, Profile};
 use crate::node::{self, staging::Outcome, staging::Owned, staging::Recipe};
 use crate::{checked, surface};
 
 const DOMAIN: &[u8] = b"rawr.surface.resolved/v1";
 
-/// Everything a warm launch needs that classification would otherwise derive.
-#[derive(Deserialize, Serialize)]
-struct Header {
-    #[serde(with = "crate::hex")]
-    contract: [u8; 32],
-    #[serde(with = "crate::hex")]
-    api: [u8; 32],
-    #[serde(with = "crate::hex")]
-    semantic: [u8; 32],
-    items: u64,
-    bytes: u64,
-    #[serde(with = "crate::hex")]
-    demand: [u8; 32],
-}
-
-#[derive(Serialize)]
-struct Encoding<'a> {
-    header: &'a Header,
-    plans: &'a [surface::adapter::Plan],
-}
-
-#[derive(Deserialize)]
-struct Decoding<P> {
-    header: Header,
-    plans: P,
-}
-
+/// A demand's resolution under its contract ([`surface::Resolution`]): what
+/// a warm launch needs that classification would otherwise derive.
 pub(crate) struct Product {
-    header: Header,
-    bytes: Box<[u8]>,
+    resolution: surface::Resolution,
 }
 
 impl Product {
-    fn capture(header: Header, plans: &[surface::adapter::Plan]) -> Result<Self, node::Error> {
-        let bytes = serde_json::to_vec(&Encoding {
-            header: &header,
-            plans,
-        })
-        .map_err(|_| node::Error::Codec("resolved demand is not encodable"))?;
-        Ok(Self {
-            header,
-            bytes: bytes.into_boxed_slice(),
-        })
+    const fn capture(resolution: surface::Resolution) -> Self {
+        Self { resolution }
     }
 
-    fn plans(&self) -> Result<Vec<surface::adapter::Plan>, node::Error> {
-        serde_json::from_slice::<Decoding<Vec<surface::adapter::Plan>>>(&self.bytes)
-            .map(|decoded| decoded.plans)
-            .map_err(|_| node::Error::Codec("resolved demand plans changed"))
+    const fn resolution(&self) -> &surface::Resolution {
+        &self.resolution
     }
 }
 
@@ -77,16 +39,13 @@ impl node::Value for Product {
     const SCHEMA: u32 = super::RESOLVED_SCHEMA;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
-        Ok(self.bytes.clone())
+        Ok(Box::from(self.resolution.encode()))
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
-        let decoded: Decoding<serde::de::IgnoredAny> = serde_json::from_slice(bytes)
-            .map_err(|_| node::Error::Codec("resolved demand bytes changed"))?;
-        Ok(Self {
-            header: decoded.header,
-            bytes: Box::from(bytes),
-        })
+        surface::Resolution::decode(bytes)
+            .map(Self::capture)
+            .map_err(|_| node::Error::Codec("resolved demand bytes changed"))
     }
 }
 
@@ -200,7 +159,7 @@ where
     let Outcome::Hit(Owned::Current(resolved)) = resolved else {
         return Ok(Err(api));
     };
-    let header = &resolved.value().header;
+    let resolution = resolved.value().resolution();
     let parts = (|| {
         let failure =
             |error: &dyn std::fmt::Display| node::Error::Transform(error.to_string().into());
@@ -215,33 +174,25 @@ where
         let Outcome::Hit(Owned::Current(generic)) = lookup.at::<Generic>(&input, &generic)? else {
             return Ok(None);
         };
-        let facade = surface::facade::cached::authority(&header.contract)?;
+        let facade = surface::facade::cached::authority(resolution.contract().as_bytes())?;
         let parent = node::Parent::validated(&generic);
         let Outcome::Hit(Owned::Current(facade)) =
             lookup.at::<Facade>(&[node::staging::Input::current(&parent)], &facade)?
         else {
             return Ok(None);
         };
-        let api_fingerprint = crate::api::Fingerprint::from_bytes(header.api);
         // The profile entry's key holds every input and format its decoder
         // compares, so one that doesn't decode under the API the resolved
         // product records is a rawr bug and panics, as on the full path
         // (D1045).
         let profile_parts = profile
             .value()
-            .owned_resolved(
-                profile_identity.0,
-                profile_identity.1,
-                (
-                    api_fingerprint,
-                    crate::api::Fingerprint::from_bytes(header.semantic),
-                ),
-            )
+            .owned_resolved(profile_identity.0, profile_identity.1, resolution)
             .map_err(crate::profile::Error::fresh)
             .map_err(|error| failure(&error))?;
         let authority = checked::authority(
-            crate::contract::fingerprint::Fingerprint(header.contract),
-            api_fingerprint,
+            resolution.contract(),
+            resolution.api(),
             profile_parts.identity(),
             profile_parts.version(),
             profile_parts.rules_digest(),
@@ -264,7 +215,7 @@ where
         else {
             return Ok(None);
         };
-        if checked.value().demand_digest() != header.demand {
+        if checked.value().demand_digest() != *resolution.demand() {
             return Ok(None);
         }
         Ok(Some((profile, generic, facade, checked, profile_parts)))
@@ -287,29 +238,14 @@ where
         node::Evaluated::validated(context.clone(), &profile, profile_parts.into_contract());
     let generic = node::Chain::validated(context.clone(), &generic);
     let facade = surface::facade::cached::Cached::from_validated(context.clone(), facade);
-    let plans = resolved.value().plans().map_err(cache)?;
-    let contract = crate::contract::fingerprint::Fingerprint(header.contract);
-    let allocation = crate::contract::Allocation::new(
-        contract,
-        crate::contract::Usage {
-            items: usize::try_from(header.items).unwrap_or(usize::MAX),
-            bytes: usize::try_from(header.bytes).unwrap_or(usize::MAX),
-        },
-        limits,
-    )
-    .map_err(|error| checked::Evaluation::Cache(checked::Error::Surface(error)))?;
+    let contract = resolution.contract();
     let demand = checked
         .value()
         .replay_resolved(
             brand(&facade).map_err(checked::Evaluation::Transform)?,
-            checked::Resolved {
-                fingerprint: contract,
-                api: crate::api::Fingerprint::from_bytes(header.semantic),
-            },
-            allocation,
+            resolution,
             snapshot,
             limits,
-            plans,
         )
         .map_err(checked::Evaluation::Cache)?
         .with_trusted_runner_parts(true, &facade, contract, &generic)
@@ -321,7 +257,7 @@ where
         &store,
     )
     .map_err(checked::Evaluation::Cache)?;
-    let api_fingerprint = crate::api::Fingerprint::from_bytes(header.api);
+    let api_fingerprint = resolution.api();
     let (native, graph) = api.into_native_proof().map_err(cache)?;
     Ok(Ok(Warm {
         demand,
@@ -360,17 +296,10 @@ where
     )
     .map_err(node)?;
     api.direct_with_parents::<Product>(&authority, &[], || {
-        use sha2::Digest as _;
-        let usage = contract.usage();
-        let header = Header {
-            contract: *contract.fingerprint().as_bytes(),
-            api: *contract.raw_fingerprint().as_bytes(),
-            semantic: *contract.raw_graph().semantic_fingerprint().as_bytes(),
-            items: u64::try_from(usage.items).unwrap_or(u64::MAX),
-            bytes: u64::try_from(usage.bytes).unwrap_or(u64::MAX),
-            demand: sha2::Sha256::digest(demand.canonical_bytes()).into(),
-        };
-        Product::capture(header, demand.adapter_plans())
+        demand
+            .resolution(contract)
+            .map(Product::capture)
+            .map_err(|_| node::Error::Codec("resolved demand is not encodable"))
     })
     .map_err(node)?;
     Ok(())
@@ -382,7 +311,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::tests::{demand, graph, snapshot, Root};
-    use super::{Header, Product};
+    use sha2::Digest as _;
+
+    use super::Product;
     use crate::node::Value as _;
 
     #[test]
@@ -399,30 +330,21 @@ mod tests {
             crate::Demand::replay_cached(bytes, retained, (), contract.value(), source, &limits)
                 .expect("contract replay");
         assert!(!cached.adapter_plans().is_empty());
-        let header = Header {
-            contract: [1; 32],
-            api: [2; 32],
-            semantic: [3; 32],
-            items: 4,
-            bytes: 5,
-            demand: [6; 32],
-        };
-        let product = Product::capture(header, cached.adapter_plans()).expect("capture");
+        let product = Product::capture(
+            sealed
+                .resolution(contract.value())
+                .expect("the demand records"),
+        );
         let stored = product.encode().expect("encode");
         let product = Product::decode(&stored).expect("decode");
-        assert_eq!(product.header.demand, [6; 32]);
-        let resolved = crate::Demand::replay_resolved(
-            bytes,
-            retained,
-            (),
-            contract.value().fingerprint(),
-            contract.value().raw_graph().semantic_fingerprint(),
-            contract.value().allocation(&limits).expect("allocation"),
-            source,
-            &limits,
-            product.plans().expect("plans"),
-        )
-        .expect("resolved replay");
+        let resolution = product.resolution();
+        assert_eq!(
+            *resolution.demand(),
+            <[u8; 32]>::from(sha2::Sha256::digest(bytes))
+        );
+        let resolved =
+            crate::Demand::replay_resolved(bytes, retained, (), resolution, source, &limits)
+                .expect("resolved replay");
         let plans = |demand: &crate::Demand<crate::Sealed, ()>| {
             serde_json::to_vec(demand.adapter_plans()).expect("plans encode")
         };
@@ -434,5 +356,19 @@ mod tests {
             cached.cached_retained_usage()
         );
         assert!(Product::decode(&stored[1..]).is_err());
+        // The record is of these demand bytes and no others.
+        let mut other = bytes.to_vec();
+        other.push(b' ');
+        assert!(matches!(
+            crate::Demand::<crate::Sealed, ()>::replay_resolved(
+                &other,
+                retained,
+                (),
+                resolution,
+                source,
+                &limits
+            ),
+            Err(crate::surface::Error::Canonical)
+        ));
     }
 }

@@ -112,15 +112,15 @@ impl Product {
         super::contract::Parts::decode(&self.canonical, identity, version, graph)
     }
 
-    /// Decode under the API identities recorded by a resolved product (no graph).
+    /// Decode under the API identities a resolution records (no graph).
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn owned_resolved(
         &self,
         identity: super::Identity,
         version: super::Version,
-        graph: (crate::api::Fingerprint, crate::api::Fingerprint),
+        resolution: &crate::surface::Resolution,
     ) -> Result<super::contract::Parts, Error> {
-        super::contract::Parts::decode_resolved(&self.canonical, identity, version, graph)
+        super::contract::Parts::decode_resolved(&self.canonical, identity, version, resolution)
     }
 
     #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]

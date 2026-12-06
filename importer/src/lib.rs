@@ -13,7 +13,6 @@ extern crate alloc;
 // compiler bridge; P2 will also consume these modules in the default configuration.
 // On wasm the host's store, cache and generator are absent, and so are the
 // parts of these modules only they reach.
-#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub mod api;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod bridge;

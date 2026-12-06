@@ -23,11 +23,14 @@ pub mod member;
 pub mod object;
 pub mod opaque;
 #[cfg(not(target_arch = "wasm32"))]
+mod resolution;
 mod runner;
 pub mod scalar;
 pub mod slice;
 mod stand_in;
 pub mod text;
+
+pub use resolution::Resolution;
 
 pub(crate) const SURFACE_SCHEMA: u32 = 8;
 
@@ -1946,34 +1949,58 @@ impl<B> Demand<Sealed, B> {
         )
     }
 
-    /// Reconstruct the same sealed demand from plans already resolved under
-    /// this exact contract identity (no contract replay).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the resolved contract parts replace one borrowed contract"
-    )]
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn replay_resolved(
+    /// Reconstruct the same sealed demand from the plans `resolution`
+    /// records, with no contract replay. The record proves nothing alone:
+    /// the replay checks that `bytes` are the demand it was written for, by
+    /// their digest, that they name its contract and this snapshot, and that
+    /// its plans are one for each identity the demand names; it starts the
+    /// demand's allocation from the contract's usage the record holds.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Canonical`] when a check fails, or the allocation's refusal.
+    pub fn replay_resolved(
         bytes: &[u8],
         retained: (usize, usize),
         brand: B,
-        contract: crate::contract::fingerprint::Fingerprint,
-        api: crate::api::Fingerprint,
-        allocation: crate::contract::Allocation,
+        resolution: &Resolution,
         snapshot: Snapshot,
         limits: &crate::limits::Limits,
-        resolved: Vec<adapter::Plan>,
     ) -> Result<Self, Error> {
+        if <[u8; 32]>::from(Sha256::digest(bytes)) != *resolution.demand() {
+            return Err(Error::Canonical);
+        }
+        let allocation =
+            crate::contract::Allocation::new(resolution.contract(), resolution.usage(), limits)?;
+        let resolved = resolution.plans()?;
         Self::replay_with(
             bytes,
             retained,
             brand,
-            contract,
-            api,
+            resolution.contract(),
+            resolution.semantic(),
             allocation,
             snapshot,
             limits,
-            |_, plans| {
+            |stored, plans| {
+                let named = stored
+                    .entries
+                    .iter()
+                    .map(|entry| *entry.identity.as_bytes())
+                    .chain(stored.builders.iter().map(|builder| *builder.as_bytes()))
+                    .chain(
+                        stored
+                            .applications
+                            .iter()
+                            .map(|applied| applied.invocation.identity),
+                    )
+                    .collect::<std::collections::BTreeSet<_>>();
+                if !resolved
+                    .iter()
+                    .all(|plan| named.contains(plan.identity().as_bytes()))
+                {
+                    return Err(Error::Canonical);
+                }
                 plans.extend(resolved);
                 Ok(())
             },

@@ -209,7 +209,7 @@ struct StoredCanonical {
 
 /// Owned classification evidence without current-node authority.
 /// Node evaluation pairs the contract it gives with its node (`node::Evaluated`).
-pub(crate) struct Parts {
+pub struct Parts {
     identity: Identity,
     version: Version,
     stored: StoredCanonical,
@@ -246,16 +246,28 @@ impl Parts {
         )
     }
 
-    /// Decode a product whose graph evidence was checked when it was resolved
-    /// under this exact API node; only the API identities are compared here.
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) fn decode_resolved(
+    /// Decode a product whose graph evidence was checked against the graph
+    /// when it was written, under the API `resolution` records: the replay
+    /// compares the API's semantic fingerprint with the one the bytes name
+    /// and takes the raw one from the record, never reading the graph.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Stale`] when the bytes are no contract of this profile and
+    /// API.
+    pub fn decode_resolved(
         bytes: &[u8],
         identity: Identity,
         version: Version,
-        graph: (crate::api::Fingerprint, crate::api::Fingerprint),
+        resolution: &crate::surface::Resolution,
     ) -> Result<Self, Error> {
-        Self::decode_with(bytes, identity, version, graph, |_| true)
+        Self::decode_with(
+            bytes,
+            identity,
+            version,
+            (resolution.api(), resolution.semantic()),
+            |_| true,
+        )
     }
 
     fn decode_with(

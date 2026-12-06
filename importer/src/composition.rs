@@ -18,7 +18,7 @@ pub(crate) const RESOLVED_SCHEMA: u32 = resolved_schema(crate::surface::SURFACE_
 /// of the key, a surface change gives every resolved entry a new one, and
 /// the store evicts the entries an older format wrote (D1042, D1045).
 pub(crate) const fn resolved_schema(surface: u32) -> u32 {
-    node::reader_schema(2, &[surface])
+    node::reader_schema(3, &[surface])
 }
 #[cfg(feature = "rustc-driver")]
 pub use resolved::{record as record_resolved, resolve_api_semantic, Warm};
