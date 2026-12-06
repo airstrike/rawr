@@ -1103,7 +1103,7 @@ impl super::Compiler<'_> {
         took("requiring");
         // The steps are said on the host, where `RAWR_VERBOSE` reaches.
         #[cfg(not(target_arch = "wasm32"))]
-        rawr_import::progress::checked_steps(&steps);
+        rawr_import::progress::hook::checked_steps(&steps);
         Ok(CompiledImported { demand })
     }
 }
@@ -1113,7 +1113,7 @@ impl super::Compiler<'_> {
 /// build has none of.
 fn begin_step(step: &'static str) {
     #[cfg(not(target_arch = "wasm32"))]
-    rawr_import::progress::phase(step);
+    rawr_import::progress::hook::phase(step);
     #[cfg(target_arch = "wasm32")]
     let _ = step;
 }
@@ -1628,7 +1628,7 @@ fn grown(
     if seeds.is_empty() || !super::crate_source::keep_in(&rawr, &records.items, cause, seeds) {
         return None;
     }
-    rawr_import::progress::grew_from_source();
+    rawr_import::progress::hook::grew_from_source();
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
             "rawr: {} crate generic instances run from source next round, kept by {cause:?}",

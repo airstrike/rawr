@@ -13,6 +13,8 @@ fn main() -> ExitCode {
         rawr_host_sources::DRIVER,
     )
     .install();
+    // What the model and a program's check report, before either reports.
+    rawr_import::progress::install();
     // A stopped command retires the runner and the builds it owns.
     if let Err(error) = retire_on_termination() {
         eprintln!(

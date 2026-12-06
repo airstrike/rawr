@@ -384,12 +384,19 @@ fn report(state: &mut State) {
     }
 }
 
+/// Show what the model and a program's check report (`hook`) from now on.
+/// A binary installs it first thing in its `main`, so no report made before
+/// the printer starts is lost.
+pub fn install() {
+    hook::install(reported);
+}
+
 /// The printer thread's inbox, spawning the thread on first use. A thread
 /// that cannot spawn drops the inbox's receiver, so every send fails and
 /// each caller writes for itself.
 fn printer() -> &'static mpsc::Sender<Event> {
     PRINTER.get_or_init(|| {
-        hook::install(counted);
+        install();
         let (sender, events) = mpsc::channel();
         let printer = Printer::new(Box::new(std::io::stderr()), std::io::stderr().is_terminal());
         let _ = std::thread::Builder::new()
@@ -613,7 +620,7 @@ static GREW_FROM_SOURCE: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// Note that a round grew what the next check includes from source
 /// (D1130.1): the prepared set covers what it runs, so a runner build
 /// again after it is a miss of the prepared set.
-pub fn grew_from_source() {
+fn grew_from_source() {
     GREW_FROM_SOURCE.store(true, Ordering::Relaxed);
 }
 
@@ -677,7 +684,7 @@ pub(crate) fn timed(step: &str, took: Duration) {
 /// With `RAWR_VERBOSE`, say how long each step of the program's check
 /// took, in order: loading it, installing the crates' facades, resolving
 /// it, lowering it for its uses, and requiring them of the facade.
-pub fn checked_steps(steps: &[(&str, Duration)]) {
+fn checked_steps(steps: &[(&str, Duration)]) {
     if !verbose() || UNCOUNTED.get() {
         return;
     }
@@ -1249,20 +1256,23 @@ pub(crate) fn uncounted<T>(work: impl FnOnce() -> T) -> T {
     done
 }
 
-/// Add to the current round's count of one stage; outside a round, or
-/// [`uncounted`], nothing is counted.
-/// Take a count the model reports (`hook`).
-fn counted(count: hook::Count) {
-    match count {
-        hook::Count::Classified(definitions) => classified(definitions),
-        hook::Count::Generated(outcomes) => generated(outcomes),
-        hook::Count::Headed(units) => headed(units),
-        hook::Count::Sited(paths) => sited(paths),
-        hook::Count::Joined(members) => joined(members),
-        hook::Count::GenericMembers(members) => generic_members(members),
+/// Take what the model or a program's check reports (`hook`).
+fn reported(report: hook::Report<'_>) {
+    match report {
+        hook::Report::Classified(definitions) => classified(definitions),
+        hook::Report::Generated(outcomes) => generated(outcomes),
+        hook::Report::Headed(units) => headed(units),
+        hook::Report::Sited(paths) => sited(paths),
+        hook::Report::Joined(members) => joined(members),
+        hook::Report::GenericMembers(members) => generic_members(members),
+        hook::Report::Phase(step) => phase(step),
+        hook::Report::GrewFromSource => grew_from_source(),
+        hook::Report::CheckedSteps(steps) => checked_steps(steps),
     }
 }
 
+/// Add to the current round's count of one stage; outside a round, or
+/// [`uncounted`], nothing is counted.
 fn count_round(stage: fn(&mut Round) -> &mut usize, amount: usize) {
     if !UNCOUNTED.get() {
         let _ = send(Event::Count { stage, amount });
