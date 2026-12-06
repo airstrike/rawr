@@ -143,7 +143,7 @@ pub enum ParseErrorType {
         /// The label under the token.
         label: String,
         /// rustc's note, when it gives one.
-        note: Option<String>,
+        note: Option<crate::ImmutableString>,
         /// rustc's help, when it gives one.
         help: Option<String>,
         /// The token's span.
