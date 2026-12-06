@@ -1011,6 +1011,38 @@ impl<'engine> Compiler<'engine> {
     }
 }
 
+/// Evaluate a string as a script, returning the result value or an error.
+///
+/// # Example
+///
+/// ```
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
+/// let result: i64 = rawr::eval("40 + 2")?;
+///
+/// assert_eq!(result, 42);
+/// # Ok(())
+/// # }
+/// ```
+#[inline(always)]
+pub fn eval<T: Variant + Clone>(script: &str) -> Result<T, eval::Error> {
+    Compiler::new(&Engine::new()).eval(script)
+}
+
+/// Evaluate a string as a script.
+///
+/// # Example
+///
+/// ```
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
+/// rawr::run(r#"println!("{}", 40 + 2);"#)?;
+/// # Ok(())
+/// # }
+/// ```
+#[inline(always)]
+pub fn run(script: &str) -> Result<(), eval::Error> {
+    Compiler::new(&Engine::new()).run(script)
+}
+
 /// Whether `token` starts an item, which is not an expression.
 fn starts_item(token: &Token) -> bool {
     match token {

@@ -2,7 +2,6 @@
 
 use crate::ast::{Expr, FnCallHashes};
 use crate::eval::{Caches, GlobalRuntimeState};
-use crate::package::{eval, Compiler};
 use crate::tokenizer::Token;
 use crate::types::dynamic::Variant;
 use crate::{
@@ -269,21 +268,4 @@ impl Engine {
         )
         .map(|(v, ..)| v)
     }
-}
-
-/// Evaluate a string as a script, returning the result value or an error.
-///
-/// # Example
-///
-/// ```
-/// # fn main() -> Result<(), rawr::package::eval::Error> {
-/// let result: i64 = rawr::eval("40 + 2")?;
-///
-/// assert_eq!(result, 42);
-/// # Ok(())
-/// # }
-/// ```
-#[inline(always)]
-pub fn eval<T: Variant + Clone>(script: &str) -> Result<T, eval::Error> {
-    Compiler::new(&Engine::new()).eval(script)
 }

@@ -4,7 +4,7 @@
 pub mod called;
 mod cell;
 pub(crate) mod compile;
-mod compiler;
+pub(crate) mod compiler;
 pub(crate) mod crate_source;
 pub(crate) mod entry;
 mod error;

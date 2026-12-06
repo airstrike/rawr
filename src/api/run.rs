@@ -1,7 +1,6 @@
 //! Module that defines the public evaluation API of [`Engine`].
 
 use crate::eval::Caches;
-use crate::package::{eval, Compiler};
 use crate::{Engine, RawrResultOf, Scope, AST};
 
 impl Engine {
@@ -75,19 +74,4 @@ impl Engine {
 
         Ok(())
     }
-}
-
-/// Evaluate a string as a script.
-///
-/// # Example
-///
-/// ```
-/// # fn main() -> Result<(), rawr::package::eval::Error> {
-/// rawr::run(r#"println!("{}", 40 + 2);"#)?;
-/// # Ok(())
-/// # }
-/// ```
-#[inline(always)]
-pub fn run(script: &str) -> Result<(), eval::Error> {
-    Compiler::new(&Engine::new()).run(script)
 }
