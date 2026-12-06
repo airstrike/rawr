@@ -581,7 +581,7 @@ impl<'a> Parser<'a> {
             if let Some(range) = rawr_resolve::std_range(path) {
                 return self.parse_range_type(range);
             }
-            if let Some(pointer) = self.pointer_named(path)
+            if let Some(pointer) = postfix::pointer_named(self, path)
                 && matches!(self.peek(), Token::LessThan)
             {
                 self.next();
@@ -722,7 +722,7 @@ impl<'a> Parser<'a> {
         }
         if matches!(self.peek(), Token::LessThan)
             && qualified.is_none()
-            && let Some(pointer) = self.pointer_named(&name)
+            && let Some(pointer) = postfix::pointer_named(self, &name)
         {
             self.next();
             let element = Box::new(self.parse_local_type()?);

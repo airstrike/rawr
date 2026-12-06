@@ -58,7 +58,7 @@ under 25 s on worst-case edits (D1184.3).
 
 | Order | Module | IR lines | Share | Converted through this row | Source lines | State |
 |---|---|---|---|---|---|---|
-| 1 | `postfix` | 44,154 | 6.9% | 6.9% | 5,103 | |
+| 1 | `postfix` | 44,154 | 6.9% | 6.9% | 5,103 | converted |
 | 2 | `host_call` | 27,557 | 4.3% | 11.2% | 3,688 | |
 | 3 | `pattern` | 27,172 | 4.2% | 15.4% | 3,621 | |
 | 4 | `iterator` | 25,915 | 4.0% | 19.4% | 2,894 | |

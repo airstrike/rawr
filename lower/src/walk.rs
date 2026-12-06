@@ -203,7 +203,7 @@ impl Parser<'_> {
     fn walked(&mut self, tokens: &[(Token, Position)]) -> Result<Option<Walked>, Error> {
         self.splice_tokens(tokens.to_vec());
         let outer = std::mem::replace(&mut self.no_struct, true);
-        let value = self.parse_postfix();
+        let value = postfix::parse_postfix(self);
         self.no_struct = outer;
         let value = value?;
         let (place, owner) = match &value.lvalue {

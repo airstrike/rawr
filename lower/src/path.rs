@@ -118,7 +118,7 @@ impl<'a> Parser<'a> {
                     .trait_as_value(&path, called, reference)
                     .or_else(|| self.std_not_yet(&path, reference))
                     .or_else(|| self.macro_without_bang(&path, expected, reference))
-                    .unwrap_or_else(|| self.std_no_item(error)))
+                    .unwrap_or_else(|| postfix::std_no_item(self, error)))
             }
             parsed => parsed,
         }
@@ -1673,9 +1673,10 @@ impl<'a> Parser<'a> {
             }
         };
         let Nominal::Enum { definition, item } = model else {
-            return Err(self
-                .private_member(owner_id, &member, member_span)
-                .unwrap_or_else(|| missing(self, owner, member)));
+            return Err(
+                postfix::private_member(self, owner_id, &member, member_span)
+                    .unwrap_or_else(|| missing(self, owner, member)),
+            );
         };
         let Some((variant, declaration)) = item
             .variants
@@ -1683,9 +1684,10 @@ impl<'a> Parser<'a> {
             .enumerate()
             .find(|(_, variant)| variant.name.text == member)
         else {
-            return Err(self
-                .private_member(owner_id, &member, member_span)
-                .unwrap_or_else(|| missing(self, definition.name().into(), member)));
+            return Err(
+                postfix::private_member(self, owner_id, &member, member_span)
+                    .unwrap_or_else(|| missing(self, definition.name().into(), member)),
+            );
         };
         // `E::V { x, y: 1 }` of a struct variant.
         if let Some(fields) = &declaration.fields {

@@ -333,7 +333,7 @@ impl<'a> Parser<'a> {
                     _ => false,
                 };
                 if continues {
-                    self.parse_postfix_of(value)
+                    postfix::parse_postfix_of(self, value)
                 } else {
                     Ok(value)
                 }
@@ -698,7 +698,7 @@ impl<'a> Parser<'a> {
             self.values.insert(value.span);
             Ok(value)
         } else {
-            self.parse_postfix()
+            postfix::parse_postfix(self)
         }
     }
 
@@ -1892,7 +1892,7 @@ impl<'a> Parser<'a> {
         }
         // `Box::new(value)`: the value itself at runtime.
         if matches!(self.peek(), Token::DoubleColon)
-            && let Some(Pointer::Box) = self.pointer_named(&name)
+            && let Some(Pointer::Box) = postfix::pointer_named(self, &name)
         {
             self.next();
             let (member, member_span) = self.expect_member_name()?;

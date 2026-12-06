@@ -1417,7 +1417,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.splice_tokens(spliced);
-        self.parse_postfix().map(Some)
+        postfix::parse_postfix(self).map(Some)
     }
 
     /// `value[index]` on a crate type through its `impl Index<Idx>`: the

@@ -304,7 +304,8 @@ impl Parser<'_> {
         let called = match id {
             Some(id) => {
                 let name = self.models.definition(id).name().into();
-                self.call_owner_method(
+                postfix::call_owner_method(
+                    self,
                     receiver,
                     id,
                     name,
@@ -2764,7 +2765,8 @@ impl Parser<'_> {
                 };
                 let input = reference(&self.inference.resolve(&item));
                 let by = by.map(|by| (by, input));
-                let (source, best) = self.extremum(items, &element, &member, by, member_span)?;
+                let (source, best) =
+                    postfix::extremum(self, items, &element, &member, by, member_span)?;
                 let best = if borrowed { best } else { element };
                 (source, Ty::Option(Box::new(best)))
             }

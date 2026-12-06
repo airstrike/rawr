@@ -834,7 +834,7 @@ impl<'a> Parser<'a> {
             Some(self_ty) => self.parse_self_typed_receiver(self_ty)?.0,
             None => self.parse_primary()?,
         };
-        let mut value = self.parse_postfix_of(value)?;
+        let mut value = postfix::parse_postfix_of(self, value)?;
         self.expect(Token::SemiColon, "the end of a path's method call")?;
         value.span = call;
         Ok(value)
@@ -964,7 +964,7 @@ impl<'a> Parser<'a> {
             tokens.extend([(Token::RightParen, close), (Token::SemiColon, close)]);
             self.splice_tokens(tokens);
             let call = self.parse_std_trait_call(trait_name, member, start)?;
-            let mut value = self.parse_postfix_of(call)?;
+            let mut value = postfix::parse_postfix_of(self, call)?;
             self.expect(Token::SemiColon, "the end of a qualified parse")?;
             value.span = span(start, close);
             value
@@ -1007,7 +1007,7 @@ impl<'a> Parser<'a> {
                 (Token::Unit, close),
                 (Token::SemiColon, close),
             ]);
-            let mut value = self.parse_postfix_of(argument)?;
+            let mut value = postfix::parse_postfix_of(self, argument)?;
             self.expect(Token::SemiColon, "the end of a qualified conversion")?;
             value.span = span(start, close);
             value
@@ -1743,7 +1743,8 @@ impl<'a> Parser<'a> {
         {
             let owner_name = receiver_ty.name(&self.models);
             self.pending_turbofish = turbofish;
-            let called = self.call_owner_method(
+            let called = postfix::call_owner_method(
+                self,
                 receiver,
                 owner,
                 owner_name,

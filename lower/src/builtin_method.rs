@@ -856,7 +856,7 @@ impl<'a> Parser<'a> {
         member: &str,
     ) -> Result<ParsedExpr, Error> {
         let open = self.expect(Token::LeftParen, "'(' after the method")?;
-        let (bounds, first) = self.parse_range_argument(&value)?;
+        let (bounds, first) = postfix::parse_range_argument(self, &value)?;
         let replacement = if member == "replace_range" {
             self.expect(Token::Comma, "',' after `replace_range`'s range")?;
             let mut with = self.parse_expr()?;
@@ -867,7 +867,7 @@ impl<'a> Parser<'a> {
             None
         };
         let end = self.close_arguments("')' after the method's arguments")?;
-        self.range_operand(open, end);
+        postfix::range_operand(self, open, end);
         let Err((low, high, inclusive)) = bounds else {
             return Err(self.unsupported("a `String` range of something other than a range"));
         };
@@ -894,7 +894,7 @@ impl<'a> Parser<'a> {
         ];
         let helper = self.push_op(Op::Prelude(PreludeOp::StrChange));
         let source = self.mutation_call(&value, &helper, operands)?;
-        let source = Self::after_statement(first, source);
+        let source = postfix::after_statement(first, source);
         let ty = match replacement {
             Some(_) => Ty::Unit,
             None => Ty::iter(Ty::Char),
@@ -1560,7 +1560,8 @@ impl<'a> Parser<'a> {
         let mut payload = self.operator_expr(read, element, value.span);
         payload.lvalue = Some(place);
         let name = self.models.definition(id).name().into();
-        let called = self.call_owner_method(
+        let called = postfix::call_owner_method(
+            self,
             payload,
             id,
             name,

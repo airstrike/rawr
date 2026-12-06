@@ -446,7 +446,7 @@ impl Parser<'_> {
         // `&mut v[a..b]`: the indexes of the range, with Rust's panics.
         let range = if matches!(self.peek(), Token::LeftBracket) {
             self.next();
-            let bounds = self.parse_range_or_expr()?;
+            let bounds = postfix::parse_range_or_expr(self)?;
             self.expect(Token::RightBracket, "']' after a slice range")?;
             let Err((low, high, inclusive)) = bounds else {
                 return Err(self.unsupported("`&mut v[i]` as a loop's iterable"));
@@ -542,7 +542,7 @@ impl Parser<'_> {
         let start = if skip == 1 { 2 } else { 0 };
         self.splice_tokens(taken[start..start + path].to_vec());
         let outer = std::mem::replace(&mut self.no_struct, true);
-        let value = self.parse_postfix();
+        let value = postfix::parse_postfix(self);
         self.no_struct = outer;
         let value = value?;
         // `&mut self.items` of an iterator is the iterator stepped where it

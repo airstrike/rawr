@@ -687,7 +687,7 @@ impl<'a> Parser<'a> {
                 (Token::Identifier(Box::new("into_iter".into())), at),
                 (Token::Unit, at),
             ]);
-            lhs = self.parse_postfix_of(lhs)?;
+            lhs = postfix::parse_postfix_of(self, lhs)?;
         }
         // `for x in &v` borrows `v` for the whole loop, and each `x` holds
         // that borrow.

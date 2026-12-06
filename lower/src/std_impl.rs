@@ -1184,7 +1184,8 @@ impl Parser<'_> {
         }
         let member = if mutated { "deref_mut" } else { "deref" };
         let at = value.span;
-        match self.call_owner_method(
+        match postfix::call_owner_method(
+            self,
             value,
             id,
             name.clone(),
@@ -1351,7 +1352,8 @@ impl Parser<'_> {
                 {
                     let name = self.models.definition(id).name().into();
                     let at = value.span;
-                    *value = match self.call_owner_method(
+                    *value = match postfix::call_owner_method(
+                        self,
                         value.clone(),
                         id,
                         name,
@@ -1479,7 +1481,8 @@ impl Parser<'_> {
                 continue;
             };
             let name = self.models.definition(id).name().into();
-            value = match self.call_owner_method(
+            value = match postfix::call_owner_method(
+                self,
                 value,
                 id,
                 name,

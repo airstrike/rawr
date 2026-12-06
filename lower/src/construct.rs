@@ -411,7 +411,7 @@ impl<'a> Parser<'a> {
         let hint = self
             .array_hint
             .take()
-            .filter(|_| !self.postfix_after_literal());
+            .filter(|_| !postfix::postfix_after_literal(self));
         self.frame_arrays.push(FrameArray {
             start: open,
             depth: self.frames.len(),

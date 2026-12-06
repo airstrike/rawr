@@ -499,7 +499,7 @@ impl Parser<'_> {
                     let error = self.counted_unknown("Weak", path, member, member_span);
                     let weak = Ty::Weak(counter, element);
                     return Err(match self.inference.resolve(&value.ty) {
-                        Ty::Weak(..) if call => self.std_no_method(&weak, error),
+                        Ty::Weak(..) if call => postfix::std_no_method(self, &weak, error),
                         _ => error,
                     });
                 }
