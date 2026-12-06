@@ -126,8 +126,6 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
 - The lowering's `Output` (`entry::Output`, with `Location`) and
   `closure::Callable` into `program::executable`, as runtime data
   (Phase 8, D1170.2).
-- `resolve::std_trait::is_operator` into `std_table`, the only thing it
-  reads (Phase 6).
 - A runtime keep-alive, `Keep`, in a runtime module of its own rather than
   `program` (Phase 8, D1170.7). It replaces
   `package::import::runner::account::support::Owner` and `account::Receipt`
@@ -448,7 +446,7 @@ accessor.
 | `types::parse_error` | `diagnostic::{Report::from_parse, Source::new, render}` | none: `diagnostic` is runtime | — |
 | `parser::item` (`parse_macro_rules`) | `resolve::Error::Macro` | a `macro_rules!` definition error is a `ParseErrorType::Unexpected` with a new `note: Option<String>` (D1169.4) | 6 |
 | `parser::item` (`parse_type`) | `resolve::std_path::experimental_never` | `!` as a type is `ParseErrorType::ExperimentalNever(Span)` with E0658; its note is one runtime constant that `std_path::experimental_never` also reads (D1169.4) | 6 |
-| `parser::item` | `resolve::std_trait::is_operator` | move down (to `std_table`, the only thing it reads) | 6 |
+| `parser::item` | `resolve::std_trait::is_operator` | done: `std_table::is_operator` reads only the table's trait names, not the resolver's written traits | 6 |
 | `types::nominal` | `program::schema::Fingerprint`, `program::model::{Model, Construction}`, `program::construction::Error` | none: runtime | — |
 | `types::nominal` | `resolve::type_ref::{Type, Target, UNSIZED_STR}` | move down (`resolved`) | 5 |
 | `types::nominal`, `types::dynamic`, `types::error` | `lower_nominal::{counted, lazy, cow, function_display_name}` | move down (`std_value`, `naming`) | 5 |

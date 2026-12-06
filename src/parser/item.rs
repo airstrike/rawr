@@ -3179,7 +3179,7 @@ fn parse_impl(
             && path
                 .segments
                 .last()
-                .is_some_and(|last| crate::resolve::std_trait::is_operator(&last.name.text))
+                .is_some_and(|last| crate::std_table::is_operator(&last.name.text))
         {
             owner = (**target).clone();
         }

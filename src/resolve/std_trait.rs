@@ -984,14 +984,6 @@ const RUNS: &[&str] = &[
     "core::ops::drop::Drop",
 ];
 
-/// Whether `name` is one of std's operator traits (`Add`, `BitOrAssign`),
-/// the traits of `core::ops::arith` and `core::ops::bit`.
-pub(crate) fn is_operator(name: &str) -> bool {
-    anywhere(name).is_some_and(|definition| {
-        definition.starts_with("core::ops::arith::") || definition.starts_with("core::ops::bit::")
-    })
-}
-
 /// Whether rawr's runtime runs the std trait `definition`'s methods for
 /// its own values (`RUNS`).
 pub(crate) fn runs_builtin(definition: &str) -> bool {

@@ -811,6 +811,14 @@ pub(crate) fn traits_named(name: &str) -> &'static [&'static str] {
         .map_or(&[], Vec::as_slice)
 }
 
+/// Whether `name` is one of std's operator traits (`Add`, `BitOrAssign`),
+/// the traits of `core::ops::arith` and `core::ops::bit`.
+pub(crate) fn is_operator(name: &str) -> bool {
+    traits_named(name).iter().any(|definition| {
+        definition.starts_with("core::ops::arith::") || definition.starts_with("core::ops::bit::")
+    })
+}
+
 /// The stable std trait a program names by `path` (`std::str::FromStr`),
 /// as its definition: `core::str::traits::FromStr`.
 pub(crate) fn stable_trait(path: &str) -> Option<&'static str> {
@@ -1336,6 +1344,16 @@ pub(crate) fn definition_of(path: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An operator trait is one of `core::ops`' arithmetic or bit traits,
+    /// read from the table alone.
+    #[test]
+    fn operator_traits_are_the_arithmetic_and_bit_traits() {
+        assert!(is_operator("Add"));
+        assert!(is_operator("BitOrAssign"));
+        assert!(!is_operator("Clone"));
+        assert!(!is_operator("Deref"));
+    }
 
     /// A toolchain's table, here a copy of the embedded one so the other
     /// tests read the same, is installed once; another is refused.
