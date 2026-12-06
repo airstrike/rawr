@@ -344,7 +344,7 @@ mod tests {
             .set_len(length)
             .unwrap();
         let manifest = crate::runner::manifest::GeneratedManifest::new(
-            crate::bridge::BuildRequestKey::fixture([1; 32]),
+            crate::bridge::BuildRequestKey::new([1; 32]),
             Box::default(),
             Box::default(),
             Box::default(),

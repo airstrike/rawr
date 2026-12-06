@@ -58,14 +58,14 @@ fn consuming_builder_generates_one_ordered_single_invocation_replay() {
     let proof = fresh.into_native_proof();
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the revision exists");
-    let request = demand
-        .request(
-            proof,
-            rawr_import::profile::Proof::neutral(),
-            revision,
-            rawr_import_generate::VERSION,
-        )
-        .expect("the builder request seals");
+    let request = rawr_import::bridge::GenerationRequestKey::new(
+        demand,
+        proof,
+        rawr_import::profile::Proof::neutral(),
+        revision,
+        rawr_import_generate::VERSION,
+    )
+    .expect("the builder request seals");
     let manifest = request
         .generate(rawr_import_generate::generator())
         .expect("the builder runner generates");

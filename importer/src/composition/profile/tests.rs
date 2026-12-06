@@ -50,14 +50,14 @@ fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
             .expect("symbolic demand")
             .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
             .expect("owned Runner inputs");
-        let request = symbolic
-            .request_retained(
-                crate::input::proof::Proof::fixture_runner_harness(&root.0).expect("harness"),
-                generated,
-                owner.revision().expect("revision"),
-                GENERATOR,
-            )
-            .expect("owned request");
+        let request = crate::bridge::GenerationRequestKey::retained(
+            symbolic,
+            crate::input::proof::Proof::fixture_runner_harness(&root.0).expect("harness"),
+            generated,
+            owner.revision().expect("revision"),
+            GENERATOR,
+        )
+        .expect("owned request");
         witnesses.store(0, Ordering::Relaxed);
         let manifest = request
             .generate(crate::bridge::fixture_generator(GENERATOR))
@@ -702,25 +702,25 @@ fn pair_continuation_combines_promotion_with_render_check() {
         let mut owner = crate::supervisor::Owner::new();
         witnesses.store(0, Ordering::Relaxed);
         let request = if carry_pair {
-            symbolic
-                .request_retained(
-                    native,
-                    super::prepare_retained(&adapter, &prefix.profile, &prefix.checked).unwrap(),
-                    owner.revision().unwrap(),
-                    GENERATOR,
-                )
-                .unwrap()
+            crate::bridge::GenerationRequestKey::retained(
+                symbolic,
+                native,
+                super::prepare_retained(&adapter, &prefix.profile, &prefix.checked).unwrap(),
+                owner.revision().unwrap(),
+                GENERATOR,
+            )
+            .unwrap()
         } else {
-            symbolic
-                .request_evaluated(
-                    native,
-                    super::evaluate_retained(&adapter, &prefix.profile, &prefix.checked)
-                        .unwrap()
-                        .1,
-                    owner.revision().unwrap(),
-                    GENERATOR,
-                )
-                .unwrap()
+            crate::bridge::GenerationRequestKey::evaluated(
+                symbolic,
+                native,
+                super::evaluate_retained(&adapter, &prefix.profile, &prefix.checked)
+                    .unwrap()
+                    .1,
+                owner.revision().unwrap(),
+                GENERATOR,
+            )
+            .unwrap()
         };
         let manifest = request
             .generate(crate::bridge::fixture_generator(GENERATOR))
@@ -769,8 +769,7 @@ fn pair_request_rejects_arbitrary_runner_before_callbacks() {
     // A demand without the trusted runner never reaches a retained pair
     // outside a rawr bug, which panics naming the invariant (#538, D664).
     let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        symbolic
-            .request_retained(native, pair, revision, GENERATOR)
+        crate::bridge::GenerationRequestKey::retained(symbolic, native, pair, revision, GENERATOR)
             .map(|_| ())
             .map_err(|_| ())
     }))
@@ -817,14 +816,20 @@ fn stale_entries_after_the_check_report_stale() {
     // source is where it is used, and finds it stale.
     let checked = prefix();
     let pair = super::prepare_retained(&adapter, &checked.profile, &checked.checked).unwrap();
-    let request = checked
+    let demand = checked
         .checked
         .replay_demand((), checked.contract.value().value(), source, &limits)
         .unwrap()
         .with_trusted_runner(false, &checked.facade, checked.contract.value())
-        .unwrap()
-        .request_retained(native(), pair, owner.revision().unwrap(), GENERATOR)
         .unwrap();
+    let request = crate::bridge::GenerationRequestKey::retained(
+        demand,
+        native(),
+        pair,
+        owner.revision().unwrap(),
+        GENERATOR,
+    )
+    .unwrap();
     changed.store(true, Ordering::Relaxed);
     let error = request
         .generate(crate::bridge::fixture_generator(GENERATOR))
@@ -865,14 +870,14 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
         .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
         .unwrap();
     let mut owner = crate::supervisor::Owner::new();
-    let request = symbolic
-        .request_retained(
-            crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap(),
-            pair,
-            owner.revision().unwrap(),
-            GENERATOR,
-        )
-        .unwrap();
+    let request = crate::bridge::GenerationRequestKey::retained(
+        symbolic,
+        crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap(),
+        pair,
+        owner.revision().unwrap(),
+        GENERATOR,
+    )
+    .unwrap();
     changed.store(true, Ordering::Relaxed);
     assert!(request
         .generate(crate::bridge::fixture_generator(GENERATOR))

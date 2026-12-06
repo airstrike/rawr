@@ -79,14 +79,14 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
     let proof = fresh.into_native_proof();
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
-    let request = demand
-        .request(
-            proof,
-            rawr_import::profile::Proof::neutral(),
-            revision,
-            rawr_import_generate::VERSION,
-        )
-        .expect("the concrete request seals");
+    let request = rawr_import::bridge::GenerationRequestKey::new(
+        demand,
+        proof,
+        rawr_import::profile::Proof::neutral(),
+        revision,
+        rawr_import_generate::VERSION,
+    )
+    .expect("the concrete request seals");
     let manifest = request
         .generate(rawr_import_generate::generator())
         .expect("the concrete runner generates");

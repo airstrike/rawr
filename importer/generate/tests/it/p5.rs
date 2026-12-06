@@ -267,13 +267,20 @@ pub fn generation_request(
     let profile = profile::Proof::generate::<Checked, _>(&definition, &profile_demand)
         .expect("the demanded profile projections generate");
     let request = match &project.1 {
-        Some(chain) => demand.request_evaluated(
+        Some(chain) => rawr_import::bridge::GenerationRequestKey::evaluated(
+            demand,
             native,
             rawr_import::node::Evaluated::fixture(profile, chain.clone()),
             revision,
             rawr_import_generate::VERSION,
         ),
-        None => demand.request(native, profile, revision, rawr_import_generate::VERSION),
+        None => rawr_import::bridge::GenerationRequestKey::new(
+            demand,
+            native,
+            profile,
+            revision,
+            rawr_import_generate::VERSION,
+        ),
     }
     .expect("the profile generation request seals");
     (request, snapshot_transport(&limits, &entry, source))

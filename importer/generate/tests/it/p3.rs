@@ -257,13 +257,20 @@ where
     let proof = fresh.into_native_proof();
     let profile = rawr_import::profile::Proof::neutral();
     let request = match dag {
-        Some(chain) => demand.request_evaluated(
+        Some(chain) => rawr_import::bridge::GenerationRequestKey::evaluated(
+            demand,
             proof,
             rawr_import::node::Evaluated::fixture(profile, chain.clone()),
             revision,
             rawr_import_generate::VERSION,
         ),
-        None => demand.request(proof, profile, revision, rawr_import_generate::VERSION),
+        None => rawr_import::bridge::GenerationRequestKey::new(
+            demand,
+            proof,
+            profile,
+            revision,
+            rawr_import_generate::VERSION,
+        ),
     }
     .expect("the exact generation request seals");
     (request, snapshot_transport_with(&entry, source))

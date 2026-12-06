@@ -491,16 +491,16 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                     let native =
                         crate::input::proof::Proof::fixture_runner_harness(context.project())
                             .expect("the full-DAG native proof reads its harness");
-                    let request = demand
-                        .request_evaluated(
-                            native,
-                            profile,
-                            supervisor
-                                .revision()
-                                .expect("the full-DAG runner revision seals"),
-                            generator.version(),
-                        )
-                        .expect("the full-DAG generation request seals");
+                    let request = crate::bridge::GenerationRequestKey::evaluated(
+                        demand,
+                        native,
+                        profile,
+                        supervisor
+                            .revision()
+                            .expect("the full-DAG runner revision seals"),
+                        generator.version(),
+                    )
+                    .expect("the full-DAG generation request seals");
                     let generated = request
                         .generate(generator)
                         .expect("the full-DAG overlay validates");

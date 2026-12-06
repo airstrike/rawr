@@ -22,64 +22,42 @@ pub struct GenerationRequestKey<B> {
     pub(super) generator: crate::generator::Version,
 }
 
-impl<B: crate::surface::Runner> Demand<Sealed, B> {
-    /// Consume an exact demand and complete normal-build evidence into one
-    /// generation request for `generator`. No executable authority exists at
-    /// this stage.
-    pub fn request(
-        self,
+impl<B: crate::surface::Runner> GenerationRequestKey<B> {
+    /// The generation request for `generator` that `demand`, an exact
+    /// demand, and complete normal-build evidence make. No executable
+    /// authority exists at this stage.
+    pub fn new(
+        demand: Demand<Sealed, B>,
         native: crate::input::proof::Proof,
         profile: crate::profile::Proof,
         revision: crate::supervisor::Revision,
         generator: crate::generator::Version,
-    ) -> Result<GenerationRequestKey<B>, request::Error> {
-        self.request_profile(native, profile.into(), revision, generator)
+    ) -> Result<Self, request::Error> {
+        Self::of_profile(demand, native, profile.into(), revision, generator)
     }
 
-    /// [`request`](Self::request), under a profile proof beside its
+    /// [`new`](Self::new), under a profile proof beside its
     /// generated-profile node, whose joins the runner's build reads.
-    pub fn request_evaluated(
-        self,
+    pub fn evaluated(
+        demand: Demand<Sealed, B>,
         native: crate::input::proof::Proof,
         profile: crate::node::Evaluated<crate::profile::Proof>,
         revision: crate::supervisor::Revision,
         generator: crate::generator::Version,
-    ) -> Result<GenerationRequestKey<B>, request::Error> {
-        self.request_profile(native, profile.into(), revision, generator)
+    ) -> Result<Self, request::Error> {
+        Self::of_profile(demand, native, profile.into(), revision, generator)
     }
 
-    fn request_profile(
-        self,
-        native: crate::input::proof::Proof,
-        profile: profile::Profile,
-        revision: crate::supervisor::Revision,
-        generator: crate::generator::Version,
-    ) -> Result<GenerationRequestKey<B>, request::Error> {
-        let request = self.into_request();
-        request.require_runner_profile(profile.node_chain())?;
-        let (build, semantic) = keys(&request, &native, profile.value(), generator)?;
-        Ok(GenerationRequestKey {
-            request,
-            native,
-            profile,
-            revision,
-            build,
-            semantic,
-            generator,
-        })
-    }
-}
-
-impl<B: crate::surface::Runner> Demand<Sealed, B> {
-    /// Continue explicitly owned Runner inputs with historical generated profile data.
-    pub fn request_retained(
-        self,
+    /// [`new`](Self::new), continuing explicitly owned runner inputs with
+    /// historical generated profile data.
+    pub fn retained(
+        demand: Demand<Sealed, B>,
         native: crate::input::proof::Proof,
         pair: crate::composition::profile::Pair,
         revision: crate::supervisor::Revision,
         generator: crate::generator::Version,
-    ) -> Result<GenerationRequestKey<B>, request::Error> {
-        let request = self.into_request();
+    ) -> Result<Self, request::Error> {
+        let request = demand.into_request();
         request.require_retained_runner_profile(&pair)?;
         let (build, semantic) = keys(&request, &native, pair.proof.value(), generator)?;
         let profile = if matches!(&pair.demand, crate::node::staging::Owned::Current(_))
@@ -92,7 +70,28 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
         } else {
             profile::Profile::Historical(Box::new(pair))
         };
-        Ok(GenerationRequestKey {
+        Ok(Self {
+            request,
+            native,
+            profile,
+            revision,
+            build,
+            semantic,
+            generator,
+        })
+    }
+
+    fn of_profile(
+        demand: Demand<Sealed, B>,
+        native: crate::input::proof::Proof,
+        profile: profile::Profile,
+        revision: crate::supervisor::Revision,
+        generator: crate::generator::Version,
+    ) -> Result<Self, request::Error> {
+        let request = demand.into_request();
+        request.require_runner_profile(profile.node_chain())?;
+        let (build, semantic) = keys(&request, &native, profile.value(), generator)?;
+        Ok(Self {
             request,
             native,
             profile,
@@ -237,7 +236,7 @@ fn build_key<B: crate::surface::Runner>(
     let limits = request.allocation.limits();
     digest.update(u64::try_from(limits.0).unwrap_or(u64::MAX).to_le_bytes());
     digest.update(u64::try_from(limits.1).unwrap_or(u64::MAX).to_le_bytes());
-    Ok(BuildRequestKey(digest.finalize().into()))
+    Ok(BuildRequestKey::new(digest.finalize().into()))
 }
 
 impl<B> GenerationRequestKey<B> {
@@ -323,7 +322,7 @@ impl<B> GenerationRequestKey<B> {
         digest.update(crate::host::carried_digest());
         digest.update(self.request.api.as_bytes());
         digest.update(self.request.snapshot.as_bytes());
-        Meaning(digest.finalize().into())
+        Meaning::new(digest.finalize().into())
     }
 
     /// Return only the bounded filesystem observation identities already

@@ -317,7 +317,7 @@ pub fn fixture(
         b"[package]\nname = \"rawr-generated-runner\"\nversion = \"0.0.0\"\nedition = \"2024\"\n";
     const SOURCE: &[u8] = b"fn main() {}\n";
 
-    let key = crate::bridge::BuildRequestKey::fixture([0x52; 32]);
+    let key = crate::bridge::BuildRequestKey::new([0x52; 32]);
     let records: Box<[manifest::FileRecord]> = Box::from([
         manifest::FileRecord {
             path: "Cargo.lock".into(),

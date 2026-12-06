@@ -1213,14 +1213,14 @@ fn derived_suffix(
     let native = contract.into_native_proof();
     let exact_input = *native.fingerprint().as_bytes();
     semantic[5] = *native.native().unwrap().as_bytes();
-    let request = symbolic
-        .request_retained(
-            native,
-            generated,
-            crate::supervisor::Owner::new().revision().unwrap(),
-            GENERATOR,
-        )
-        .unwrap();
+    let request = crate::bridge::GenerationRequestKey::retained(
+        symbolic,
+        native,
+        generated,
+        crate::supervisor::Owner::new().revision().unwrap(),
+        GENERATOR,
+    )
+    .unwrap();
     semantic[6] = *request.build_request_key().as_bytes();
     let manifest = request
         .generate(crate::bridge::fixture_generator(GENERATOR))

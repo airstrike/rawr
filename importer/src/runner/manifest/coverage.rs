@@ -1191,7 +1191,7 @@ mod tests {
         let inventory =
             Inventory::project(&mut request, &entries, &crate::profile::Proof::neutral()).unwrap();
         let generated = manifest::GeneratedManifest::with_coverage(
-            crate::bridge::BuildRequestKey::fixture([3; 32]),
+            crate::bridge::BuildRequestKey::new([3; 32]),
             Box::default(),
             entries,
             inventory,
