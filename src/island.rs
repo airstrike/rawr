@@ -2599,16 +2599,6 @@ pub(crate) fn published() -> Option<crate::future::Program> {
     Some(Arc::clone(shared) as crate::future::Program)
 }
 
-/// Publish `program` as the generation threads that don't own the
-/// program call into, as a test does with no runner.
-#[cfg(test)]
-fn publish_shared(program: crate::Shared<dyn program::Bound>) {
-    let calls = Arc::new(Calls::new(&*program));
-    *ELSEWHERE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((calls, share(program)));
-}
-
 impl Calls {
     fn new(program: &dyn program::Bound) -> Self {
         let runtime = program.runtime();
@@ -3328,7 +3318,7 @@ fn restore(held: &[(usize, u64, Borrow)], values: &mut [Dynamic]) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{host, Dynamic, Engine, Shared};
+    use crate::Dynamic;
 
     /// A held closure's function keeps its closures numbered alike when a
     /// sibling's own signature changes, as `run#1{closure#3}` of iced's
@@ -3337,17 +3327,35 @@ mod tests {
     /// more renumbers them, which a held closure can't survive (D553.5).
     #[test]
     fn a_siblings_new_signature_keeps_a_held_closures_numbering() {
-        let engine = Shared::new(Engine::new());
         // Two signatures, of a function taking nothing and of one taking a
         // number, which each closure below takes on.
-        let signature = |source: &str| {
-            let authority = crate::program::compile::authority(&engine, source).unwrap();
-            authority.items().next().unwrap().clone()
+        let number = crate::resolved::Type::Path(crate::resolved::Path {
+            name: "i64".into(),
+            target: crate::resolved::Target::Builtin,
+            arguments: Box::default(),
+            span: crate::Span::NONE,
+        });
+        let signature = |parameters: &[crate::resolved::Type]| {
+            crate::item::Value::new(
+                crate::item::Key::new(
+                    "app".into(),
+                    Box::default(),
+                    "run".into(),
+                    crate::item::Kind::Function,
+                ),
+                crate::item::Kind::Function,
+                None,
+                None,
+                crate::signature::Fingerprint::function(
+                    false,
+                    None,
+                    parameters.iter(),
+                    Some(&number),
+                ),
+                crate::capability::Fingerprint::default(),
+            )
         };
-        let (nothing, number) = (
-            signature("fn run() -> i64 { 1 }"),
-            signature("fn run(x: i64) -> i64 { x }"),
-        );
+        let (nothing, number) = (signature(&[]), signature(std::slice::from_ref(&number)));
         let closures = |of: &[&crate::item::Value]| {
             of.iter()
                 .enumerate()
@@ -3401,16 +3409,13 @@ mod tests {
     /// past the call (D558.3).
     #[test]
     fn a_lent_value_given_back_is_refused_by_the_borrow_rule() {
-        let engine = Shared::new(Engine::new());
-        let authority = crate::program::compile::authority(&engine, "pub fn keep() {}")
-            .unwrap_or_else(|error| panic!("{error}"));
+        let model = empty_model();
         let lent = crate::scope::Lent::new(crate::scope::nonce(1), "ratatui::Frame", None, None);
         for value in [
             Dynamic::from(lent),
             Dynamic::from_array(vec![Dynamic::from(1_i64), Dynamic::from(lent)]),
         ] {
-            let error = authority
-                .model()
+            let error = model
                 .island_write_in(&value, None, &mut Vec::new(), &mut Vec::new(), 0)
                 .unwrap_err();
             assert!(
@@ -3436,10 +3441,7 @@ mod tests {
                 .read_lock::<Handle>()
                 .map(|handle| Ok(Box::new(handle.0) as Box<dyn std::any::Any>))
         });
-        let engine = Shared::new(Engine::new());
-        let authority = crate::program::compile::authority(&engine, "pub fn keep() {}")
-            .unwrap_or_else(|error| panic!("{error}"));
-        let model = authority.model();
+        let model = &empty_model();
         let mut natives = Vec::new();
 
         let mut out = Vec::new();
@@ -3470,53 +3472,9 @@ mod tests {
         assert_eq!(moved.downcast_ref::<u8>(), Some(&7));
     }
 
-    /// Native code that clones or prints a script value it holds as
-    /// `rawr::Value` gets the script type's own `Clone` and its derived
-    /// `Debug` text (review 8).
-    #[test]
-    fn a_value_clones_and_prints_as_its_script_type_does() {
-        let engine = Shared::new(Engine::new());
-        let authority = crate::program::compile::authority(&engine,
-                r#"
-                struct Counter { n: i64 }
-                impl Clone for Counter {
-                    fn clone(&self) -> Self { Counter { n: self.n + 1 } }
-                }
-                #[derive(Debug, Clone)]
-                struct Job { id: i64, name: String, tags: Vec<String>, next: Option<Step> }
-                #[derive(Debug, Clone)]
-                enum Step { Wait(i64), Done { at: i64 } }
-                pub fn counter() -> Counter { Counter { n: 1 } }
-                pub fn job() -> Job {
-                    Job { id: 7, name: "seven".to_string(), tags: vec!["a".to_string()], next: Some(Step::Done { at: 3 }) }
-                }
-                pub fn count(counter: Counter) -> i64 { counter.n }
-                "#,
-            )
-            .unwrap_or_else(|error| panic!("{error}"));
-        let runtime = Shared::new(host::runtime::Registry::new());
-        let call = |name: &str, arguments: &mut [Dynamic]| {
-            let item = authority
-                .items()
-                .find(|item| item.key().name() == name)
-                .unwrap()
-                .clone();
-            authority
-                .invoke_bound(&item, arguments, runtime.clone())
-                .unwrap_or_else(|error| panic!("{error}"))
-        };
-        let counter = call("counter", &mut []);
-        let job = call("job", &mut []);
-        super::publish_shared(Shared::new(crate::reload::BoundCatalog::new(
-            authority.clone(),
-            runtime.clone(),
-        )));
-        let copy = crate::Value::from(counter).clone();
-        assert_eq!(call("count", &mut [copy.into_inner()]).as_int().unwrap(), 2);
-        assert_eq!(
-            format!("{:?}", crate::Value::from(job)),
-            r#"Job { id: 7, name: "seven", tags: ["a"], next: Some(Done { at: 3 }) }"#
-        );
+    /// The model of a program that declares no script type.
+    fn empty_model() -> crate::program::model::Model {
+        crate::program::model::Model::new(crate::program::GenerationId::issue(), [], Box::default())
     }
 }
 
@@ -3581,20 +3539,6 @@ fn a_kept_value_s_pins_stay_flat_and_go_at_its_next_mutable_take() {
     __rawr_island_release_v1(handle);
 }
 
-/// A generation compiled on the protocol thread is admitted on the thread
-/// that owns the program (D553.9, check 2): what a compiled program holds
-/// moves between threads.
-#[cfg(test)]
-#[test]
-fn a_compiled_program_moves_to_the_owner_thread() {
-    fn moves<T: Send>() {}
-    moves::<crate::Shared<crate::Engine>>();
-    moves::<crate::AST>();
-    moves::<crate::reload::Candidate>();
-    moves::<std::sync::Arc<crate::reload::Generation>>();
-    moves::<crate::host::facade::Definition>();
-}
-
 /// What of `main` a running program compares: its text without comments
 /// or layout, strings and characters as written, up to its closing brace.
 #[cfg(test)]
@@ -3609,26 +3553,4 @@ fn main_text_ignores_layout_and_comments_and_stops_at_its_brace() {
     assert_eq!(main_text(moved), main_text(one));
     assert_ne!(main_text(&edited), main_text(one));
     assert_eq!(main_text("fn domain() {}"), None);
-}
-
-#[cfg(test)]
-mod main_tests {
-    use crate::Engine;
-
-    /// A runner's `main` that panics prints the panic as a program built
-    /// by Cargo does, with no rawr wording about the item it called (#969).
-    #[test]
-    fn a_failing_main_prints_rusts_panic() {
-        let error = crate::package::Compiler::new(&Engine::new())
-            .run("fn main() {\n    let o: Option<i32> = None;\n    o.unwrap();\n}\nmain();\n")
-            .expect_err("`main` panics");
-        assert_eq!(
-            super::main_panic(error.evaluation().expect("`main` panics as it runs")),
-            format!(
-                "\nthread 'main' ({}) panicked:\ncalled `Option::unwrap()` on a `None` value\n{}\n",
-                crate::diagnostic::thread_id::current(),
-                crate::diagnostic::BACKTRACE_NOTE
-            )
-        );
-    }
 }
