@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{identity, model, Retained};
+use super::usage::Retained;
+use super::{identity, model};
 
 /// One canonical re-export or alias hop.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]

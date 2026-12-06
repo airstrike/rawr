@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{identity, Retained, RetainedCategory};
+use super::identity;
+use super::usage::{Retained, RetainedCategory};
 
 /// A bounded byte- and line-positioned source range.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]

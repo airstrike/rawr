@@ -286,7 +286,7 @@ impl Basis {
     }
 
     /// The selected crates' artifacts, beside which each generated crate's
-    /// check keeps its records (`crate::record`, `crate::uses`).
+    /// check keeps its records of the instances and `use`s it reached.
     pub fn artifacts(&self) -> impl Iterator<Item = &Path> {
         self.externs
             .iter()
