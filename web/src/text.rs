@@ -240,7 +240,7 @@ fn panic(report: &rawr_runtime::diagnostic::Report, program: &str, source: &str)
 
 type Compiled = (
     rawr_runtime::AST,
-    rawr::program::Positions,
+    rawr_package::program::Positions,
     rawr_runtime::diagnostic::Source,
 );
 
@@ -274,7 +274,7 @@ fn compile_unit(
     unit: rawr_runtime::parse::Unit,
     evidence: rawr_runtime::diagnostic::Source,
 ) -> Result<Compiled, Failure> {
-    rawr::package::Compiler::new(engine)
+    rawr_package::Compiler::new(engine)
         .compile_unit_with_positions(unit, evidence.clone())
         .map(|(ast, positions)| (ast, positions, evidence.clone()))
         .map_err(|error| failure(evidence, &error))

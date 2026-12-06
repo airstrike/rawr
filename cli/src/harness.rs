@@ -1,13 +1,13 @@
 //! `rawr test`: a crate's `#[test]` functions, built as `cargo test`
 //! builds them (`cfg(test)` holding) and run by libtest's harness
-//! ([`rawr::package::test::harness`]) on the base language.
+//! ([`rawr_package::test::harness`]) on the base language.
 
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use rawr::package::test::harness::{self, Tests};
-use rawr::package::Test;
+use rawr_package::test::harness::{self, Tests};
+use rawr_package::Test;
 use rawr_runtime::{diagnostic, CallFnOptions, Dynamic, Engine, EvalAltResult, Scope, AST};
 
 use crate::base;
@@ -33,7 +33,7 @@ struct Base {
     scope: Scope<'static>,
     ast: AST,
     target: rawr_resolve::project::Target,
-    positions: Arc<rawr::program::Positions>,
+    positions: Arc<rawr_package::program::Positions>,
 }
 
 impl Tests for Base {
@@ -64,7 +64,7 @@ fn run_tests(loaded: base::Loaded, options: &Options) -> ExitCode {
         harness::capture(&mut engine);
     }
     let (ast, tests, positions) =
-        match rawr::package::Compiler::new(&engine).compile_package_tests(graph) {
+        match rawr_package::Compiler::new(&engine).compile_package_tests(graph) {
             Ok(compiled) => compiled,
             Err(error) => return crate::failure(&base::compile_report(&error, &target)),
         };

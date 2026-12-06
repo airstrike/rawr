@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use rawr::reload::{scheduler, source};
+use rawr::reload::scheduler;
 use rawr_import::input::proof::Watch;
+use rawr_package::reload::source;
 
 use super::{Attempt, Manifests, Reason};
 
@@ -229,7 +230,7 @@ fn resident_cold_retry_observes_fresh_sources_without_a_hot_begin() {
         &mut super::Watched::default(),
         &rawr_import::supervisor::snapshot::attempt::Scope::begin(),
         &rawr_cli::base::Build::Program.parser(),
-        &rawr::package::Cells::new(fixture.root.join("target/rawr/parse")).remember(),
+        &rawr_package::Cells::new(fixture.root.join("target/rawr/parse")).remember(),
         &mut answers,
         &source,
     );
@@ -480,10 +481,10 @@ impl Fixture {
         }
     }
 
-    fn graph(&self) -> rawr::package::Graph {
+    fn graph(&self) -> rawr_package::Graph {
         let mut answers = rawr_resolve::project::cargo::Answers::new();
         let target = rawr_resolve::project::Target::discover(&self.root, &mut answers).unwrap();
-        rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap()
+        rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap()
     }
 
     fn inputs(&self) -> source::Inputs {

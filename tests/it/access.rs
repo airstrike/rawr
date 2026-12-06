@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{Access, Engine};
 
 /// A directory of its own under the temporary directory, removed on drop.

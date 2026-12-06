@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::package::Graph;
+use rawr_package::Graph;
 use rawr_runtime::Engine;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -147,10 +147,10 @@ fn a_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::answer", answer.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     project.write("src/view.rs", "// rawr\nuse crate::model::missing;\n\npub fn total() -> i64 {\n    missing()\n}\n");
-    let error = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap_err().to_string();
+    let error = rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap_err().to_string();
     // rustc's E0432 names the path as the `use` writes it.
     assert!(error.contains("unresolved import `crate::model::missing`"), "{error}");
 }
@@ -175,7 +175,7 @@ fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::answer", answer.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
@@ -210,7 +210,7 @@ fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::make", make.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 }
 
 /// A `use` that binds a `.rs` module (`use crate::model;`, `use
@@ -254,7 +254,7 @@ fn a_use_bound_rust_module_names_the_app_crate() {
     }
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
@@ -310,7 +310,7 @@ fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
         .unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
+    rawr_package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
@@ -362,11 +362,11 @@ fn the_app_crate_is_imported_and_a_rawr_module_uses_its_rust_module() {
     let generated = fs::read_to_string(project.path().join("target/rawr/crate/lib.rs")).unwrap();
     assert!(generated.contains("pub mod model;") && !generated.contains("view"), "{generated}");
 
-    let source = rawr::reload::source::Graph::from_package(&graph);
-    let snapshot = rawr::reload::source::Snapshot::from_graph(&source);
+    let source = rawr_package::reload::source::Graph::from_package(&graph);
+    let snapshot = rawr_package::reload::source::Snapshot::from_graph(&source);
     assert!(snapshot.inputs().paths().iter().any(|path| path.ends_with("src/model.rs")));
     assert!(!snapshot.inputs().is_source_only(&project.path().join("src/model.rs")));
-    let demand = rawr::package::Compiler::new(&engine)
+    let demand = rawr_package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot)
         .expect("crate::model::Thing resolves and type-checks");
     assert!(demand.entries().len() >= 2, "Thing::new and doubled are demanded");
@@ -378,8 +378,8 @@ fn the_app_crate_is_imported_and_a_rawr_module_uses_its_rust_module() {
     project.write("src/view.rs", "// rawr\nuse crate::model::Thing;\n\npub fn total() -> i64 {\n    Thing::new(1).tripled()\n}\n");
     let graph = Graph::load(&engine, &target, &mut answers).unwrap();
     let contract = import(&graph);
-    let snapshot = rawr::reload::source::Snapshot::from_graph(&rawr::reload::source::Graph::from_package(&graph));
-    rawr::package::Compiler::new(&engine)
+    let snapshot = rawr_package::reload::source::Snapshot::from_graph(&rawr_package::reload::source::Graph::from_package(&graph));
+    rawr_package::Compiler::new(&engine)
         .compile_imported(&contract, snapshot)
         .expect("the new pub(crate) Rust method is imported");
     let copy = fs::read_to_string(project.path().join("target/rawr/crate/src/model.rs")).unwrap();

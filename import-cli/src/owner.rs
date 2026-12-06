@@ -16,16 +16,15 @@ use crate::report::Task;
 const DEBOUNCE: Duration = Duration::from_millis(30);
 
 /// The runner lane of a program.
-pub type Lane = crate::native::Lane<rawr::package::import::Brand>;
-type Built =
-    rawr_import::runner::Manifest<rawr_import::runner::Built, rawr::package::import::Brand>;
+pub type Lane = crate::native::Lane<rawr_package::import::Brand>;
+type Built = rawr_import::runner::Manifest<rawr_import::runner::Built, rawr_package::import::Brand>;
 
 pub mod resident;
 
 struct Initial {
     built: Built,
     snapshot: rawr_import::supervisor::snapshot::Bytes,
-    inputs: rawr::reload::source::Inputs,
+    inputs: rawr_package::reload::source::Inputs,
     manifests: resident::Manifests,
     /// The program the preparation read, which the first save starts from.
     base: Option<resident::Base>,
@@ -39,7 +38,7 @@ struct Initial {
 /// ([`settle_checked`]).
 pub fn check(
     target: &rawr_resolve::project::Target,
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     profile: &dyn crate::Profile,
 ) -> Result<(PathBuf, rawr_import::bindings::Settlement), Unchecked> {
     same_build(target, &mut crate::project::Versions::default())?;
@@ -137,7 +136,7 @@ fn checked_now(
     answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Option<rawr_cli::cargo::Status> {
     let target = rawr_resolve::project::Target::discover(location, answers).ok()?;
-    let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, answers).ok()?;
+    let graph = rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, answers).ok()?;
     rawr_cli::cargo::begin(&graph).map(rawr_cli::cargo::Pending::finish)
 }
 
@@ -218,7 +217,7 @@ pub fn settle_checked(
 /// it ran.
 pub fn run(
     target: &rawr_resolve::project::Target,
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     lifecycle: rawr_import::process::Lifecycle,
     profile: &dyn crate::Profile,
 ) -> Result<bool, diagnostic::Report> {
@@ -272,7 +271,7 @@ fn events(
 /// alone, and fails with no report of its own (`Err(None)`).
 pub fn run_program(
     target: &rawr_resolve::project::Target,
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     profile: &dyn crate::Profile,
     arguments: &[std::ffi::OsString],
     cargo: Option<rawr_cli::cargo::Deferred>,
@@ -309,7 +308,7 @@ pub fn run_program(
     // A program whose profile has `panic = "abort"` ends a panic, which the
     // runner reports as Rust's status 101, as SIGABRT does in a shell.
     const ABORTED: i32 = 128 + 6;
-    let aborts = |graph: Option<&rawr::package::Graph>| {
+    let aborts = |graph: Option<&rawr_package::Graph>| {
         graph.is_some_and(|graph| {
             graph.entry_package().panic() == rawr_resolve::project::cargo::Panic::Abort
         })
@@ -461,7 +460,7 @@ fn start_again(reload: Option<&rawr_cli::events::reload::Stream>) {
 /// with no report of their own (`Err(None)`).
 pub fn run_tests(
     target: &rawr_resolve::project::Target,
-    graph: rawr::package::Graph,
+    graph: rawr_package::Graph,
     profile: &dyn crate::Profile,
     arguments: &[std::ffi::OsString],
     cargo: Option<rawr_cli::cargo::Deferred>,
@@ -542,7 +541,7 @@ fn output(stream: rawr_import::process::Stream, bytes: &[u8]) -> bool {
 /// and its manifests, loaded through `cells`. `None` when it doesn't load.
 fn contents(
     target: &rawr_resolve::project::Target,
-    cells: &rawr::package::Cells,
+    cells: &rawr_package::Cells,
     answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Option<Vec<(PathBuf, Option<Vec<u8>>)>> {
     let graph = load(target, cells, answers).ok()?;
@@ -554,10 +553,10 @@ fn contents(
 /// Cargo answers is kept in `answers`.
 fn load(
     target: &rawr_resolve::project::Target,
-    cells: &rawr::package::Cells,
+    cells: &rawr_package::Cells,
     answers: &mut rawr_resolve::project::cargo::Answers,
-) -> Result<rawr::package::Graph, rawr::package::Error> {
-    rawr::package::Graph::load_with_cells(&rawr_runtime::Engine::new(), target, cells, answers)
+) -> Result<rawr_package::Graph, rawr_package::Error> {
+    rawr_package::Graph::load_with_cells(&rawr_runtime::Engine::new(), target, cells, answers)
 }
 
 /// The parse cells of the program `target` selects, built as `profile`
@@ -569,7 +568,7 @@ fn cells(
     target: &rawr_resolve::project::Target,
     profile: &dyn crate::Profile,
     kept: &mut crate::Kept,
-) -> std::rc::Rc<rawr::package::Cells> {
+) -> std::rc::Rc<rawr_package::Cells> {
     kept.cells(profile.build().cells(target))
 }
 
@@ -596,13 +595,13 @@ enum Ended {
 /// uses instead of preparing again while the files it read hold (#1761).
 #[derive(Default)]
 struct Origin {
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     prepared: Option<Box<crate::Prepared>>,
 }
 
 impl Origin {
     /// A start from the caller's load, with no preparation yet.
-    const fn graph(graph: Option<rawr::package::Graph>) -> Self {
+    const fn graph(graph: Option<rawr_package::Graph>) -> Self {
         Self {
             graph,
             prepared: None,
@@ -627,7 +626,7 @@ fn session(
     profile: &dyn crate::Profile,
     program: Option<&rawr_import::process::Arguments>,
     reload: Option<&rawr_cli::events::reload::Stream>,
-    cells: &rawr::package::Cells,
+    cells: &rawr_package::Cells,
     kept: &mut crate::Kept,
     cargo: &mut Option<Companion>,
 ) -> Result<Ended, Unchecked> {
@@ -1440,11 +1439,11 @@ fn reaped(
 /// lane, started when `started` (a run or a preview) and not otherwise.
 pub fn initial(
     target: &rawr_resolve::project::Target,
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     lifecycle: rawr_import::process::Lifecycle,
     started: bool,
     profile: &dyn crate::Profile,
-) -> Result<(Lane, rawr::reload::source::Inputs), diagnostic::Report> {
+) -> Result<(Lane, rawr_package::reload::source::Inputs), diagnostic::Report> {
     let source = fallback(target)?;
     let mut lane = open_lane(target, lifecycle, None, profile, &source)?;
     let Initial {
@@ -1640,7 +1639,7 @@ fn initial_watched_program(
 fn ran(
     lane: &Lane,
     base: Option<resident::Base>,
-    inputs: Arc<rawr::reload::source::Inputs>,
+    inputs: Arc<rawr_package::reload::source::Inputs>,
     observation: &[u8],
 ) -> resident::Watched {
     match (base, lane.native_fingerprint()) {
@@ -2012,7 +2011,7 @@ fn project(target: &rawr_resolve::project::Target) -> Option<PathBuf> {
     if !rawr_runtime::frontmatter::is_script(target.source().text()) {
         return None;
     }
-    let root = rawr::package::Graph::root_of(target);
+    let root = rawr_package::Graph::root_of(target);
     // A failure to create it is the lane's to report.
     let _ = std::fs::create_dir_all(&root);
     Some(root)

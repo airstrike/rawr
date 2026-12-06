@@ -64,7 +64,7 @@ fn expand_in(root: &Path) {
     let target =
         rawr_resolve::project::Target::discover(root.join("src/main.rs"), &mut answers).unwrap();
     let graph =
-        rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
+        rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
     let limits = graph.rust_limits();
     let environment = rawr_import::cargo::config::Environment::capture().unwrap();
     let request = graph
@@ -72,7 +72,7 @@ fn expand_in(root: &Path) {
             environment,
             &[],
             &limits,
-            &mut rawr::package::Copies::default(),
+            &mut rawr_package::Copies::default(),
         )
         .unwrap()
         .expect("the fixture has dependencies");

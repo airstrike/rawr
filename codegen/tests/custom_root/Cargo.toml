@@ -8,7 +8,7 @@ resolver = "3"
 
 [dev-dependencies]
 custom_rawr = { package = "rawr-runtime", path = "../../../runtime" }
-rawr = { path = "../../.." }
+rawr-package = { path = "../../../package" }
 
 [features]
 metadata = []

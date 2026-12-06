@@ -1,9 +1,9 @@
-use rawr::package::Compiler;
-use rawr::program::Authority;
+use rawr_package::Compiler;
+use rawr_package::program::Authority;
 use rawr_runtime::program::{Aspect, Error};
 use rawr_runtime::{Dynamic, Engine, Shared, item};
 
-fn symbolic(authority: &rawr::program::Authority, name: &str, kind: item::Kind) -> item::Value {
+fn symbolic(authority: &rawr_package::program::Authority, name: &str, kind: item::Kind) -> item::Value {
     authority
         .items()
         .find(|value| value.key().name() == name && value.kind() == kind)
@@ -14,7 +14,7 @@ fn symbolic(authority: &rawr::program::Authority, name: &str, kind: item::Kind) 
 #[test]
 fn executable_exposes_stable_function_method_and_variant_values() {
     let engine = Shared::new(Engine::new());
-    let authority = rawr::program::compile::authority(
+    let authority = rawr_package::program::compile::authority(
         &engine,
         r#"
                 pub fn free(value: i64) -> i64 { value }
@@ -65,7 +65,7 @@ fn executable_exposes_stable_function_method_and_variant_values() {
 fn retained_function_rebinds_and_invokes_equivalent_new_executable() {
     let engine = Shared::new(Engine::new());
     let source = "pub fn add_one(value: i64) -> i64 { value + 1 }";
-    let old = rawr::program::compile::authority(&engine, source).unwrap();
+    let old = rawr_package::program::compile::authority(&engine, source).unwrap();
     let retained = symbolic(&old, "add_one", item::Kind::Function);
     let executable = Compiler::new(&engine).compile_executable(source).unwrap();
     let current = Authority::new(&engine, executable).unwrap();
@@ -80,7 +80,7 @@ fn retained_function_rebinds_and_invokes_equivalent_new_executable() {
 #[test]
 fn terminal_panic_satisfies_declared_output_and_preserves_runtime_failure() {
     let engine = Shared::new(Engine::new());
-    let authority = rawr::program::compile::authority(&engine, r#"pub fn impossible() -> i64 { panic!("boom"); }"#).unwrap();
+    let authority = rawr_package::program::compile::authority(&engine, r#"pub fn impossible() -> i64 { panic!("boom"); }"#).unwrap();
     let impossible = symbolic(&authority, "impossible", item::Kind::Function);
 
     let error = authority.invoke(&impossible, &mut []).unwrap_err();
@@ -88,14 +88,14 @@ fn terminal_panic_satisfies_declared_output_and_preserves_runtime_failure() {
     assert!(error.to_string().contains("boom"));
 
     // `throw` is a name in Rust, so the string after it is rustc's parse error.
-    let error = rawr::program::compile::authority(&engine, r#"pub fn impossible() -> i64 { throw "boom"; }"#).unwrap_err();
+    let error = rawr_package::program::compile::authority(&engine, r#"pub fn impossible() -> i64 { throw "boom"; }"#).unwrap_err();
     assert!(error.to_string().contains("or an operator, found `\"boom\"`"), "{error}");
 }
 
 #[test]
 fn authority_invokes_associated_and_receiver_methods_through_paired_lowering() {
     let engine = Shared::new(Engine::new());
-    let authority = rawr::program::compile::authority(
+    let authority = rawr_package::program::compile::authority(
         &engine,
         r#"
                 struct Counter { value: i64 }
@@ -127,36 +127,36 @@ fn authority_invokes_associated_and_receiver_methods_through_paired_lowering() {
 fn changed_signature_receiver_capabilities_kind_and_owner_are_rejected() {
     let engine = Shared::new(Engine::new());
 
-    let old = rawr::program::compile::authority(&engine, "pub fn answer() -> i64 { 42 }").unwrap();
+    let old = rawr_package::program::compile::authority(&engine, "pub fn answer() -> i64 { 42 }").unwrap();
     let retained = symbolic(&old, "answer", item::Kind::Function);
-    let changed = rawr::program::compile::authority(&engine, "pub fn answer(value: i64) -> i64 { value }").unwrap();
+    let changed = rawr_package::program::compile::authority(&engine, "pub fn answer(value: i64) -> i64 { value }").unwrap();
     assert!(matches!(changed.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Signature, .. })));
 
-    let shared = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
+    let shared = rawr_package::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
     let retained = symbolic(&shared, "read", item::Kind::Method);
-    let mutable = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn read(&mut self) -> i64 { self.value } }").unwrap();
+    let mutable = rawr_package::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn read(&mut self) -> i64 { self.value } }").unwrap();
     assert!(matches!(mutable.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Receiver, .. })));
 
-    let clone_only = rawr::program::compile::authority(&engine, "#[derive(Clone)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
+    let clone_only = rawr_package::program::compile::authority(&engine, "#[derive(Clone)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
     let retained = symbolic(&clone_only, "read", item::Kind::Method);
-    let copy = rawr::program::compile::authority(&engine, "#[derive(Clone, Copy)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
+    let copy = rawr_package::program::compile::authority(&engine, "#[derive(Clone, Copy)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
     assert!(matches!(copy.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Capabilities, .. })));
 
-    let associated = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn ping() -> i64 { 1 } }").unwrap();
+    let associated = rawr_package::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn ping() -> i64 { 1 } }").unwrap();
     let retained = symbolic(&associated, "ping", item::Kind::AssociatedFunction);
-    let method = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn ping(&self) -> i64 { 1 } }").unwrap();
+    let method = rawr_package::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn ping(&self) -> i64 { 1 } }").unwrap();
     assert!(matches!(method.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Kind, .. })));
 
-    let owner_a = rawr::program::compile::authority(&engine, "struct A { value: i64 } struct B { value: i64 } impl A { fn ping(&self) -> i64 { self.value } }").unwrap();
+    let owner_a = rawr_package::program::compile::authority(&engine, "struct A { value: i64 } struct B { value: i64 } impl A { fn ping(&self) -> i64 { self.value } }").unwrap();
     let retained = symbolic(&owner_a, "ping", item::Kind::Method);
-    let owner_b = rawr::program::compile::authority(&engine, "struct A { value: i64 } struct B { value: i64 } impl B { fn ping(&self) -> i64 { self.value } }").unwrap();
+    let owner_b = rawr_package::program::compile::authority(&engine, "struct A { value: i64 } struct B { value: i64 } impl B { fn ping(&self) -> i64 { self.value } }").unwrap();
     assert!(matches!(owner_b.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Owner, .. })));
 }
 
 #[test]
 fn authority_rejects_wrong_arity_and_constructs_variants() {
     let engine = Shared::new(Engine::new());
-    let authority = rawr::program::compile::authority(
+    let authority = rawr_package::program::compile::authority(
         &engine,
         r#"
                 pub fn identity(value: i64) -> i64 { value }
@@ -189,7 +189,7 @@ fn authority_rejects_wrong_arity_and_constructs_variants() {
 fn authority_variant_construction_rejects_stale_nested_values() {
     let engine = Shared::new(Engine::new());
     let stale = Compiler::new(&engine).eval::<Dynamic>("struct Inner { value: i64 } Inner { value: 42 }").unwrap();
-    let authority = rawr::program::compile::authority(&engine, "struct Inner { value: bool } enum Envelope { Value(Inner) }").unwrap();
+    let authority = rawr_package::program::compile::authority(&engine, "struct Inner { value: bool } enum Envelope { Value(Inner) }").unwrap();
     let variant = symbolic(&authority, "Value", item::Kind::VariantConstructor);
 
     assert!(matches!(

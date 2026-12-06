@@ -1,7 +1,7 @@
 //! A program compiled once on its own engine, run again for each count and
 //! sample, with what it prints kept.
 
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use std::sync::{Arc, Mutex};
 
 /// A compiled program and what its last run printed.

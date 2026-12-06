@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 #[cfg(feature = "internals")]
 use rawr_runtime::{ASTNode, Expr};
 use rawr_runtime::{Engine, Exports, INT};

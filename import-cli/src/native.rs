@@ -113,7 +113,7 @@ impl<B> Lane<B> {
         program: Option<rawr_import::process::Arguments>,
     ) -> Result<Self, Error> {
         let mut process = rawr_import::process::Owner::for_lifecycle(project, lifecycle)?
-            .with_records_build(rawr::package::import::BUILD);
+            .with_records_build(rawr_package::import::BUILD);
         if let Some(program) = program {
             process = process.with_program(program);
         }

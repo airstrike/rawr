@@ -1,6 +1,6 @@
 use rawr_runtime::{Engine, EvalAltResult, Position};
 
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use std::{env, fs::File, io::Read, path::Path, process::exit};
 
 fn eprint_error(input: &str, mut err: EvalAltResult) {

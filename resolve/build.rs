@@ -20,9 +20,9 @@ fn collect(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
 
 /// A digest of the resolver's own build (D1168.4): its sources, in path
 /// order, its enabled features, its target and profile, and the compiler
-/// that builds it. Only the resolver's own sources change it. rawr's build
-/// script reads it as `DEP_RAWR_RESOLVE_DIGEST` and folds it into the digest
-/// of rawr's build that a kept lowering carries.
+/// that builds it. Only the resolver's own sources change it. rawr-package's
+/// build script reads it as `DEP_RAWR_RESOLVE_DIGEST` and folds it into the digest
+/// of the build that a kept lowering carries.
 fn build_digest() {
     let mut files = Vec::new();
     println!("cargo:rerun-if-changed=src");

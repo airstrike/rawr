@@ -1,0 +1,417 @@
+//! A runner's reveal reuses what an earlier reveal read of each body whose
+//! text and reads are as they were (#1755): what it reuses is what a fresh
+//! reveal reads.
+
+use crate::compile::captured::fixtures::compiler;
+use rawr_runtime::{host, Engine};
+
+/// The package: a screen whose struct has a private field, a widget
+/// module that names a `State` of its own, as an iced app's modules do,
+/// and a reader module whose function takes the screen's `State`, which
+/// its lowering checks against the struct's schema where the call enters
+/// (`validate_parameters`), and which it clones, formats, passes to native
+/// code and binds in a pattern, each of which holds the schema too.
+fn snapshot(screen: &str) -> crate::snapshot::Snapshot {
+    let root = std::path::Path::new("/reveal-fixture");
+    let entry = root.join("src/main.rs");
+    let widget = "// rawr\npub struct State { pub count: i64 }\n\
+        pub fn shown<T: Clone>(value: T) -> T { native::echo(value) }\n\
+        pub fn count(state: &State) -> i64 { shown(state.count) }\n";
+    let reader = "// rawr\nuse crate::screen;\n\
+        pub fn read(state: &screen::State) -> i64 {\n\
+        let seen = native::echo(state.clone());\n\
+        let text = format!(\"{seen:?}\");\n\
+        match Some(seen) { Some(held) => held.ticks() + state.count + text.len() as i64, None => 0 }\n\
+        }\n";
+    let main = "// rawr\nmod reader;\nmod screen;\nmod widget;\n\
+        pub fn main() { let mut state = screen::State::new(); state.tick(); \
+        reader::read(&state); widget::count(&widget::State { count: 1 }); }\n";
+    crate::snapshot::Snapshot::new(
+        entry.clone(),
+        vec![
+            (
+                root.join("Cargo.toml"),
+                "[package]\nname = \"reveal\"\n[dependencies]\nnative = { path = \"native\" }\n"
+                    .into(),
+            ),
+            (entry, main.into()),
+            (root.join("src/screen.rs"), screen.into()),
+            (root.join("src/widget.rs"), widget.into()),
+            (root.join("src/reader.rs"), reader.into()),
+        ],
+    )
+    .unwrap()
+}
+
+const SCREEN: &str =
+    "// rawr\n#[derive(Clone, Debug)]\npub struct State { pub count: i64, ticks: i64 }\n\
+    impl State {\n\
+    pub fn new() -> Self { Self { count: 0, ticks: 0 } }\n\
+    pub fn tick(&mut self) { self.ticks = crate::widget::shown(self.ticks + 1); }\n\
+    pub fn ticks(&self) -> i64 { self.ticks }\n\
+    }\n";
+
+/// What `engine`'s reveal of `snapshot`'s program finds, lent `kept`: the
+/// instances and the items and methods it gives the program.
+fn revealed(
+    engine: &Engine,
+    kept: Option<&mut rawr_lower::Lowerings>,
+    snapshot: &crate::snapshot::Snapshot,
+) -> String {
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        engine,
+        snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    rawr_lower::fixtures::revealed(engine, program, &mut allocation, kept)
+}
+
+/// A save that adds a private field to the screen's `State` and edits one
+/// body: the keeping compiler's reveal, which reuses what it read of the
+/// widget's bodies, finds what a fresh compiler's finds.
+#[test]
+fn a_reveal_that_reuses_unchanged_bodies_finds_what_a_fresh_one_does() {
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(SCREEN)),
+        revealed(&compiler(), None, &snapshot(SCREEN))
+    );
+    let saved = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, held: u32 }")
+        .replace("ticks: 0 }", "ticks: 0, held: 0 }")
+        .replace("self.ticks + 1", "self.ticks + 2");
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(&saved)),
+        revealed(&compiler(), None, &snapshot(&saved))
+    );
+    // And back, as a restore saves the text it had.
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(SCREEN)),
+        revealed(&compiler(), None, &snapshot(SCREEN))
+    );
+}
+
+/// What the lowering of the source whose path ends with `file` and its
+/// bodies' reveal read of `snapshot`'s program.
+fn reads(snapshot: &crate::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 32]) {
+    let engine = compiler();
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    rawr_lower::fixtures::reads(&engine, &program, file)
+}
+
+/// The widget names a `State` of its own, alone, so it never reaches the
+/// screen's (#1886): a field the screen's `State` gains, private or
+/// public, keeps what the widget's lowering and its bodies' reveal read.
+/// The root names the screen's through `screen::`, and the reader through
+/// its import, and neither sees its private fields: a private field of a
+/// plain type keeps what each lowering reads, which renews the struct's
+/// schema where it holds it (#1885), and a public one changes it.
+#[test]
+fn a_field_of_another_module_s_state_keeps_what_a_module_with_its_own_reads() {
+    let private = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, held: u32 }")
+        .replace("ticks: 0 }", "ticks: 0, held: 0 }");
+    let public = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, pub held: u32 }")
+        .replace("ticks: 0 }", "ticks: 0, held: 0 }");
+    let widget = reads(&snapshot(SCREEN), "widget.rs");
+    assert_eq!(reads(&snapshot(&private), "widget.rs"), widget);
+    assert_eq!(reads(&snapshot(&public), "widget.rs"), widget);
+    for file in ["main.rs", "reader.rs"] {
+        let read = reads(&snapshot(SCREEN), file);
+        assert_eq!(reads(&snapshot(&private), file), read, "{file}");
+        assert_ne!(reads(&snapshot(&public), file).0, read.0, "{file}");
+    }
+}
+
+/// A private field whose type a lowering asks about, a cell's, which makes
+/// the struct hold one, or a reference's, which a borrow's check reads,
+/// changes what another module's lowering reads (#1885).
+#[test]
+fn a_private_field_a_lowering_asks_about_changes_what_another_module_reads() {
+    let reader = reads(&snapshot(SCREEN), "reader.rs").0;
+    let cell = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, held: std::cell::Cell<u32> }")
+        .replace("ticks: 0 }", "ticks: 0, held: std::cell::Cell::new(0) }");
+    assert_ne!(reads(&snapshot(&cell), "reader.rs").0, reader);
+    let referent = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, held: &'static str }")
+        .replace("ticks: 0 }", "ticks: 0, held: \"\" }");
+    assert_ne!(reads(&snapshot(&referent), "reader.rs").0, reader);
+}
+
+/// A program whose module `w` calls `row` of another, `v`, through a path
+/// from `crate`, and whose root declares a `row` of its own, `root`, and
+/// the type `Message`. `demand_reads` holds `v` and `w` as crate-source
+/// modules, as the program holds a crate's modules of generic items.
+fn opened_snapshot(root: &str) -> crate::snapshot::Snapshot {
+    let directory = std::path::Path::new("/opened-fixture");
+    let entry = directory.join("src/main.rs");
+    let main = format!(
+        "// rawr\nmod v;\nmod w;\n#[derive(Clone)] pub struct Message;\n{root}\n\
+         pub fn main() {{ let _ = w::shown(Message); let _ = row(); }}\n"
+    );
+    crate::snapshot::Snapshot::new(
+        entry.clone(),
+        vec![
+            (
+                directory.join("Cargo.toml"),
+                "[package]\nname = \"opened\"\n".into(),
+            ),
+            (entry, main.into()),
+            (
+                directory.join("src/v.rs"),
+                "// rawr\npub fn row() -> i64 { 2 }\n".into(),
+            ),
+            (
+                directory.join("src/w.rs"),
+                "// rawr\npub fn shown<T: Clone>(value: T) -> i64 \
+                 { let _ = value.clone(); crate::v::row() }\n"
+                    .into(),
+            ),
+        ],
+    )
+    .unwrap()
+}
+
+/// What `w`'s results read of `snapshot`'s program, its modules `v` and
+/// `w` held as crate-source modules.
+fn demand_reads(snapshot: &crate::snapshot::Snapshot) -> rawr_lower::fixtures::Reads {
+    let engine = compiler();
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    rawr_lower::fixtures::demand_reads(&engine, program)
+}
+
+/// A save that changes a declaration of the program's own, a `row` as a
+/// `use` of iced's `row` is, keeps what a crate-source module's demand
+/// reads, its bodies' reveal and its lowering read, though the module's
+/// path from `crate` may lead to the program's `row` too: a crate's text
+/// names its own modules alone (D1166.3, D1167.2, #2698). What a demand
+/// read reads of the program's `Message`, among its fixed types, is kept
+/// too, and a change to `Message` changes it.
+#[test]
+fn a_demand_read_keeps_what_it_reads_across_a_save_to_the_programs_other_declarations() {
+    let first = demand_reads(&opened_snapshot("pub fn row() -> i64 { 1 }"));
+    assert!(first.message.is_some(), "Message is a program type");
+    let saved = demand_reads(&opened_snapshot("pub fn row() -> i32 { 1 }"));
+    assert_eq!(saved, first);
+    let message = demand_reads(&opened_snapshot(
+        "pub fn row() -> i64 { 1 }\nimpl Message { pub fn new() -> Self { Self } }",
+    ));
+    assert_ne!(
+        message.message, first.message,
+        "an impl of Message changes what it reads of it"
+    );
+}
+
+/// A save that edits the program's `use` of a name a crate-source
+/// module's text names too, `row`, as row's `use iced::widget::{row}`
+/// does, keeps what the module's readings, demand reads and lowering read
+/// (D1167.2, #2698).
+#[test]
+fn a_crate_source_reading_keeps_what_it_reads_across_a_save_to_a_use_of_its_name() {
+    let first = demand_reads(&opened_snapshot("use v::row;"));
+    let saved = demand_reads(&opened_snapshot("use crate::v::{row};"));
+    assert_eq!(saved, first);
+}
+
+/// What `engine` lowers `snapshot`'s program to, lent `cache`.
+fn lowered(
+    engine: &Engine,
+    cache: Option<&mut crate::import::resident::Cache>,
+    snapshot: &crate::snapshot::Snapshot,
+) -> String {
+    let output = crate::compile::captured::Output::transform_plain(
+        crate::Compiler::new(engine),
+        snapshot,
+        &mut host::TestImportAllocation::default(),
+        cache,
+    )
+    .unwrap_or_else(|_| panic!("the fixture compiles"));
+    let (_, mut ast) = output.candidate.with_top_level();
+    let lowered = format!("{ast:?}");
+    // The schemas a body's patterns check, which their `Debug` leaves out.
+    let mut schemas = Vec::new();
+    ast.for_each_fn_def_mut(|function| {
+        schemas.push(rawr_runtime::program::schema::symbol_id(&function.body));
+    });
+    format!("{lowered}\n{schemas:?}")
+}
+
+/// A save that adds a private field to the screen's `State`, which the
+/// widget's own `State` shares a name with: the keeping compiler, which
+/// reuses the widget's lowering and the reader's, each op and pattern of
+/// the reader's renewed with the struct's new schema (#1885), lowers the
+/// program to what a fresh compiler does, and so after a save back. A
+/// reader lowering reused with the old schema would name its check, its
+/// clone, its native call and its pattern by it.
+#[test]
+fn a_compile_that_reuses_another_state_s_module_lowers_what_a_fresh_one_does() {
+    let engine = compiler();
+    let mut cache = crate::import::resident::Cache::new();
+    assert_eq!(
+        lowered(&engine, Some(&mut cache), &snapshot(SCREEN)),
+        lowered(&compiler(), None, &snapshot(SCREEN))
+    );
+    let saved = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, held: u32 }")
+        .replace("ticks: 0 }", "ticks: 0, held: 0 }");
+    assert_eq!(
+        lowered(&engine, Some(&mut cache), &snapshot(&saved)),
+        lowered(&compiler(), None, &snapshot(&saved))
+    );
+    assert_eq!(
+        lowered(&engine, Some(&mut cache), &snapshot(SCREEN)),
+        lowered(&compiler(), None, &snapshot(SCREEN))
+    );
+}
+
+/// The fixture with `extra` at the end of `main`'s body.
+fn snapshot_calling(extra: &str) -> crate::snapshot::Snapshot {
+    let main = format!(
+        "// rawr\nmod reader;\nmod screen;\nmod widget;\n\
+        pub fn main() {{ let mut state = screen::State::new(); state.tick(); \
+        reader::read(&state); widget::count(&widget::State {{ count: 1 }}); {extra} }}\n"
+    );
+    snapshot(SCREEN)
+        .with_file("/reveal-fixture/src/main.rs".into(), main.into())
+        .unwrap()
+}
+
+/// The instances `engine`'s reveal of `snapshot`'s program has, lent
+/// `kept`, each instance's name by its template's and its types' names.
+fn instances(
+    engine: &Engine,
+    kept: Option<&mut rawr_lower::Lowerings>,
+    snapshot: &crate::snapshot::Snapshot,
+) -> std::collections::BTreeMap<(String, Vec<String>), String> {
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        engine,
+        snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    rawr_lower::fixtures::instances(engine, program, &mut allocation, kept)
+}
+
+/// An instance is named by its template and its types, never by the order
+/// a generation adds it in (D1141.3, D1165.1): `shown` at `i64` has one
+/// name whether or not the generation also makes `shown` at `bool` first.
+#[test]
+fn an_instance_has_one_name_in_every_generation() {
+    let both = instances(&compiler(), None, &snapshot_calling("widget::shown(true);"));
+    let one = instances(&compiler(), None, &snapshot_calling(""));
+    let shown = |instances: &std::collections::BTreeMap<(String, Vec<String>), String>,
+                 ty: &str| {
+        instances
+            .iter()
+            .find(|((template, names), _)| template == "shown" && names == &[ty.to_owned()])
+            .map(|(_, name)| name.clone())
+    };
+    assert!(shown(&both, "bool").is_some(), "{both:?}");
+    assert!(shown(&one, "bool").is_none(), "{one:?}");
+    assert_eq!(shown(&both, "i64"), shown(&one, "i64"), "{both:?}\n{one:?}");
+    assert!(shown(&one, "i64").is_some(), "{one:?}");
+}
+
+/// A runner carries the instances its earlier successful compiles added
+/// (D1165.1): after a save stops calling `shown` at `bool`, the keeping
+/// compiler's generation still has that instance, by the name the earlier
+/// generation gave it, while a fresh compiler's has none.
+#[test]
+fn a_runner_carries_the_instances_its_earlier_compiles_added() {
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    let before = instances(
+        &engine,
+        Some(&mut kept),
+        &snapshot_calling("widget::shown(true);"),
+    );
+    kept.carry();
+    let saved = snapshot_calling("");
+    let after = instances(&engine, Some(&mut kept), &saved);
+    let bool_instance = |instances: &std::collections::BTreeMap<(String, Vec<String>), String>| {
+        instances
+            .get(&("shown".to_owned(), vec!["bool".to_owned()]))
+            .cloned()
+    };
+    assert!(bool_instance(&before).is_some(), "{before:?}");
+    assert_eq!(bool_instance(&after), bool_instance(&before), "{after:?}");
+    assert_eq!(bool_instance(&instances(&compiler(), None, &saved)), None);
+}
+
+/// The crate operations `snapshot`'s program registers, compiled by
+/// `engine` lent `cache`: the names of its native calls' ops.
+fn crate_ops(
+    engine: &Engine,
+    cache: &mut crate::import::resident::Cache,
+    snapshot: &crate::snapshot::Snapshot,
+) -> std::collections::BTreeSet<String> {
+    let output = crate::compile::captured::Output::transform_plain(
+        crate::Compiler::new(engine),
+        snapshot,
+        &mut host::TestImportAllocation::default(),
+        Some(cache),
+    )
+    .unwrap_or_else(|_| panic!("the fixture compiles"));
+    let (_, ast) = output.candidate.with_top_level();
+    ast.shared_support()
+        .iter_fn()
+        .map(|(_, metadata)| metadata.name.to_string())
+        .filter(|name| name.starts_with("\0rawr.intrinsic."))
+        .collect()
+}
+
+/// A crate operation one generation registered stays callable in the next
+/// one, which no longer uses it, in a runner that carries it (D1165.1): a
+/// value a native holder keeps may still call it, as a held container's
+/// class calls `container::rounded_box`.
+#[test]
+fn an_op_one_generation_registered_stays_callable_in_the_next() {
+    let engine = compiler();
+    let mut cache = crate::import::resident::Cache::new();
+    let before = crate_ops(
+        &engine,
+        &mut cache,
+        &snapshot_calling("native::echo(true);"),
+    );
+    cache.carry();
+    let saved = snapshot_calling("");
+    let fresh = crate_ops(
+        &compiler(),
+        &mut crate::import::resident::Cache::new(),
+        &saved,
+    );
+    let gone = before.difference(&fresh).collect::<Vec<_>>();
+    assert!(!gone.is_empty(), "{before:?}\n{fresh:?}");
+    let after = crate_ops(&engine, &mut cache, &saved);
+    assert!(before.is_subset(&after), "{before:?}\n{after:?}");
+}

@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-rawr.workspace = true
+rawr-package.workspace = true
 rawr-runtime.workspace = true

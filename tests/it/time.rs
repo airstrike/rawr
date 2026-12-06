@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::FLOAT;
 use rawr_runtime::{Engine, INT};
 

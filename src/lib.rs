@@ -1,9 +1,10 @@
 //! # rawr
 //!
 //! rawr runs typed Rust as a scripting language. A Rust program embeds it
-//! with `rawr_runtime`'s `Engine`, which this crate's [`package::Compiler`]
+//! with `rawr_runtime`'s `Engine`, which `rawr_package`'s `Compiler`
 //! checks a script for as Rust before the engine runs it and calls its
-//! functions.
+//! functions. This crate holds the top: sessions, reload's scheduler, the
+//! debugger, the playground and the bins.
 //!
 //! # A Quick Example
 //!
@@ -23,10 +24,10 @@
 //! ## The Rust part
 //!
 //! ```no_run
-//! use rawr::package::Compiler;
+//! use rawr_package::Compiler;
 //! use rawr_runtime::Engine;
 //!
-//! fn main() -> Result<(), rawr::package::eval::Error>
+//! fn main() -> Result<(), rawr_package::eval::Error>
 //! {
 //!     // Define external function
 //!     fn compute_something(x: i64) -> bool {
@@ -96,20 +97,13 @@
 // Code inside this crate names its own items as `rawr::` too.
 extern crate self as rawr;
 
-mod api;
-/// A runner image's facades, which the runtime's registry holds.
-mod host;
 /// Reading a running program's values for a debugger.
 #[cfg(feature = "debugging")]
 pub mod inspect;
-/// Static Rawr source and local-package graphs.
-pub mod package;
 /// `?play`'s runner: prepared once, each snippet in a fork of it.
 #[cfg(unix)]
 pub mod play;
-/// A compiled program's executable and its authority.
-pub mod program;
-/// Immutable candidates for script-native program replacement.
+/// Admitting a program's replacements as a session runs.
 pub mod reload;
 /// A REPL session: its entries run as the statements of one body.
 pub mod repl;
@@ -117,8 +111,3 @@ pub mod repl;
 /// bindings the crate links, and reloaded in process (#1387).
 #[cfg(feature = "rust-import")]
 pub mod universe;
-
-#[cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
-pub use api::files::{eval_file, run_file};
-pub use api::script::{Func, Parameters, Script};
-pub use package::compiler::{eval, run};

@@ -310,7 +310,7 @@ mod tests {
     use crate::inspect::evaluate::Program;
     use crate::inspect::hover::expression::Tokens;
     use crate::inspect::stops::Stops;
-    use crate::package::snapshot::Snapshot;
+    use rawr_package::snapshot::Snapshot;
 
     const FILE: &str = "/rawr-hover/src/main.rs";
 
@@ -394,10 +394,10 @@ fn main() {
             },
         );
         let engine = rawr_runtime::Shared::new(engine);
-        let (ast, positions) = crate::package::Compiler::new(&engine)
+        let (ast, positions) = rawr_package::Compiler::new(&engine)
             .compile_package_snapshot_with_positions(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
-        let (candidate, _) = crate::package::Compiler::new(&engine)
+        let (candidate, _) = rawr_package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         let entry = candidate
@@ -467,7 +467,7 @@ fn main() {
 
     #[test]
     fn a_programs_deref_and_index_impls_are_named_by_their_types() {
-        let ast = crate::package::Compiler::new(&rawr_runtime::Engine::new())
+        let ast = rawr_package::Compiler::new(&rawr_runtime::Engine::new())
             .compile(
                 "use std::ops::{Deref, Index};\n\
                  struct Wrapper { inner: i64 }\n\

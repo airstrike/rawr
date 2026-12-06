@@ -12,7 +12,7 @@ readme = "../README.md"
 keywords = ["scripting", "scripting-language", "interpreter", "hot-reload"]
 categories = ["development-tools", "parser-implementations"]
 # Only one rawr-resolve is ever in a build, and its build script hands its
-# digest to rawr's (`DEP_RAWR_RESOLVE_DIGEST`).
+# digest to rawr-package's (`DEP_RAWR_RESOLVE_DIGEST`).
 links = "rawr_resolve"
 
 [dependencies]

@@ -9,7 +9,8 @@ repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-rawr = { path = "..", features = ["debugging", "syntax"] }
+rawr = { path = "..", features = ["debugging"] }
+rawr-package = { path = "../package", features = ["syntax"] }
 rawr-runtime = { path = "../runtime" }
 rawr-resolve = { path = "../resolve" }
 rawr-location = { path = "../location" }

@@ -42,7 +42,7 @@ pub trait Profile {
     fn prepare(
         &self,
         target: &rawr_resolve::project::Target,
-        graph: Option<rawr::package::Graph>,
+        graph: Option<rawr_package::Graph>,
         revision: rawr_import::supervisor::Revision,
         scope: &rawr_import::supervisor::snapshot::attempt::Scope,
         cargo: &mut rawr_import::cargo::Lane,
@@ -80,13 +80,13 @@ pub struct Kept {
     check: Option<(
         rawr_cli::base::Build,
         rawr_runtime::Engine,
-        rawr::package::import::Kept,
+        rawr_package::import::Kept,
     )>,
     /// The parse cells of each directory a load read, remembered.
-    cells: Vec<std::rc::Rc<rawr::package::Cells>>,
+    cells: Vec<std::rc::Rc<rawr_package::Cells>>,
     /// The program a save loaded through the cells of this directory.
-    loaded: Option<(PathBuf, rawr::package::Graph)>,
-    copies: rawr::package::Copies,
+    loaded: Option<(PathBuf, rawr_package::Graph)>,
+    copies: rawr_package::Copies,
     /// What Cargo answered the owner's discoveries, loads and checks.
     cargo: rawr_resolve::project::cargo::Answers,
     /// The native items of the runner the session runs on, once it built
@@ -113,7 +113,7 @@ impl Kept {
     }
 
     /// The shadow crate's files as they were last written.
-    pub fn copies(&mut self) -> &mut rawr::package::Copies {
+    pub fn copies(&mut self) -> &mut rawr_package::Copies {
         &mut self.copies
     }
 
@@ -146,7 +146,7 @@ impl Kept {
 
     /// The parse cells in `directory`, remembered across every load the
     /// owner makes through them.
-    pub fn cells(&mut self, directory: PathBuf) -> std::rc::Rc<rawr::package::Cells> {
+    pub fn cells(&mut self, directory: PathBuf) -> std::rc::Rc<rawr_package::Cells> {
         if let Some(cells) = self
             .cells
             .iter()
@@ -154,7 +154,7 @@ impl Kept {
         {
             return std::rc::Rc::clone(cells);
         }
-        let cells = std::rc::Rc::new(rawr::package::Cells::new(directory).remember());
+        let cells = std::rc::Rc::new(rawr_package::Cells::new(directory).remember());
         self.cells.push(std::rc::Rc::clone(&cells));
         cells
     }
@@ -162,7 +162,7 @@ impl Kept {
     /// Keep `graph`, the program as a save loaded it through `cells`, for
     /// the preparation that follows, so that preparation loads it again
     /// only when it reads other cells.
-    pub fn offer(&mut self, cells: &rawr::package::Cells, graph: rawr::package::Graph) {
+    pub fn offer(&mut self, cells: &rawr_package::Cells, graph: rawr_package::Graph) {
         self.loaded = Some((cells.directory().to_path_buf(), graph));
     }
 
@@ -172,7 +172,7 @@ impl Kept {
     /// from source (D1140.2) leaves the program as the save loaded it
     /// behind them, so the preparation loads it again: its seed must be
     /// of the modules its check opens.
-    fn take_loaded(&mut self, cells: &rawr::package::Cells) -> Option<rawr::package::Graph> {
+    fn take_loaded(&mut self, cells: &rawr_package::Cells) -> Option<rawr_package::Graph> {
         match self.loaded.take() {
             Some((directory, graph))
                 if directory == cells.directory() && graph.crate_source_records_current() =>
@@ -194,10 +194,10 @@ impl Kept {
         &mut rawr_import::api::Kept,
         (
             &rawr_runtime::Engine,
-            &mut rawr::package::import::Kept,
+            &mut rawr_package::import::Kept,
             &mut rawr_resolve::project::cargo::Answers,
         ),
-        &mut rawr::package::Copies,
+        &mut rawr_package::Copies,
     ) {
         if self.check.as_ref().is_some_and(|(kept, ..)| *kept != build) {
             self.check = None;
@@ -206,7 +206,7 @@ impl Kept {
             (
                 build,
                 rawr_cli::base::engine(build),
-                rawr::package::import::Kept::default(),
+                rawr_package::import::Kept::default(),
             )
         });
         (
@@ -219,10 +219,10 @@ impl Kept {
 
 /// One runner request paired with its exact source snapshot.
 pub struct Prepared {
-    request: rawr_import::bridge::GenerationRequestKey<rawr::package::import::Brand>,
+    request: rawr_import::bridge::GenerationRequestKey<rawr_package::import::Brand>,
     snapshot: rawr_import::supervisor::snapshot::Bytes,
     project: PathBuf,
-    inputs: rawr::reload::source::Inputs,
+    inputs: rawr_package::reload::source::Inputs,
     manifests: owner::resident::Manifests,
     limits: rawr_import::cargo::Limits,
     settlement: rawr_import::bindings::Settlement,
@@ -239,11 +239,11 @@ impl Prepared {
     /// prepared from, whose `Cargo.toml` a later save is compared against.
     #[must_use]
     pub fn new(
-        request: rawr_import::bridge::GenerationRequestKey<rawr::package::import::Brand>,
+        request: rawr_import::bridge::GenerationRequestKey<rawr_package::import::Brand>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
         project: PathBuf,
-        inputs: rawr::reload::source::Inputs,
-        graph: &rawr::package::Graph,
+        inputs: rawr_package::reload::source::Inputs,
+        graph: &rawr_package::Graph,
         limits: rawr_import::cargo::Limits,
     ) -> Self {
         Self {
@@ -325,10 +325,10 @@ impl Prepared {
     pub fn into_parts(
         self,
     ) -> (
-        rawr_import::bridge::GenerationRequestKey<rawr::package::import::Brand>,
+        rawr_import::bridge::GenerationRequestKey<rawr_package::import::Brand>,
         rawr_import::supervisor::snapshot::Bytes,
         PathBuf,
-        rawr::reload::source::Inputs,
+        rawr_package::reload::source::Inputs,
     ) {
         (self.request, self.snapshot, self.project, self.inputs)
     }
@@ -338,7 +338,7 @@ impl Prepared {
 #[derive(Debug)]
 pub enum Error {
     /// The program does not load or check; its report says why.
-    Rawr(rawr::package::Error),
+    Rawr(rawr_package::Error),
     /// The importer or the profile failed.
     Other(String),
     /// A cache entry the preparation read went stale before it was used.
@@ -368,8 +368,8 @@ impl Error {
 
     /// A failure to read `graph`'s Rust side: the program's own error when
     /// a marked function native code sees can't be called through rawr yet
-    /// ([`rawr::package::Graph::island_refusal`]), otherwise `error`.
-    pub fn rust(graph: &rawr::package::Graph, error: rawr_import::Error) -> Self {
+    /// ([`rawr_package::Graph::island_refusal`]), otherwise `error`.
+    pub fn rust(graph: &rawr_package::Graph, error: rawr_import::Error) -> Self {
         match graph.island_refusal() {
             Some(refusal) => Self::Rawr(refusal),
             None => Self::other(error),
@@ -552,10 +552,10 @@ mod stale {
 /// elsewhere (#662).
 #[must_use]
 pub fn new_demand<'error>(
-    error: &'error rawr::package::Error,
+    error: &'error rawr_package::Error,
     demand: &[rawr_import::crate_demand::Demanded],
     level: rawr_import::crate_demand::Level,
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
 ) -> Option<&'error str> {
     error
         .rust_misses()
@@ -570,7 +570,7 @@ pub(crate) fn demandable<'path>(
     through_alias: bool,
     demand: &[rawr_import::crate_demand::Demanded],
     level: rawr_import::crate_demand::Level,
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
 ) -> Option<&'path str> {
     (from_demand(path, through_alias, demand, graph)
         && !demand
@@ -586,7 +586,7 @@ pub(crate) fn from_demand(
     path: &str,
     through_alias: bool,
     demand: &[rawr_import::crate_demand::Demanded],
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
 ) -> bool {
     through_alias
         || !demand.is_empty()

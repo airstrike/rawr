@@ -2,11 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rawr::package::Graph;
 use rawr_import::api::ledger;
 use rawr_import::cargo::Limits;
 use rawr_import::cargo::config::{Environment, Role};
 use rawr_import::process::Native;
+use rawr_package::Graph;
 use rawr_resolve::project;
 use rawr_runtime::Engine;
 

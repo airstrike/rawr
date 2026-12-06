@@ -9,7 +9,7 @@
 //! its own under the project's Rawr directory (D1160, see
 //! [`rawr_location::env::check`]). A local env that Cargo's settings place
 //! checks where Cargo is told. A script is checked as a package rawr writes
-//! from its frontmatter (see [`rawr::package::ScriptCheck`]).
+//! from its frontmatter (see [`rawr_package::ScriptCheck`]).
 //!
 //! The command is `$CARGO` when set (Cargo sets it for `cargo rawr`), else
 //! `cargo` on `PATH`. Without it Rawr says so once and goes on.
@@ -40,9 +40,9 @@ const POLL: Duration = Duration::from_millis(25);
 /// The `Cargo.toml` of the crate `graph` loaded, when it is a Cargo crate
 /// of marked `.rs` files, or a script's own file: its manifest is its
 /// frontmatter, and each check reads it again (see
-/// [`rawr::package::ScriptCheck`]).
+/// [`rawr_package::ScriptCheck`]).
 #[must_use]
-pub fn manifest(graph: &rawr::package::Graph) -> Option<PathBuf> {
+pub fn manifest(graph: &rawr_package::Graph) -> Option<PathBuf> {
     let package = graph.entry_package();
     if package.is_script() {
         return Some(graph.entry_source().path().to_path_buf());
@@ -329,7 +329,7 @@ impl Running {
             .is_some_and(|extension| extension == "rs")
         {
             // A script: its check package, from the script as it is now.
-            let check = rawr::package::script_check(manifest).map_err(|reason| {
+            let check = rawr_package::script_check(manifest).map_err(|reason| {
                 Status::Finished(Outcome {
                     failure: Some(reason),
                     ..Outcome::default()
@@ -514,18 +514,18 @@ pub fn print(status: &Status) -> bool {
 /// Start `cargo check` for the program `graph` loaded, when it is a Cargo
 /// crate of marked files.
 #[must_use]
-pub fn begin(graph: &rawr::package::Graph) -> Option<Pending> {
+pub fn begin(graph: &rawr_package::Graph) -> Option<Pending> {
     begin_in(graph, Profile::Check)
 }
 
 /// [`begin`] for `rawr test`: the check builds with `cfg(test)`, as
 /// `cargo test` does, so test code rustc rejects is reported.
 #[must_use]
-pub fn begin_tests(graph: &rawr::package::Graph) -> Option<Pending> {
+pub fn begin_tests(graph: &rawr_package::Graph) -> Option<Pending> {
     begin_in(graph, Profile::Test)
 }
 
-fn begin_in(graph: &rawr::package::Graph, profile: Profile) -> Option<Pending> {
+fn begin_in(graph: &rawr_package::Graph, profile: Profile) -> Option<Pending> {
     defer_in(graph, profile).map(Deferred::start)
 }
 
@@ -552,17 +552,17 @@ impl Deferred {
 /// [`begin`], started later: the lock is settled now, so the program's
 /// own load and build read the same lock the check does.
 #[must_use]
-pub fn defer(graph: &rawr::package::Graph) -> Option<Deferred> {
+pub fn defer(graph: &rawr_package::Graph) -> Option<Deferred> {
     defer_in(graph, Profile::Check)
 }
 
 /// [`begin_tests`], started later, as [`defer`] is.
 #[must_use]
-pub fn defer_tests(graph: &rawr::package::Graph) -> Option<Deferred> {
+pub fn defer_tests(graph: &rawr_package::Graph) -> Option<Deferred> {
     defer_in(graph, Profile::Test)
 }
 
-fn defer_in(graph: &rawr::package::Graph, profile: Profile) -> Option<Deferred> {
+fn defer_in(graph: &rawr_package::Graph, profile: Profile) -> Option<Deferred> {
     let manifest = manifest(graph)?;
     let program = program();
     settle_lock(&program, &manifest);
@@ -614,7 +614,7 @@ impl Profile {
 /// program that runs from the library runs from its package's binary, and
 /// a script, a file no package lists or a package without Cargo has no
 /// target to select: theirs is the whole package's check.
-fn selection(graph: &rawr::package::Graph) -> Vec<OsString> {
+fn selection(graph: &rawr_package::Graph) -> Vec<OsString> {
     match graph.entry_package().cargo_target() {
         Some(target) if target.kind() == rawr_resolve::project::cargo::Kind::Binary => {
             vec!["--bin".into(), target.name().into()]

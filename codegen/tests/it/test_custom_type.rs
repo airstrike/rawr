@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{CustomType, Engine, TypeBuilder, INT};
 
 // Sanity check to make sure everything compiles

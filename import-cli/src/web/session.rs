@@ -33,7 +33,7 @@ pub(super) struct Session {
     path: Option<PathBuf>,
     /// The program's crate root.
     entry: PathBuf,
-    graph: rawr::package::Graph,
+    graph: rawr_package::Graph,
     /// What the package's `cfg(..)`s read as Cargo builds it for the page.
     /// The builder hears each change.
     features: Enabled,
@@ -94,7 +94,7 @@ impl Session {
             ),
             target @ rawr_resolve::project::Target::File(source) => (
                 source.path().to_path_buf(),
-                rawr::package::Graph::root_of(target),
+                rawr_package::Graph::root_of(target),
             ),
         };
         let entry = loaded.target.source().path().to_path_buf();
@@ -287,7 +287,7 @@ fn builder(
 /// the program's crate with for the page's target, as `cargo build
 /// --target wasm32-unknown-unknown` builds it.
 fn features(
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
     answers: &mut rawr_resolve::project::cargo::Answers,
 ) -> Result<Enabled, Error> {
     graph

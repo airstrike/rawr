@@ -8,9 +8,9 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{compile, Error, Outcome, Universe};
-use crate::package::import::resident;
-use crate::package::snapshot::Snapshot;
-use crate::reload;
+use rawr_package::import::resident;
+use rawr_package::reload;
+use rawr_package::snapshot::Snapshot;
 use rawr_runtime::features::Enabled;
 use rawr_runtime::host::runtime::Registry;
 use rawr_runtime::{future, island, Dynamic, Engine, Shared};

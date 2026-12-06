@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_resolve::Category;
 use rawr_resolve::compile;
 #[cfg(feature = "internals")]

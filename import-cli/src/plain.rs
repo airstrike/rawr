@@ -68,7 +68,7 @@ fn adapter(
     facts: Option<&[u8; 32]>,
     instances: &rawr_import::record::Record,
 ) -> trusted::Adapter<Operations> {
-    let identity = profile_identity(facts, instances, rawr::package::import::BUILD);
+    let identity = profile_identity(facts, instances, rawr_package::import::BUILD);
     trusted::Adapter::trusted(
         Operations,
         profile::Identity::new(&identity),
@@ -114,7 +114,7 @@ fn profile_identity(
             .collect::<Vec<_>>()
             .join("\n");
         identity.push_str(".instances.");
-        identity.push_str(&rawr::package::instances::digest(&key));
+        identity.push_str(&rawr_package::instances::digest(&key));
     }
     identity
 }
@@ -147,7 +147,7 @@ impl crate::Profile for Plain {
     fn prepare(
         &self,
         target: &rawr_resolve::project::Target,
-        mut graph: Option<rawr::package::Graph>,
+        mut graph: Option<rawr_package::Graph>,
         revision: rawr_import::supervisor::Revision,
         scope: &rawr_import::supervisor::snapshot::attempt::Scope,
         cargo: &mut rawr_import::cargo::Lane,
@@ -171,11 +171,11 @@ impl crate::Profile for Plain {
 /// provides arrives only when named: each method the source calls is
 /// demanded on the type at once, as a builder chain names several.
 fn demand_more(
-    error: &rawr::package::Error,
+    error: &rawr_package::Error,
     request_demand: &[Demanded],
     level: Level,
     crate_demand: &mut Vec<Demanded>,
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
 ) {
     // Every miss of the failed pass, its own first (#662). A member called
     // on a type that was missed too asks the crate's compiler which trait
@@ -220,7 +220,7 @@ fn demand_more(
 
 /// Keep with the configuration each path of `demand` that `known`, the
 /// demand before a check of the prepared bindings missed it, lacked, in
-/// `file` ([`rawr::package::Graph::rust_prepared_demand_file`]): what a
+/// `file` ([`rawr_package::Graph::rust_prepared_demand_file`]): what a
 /// prepared item's binding names is a function of the crates' API, so
 /// every later start with the configuration demands it at once (D1156.4).
 fn keep_prepared_demand(file: Option<&std::path::Path>, known: &[Demanded], demand: &[Demanded]) {
@@ -272,12 +272,12 @@ struct Facts {
 /// whose entry is absent or stale is acquired on the nightly, and its entry
 /// published when the nightly saw the inputs the project's build sees.
 fn acquire(
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
     input: &[u8; 32],
     settlement: &mut rawr_import::bindings::Settlement,
-    copies: &mut rawr::package::Copies,
+    copies: &mut rawr_package::Copies,
 ) -> Result<Facts, crate::Error> {
     use crate::Error;
     use rawr_import::applicability::{inventory, store};
@@ -429,7 +429,7 @@ fn acquire(
 /// Prove one imported call from the dependency closure's intrinsic facts
 /// and keep its application. No compiler runs here.
 fn prove(
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
     facts: &Facts,
     call: &rawr_import::surface::application::Call,
     applications: &mut Vec<rawr_import::surface::application::Application>,
@@ -461,8 +461,8 @@ fn prove(
 /// `basis` is what the run's own resolution built, when it built one.
 /// `false` when each is kept already, so loading again can't help.
 fn expand(
-    graph: &rawr::package::Graph,
-    error: &rawr::package::Error,
+    graph: &rawr_package::Graph,
+    error: &rawr_package::Error,
     basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
@@ -495,7 +495,7 @@ fn expand(
 /// edit's expansion changes its source in place. `false` when there is none,
 /// or no basis is kept: preparing the program expands it then.
 pub fn refresh_expansions(
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
     cargo: &mut rawr_import::cargo::Lane,
 ) -> Result<bool, crate::Error> {
     let stale = graph.stale_expansions();
@@ -519,7 +519,7 @@ pub fn refresh_expansions(
 /// rustc's expansion of each of `items`, in one driver run, kept as its
 /// source beside its item, against [`expansion_basis`].
 fn keep_expansions(
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
     items: &[rawr_import::expand::Item],
     basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
@@ -551,8 +551,8 @@ fn keep_expansions(
 /// `false` when each call's expansion is kept already, so checking again
 /// can't help.
 fn expand_calls(
-    graph: &rawr::package::Graph,
-    error: &rawr::package::Error,
+    graph: &rawr_package::Graph,
+    error: &rawr_package::Error,
     basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
@@ -578,7 +578,7 @@ fn expand_calls(
 /// loading the program reads it in the call's place, against
 /// [`expansion_basis`].
 fn keep_calls(
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
     calls: &[rawr_import::expand::call::Call],
     basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
@@ -624,7 +624,7 @@ impl Given {
 /// `roots`, else a resolution's of its own. It is kept for the next
 /// expansion.
 fn expansion_basis(
-    graph: &rawr::package::Graph,
+    graph: &rawr_package::Graph,
     basis: Given,
     roots: &[&str],
     cargo: &mut rawr_import::cargo::Lane,
@@ -639,7 +639,7 @@ fn expansion_basis(
             environment,
             &[],
             limits,
-            &mut rawr::package::Copies::default(),
+            &mut rawr_package::Copies::default(),
         )
         .map_err(|error| Error::rust(graph, error))?
         .ok_or_else(|| Error::other("cannot expand a macro in a crate with no Rust dependency"))?;
@@ -694,7 +694,7 @@ fn opens_a_handle(failure: &str) -> bool {
 fn prepare(
     build: rawr_cli::base::Build,
     target: &rawr_resolve::project::Target,
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     revision: rawr_import::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
     cargo: &mut rawr_import::cargo::Lane,
@@ -732,7 +732,7 @@ enum Round {
 fn prepare_resolving(
     build: rawr_cli::base::Build,
     target: &rawr_resolve::project::Target,
-    mut graph: Option<rawr::package::Graph>,
+    mut graph: Option<rawr_package::Graph>,
     revision: rawr_import::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
     mut resolve: Resolve,
@@ -808,7 +808,7 @@ fn again(reason: impl std::fmt::Display) {
 fn prepare_round(
     build: rawr_cli::base::Build,
     target: &rawr_resolve::project::Target,
-    graph: Option<rawr::package::Graph>,
+    graph: Option<rawr_package::Graph>,
     revision: rawr_import::supervisor::Revision,
     scope: &rawr_import::supervisor::snapshot::attempt::Scope,
     resolve: Resolve,
@@ -829,7 +829,7 @@ fn prepare_round(
     // through them before it prepared is this preparation's (#1849).
     let cells = match kept.as_deref_mut() {
         Some(kept) => kept.cells(build.cells(target)),
-        None => std::rc::Rc::new(rawr::package::Cells::new(build.cells(target)).remember()),
+        None => std::rc::Rc::new(rawr_package::Cells::new(build.cells(target)).remember()),
     };
     let loaded = kept
         .as_deref_mut()
@@ -845,13 +845,13 @@ fn prepare_round(
                 Some(kept) => kept.cargo(),
                 None => &mut own_answers,
             };
-            rawr::package::Graph::load_with_cells(&build.parser(), target, &cells, answers)
+            rawr_package::Graph::load_with_cells(&build.parser(), target, &cells, answers)
                 .map_err(Error::Rawr)?
         }
     };
     // The shadow crate's files as they were last written, the owner's when
     // one prepares: a round writes and reads only those it changes.
-    let mut own_copies = rawr::package::Copies::default();
+    let mut own_copies = rawr_package::Copies::default();
     let project = graph.entry_package().root().to_path_buf();
     // The Rawr directory, resolved once for the owner: each record below
     // is read from it.
@@ -877,9 +877,9 @@ fn prepare_round(
     }
     rawr_import::progress::phase("reading what your program demands");
     let limits = graph.rust_limits();
-    let source = rawr::reload::source::Graph::from_package(&graph);
+    let source = rawr_package::reload::source::Graph::from_package(&graph);
     // Each round's check takes a clone, which shares the files.
-    let snapshot = rawr::reload::source::Snapshot::from_graph(&source);
+    let snapshot = rawr_package::reload::source::Snapshot::from_graph(&source);
     let expected = snapshot.imported(&limits).map_err(Error::other)?;
     let transport = snapshot
         .imported_transport(expected, &limits)
@@ -887,7 +887,7 @@ fn prepare_round(
     // After an install, the instances the last build's check recorded are
     // this check's first guess, which its build confirms or corrects, so
     // the install costs no second build (D869).
-    rawr::package::instances::adopt_in(&rawr).map_err(Error::other)?;
+    rawr_package::instances::adopt_in(&rawr).map_err(Error::other)?;
     // A program that used proved applications last time keys its check by
     // the identity of every input its API was read from: its dependencies'
     // facts change only with them, so no facts are read for a warm run.
@@ -954,7 +954,7 @@ fn prepare_round(
     // The compiler that checks the program when no owner keeps one, and
     // what its last check kept for the next round's.
     let mut own_checker = None;
-    let mut own_checked = rawr::package::import::Kept::default();
+    let mut own_checked = rawr_package::import::Kept::default();
     // What the last round's classification found of each item, when no
     // owner keeps it: a round classifies only the items its demand
     // changed (#1618).
@@ -1039,7 +1039,7 @@ fn prepare_round(
             request
         };
         // The instances the last check recorded, read once for the round.
-        let mut instances = rawr::package::instances::kept_in(&rawr);
+        let mut instances = rawr_package::instances::kept_in(&rawr);
         // A first build whose check records instances the table lacks stops
         // before its probe: its API is read once, after the retry.
         let request = if instances_retried {
@@ -1052,8 +1052,8 @@ fn prepare_round(
         let request = if called_retried {
             request
         } else {
-            let named = rawr::package::called::kept_in(&rawr);
-            let opaque = rawr::package::called::opaque_in(&rawr).unwrap_or_default();
+            let named = rawr_package::called::kept_in(&rawr);
+            let opaque = rawr_package::called::opaque_in(&rawr).unwrap_or_default();
             request.kept_bodies(named.map_or(rawr_import::uses::Bodies::Every, |named| {
                 rawr_import::uses::Bodies::Named { named, opaque }
             }))
@@ -1078,7 +1078,7 @@ fn prepare_round(
             Err(error)
                 if !layout_retried
                     && opens_a_handle(&error.to_string())
-                    && rawr::package::called::forget_opaque_in(&rawr).map_err(Error::other)? =>
+                    && rawr_package::called::forget_opaque_in(&rawr).map_err(Error::other)? =>
             {
                 again("a copy that holds a marked type by its handle failed");
                 layout_retried = true;
@@ -1097,9 +1097,9 @@ fn prepare_round(
         let new_instances = match prepared.recorded_instances().map_err(Error::other)? {
             Some(record) => {
                 let stored =
-                    rawr::package::instances::store_in(&rawr, &record).map_err(Error::other)?;
+                    rawr_package::instances::store_in(&rawr, &record).map_err(Error::other)?;
                 if stored {
-                    instances = rawr::package::instances::kept_in(&rawr);
+                    instances = rawr_package::instances::kept_in(&rawr);
                 }
                 stored && !instances.instances().is_empty() && !instances_retried
             }
@@ -1114,11 +1114,11 @@ fn prepare_round(
         uses = prepared.recorded_uses().map_err(Error::other)?;
         let new_bodies = match &uses {
             Some(uses) => {
-                let used = rawr::package::called::Used {
+                let used = rawr_package::called::Used {
                     named: uses.named(),
                     opaque: &uses.opaque(),
                 };
-                rawr::package::called::store_in(&rawr, &used).map_err(Error::other)?
+                rawr_package::called::store_in(&rawr, &used).map_err(Error::other)?
                     && !called_retried
             }
             None => false,
@@ -1189,7 +1189,7 @@ fn prepare_round(
             &policy,
             expected,
             &limits,
-            |facade| rawr::package::import::Brand::replay(facade).map_err(Error::other),
+            |facade| rawr_package::import::Brand::replay(facade).map_err(Error::other),
         );
         let warm = match warm {
             Ok(warm) => warm,
@@ -1268,7 +1268,7 @@ fn prepare_round(
                             // test` builds it.
                             let parsed = cells.counts().parsed;
                             let lowered = checked.checked_sources();
-                            let compiled = rawr::package::Compiler::new(checker)
+                            let compiled = rawr_package::Compiler::new(checker)
                                 .compile_imported_with_applications(
                                     contract,
                                     facade,
@@ -1508,7 +1508,7 @@ fn prepare_round(
                     facade,
                     checked: cached,
                 } = completed;
-                let brand = rawr::package::import::Brand::replay(&facade).map_err(Error::other)?;
+                let brand = rawr_package::import::Brand::replay(&facade).map_err(Error::other)?;
                 let demand = cached
                     .replay_demand(brand, &contract, expected, &limits)
                     .map_err(Error::cache)?
@@ -1561,7 +1561,7 @@ fn prepare_round(
         None => request,
     };
     let native = crate::owner::resident::native_inputs(&project, request.watch());
-    let inputs = rawr::reload::source::Inputs::from_graph(&source).with_native(&native);
+    let inputs = rawr_package::reload::source::Inputs::from_graph(&source).with_native(&native);
     Ok(Round::Prepared(Box::new(
         crate::Prepared::new(request, transport, project, inputs, &graph, limits)
             .with_base(crate::owner::resident::Base::new(snapshot, &graph))
@@ -1602,10 +1602,10 @@ mod tests {
     #[test]
     fn a_check_is_keyed_by_the_build_of_rawr_that_made_it() {
         let instances = rawr_import::record::Record::default();
-        let this = super::profile_identity(None, &instances, rawr::package::import::BUILD);
+        let this = super::profile_identity(None, &instances, rawr_package::import::BUILD);
         let other = super::profile_identity(None, &instances, "0000000000000000");
         assert_ne!(this, other);
-        assert!(this.contains(rawr::package::import::BUILD), "{this}");
+        assert!(this.contains(rawr_package::import::BUILD), "{this}");
         let facts = super::profile_identity(Some(&[7; 32]), &instances, "0000000000000000");
         assert_ne!(facts, other);
     }

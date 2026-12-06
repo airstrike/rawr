@@ -8,9 +8,9 @@
 //! save: one body edit of the entry, compiled against the kept parses and
 //! lowerings of the earlier saves.
 
-use rawr::package::import::resident::{Cache, Outcome, Owner};
-use rawr::package::import::runner::account;
-use rawr::package::snapshot::Snapshot;
+use rawr_package::import::resident::{Cache, Outcome, Owner};
+use rawr_package::import::runner::account;
+use rawr_package::snapshot::Snapshot;
 use std::path::PathBuf;
 
 use crate::workload::{About, Ran, Workload};

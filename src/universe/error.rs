@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use crate::package::import::resident;
-use crate::reload;
+use rawr_package::import::resident;
+use rawr_package::reload;
 use rawr_runtime::{diagnostic, program};
 
 /// Why a [`super::Universe`] or a [`super::Program`] failed.
@@ -27,7 +27,7 @@ pub enum Error {
     },
     /// The program's files don't make a package.
     #[error("{0}")]
-    Snapshot(#[from] crate::package::snapshot::Error),
+    Snapshot(#[from] rawr_package::snapshot::Error),
     /// The program doesn't compile against the bindings.
     #[error("{}", rendered(.0))]
     Compile(#[source] Box<resident::Error>),
@@ -35,7 +35,7 @@ pub enum Error {
     /// bindings generated for it again cover it. The error is the one Rust
     /// gives at the use when the API isn't there.
     #[error("{}", rendered_source(.0))]
-    Uncovered(#[source] Box<crate::package::Error>),
+    Uncovered(#[source] Box<rawr_package::Error>),
     /// The compiled program couldn't bind the bindings' runtime.
     #[error("{0}")]
     Bind(#[source] reload::installation::Error),
@@ -69,7 +69,7 @@ fn rendered(error: &resident::Error) -> String {
     }
 }
 
-fn rendered_source(error: &crate::package::Error) -> String {
+fn rendered_source(error: &rawr_package::Error) -> String {
     match error.report() {
         Ok(report) => diagnostic::render(&report),
         Err(_) => error.to_string(),

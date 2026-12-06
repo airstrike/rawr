@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_resolve::compile;
 use rawr_runtime::host::{self, facade, item, signature, type_ref};
 use rawr_runtime::{Engine, Position, capability, receiver};

@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::plugin::*;
 use rawr_runtime::{Engine, EvalAltResult, Module, Scope, INT};
 use rustyline::config::Builder;

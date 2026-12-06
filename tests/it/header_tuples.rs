@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_resolve::compile;
 use rawr_runtime::host::{self, signature as host_signature, type_ref as host_type};
 use rawr_runtime::item::{self, type_ref};

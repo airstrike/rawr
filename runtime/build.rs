@@ -39,9 +39,10 @@ fn main() {
         .expect("cannot write to `config/hashing_env.rs`");
 }
 
-/// The runtime's sources a parse comes from. rawr's build adds its cell
-/// encoding's, and a parse cell carries their digest, so a `rawr` built
-/// from other sources never decodes it (`rawr`'s `src/package/cell.rs`).
+/// The runtime's sources a parse comes from. rawr-package's build adds its
+/// cell encoding's, and a parse cell carries their digest, so a
+/// `rawr-package` built from other sources never decodes it
+/// (`package/src/cell.rs`).
 const PARSER_SOURCES: &[&str] = &[
     "src/ast",
     "src/frontmatter.rs",
@@ -67,7 +68,7 @@ fn collect(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
 }
 
 /// FNV-1a over each parser source's path and bytes, in path order, which
-/// rawr's build script reads as `DEP_RAWR_RUNTIME_PARSER`.
+/// rawr-package's build script reads as `DEP_RAWR_RUNTIME_PARSER`.
 fn parser_digest() {
     let mut files = Vec::new();
     for source in PARSER_SOURCES {
@@ -87,9 +88,9 @@ fn parser_digest() {
 
 /// A digest of the runtime's own build (D1168.4): its sources, in path
 /// order, its enabled features, its target and profile, and the compiler
-/// that builds it. Only the runtime's own sources change it. rawr's build
-/// script reads it as `DEP_RAWR_RUNTIME_DIGEST` and folds it into the digest
-/// of rawr's build that a kept lowering carries.
+/// that builds it. Only the runtime's own sources change it. rawr-package's
+/// build script reads it as `DEP_RAWR_RUNTIME_DIGEST` and folds it into the digest
+/// of the build that a kept lowering carries.
 fn build_digest() {
     let mut files = Vec::new();
     println!("cargo:rerun-if-changed=src");

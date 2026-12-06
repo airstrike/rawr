@@ -1,7 +1,7 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::Engine;
 
-fn main() -> Result<(), rawr::package::eval::Error> {
+fn main() -> Result<(), rawr_package::eval::Error> {
     let value =
         Compiler::new(&Engine::new()).eval::<i64>(include_str!("scripts/nominal_counter.rs"))?;
 

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use super::{Bindings, Error, Outcome, Universe};
-use crate::package::import::resident::Owner;
-use crate::package::import::runner::{self, account};
+use rawr_package::import::resident::Owner;
+use rawr_package::import::runner::{self, account};
 use rawr_runtime::host::facade::Definition;
 use rawr_runtime::host::runtime::{self, Registry};
 use rawr_runtime::{future, Access, Dynamic, Engine};

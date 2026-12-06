@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_resolve::Error;
 use rawr_resolve::compile;
 use rawr_runtime::{Engine, INT};

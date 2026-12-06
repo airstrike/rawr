@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::def_package;
 use rawr_runtime::packages::Package;
 use rawr_runtime::{Engine, INT, Module, Scope};

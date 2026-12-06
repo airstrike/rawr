@@ -93,9 +93,9 @@ fn package_name(manifest: &Path) -> Option<String> {
 /// native modules and its manifests. A save changes them; a build that
 /// touches a file without changing it doesn't.
 #[must_use]
-pub fn contents(graph: &rawr::package::Graph) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    let source = rawr::reload::source::Graph::from_package(graph);
-    rawr::reload::source::Inputs::from_graph(&source)
+pub fn contents(graph: &rawr_package::Graph) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let source = rawr_package::reload::source::Graph::from_package(graph);
+    rawr_package::reload::source::Inputs::from_graph(&source)
         .paths()
         .iter()
         .map(|path| (path.clone(), std::fs::read(path).ok()))
@@ -328,8 +328,8 @@ impl Watcher {
     /// A watcher over `graph`'s files, or `None` when the platform's
     /// watcher can't start: the program then runs once.
     #[must_use]
-    pub fn open(graph: &rawr::package::Graph) -> Option<Self> {
-        let source = rawr::reload::source::Graph::from_package(graph);
+    pub fn open(graph: &rawr_package::Graph) -> Option<Self> {
+        let source = rawr_package::reload::source::Graph::from_package(graph);
         rawr_watch::Adapter::open(&source, DEBOUNCE)
             .map(Self)
             .map_err(|error| eprintln!("rawr: saves won't restart the program: {error}"))

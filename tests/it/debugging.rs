@@ -1,7 +1,7 @@
 #![cfg(feature = "debugging")]
 use rawr_runtime::{Engine, INT};
 
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::Map;
 
 #[test]

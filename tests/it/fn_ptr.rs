@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{Engine, FnPtr, INT};
 
 /// A function item is a value, as in Rust: it can be bound to a local and

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawr::package::{Cells, Graph};
+use rawr_package::{Cells, Graph};
 use rawr_resolve::project;
 
 /// The parse cells directory of the program `target` selects.

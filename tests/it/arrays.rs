@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_resolve::compile;
 use rawr_runtime::{Array, Dynamic, Engine, INT};
 use std::iter::FromIterator;

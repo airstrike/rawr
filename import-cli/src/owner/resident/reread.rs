@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rawr::reload::source;
 use rawr_cli::color;
 use rawr_import::process::resident;
+use rawr_package::reload::source;
 
 use super::{Attempt, Respawn, Watched};
 
@@ -28,7 +28,7 @@ pub struct Base {
 impl Base {
     /// The base of `snapshot`, of the program `graph` loaded.
     #[must_use]
-    pub fn new(snapshot: source::Snapshot, graph: &rawr::package::Graph) -> Self {
+    pub fn new(snapshot: source::Snapshot, graph: &rawr_package::Graph) -> Self {
         Self {
             snapshot,
             sources: graph

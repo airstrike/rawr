@@ -35,17 +35,14 @@ fn copy(name: &str, into: &Path) -> PathBuf {
     root
 }
 
-fn graph(
-    root: &Path,
-    cells: Option<&rawr::package::Cells>,
-) -> Result<rawr::package::Graph, String> {
+fn graph(root: &Path, cells: Option<&rawr_package::Cells>) -> Result<rawr_package::Graph, String> {
     let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target = rawr_resolve::project::Target::discover(root, &mut answers)
         .map_err(|error| error.to_string())?;
     let engine = rawr_runtime::Engine::new();
     match cells {
-        Some(cells) => rawr::package::Graph::load_with_cells(&engine, &target, cells, &mut answers),
-        None => rawr::package::Graph::load(&engine, &target, &mut answers),
+        Some(cells) => rawr_package::Graph::load_with_cells(&engine, &target, cells, &mut answers),
+        None => rawr_package::Graph::load(&engine, &target, &mut answers),
     }
     .map_err(|error| error.to_string())
 }
@@ -219,7 +216,7 @@ fn an_unmarked_root_that_declares_a_marked_module_is_a_project() {
     assert!(!rawr.contains("ball.advance"), "{rawr}");
     let package = graph.entry_package();
     assert_eq!(
-        package.native_root().map(rawr::package::RustModule::path),
+        package.native_root().map(rawr_package::RustModule::path),
         Some(root.join("src/main.rs").as_path())
     );
     assert_eq!(package.rust_modules().len(), 1);
@@ -385,7 +382,7 @@ fn a_marked_module_of_the_library_runs_from_the_native_binary() {
     let package = graph.entry_package();
     assert_eq!(package.name(), "rs_marker_lib");
     assert_eq!(
-        package.native_root().map(rawr::package::RustModule::path),
+        package.native_root().map(rawr_package::RustModule::path),
         Some(root.join("src/lib.rs").as_path())
     );
     let native = package
@@ -411,7 +408,7 @@ fn a_marked_module_of_the_library_runs_from_the_native_binary() {
     assert!(graph.declares_rust_import());
     let shape = graph.island_shape().unwrap();
     assert_eq!(
-        rawr::package::Shape::default().change(&shape),
+        rawr_package::Shape::default().change(&shape),
         Some("native code can now see `score::Game`".to_owned())
     );
 
@@ -594,7 +591,7 @@ fn a_cargo_script_runs_with_the_marker_after_its_frontmatter() {
 fn a_reload_parses_only_the_file_that_changed() {
     let sandbox = Sandbox::new("marked-cells");
     let root = copy("rs-marker-cart", &sandbox.work());
-    let cells = rawr::package::Cells::new(sandbox.path.join("cells")).remember();
+    let cells = rawr_package::Cells::new(sandbox.path.join("cells")).remember();
 
     graph(&root, Some(&cells)).unwrap();
     assert_eq!((cells.counts().parsed, cells.counts().kept), (2, 0));

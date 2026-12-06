@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{Array, Engine, EvalAltResult, FLOAT};
 
 pub mod one_fn_module_nested_attr {
@@ -16,7 +16,7 @@ pub mod one_fn_module_nested_attr {
 }
 
 #[test]
-fn one_fn_module_nested_attr_test() -> Result<(), rawr::package::eval::Error> {
+fn one_fn_module_nested_attr_test() -> Result<(), rawr_package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr_runtime::exported_module!(
         crate::test_nested::one_fn_module_nested_attr::advanced_math
@@ -48,7 +48,7 @@ pub mod one_fn_sub_module_nested_attr {
 }
 
 #[test]
-fn one_fn_sub_module_nested_attr_test() -> Result<(), rawr::package::eval::Error> {
+fn one_fn_sub_module_nested_attr_test() -> Result<(), rawr_package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr_runtime::exported_module!(
         crate::test_nested::one_fn_sub_module_nested_attr::advanced_math
@@ -126,7 +126,7 @@ mod export_nested_by_prefix {
 }
 
 #[test]
-fn export_nested_by_prefix_test() -> Result<(), rawr::package::eval::Error> {
+fn export_nested_by_prefix_test() -> Result<(), rawr_package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr_runtime::exported_module!(crate::test_nested::export_nested_by_prefix::my_adds);
     engine.register_static_module("Math::Advanced", m.into());

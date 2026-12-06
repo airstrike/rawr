@@ -671,130 +671,7 @@ pub type Locate = dyn Fn(Position) -> Option<(String, usize)> + Send + Sync;
 struct Placed {
     locate: Box<Locate>,
     program: Option<Program>,
-    snapshot: Option<crate::package::snapshot::Snapshot>,
-}
-
-/// A compiled program's entry source and the compiler's positions, which
-/// place a step of the lowered program in its file and line, and a panic
-/// at its place.
-pub struct Located {
-    entry: rawr_runtime::diagnostic::Source,
-    positions: Arc<crate::program::Positions>,
-    /// The files it was compiled from, when a debugger was registered.
-    snapshot: Option<crate::package::snapshot::Snapshot>,
-    /// The parses it compiled from, when its compiler kept them and a
-    /// debugger was registered: code evaluated in it reads them.
-    parses: Option<crate::package::Parses>,
-    /// The native metadata the compile that placed it lowered against,
-    /// which code evaluated in it compiles against too.
-    #[cfg(feature = "rust-import")]
-    native: Option<crate::package::import::runner::account::Native>,
-}
-
-impl Located {
-    // Only a runner's compiler, a rust-import build, keeps one.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) fn new(
-        entry: rawr_runtime::diagnostic::Source,
-        positions: crate::program::Positions,
-    ) -> Self {
-        Self {
-            entry,
-            positions: Arc::new(positions),
-            snapshot: None,
-            parses: None,
-            #[cfg(feature = "rust-import")]
-            native: None,
-        }
-    }
-
-    /// It compiled against `native`, its compiler's native metadata.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn with_native(
-        self,
-        native: Option<crate::package::import::runner::account::Native>,
-    ) -> Self {
-        Self { native, ..self }
-    }
-
-    /// It compiled from `snapshot`, reading `parses`.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) fn with_snapshot(
-        self,
-        snapshot: crate::package::snapshot::Snapshot,
-        parses: Option<crate::package::Parses>,
-    ) -> Self {
-        Self {
-            snapshot: Some(snapshot),
-            parses,
-            ..self
-        }
-    }
-
-    /// The program's entry source.
-    #[must_use]
-    pub const fn entry(&self) -> &rawr_runtime::diagnostic::Source {
-        &self.entry
-    }
-
-    /// The compiler's positions, which place a step of the lowered
-    /// program in its files.
-    #[must_use]
-    pub const fn positions(&self) -> &Arc<crate::program::Positions> {
-        &self.positions
-    }
-
-    /// The files it was compiled from, when a debugger was registered.
-    #[must_use]
-    pub const fn snapshot(&self) -> Option<&crate::package::snapshot::Snapshot> {
-        self.snapshot.as_ref()
-    }
-
-    /// The parses it compiled from, when its compiler kept them and a
-    /// debugger was registered.
-    #[must_use]
-    pub const fn parses(&self) -> Option<&crate::package::Parses> {
-        self.parses.as_ref()
-    }
-
-    /// The compiler code evaluated in this program compiles with: `engine`,
-    /// the engine a pause runs on, lending the native metadata the compile
-    /// that placed it lowered against (D1174.2).
-    #[must_use]
-    pub fn compiler<'engine>(
-        &'engine self,
-        engine: &'engine rawr_runtime::Engine,
-    ) -> crate::package::Compiler<'engine> {
-        let compiler = crate::package::Compiler::new(engine);
-        #[cfg(feature = "rust-import")]
-        let compiler = compiler.lending(self.native.as_ref());
-        compiler
-    }
-
-    /// The file and line of the program's statement at `position` in the
-    /// lowered program, or `None` in code the compiler wrote around or
-    /// among the program's statements.
-    #[must_use]
-    pub fn line(&self, position: Position) -> Option<(String, usize)> {
-        let (file, span) = self.positions.locate_statement(&self.entry, position)?;
-        Some((file.identity().to_owned(), span.start().line()?))
-    }
-
-    /// The report of `error`, a run-time failure of the program, at its
-    /// place in the program's files, named by `name`; at the entry's alone
-    /// in code the compiler wrote.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) fn report(
-        &self,
-        error: &EvalAltResult,
-        name: impl Fn(&rawr_runtime::diagnostic::Source) -> rawr_runtime::diagnostic::Source,
-    ) -> Option<rawr_runtime::diagnostic::Report> {
-        let (file, span) = match self.positions.locate(&self.entry, error) {
-            Some((file, span)) => (file, Some(span)),
-            None => (&self.entry, None),
-        };
-        rawr_runtime::diagnostic::Report::from_evaluation_located(name(file), span, error).ok()
-    }
+    snapshot: Option<rawr_package::snapshot::Snapshot>,
 }
 
 struct Request {
@@ -1363,7 +1240,11 @@ impl Inspector {
     /// hosted inspector reads lines from the files it compiled from, and
     /// its breakpoints move to it. The locator reads `located`'s sources
     /// from the socket's threads.
-    pub fn compiled_from(&self, located: &Arc<Located>, ast: &rawr_runtime::AST) {
+    pub fn compiled_from(
+        &self,
+        located: &Arc<rawr_package::inspect::Located>,
+        ast: &rawr_runtime::AST,
+    ) {
         let lines = Arc::clone(located);
         self.generation(
             Placed {
@@ -2590,7 +2471,7 @@ mod tests {
                 Ok(rawr_runtime::debugger::DebuggerCommand::StepInto)
             },
         );
-        crate::package::Compiler::new(&engine)
+        rawr_package::Compiler::new(&engine)
             .eval::<i64>(source)
             .unwrap_or_else(|error| panic!("{error}"));
         seen.lock().unwrap().clone()
@@ -2771,7 +2652,7 @@ mod tests {
         let printing = Arc::clone(&printed);
         let mut engine = rawr_runtime::Engine::new();
         engine.on_output(move |_, text| printing.lock().unwrap().push_str(text));
-        crate::package::Compiler::new(&engine)
+        rawr_package::Compiler::new(&engine)
             .eval::<i64>(PLAYERS)
             .unwrap_or_else(|error| panic!("{error}"));
         let players = "{\"ann\": Player { score: 3, level: 1, tags: [\"new\"] }}";
@@ -2974,7 +2855,7 @@ mod tests {
                 );
             }
             let before = COPIES.load(Ordering::Relaxed);
-            crate::package::Compiler::new(&engine)
+            rawr_package::Compiler::new(&engine)
                 .run("pub fn run() { let c = counted(); touch(c); touch(counted()); } run()")
                 .unwrap_or_else(|error| panic!("{error}"));
             COPIES.load(Ordering::Relaxed) - before
@@ -3059,7 +2940,7 @@ mod tests {
             let going = Arc::clone(going);
             engine.register_fn("going", move || going.load(Ordering::Acquire));
             inspector.attach(&mut engine);
-            let ast = crate::package::Compiler::new(&engine)
+            let ast = rawr_package::Compiler::new(&engine)
                 .compile(CALLED)
                 .unwrap_or_else(|error| panic!("{error}"));
             inspector.locate_with(|position| Some(("main.rs".to_owned(), position.line()?)));
@@ -3241,7 +3122,7 @@ mod tests {
         inspector.prepare(&mut engine);
         let engine: &'static rawr_runtime::Engine = Box::leak(Box::new(engine));
         let ast: &'static rawr_runtime::AST = Box::leak(Box::new(
-            crate::package::Compiler::new(engine)
+            rawr_package::Compiler::new(engine)
                 .compile(RUNNING)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3316,7 +3197,7 @@ mod tests {
         inspector.prepare(&mut engine);
         let engine: &'static rawr_runtime::Engine = Box::leak(Box::new(engine));
         let ast: &'static rawr_runtime::AST = Box::leak(Box::new(
-            crate::package::Compiler::new(engine)
+            rawr_package::Compiler::new(engine)
                 .compile(KEEPING)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3545,7 +3426,7 @@ mod tests {
             if let Some(inspector) = inspector {
                 inspector.attach(&mut engine);
             }
-            let ast = crate::package::Compiler::new(&engine)
+            let ast = rawr_package::Compiler::new(&engine)
                 .compile(TICK)
                 .unwrap_or_else(|error| panic!("{error}"));
             (engine, ast)
@@ -3600,7 +3481,7 @@ mod tests {
         inspector.prepare(&mut engine);
         let engine: &'static rawr_runtime::Engine = Box::leak(Box::new(engine));
         let ast: &'static rawr_runtime::AST = Box::leak(Box::new(
-            crate::package::Compiler::new(engine)
+            rawr_package::Compiler::new(engine)
                 .compile(TICK)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3709,7 +3590,7 @@ mod tests {
         inspector.attach(&mut engine);
         // Compiled as a runner compiles: its steps placed by the compiler's
         // positions, in the file written above.
-        let executable = crate::package::Compiler::new(&engine)
+        let executable = rawr_package::Compiler::new(&engine)
             .compile_executable(source)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();
@@ -3760,7 +3641,7 @@ mod tests {
         inspector.attach(&mut engine);
         let path = file.to_string_lossy().into_owned();
         let compile = |source: &str| {
-            let executable = crate::package::Compiler::new(&engine)
+            let executable = rawr_package::Compiler::new(&engine)
                 .compile_executable(source)
                 .unwrap_or_else(|error| panic!("{error}"));
             let located = executable.located().unwrap();
@@ -3927,7 +3808,7 @@ mod tests {
         let going = Arc::clone(going);
         engine.register_fn("going", move || going.load(Ordering::Acquire));
         inspector.attach(&mut engine);
-        let executable = crate::package::Compiler::new(&engine)
+        let executable = rawr_package::Compiler::new(&engine)
             .compile_executable(LOOPING)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();
@@ -4213,7 +4094,7 @@ mod tests {
             let _ = arrive.lock().unwrap().send(n);
         });
         inspector.attach(&mut engine);
-        let executable = crate::package::Compiler::new(&engine)
+        let executable = rawr_package::Compiler::new(&engine)
             .compile_executable(ONCE)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();

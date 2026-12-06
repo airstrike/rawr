@@ -36,7 +36,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::package::snapshot::Snapshot;
+use rawr_package::snapshot::Snapshot;
 use rawr_resolve::splice::{self, Spliced};
 use rawr_runtime::ast::{ASTNode, Expr, Stmt};
 use rawr_runtime::diagnostic::{self, Report, Source};
@@ -53,13 +53,13 @@ const IDENTITY: &str = "<eval>";
 pub struct Program {
     snapshot: Snapshot,
     entry: Source,
-    positions: Arc<crate::program::Positions>,
+    positions: Arc<rawr_package::program::Positions>,
     /// Read for each file the code isn't written into, which then isn't
     /// parsed again; nothing an evaluation does is kept in them.
-    parses: Option<crate::package::Parses>,
+    parses: Option<rawr_package::Parses>,
     /// The compile that placed the program, when one did: code evaluated
     /// in it compiles against the native metadata that compile lent.
-    located: Option<Arc<crate::inspect::Located>>,
+    located: Option<Arc<rawr_package::inspect::Located>>,
 }
 
 impl Program {
@@ -69,7 +69,7 @@ impl Program {
     pub const fn new(
         snapshot: Snapshot,
         entry: Source,
-        positions: Arc<crate::program::Positions>,
+        positions: Arc<rawr_package::program::Positions>,
     ) -> Self {
         Self {
             snapshot,
@@ -83,7 +83,7 @@ impl Program {
     /// The program `located` places, when it kept the files it compiled
     /// from (#490).
     #[must_use]
-    pub fn of(located: &Arc<crate::inspect::Located>) -> Option<Self> {
+    pub fn of(located: &Arc<rawr_package::inspect::Located>) -> Option<Self> {
         let program = Self::from_located(located, located.snapshot()?.clone());
         Some(program.reading(located.parses().cloned()))
     }
@@ -92,7 +92,7 @@ impl Program {
     /// files of a generation compiled before a debugger was registered,
     /// which the host kept beside it (#2308).
     #[must_use]
-    pub fn from_located(located: &Arc<crate::inspect::Located>, snapshot: Snapshot) -> Self {
+    pub fn from_located(located: &Arc<rawr_package::inspect::Located>, snapshot: Snapshot) -> Self {
         Self::new(
             snapshot,
             located.entry().clone(),
@@ -108,13 +108,13 @@ impl Program {
 
     /// The program, which compiled from `parses`.
     #[must_use]
-    pub(crate) fn reading(self, parses: Option<crate::package::Parses>) -> Self {
+    pub(crate) fn reading(self, parses: Option<rawr_package::Parses>) -> Self {
         Self { parses, ..self }
     }
 
     /// The program, which `located` placed.
     #[must_use]
-    pub(crate) fn with_located(self, located: Arc<crate::inspect::Located>) -> Self {
+    pub(crate) fn with_located(self, located: Arc<rawr_package::inspect::Located>) -> Self {
         Self {
             located: Some(located),
             ..self
@@ -124,10 +124,10 @@ impl Program {
     /// The compiler code evaluated in the program compiles with: `engine`,
     /// the engine it runs on, lending the native metadata the program
     /// compiled against.
-    fn compiler<'a>(&'a self, engine: &'a rawr_runtime::Engine) -> crate::package::Compiler<'a> {
+    fn compiler<'a>(&'a self, engine: &'a rawr_runtime::Engine) -> rawr_package::Compiler<'a> {
         match &self.located {
             Some(located) => located.compiler(engine),
-            None => crate::package::Compiler::new(engine),
+            None => rawr_package::Compiler::new(engine),
         }
     }
 }
@@ -663,7 +663,7 @@ mod tests {
     fn evaluated_on(
         mut engine: rawr_runtime::Engine,
         #[cfg(feature = "rust-import")] native: Option<
-            crate::package::import::runner::account::Native,
+            rawr_package::import::runner::account::Native,
         >,
         program: &str,
         at: (usize, usize),
@@ -674,14 +674,14 @@ mod tests {
         #[cfg(feature = "rust-import")]
         let (engine, owner) = match native {
             Some(native) => {
-                let owner = crate::package::import::resident::Owner::new(engine, native);
+                let owner = rawr_package::import::resident::Owner::new(engine, native);
                 (owner.engine().clone(), Some(owner))
             }
             None => (rawr_runtime::Shared::new(engine), None),
         };
         #[cfg(not(feature = "rust-import"))]
         let engine = rawr_runtime::Shared::new(engine);
-        let compiler = crate::package::Compiler::new(&engine);
+        let compiler = rawr_package::Compiler::new(&engine);
         #[cfg(feature = "rust-import")]
         let compiler = owner.as_ref().map_or(compiler, |owner| owner.compiler());
         let (ast, positions) = compiler
@@ -1109,7 +1109,7 @@ fn main() {
 }
 ";
         let (answers, printed) = evaluated_on(
-            crate::package::compile::captured::fixtures::compiler(),
+            rawr_package::compile::captured::fixtures::compiler(),
             Some(echo_native()),
             program,
             (6, 0),
@@ -1131,7 +1131,7 @@ fn main() {
     /// A runner's native account whose build was compiled with one use of
     /// a crate, `native::echo::<i64>`: its carrier covers that use alone.
     #[cfg(feature = "rust-import")]
-    fn echo_native() -> crate::package::import::runner::account::Native {
+    fn echo_native() -> rawr_package::import::runner::account::Native {
         use rawr_import::classify::representability::convert::{Builtin, Type};
         use rawr_import::runner::manifest::{self, coverage};
         let selector = echo();
@@ -1145,7 +1145,7 @@ fn main() {
             impls: &[],
         };
         let carrier = manifest::carrier_fixture_covering(&[([42; 32], [43; 32], 1)], &[(0, used)]);
-        crate::package::import::runner::account::Native::transform(
+        rawr_package::import::runner::account::Native::transform(
             manifest::Carrier::transform(&carrier).expect("the fixture's carrier reads"),
         )
     }
@@ -1161,10 +1161,10 @@ fn main() {
         line: usize,
         codes: &[&str],
     ) -> (Vec<Value>, String) {
-        use crate::package::compile::captured::fixtures::native_facade;
         use rawr_import::classify::representability::convert::{Builtin, Type};
+        use rawr_package::compile::captured::fixtures::native_facade;
         let probe = Probe::register(&mut engine, (line, 0), codes);
-        let owner = crate::package::import::resident::Owner::new(engine, echo_native());
+        let owner = rawr_package::import::resident::Owner::new(engine, echo_native());
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
         let (candidate, ast) = owner
             .compiler()
@@ -1220,7 +1220,7 @@ fn main() {
     #[test]
     fn code_calls_a_crates_item_through_the_runners_bindings() {
         let (answers, printed) = evaluated_in_runner(
-            crate::package::compile::captured::fixtures::compiler(),
+            rawr_package::compile::captured::fixtures::compiler(),
             ECHOED,
             4,
             &["native::echo(count) + 1"],
@@ -1259,8 +1259,8 @@ fn main() {
     #[cfg(feature = "rust-import")]
     #[test]
     fn code_reading_a_field_the_program_never_reads_is_refused_before_it_runs() {
-        let mut engine = crate::package::compile::captured::fixtures::compiler();
-        crate::package::compile::captured::fixtures::structure(&mut engine);
+        let mut engine = rawr_package::compile::captured::fixtures::compiler();
+        rawr_package::compile::captured::fixtures::structure(&mut engine);
         let (answers, printed) = evaluated_in_runner(
             engine,
             ECHOED,
@@ -1276,8 +1276,8 @@ fn main() {
     #[cfg(feature = "rust-import")]
     #[test]
     fn a_refused_field_read_names_the_whole_read() {
-        let mut engine = crate::package::compile::captured::fixtures::compiler();
-        crate::package::compile::captured::fixtures::structure(&mut engine);
+        let mut engine = rawr_package::compile::captured::fixtures::compiler();
+        rawr_package::compile::captured::fixtures::structure(&mut engine);
         let (answers, printed) = evaluated_in_runner(
             engine,
             ECHOED,
@@ -1301,7 +1301,7 @@ fn main() {
     #[test]
     fn code_calling_a_generic_at_a_type_the_build_lacks_is_refused_before_it_runs() {
         let (answers, printed) = evaluated_in_runner(
-            crate::package::compile::captured::fixtures::compiler(),
+            rawr_package::compile::captured::fixtures::compiler(),
             ECHOED,
             4,
             &["count += 1; native::echo(true)"],

@@ -14,7 +14,7 @@ use rawr::play::deadline;
 use rawr_runtime::{CallFnOptions, Dynamic, Engine, Scope};
 
 use crate::{Limits, PlayError, SOURCE_NAME};
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 pub use rawr_snippet::plain::program;
 use rawr_snippet::plain::quiet_program;
 

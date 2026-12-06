@@ -41,8 +41,7 @@ pub use outcome::Outcome;
 pub use program::{Program, Reloader};
 pub use runner::set;
 
-use crate::package;
-use crate::package::import::resident;
+use rawr_package::import::resident;
 use rawr_runtime::host::facade::Definition;
 use rawr_runtime::host::runtime::Registry;
 use rawr_runtime::{host, Access};
@@ -214,8 +213,8 @@ pub fn package_files(path: &Path) -> Result<Vec<(PathBuf, Box<str>)>, Error> {
 /// [`Error::Uncovered`], at the place the program makes it.
 fn compile(
     owner: &resident::Owner,
-    snapshot: &package::snapshot::Snapshot,
-) -> Result<crate::reload::Candidate, Error> {
+    snapshot: &rawr_package::snapshot::Snapshot,
+) -> Result<rawr_package::reload::Candidate, Error> {
     match owner
         .covered(snapshot, None, false)
         .map_err(Error::compile)?

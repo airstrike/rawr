@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rawr::reload::source;
 use rawr_cli::color;
 use rawr_import::{process::resident, supervisor::snapshot::attempt::Scope};
+use rawr_package::reload::source;
 
 mod reread;
 
@@ -26,13 +26,13 @@ mod tests;
 #[derive(Clone, Eq, PartialEq)]
 pub struct Manifests(
     Box<[(PathBuf, Box<str>)]>,
-    Option<rawr::package::Shape>,
+    Option<rawr_package::Shape>,
     Option<Box<str>>,
     Option<Arc<rawr_import::uses::Uses>>,
 );
 
 impl Manifests {
-    pub fn from_graph(graph: &rawr::package::Graph) -> Self {
+    pub fn from_graph(graph: &rawr_package::Graph) -> Self {
         Self(
             graph
                 .entry_package()
@@ -58,8 +58,8 @@ impl Manifests {
     /// a build with no record of them, by the shape alone.
     fn native_change(
         &self,
-        shape: &rawr::package::Shape,
-        next: &rawr::package::Shape,
+        shape: &rawr_package::Shape,
+        next: &rawr_package::Shape,
     ) -> Option<String> {
         match &self.3 {
             Some(uses) => shape.used_change(next, uses),
@@ -417,14 +417,14 @@ pub(super) struct Work {
 
 impl Work {
     /// What this process has done so far, its parses through `cells`.
-    pub(super) fn now(cells: &rawr::package::Cells) -> Self {
+    pub(super) fn now(cells: &rawr_package::Cells) -> Self {
         Self {
             parsed: cells.counts().parsed,
             api: rawr_import::progress::work(),
             registered: rawr_runtime::Engine::registered_facades(),
             roots: rawr_watch::derived_roots(),
-            compared: rawr::package::compare_reads(),
-            loads: rawr::package::Graph::loads(),
+            compared: rawr_package::compare_reads(),
+            loads: rawr_package::Graph::loads(),
             resolved: rawr_import::location::resolutions(),
         }
     }
@@ -438,14 +438,14 @@ impl Work {
         }
         rawr_import::process::say(format_args!(
             "rawr-import: a save compare-read {} copies, loaded the program {} times, resolved the Rawr directory {} times",
-            rawr::package::compare_reads() - self.compared,
-            rawr::package::Graph::loads() - self.loads,
+            rawr_package::compare_reads() - self.compared,
+            rawr_package::Graph::loads() - self.loads,
             rawr_import::location::resolutions() - self.resolved,
         ));
     }
 
     /// With `RAWR_VERBOSE`, say what the save since `self` did.
-    pub(super) fn tell(self, cells: &rawr::package::Cells) {
+    pub(super) fn tell(self, cells: &rawr_package::Cells) {
         if !rawr_cli::cells::verbose() {
             return;
         }
@@ -472,7 +472,7 @@ pub(super) enum Attempt {
     Prepare(
         Option<rawr_watch::StagedInputs>,
         Reason,
-        Box<rawr::package::Graph>,
+        Box<rawr_package::Graph>,
     ),
     /// The running program can't take the save, for this reason (D553.6):
     /// it restarts from the save, with no preparation first, and the save's
@@ -534,7 +534,7 @@ pub(super) fn attempt(
     watched: &mut Watched,
     scope: &Scope,
     parser: &rawr_runtime::Engine,
-    cells: &rawr::package::Cells,
+    cells: &rawr_package::Cells,
     answers: &mut rawr_resolve::project::cargo::Answers,
     diagnostic: &rawr_runtime::diagnostic::Source,
 ) -> Result<Attempt, rawr_runtime::diagnostic::Report> {
@@ -564,7 +564,7 @@ pub(super) fn attempt(
     };
     let capture = (|| {
         let mut load = || {
-            rawr::package::Graph::load_with_cells(parser, target, cells, answers)
+            rawr_package::Graph::load_with_cells(parser, target, cells, answers)
                 .map_err(|error| crate::report::package(&error, diagnostic.clone()))
         };
         let mut graph = load()?;

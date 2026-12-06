@@ -80,19 +80,19 @@ enum Filter {
     /// watcher restarts the program at each relevant save. A save is
     /// source-only when every path it names is either no input or a Rawr
     /// source with no input or recursive root beneath it.
-    Graph(rawr::reload::source::Inputs),
+    Graph(rawr_package::reload::source::Inputs),
     Direct(Direct),
 }
 
 struct Direct {
-    current: Arc<rawr::reload::source::Inputs>,
+    current: Arc<rawr_package::reload::source::Inputs>,
     staged: Vec<DirectEntry>,
     next: u64,
 }
 
 struct DirectEntry {
     stamp: u64,
-    inputs: Arc<rawr::reload::source::Inputs>,
+    inputs: Arc<rawr_package::reload::source::Inputs>,
     /// Whether the filter held these inputs already when they were staged:
     /// otherwise they registered roots a withdrawal retires.
     held: Held,
@@ -162,7 +162,10 @@ impl Held {
 
 impl Adapter {
     /// Open a raw watcher over one generation's exact resolved graph inputs.
-    pub fn open(graph: &rawr::reload::source::Graph, debounce: Duration) -> Result<Self, Error> {
+    pub fn open(
+        graph: &rawr_package::reload::source::Graph,
+        debounce: Duration,
+    ) -> Result<Self, Error> {
         Self::with_filter(Filter::graph(graph), debounce, true)
     }
 
@@ -170,7 +173,7 @@ impl Adapter {
     /// input union. Replacements update this filter only after all new watcher
     /// roots have registered successfully.
     pub fn open_inputs(
-        inputs: rawr::reload::source::Inputs,
+        inputs: rawr_package::reload::source::Inputs,
         debounce: Duration,
     ) -> Result<Self, Error> {
         Self::with_filter(Filter::direct(inputs), debounce, true)
@@ -178,14 +181,17 @@ impl Adapter {
 
     /// Open a watcher whose native callbacks are disabled for deterministic tests.
     #[cfg(feature = "manual")]
-    pub fn manual(graph: &rawr::reload::source::Graph, debounce: Duration) -> Result<Self, Error> {
+    pub fn manual(
+        graph: &rawr_package::reload::source::Graph,
+        debounce: Duration,
+    ) -> Result<Self, Error> {
         Self::with_filter(Filter::graph(graph), debounce, false)
     }
 
     /// Open a direct input filter with deterministic callback delivery for tests.
     #[cfg(feature = "manual")]
     pub fn manual_inputs(
-        inputs: rawr::reload::source::Inputs,
+        inputs: rawr_package::reload::source::Inputs,
         debounce: Duration,
     ) -> Result<Self, Error> {
         Self::with_filter(Filter::direct(inputs), debounce, false)
@@ -481,7 +487,7 @@ impl Adapter {
     /// save that changes only a source's text stages no root (#1604).
     pub fn prepare_inputs(
         &mut self,
-        inputs: impl Into<Arc<rawr::reload::source::Inputs>>,
+        inputs: impl Into<Arc<rawr_package::reload::source::Inputs>>,
     ) -> Result<StagedInputs, Error> {
         let inputs = inputs.into();
         let (stamp, held) = self.filter.stage(Arc::clone(&inputs))?;
@@ -525,7 +531,7 @@ impl Adapter {
 
     /// Register a successor over the full transport union while retaining the
     /// incumbent. No registration occurs when the union is unchanged.
-    fn prepare(&mut self, inputs: &rawr::reload::source::Inputs) -> Result<(), Error> {
+    fn prepare(&mut self, inputs: &rawr_package::reload::source::Inputs) -> Result<(), Error> {
         let result = (|| {
             let mut wanted = Wanted::default();
             wanted.add(inputs);
@@ -729,7 +735,7 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn add(&mut self, inputs: &rawr::reload::source::Inputs) {
+    fn add(&mut self, inputs: &rawr_package::reload::source::Inputs) {
         self.add_paths(inputs.paths(), inputs.trees(), inputs.unwatched());
     }
 
@@ -857,7 +863,7 @@ fn existing_directory(path: &Path) -> Result<PathBuf, Error> {
 /// Whether a graph filter's `inputs` give `path` only a Rawr source role:
 /// it is an input, a source alone, and no input or recursive root lies
 /// beneath it.
-fn graph_source_only(inputs: &rawr::reload::source::Inputs, path: &Path) -> bool {
+fn graph_source_only(inputs: &rawr_package::reload::source::Inputs, path: &Path) -> bool {
     inputs.contains(path)
         && inputs.is_source_only(path)
         && !inputs
@@ -868,12 +874,12 @@ fn graph_source_only(inputs: &rawr::reload::source::Inputs, path: &Path) -> bool
 }
 
 impl Filter {
-    fn graph(graph: &rawr::reload::source::Graph) -> Self {
-        let inputs = rawr::reload::source::Inputs::from_graph(graph);
+    fn graph(graph: &rawr_package::reload::source::Graph) -> Self {
+        let inputs = rawr_package::reload::source::Inputs::from_graph(graph);
         Self::Graph(inputs)
     }
 
-    fn direct(inputs: rawr::reload::source::Inputs) -> Self {
+    fn direct(inputs: rawr_package::reload::source::Inputs) -> Self {
         Self::Direct(Direct {
             current: Arc::new(inputs),
             staged: Vec::new(),
@@ -1029,7 +1035,10 @@ impl Filter {
     /// Stage `inputs`, and say whether the filter held these inputs
     /// already, the very ones current or staged or the current ones' equal,
     /// whose roots then stand.
-    fn stage(&mut self, inputs: Arc<rawr::reload::source::Inputs>) -> Result<(u64, Held), Error> {
+    fn stage(
+        &mut self,
+        inputs: Arc<rawr_package::reload::source::Inputs>,
+    ) -> Result<(u64, Held), Error> {
         let Self::Direct(state) = self else {
             return Err(Error::FixedFilter);
         };
@@ -1401,7 +1410,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
-        let native = rawr::reload::source::Inputs::imported([
+        let native = rawr_package::reload::source::Inputs::imported([
             Watch::Tree(root.clone()),
             Watch::Exact(root.join("Cargo.toml")),
             Watch::Exact(target.join("rawr/crate/src/main.rs")),
@@ -1523,7 +1532,7 @@ mod tests {
         fs::create_dir_all(target.join("debug")).unwrap();
         let notes = app.join("src/notes.txt");
         fs::write(&notes, "\n").unwrap();
-        let native = rawr::reload::source::Inputs::imported(
+        let native = rawr_package::reload::source::Inputs::imported(
             written
                 .iter()
                 .cloned()
@@ -1675,7 +1684,7 @@ mod tests {
         assert_eq!(adapter.watch.roots.get(&parent), Some(&false));
     }
 
-    fn direct(inputs: rawr::reload::source::Inputs) -> super::Adapter {
+    fn direct(inputs: rawr_package::reload::source::Inputs) -> super::Adapter {
         transport(inputs, false)
     }
 
@@ -2091,7 +2100,7 @@ mod tests {
         assert_eq!(graph.classify(&change), (false, true));
     }
 
-    fn transport(inputs: rawr::reload::source::Inputs, published: bool) -> super::Adapter {
+    fn transport(inputs: rawr_package::reload::source::Inputs, published: bool) -> super::Adapter {
         let filter = if published {
             Filter::Graph(inputs)
         } else {
@@ -2106,7 +2115,7 @@ mod tests {
     struct Fixture {
         root: std::path::PathBuf,
         source: std::path::PathBuf,
-        inputs: rawr::reload::source::Inputs,
+        inputs: rawr_package::reload::source::Inputs,
     }
 
     impl Fixture {
@@ -2122,14 +2131,14 @@ mod tests {
             // the source alone.
             let entry = fs::canonicalize(root.join("src/main.rs")).unwrap();
             let snapshot =
-                rawr::package::snapshot::Snapshot::new(entry.clone(), vec![(entry, MAIN.into())])
+                rawr_package::snapshot::Snapshot::new(entry.clone(), vec![(entry, MAIN.into())])
                     .unwrap();
             let engine = rawr_runtime::Engine::new();
-            let (candidate, _ast) = rawr::package::Compiler::new(&engine)
+            let (candidate, _ast) = rawr_package::Compiler::new(&engine)
                 .compile_package_snapshot_generation_with_top_level(&snapshot, None)
                 .unwrap();
             let source = candidate.source().entry_source().path().to_path_buf();
-            let inputs = rawr::reload::source::Inputs::from_graph(candidate.source());
+            let inputs = rawr_package::reload::source::Inputs::from_graph(candidate.source());
             Self {
                 root,
                 source,

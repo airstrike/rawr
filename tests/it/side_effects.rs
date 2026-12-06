@@ -1,5 +1,5 @@
 //! This test simulates an external command object that is driven by a script.
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{Engine, INT, Output, Scope};
 use std::sync::{Arc, Mutex, RwLock};
 

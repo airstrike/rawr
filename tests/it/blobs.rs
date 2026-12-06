@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{Blob, Dynamic, Engine, INT};
 use std::iter::FromIterator;
 

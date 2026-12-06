@@ -1,7 +1,7 @@
 use rawr_runtime::debugger::{BreakPoint, DebuggerCommand, DebuggerEvent};
 use rawr_runtime::{Dynamic, Engine, EvalAltResult, Position, Scope, INT};
 
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use std::{
     env,
     fs::File,

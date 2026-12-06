@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, INT, Scope};
 
 #[test]
@@ -148,16 +148,16 @@ fn test_call_fn_private() {
 
 #[test]
 fn test_typed_handle() {
-    let script = rawr::Script::new(Engine::new(), "fn calc(x: i64, y: i64, z: i64,) -> i64 { (x + y) * z }").unwrap();
+    let script = rawr_package::Script::new(Engine::new(), "fn calc(x: i64, y: i64, z: i64,) -> i64 { (x + y) * z }").unwrap();
     let calc = script.func::<(INT, INT, INT), INT>("calc").unwrap();
     assert_eq!(calc.call(42, 123, 9).unwrap(), 1485);
 
-    let script = rawr::Script::new(Engine::new(), "pub fn calc(x: i64, y: String, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
+    let script = rawr_package::Script::new(Engine::new(), "pub fn calc(x: i64, y: String, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
     let calc = script.func::<(INT, String, INT), INT>("calc").unwrap();
     assert_eq!(calc.call(42, "hello".into(), 9).unwrap(), 423);
 
     // A `&str` parameter borrows the handle's `String`.
-    let script = rawr::Script::new(Engine::new(), "fn calc(x: i64, y: &str, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
+    let script = rawr_package::Script::new(Engine::new(), "fn calc(x: i64, y: &str, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
     let calc = script.func::<(INT, String, INT), INT>("calc").unwrap();
     assert_eq!(calc.call(42, "hello".into(), 9).unwrap(), 423);
 }

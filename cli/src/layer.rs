@@ -554,8 +554,8 @@ mod tests {
         std::fs::write(&path, source).unwrap();
         let mut answers = rawr_resolve::project::cargo::Answers::new();
         let target = rawr_resolve::project::Target::discover(&path, &mut answers).unwrap();
-        let graph = rawr::package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers)
-            .unwrap();
+        let graph =
+            rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
         std::fs::remove_file(path).unwrap();
         rawr_resolve::layer::Facts::of(&graph.loaded())
     }

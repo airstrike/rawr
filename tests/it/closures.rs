@@ -1,4 +1,4 @@
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::{AST, EvalAltResult};
 use rawr_runtime::{Engine, FnPtr, INT, Scope};
 use std::any::TypeId;

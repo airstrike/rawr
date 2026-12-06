@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 rawr = { path = "..", features = ["rust-import"] }
+rawr-package = { path = "../package", features = ["rust-import"] }
 rawr-runtime = { path = "../runtime" }
 rawr-resolve = { path = "../resolve" }
 rawr-cli = { path = "../cli" }

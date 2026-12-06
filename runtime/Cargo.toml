@@ -12,7 +12,7 @@ readme = "../README.md"
 keywords = ["scripting", "scripting-language", "interpreter", "hot-reload"]
 categories = ["development-tools", "parser-implementations"]
 # Only one rawr-runtime is ever in a build, and its build script hands its
-# digests to rawr's (`DEP_RAWR_RUNTIME_*`).
+# digests to rawr-package's (`DEP_RAWR_RUNTIME_*`).
 links = "rawr_runtime"
 
 [dependencies]

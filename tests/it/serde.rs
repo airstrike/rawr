@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_runtime::Array;
 use rawr_runtime::FLOAT;
 use rawr_runtime::Map;

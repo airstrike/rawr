@@ -1,7 +1,7 @@
 //! `#[rawr_runtime::export]`: an app's struct, methods, fields and free functions,
 //! called from typed scripts through `Engine::compile` and `call_fn`.
 
-use rawr::package::Compiler;
+use rawr_package::Compiler;
 use rawr_resolve::compile;
 use rawr_runtime::{Engine, Exports, Scope};
 
@@ -163,7 +163,7 @@ fn export_unknown_members_read_like_rustc() {
     assert!(error.to_string().starts_with("error[E0599]: no method named `totl` found for `Order` in the current scope"), "{error}");
 
     // `?` in `fn main() -> Result<(), eval::Error>` prints the Debug.
-    let failed: rawr::package::eval::Error = error.clone().into();
+    let failed: rawr_package::eval::Error = error.clone().into();
     assert_eq!(format!("{failed:?}"), error.to_string());
     assert_eq!(failed.to_string(), error.to_string());
 }

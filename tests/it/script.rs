@@ -2,8 +2,8 @@
 //! checked handle, and `Script::reload` swaps every handle to a new program
 //! or keeps the old one.
 
-use rawr::Script;
-use rawr::package::Compiler;
+use rawr_package::Compiler;
+use rawr_package::Script;
 use rawr_runtime::{Engine, Exports};
 use std::path::PathBuf;
 
@@ -26,7 +26,7 @@ fn coffee() -> Transaction {
     Transaction { payee: "Blue Bottle".into(), amount: -4.5 }
 }
 
-fn failure<T>(result: Result<T, rawr::package::eval::Error>) -> String {
+fn failure<T>(result: Result<T, rawr_package::eval::Error>) -> String {
     match result {
         Ok(_) => panic!("expected an error"),
         Err(error) => error.to_string(),

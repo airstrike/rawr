@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rawr::package::Cells;
+use rawr_package::Cells;
 use rawr_resolve::layer::{Claims, Sheet};
 use rawr_resolve::project;
 use rawr_runtime::{diagnostic, CallFnOptions, Dynamic, Engine, Scope};
@@ -17,7 +17,7 @@ pub struct Loaded {
     /// The discovered target.
     pub target: project::Target,
     /// The program's package graph.
-    pub graph: rawr::package::Graph,
+    pub graph: rawr_package::Graph,
     /// Its facts, one cell per source.
     pub sheet: Sheet,
     /// The parse cells it was loaded through.
@@ -84,7 +84,7 @@ pub fn load(
         crate::cargo::settle(package.manifest());
     }
     let cells = Cells::new(build.cells(&target));
-    let graph = rawr::package::Graph::load_with_cells(&build.parser(), &target, &cells, answers)
+    let graph = rawr_package::Graph::load_with_cells(&build.parser(), &target, &cells, answers)
         .map_err(|error| compile_report(&error, &target))?;
     let mut sheet = Sheet::default();
     sheet.update(&graph.loaded());
@@ -120,7 +120,7 @@ impl Session {
     }
 
     /// Whether this session still serves this reload's load.
-    pub fn judge(&mut self, graph: &rawr::package::Graph) -> Result<(), diagnostic::Report> {
+    pub fn judge(&mut self, graph: &rawr_package::Graph) -> Result<(), diagnostic::Report> {
         if self.sheet.update(&graph.loaded()).changed {
             self.verdict = if self.claims.claim(self.sheet.facts()) {
                 Ok(())
@@ -167,7 +167,7 @@ pub fn engine(build: Build) -> Engine {
 
 /// Compile a base program; the source path checked.
 pub fn check(loaded: Loaded) -> Result<PathBuf, diagnostic::Report> {
-    rawr::package::Compiler::new(&engine(Build::Program))
+    rawr_package::Compiler::new(&engine(Build::Program))
         .compile_package(loaded.graph)
         .map_err(|error| compile_report(&error, &loaded.target))?;
     Ok(loaded.target.source().path().to_path_buf())
@@ -202,11 +202,11 @@ pub fn run(loaded: Loaded) -> Result<rawr_runtime::program::Termination, Failed>
     // Code evaluated at a pause compiles into the program as it was read
     // (#490).
     let snapshot = served.as_ref().and_then(|_| {
-        rawr::package::snapshot::Snapshot::of(&graph)
+        rawr_package::snapshot::Snapshot::of(&graph)
             .map_err(|error| eprintln!("rawr: code can't be evaluated in this run: {error}"))
             .ok()
     });
-    let (ast, main, positions) = rawr::package::Compiler::new(engine)
+    let (ast, main, positions) = rawr_package::Compiler::new(engine)
         .compile_package_with_positions(graph)
         .map_err(|error| Failed::Compile(compile_report(&error, target)))?;
     let ast = std::sync::Arc::new(ast);
@@ -259,7 +259,7 @@ pub fn run(loaded: Loaded) -> Result<rawr_runtime::program::Termination, Failed>
 /// Locate a panic on any of the program's threads as [`located`] does.
 pub(crate) fn locate_panics(
     target: &project::Target,
-    positions: &std::sync::Arc<rawr::program::Positions>,
+    positions: &std::sync::Arc<rawr_package::program::Positions>,
 ) {
     let target = target.clone();
     let positions = std::sync::Arc::clone(positions);
@@ -272,7 +272,7 @@ pub(crate) fn locate_panics(
 pub(crate) fn located(
     error: &rawr_runtime::EvalAltResult,
     target: &project::Target,
-    positions: &rawr::program::Positions,
+    positions: &rawr_package::program::Positions,
 ) -> diagnostic::Report {
     let Some(entry) = source(target) else {
         return diagnostic::Report::from_evaluation(None, error)
@@ -387,7 +387,7 @@ pub(crate) fn cargo_path<'a>(path: &'a Path, target: &project::Target) -> Option
 }
 
 pub(crate) fn compile_report(
-    error: &rawr::package::Error,
+    error: &rawr_package::Error,
     target: &project::Target,
 ) -> diagnostic::Report {
     error.report().unwrap_or_else(|report_error| {

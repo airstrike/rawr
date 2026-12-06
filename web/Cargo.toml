@@ -17,7 +17,7 @@ console_error_panic_hook = "0.1.7"
 # rawr's hash maps seed from getrandom, which takes the page's crypto in a browser.
 getrandom = { version = "0.3", features = ["wasm_js"] }
 js-sys = "0.3.105"
-rawr = { path = ".." }
+rawr-package = { path = "../package" }
 rawr-runtime = { path = "../runtime" }
 rawr-resolve = { path = "../resolve" }
 # How a snippet becomes a program, shared with rawr-play.
