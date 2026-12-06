@@ -65,7 +65,7 @@ pub(super) fn build<B>(
     let chain = manifest
         .chain
         .as_ref()
-        .or_else(|| manifest.profile.node_chain())
+        .or_else(|| manifest.profile.chain())
         .cloned()
         .ok_or(node::Error::State(
             "cached runner build lost its generated-profile parent",
@@ -135,13 +135,9 @@ pub(super) fn replay_hot<B>(
     manifest: &mut super::super::Manifest<super::super::Generated, B>,
     live: &super::super::Manifest<super::super::Built, B>,
 ) -> Result<node::read_set::Prepared, node::Error> {
-    let chain = manifest
-        .profile
-        .node_chain()
-        .cloned()
-        .ok_or(node::Error::State(
-            "hot runner request has no current shared profile evidence",
-        ))?;
+    let chain = manifest.profile.chain().cloned().ok_or(node::Error::State(
+        "hot runner request has no current shared profile evidence",
+    ))?;
     let overlay = manifest.overlay.as_ref().ok_or(node::Error::State(
         "hot runner request has no owned overlay evidence",
     ))?;
@@ -204,13 +200,9 @@ pub(super) fn replay_grown<B>(
     manifest: &mut super::super::Manifest<super::super::Generated, B>,
     live: &super::super::Manifest<super::super::Built, B>,
 ) -> Result<node::read_set::Prepared, node::Error> {
-    let chain = manifest
-        .profile
-        .node_chain()
-        .cloned()
-        .ok_or(node::Error::State(
-            "hot runner request has no current shared profile evidence",
-        ))?;
+    let chain = manifest.profile.chain().cloned().ok_or(node::Error::State(
+        "hot runner request has no current shared profile evidence",
+    ))?;
     let prepared = prepare_union(&chain, manifest.overlay.as_ref())?;
     manifest.chain = live.chain.clone();
     Ok(prepared)

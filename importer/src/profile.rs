@@ -208,12 +208,6 @@ pub trait Checked {
     fn profile_payload(&self) -> &[u8] {
         &[]
     }
-
-    /// Borrow the current checked-program node when this proof came from DAG replay.
-    #[doc(hidden)]
-    fn node_chain(&self) -> Option<&crate::node_parts::Chain> {
-        None
-    }
 }
 
 /// Deterministic framework profile definition.
@@ -266,7 +260,6 @@ pub struct Proof {
     abis: Box<[contract::ExtensionAbi]>,
     endpoints: Box<[contract::OperationEndpoint]>,
     projections: Box<[contract::Projection]>,
-    chain: Option<crate::node_parts::Chain>,
 }
 
 /// Canonically validated generated owner, without current graph authority.
@@ -277,11 +270,8 @@ impl Parts {
         &self.0
     }
 
-    pub(crate) fn into_current(self, chain: crate::node_parts::Chain) -> Proof {
-        Proof {
-            chain: Some(chain),
-            ..self.0
-        }
+    pub(crate) fn into_proof(self) -> Proof {
+        self.0
     }
 }
 
@@ -337,30 +327,11 @@ impl Proof {
             abis: Box::default(),
             endpoints: Box::default(),
             projections: Box::default(),
-            chain: None,
         }
-    }
-
-    /// Attach one test-only current parent to the neutral profile proof.
-    #[cfg(feature = "test-fixtures")]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn neutral_with_chain(chain: crate::node_parts::Chain) -> Self {
-        Self::neutral().with_chain(chain)
-    }
-
-    /// Attach one test-only current parent to a generated profile proof.
-    #[cfg(feature = "test-fixtures")]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_chain(mut self, chain: crate::node_parts::Chain) -> Self {
-        self.chain = Some(chain);
-        self
     }
 
     /// Attach current test application evidence without changing the stable owner.
     #[cfg(feature = "test-fixtures")]
-    #[doc(hidden)]
     #[must_use]
     pub(crate) fn neutral_with_application(application: [u8; 32]) -> Self {
         let mut proof = Self::neutral();
@@ -373,26 +344,9 @@ impl Proof {
         proof
     }
 
-    /// Attach one test DAG parent after current application evidence is sealed.
+    /// Attach one test-only non-iced lifecycle implementation.
     #[cfg(feature = "test-fixtures")]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn neutral_with_chain_application(
-        chain: crate::node_parts::Chain,
-        application: [u8; 32],
-    ) -> Self {
-        let mut proof = Self::neutral_with_application(application);
-        proof.chain = Some(chain);
-        proof
-    }
-
-    /// Attach one test-only non-iced lifecycle implementation to a current DAG.
-    #[cfg(feature = "test-fixtures")]
-    #[doc(hidden)]
-    pub fn fixture_lifecycle_with_chain_application(
-        chain: crate::node_parts::Chain,
-        application: [u8; 32],
-    ) -> Result<Self, Error> {
+    pub(crate) fn fixture_lifecycle_application(application: [u8; 32]) -> Result<Self, Error> {
         let mut proof = Self::neutral_with_application(application);
         proof.product_lifecycle = true;
         proof.source = Box::from(FIXTURE_LIFECYCLE_SOURCE);
@@ -416,23 +370,11 @@ impl Proof {
         digest.update(proof.owner);
         digest.update(application);
         proof.digest = digest.finalize().into();
-        proof.chain = Some(chain);
         Ok(proof)
     }
 
     /// Transform one sealed demand through its exact definition.
     pub fn generate<C: Checked, D: Definition<C>>(
-        definition: &D,
-        demand: &Demand,
-    ) -> Result<Self, Error> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if demand.node_chain().is_some() {
-            return demand::cached::generate(definition, demand);
-        }
-        Self::generate_direct(definition, demand)
-    }
-
-    fn generate_direct<C: Checked, D: Definition<C>>(
         definition: &D,
         demand: &Demand,
     ) -> Result<Self, Error> {
@@ -466,15 +408,6 @@ impl Proof {
             "a generated profile proof encodes to the bytes it was sealed from"
         );
         Ok(canonical.into_boxed_slice())
-    }
-
-    fn decode_owner(
-        bytes: &[u8],
-        demand: &Demand,
-        product_lifecycle: bool,
-        chain: crate::node_parts::Chain,
-    ) -> Result<Self, Error> {
-        Self::decode_owned(bytes, demand, product_lifecycle).map(|parts| parts.into_current(chain))
     }
 
     pub(crate) fn decode_owned(
@@ -547,15 +480,7 @@ impl Proof {
             abis: stored.abis,
             endpoints: stored.endpoints,
             projections: stored.projections,
-            chain: None,
         }))
-    }
-
-    /// Borrow the current generated-profile node for runner joins.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn node_chain(&self) -> Option<&crate::node_parts::Chain> {
-        self.chain.as_ref()
     }
 
     /// Borrow the stable compiled-profile owner identity. Current application
@@ -686,17 +611,6 @@ pub fn classify<C: Checked, D: Definition<C>>(
     definition: &D,
     graph: &crate::api::Graph<crate::api::Extracted>,
 ) -> Result<Contract, Error> {
-    #[cfg(not(target_arch = "wasm32"))]
-    if graph.node_chain().is_some() {
-        return cached::classify(definition, graph);
-    }
-    classify_direct(definition, graph)
-}
-
-fn classify_direct<C: Checked, D: Definition<C>>(
-    definition: &D,
-    graph: &crate::api::Graph<crate::api::Extracted>,
-) -> Result<Contract, Error> {
     let identity = definition.identity();
     let version = definition.version();
     let mut output = contract::Builder::new(identity, version, graph);
@@ -706,18 +620,6 @@ fn classify_direct<C: Checked, D: Definition<C>>(
 
 /// Transform checked core evidence into one contract-bound profile demand.
 pub fn demand<C: Checked, D: Definition<C>>(
-    definition: &D,
-    contract: &Contract,
-    checked: &C,
-) -> Result<Demand, Error> {
-    #[cfg(not(target_arch = "wasm32"))]
-    if contract.node_chain().is_some() {
-        return demand::cached::evaluate(definition, contract, checked);
-    }
-    demand_direct(definition, contract, checked)
-}
-
-fn demand_direct<C: Checked, D: Definition<C>>(
     definition: &D,
     contract: &Contract,
     checked: &C,

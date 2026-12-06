@@ -218,7 +218,7 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
         let policy = crate::classify::Policy::standard();
         let seed = graph(&root.0, &witnesses, &limits);
         if has_profile {
-            profile::classify(&definition, &seed).expect("seed profile");
+            profile::cached::classify(&definition, &seed).expect("seed profile");
         }
         if has_generic {
             let contract = seed.classify(&policy, &limits).expect("seed generic");
@@ -280,7 +280,10 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             "warm checked hit does not compile source"
         );
         assert_eq!(cold.contract.fingerprint(), warm.contract.fingerprint());
-        assert_eq!(cold.profile.rules_digest(), warm.profile.rules_digest());
+        assert_eq!(
+            cold.profile.value().rules_digest(),
+            warm.profile.value().rules_digest()
+        );
         assert_eq!(
             cold.checked.checked_fingerprint(),
             warm.checked.checked_fingerprint()
@@ -326,7 +329,10 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             "actual source miss preserves mutable parent validation"
         );
         assert_eq!(edited.contract.fingerprint(), warm.contract.fingerprint());
-        assert_eq!(edited.profile.rules_digest(), warm.profile.rules_digest());
+        assert_eq!(
+            edited.profile.value().rules_digest(),
+            warm.profile.value().rules_digest()
+        );
         edited
             .checked
             .replay_demand((), &edited.contract, edited_source, &limits)

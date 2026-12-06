@@ -33482,9 +33482,9 @@ mod tests {
         .expect("fixture harness lock");
         let native = crate::input::proof::Proof::fixture_runner_harness(&root)
             .expect("real fixture harness");
-        let profile = crate::profile::Proof::neutral_with_chain(facade.node_chain().clone());
+        let profile = crate::profile::Proof::neutral();
         trusted
-            .require_runner_profile(&profile)
+            .require_runner_profile(Some(facade.node_chain()))
             .expect("exact facade in profile closure");
         let trusted_digest = crate::bridge::semantic_digest(&trusted).expect("owned digest");
         let trusted_render = super::render(
@@ -33590,11 +33590,11 @@ mod tests {
             demand().with_trusted_runner(true, &facade, &foreign),
             Err(crate::surface::Error::ForeignRunner)
         ));
-        let foreign_profile =
-            crate::profile::Proof::neutral_with_chain(foreign_facade.node_chain().clone());
-        let ancestry = |profile: &crate::profile::Proof| {
+        let ancestry = |profile: &crate::node::Chain| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                trusted.require_runner_profile(profile).map_err(|_| ())
+                trusted
+                    .require_runner_profile(Some(profile))
+                    .map_err(|_| ())
             }))
             .expect_err("a profile from another build panics")
             .downcast_ref::<String>()
@@ -33602,11 +33602,12 @@ mod tests {
         };
         let expected =
             "the generated Rust disagrees with the crates on owned runner bindings ancestry";
-        assert_eq!(ancestry(&foreign_profile).as_deref(), Some(expected));
-        let missing_facade = crate::profile::Proof::neutral_with_chain(
-            contract.node_chain().expect("contract chain").clone(),
+        assert_eq!(
+            ancestry(foreign_facade.node_chain()).as_deref(),
+            Some(expected)
         );
-        assert_eq!(ancestry(&missing_facade).as_deref(), Some(expected));
+        let missing_facade = contract.node_chain().expect("contract chain");
+        assert_eq!(ancestry(missing_facade).as_deref(), Some(expected));
 
         std::fs::remove_dir_all(root).expect("remove fixture");
     }

@@ -279,7 +279,6 @@ mod tests {
             .expect("ordinary builder")
             .seal()
             .expect("ordinary demand");
-        assert!(demand.node_chain().is_none());
         assert_eq!(
             demand.encode().expect("owned demand encodes"),
             expected_demand.encode().expect("ordinary demand encodes")
@@ -288,7 +287,6 @@ mod tests {
         let expected_generated = demand::Generator::new(&expected_demand)
             .seal(false)
             .expect("ordinary generation");
-        assert!(generated.node_chain().is_none());
         assert_eq!(generated.fingerprint(), expected_generated.fingerprint());
         assert_eq!(
             generated.generated_source(),

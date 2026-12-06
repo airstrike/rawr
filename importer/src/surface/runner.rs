@@ -101,15 +101,17 @@ impl Binding {
 }
 
 impl<B> Request<B> {
+    /// Require the generated-profile node `profile`, when the runner's
+    /// inputs are owned, to descend from the facade they were taken from.
     pub(crate) fn require_runner_profile(
         &self,
-        profile: &crate::profile::Proof,
+        profile: Option<&crate::node::Chain>,
     ) -> Result<(), crate::bridge::request::Error> {
         let Some(inputs) = &self.runner else {
             return Ok(());
         };
         let failure = || crate::bridge::request::drift("owned runner bindings ancestry");
-        let chain = profile.node_chain().ok_or_else(failure)?;
+        let chain = profile.ok_or_else(failure)?;
         if inputs.provenance.context != chain.context().identity()
             || !inputs
                 .provenance

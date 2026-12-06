@@ -961,30 +961,12 @@ mod tests {
         fn scope_joined(&self) {}
     }
 
-    struct CachedProfileChecked {
-        chain: Option<crate::node::Chain>,
-    }
+    struct CachedProfileChecked;
     struct CachedProfileDefinition;
 
     impl crate::profile::Checked for CachedProfileChecked {
         fn profile_fingerprint(&self) -> [u8; 32] {
             [7; 32]
-        }
-
-        fn node_chain(&self) -> Option<&crate::node::Chain> {
-            self.chain.as_ref()
-        }
-    }
-
-    impl CachedProfileChecked {
-        const fn direct() -> Self {
-            Self { chain: None }
-        }
-
-        fn replayed(checked: &crate::checked::Cached) -> Self {
-            Self {
-                chain: Some(checked.node_chain().clone()),
-            }
         }
     }
 
@@ -1622,27 +1604,28 @@ mod tests {
                         let graph = graph
                             .publish_with_chain(crate::input::proof::Proof::fixture(), Some(chain))
                             .expect("the fixture API graph publishes with its current chain");
-                        let profile = crate::profile::classify(&CachedProfileDefinition, &graph)
-                            .expect("the profile classification node validates");
-                        assert_eq!(profile.graph_fingerprint(), graph.fingerprint());
-                        assert!(profile.node_chain().is_some());
-                        let checked = CachedProfileChecked::direct();
-                        let demand =
-                            crate::profile::demand(&CachedProfileDefinition, &profile, &checked)
-                                .expect("the profile demand node validates");
-                        assert!(demand.node_chain().is_some());
-                        let proof =
-                            crate::profile::Proof::generate(&CachedProfileDefinition, &demand)
-                                .expect("the generated profile proof node validates");
-                        assert!(proof.node_chain().is_some());
+                        let profile =
+                            crate::profile::cached::classify(&CachedProfileDefinition, &graph)
+                                .expect("the profile classification node validates");
+                        assert_eq!(profile.value().graph_fingerprint(), graph.fingerprint());
+                        let demand = crate::profile::demand::cached::evaluate(
+                            &CachedProfileDefinition,
+                            &profile,
+                            &CachedProfileChecked,
+                            None,
+                        )
+                        .expect("the profile demand node validates");
+                        crate::profile::demand::cached::generate(&CachedProfileDefinition, &demand)
+                            .expect("the generated profile proof node validates");
                     } else if mode == "runner-chain" {
                         let limits = super::super::Limits::standard();
                         let chain = crate::node::Chain::validated(context.clone(), &api);
                         let graph = graph
                             .publish_with_chain(crate::input::proof::Proof::fixture(), Some(chain))
                             .expect("the full-DAG API graph publishes with its current chain");
-                        let profile = crate::profile::classify(&CachedProfileDefinition, &graph)
-                            .expect("the full-DAG profile classification validates");
+                        let profile =
+                            crate::profile::cached::classify(&CachedProfileDefinition, &graph)
+                                .expect("the full-DAG profile classification validates");
                         let contract = graph
                             .classify(&crate::classify::Policy::standard(), &limits)
                             .expect("the full-DAG generic classification validates");
@@ -1658,35 +1641,38 @@ mod tests {
                                 let compiler =
                                     contract.compiler((), snapshot, &limits).map_err(|_| ())?;
                                 let demand = compiler.seal().map_err(|_| ())?;
-                                Ok::<_, ()>((demand, CachedProfileChecked::direct()))
+                                Ok::<_, ()>((demand, CachedProfileChecked))
                             },
                         )
                         .unwrap_or_else(|_| panic!("the full-DAG checked node validates"));
-                        let checked_evidence = CachedProfileChecked::replayed(&checked);
                         let demand = checked
                             .replay_demand((), &contract, snapshot, &limits)
                             .expect("the full-DAG checked demand replays");
-                        let profile_demand = crate::profile::demand(
+                        let profile_demand = crate::profile::demand::cached::evaluate(
                             &CachedProfileDefinition,
                             &profile,
-                            &checked_evidence,
+                            &CachedProfileChecked,
+                            Some(checked.node_chain()),
                         )
                         .expect("the full-DAG profile demand validates");
-                        let profile = crate::profile::Proof::generate(
+                        let profile = crate::profile::demand::cached::generate(
                             &CachedProfileDefinition,
                             &profile_demand,
                         )
                         .expect("the full-DAG generated profile validates");
                         let mut supervisor = crate::supervisor::Owner::new();
-                        let request = crate::bridge::fixture_generation_from_demand(
-                            demand,
-                            profile,
-                            context.project(),
-                            supervisor
-                                .revision()
-                                .expect("the full-DAG runner revision seals"),
-                        )
-                        .expect("the full-DAG generation request seals");
+                        let native =
+                            crate::input::proof::Proof::fixture_runner_harness(context.project())
+                                .expect("the full-DAG native proof reads its harness");
+                        let request = demand
+                            .request_evaluated(
+                                native,
+                                profile,
+                                supervisor
+                                    .revision()
+                                    .expect("the full-DAG runner revision seals"),
+                            )
+                            .expect("the full-DAG generation request seals");
                         let generated = crate::bridge::generate::runner(request)
                             .expect("the full-DAG overlay validates");
                         let cache = crate::cache::Writer::new(context.project())

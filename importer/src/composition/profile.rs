@@ -15,9 +15,9 @@ mod tests;
 /// the caller enters runner request construction and its actual consumers.
 pub fn evaluate<T: crate::profile::trusted::Operations>(
     adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+    contract: &node::Evaluated<crate::profile::Contract>,
     checked: &crate::checked::Cached,
-) -> Result<(Demand, Proof), Error> {
+) -> Result<(node::Evaluated<Demand>, node::Evaluated<Proof>), Error> {
     let parent = checked.node_chain();
     evaluate_parts(
         adapter,
@@ -35,9 +35,9 @@ pub fn evaluate<T: crate::profile::trusted::Operations>(
 /// Continue from authenticated historical checked output under its original account.
 pub fn evaluate_retained<T: crate::profile::trusted::Operations>(
     adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+    contract: &node::Evaluated<crate::profile::Contract>,
     checked: &crate::checked::Retained,
-) -> Result<(Demand, Proof), Error> {
+) -> Result<(node::Evaluated<Demand>, node::Evaluated<Proof>), Error> {
     evaluate_parts(
         adapter,
         contract,
@@ -52,7 +52,7 @@ pub fn evaluate_retained<T: crate::profile::trusted::Operations>(
 /// Retain generated outputs until the trusted runner consumes its harness.
 pub fn prepare_retained<T: crate::profile::trusted::Operations>(
     adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+    contract: &node::Evaluated<crate::profile::Contract>,
     checked: &crate::checked::Retained,
 ) -> Result<Pair, Error> {
     evaluate_parts(
@@ -72,20 +72,19 @@ pub fn prepare_retained<T: crate::profile::trusted::Operations>(
 )]
 fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
     adapter: &crate::profile::trusted::Adapter<T>,
-    contract: &crate::profile::Contract,
+    evaluated: &node::Evaluated<crate::profile::Contract>,
     context: &crate::context::Context,
     initial: &node::read_set::Retention,
     input: node::staging::Input<'_>,
     fingerprint: [u8; 32],
     payload: &[u8],
 ) -> Result<O, Error> {
+    let contract = evaluated.value();
     assert!(
         adapter.identity() == contract.identity() && adapter.version() == contract.version(),
         "the profile demanding hooks is not the one that classified the contract"
     );
-    let profile_parent = contract
-        .node_chain()
-        .expect("the profile's contract has no node");
+    let profile_parent = evaluated.chain();
     initial
         .covers_parents(std::slice::from_ref(profile_parent.current_parent()))
         .map_err(node_error)?;
@@ -231,16 +230,22 @@ fn finish(
     proof: crate::profile::Parts,
     retained_demand: node::read_set::Retention,
     retained_generated: node::read_set::Retention,
-) -> Result<(Demand, Proof), Error> {
-    let demand_chain = node::Chain::validated_retained(context.clone(), &demand, retained_demand)
-        .map_err(node_error)?;
-    let generated_chain =
-        node::Chain::validated_retained(context.clone(), &generated, retained_generated)
-            .map_err(node_error)?;
-    Ok((
-        parts.into_current(demand_chain),
-        proof.into_current(generated_chain),
-    ))
+) -> Result<(node::Evaluated<Demand>, node::Evaluated<Proof>), Error> {
+    let demand = node::Evaluated::validated_retained(
+        context.clone(),
+        &demand,
+        retained_demand,
+        parts.into_demand(),
+    )
+    .map_err(node_error)?;
+    let proof = node::Evaluated::validated_retained(
+        context.clone(),
+        &generated,
+        retained_generated,
+        proof.into_proof(),
+    )
+    .map_err(node_error)?;
+    Ok((demand, proof))
 }
 
 fn failure(error: impl std::fmt::Display) -> node::Error {

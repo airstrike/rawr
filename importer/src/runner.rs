@@ -101,7 +101,7 @@ impl Native {
 pub struct Manifest<P, B> {
     pub(crate) request: crate::surface::Request<B>,
     pub(crate) native: crate::input::proof::Proof,
-    pub(crate) profile: crate::profile::Proof,
+    pub(crate) profile: crate::bridge::profile::Current,
     pub(crate) revision: crate::supervisor::Revision,
     pub(crate) generated: manifest::GeneratedManifest,
     pub(crate) files: Box<[manifest::File]>,
@@ -218,7 +218,7 @@ impl<B> Manifest<Built, B> {
     /// for a browser's wasm32: a runner this machine can't start.
     #[must_use]
     pub fn foreign_target(&self) -> Option<&str> {
-        let chain = self.chain.as_ref().or_else(|| self.profile.node_chain())?;
+        let chain = self.chain.as_ref().or_else(|| self.profile.chain())?;
         let target = chain.context().target();
         (target != crate::cargo::toolchain::HOST).then_some(target)
     }
@@ -354,7 +354,10 @@ pub fn fixture(
     Manifest {
         request: crate::surface::Request::fixture((), &limits),
         native: crate::input::proof::Proof::fixture(),
-        profile: crate::profile::Proof::neutral_with_chain(chain),
+        profile: crate::bridge::profile::Current::Evaluated(crate::node::Evaluated::fixture(
+            crate::profile::Proof::neutral(),
+            chain,
+        )),
         revision,
         generated,
         files,

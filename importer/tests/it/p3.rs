@@ -252,13 +252,16 @@ where
     }
     let demand = compiler.seal().expect("the complete demand seals");
     let proof = contract.into_native_proof();
-    let profile = match dag {
-        Some(chain) => rawr_import::profile::Proof::neutral_with_chain(chain.clone()),
-        None => rawr_import::profile::Proof::neutral(),
-    };
-    let request = demand
-        .request(proof, profile, revision)
-        .expect("the exact generation request seals");
+    let profile = rawr_import::profile::Proof::neutral();
+    let request = match dag {
+        Some(chain) => demand.request_evaluated(
+            proof,
+            rawr_import::node::Evaluated::fixture(profile, chain.clone()),
+            revision,
+        ),
+        None => demand.request(proof, profile, revision),
+    }
+    .expect("the exact generation request seals");
     (request, snapshot_transport_with(&entry, source))
 }
 

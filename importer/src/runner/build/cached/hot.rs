@@ -249,7 +249,7 @@ fn build_fixture(
     captured: impl FnOnce(&Path),
     sink: &impl crate::metrics::Sink,
 ) -> Result<Manifest<Built, ()>, crate::runner::BuildError> {
-    let chain = manifest.profile.node_chain().unwrap().clone();
+    let chain = manifest.profile.chain().unwrap().clone();
     let context = chain.context();
     let store = context.open_store().unwrap();
     let toolchain = context.cached_toolchain().unwrap();
@@ -769,7 +769,7 @@ fn hot_union_replays_the_same_runner_with_only_current_application_and_overlay()
     live.pin_prepared().unwrap();
     live.pin_live_last_good().unwrap();
     let old_overlay = live.overlay.as_ref().unwrap().action();
-    let old_profile = live.profile.node_chain().unwrap().parent().action();
+    let old_profile = live.profile.chain().unwrap().parent().action();
     let runner = live.chain.as_ref().unwrap().parent().action();
     fs::write(fixture.root.join("main.rs"), b"after!").unwrap();
     let mut prepared = fixture.prepare(&live, b"after!");

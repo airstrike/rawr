@@ -1150,7 +1150,7 @@ fn derived_suffix(
     } = completed;
     assert_eq!(
         contract.raw_fingerprint(),
-        profile.graph_fingerprint(),
+        profile.value().graph_fingerprint(),
         "profile is rebound to the exact current API"
     );
     let generated =
@@ -1162,7 +1162,7 @@ fn derived_suffix(
         .unwrap();
     let contents = [
         contract.node_chain().unwrap().parent().content(),
-        profile.node_chain().unwrap().parent().content(),
+        profile.chain().parent().content(),
         facade.node_chain().parent().content(),
         owned_identity(&checked.product).1,
         owned_identity(&generated.demand).1,
@@ -1170,7 +1170,7 @@ fn derived_suffix(
     ];
     let actions = [
         contract.node_chain().unwrap().parent().action(),
-        profile.node_chain().unwrap().parent().action(),
+        profile.chain().parent().action(),
         facade.node_chain().parent().action(),
         owned_identity(&checked.product).0,
         owned_identity(&generated.demand).0,
@@ -1178,7 +1178,7 @@ fn derived_suffix(
     ];
     let mut semantic = [[0; 32]; 8];
     semantic[0] = *contract.fingerprint().as_bytes();
-    semantic[1] = *profile.rules_digest();
+    semantic[1] = *profile.value().rules_digest();
     semantic[2] = checked.checked_fingerprint();
     semantic[3] = *generated.demand_digest();
     semantic[4] = *generated.fingerprint();
@@ -1637,7 +1637,10 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
             serde_json::to_vec(warm.demand.adapter_plans()).unwrap(),
             plans
         );
-        assert_eq!(warm.profile.rules_digest(), profile.rules_digest());
+        assert_eq!(
+            warm.profile.value().rules_digest(),
+            profile.value().rules_digest()
+        );
         assert_eq!(warm.facade.bytes(), facade.bytes());
         assert_eq!(warm.checked.checked_payload(), checked.checked_payload());
         assert_eq!(warm.native.fingerprint(), native.fingerprint());

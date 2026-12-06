@@ -131,7 +131,7 @@ pub struct Warm<B> {
     /// Sealed demand with the trusted runner inputs selected.
     pub demand: crate::Demand<crate::Sealed, B>,
     /// Framework profile contract under its current node.
-    pub profile: crate::profile::Contract,
+    pub profile: node::Evaluated<crate::profile::Contract>,
     /// Canonical compiler facade.
     pub facade: surface::facade::Cached,
     /// Retained checked output for the profile continuation.
@@ -283,7 +283,8 @@ where
             .extend_current(&checked)
     })()
     .map_err(cache)?;
-    let profile = profile_parts.into_current(node::Chain::validated(context.clone(), &profile));
+    let profile =
+        node::Evaluated::validated(context.clone(), &profile, profile_parts.into_contract());
     let generic = node::Chain::validated(context.clone(), &generic);
     let facade = surface::facade::Cached::from_validated(context.clone(), facade);
     let plans = resolved.value().plans().map_err(cache)?;

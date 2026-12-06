@@ -2,7 +2,7 @@
 
 use crate::node;
 
-use super::{Checked, Contract, Definition, Error};
+use super::Error;
 
 const DOMAIN: &[u8] = b"rawr.profile.classification/v2";
 
@@ -28,10 +28,13 @@ const fn schema_under(revision: u32, formats: [u32; 4]) -> u32 {
     node::reader_schema(revision, &formats)
 }
 
-pub(super) fn classify<C: Checked, D: Definition<C>>(
+/// Classify `graph` under its API node: the contract beside the profile node
+/// that classified it.
+#[cfg(test)]
+pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
     definition: &D,
     graph: &crate::api::Graph<crate::api::Extracted>,
-) -> Result<Contract, Error> {
+) -> Result<node::Evaluated<super::Contract>, Error> {
     let parent = graph
         .node_chain()
         .cloned()
@@ -42,17 +45,17 @@ pub(super) fn classify<C: Checked, D: Definition<C>>(
     let authority = authority(identity, version, Some(&observations))?;
     let product = parent
         .direct::<Product>(&authority, || {
-            let contract = super::classify_direct(definition, graph)
+            let contract = super::classify(definition, graph)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             Product::capture(&contract)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
         .map_err(|error| Error::Node(Box::new(error)))?;
-    let chain = parent.child(&product);
-    product
+    let contract = product
         .value()
-        .replay(identity, version, graph, chain)
-        .map_err(Error::fresh)
+        .replay(identity, version, graph)
+        .map_err(Error::fresh)?;
+    Ok(node::Evaluated::child(&parent, &product, contract))
 }
 
 pub(crate) fn authority(
@@ -84,7 +87,8 @@ pub(crate) struct Product {
 }
 
 impl Product {
-    pub(crate) fn capture(contract: &Contract) -> Result<Self, Error> {
+    #[cfg(test)]
+    pub(crate) fn capture(contract: &super::Contract) -> Result<Self, Error> {
         Ok(Self {
             canonical: contract.encode()?,
         })
@@ -116,14 +120,14 @@ impl Product {
         super::contract::Parts::decode_resolved(&self.canonical, identity, version, graph)
     }
 
+    #[cfg(test)]
     fn replay(
         &self,
         identity: super::Identity,
         version: super::Version,
         graph: &crate::api::Graph<crate::api::Extracted>,
-        chain: node::Chain,
-    ) -> Result<Contract, Error> {
-        Contract::decode(&self.canonical, identity, version, graph, chain)
+    ) -> Result<super::Contract, Error> {
+        super::Contract::decode(&self.canonical, identity, version, graph)
     }
 }
 
@@ -198,7 +202,7 @@ mod tests {
     #[test]
     fn profile_product_roundtrips_and_rejects_empty_payload() {
         let graph = crate::test_fixture::graph();
-        let contract = crate::profile::classify_direct(&Definition, &graph)
+        let contract = crate::profile::classify(&Definition, &graph)
             .expect("the empty profile contract seals");
         let product = Product::capture(&contract).expect("the profile product captures");
         let bytes = product.encode().expect("the profile product encodes");
@@ -219,7 +223,7 @@ mod tests {
         let definition = Definition;
         let identity = definition.identity();
         let version = definition.version();
-        let direct = crate::profile::classify_direct(&definition, &graph)
+        let direct = crate::profile::classify(&definition, &graph)
             .expect("the conservative profile contract seals");
         let mut builder = crate::profile::contract::Builder::new(identity, version, &graph);
         definition

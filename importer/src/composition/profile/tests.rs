@@ -84,9 +84,6 @@ impl profile::Checked for CachedChecked<'_> {
     fn profile_payload(&self) -> &[u8] {
         self.0.checked_payload()
     }
-    fn node_chain(&self) -> Option<&crate::node::Chain> {
-        Some(self.0.node_chain())
-    }
 }
 
 #[derive(Default)]
@@ -184,14 +181,15 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
         )
         .expect("checked prefix");
         if seed_demand {
-            let seeded = profile::demand(
+            let seeded = profile::demand::cached::evaluate(
                 &definition,
                 &prefix.profile,
                 &CachedChecked(&prefix.checked),
+                Some(prefix.checked.node_chain()),
             )
             .expect("seed admitted demand");
             if seed_generated {
-                profile::Proof::generate::<CachedChecked<'_>, _>(&definition, &seeded)
+                profile::demand::cached::generate::<CachedChecked<'_>, _>(&definition, &seeded)
                     .expect("seed admitted generated proof");
             }
         }
@@ -208,8 +206,8 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
                 "all hits add no mutable union"
             );
         }
-        let demand_chain = first_demand.node_chain().expect("demand chain");
-        let generated_chain = first_generated.node_chain().expect("generated chain");
+        let demand_chain = first_demand.chain();
+        let generated_chain = first_generated.chain();
         assert!(
             demand_chain.retention().is_some(),
             "demand carries retained authority"
@@ -232,31 +230,26 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
         assert_eq!(witnesses.load(Ordering::Relaxed), 0);
         assert_eq!(calls.demand.load(Ordering::Relaxed), 1);
         assert_eq!(calls.generated.load(Ordering::Relaxed), 1);
-        assert_eq!(first_demand.digest(), warm_demand.digest());
+        assert_eq!(first_demand.value().digest(), warm_demand.value().digest());
         assert_eq!(
-            first_demand.checked_payload(),
-            warm_demand.checked_payload()
+            first_demand.value().checked_payload(),
+            warm_demand.value().checked_payload()
         );
-        assert_eq!(first_generated.fingerprint(), warm_generated.fingerprint());
         assert_eq!(
-            first_generated.generated_source(),
-            warm_generated.generated_source()
+            first_generated.value().fingerprint(),
+            warm_generated.value().fingerprint()
+        );
+        assert_eq!(
+            first_generated.value().generated_source(),
+            warm_generated.value().generated_source()
         );
         assert_eq!(
             demand_chain.parent().action(),
-            warm_demand
-                .node_chain()
-                .expect("warm demand chain")
-                .parent()
-                .action()
+            warm_demand.chain().parent().action()
         );
         assert_eq!(
             generated_chain.parent().action(),
-            warm_generated
-                .node_chain()
-                .expect("warm generated chain")
-                .parent()
-                .action()
+            warm_generated.chain().parent().action()
         );
 
         let mut edited = crate::surface::Snapshot::builder(&limits);
@@ -283,10 +276,13 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
         );
         let generated_calls = calls.generated.load(Ordering::Relaxed);
         assert!((1..=2).contains(&generated_calls));
-        assert_eq!(first_demand.digest(), edited_demand.digest());
         assert_eq!(
-            first_generated.fingerprint(),
-            edited_generated.fingerprint()
+            first_demand.value().digest(),
+            edited_demand.value().digest()
+        );
+        assert_eq!(
+            first_generated.value().fingerprint(),
+            edited_generated.value().fingerprint()
         );
         witnesses.store(0, Ordering::Relaxed);
         let (edited_warm_demand, edited_warm_generated) =
@@ -295,10 +291,13 @@ fn downstream_cold_mixed_and_warm_reuse_exact_owned_outputs() {
         assert_eq!(calls.demand.load(Ordering::Relaxed), 2);
         assert_eq!(calls.generated.load(Ordering::Relaxed), generated_calls);
         assert_eq!(witnesses.load(Ordering::Relaxed), 0);
-        assert_eq!(edited_demand.digest(), edited_warm_demand.digest());
         assert_eq!(
-            edited_generated.fingerprint(),
-            edited_warm_generated.fingerprint()
+            edited_demand.value().digest(),
+            edited_warm_demand.value().digest()
+        );
+        assert_eq!(
+            edited_generated.value().fingerprint(),
+            edited_warm_generated.value().fingerprint()
         );
     }
 }
@@ -366,27 +365,26 @@ fn downstream_rejects_foreign_profile_with_matching_semantics_before_callbacks()
     let second = build_prefix(&second_root);
     // Semantic equality and the same audited adapter do not make one context's
     // profile a proven ancestor of another context's checked result.
-    assert_eq!(first.profile.identity(), second.profile.identity());
-    assert_eq!(first.profile.version(), second.profile.version());
-    assert_eq!(first.profile.rules_digest(), second.profile.rules_digest());
+    assert_eq!(
+        first.profile.value().identity(),
+        second.profile.value().identity()
+    );
+    assert_eq!(
+        first.profile.value().version(),
+        second.profile.value().version()
+    );
+    assert_eq!(
+        first.profile.value().rules_digest(),
+        second.profile.value().rules_digest()
+    );
     assert_eq!(first.contract.fingerprint(), second.contract.fingerprint());
     assert_eq!(
         first.checked.checked_fingerprint(),
         second.checked.checked_fingerprint()
     );
     assert_ne!(
-        first
-            .profile
-            .node_chain()
-            .expect("first profile chain")
-            .parent()
-            .action(),
-        second
-            .profile
-            .node_chain()
-            .expect("second profile chain")
-            .parent()
-            .action(),
+        first.profile.chain().parent().action(),
+        second.profile.chain().parent().action(),
     );
     for warm in [false, true] {
         if warm {
@@ -440,14 +438,15 @@ fn downstream_rebuilds_evicted_demand_and_reuses_surviving_generated_output() {
     prepared
         .pin_prepared()
         .expect("protect only prefix allocations");
-    let seeded_demand = profile::demand(
+    let seeded_demand = profile::demand::cached::evaluate(
         &definition,
         &prefix.profile,
         &CachedChecked(&prefix.checked),
+        Some(prefix.checked.node_chain()),
     )
     .expect("seed admitted demand");
     let seeded_generated =
-        profile::Proof::generate::<CachedChecked<'_>, _>(&definition, &seeded_demand)
+        profile::demand::cached::generate::<CachedChecked<'_>, _>(&definition, &seeded_demand)
             .expect("seed newer admitted generated output");
     let store = prefix
         .checked
@@ -455,11 +454,7 @@ fn downstream_rebuilds_evicted_demand_and_reuses_surviving_generated_output() {
         .context()
         .open_store()
         .expect("store");
-    let generated_action = seeded_generated
-        .node_chain()
-        .expect("generated chain")
-        .parent()
-        .action();
+    let generated_action = seeded_generated.chain().parent().action();
     let generated_envelope = store
         .root()
         .join("actions")
@@ -477,10 +472,10 @@ fn downstream_rebuilds_evicted_demand_and_reuses_surviving_generated_output() {
         &cached::demand_authority(
             identity(),
             version(),
-            prefix.profile.rules_digest(),
+            prefix.profile.value().rules_digest(),
             &prefix.checked.checked_fingerprint(),
             prefix.checked.checked_payload(),
-            Some(&prefix.profile.graph_fingerprint()),
+            Some(&prefix.profile.value().graph_fingerprint()),
         )
         .expect("demand authority"),
     )
@@ -510,28 +505,20 @@ fn downstream_rebuilds_evicted_demand_and_reuses_surviving_generated_output() {
         1,
         "generated callback must not repeat"
     );
-    assert_eq!(seeded_demand.digest(), rebuilt_demand.digest());
     assert_eq!(
-        seeded_generated.fingerprint(),
-        reused_generated.fingerprint()
+        seeded_demand.value().digest(),
+        rebuilt_demand.value().digest()
     );
     assert_eq!(
-        seeded_generated.generated_source(),
-        reused_generated.generated_source()
+        seeded_generated.value().fingerprint(),
+        reused_generated.value().fingerprint()
     );
     assert_eq!(
-        generated_action,
-        reused_generated
-            .node_chain()
-            .expect("reused generated chain")
-            .parent()
-            .action()
+        seeded_generated.value().generated_source(),
+        reused_generated.value().generated_source()
     );
-    assert!(reused_generated
-        .node_chain()
-        .expect("reused generated chain")
-        .retention()
-        .is_some());
+    assert_eq!(generated_action, reused_generated.chain().parent().action());
+    assert!(reused_generated.chain().retention().is_some());
     drop(prepared);
 }
 
@@ -598,8 +585,11 @@ fn historical_checked_continuation_saves_one_cold_replay_and_reuses_warm_outputs
         let (warm_selected, warm_generated) =
             super::evaluate_retained(&adapter, &warm.profile, &warm.checked).unwrap();
         assert_eq!(witnesses.load(Ordering::Relaxed), 0);
-        assert_eq!(selected.digest(), warm_selected.digest());
-        assert_eq!(generated.fingerprint(), warm_generated.fingerprint());
+        assert_eq!(selected.value().digest(), warm_selected.value().digest());
+        assert_eq!(
+            generated.value().fingerprint(),
+            warm_generated.value().fingerprint()
+        );
         assert_eq!(calls.demand.load(Ordering::Relaxed), 1);
         assert_eq!(calls.generated.load(Ordering::Relaxed), 1);
     }
@@ -711,7 +701,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
                 .unwrap()
         } else {
             symbolic
-                .request(
+                .request_evaluated(
                     native,
                     super::evaluate_retained(&adapter, &prefix.profile, &prefix.checked)
                         .unwrap()
@@ -722,7 +712,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
         };
         let manifest = crate::bridge::generate::runner(request).unwrap();
         assert!(
-            manifest.profile.node_chain().is_some(),
+            manifest.profile.chain().is_some(),
             "current proof before runner build"
         );
         checks.push(witnesses.load(Ordering::Relaxed));

@@ -27,7 +27,7 @@ pub enum Evaluation<E> {
 /// Evaluate or replay one exact checked-application node.
 pub fn evaluate<B, C, E>(
     contract: &crate::Contract<crate::Classified>,
-    profile: &crate::profile::Contract,
+    evaluated: &node::Evaluated<crate::profile::Contract>,
     facade: &crate::surface::facade::Cached,
     snapshot: crate::surface::Snapshot,
     execute: impl FnOnce() -> Result<(crate::Demand<crate::Sealed, B>, C), E>,
@@ -35,9 +35,8 @@ pub fn evaluate<B, C, E>(
 where
     C: crate::profile::Checked,
 {
-    let profile_parent = profile
-        .node_chain()
-        .expect("the profile has no current node to check the program against");
+    let profile = evaluated.value();
+    let profile_parent = evaluated.chain();
     let observations = contract
         .raw_graph()
         .callback_observations(contract.raw_graph().freshness_fingerprint());
@@ -713,8 +712,8 @@ mod tests {
         let parent =
             crate::node::Chain::fixture(context).expect("the checked DAG fixture parent validates");
         let graph = crate::test_fixture::graph().with_node_chain_for_test(parent);
-        let profile =
-            crate::profile::classify(&Definition, &graph).expect("the checked profile classifies");
+        let profile = crate::profile::cached::classify(&Definition, &graph)
+            .expect("the checked profile classifies");
         let contract = graph
             .classify(&crate::classify::Policy::standard(), &limits)
             .expect("the checked generic contract classifies");

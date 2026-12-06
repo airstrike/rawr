@@ -602,7 +602,7 @@ impl<B> Candidate<Spawned, B> {
         let nonce = transition_nonce()?;
         let mut payload = Vec::from(inner.key.as_bytes().as_slice());
         payload.extend_from_slice(&nonce);
-        payload.extend_from_slice(inner.manifest().profile.application_semantic());
+        payload.extend_from_slice(inner.manifest().profile.value().application_semantic());
         payload.extend_from_slice(&snapshot.into_inner());
         let mut expected = Vec::from(key);
         expected.extend_from_slice(&nonce);
@@ -969,7 +969,7 @@ impl<B> Candidate<Admitted, B> {
         message: M,
     ) -> Result<crate::profile::message::Envelope<M>, Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
-        if !inner.manifest().profile.has_generated_projections() {
+        if !inner.manifest().profile.value().has_generated_projections() {
             return Err(Error::NoProfile);
         }
         let route = inner.route.ok_or(Error::MissingRoute)?;
@@ -1027,8 +1027,8 @@ impl<B> Candidate<Admitted, B> {
             // early request and its resident compilation (D355); a
             // projection-only profile's runner does not.
             live: inner.started
-                && (inner.manifest().profile.owns_product_lifecycle()
-                    || !inner.manifest().profile.has_generated_projections()),
+                && (inner.manifest().profile.value().owns_product_lifecycle()
+                    || !inner.manifest().profile.value().has_generated_projections()),
         };
         if started.live {
             let identity = started.identity();
@@ -1118,7 +1118,7 @@ impl<B> Candidate<Admitted, B> {
             let nonce = started.nonce;
             let mut payload = Vec::from(next.as_bytes().as_slice());
             payload.extend_from_slice(request.surface_fingerprint().as_bytes());
-            if inner.manifest().profile.has_generated_projections() {
+            if inner.manifest().profile.value().has_generated_projections() {
                 let route = next_route.ok_or(Error::MissingRoute)?;
                 payload.extend_from_slice(route.receipt().as_bytes());
             } else {
@@ -1310,14 +1310,14 @@ impl<B> Candidate<Admitted, B> {
             let nonce = started.nonce;
             let mut payload = Vec::from(next.as_bytes().as_slice());
             payload.extend_from_slice(manifest.request.fingerprint.as_bytes());
-            if inner.manifest().profile.has_generated_projections() {
+            if inner.manifest().profile.value().has_generated_projections() {
                 let route = next_route.ok_or(Error::MissingRoute)?;
                 payload.extend_from_slice(route.receipt().as_bytes());
             } else {
                 payload.extend_from_slice(&[0; 32]);
             }
             payload.extend_from_slice(&nonce);
-            payload.extend_from_slice(manifest.profile.application_semantic());
+            payload.extend_from_slice(manifest.profile.value().application_semantic());
             let mut read_set = manifest.replay_grown(inner.manifest())?;
             read_set.bind_target(inner.target);
             read_set.bind_snapshot(&snapshot)?;
@@ -1461,8 +1461,8 @@ impl<B> Candidate<Admitted, B> {
         if inner.reaped {
             return Ok(());
         }
-        let asked = if let Some(refresh) =
-            refresh.filter(|_| inner.started && inner.manifest().profile.owns_product_lifecycle())
+        let asked = if let Some(refresh) = refresh
+            .filter(|_| inner.started && inner.manifest().profile.value().owns_product_lifecycle())
         {
             resident::retire(&mut inner, refresh)
         } else {

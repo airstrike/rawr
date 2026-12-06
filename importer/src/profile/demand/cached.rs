@@ -9,16 +9,17 @@ use super::{Contract, Demand, Error};
 const DOMAIN: &[u8] = b"rawr.profile.demand/v2";
 const PROOF_DOMAIN: &[u8] = b"rawr.profile.generated/v1";
 
+/// Demand hooks of `contract` under the checked program's node, `checked`
+/// when it has one, else the contract's node: the demand beside its node.
+#[cfg(test)]
 pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition<C>>(
     definition: &D,
-    contract: &Contract,
+    evaluated: &node::Evaluated<Contract>,
     checked: &C,
-) -> Result<Demand, Error> {
-    let parent = checked
-        .node_chain()
-        .or_else(|| contract.node_chain())
-        .cloned()
-        .expect("the cached profile's contract has no node");
+    checked_node: Option<&node::Chain>,
+) -> Result<node::Evaluated<Demand>, Error> {
+    let contract = evaluated.value();
+    let parent = checked_node.unwrap_or_else(|| evaluated.chain());
     assert!(
         definition.identity() == contract.identity() && definition.version() == contract.version(),
         "the profile demanding hooks differs from the one that classified the contract"
@@ -35,27 +36,28 @@ pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition
     )?;
     let product = parent
         .direct::<Product>(&authority, || {
-            let demand = crate::profile::demand_direct(definition, contract, checked)
+            let demand = crate::profile::demand(definition, contract, checked)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             Product::capture(&demand)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
         .map_err(|error| Error::Node(Box::new(error)))?;
-    let chain = parent.child(&product);
-    product
+    let demand = product
         .value()
-        .replay(contract, checked, chain)
-        .map_err(Error::fresh)
+        .replay(contract, checked)
+        .map_err(Error::fresh)?;
+    Ok(node::Evaluated::child(parent, &product, demand))
 }
 
+/// Generate the profile proof of `demand` under its node: the proof beside
+/// its node.
+#[cfg(test)]
 pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition<C>>(
     definition: &D,
-    demand: &Demand,
-) -> Result<crate::profile::Proof, Error> {
-    let parent = demand
-        .node_chain()
-        .cloned()
-        .expect("the cached profile's demand has no node");
+    evaluated: &node::Evaluated<Demand>,
+) -> Result<node::Evaluated<crate::profile::Proof>, Error> {
+    let demand = evaluated.value();
+    let parent = evaluated.chain();
     assert!(
         definition.identity() == demand.identity() && definition.version() == demand.version(),
         "the profile generating the source differs from the one that demanded it"
@@ -71,17 +73,17 @@ pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition
     )?;
     let product = parent
         .direct::<GeneratedProduct>(&authority, || {
-            let proof = crate::profile::Proof::generate_direct(definition, demand)
+            let proof = crate::profile::Proof::generate(definition, demand)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             GeneratedProduct::capture(&proof)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
         .map_err(|error| Error::Node(Box::new(error)))?;
-    let chain = parent.child(&product);
-    product
+    let proof = product
         .value()
-        .replay(demand, product_lifecycle, chain)
-        .map_err(Error::fresh)
+        .replay(demand, product_lifecycle)
+        .map_err(Error::fresh)?;
+    Ok(node::Evaluated::child(parent, &product, proof))
 }
 
 /// Encode the existing demand identity from captured, immutable inputs.
@@ -169,13 +171,13 @@ impl Product {
         )
     }
 
+    #[cfg(test)]
     fn replay<C: crate::profile::Checked>(
         &self,
         contract: &Contract,
         checked: &C,
-        chain: node::Chain,
     ) -> Result<Demand, Error> {
-        Demand::decode(&self.canonical, contract, checked, chain)
+        Demand::decode(&self.canonical, contract, checked)
     }
 }
 
@@ -216,13 +218,14 @@ impl GeneratedProduct {
         crate::profile::Proof::decode_owned(&self.canonical, demand, product_lifecycle)
     }
 
+    #[cfg(test)]
     fn replay(
         &self,
         demand: &Demand,
         product_lifecycle: bool,
-        chain: node::Chain,
     ) -> Result<crate::profile::Proof, Error> {
-        crate::profile::Proof::decode_owner(&self.canonical, demand, product_lifecycle, chain)
+        crate::profile::Proof::decode_owned(&self.canonical, demand, product_lifecycle)
+            .map(crate::profile::Parts::into_proof)
     }
 }
 

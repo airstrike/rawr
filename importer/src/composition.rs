@@ -34,8 +34,8 @@ type Facade = crate::surface::facade::cached::Product;
 pub struct Completed<C = checked::Cached> {
     /// Generic Rust contract used by the checked program.
     pub contract: crate::Contract<crate::Classified>,
-    /// Framework profile selected for this graph.
-    pub profile: crate::profile::Contract,
+    /// Framework profile selected for this graph, beside its node.
+    pub profile: node::Evaluated<crate::profile::Contract>,
     /// Canonical compiler facade.
     pub facade: crate::surface::facade::Cached,
     /// Checked program and symbolic demand, current or historical as typed by `C`.
@@ -502,7 +502,7 @@ where
                             let checking = std::time::Instant::now();
                             let product =
                                 transform.capture(contract.fingerprint(), snapshot, || {
-                                    execute(&contract, &profile, &facade)
+                                    execute(&contract, profile.value(), &facade)
                                 });
                             crate::progress::timed("the program was checked", checking.elapsed());
                             consumed = Some((contract, profile, facade));
@@ -597,12 +597,13 @@ fn current(
 ) -> Result<
     (
         crate::Contract<crate::Classified>,
-        crate::profile::Contract,
+        node::Evaluated<crate::profile::Contract>,
         crate::surface::facade::Cached,
     ),
     node::Error,
 > {
-    let profile = profile_parts.into_current(node::Chain::validated(context.clone(), &profile));
+    let profile =
+        node::Evaluated::validated(context.clone(), &profile, profile_parts.into_contract());
     let contract = generic_parts.into_contract(
         graph,
         Some(node::Chain::validated(context.clone(), &generic)),

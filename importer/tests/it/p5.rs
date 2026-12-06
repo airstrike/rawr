@@ -264,13 +264,15 @@ pub fn generation_request(
         .expect("the checked profile demand seals");
     let profile = profile::Proof::generate::<Checked, _>(&definition, &profile_demand)
         .expect("the demanded profile projections generate");
-    let profile = match &project.1 {
-        Some(chain) => profile.with_chain(chain.clone()),
-        None => profile,
-    };
-    let request = demand
-        .request(native, profile, revision)
-        .expect("the profile generation request seals");
+    let request = match &project.1 {
+        Some(chain) => demand.request_evaluated(
+            native,
+            rawr_import::node::Evaluated::fixture(profile, chain.clone()),
+            revision,
+        ),
+        None => demand.request(native, profile, revision),
+    }
+    .expect("the profile generation request seals");
     (request, snapshot_transport(&limits, &entry, source))
 }
 

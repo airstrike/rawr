@@ -154,6 +154,7 @@ pub struct Contract {
     identity: Identity,
     version: Version,
     graph: crate::api::Fingerprint,
+    #[cfg(test)]
     semantic_graph: crate::api::Fingerprint,
     evidence: Box<[Evidence]>,
     aliases: Box<[AliasTarget]>,
@@ -162,7 +163,6 @@ pub struct Contract {
     endpoints: Box<[OperationEndpoint]>,
     projections: Box<[Projection]>,
     rules: [u8; 32],
-    chain: Option<crate::node_parts::Chain>,
 }
 
 /// Graph-bound profile classification builder.
@@ -208,7 +208,7 @@ struct StoredCanonical {
 }
 
 /// Owned classification evidence without current-node authority.
-/// Only explicit conversion with a current profile chain can produce a cached Contract.
+/// Node evaluation pairs the contract it gives with its node (`node::Evaluated`).
 pub(crate) struct Parts {
     identity: Identity,
     version: Version,
@@ -319,17 +319,12 @@ impl Parts {
         Ok(bytes.into_boxed_slice())
     }
 
-    /// The internal caller supplies this product's exact authenticated or promoted
-    /// profile receipt, never an API ancestor or an unrelated current chain.
-    pub(crate) fn into_current(self, chain: crate::node_parts::Chain) -> Contract {
-        self.into_contract(Some(chain))
-    }
-
-    fn into_contract(self, chain: Option<crate::node_parts::Chain>) -> Contract {
+    pub(crate) fn into_contract(self) -> Contract {
         Contract {
             identity: self.identity,
             version: self.version,
             graph: self.graph,
+            #[cfg(test)]
             semantic_graph: crate::api::Fingerprint::from_bytes(self.stored.graph),
             evidence: self.stored.evidence,
             aliases: self.stored.aliases,
@@ -338,12 +333,12 @@ impl Parts {
             endpoints: self.stored.endpoints,
             projections: self.stored.projections,
             rules: self.rules,
-            chain,
         }
     }
 }
 
 impl Contract {
+    #[cfg(test)]
     pub(super) fn encode(&self) -> Result<Box<[u8]>, Error> {
         let canonical = serde_json::to_vec(&Canonical {
             schema: SCHEMA,
@@ -366,21 +361,14 @@ impl Contract {
         Ok(canonical.into_boxed_slice())
     }
 
+    #[cfg(test)]
     pub(super) fn decode(
         bytes: &[u8],
         identity: Identity,
         version: Version,
         graph: &crate::api::Graph<crate::api::Extracted>,
-        chain: crate::node_parts::Chain,
     ) -> Result<Self, Error> {
-        Ok(Parts::decode(bytes, identity, version, graph)?.into_current(chain))
-    }
-
-    /// Borrow the current profile-classification node for demand joins.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn node_chain(&self) -> Option<&crate::node_parts::Chain> {
-        self.chain.as_ref()
+        Ok(Parts::decode(bytes, identity, version, graph)?.into_contract())
     }
 
     /// Return the exact profile identity.
@@ -987,6 +975,6 @@ fn copy_string(value: &str) -> Result<Box<str>, Error> {
 
 impl Builder<'_, crate::api::Extracted> {
     pub(crate) fn seal(self) -> Result<Contract, Error> {
-        Ok(self.seal_parts()?.into_contract(None))
+        Ok(self.seal_parts()?.into_contract())
     }
 }

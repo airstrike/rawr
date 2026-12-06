@@ -52,7 +52,7 @@ impl<B> super::Manifest<super::Generated, B> {
         lane: &mut crate::cargo::Lane,
         cache: &crate::cache::Writer,
     ) -> Result<super::Manifest<super::Built, B>, Error> {
-        if self.chain.is_some() || self.profile.node_chain().is_some() {
+        if self.chain.is_some() || self.profile.chain().is_some() {
             return cached::build(self, lane, cache);
         }
         let _writer = cache.lease()?;

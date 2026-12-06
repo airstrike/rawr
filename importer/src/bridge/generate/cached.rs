@@ -445,7 +445,8 @@ mod tests {
         crate::bridge::GenerationRequestKey {
             request: crate::surface::Request::fixture((), limits),
             native: crate::input::proof::Proof::fixture(),
-            profile: crate::profile::Proof::neutral_with_chain(chain).into(),
+            profile: crate::node::Evaluated::fixture(crate::profile::Proof::neutral(), chain)
+                .into(),
             revision,
             build: crate::bridge::BuildRequestKey::fixture([0x4f; 32]),
             semantic: [0x5e; 32],

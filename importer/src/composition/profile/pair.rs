@@ -37,7 +37,15 @@ impl Pair {
     }
 
     /// Consume only already-current products; no store acquisition or replay.
-    pub(crate) fn into_current(self) -> Result<(profile::Demand, profile::Proof), profile::Error> {
+    pub(crate) fn into_current(
+        self,
+    ) -> Result<
+        (
+            node::Evaluated<profile::Demand>,
+            node::Evaluated<profile::Proof>,
+        ),
+        profile::Error,
+    > {
         let (Owned::Current(demand), Owned::Current(generated)) = (self.demand, self.generated)
         else {
             return Err(super::node_error(node::Error::State(
@@ -59,7 +67,13 @@ impl Pair {
         self,
         force: bool,
         store: &crate::store::Store,
-    ) -> Result<(profile::Demand, profile::Proof), profile::Error> {
+    ) -> Result<
+        (
+            node::Evaluated<profile::Demand>,
+            node::Evaluated<profile::Proof>,
+        ),
+        profile::Error,
+    > {
         let (demand, generated) = match (self.demand, self.generated) {
             (Owned::Current(demand), Owned::Current(generated)) if !force => (demand, generated),
             (demand, generated) => node::staging::promote_owned_pair(demand, generated, store)
@@ -85,7 +99,12 @@ impl Output for Pair {
         Ok(pair)
     }
 }
-impl Output for (profile::Demand, profile::Proof) {
+impl Output
+    for (
+        node::Evaluated<profile::Demand>,
+        node::Evaluated<profile::Proof>,
+    )
+{
     fn complete(pair: Pair, store: &crate::store::Store) -> Result<Self, profile::Error> {
         pair.promote(false, store)
     }

@@ -10,7 +10,7 @@ use crate::surface::{Demand, Sealed};
 pub mod generate;
 
 #[cfg(not(target_arch = "wasm32"))]
-mod profile;
+pub(crate) mod profile;
 pub mod request;
 pub(crate) mod source_map;
 
@@ -90,13 +90,33 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
         profile: crate::profile::Proof,
         revision: crate::supervisor::Revision,
     ) -> Result<GenerationRequestKey<B>, request::Error> {
+        self.request_profile(native, profile.into(), revision)
+    }
+
+    /// [`request`](Self::request), under a profile proof beside its
+    /// generated-profile node, whose joins the runner's build reads.
+    pub fn request_evaluated(
+        self,
+        native: crate::input::proof::Proof,
+        profile: crate::node::Evaluated<crate::profile::Proof>,
+        revision: crate::supervisor::Revision,
+    ) -> Result<GenerationRequestKey<B>, request::Error> {
+        self.request_profile(native, profile.into(), revision)
+    }
+
+    fn request_profile(
+        self,
+        native: crate::input::proof::Proof,
+        profile: profile::Profile,
+        revision: crate::supervisor::Revision,
+    ) -> Result<GenerationRequestKey<B>, request::Error> {
         let request = self.into_request();
-        request.require_runner_profile(&profile)?;
-        let (build, semantic) = keys(&request, &native, &profile)?;
+        request.require_runner_profile(profile.node_chain())?;
+        let (build, semantic) = keys(&request, &native, profile.value())?;
         Ok(GenerationRequestKey {
             request,
             native,
-            profile: profile.into(),
+            profile,
             revision,
             build,
             semantic,
@@ -119,16 +139,15 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
         let profile = if matches!(&pair.demand, crate::node::staging::Owned::Current(_))
             && matches!(&pair.generated, crate::node::staging::Owned::Current(_))
         {
-            profile::Profile::Current(
-                pair.into_current()
-                    .map_err(|error| {
-                        request::Error::Node(Box::new(match error {
-                            crate::profile::Error::Node(error) => *error,
-                            error => crate::node::Error::Transform(error.to_string().into()),
-                        }))
-                    })?
-                    .1,
-            )
+            pair.into_current()
+                .map_err(|error| {
+                    request::Error::Node(Box::new(match error {
+                        crate::profile::Error::Node(error) => *error,
+                        error => crate::node::Error::Transform(error.to_string().into()),
+                    }))
+                })?
+                .1
+                .into()
         } else {
             profile::Profile::Historical(Box::new(pair))
         };
@@ -152,14 +171,14 @@ impl<B> GenerationRequestKey<B> {
     ) -> Result<Self, crate::node::Error> {
         self.profile = match self.profile {
             profile::Profile::Current(value) => profile::Profile::Current(value),
-            profile::Profile::Historical(pair) => profile::Profile::Current(
-                pair.promote(force, store)
-                    .map_err(|error| match error {
-                        crate::profile::Error::Node(error) => *error,
-                        error => crate::node::Error::Transform(error.to_string().into()),
-                    })?
-                    .1,
-            ),
+            profile::Profile::Historical(pair) => pair
+                .promote(force, store)
+                .map_err(|error| match error {
+                    crate::profile::Error::Node(error) => *error,
+                    error => crate::node::Error::Transform(error.to_string().into()),
+                })?
+                .1
+                .into(),
         };
         Ok(self)
     }
@@ -323,7 +342,7 @@ impl<B> GenerationRequestKey<B> {
     /// profile reads is the demand's closure, and it stays.
     pub fn retire_superseded_rounds(&self) -> Result<(), crate::node::Error> {
         let (context, settled) = match &self.profile {
-            profile::Profile::Current(proof) => match proof.node_chain() {
+            profile::Profile::Current(current) => match current.chain() {
                 Some(chain) => (chain.context(), chain.current_parent().read_set().entries()),
                 None => return Ok(()),
             },
@@ -499,13 +518,12 @@ pub fn fixture_generation(
     request.snapshot = snapshot;
     let native =
         crate::input::proof::Proof::fixture_runner_harness(project).map_err(request::misread)?;
-    let profile =
-        crate::profile::Proof::neutral_with_chain_application(chain, *snapshot.as_bytes());
+    let profile = crate::profile::Proof::neutral_with_application(*snapshot.as_bytes());
     let (build, semantic) = keys(&request, &native, &profile)?;
     Ok(GenerationRequestKey {
         request,
         native,
-        profile: profile.into(),
+        profile: crate::node::Evaluated::fixture(profile, chain).into(),
         revision,
         build,
         semantic,
@@ -551,14 +569,13 @@ fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
     request.snapshot = snapshot;
     let native =
         crate::input::proof::Proof::fixture_runner_harness(project).map_err(request::misread)?;
-    let profile =
-        crate::profile::Proof::fixture_lifecycle_with_chain_application(chain, application)
-            .map_err(request::misread)?;
+    let profile = crate::profile::Proof::fixture_lifecycle_application(application)
+        .map_err(request::misread)?;
     let (build, semantic) = keys(&request, &native, &profile)?;
     Ok(GenerationRequestKey {
         request,
         native,
-        profile: profile.into(),
+        profile: crate::node::Evaluated::fixture(profile, chain).into(),
         revision,
         build,
         semantic,

@@ -10,6 +10,7 @@ use crate::metrics;
 pub(crate) mod account;
 pub(crate) mod codec;
 mod content;
+mod evaluated;
 mod key;
 pub(crate) mod read_set;
 pub(crate) mod replay;
@@ -17,6 +18,7 @@ pub(crate) mod staging;
 
 pub use crate::store::bundle::Corruption;
 pub use content::{Chain, ContentRef, Parent, Receipt, Validated};
+pub use evaluated::Evaluated;
 pub use key::{ActionKey, Digest, ExecutionKey, LookupKey};
 pub use read_set::{Fragment, ReadSetProof};
 

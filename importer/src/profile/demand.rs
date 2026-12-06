@@ -33,7 +33,6 @@ pub struct Demand {
     endpoints: Box<[contract::OperationEndpoint]>,
     projections: Box<[contract::Projection]>,
     digest: [u8; 32],
-    chain: Option<crate::node_parts::Chain>,
 }
 
 /// Canonically validated owned demand, without current graph authority.
@@ -44,11 +43,8 @@ impl Parts {
         &self.0
     }
 
-    pub(crate) fn into_current(self, chain: crate::node_parts::Chain) -> Demand {
-        Demand {
-            chain: Some(chain),
-            ..self.0
-        }
+    pub(crate) fn into_demand(self) -> Demand {
+        self.0
     }
 }
 
@@ -135,11 +131,11 @@ impl Demand {
         Ok(canonical.into_boxed_slice())
     }
 
+    #[cfg(test)]
     pub(super) fn decode<C: super::Checked>(
         bytes: &[u8],
         contract: &Contract,
         checked: &C,
-        chain: crate::node_parts::Chain,
     ) -> Result<Self, Error> {
         Self::decode_owned(
             bytes,
@@ -147,7 +143,7 @@ impl Demand {
             checked.profile_fingerprint(),
             checked.profile_payload(),
         )
-        .map(|parts| parts.into_current(chain))
+        .map(Parts::into_demand)
     }
 
     pub(crate) fn decode_owned(
@@ -223,15 +219,7 @@ impl Demand {
             endpoints: stored.endpoints,
             projections: stored.projections,
             digest: Sha256::digest(bytes).into(),
-            chain: None,
         }))
-    }
-
-    /// Borrow the current demand node for generated-proof joins.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn node_chain(&self) -> Option<&crate::node_parts::Chain> {
-        self.chain.as_ref()
     }
 
     /// Return the exact profile identity.
@@ -436,7 +424,6 @@ impl<'contract> Builder<'contract> {
             endpoints: self.endpoints.into_boxed_slice(),
             projections: self.projections.into_boxed_slice(),
             digest: Sha256::digest(canonical).into(),
-            chain: None,
         })
     }
 }
@@ -568,7 +555,6 @@ impl<'demand> Generator<'demand> {
             abis: abis.into_boxed_slice(),
             endpoints: endpoints.into_boxed_slice(),
             projections: projections.into_boxed_slice(),
-            chain: None,
         })
     }
 }
@@ -599,7 +585,6 @@ mod owned_tests {
         let bytes = demand.encode().expect("canonical demand");
         let parts = Demand::decode_owned(&bytes, &contract, [7; 32], b"checked payload")
             .expect("owned replay");
-        assert!(parts.value().node_chain().is_none());
         assert_eq!(parts.value().encode().expect("reencode"), bytes);
         assert_eq!(parts.value().digest(), demand.digest());
         assert!(Demand::decode_owned(&bytes, &contract, [8; 32], b"checked payload").is_err());
@@ -622,7 +607,6 @@ mod owned_tests {
             let proof = Generator::new(&demand).seal(lifecycle).expect("proof");
             let bytes = proof.encode_owner().expect("canonical owner");
             let parts = Proof::decode_owned(&bytes, &demand, lifecycle).expect("owned replay");
-            assert!(parts.value().node_chain().is_none());
             assert_eq!(parts.value().encode_owner().expect("reencode"), bytes);
             assert_eq!(parts.value().fingerprint(), proof.fingerprint());
             assert_eq!(parts.value().owner_fingerprint(), proof.owner_fingerprint());
