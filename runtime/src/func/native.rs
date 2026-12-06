@@ -223,10 +223,14 @@ impl<'a> NativeCallContext<'a> {
     #[must_use]
     #[allow(deprecated)]
     pub fn store_data(&self) -> NativeCallContextStore {
-        let mut global = self.global.clone();
+        let global = self.global.clone();
         // The store can outlive the calls on its call stack.
         #[cfg(feature = "debugging")]
-        global.debugger.forget_bindings();
+        let global = {
+            let mut global = global;
+            global.debugger.forget_bindings();
+            global
+        };
         NativeCallContextStore {
             fn_name: self.fn_name.to_string(),
             source: self.source.map(ToString::to_string),
