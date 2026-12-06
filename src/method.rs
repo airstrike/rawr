@@ -136,7 +136,7 @@ impl Definition {
         let fingerprint = signature::Fingerprint::function(
             true,
             receiver,
-            &function.parameters,
+            function.parameters.iter().map(|parameter| &parameter.ty),
             function.output.as_ref(),
         );
 
@@ -432,8 +432,12 @@ impl Definition {
     /// revealed it (`lower_nominal::reveal`); the signature then has it.
     #[cfg(feature = "rust-import")]
     pub(crate) fn reveal_output(&mut self, output: resolved::Type) {
-        self.fingerprint =
-            signature::Fingerprint::function(true, self.receiver, &self.parameters, Some(&output));
+        self.fingerprint = signature::Fingerprint::function(
+            true,
+            self.receiver,
+            self.parameters.iter().map(|parameter| &parameter.ty),
+            Some(&output),
+        );
         let written = std::mem::replace(&mut self.output, output);
         self.lifetimes.written_output = Some(Box::new(written));
     }
@@ -499,7 +503,7 @@ impl Definition {
         instance.fingerprint = signature::Fingerprint::function(
             true,
             instance.receiver,
-            &instance.parameters,
+            instance.parameters.iter().map(|parameter| &parameter.ty),
             Some(&instance.output),
         );
         instance

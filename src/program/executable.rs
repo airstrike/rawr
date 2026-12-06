@@ -648,7 +648,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
                     signature::Fingerprint::function(
                         false,
                         None,
-                        &function.parameters,
+                        function.parameters.iter().map(|parameter| &parameter.ty),
                         function.output.as_ref(),
                     ),
                     capability::Fingerprint::default(),

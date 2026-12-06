@@ -1,6 +1,5 @@
 //! Canonical fingerprints for resolved callable signatures.
 
-use crate::resolve::item;
 use crate::resolved;
 use crate::{receiver, type_def, ImmutableString};
 use std::cmp::Ordering;
@@ -177,10 +176,10 @@ impl Fingerprint {
             .join(" ")
     }
 
-    pub(crate) fn function(
+    pub(crate) fn function<'a>(
         associated: bool,
         receiver: Option<receiver::Mode>,
-        parameters: &[item::Parameter],
+        parameters: impl ExactSizeIterator<Item = &'a resolved::Type>,
         output: Option<&resolved::Type>,
     ) -> Self {
         let mut encoder = Encoder::new();
@@ -194,7 +193,7 @@ impl Fingerprint {
         encoder.marker(Marker::Parameters);
         encoder.count(parameters.len());
         for parameter in parameters {
-            write_type(&mut encoder, &parameter.ty);
+            write_type(&mut encoder, parameter);
         }
         encoder.marker(Marker::Output);
         if let Some(output) = output {
@@ -367,9 +366,16 @@ mod tests {
 
     #[test]
     fn receiver_modes_have_distinct_callable_fingerprints() {
-        let owned = Fingerprint::function(true, Some(receiver::Mode::Owned), &[], None);
-        let shared = Fingerprint::function(true, Some(receiver::Mode::Shared), &[], None);
-        let mutable = Fingerprint::function(true, Some(receiver::Mode::Mutable), &[], None);
+        let owned =
+            Fingerprint::function(true, Some(receiver::Mode::Owned), std::iter::empty(), None);
+        let shared =
+            Fingerprint::function(true, Some(receiver::Mode::Shared), std::iter::empty(), None);
+        let mutable = Fingerprint::function(
+            true,
+            Some(receiver::Mode::Mutable),
+            std::iter::empty(),
+            None,
+        );
 
         assert_ne!(owned, shared);
         assert_ne!(owned, mutable);
@@ -378,10 +384,13 @@ mod tests {
 
     #[test]
     fn clones_share_parts_and_equal_fingerprints_compare_by_structure() {
-        let owned = Fingerprint::function(true, Some(receiver::Mode::Owned), &[], None);
+        let owned =
+            Fingerprint::function(true, Some(receiver::Mode::Owned), std::iter::empty(), None);
         let clone = owned.clone();
-        let rebuilt = Fingerprint::function(true, Some(receiver::Mode::Owned), &[], None);
-        let shared = Fingerprint::function(true, Some(receiver::Mode::Shared), &[], None);
+        let rebuilt =
+            Fingerprint::function(true, Some(receiver::Mode::Owned), std::iter::empty(), None);
+        let shared =
+            Fingerprint::function(true, Some(receiver::Mode::Shared), std::iter::empty(), None);
 
         assert!(crate::Shared::ptr_eq(&owned.0, &clone.0));
         assert!(!crate::Shared::ptr_eq(&owned.0, &rebuilt.0));
@@ -411,12 +420,12 @@ mod tests {
         };
 
         assert_ne!(
-            Fingerprint::function(false, None, &[], Some(&tuple)),
-            Fingerprint::function(false, None, &[], Some(&reversed))
+            Fingerprint::function(false, None, std::iter::empty(), Some(&tuple)),
+            Fingerprint::function(false, None, std::iter::empty(), Some(&reversed))
         );
         assert_ne!(
-            Fingerprint::function(false, None, &[], Some(&tuple)),
-            Fingerprint::function(false, None, &[], Some(&unit))
+            Fingerprint::function(false, None, std::iter::empty(), Some(&tuple)),
+            Fingerprint::function(false, None, std::iter::empty(), Some(&unit))
         );
     }
 }

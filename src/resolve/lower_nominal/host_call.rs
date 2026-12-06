@@ -211,7 +211,11 @@ impl<'a> Parser<'a> {
             crate::signature::Fingerprint::function(
                 false,
                 None,
-                &function.definition.parameters,
+                function
+                    .definition
+                    .parameters
+                    .iter()
+                    .map(|parameter| &parameter.ty),
                 function.definition.output.as_ref(),
             ),
             capability::Fingerprint::default(),
