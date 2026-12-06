@@ -90,7 +90,17 @@ impl LocatedError {
         self.error
     }
 
-    fn into_parts(self) -> (program::source::Id, Option<program::source::Id>, Error) {
+    /// The source the failure is in.
+    pub(crate) const fn source(&self) -> program::source::Id {
+        self.primary
+    }
+
+    /// The failure.
+    pub(crate) const fn error(&self) -> &Error {
+        &self.error
+    }
+
+    pub(crate) fn into_parts(self) -> (program::source::Id, Option<program::source::Id>, Error) {
         (self.primary, self.secondary, self.error)
     }
 }
@@ -336,6 +346,22 @@ pub(crate) struct Script {
     /// The statements outside the items, the body of `fn main` to the
     /// checker.
     text: String,
+}
+
+impl Script {
+    /// The statements outside the items of `source`, the module
+    /// `namespace`.
+    pub(crate) const fn new(
+        source: program::source::Id,
+        namespace: Namespace,
+        text: String,
+    ) -> Self {
+        Self {
+            source,
+            namespace,
+            text,
+        }
+    }
 }
 
 pub(crate) struct LoweringFailure {
@@ -669,6 +695,42 @@ impl Program {
     }
 }
 
+impl Program {
+    /// What the program holds, written out, which a test compares.
+    #[cfg(test)]
+    pub(crate) fn written(&self) -> String {
+        let scripts = self
+            .scripts
+            .iter()
+            .map(|script| format!("{:?}|{:?}|{}", script.source, script.namespace, script.text))
+            .collect::<Vec<_>>();
+        format!(
+            "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n\
+             {:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+            self.package,
+            self.items,
+            self.types,
+            self.methods,
+            self.builtin_methods,
+            self.std_traits,
+            self.qualified_functions,
+            self.qualified_owners,
+            self.qualified_pattern_owners,
+            self.qualified_rust,
+            self.qualified_traits,
+            self.trait_names,
+            self.entry_crate,
+            self.mirrors,
+            self.own,
+            self.aliases,
+            scripts,
+            self.instances,
+            self.lexical,
+            self.macros,
+        )
+    }
+}
+
 #[cfg(feature = "rust-import")]
 pub(crate) enum ImportedFailure {
     Lowering(LoweringFailure),
@@ -790,7 +852,7 @@ pub(crate) fn resolve_with_evidence(
 /// rustc's E0752: the program's `main` is `async` with no runtime's entry,
 /// such as `#[tokio::main]`, to run its future. A runtime's entry names a
 /// crate `crates` holds, else it is E0433 as rustc resolves it first.
-fn async_main(
+pub(crate) fn async_main(
     items: &[rawr_runtime::item::Parsed],
     crates: Option<&extern_prelude::Prelude>,
 ) -> Result<(), Error> {
@@ -1413,7 +1475,7 @@ enum AllocationOrder {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Namespace {
+pub(crate) struct Namespace {
     package: ImmutableString,
     modules: Box<[ImmutableString]>,
 }
@@ -1426,6 +1488,24 @@ impl Namespace {
         }
     }
 
+    /// The module at `modules` of `package`.
+    pub(crate) const fn from_parts(
+        package: ImmutableString,
+        modules: Box<[ImmutableString]>,
+    ) -> Self {
+        Self { package, modules }
+    }
+
+    /// The package the module is in.
+    pub(crate) fn package(&self) -> &ImmutableString {
+        &self.package
+    }
+
+    /// The module's path in its package.
+    pub(crate) fn modules(&self) -> &[ImmutableString] {
+        &self.modules
+    }
+
     #[cfg(test)]
     fn new(package: &str, modules: &[&str]) -> Self {
         Self {
@@ -1434,7 +1514,11 @@ impl Namespace {
         }
     }
 
-    fn item_key(&self, name: &str, kind: rawr_runtime::item::Kind) -> rawr_runtime::item::Key {
+    pub(crate) fn item_key(
+        &self,
+        name: &str,
+        kind: rawr_runtime::item::Kind,
+    ) -> rawr_runtime::item::Key {
         rawr_runtime::item::Key::new(
             self.package.clone(),
             self.modules.clone(),
@@ -1443,7 +1527,7 @@ impl Namespace {
         )
     }
 
-    fn type_key(&self, name: &str) -> type_def::Key {
+    pub(crate) fn type_key(&self, name: &str) -> type_def::Key {
         type_def::Key::new(self.package.clone(), self.modules.clone(), name.into())
     }
 
@@ -1473,12 +1557,16 @@ impl Namespace {
 
     /// Whether code in the module `here` sees an item this module declares
     /// with `visibility`: [`Self::reach`] without keeping it.
-    fn opens_to(&self, visibility: Option<&rawr_runtime::item::Visibility>, here: &Self) -> bool {
+    pub(crate) fn opens_to(
+        &self,
+        visibility: Option<&rawr_runtime::item::Visibility>,
+        here: &Self,
+    ) -> bool {
         opens(&self.package, &self.modules, visibility, here)
     }
 
     /// Where an item this module declares with `visibility` is visible.
-    fn reach(&self, visibility: Option<&rawr_runtime::item::Visibility>) -> Reach {
+    pub(crate) fn reach(&self, visibility: Option<&rawr_runtime::item::Visibility>) -> Reach {
         let Some(visibility) = visibility else {
             return Reach::Within(self.clone());
         };
@@ -1517,14 +1605,14 @@ fn opens(
 /// everywhere, or in one module of its crate and that module's
 /// descendants.
 #[derive(Clone, Debug, PartialEq)]
-enum Reach {
+pub(crate) enum Reach {
     Everywhere,
     Within(Namespace),
 }
 
 impl Reach {
     /// Whether code in the module `here` sees the item.
-    fn reaches(&self, here: &Namespace) -> bool {
+    pub(crate) fn reaches(&self, here: &Namespace) -> bool {
         match self {
             Self::Everywhere => true,
             Self::Within(module) => here.sees_private(module),
@@ -1533,7 +1621,7 @@ impl Reach {
 
     /// Whether everywhere this reach covers, `other` covers too: a
     /// re-export may reach no further than what it re-exports.
-    fn within(&self, other: &Self) -> bool {
+    pub(crate) fn within(&self, other: &Self) -> bool {
         match (self, other) {
             (_, Self::Everywhere) => true,
             (Self::Everywhere, Self::Within(_)) => false,
@@ -1542,7 +1630,7 @@ impl Reach {
     }
 }
 
-fn named_declaration(
+pub(crate) fn named_declaration(
     parsed: &rawr_runtime::item::Parsed,
 ) -> Option<(
     &rawr_runtime::item::Name,
@@ -1572,7 +1660,7 @@ fn named_declaration(
 }
 
 /// The type aliases `types` names, for the bodies of `source`.
-fn source_aliases(
+pub(crate) fn source_aliases(
     source: program::source::Id,
     types: &BTreeMap<ImmutableString, resolved::Target>,
 ) -> BTreeMap<(program::source::Id, ImmutableString), resolved::Alias> {
@@ -1586,7 +1674,7 @@ fn source_aliases(
 }
 
 /// A type alias before its target resolves.
-fn unresolved_alias(alias: &rawr_runtime::item::TypeAlias) -> resolved::Target {
+pub(crate) fn unresolved_alias(alias: &rawr_runtime::item::TypeAlias) -> resolved::Target {
     resolved::Target::Alias(resolved::Alias {
         params: alias
             .generics
@@ -1602,7 +1690,7 @@ fn unresolved_alias(alias: &rawr_runtime::item::TypeAlias) -> resolved::Target {
 /// names them. An alias may name another alias declared after it, so the
 /// targets resolve until none is left or none more resolves. Returns the
 /// first error of an alias that does not resolve.
-fn resolve_aliases<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
+pub(crate) fn resolve_aliases<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
     items: &[P],
     types: &mut BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
@@ -2065,7 +2153,7 @@ fn resolve_imports(
 
 /// Header types named through an imported host module, as Rust allows:
 /// after `use iced::widget::button;`, `button::Status` is a type path.
-fn module_header_types<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
+pub(crate) fn module_header_types<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
     parsed_items: &[P],
     uses: &[Option<item::Use>],
     host: &host::Registry,
@@ -2579,7 +2667,7 @@ fn parsed_path(path: &rawr_runtime::item::type_ref::Path) -> ImmutableString {
         .into()
 }
 
-fn prefix_span(tree: &rawr_runtime::item::UseTree) -> Span {
+pub(crate) fn prefix_span(tree: &rawr_runtime::item::UseTree) -> Span {
     match tree {
         rawr_runtime::item::UseTree::Group { prefix, .. }
         | rawr_runtime::item::UseTree::Glob { prefix, .. } => prefix.span,
@@ -2685,7 +2773,7 @@ pub(super) fn whole_import(error: Error, tree: &rawr_runtime::item::UseTree) -> 
     }
 }
 
-fn resolve_item(
+pub(crate) fn resolve_item(
     id: rawr_runtime::item::Id,
     source: program::source::Id,
     key: Option<rawr_runtime::item::Key>,
@@ -7024,7 +7112,7 @@ fn type_arguments(
 }
 
 /// rustc's E0405 for a trait name nothing in scope declares.
-fn unknown_trait(name: &rawr_runtime::item::Name) -> Error {
+pub(crate) fn unknown_trait(name: &rawr_runtime::item::Name) -> Error {
     Error::UnknownTrait {
         name: name.text.clone(),
         reference: name.span,

@@ -273,8 +273,8 @@ impl Unit {
     /// The module the unit is, written out.
     fn module(&self) -> String {
         let namespace = &self.context.namespace;
-        std::iter::once(namespace.package.as_str())
-            .chain(namespace.modules.iter().map(ImmutableString::as_str))
+        std::iter::once(namespace.package().as_str())
+            .chain(namespace.modules().iter().map(ImmutableString::as_str))
             .collect::<Vec<_>>()
             .join("::")
     }
@@ -529,39 +529,6 @@ pub fn outline(circle: &Circle) -> f64 {
 }
 "#;
 
-    /// What `program` holds, written out.
-    fn written(program: &Program) -> String {
-        let scripts = program
-            .scripts
-            .iter()
-            .map(|script| format!("{:?}|{:?}|{}", script.source, script.namespace, script.text))
-            .collect::<Vec<_>>();
-        format!(
-            "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n\
-             {:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
-            program.package,
-            program.items,
-            program.types,
-            program.methods,
-            program.builtin_methods,
-            program.std_traits,
-            program.qualified_functions,
-            program.qualified_owners,
-            program.qualified_pattern_owners,
-            program.qualified_rust,
-            program.qualified_traits,
-            program.trait_names,
-            program.entry_crate,
-            program.mirrors,
-            program.own,
-            program.aliases,
-            scripts,
-            program.instances,
-            program.lexical,
-            program.macros,
-        )
-    }
-
     /// The program of the files `shapes` and `paint` beside `MAIN`'s
     /// text `main`, resolved with what `kept` holds, and resolved afresh.
     fn resolved(
@@ -590,7 +557,7 @@ pub fn outline(circle: &Circle) -> f64 {
             .unwrap_or_else(|failure| panic!("fresh resolution: {:?}", failure.error));
         let reused = package::resolve_kept(load(), engine.host_registry(), None, kept)
             .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
-        (written(&reused), written(&fresh))
+        (Program::written(&reused), Program::written(&fresh))
     }
 
     #[test]
@@ -740,7 +707,7 @@ pub fn outline(circle: &Circle) -> f64 {
             .find(|unit| {
                 unit.context
                     .namespace
-                    .modules
+                    .modules()
                     .first()
                     .is_some_and(|module| rawr_runtime::naming::is_name(module))
             })

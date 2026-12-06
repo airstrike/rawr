@@ -50,7 +50,7 @@ pub(crate) fn host_alias(
     })
 }
 
-pub(super) fn resolve(
+pub(crate) fn resolve(
     parsed: item::type_ref::Type,
     types: &BTreeMap<ImmutableString, Target>,
     host: &host::Registry,

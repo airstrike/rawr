@@ -302,8 +302,8 @@ impl Resolver<'_> {
             .addressed()
             .filter(|(address, declaration)| {
                 address.name == name
-                    && address.package == namespace.package
-                    && address.modules != namespace.modules
+                    && address.package == namespace.package()
+                    && *address.modules != *namespace.modules()
                     && declaration.reach.reaches(namespace)
             })
             .filter_map(|(address, declaration)| {
@@ -490,10 +490,10 @@ impl<'a> Resolver<'a> {
                     context: Context {
                         source: unit.source,
                         package,
-                        namespace: Namespace {
-                            package: source.package().into(),
-                            modules: source.modules().into(),
-                        },
+                        namespace: Namespace::from_parts(
+                            source.package().into(),
+                            source.modules().into(),
+                        ),
                     },
                     parsed: unit.parsed,
                     slots: Vec::new(),
@@ -520,7 +520,7 @@ impl<'a> Resolver<'a> {
                 }
                 let found = units.iter_mut().find(|unit| {
                     unit.context.package == entry_package
-                        && *unit.context.namespace.modules == *modules
+                        && *unit.context.namespace.modules() == *modules
                 });
                 let Some(unit) = found else {
                     continue;
@@ -609,15 +609,13 @@ impl<'a> Resolver<'a> {
             // A crate module whose generic items the package holds is a
             // module of its root that no `mod` item declares
             // (`crate_source`): every module of the crate reaches it.
-            if let [module] = context.namespace.modules.as_ref()
+            if let [module] = context.namespace.modules()
                 && rawr_runtime::naming::is_name(module)
             {
-                let root = Namespace {
-                    package: context.namespace.package.clone(),
-                    modules: Box::default(),
-                };
+                let root =
+                    Namespace::from_parts(context.namespace.package().clone(), Box::default());
                 let address = Address {
-                    package: root.package.clone(),
+                    package: root.package().clone(),
                     modules: Box::default(),
                     name: module.clone(),
                 };
@@ -1356,8 +1354,8 @@ impl<'a> Resolver<'a> {
                 .map(|unit| {
                     rawr_runtime::macros::Module::new(
                         program::source::Id::from_index(unit.context.source.index()),
-                        &unit.context.namespace.package,
-                        &unit.context.namespace.modules,
+                        unit.context.namespace.package(),
+                        unit.context.namespace.modules(),
                         unit.parsed.items(),
                         unit.parsed.macros(),
                         unit.parsed.inner_attributes(),
@@ -1483,11 +1481,11 @@ impl<'a> Resolver<'a> {
             scripts.push((
                 context.source,
                 source_map,
-                Script {
-                    source: program::source::Id::from_index(context.source.index()),
-                    namespace: context.namespace.clone(),
-                    text: statement_source,
-                },
+                Script::new(
+                    program::source::Id::from_index(context.source.index()),
+                    context.namespace.clone(),
+                    statement_source,
+                ),
             ));
         }
         crate::resolve::steps::next("resolve › natives");
@@ -1531,8 +1529,8 @@ impl<'a> Resolver<'a> {
         let mut keep = |failure: LocatedError| match self.tolerated {
             Some((tolerated, others))
                 if tolerated(
-                    source::Id::from_index(failure.primary.index()),
-                    &failure.error,
+                    source::Id::from_index(failure.source().index()),
+                    failure.error(),
                     Passing::Unit,
                 ) =>
             {
@@ -1997,7 +1995,7 @@ impl<'a> Resolver<'a> {
         context: &Context,
         visibility: &rawr_runtime::item::Visibility,
     ) -> Result<(), Error> {
-        let module = &context.namespace.modules;
+        let module = context.namespace.modules();
         // A crate module's restriction names its own crate's modules, which
         // rustc checked there: its program module stands for one of them.
         if module
@@ -2047,7 +2045,7 @@ impl<'a> Resolver<'a> {
                 _ => {}
             }
             let address = Address {
-                package: context.namespace.package.clone(),
+                package: context.namespace.package().clone(),
                 modules: at.clone().into_boxed_slice(),
                 name: segment.text.clone(),
             };
@@ -2133,7 +2131,7 @@ impl<'a> Resolver<'a> {
         {
             let name = &address.name;
             let message = match &declaration.reach {
-                super::Reach::Within(module) if module.modules.is_empty() => {
+                super::Reach::Within(module) if module.modules().is_empty() => {
                     format!("`{name}` is only public within the crate, and cannot be re-exported outside")
                 }
                 _ => format!("`{name}` is private, and cannot be re-exported"),
@@ -2164,11 +2162,11 @@ impl<'a> Resolver<'a> {
     ) -> Option<(Address, &Declaration)> {
         let (name, prefix) = path.split_last()?;
         let modules = match prefix {
-            [] => origin.namespace.modules.to_vec(),
+            [] => origin.namespace.modules().to_vec(),
             _ => self.local_glob_module(origin, prefix)?,
         };
         let address = Address {
-            package: origin.namespace.package.clone(),
+            package: origin.namespace.package().clone(),
             modules: modules.into_boxed_slice(),
             name: name.clone(),
         };
@@ -2307,8 +2305,8 @@ impl<'a> Resolver<'a> {
     /// glob import of it reaches them: its public items and re-exports,
     /// and, from inside it, its private items and imports too.
     fn module_names(&self, context: &Context, modules: &[ImmutableString]) -> Vec<ImmutableString> {
-        let inside = context.namespace.modules.starts_with(modules);
-        let package = &context.namespace.package;
+        let inside = context.namespace.modules().starts_with(modules);
+        let package = context.namespace.package();
         let declared = self
             .tables
             .declared_in(package, modules)
@@ -2397,7 +2395,7 @@ impl<'a> Resolver<'a> {
             None => self.local_glob_module(context, prefix)?,
         };
         let address = Address {
-            package: context.namespace.package.clone(),
+            package: context.namespace.package().clone(),
             modules: modules.into_boxed_slice(),
             name: name.clone(),
         };
@@ -2500,7 +2498,7 @@ impl<'a> Resolver<'a> {
         context: &Context,
         segments: &[ImmutableString],
     ) -> Option<Option<Vec<ImmutableString>>> {
-        let [module] = context.namespace.modules.as_ref() else {
+        let [module] = context.namespace.modules() else {
             return None;
         };
         let first = segments.first()?;
@@ -2529,7 +2527,7 @@ impl<'a> Resolver<'a> {
     ) -> Option<Vec<ImmutableString>> {
         let segments = through_self(segments);
         let first = segments.first()?;
-        let modules = context.namespace.modules.as_ref();
+        let modules = context.namespace.modules();
         let supers = segments
             .iter()
             .take_while(|segment| *segment == "super")
@@ -2570,7 +2568,7 @@ impl<'a> Resolver<'a> {
         let mut bound = Bound::new();
         let declared = self
             .tables
-            .declared_in(&context.namespace.package, &context.namespace.modules);
+            .declared_in(context.namespace.package(), context.namespace.modules());
         for (address, declaration) in declared {
             let namespace = match declaration.target {
                 Target::Module | Target::Trait(_) => item::Namespace::Type,
@@ -3357,7 +3355,7 @@ impl<'a> Resolver<'a> {
         };
         // In a crate module's program module, `crate` is that crate, whose
         // facade holds its exported macros at its root.
-        let crate_path = match (path.split_first(), context.namespace.modules.first()) {
+        let crate_path = match (path.split_first(), context.namespace.modules().first()) {
             (Some((first, rest)), Some(module)) if first == "crate" => {
                 rawr_runtime::naming::crate_of(module).map(|krate| {
                     std::iter::once(ImmutableString::from(krate))
@@ -3384,8 +3382,8 @@ impl<'a> Resolver<'a> {
         context: &Context,
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
-        let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
+        let module = context.namespace.modules().first()?;
+        if context.namespace.modules().len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         if let Some(spelled) = self.crate_source_extern(context, path) {
@@ -3516,8 +3514,8 @@ impl<'a> Resolver<'a> {
         }
         // A trait the crate module declares itself, which the program
         // module's glob of the native module binds.
-        let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
+        let module = context.namespace.modules().first()?;
+        if context.namespace.modules().len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         let spelled = self.tables.crate_source_path(
@@ -3548,8 +3546,8 @@ impl<'a> Resolver<'a> {
         context: &Context,
         path: &[ImmutableString],
     ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
-        let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
+        let module = context.namespace.modules().first()?;
+        if context.namespace.modules().len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         let path = match path.split_first()? {
@@ -3609,7 +3607,7 @@ impl<'a> Resolver<'a> {
         context: &Context,
         declared: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
-        let module = context.namespace.modules.first()?;
+        let module = context.namespace.modules().first()?;
         self.crate_source_sibling(context, declared)
             .filter(|mapped| mapped.get(1) != Some(module))
     }
@@ -3625,8 +3623,8 @@ impl<'a> Resolver<'a> {
         context: &Context,
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
-        let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
+        let module = context.namespace.modules().first()?;
+        if context.namespace.modules().len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         let (first, rest) = path.split_first()?;
@@ -3651,8 +3649,8 @@ impl<'a> Resolver<'a> {
         context: &Context,
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
-        let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !rawr_runtime::naming::is_name(module) {
+        let module = context.namespace.modules().first()?;
+        if context.namespace.modules().len() != 1 || !rawr_runtime::naming::is_name(module) {
             return None;
         }
         if path.len() > 1
@@ -3775,9 +3773,9 @@ impl<'a> Resolver<'a> {
     fn reaches(&self, reach: &super::Reach, context: &Context) -> bool {
         reach.reaches(&context.namespace)
             || matches!(reach, super::Reach::Within(module)
-            if module.package == context.namespace.package
+            if module.package == context.namespace.package()
                 && matches!(
-                    (module.modules.as_ref(), context.namespace.modules.as_ref()),
+                    (module.modules.as_ref(), context.namespace.modules()),
                     ([ancestor], [here, ..])
                         if self.tables.crate_source_descends(context.package, here, ancestor)
                 ))
@@ -3786,7 +3784,7 @@ impl<'a> Resolver<'a> {
     /// Whether `context` is a program module that holds a crate module's
     /// prepared bindings alone (`Package::crate_source_prepared`).
     fn prepared_module(&self, context: &Context) -> bool {
-        matches!(context.namespace.modules.as_ref(), [module]
+        matches!(context.namespace.modules(), [module]
             if rawr_runtime::naming::is_name(module)
                 && self.tables.crate_source_prepared(context.package, module))
     }
@@ -3807,7 +3805,7 @@ impl<'a> Resolver<'a> {
         let first = path.first()?;
         let in_crate_source = context
             .namespace
-            .modules
+            .modules()
             .first()
             .is_some_and(|module| rawr_runtime::naming::is_name(module));
         if in_crate_source {
@@ -3912,7 +3910,7 @@ impl<'a> Resolver<'a> {
             .iter()
             .take_while(|segment| *segment == "super")
             .count();
-        let modules = context.namespace.modules.as_ref();
+        let modules = context.namespace.modules();
         let (base, tail) = match path.first().map(ImmutableString::as_str) {
             Some("super") => match modules.len().checked_sub(supers) {
                 Some(parent) => (&modules[..parent], &path[supers..]),
@@ -3925,7 +3923,7 @@ impl<'a> Resolver<'a> {
         let mut at = base.to_vec();
         for (index, name) in tail.iter().enumerate() {
             let address = Address {
-                package: context.namespace.package.clone(),
+                package: context.namespace.package().clone(),
                 modules: at.as_slice().into(),
                 name: name.clone(),
             };
@@ -4539,7 +4537,7 @@ impl<'a> Resolver<'a> {
             .iter()
             .take_while(|segment| *segment == "super")
             .count();
-        let modules = context.namespace.modules.as_ref();
+        let modules = context.namespace.modules();
         let mut absolute = Vec::with_capacity(path.len() + modules.len());
         if first == "crate" {
             absolute.extend_from_slice(&path[1..]);
@@ -4593,7 +4591,7 @@ impl<'a> Resolver<'a> {
     ) -> Option<Vec<ImmutableString>> {
         for (at, name) in absolute.iter().enumerate() {
             let address = Address {
-                package: context.namespace.package.clone(),
+                package: context.namespace.package().clone(),
                 modules: absolute[..at].into(),
                 name: name.clone(),
             };
@@ -4708,7 +4706,7 @@ impl<'a> Resolver<'a> {
             .iter()
             .take_while(|segment| *segment == "super")
             .count();
-        let modules = context.namespace.modules.as_ref();
+        let modules = context.namespace.modules();
         let (package, base_modules, tail) = if supers > 0 {
             let Some(parent) = modules.len().checked_sub(supers) else {
                 return Err(Failure {
@@ -4728,7 +4726,7 @@ impl<'a> Resolver<'a> {
         } else if first == "self" && path.len() > 1 {
             (context.package, modules, &path[1..])
         } else if self.is_child_module(context, first) {
-            (context.package, context.namespace.modules.as_ref(), path)
+            (context.package, context.namespace.modules(), path)
         } else if let Some(alias) = self.module_alias(context, first).filter(|_| path.len() > 1) {
             // `use super::config;` then `config::GAP`: expand the binding,
             // whose own path starts directly at a module.
@@ -5470,7 +5468,7 @@ impl<'a> Resolver<'a> {
     /// its path from its crate's root, or the crate's name for a crate's
     /// root.
     fn rustc_module(&self, context: &Context, module: &[ImmutableString]) -> ImmutableString {
-        let here = context.namespace.modules.as_ref();
+        let here = context.namespace.modules();
         let supers = module
             .iter()
             .take_while(|segment| *segment == "super")
@@ -5529,7 +5527,7 @@ impl<'a> Resolver<'a> {
         // own spelling, which no demand gives.
         if context
             .namespace
-            .modules
+            .modules()
             .first()
             .is_some_and(|module| rawr_runtime::naming::is_name(module))
             && let Some(spelled) = self.rust_spelling(context, path)
@@ -5989,7 +5987,7 @@ fn unit_bodies<'a>(
 /// `context`: its modules and name, through `crate::` outside the crate's
 /// root.
 fn rustc_path(context: &Context, address: &Address) -> ImmutableString {
-    let root = context.namespace.modules.is_empty();
+    let root = context.namespace.modules().is_empty();
     let mut segments: Vec<&str> = Vec::with_capacity(address.modules.len() + 2);
     if !root {
         segments.push("crate");
@@ -6055,18 +6053,18 @@ fn last_segment(reference: Span, name: &str) -> Span {
 /// Rust privacy: a private item declared in a module is visible from that
 /// module and its descendants; `depth` is the length of the declaring path.
 fn within(context: &Context, address: &Address, depth: usize) -> bool {
-    address.package == context.namespace.package
+    address.package == context.namespace.package()
         && context
             .namespace
-            .modules
+            .modules()
             .starts_with(&address.modules[..depth])
 }
 
 impl Context {
     fn address(&self, name: &str) -> Address {
         Address {
-            package: self.namespace.package.clone(),
-            modules: self.namespace.modules.clone(),
+            package: self.namespace.package().clone(),
+            modules: self.namespace.modules().into(),
             name: name.into(),
         }
     }
