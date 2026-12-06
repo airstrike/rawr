@@ -865,28 +865,15 @@ impl Arguments {
 }
 
 impl FunctionItem {
-    /// Transform one exact classified selector at the formal `position`
-    /// into a compile-time-only operand proof.
-    #[doc(hidden)]
+    /// The function item `identity` names, passed at the formal
+    /// `position`. It proves nothing: a demand admits it only through its
+    /// contract's checks, and the model makes one from a selector its
+    /// contract accepted (`surface::Accepted::into_function_item`).
     #[must_use]
-    pub fn selected(position: u32, accepted: super::Accepted<'_>) -> Self {
-        let (outcome, selector) = accepted.into_parts();
+    pub fn new(position: u32, identity: super::identity::Identity) -> Self {
         Self {
             position,
-            identity: Box::new(outcome.identity().selected(selector)),
-        }
-    }
-
-    /// [`Self::selected`] of a generic function at the types `instance`
-    /// gives its parameters, as iced's `window::close::<Message>` passed
-    /// as `and_then(window::close)`.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn instantiated(position: u32, accepted: super::Accepted<'_>, instance: Arguments) -> Self {
-        let (outcome, selector) = accepted.into_parts();
-        Self {
-            position,
-            identity: Box::new(outcome.identity().instantiated(selector, instance)),
+            identity: Box::new(identity),
         }
     }
 

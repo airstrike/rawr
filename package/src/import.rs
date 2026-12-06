@@ -927,11 +927,8 @@ impl super::Compiler<'_> {
                 })?;
                 // A generic function, at the types its use infers. Where the
                 // program names it is no part of the runner it needs.
-                let item = if function.types.is_empty() {
-                    rawr_import::surface::instance::FunctionItem::selected(
-                        function.position,
-                        selected,
-                    )
+                let instance = if function.types.is_empty() {
+                    None
                 } else {
                     let instance = rawr_import::surface::instance::Arguments::new(
                         function.types,
@@ -942,13 +939,9 @@ impl super::Compiler<'_> {
                     )
                     .map_err(Error::from)
                     .map_err(super::Error::import)?;
-                    rawr_import::surface::instance::FunctionItem::instantiated(
-                        function.position,
-                        selected,
-                        instance,
-                    )
+                    Some(instance)
                 };
-                functions.push(item);
+                functions.push(selected.into_function_item(function.position, instance));
             }
             let mut mappers = Vec::new();
             mappers

@@ -381,6 +381,27 @@ impl<'contract> Accepted<'contract> {
     ) -> (crate::classify::Outcome<'contract>, rawr_identity::Selector) {
         (self.outcome, self.selector)
     }
+
+    /// The accepted selector as a compile-time-only function item operand
+    /// at the formal `position`: the outcome's function itself, or, given
+    /// an `instance`, a generic function at the types it gives its
+    /// parameters, as iced's `window::close::<Message>` passed as
+    /// `and_then(window::close)`.
+    #[must_use]
+    pub fn into_function_item(
+        self,
+        position: u32,
+        instance: Option<instance::Arguments>,
+    ) -> instance::FunctionItem {
+        let identity = match instance {
+            None => self.outcome.identity().selected(self.selector),
+            Some(instance) => self
+                .outcome
+                .identity()
+                .instantiated(self.selector, instance),
+        };
+        instance::FunctionItem::new(position, identity)
+    }
 }
 
 #[derive(Serialize)]

@@ -1270,10 +1270,10 @@ mod tests {
         let callback = outcome("item_3");
         let alternate = outcome("item_4");
         let compile = |start, selected: &identity::Identity| {
-            let function = instance::FunctionItem::selected(
-                0,
-                contract.accept(selected, selected.selector()).unwrap(),
-            );
+            let function = contract
+                .accept(selected, selected.selector())
+                .unwrap()
+                .into_function_item(0, None);
             let arguments = instance::Arguments::new(
                 Box::default(),
                 Box::default(),
