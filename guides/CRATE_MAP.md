@@ -75,7 +75,7 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
   `rawr-resolve`'s `resolve::report` (Phase 6). `requirement`, `definition`
   and `implemented` serve only `adapter`. `Report::from_resolution` and
   `from_parse`'s `Resolution` arm become free functions there (Phase 6), and
-  `from_project` does too (Phase 8). `Report`, its rendering and its wire
+  `from_project` is `resolve::report::from_project`. `Report`, its rendering and its wire
   form stay (D1169.5).
 - `features`, without the discovery that launches rustc
   (`cfg::Target::of_unit`, `cfg::host`, and what `Enabled::target`
@@ -495,7 +495,7 @@ accessor.
 | `std_facade::io` | `cow::text` | move down (`std_value::cow`) | 5 |
 | `std_facade::path` | `lower_nominal::cow::Value` | move down | 5 |
 | `packages::iter_basic` | `lower_nominal::thread::Receiver` | move down | 5 |
-| `diagnostic::adapter` | `resolve`, `program::Positions`, `project::Error` | move up: its resolution half becomes free functions in `resolve::report` (D1169.5); `from_project` follows in Phase 8 | 6, 8 |
+| `diagnostic::adapter` | `resolve`, `program::Positions`, `project::Error` | move up: its resolution half becomes free functions in `resolve::report` (D1169.5); done for `from_project`, now `resolve::report::from_project` | 6, 8 |
 | `diagnostic::{arguments, arm}` | `resolve::{Arguments, Missing, Arms}` | move up (`resolve::report`) | 6 |
 | `diagnostic::requirement` | `resolve::{Requirement, Site}` | move up with `adapter` (`resolve::report`); `definition` and `implemented` go with it, since only `adapter` uses the three | 6 |
 | `diagnostic::report` | `resolve::macro_rules::written` | none after `macro_rules` moves | 5 |

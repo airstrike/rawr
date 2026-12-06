@@ -33,7 +33,7 @@ pub fn discover(
         Some(path) => project::Target::discover(path, answers),
         None => project::Target::current(answers),
     }
-    .map_err(|error| diagnostic::Report::from_project(&error))
+    .map_err(|error| rawr::resolve::report::from_project(&error))
 }
 
 /// How a command builds the program it loads: as `cargo build` does, or

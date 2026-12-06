@@ -402,7 +402,7 @@ pub fn run_program(
         let next = match rawr::project::Target::discover(location(target), kept.cargo()) {
             Ok(next) => next,
             Err(error) => {
-                ran = Err(diagnostic::Report::from_project(&error).into());
+                ran = Err(rawr::resolve::report::from_project(&error).into());
                 continue;
             }
         };
@@ -758,7 +758,7 @@ fn session(
                         settle_failure(
                             &mut lane,
                             &mut adapter,
-                            rawr::diagnostic::Report::from_project(&error),
+                            rawr::resolve::report::from_project(&error),
                         )?;
                         continue;
                     }
@@ -1904,7 +1904,7 @@ fn discover(
     answers: &mut rawr::project::cargo::Answers,
 ) -> Result<rawr::project::Target, diagnostic::Report> {
     rawr::project::Target::discover(location(target), answers)
-        .map_err(|error| rawr::diagnostic::Report::from_project(&error))
+        .map_err(|error| rawr::resolve::report::from_project(&error))
 }
 
 /// The Cargo answers `kept` holds, or `own` when no owner keeps them.
@@ -1927,7 +1927,7 @@ fn refresh_initial(
 ) -> Result<Initial, Unchecked> {
     let mut own_answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(target_path, answers(&mut kept, &mut own_answers))
-        .map_err(|error| rawr::diagnostic::Report::from_project(&error))?;
+        .map_err(|error| rawr::resolve::report::from_project(&error))?;
     prepare_on_lane(lane, &target, Origin::default(), profile, source, kept)
 }
 

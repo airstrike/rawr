@@ -178,66 +178,6 @@ impl Report {
         }
         Self::from_program(Some(source), error)
     }
-
-    /// Transform a project/environment discovery failure.
-    #[must_use]
-    pub fn from_project(error: &crate::project::Error) -> Self {
-        use crate::project::Error as ProjectError;
-
-        let (stable_code, help) = match error {
-            ProjectError::CurrentDirectory(..) => (
-                code::ENVIRONMENT_CURRENT_DIRECTORY,
-                "pass an explicit `.rs` file or crate directory",
-            ),
-            ProjectError::InputNotFound { .. } => (
-                code::ENVIRONMENT_INPUT_NOT_FOUND,
-                "check the path, or create a starter with `rawr new <path>`",
-            ),
-            ProjectError::NotFound { .. } => (
-                code::ENVIRONMENT_PROJECT_NOT_FOUND,
-                "pass a `.rs` file or a marked crate directory, or run `rawr new <path>`",
-            ),
-            ProjectError::Ambiguous { .. } => (
-                code::ENVIRONMENT_PROJECT_AMBIGUOUS,
-                "pass one exact candidate directory or `.rs` file",
-            ),
-            ProjectError::Unreadable { .. } => (
-                code::ENVIRONMENT_UNREADABLE,
-                "check resource permissions and ensure Rawr source is valid UTF-8",
-            ),
-            ProjectError::UnsupportedInput { .. } => (
-                code::ENVIRONMENT_UNSUPPORTED_INPUT,
-                "pass a directory, a `.rs` file or a `Cargo.toml`",
-            ),
-            ProjectError::Legacy { .. } => (
-                code::ENVIRONMENT_UNSUPPORTED_INPUT,
-                "run `rawr new <path>` to see the layout of a Rawr crate",
-            ),
-            ProjectError::MissingSource { .. } => (
-                code::ENVIRONMENT_MISSING_SOURCE,
-                "create `src/main.rs` with `// rawr` as its first line, or pass a `.rs` file",
-            ),
-            ProjectError::Unmarked { .. } => (
-                code::ENVIRONMENT_MISSING_SOURCE,
-                "add `// rawr` as the first line of the crate root, or of a module it declares, to run it with Rawr",
-            ),
-            ProjectError::Cargo { .. } => (
-                code::ENVIRONMENT_UNREADABLE,
-                "fix what Cargo reports; `cargo metadata` and `cargo build` read the package as Rawr does",
-            ),
-            ProjectError::AmbiguousBinary { .. } | ProjectError::NoBinary { .. } => (
-                code::ENVIRONMENT_MISSING_SOURCE,
-                "pass `--bin <name>` or the binary's `.rs` file",
-            ),
-            ProjectError::EscapesRoot { .. } => (
-                code::ENVIRONMENT_ESCAPES_ROOT,
-                "move the resource inside the project root or replace the escaping symlink",
-            ),
-        };
-        Report::error(stable_code, error.to_string())
-            .help(help)
-            .finish()
-    }
 }
 
 /// Syntax Rust does not have, with rustc's label under the token, its note
