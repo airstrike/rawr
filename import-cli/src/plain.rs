@@ -1018,18 +1018,20 @@ fn prepare_round(
                 }));
             }
             // The last runner's paths no longer resolve: the program's own.
-            Err(_) if last.is_some() => {
+            // A failure to lay the program out isn't the demand's, so it is
+            // reported with the demand kept.
+            Err(crate::request::Error::Request(_)) if last.is_some() => {
                 again("the last runner's paths no longer resolve");
                 last = None;
                 continue;
             }
             // Nor do the last round's.
-            Err(_) if !carrying.is_empty() => {
+            Err(crate::request::Error::Request(_)) if !carrying.is_empty() => {
                 again("the last round's paths no longer resolve");
                 carrying.clear();
                 continue;
             }
-            Err(_) if remembered => {
+            Err(crate::request::Error::Request(_)) if remembered => {
                 again("the remembered demand no longer resolves");
                 remembered = false;
                 crate_demand.clear();
