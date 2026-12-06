@@ -14,16 +14,11 @@ impl fmt::Debug for GenerationId {
 }
 
 impl GenerationId {
-    /// A new identity no program generation has: a host's context that
-    /// makes nothing a message of a running program reaches, as an iced
-    /// view's dry run at its transition does (D558 tier 2).
-    #[doc(hidden)]
+    /// A new identity, which no other generation has: a compile's, or a
+    /// host's context that no message of a running program reaches, as an
+    /// iced view's dry run at its transition is (D558 tier 2).
     #[must_use]
-    pub fn detached() -> Self {
-        Self::issue()
-    }
-
-    pub(crate) fn issue() -> Self {
+    pub fn issue() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(1);
 
         #[allow(deprecated)] // MSRV 1.91 predates `AtomicUsize::try_update`.
