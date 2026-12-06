@@ -1055,6 +1055,12 @@ impl From<Error> for Failure {
     }
 }
 
+impl From<crate::vocabulary::Error> for Failure {
+    fn from(error: crate::vocabulary::Error) -> Self {
+        Self::Operational(error.into())
+    }
+}
+
 impl<'graph> Context<'graph> {
     fn new(graph: &'graph api::Graph, authority: Authority) -> Result<Self, Error> {
         let mut context = Self::worker(graph, authority, std::sync::Arc::default());
@@ -1165,7 +1171,7 @@ impl<'graph> Context<'graph> {
                 {
                     worker.carry(carried.record.charged)?;
                     let opaque = carried.record.opaque.clone().unwrap_or_default();
-                    return Ok((
+                    return Ok::<_, Error>((
                         carried.record.representability.clone(),
                         opaque.excluded,
                         opaque.bound,
@@ -1236,7 +1242,7 @@ impl<'graph> Context<'graph> {
                     check.and_then(|check| check.definition(definition.id(), own, worker))
                 {
                     worker.carry(carried.record.charged)?;
-                    return Ok((
+                    return Ok::<_, Error>((
                         carried.record.representability.clone(),
                         items::Found::Carried(carried),
                     ));
@@ -5350,7 +5356,7 @@ impl api::Graph {
                     {
                         worker.carry(carried.record.charged)?;
                         let outcome = carried.record.outcome_in(&definitions, sets)?;
-                        return Ok((outcome, own, items::Found::Carried(carried)));
+                        return Ok::<_, Error>((outcome, own, items::Found::Carried(carried)));
                     }
                     worker.start_item();
                     let (outcome, keys, charged) =
@@ -19564,10 +19570,36 @@ pub enum Error {
     },
     #[error("cannot allocate canonical classified contract")]
     Allocation,
+    #[error("classified instance arguments do not match the selected declaration")]
+    InstanceMismatch,
+    #[error("classified instance leaves a generic argument unconstrained")]
+    UnconstrainedGeneric,
     #[error("cannot encode canonical classified contract")]
     Encoding,
     #[error("stored classified contract is not canonical")]
     Canonical,
+}
+
+impl From<crate::vocabulary::Error> for Error {
+    fn from(error: crate::vocabulary::Error) -> Self {
+        use crate::vocabulary::Error as Vocabulary;
+        match error {
+            Vocabulary::Allocation => Self::Allocation,
+            Vocabulary::IndexOverflow => Self::IndexOverflow,
+            Vocabulary::InstanceMismatch => Self::InstanceMismatch,
+            Vocabulary::UnconstrainedGeneric => Self::UnconstrainedGeneric,
+            Vocabulary::Limit {
+                resource,
+                limit,
+                actual,
+            } => Self::Limit {
+                resource,
+                limit,
+                actual,
+            },
+            Vocabulary::Encoding => Self::Encoding,
+        }
+    }
 }
 
 /// How many bytes are written, kept nowhere.

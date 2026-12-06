@@ -462,7 +462,7 @@ impl Constant {
 
     /// Transform one checked finite const substitution into canonical tokens.
     #[doc(hidden)]
-    pub fn checked(ty: &str, value: &str) -> Result<Self, crate::surface::Error> {
+    pub fn checked(ty: &str, value: &str) -> Result<Self, crate::vocabulary::Error> {
         let safe_type = !ty.is_empty()
             && ty
                 .bytes()
@@ -472,17 +472,17 @@ impl Constant {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'+'));
         if !safe_type || !safe_value {
-            return Err(crate::surface::Error::InstanceMismatch);
+            return Err(crate::vocabulary::Error::InstanceMismatch);
         }
         let mut retained_type = String::new();
         retained_type
             .try_reserve_exact(ty.len())
-            .map_err(|_| crate::surface::Error::Allocation)?;
+            .map_err(|_| crate::vocabulary::Error::Allocation)?;
         retained_type.push_str(ty);
         let mut retained_value = String::new();
         retained_value
             .try_reserve_exact(value.len())
-            .map_err(|_| crate::surface::Error::Allocation)?;
+            .map_err(|_| crate::vocabulary::Error::Allocation)?;
         retained_value.push_str(value);
         Ok(Self {
             ty: retained_type.into_boxed_str(),

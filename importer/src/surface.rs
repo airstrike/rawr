@@ -2290,6 +2290,8 @@ pub enum Error {
     },
     #[error("cannot allocate canonical symbolic demand")]
     Allocation,
+    #[error("canonical demand index exceeds the versioned u32 schema")]
+    IndexOverflow,
     #[error("cannot encode canonical symbolic demand")]
     Encoding,
     #[error("a stored demand or plan is not canonical")]
@@ -2299,6 +2301,28 @@ pub enum Error {
 impl From<rawr_identity::Allocation> for Error {
     fn from(_: rawr_identity::Allocation) -> Self {
         Self::Allocation
+    }
+}
+
+impl From<crate::vocabulary::Error> for Error {
+    fn from(error: crate::vocabulary::Error) -> Self {
+        use crate::vocabulary::Error as Vocabulary;
+        match error {
+            Vocabulary::Allocation => Self::Allocation,
+            Vocabulary::IndexOverflow => Self::IndexOverflow,
+            Vocabulary::InstanceMismatch => Self::InstanceMismatch,
+            Vocabulary::UnconstrainedGeneric => Self::UnconstrainedGeneric,
+            Vocabulary::Limit {
+                resource,
+                limit,
+                actual,
+            } => Self::Limit {
+                resource,
+                limit,
+                actual,
+            },
+            Vocabulary::Encoding => Self::Encoding,
+        }
     }
 }
 

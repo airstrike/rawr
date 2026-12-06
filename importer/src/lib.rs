@@ -38,6 +38,7 @@ pub mod supervisor;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod surface;
 pub mod universe;
+pub mod vocabulary;
 #[cfg_attr(not(test), allow(dead_code))]
 mod xid;
 

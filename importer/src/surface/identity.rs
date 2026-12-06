@@ -539,9 +539,9 @@ pub(crate) fn converted_type_fingerprint(ty: &convert::Type) -> [u8; 32] {
 pub(crate) fn form(
     form: model::FieldForm,
     fields: impl ExactSizeIterator<Item = Field>,
-) -> Result<Form, crate::classify::Error> {
+) -> Result<Form, crate::vocabulary::Error> {
     let count = fields.len();
-    let arity = u32::try_from(count).map_err(|_| crate::classify::Error::IndexOverflow)?;
+    let arity = u32::try_from(count).map_err(|_| crate::vocabulary::Error::IndexOverflow)?;
     Ok(match form {
         model::FieldForm::Unit => Form::Unit,
         model::FieldForm::Tuple => Form::Tuple { arity },
@@ -549,7 +549,7 @@ pub(crate) fn form(
             let mut retained = Vec::new();
             retained
                 .try_reserve_exact(count)
-                .map_err(|_| crate::classify::Error::Allocation)?;
+                .map_err(|_| crate::vocabulary::Error::Allocation)?;
             for field in fields {
                 retained.push(field);
             }
@@ -672,7 +672,7 @@ impl Identity {
         export: &ledger::Export,
         implementation: Option<&model::Implementation>,
         selector: Selector,
-    ) -> Result<Self, crate::classify::Error> {
+    ) -> Result<Self, crate::vocabulary::Error> {
         let definition = of(export.target());
         let export = Export::imported(export);
         let implementation = implementation.map(Implementation::of);
@@ -701,7 +701,7 @@ impl Identity {
         )
     }
 
-    pub(crate) fn unavailable(export: &api::Export) -> Result<Self, crate::classify::Error> {
+    pub(crate) fn unavailable(export: &api::Export) -> Result<Self, crate::vocabulary::Error> {
         Ok(Self::seal(
             None,
             Export::unresolved(export),
