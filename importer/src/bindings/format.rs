@@ -125,7 +125,7 @@ pub fn crate_indexes(home: &Path) -> PathBuf {
 #[must_use]
 pub fn crate_indexes_here() -> Option<PathBuf> {
     let cargo_home = crate::host::cargo_home().ok()?;
-    Some(crate_indexes(&crate::store::home(&cargo_home)))
+    Some(crate_indexes(&rawr_location::env::home_in(&cargo_home)))
 }
 
 /// What rawr's check of a program found of each source, kept by the
@@ -136,7 +136,7 @@ pub fn crate_indexes_here() -> Option<PathBuf> {
 #[must_use]
 pub fn checks_here() -> Option<PathBuf> {
     let cargo_home = crate::host::cargo_home().ok()?;
-    Some(current(&crate::store::home(&cargo_home), Base::Home).join(CHECKS))
+    Some(current(&rawr_location::env::home_in(&cargo_home), Base::Home).join(CHECKS))
 }
 
 /// The shared crates' classification records of this rawr's protocol

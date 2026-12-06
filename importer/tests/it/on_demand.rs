@@ -342,7 +342,7 @@ fn extract(project: &Project, demand: &[&[&str]]) -> Graph {
 
 /// Extract the fixture packages `selected` names by alias, for `demand`.
 fn extract_selecting(project: &Project, selected: &[(&str, &str)], demand: &[&[&str]]) -> Graph {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let environment = Environment::capture()

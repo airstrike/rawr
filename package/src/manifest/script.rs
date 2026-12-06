@@ -55,7 +55,7 @@ pub fn area() -> PathBuf {
 pub(crate) fn home() -> PathBuf {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     {
-        rawr_import::store::home(&cargo_home())
+        rawr_location::env::home_in(&cargo_home())
     }
     #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
     {
@@ -74,8 +74,8 @@ fn cargo_home() -> PathBuf {
 
 /// Rawr's home for `cargo_home`: `$RAWR_HOME`, taken against the current
 /// directory when relative, else `<cargo_home>/rawr`. The tooling build
-/// asks `rawr_import`, whose test processes keep a home of their own.
-#[cfg(any(test, not(all(feature = "rust-import", not(target_arch = "wasm32")))))]
+/// asks `rawr_location`, whose test processes keep a home of their own.
+#[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
 fn home_in(cargo_home: &Path) -> PathBuf {
     match std::env::var_os("RAWR_HOME").filter(|home| !home.is_empty()) {
         Some(home) => {
@@ -460,7 +460,7 @@ mod tests {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[test]
     fn a_script_whose_plain_update_fails_too_gets_cargo_s_report() {
-        rawr_import::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let script =
             std::env::temp_dir().join(format!("rawr-unlockable-{}.rs", std::process::id()));
         let text = "---cargo\n[dependencies]\nmissing = { path = \"/nowhere/missing\" }\n---\nfn main() {}\n";
@@ -475,10 +475,7 @@ mod tests {
     #[test]
     fn rawrs_home_is_the_one_rawr_location_names() {
         assert_eq!(super::cargo_home(), rawr_location::env::cargo_home());
-        assert_eq!(
-            super::home_in(&super::cargo_home()),
-            rawr_location::env::home()
-        );
+        assert_eq!(super::home(), rawr_location::env::home());
     }
 
     fn script(text: &str) -> super::Cargo {

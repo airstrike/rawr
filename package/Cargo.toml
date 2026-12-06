@@ -43,7 +43,7 @@ rawr_runtime = { package = "rawr-runtime", path = "../runtime", default-features
 rawr_resolve = { package = "rawr-resolve", path = "../resolve", features = ["test-fixtures"] }
 rawr_lower = { package = "rawr-lower", path = "../lower", features = ["test-fixtures"] }
 rawr_import = { package = "rawr-import", path = "../importer", features = ["test-fixtures"] }
-rawr_location = { package = "rawr-location", path = "../location" }
+rawr_location = { package = "rawr-location", path = "../location", features = ["test-fixtures"] }
 
 [features]
 ## Packages and programs that use Rust crates through rawr-import, which

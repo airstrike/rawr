@@ -253,7 +253,7 @@ fn definition<'a>(
 }
 
 fn request(project: &Project, limits: &Limits, dependencies: &[(&str, &str)]) -> Builder {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the test environment is sealable");

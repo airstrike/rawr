@@ -1572,7 +1572,7 @@ fn initial_watched_program(
                     ));
                 }
                 if let Some(project) = project(target) {
-                    let home = rawr_import::store::home(&rawr_location::env::cargo_home());
+                    let home = rawr_location::env::home_in(&rawr_location::env::cargo_home());
                     crate::installed::grow(&project, &home);
                 }
                 // The first save starts from the program the runner started

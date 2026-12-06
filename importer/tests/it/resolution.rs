@@ -95,7 +95,7 @@ fn real_pinned_cargo_seals_final_form_resolution_without_mutating_import() {
 }
 
 fn native_request(project: &Project, fixture: &Path, limits: &Limits) -> Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the current environment is sealable");

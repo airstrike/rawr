@@ -1345,7 +1345,7 @@ fn active_driver(
         reason: "neither `CARGO_HOME` nor `HOME` is set, so rawr's home can't be found".into(),
     })?;
     let built = crate::cargo::toolchain::Built::ensure(
-        &crate::store::home(&cargo_home),
+        &rawr_location::env::home_in(&cargo_home),
         identity,
         root,
         command_environment,

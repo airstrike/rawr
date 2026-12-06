@@ -439,7 +439,7 @@ fn duplicate_crate_names_keep_distinct_artifact_and_compiler_identities() {
     let project = Project(fs::canonicalize(root).expect("the project is canonical"));
     let limits = Limits::standard();
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the test environment is sealable");
@@ -1537,7 +1537,7 @@ fn constant_graph(
 }
 
 fn constant_request(root: &Path, limits: &Limits) -> rawr_import::cargo::Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the constant environment is sealable");
@@ -1555,7 +1555,7 @@ fn constant_request(root: &Path, limits: &Limits) -> rawr_import::cargo::Request
 }
 
 fn request(root: &Path, limits: &Limits) -> rawr_import::cargo::Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the support environment is sealable");

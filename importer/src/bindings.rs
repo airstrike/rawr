@@ -535,7 +535,7 @@ pub(crate) fn meta(bindings: &Path, key: &str) -> Option<Meta> {
 /// The bindings directory of this rawr's extraction protocol under the home
 /// that `cargo_home` gives ([`format`]).
 pub(crate) fn directory(cargo_home: &Path) -> PathBuf {
-    format::bindings(&crate::store::home(cargo_home))
+    format::bindings(&rawr_location::env::home_in(cargo_home))
 }
 
 /// Where the project whose Rawr directory is `rawr` keeps the tables it
@@ -1716,7 +1716,7 @@ fn package_name(package: &str) -> &str {
 /// protocol (D1153.6), and each protocol's directory that no installed
 /// rawr uses once it has gone an hour unused.
 pub fn clean(cargo_home: &Path) {
-    format::clean(&crate::store::home(cargo_home));
+    format::clean(&rawr_location::env::home_in(cargo_home));
 }
 
 #[cfg(test)]

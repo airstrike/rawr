@@ -29,6 +29,8 @@ mod update_tests;
 
 pub use error::Error;
 pub use generation::{BuildDir, Generation};
+#[cfg(feature = "test-fixtures")]
+pub use home::isolate_for_tests;
 pub use home::{cargo_home, home, home_in};
 pub use installed::{Growth, Installed, Package};
 pub use keys::{Keys, Kind};

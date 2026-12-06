@@ -33,3 +33,5 @@ sha2 = { version = "0.10", features = ["asm"] }
 # The crate's own tests read manifests as every command does, so a focused
 # `cargo test -p rawr-import-generate` needs no flags.
 rawr-import = { path = "..", features = ["unicode-hosts", "unicode-names"] }
+# The test store (`env::isolate_for_tests`), kept out of the real home.
+rawr-location = { path = "../../location", features = ["test-fixtures"] }

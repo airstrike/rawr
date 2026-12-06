@@ -107,7 +107,7 @@ impl Call {
         if self.place != Place::Use {
             return None;
         }
-        let home = crate::store::home(&crate::host::cargo_home().ok()?);
+        let home = rawr_location::env::home_in(&crate::host::cargo_home().ok()?);
         let mut digest = Sha256::new();
         digest.update(b"rawr.import.expand.shared/v1");
         digest.update(self.text().as_bytes());

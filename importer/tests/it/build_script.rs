@@ -16,7 +16,7 @@ struct Project(PathBuf);
 
 impl Project {
     fn new(label: &str) -> Self {
-        rawr_import::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let path = std::env::temp_dir().join(format!(
             "rawr-freshness-{label}-{}-{}",
             std::process::id(),
@@ -139,7 +139,7 @@ fn authoritative_build_captures_out_dir_semantics_once_and_never_reuses_sidecars
     assert!(canonical.contains("IMPORT_OUT_DIR"));
     // The build ran in the nightly's shared build directory, so its OUT_DIR
     // is there; extraction read the copy under the authoritative target.
-    let nightly = rawr_import::store::isolate_for_tests().join("nightly");
+    let nightly = rawr_location::env::isolate_for_tests().join("nightly");
     assert!(canonical.contains(nightly.to_str().expect("UTF-8 path")));
 }
 

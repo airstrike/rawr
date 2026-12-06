@@ -74,7 +74,7 @@ pub(super) fn home() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cargo")))
         .unwrap_or_default();
-    rawr_import::store::home(&cargo_home)
+    rawr_location::env::home_in(&cargo_home)
 }
 
 impl Build {

@@ -36,7 +36,7 @@ impl Directory {
         version: Option<&str>,
         environment: &[(OsString, OsString)],
     ) -> Self {
-        let home = crate::store::home(context.cargo_home());
+        let home = rawr_location::env::home_in(context.cargo_home());
         let env = Env::new(
             context.project(),
             |key| context.environment().value_of(key),

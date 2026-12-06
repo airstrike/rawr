@@ -782,7 +782,7 @@ pub(in crate::cargo) fn home(request: &Request) -> Result<std::path::PathBuf> {
         .ok_or_else(|| Error::Request {
             reason: "rawr's home needs the environment variable `CARGO_HOME` or `HOME`".into(),
         })?;
-    Ok(crate::store::home(&cargo_home))
+    Ok(rawr_location::env::home_in(&cargo_home))
 }
 
 /// Build in `shared`, the pinned nightly's build directory, with Cargo's own

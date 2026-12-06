@@ -237,7 +237,7 @@ fn a_renv_builds_in_its_own_generation() {
         .unwrap()
         .count();
     assert_eq!(records, 1);
-    let home = crate::store::home(context.cargo_home());
+    let home = rawr_location::env::home_in(context.cargo_home());
     assert!(
         !home.join("envs/global/build").exists(),
         "the global env is untouched"

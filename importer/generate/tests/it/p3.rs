@@ -110,7 +110,7 @@ pub fn dag_request_at(
 
 /// The shared node context for `root`, in the isolated test store.
 pub fn dag_chain(root: &Path) -> rawr_import::node::Chain {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     // The runner builds in the suite's build directory, as a project whose
     // Cargo config names a shared `build-dir` builds in it.
     let build = crate::shared::build_directory()

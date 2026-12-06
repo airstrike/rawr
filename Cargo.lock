@@ -4659,6 +4659,7 @@ version = "0.5.24"
 dependencies = [
  "rawr-identity",
  "rawr-import",
+ "rawr-location",
  "rawr-std-table",
  "rawr-toml-edit",
  "serde",

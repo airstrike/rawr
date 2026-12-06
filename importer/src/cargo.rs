@@ -1072,7 +1072,7 @@ impl Request {
                 closure.scripts.insert(unit.clone(), scripts.clone());
             }
         }
-        closure.home = crate::bindings::format::inventories(&crate::store::home(
+        closure.home = crate::bindings::format::inventories(&rawr_location::env::home_in(
             resolution.context.cargo_home(),
         ));
         Ok(closure)
@@ -4533,7 +4533,7 @@ fn installed(
     let cargo_home = config.cargo_home()?;
     let home = cargo_home
         .as_deref()
-        .map_or_else(rawr_location::env::home, crate::store::home);
+        .map_or_else(rawr_location::env::home, rawr_location::env::home_in);
     let env = rawr_location::env::Env::new(
         project_root,
         |key| config.environment().value_of(key),
@@ -5083,7 +5083,7 @@ mod universe_placement_tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_project_root_resolves_to_the_directory_it_names() {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = Project::new("symlinked");
         let link = project.0.with_extension("link");
         std::os::unix::fs::symlink(&project.0, &link).expect("project symlink exists");
@@ -5117,7 +5117,7 @@ mod universe_placement_tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_path_dependency_resolves_to_the_directory_it_names() {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = Project::new("symlinked-dependency");
         let dependency = fs::canonicalize(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog-api"),
@@ -5232,7 +5232,7 @@ mod universe_placement_tests {
     }
 
     fn request(project: &Project, changed: bool, limits: &Limits) -> Request {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let dependency = fs::canonicalize(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog-api"),
         )
@@ -6208,7 +6208,7 @@ mod project_lock_tests {
             [[package]]\nname = \"toml_datetime\"\nversion = \"1.1.1+spec-1.1.0\"\n\
             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
             checksum = \"3165f65f62e28e0115a00b2ebdd37eb6f3b641855f9d636d3cd4103767159ad7\"\n";
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = crate::store::TestProject::new("rawr-project-floors");
         let root = project.path();
         let member = root.join("pinned");
@@ -6279,7 +6279,7 @@ mod project_lock_tests {
     /// the registry offers (#1635).
     #[test]
     fn a_harness_resolution_keeps_the_version_the_project_lock_pins() {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = crate::store::TestProject::new("rawr-project-lock");
         let root = project.path();
         let member = root.join("pinned");
@@ -6353,7 +6353,7 @@ mod project_lock_tests {
     /// whose env holds none starts from none (D1153.2).
     #[test]
     fn a_lockless_harness_starts_from_the_installed_set() {
-        crate::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let project = crate::store::TestProject::new("rawr-installed-harness");
         let root = project.path();
         fs::create_dir_all(root.join("src")).expect("source directory creates");

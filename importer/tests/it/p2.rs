@@ -81,7 +81,7 @@ pub fn outcome<'a>(
 }
 
 fn request(root: &Path, limits: &Limits) -> Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P2 environment is sealable");

@@ -47,7 +47,7 @@ pub fn build_directory() -> &'static Path {
     static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
     DIRECTORY.get_or_init(|| {
         require_project_targets();
-        let directory = rawr_import::store::isolate_for_tests()
+        let directory = rawr_location::env::isolate_for_tests()
             .parent()
             .expect("the test store has a parent")
             .join("build");

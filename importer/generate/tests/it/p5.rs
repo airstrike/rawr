@@ -30,7 +30,7 @@ impl Project {
 
     pub fn dag(label: &str) -> Self {
         let project = rawr_import::store::TestProject::new(&format!("rawr-p5-{label}"));
-        rawr_import::store::isolate_for_tests();
+        rawr_location::env::isolate_for_tests();
         let context = rawr_import::context::Context::capture(
             project.path(),
             Environment::capture().expect("the P5 DAG environment captures"),
@@ -339,7 +339,7 @@ fn snapshot_transport(
 }
 
 fn request(root: &Path, limits: &rawr_import::cargo::Limits) -> rawr_import::cargo::Request {
-    rawr_import::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P5 environment is sealable");

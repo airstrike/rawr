@@ -163,7 +163,7 @@ pub(crate) fn cargo_root() -> crate::Result<PathBuf> {
         let view = View::of(&host_manifest(&host)?).ok_or_else(|| crate::Error::Request {
             reason: "rawr's own Cargo.toml names no package version or edition".into(),
         })?;
-        let views = crate::store::home(&cargo_home()?).join(VIEWS);
+        let views = rawr_location::env::home_in(&cargo_home()?).join(VIEWS);
         let lease = Lease::take(&views, &view.digest, &view.files()).map_err(|source| {
             crate::Error::Io {
                 operation: "write",
@@ -507,18 +507,18 @@ pub fn clean(cargo_home: &Path) {
         HOSTS_KEPT,
     );
     prune(
-        &crate::store::home(cargo_home).join(VIEWS),
+        &rawr_location::env::home_in(cargo_home).join(VIEWS),
         &[],
         HOST_IDLE,
         HOSTS_KEPT,
     );
     crate::runner::runtime::clean(cargo_home);
-    crate::deps::clean_nightly(&crate::store::home(cargo_home));
-    crate::deps::generations::clean(&crate::store::home(cargo_home));
+    crate::deps::clean_nightly(&rawr_location::env::home_in(cargo_home));
+    crate::deps::generations::clean(&rawr_location::env::home_in(cargo_home));
     #[cfg(feature = "rustc-driver")]
     crate::bindings::clean(cargo_home);
     #[cfg(feature = "rustc-driver")]
-    crate::cargo::toolchain::clean(&crate::store::home(cargo_home));
+    crate::cargo::toolchain::clean(&rawr_location::env::home_in(cargo_home));
 }
 
 /// Best effort: remove host directories other than `keep` that no process

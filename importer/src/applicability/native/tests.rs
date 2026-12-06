@@ -10,7 +10,7 @@ use crate::process::{test_launch, Native};
 #[test]
 fn native_equivalence_retains_transitive_sources_config_and_script_outputs() {
     let mut lane = crate::store::test_lane();
-    crate::store::isolate_for_tests();
+    rawr_location::env::isolate_for_tests();
     let limits = Limits::standard();
     let native = Native::pinned().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
