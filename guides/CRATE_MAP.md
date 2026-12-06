@@ -249,12 +249,29 @@ program in `Revealed`.
   `project`'s module discovery, `polyglot::parameter_cfg`, and a crate
   copy's features (done, D1176.3).
 
-**Features.** `rust-import` (turns on `rawr-runtime/rust-import` and
-`dep:rawr_import`), `debugging`, `decimal`, `metadata`, `serde`.
+**Features.** `rust-import` (turns on `rawr-runtime/rust-import`,
+`dep:rawr_import`, `dep:rawr_identity` and `dep:serde`) and
+`test-fixtures`. No code in it checks `debugging`, `decimal`, `metadata` or
+`serde`, so it declares none of them.
 
-**Dependencies.** `rawr-runtime`, optional `rawr-import`, `sha2`,
-`serde_json`, `toml_edit`, `rmp-serde` (the kept lowerings' format, for
-`resolve::record`).
+**Dependencies.** `rawr-runtime` (without its default features), optional
+`rawr-import`, `rawr-identity` and `serde`, `smallvec` and `serde_json`. It
+names no `rawr-std-table`, `sha2`, `toml_edit` or `rmp-serde` item, so it
+takes none of them.
+
+**Extracted (Phase 12).** The crate is `resolve/`, package `rawr-resolve`,
+`links = "rawr_resolve"`. Its build script digests its own sources, which
+rawr's build script reads as `DEP_RAWR_RESOLVE_DIGEST` and folds into
+`RAWR_BUILD_DIGEST` (D1168.4). `missing_docs` is allowed, as in the
+runtime. `lower_nominal` waits in rawr as its top-level module
+(`src/lower_nominal.rs`) for Phase 13, and names the resolver as
+`rawr_resolve`. The edge this map missed was the lowering's reads and
+writes of `Program`'s, `Script`'s and `Namespace`'s private fields, cut
+before the move by D1178 (accessors, `resolve::instantiation` and
+`lower_nominal::instances`). The runtime build lists rawr-resolve in
+`config::COMPILER_PACKAGES`: a runner's profile optimizes it as rawr, and
+`rawr_dependent` doesn't take it for a project crate. No generated runner
+text names a resolver path, so it has no alias.
 
 **Root file end state.** `resolve/src/lib.rs` is today's `src/resolve.rs`
 without the `lower_nominal` and `package` declarations and the cell
@@ -639,9 +656,13 @@ Phase 5 booked these and did not move them. Each is cut as below.
 
 Phase 11 left these `#[cfg(test)]` items that `rawr-package`'s tests read
 in the lower tiers. Each extraction makes them plain `pub` under its
-crate's `test-fixtures` feature (D1176.5): in `rawr-resolve`,
-`resolve_with`, `AllocationOrder`, `Namespace::new`, `Program::written`
-and `borrowck::UNMODELED`; in `rawr-lower`, the `fixtures` module,
+crate's `test-fixtures` feature (D1176.5): in `rawr-resolve` (done,
+Phase 12), `resolve_with`, `Namespace::new`, `Program::written` and
+`Program::renamed_scripts` (with `rust-import`), `LoweringFailure` and
+`ImportedFailure`'s `into_error`, `borrowck::{UNMODELED, note_body,
+note_unlowered}` with the checks that note, and
+`project::cargo::Unit::{linking, linking_for}`; `AllocationOrder` was
+never test-only. In `rawr-lower`, the `fixtures` module,
 `inference_metrics`, `reset_inference_metrics`, `model_clones`,
 `reset_model_clones` and `builtin_type_key`.
 
@@ -755,12 +776,14 @@ All four were fixed in Phase 10's move commit.
 
 ## Check commands
 
-The wasm32 command passed at Phase 10 with `-p rawr-runtime`. The grain
-and fuzz commands have not been run.
+The wasm32 command passed at Phase 10 with `-p rawr-runtime`, and at
+Phase 12 with `-p rawr-runtime -p rawr-resolve`. The grain and fuzz
+commands have not been run.
 
 - **wasm32.**
   `RUSTFLAGS='--cfg getrandom_backend="wasm_js"' cargo check -p rawr-web --target wasm32-unknown-unknown`
-  with its own `CARGO_TARGET_DIR`. From Phase 10, add `-p rawr-runtime`.
+  with its own `CARGO_TARGET_DIR`. From Phase 10, add `-p rawr-runtime`,
+  and from Phase 12, `-p rawr-resolve`.
 - **grain.** `cargo check -p rawr --features grain --all-targets`. From
   Phase 10, `cargo check -p rawr-runtime --features grain --all-targets`.
 - **fuzz.** `cargo check --manifest-path fuzz/Cargo.toml` with its own
