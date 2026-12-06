@@ -1569,11 +1569,9 @@ impl<'a> Resolver<'a> {
             #[cfg(feature = "rust-import")]
             native: self.native.clone(),
             package: self.package.clone(),
-            source: program::Source::from_graph(
-                program::source::Id::from_index(self.entry_source.index()),
-                source_maps,
-                evidence,
-            ),
+            entry: program::source::Id::from_index(self.entry_source.index()),
+            source_maps,
+            evidence,
             items: shells,
             declarations,
             qualified_functions: qualified_calls.functions,

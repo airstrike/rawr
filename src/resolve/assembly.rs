@@ -14,7 +14,13 @@ pub(crate) struct Parts {
     #[cfg(feature = "rust-import")]
     pub(crate) native: Option<std::rc::Rc<super::native::Capture>>,
     pub(crate) package: ImmutableString,
-    pub(crate) source: program::Source,
+    /// The entry's source.
+    pub(crate) entry: program::source::Id,
+    /// Each source's map, in source order.
+    pub(crate) source_maps: Box<[rawr_runtime::source::Map]>,
+    /// Each source's text, in source order, which a program's source
+    /// holds once every unit resolved.
+    pub(crate) evidence: Box<[rawr_runtime::diagnostic::Source]>,
     /// The shells of the items its units resolved.
     pub(crate) items: Vec<item::Shell>,
     /// The types its units declared, which the definitions pass defines.
@@ -81,7 +87,9 @@ impl Program {
             #[cfg(feature = "rust-import")]
             native,
             package,
-            source,
+            entry,
+            source_maps,
+            evidence,
             mut items,
             declarations,
             qualified_functions,
@@ -142,7 +150,7 @@ impl Program {
             #[cfg(feature = "rust-import")]
             native,
             package,
-            source,
+            source: program::Source::from_graph(entry, source_maps, evidence),
             items: items.into_boxed_slice(),
             types: definitions.into_boxed_slice(),
             methods: methods.into_boxed_slice(),
