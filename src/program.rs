@@ -19,6 +19,7 @@ pub use authority::Authority;
 pub use error::{Aspect, Error};
 pub use executable::{Executable, Positions};
 pub use generation::GenerationId;
+pub use origin::Origin;
 pub(crate) use path::Path;
 pub use source::Source;
 pub use termination::Termination;

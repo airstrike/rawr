@@ -1,5 +1,7 @@
 //! Module defining the AST (abstract syntax tree).
 
+#[cfg(feature = "rust-import")]
+mod admission;
 #[allow(clippy::module_inception)]
 pub mod ast;
 pub mod expr;

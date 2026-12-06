@@ -420,9 +420,7 @@ impl Executable {
         let Dispatch::Function(name) = &callable.dispatch else {
             return None;
         };
-        let module: &crate::Module = self.ast.as_ref();
-        let function = module.get_script_fn(name, callable.arity)?;
-        function.machine.as_ref().map(|machine| machine.body())
+        self.ast.machine_body(name, callable.arity)
     }
 
     /// Whether the closure `step` names is written by an `async fn` or
@@ -452,23 +450,7 @@ impl Executable {
     /// value an earlier one kept.
     #[cfg(feature = "rust-import")]
     pub(crate) fn kept_statics(&self) -> std::collections::BTreeSet<ImmutableString> {
-        use crate::ast::{ASTNode, Expr};
-        let mut keys = std::collections::BTreeSet::new();
-        let mut note = |path: &[ASTNode]| {
-            if let Some(ASTNode::Expr(Expr::StringConstant(text, _))) = path.last()
-                && text.starts_with(crate::place::statics::KEPT)
-            {
-                keys.insert(text.clone());
-            }
-            true
-        };
-        self.ast._walk(&mut note);
-        for (.., function) in self.ast.shared_support().iter_script_fn() {
-            for statement in function.body.iter() {
-                statement.walk(&mut Vec::new(), &mut note);
-            }
-        }
-        keys
+        self.ast.kept_statics()
     }
 
     /// This program's [`AST`], which keeps the facade items it calls so

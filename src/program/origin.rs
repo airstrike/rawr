@@ -1,9 +1,18 @@
-//! Private identities for compiler engine provenance.
+//! Opaque identities for compiler engine provenance.
 
+use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The identity of the engine a program was compiled by: an engine's own,
+/// which only it has, compared by equality and made by nothing else.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct Origin(usize);
+pub struct Origin(usize);
+
+impl fmt::Debug for Origin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Origin(<private>)")
+    }
+}
 
 pub(crate) struct Slot(AtomicUsize);
 

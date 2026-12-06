@@ -14,6 +14,8 @@ pub mod register;
 
 pub mod call_fn;
 
+mod hosted;
+
 pub mod script;
 
 pub mod options;

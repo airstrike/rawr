@@ -1,9 +1,8 @@
 //! Generation-scoped capability for invoking symbolic items.
 
 use super::{Aspect, Error, Executable, GenerationId};
-use crate::eval::Caches;
 use crate::{item, Dynamic, Engine, Shared};
-use crate::{types::nominal, CallFnOptions, Scope};
+use crate::{types::nominal, CallFnOptions};
 use std::fmt;
 
 /// The host-only capability that authorizes one immutable executable.
@@ -104,7 +103,7 @@ impl Authority {
     /// Variant construction consumes arguments only after this generation's
     /// runtime model recursively proves their exact ordered shape.
     pub fn invoke(&self, retained: &item::Value, args: &mut [Dynamic]) -> Result<Dynamic, Error> {
-        self.invoke_inner(retained, args, None, None)
+        self.invoke_inner(retained, args, None)
     }
 
     pub(crate) fn invoke_bound(
@@ -113,7 +112,7 @@ impl Authority {
         args: &mut [Dynamic],
         runtime: Shared<crate::host::runtime::Registry>,
     ) -> Result<Dynamic, Error> {
-        self.invoke_inner(retained, args, Some(runtime), None)
+        self.invoke_inner(retained, args, Some(runtime))
     }
 
     /// The next item of `value`, a runtime iterator of the program's
@@ -125,20 +124,8 @@ impl Authority {
         value: &mut Dynamic,
         runtime: Shared<crate::host::runtime::Registry>,
     ) -> Result<Option<Dynamic>, Box<crate::EvalAltResult>> {
-        let ast = self.executable.ast();
-        let mut global = self.engine.new_global_runtime_state();
-        global.host_runtime = Some(runtime);
-        global.source = ast.source_raw().cloned();
-        global.lib.push(ast.shared_lib().clone());
-        global.lib.push(ast.shared_support().clone());
-        let context = crate::NativeCallContext::from((
-            &*self.engine,
-            "next",
-            None,
-            &global,
-            crate::Position::NONE,
-        ));
-        crate::std_value::lazy::next(&context, value)
+        self.engine
+            .next_hosted(self.executable.ast(), value, runtime)
     }
 
     /// Validate `value` against the exact type `witness` proves.
@@ -162,15 +149,8 @@ impl Authority {
         &self,
         runtime: Shared<crate::host::runtime::Registry>,
     ) -> Result<(), Box<crate::EvalAltResult>> {
-        let mut global = self.engine.new_global_runtime_state();
-        global.host_runtime = Some(runtime);
         self.engine
-            .eval_ast_with_scope_raw(
-                &mut global,
-                &mut Caches::new(),
-                &mut Scope::new(),
-                self.executable.ast(),
-            )
+            .eval_hosted(self.executable.ast(), runtime)
             .map(drop)
     }
 
@@ -183,7 +163,6 @@ impl Authority {
         retained: &item::Value,
         args: &mut [Dynamic],
         runtime: Option<Shared<crate::host::runtime::Registry>>,
-        invocation: Option<crate::host::runtime::invocation::Proof>,
     ) -> Result<Dynamic, Error> {
         let callable = self.verify(retained)?;
         // A closure's captures come before its own arguments.
@@ -266,21 +245,9 @@ impl Authority {
             Some(this_ptr) => options.bind_this_ptr(this_ptr),
             None => options,
         };
-        let mut scope = Scope::new();
-        let mut global = self.engine.new_global_runtime_state();
-        global.host_runtime = runtime;
-        global.host_invocation = invocation;
         let result = self
             .engine
-            ._call_fn(
-                options,
-                &mut scope,
-                self.executable.ast(),
-                name,
-                arguments,
-                &mut global,
-                &mut Caches::new(),
-            )
+            .call_hosted(options, self.executable.ast(), name, arguments, runtime)
             .map_err(|error| Error::Evaluation {
                 key: retained.key().clone(),
                 error,

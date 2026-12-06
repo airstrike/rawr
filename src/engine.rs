@@ -384,7 +384,10 @@ impl Engine {
         Self::RAW
     }
 
-    pub(crate) fn origin(&self) -> crate::program::origin::Origin {
+    /// This engine's identity, which the programs it compiles carry and
+    /// which only they share.
+    #[must_use]
+    pub fn origin(&self) -> crate::program::Origin {
         self.origin.get()
     }
 
