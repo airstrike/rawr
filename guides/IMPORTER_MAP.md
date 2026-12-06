@@ -687,7 +687,7 @@ carries, and checks that the driver builds from its carried files.
 | `api` in the model | `pub use account::Account;`, `pub use error::{Error, Malformed};`, `pub use selected::Places;`, `pub use semantic::{Home, Sections};` (`retained`'s `Continuation`, `Deferred` and `Kept` left with it) |
 | `classify` in the model | `pub use items::{Anew, Items};`, `pub use wanted::Wanted;` (`Flags`, `Kept` and `Sources` left with their modules) |
 | `bridge` in the model | none |
-| `bridge` in the pipeline | `pub use generator::{Generator, Rendered, Rendering};`, `pub use key::{facade_item_path, GenerationRequestKey};`, and under `test-fixtures` `fixture_generator` and the request fixtures (the `#[doc(hidden)]` `pub use generate::{closure_lends, slot_lends, sync_sources, CLASS_TRAITS}` went) |
+| `bridge` in the pipeline | `pub use generator::{Generator, Rendered, Rendering};`, `pub use key::{facade_item_path, semantic_digest, GenerationRequestKey};`, and under `test-fixtures` `fixture_generator` and the request fixtures (the `#[doc(hidden)]` `pub use generate::{closure_lends, slot_lends, sync_sources, CLASS_TRAITS}` went) |
 
 The pipeline keeps `pub type Result<T>` over its own `Error`; the model's
 `api` keeps `api::Result` over `api::Error`.

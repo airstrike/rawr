@@ -159,7 +159,7 @@ fn build_request_key<B: crate::surface::Runner>(
 /// # Errors
 ///
 /// The native items can't be encoded.
-pub(crate) fn semantic_digest<B: crate::surface::Runner>(
+pub fn semantic_digest<B: crate::surface::Runner>(
     request: &crate::surface::Request<B>,
 ) -> Result<[u8; 32], request::Error> {
     let mut digest = Sha256::new();
