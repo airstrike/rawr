@@ -333,13 +333,13 @@ fn lower<A: host::ImportAllocation, T>(
             // earlier compile kept there while what it reads is as it was
             // (#1876).
             match cache.as_deref_mut() {
-                Some(cache) => resolve::package::resolve_kept(
+                Some(cache) => crate::package::resolution::resolve_kept(
                     graph,
                     engine.host_registry(),
                     Some(native.clone()),
                     cache.resolutions(),
                 ),
-                None => resolve::package::resolve_captured(
+                None => crate::package::resolution::resolve_captured(
                     graph,
                     engine.host_registry(),
                     native.clone(),

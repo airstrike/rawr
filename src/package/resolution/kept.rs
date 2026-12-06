@@ -426,7 +426,7 @@ impl Resolver<'_> {
         let recorded = self
             .native
             .as_deref()
-            .map(super::super::native::Capture::recorded);
+            .map(crate::resolve::native::Capture::recorded);
         let ((output, reads), written) = std_trait::writing(|| self.tables.recorded(resolve));
         let trace = Trace {
             reads,
@@ -470,7 +470,8 @@ impl Resolver<'_> {
 #[cfg(all(test, feature = "rust-import"))]
 mod tests {
     use super::Resolutions;
-    use crate::resolve::{package, Program};
+    use crate::package::resolution;
+    use crate::resolve::Program;
     use rawr_runtime::Engine;
 
     const MAIN: &str = r#"// rawr
@@ -553,9 +554,9 @@ pub fn outline(circle: &Circle) -> f64 {
             )
             .unwrap()
         };
-        let fresh = package::resolve(load(), engine.host_registry())
+        let fresh = resolution::resolve(load(), engine.host_registry())
             .unwrap_or_else(|failure| panic!("fresh resolution: {:?}", failure.error));
-        let reused = package::resolve_kept(load(), engine.host_registry(), None, kept)
+        let reused = resolution::resolve_kept(load(), engine.host_registry(), None, kept)
             .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
         (Program::written(&reused), Program::written(&fresh))
     }
@@ -697,7 +698,7 @@ pub fn outline(circle: &Circle) -> f64 {
             let graph = crate::package::Graph::load(&engine, &target, &mut answers).unwrap();
             let mut allocation = rawr_runtime::host::TestImportAllocation::default();
             let native = graph.native_capture(&mut allocation).unwrap();
-            package::resolve_kept(graph, engine.host_registry(), Some(native), kept)
+            resolution::resolve_kept(graph, engine.host_registry(), Some(native), kept)
                 .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
         };
         resolve(&mut kept);

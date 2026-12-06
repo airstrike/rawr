@@ -167,7 +167,7 @@ fn snapshot_program<T>(
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
     let program = expanded
-        .and_then(|()| resolve::package::resolve(graph, engine.host_registry()))
+        .and_then(|()| crate::package::resolution::resolve(graph, engine.host_registry()))
         .map_err(|failure| Error::resolution(sources.clone(), failure))?;
     let kept = cache.map(super::import::resident::Cache::lowerings);
     snapshot_executable(compiler, kept, program, &sources).map(|executable| (executable, read))
@@ -254,7 +254,7 @@ fn lower_graph(
     let sources = graph.diagnostic_sources();
     let entry = graph.entry_source().id();
     let source = retain_source.then(|| crate::reload::source::Graph::from_package(&graph));
-    let program = resolve::package::resolve(graph, engine.host_registry())
+    let program = crate::package::resolution::resolve(graph, engine.host_registry())
         .map_err(|failure| Error::resolution(sources.clone(), failure))?;
     let executable = crate::program::Executable::from_package_resolved(
         engine,

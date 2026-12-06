@@ -10,12 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use kept::Resolutions;
 use tables::Tables;
 
-use super::signature_path::{
+use crate::resolve::signature_path::{
     collect_item_type_paths, each_signature_path, write_renamed_modules, Place,
 };
 
-use super::{item, type_ref, Error, LocatedError, Namespace, Private, Program, Script, Unresolved};
 use crate::package::{graph, source, Graph};
+use crate::resolve::{
+    item, type_ref, Error, LocatedError, Namespace, Private, Program, Script, Unresolved,
+};
 use rawr_runtime::resolved;
 use rawr_runtime::{host, parse, program, type_def, ImmutableString, Span};
 
@@ -33,12 +35,12 @@ type PatternOwners = BTreeMap<(program::source::Id, Span), type_def::Identity>;
 
 /// The items each block of a unit declares, by name, with the spans of
 /// their names: no path names them, and only their block sees them
-/// (`super::block`).
+/// (`crate::resolve::block`).
 type BlockItems = BTreeMap<Span, BTreeMap<ImmutableString, (Span, Target)>>;
 
 /// The modules each block of a unit declares, by block, each name with
 /// where it is declared and its module's segment
-/// (`super::block::module_segment`).
+/// (`crate::resolve::block::module_segment`).
 type BlockModules = BTreeMap<Span, BTreeMap<ImmutableString, (Span, ImmutableString)>>;
 
 /// The qualified paths of items' headers one pass resolves: those that
@@ -53,8 +55,10 @@ enum HeaderPaths {
 
 /// Each name of Rust's namespaces a scope binds, with where, and whether an
 /// import bound it: two imports are rustc's E0252.
-type Bound =
-    BTreeMap<(ImmutableString, item::Namespace), (source::Id, Span, Option<super::Import>)>;
+type Bound = BTreeMap<
+    (ImmutableString, item::Namespace),
+    (source::Id, Span, Option<crate::resolve::Import>),
+>;
 
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -74,7 +78,7 @@ struct Address {
 struct Declaration {
     source: source::Id,
     span: Span,
-    reach: super::Reach,
+    reach: crate::resolve::Reach,
     target: Target,
 }
 
@@ -146,7 +150,7 @@ struct Export {
     /// rustc shows of an import.
     written: Span,
     /// Where the binding is visible, as its `use`'s `pub` marker says.
-    reach: super::Reach,
+    reach: crate::resolve::Reach,
     /// Whether a glob binds it, as `pub use inner::*;` binds each of
     /// `inner`'s names.
     glob: bool,
@@ -205,7 +209,7 @@ fn unbound(binding: &rawr_runtime::item::Function) -> rawr_runtime::item::Parsed
 
 struct Resolver<'a> {
     #[cfg(feature = "rust-import")]
-    native: Option<std::rc::Rc<super::native::Capture>>,
+    native: Option<std::rc::Rc<crate::resolve::native::Capture>>,
     host: &'a host::Registry,
     package: ImmutableString,
     evidence: Box<[rawr_runtime::diagnostic::Source]>,
@@ -291,9 +295,9 @@ impl Resolver<'_> {
         &self,
         context: &Context,
         name: &str,
-        wanted: super::imports::Wanted,
-    ) -> Vec<super::Candidate> {
-        use super::imports::Wanted;
+        wanted: crate::resolve::imports::Wanted,
+    ) -> Vec<crate::resolve::Candidate> {
+        use crate::resolve::imports::Wanted;
         if !matches!(wanted, Wanted::Type | Wanted::Trait) {
             return Vec::new();
         }
@@ -329,7 +333,7 @@ impl Resolver<'_> {
                     .chain([name])
                     .collect::<Vec<_>>()
                     .join("::");
-                Some(super::Candidate {
+                Some(crate::resolve::Candidate {
                     path: path.into(),
                     noun,
                 })
@@ -378,7 +382,7 @@ pub(crate) fn resolve_tolerating(
 pub(crate) fn resolve_captured(
     graph: Graph,
     host: &host::Registry,
-    native: std::rc::Rc<super::native::Capture>,
+    native: std::rc::Rc<crate::resolve::native::Capture>,
 ) -> Result<Program, Failure> {
     Resolver::new(graph, host, Some(native), None)?.resolve()
 }
@@ -390,7 +394,7 @@ pub(crate) fn resolve_captured(
 pub(crate) fn resolve_kept(
     graph: Graph,
     registry: &host::Current,
-    native: Option<std::rc::Rc<super::native::Capture>>,
+    native: Option<std::rc::Rc<crate::resolve::native::Capture>>,
     kept: &mut Resolutions,
 ) -> Result<Program, Failure> {
     crate::resolve::steps::next("resolve › declaring units");
@@ -409,7 +413,9 @@ impl<'a> Resolver<'a> {
     fn new(
         graph: Graph,
         host: &'a host::Registry,
-        #[cfg(feature = "rust-import")] native: Option<std::rc::Rc<super::native::Capture>>,
+        #[cfg(feature = "rust-import")] native: Option<
+            std::rc::Rc<crate::resolve::native::Capture>,
+        >,
         kept: Option<&'a RefCell<Resolutions>>,
     ) -> Result<Self, Failure> {
         #[cfg(feature = "rust-import")]
@@ -547,7 +553,7 @@ impl<'a> Resolver<'a> {
             .filter(|_| !hosted)
             .find(|candidate| candidate.name() == package.as_str())
             .map(|package| {
-                super::extern_prelude::Prelude::new(package.dependency_aliases(), project)
+                crate::resolve::extern_prelude::Prelude::new(package.dependency_aliases(), project)
             });
         let mut resolver = Self {
             #[cfg(feature = "rust-import")]
@@ -636,11 +642,12 @@ impl<'a> Resolver<'a> {
             let mut slots = Vec::with_capacity(items.len());
             let mut blocks = BlockItems::new();
             let mut block_modules = BlockModules::new();
-            let ordinals = super::block::ordinals(items);
+            let ordinals = crate::resolve::block::ordinals(items);
 
             for (index, parsed) in items.iter().enumerate() {
                 if let rawr_runtime::item::Parsed::Module(module) = parsed {
-                    let segment = super::block::module_segment(&module.name.text, ordinals[index]);
+                    let segment =
+                        crate::resolve::block::module_segment(&module.name.text, ordinals[index]);
                     // Each block's modules are named apart, so a second
                     // module of one name in one block is rustc's E0428.
                     if let Some(block) = parsed.scope()
@@ -674,7 +681,7 @@ impl<'a> Resolver<'a> {
                 }
 
                 if let rawr_runtime::item::Parsed::TypeAlias(alias) = parsed {
-                    let target = Target::Type(super::unresolved_alias(alias));
+                    let target = Target::Type(crate::resolve::unresolved_alias(alias));
                     match parsed.scope() {
                         Some(block) => {
                             declare_in_block(&mut blocks, block, context, &alias.name, target)?;
@@ -698,8 +705,10 @@ impl<'a> Resolver<'a> {
                         // address no path writes, as a block's module is:
                         // two bodies' `trait Shape` are two traits (#1708).
                         Some(block) => {
-                            let segment =
-                                super::block::module_segment(&declared.name.text, ordinals[index]);
+                            let segment = crate::resolve::block::module_segment(
+                                &declared.name.text,
+                                ordinals[index],
+                            );
                             let target = Target::Trait(context.address(&segment));
                             declare_in_block(&mut blocks, block, context, &declared.name, target)?;
                         }
@@ -723,7 +732,9 @@ impl<'a> Resolver<'a> {
                 next_item += 1;
                 let mut slot = Slot { id, key: None };
 
-                if let Some((name, type_kind, item_kind)) = super::named_declaration(parsed) {
+                if let Some((name, type_kind, item_kind)) =
+                    crate::resolve::named_declaration(parsed)
+                {
                     let ordinal = ordinals[index];
                     let key = context
                         .namespace
@@ -819,7 +830,7 @@ impl<'a> Resolver<'a> {
                             Target::Item(_) => ("value", "value"),
                             _ => ("type", "type"),
                         };
-                        let import = super::Import {
+                        let import = crate::resolve::Import {
                             written: use_item.written(&name),
                             rename: use_item.rename(&name),
                             kind,
@@ -894,7 +905,7 @@ impl<'a> Resolver<'a> {
         let mut known = by_name
             .into_iter()
             .filter(|(name, addresses)| {
-                addresses.len() > 1 || super::std_trait::anywhere(name).is_some()
+                addresses.len() > 1 || crate::resolve::std_trait::anywhere(name).is_some()
             })
             .flat_map(|(_, addresses)| addresses)
             .map(|address| {
@@ -918,7 +929,8 @@ impl<'a> Resolver<'a> {
             for (block, declared) in &unit.blocks {
                 for (name, (_, target)) in declared {
                     if let Target::Trait(address) = target {
-                        let path = super::block::owner_path(unit.parsed.items(), *block, name);
+                        let path =
+                            crate::resolve::block::owner_path(unit.parsed.items(), *block, name);
                         blocks.push((address.clone(), path));
                     }
                 }
@@ -998,7 +1010,7 @@ impl<'a> Resolver<'a> {
     /// Bind each glob import's names, a public glob's as re-exports, until
     /// none binds more: a glob
     /// may reach names another glob bound, as `use Progress::*;` after
-    /// `use super::*;` does, or a module's glob the names its parent's
+    /// `use crate::resolve::*;` does, or a module's glob the names its parent's
     /// glob bound. A glob that names nothing binds nothing here; its
     /// module's bindings report it.
     fn predeclare_globs(&mut self) {
@@ -1334,7 +1346,7 @@ impl<'a> Resolver<'a> {
 
     fn resolve(mut self) -> Result<Program, Failure> {
         crate::resolve::steps::next("resolve › validating exports");
-        super::std_trait::begin();
+        crate::resolve::std_trait::begin();
         self.validate_restrictions()?;
         self.validate_exports()?;
         crate::resolve::steps::next("resolve › macros and qualified paths");
@@ -1404,10 +1416,12 @@ impl<'a> Resolver<'a> {
             }
             let (source_map, parsed_items, statements, statement_source) = parsed.into_parts();
             if context.source == self.entry_source {
-                super::async_main(&parsed_items, prelude.as_ref()).map_err(|error| Failure {
-                    primary: context.source,
-                    secondary: None,
-                    error,
+                crate::resolve::async_main(&parsed_items, prelude.as_ref()).map_err(|error| {
+                    Failure {
+                        primary: context.source,
+                        secondary: None,
+                        error,
+                    }
                 })?;
             }
 
@@ -1563,7 +1577,7 @@ impl<'a> Resolver<'a> {
             .map(|package| package.features().clone())
             .unwrap_or_default();
         let workspace = entry.and_then(|package| package.workspace().cloned());
-        let parts = super::assembly::Parts {
+        let parts = crate::resolve::assembly::Parts {
             #[cfg(feature = "rust-import")]
             native: self.native.clone(),
             package: self.package.clone(),
@@ -1598,23 +1612,23 @@ impl<'a> Resolver<'a> {
             placements: placements.clone(),
             macros,
         };
-        let passes = super::assembly::Passes {
+        let passes = crate::resolve::assembly::Passes {
             host: self.host,
             expanded: &self.expanded,
             went_past,
             keep: &mut keep,
         };
         Program::assemble(parts, passes).map_err(|unfinished| match unfinished {
-            super::assembly::Unfinished::Definitions(error) => self
+            crate::resolve::assembly::Unfinished::Definitions(error) => self
                 .passed()
                 .unwrap_or_else(|| Failure::from_located(error)),
-            super::assembly::Unfinished::Items(error) => {
+            crate::resolve::assembly::Unfinished::Items(error) => {
                 self.passed().unwrap_or_else(|| unimported(error))
             }
-            super::assembly::Unfinished::WentPast => self
+            crate::resolve::assembly::Unfinished::WentPast => self
                 .passed()
                 .expect("a pass that went past a unit or an item keeps its failure"),
-            super::assembly::Unfinished::Invalid(error) => Failure::from_located(error),
+            crate::resolve::assembly::Unfinished::Invalid(error) => Failure::from_located(error),
         })
     }
 
@@ -1667,7 +1681,7 @@ impl<'a> Resolver<'a> {
             self.resolve_block_bindings(context, &parsed_items, blocks, &types, &mut uses)?;
         let mut around = Vec::new();
         for (expansion, derive) in sites {
-            let Some(block) = super::block::innermost(&block_types, *derive) else {
+            let Some(block) = crate::resolve::block::innermost(&block_types, *derive) else {
                 continue;
             };
             let names = block
@@ -1701,7 +1715,7 @@ impl<'a> Resolver<'a> {
             })
             .map(|binding| (binding.name.text.clone(), std_module(&binding.qualified)))
             .collect::<BTreeMap<_, _>>();
-        let aliases = super::source_aliases(
+        let aliases = crate::resolve::source_aliases(
             program::source::Id::from_index(context.source.index()),
             &types,
         );
@@ -1712,7 +1726,7 @@ impl<'a> Resolver<'a> {
             };
             let types = parsed
                 .scope()
-                .and_then(|block| super::block::innermost(&block_types, block))
+                .and_then(|block| crate::resolve::block::innermost(&block_types, block))
                 .unwrap_or(&types);
             // A block's items see the traits the blocks around them declare
             // or import, which the module's scope doesn't hold.
@@ -1745,7 +1759,7 @@ impl<'a> Resolver<'a> {
             #[cfg(feature = "rust-import")]
             let shadowed = |root: &str| _occupied.contains_key(root);
             let resolve = |parsed| {
-                super::resolve_item(
+                crate::resolve::resolve_item(
                     slot.id,
                     program::source::Id::from_index(context.source.index()),
                     slot.key.clone(),
@@ -1842,7 +1856,7 @@ impl<'a> Resolver<'a> {
     fn resolve_natives(
         &self,
         root: Option<&BTreeMap<ImmutableString, resolved::Target>>,
-    ) -> Result<Vec<super::record::Native>, Failure> {
+    ) -> Result<Vec<crate::resolve::record::Native>, Failure> {
         let Some(root) = root else {
             return Ok(Vec::new());
         };
@@ -1860,7 +1874,7 @@ impl<'a> Resolver<'a> {
         for instance in &self.natives {
             let mut types = Vec::new();
             for written in &instance.types {
-                let Some(parsed) = super::record::written(written, krate) else {
+                let Some(parsed) = crate::resolve::record::written(written, krate) else {
                     break;
                 };
                 let ty = type_ref::resolve(
@@ -1877,7 +1891,7 @@ impl<'a> Resolver<'a> {
                 types.push(ty);
             }
             if types.len() == instance.types.len() {
-                natives.push(super::record::Native {
+                natives.push(crate::resolve::record::Native {
                     path: instance.path.as_str().into(),
                     types: types.into_boxed_slice(),
                     key: crate::package::instances::key(&instance.name).into(),
@@ -1924,7 +1938,7 @@ impl<'a> Resolver<'a> {
                                 Some(resolved::Target::Alias(resolved::Alias { target: None, .. }))))
                     })
                     .count();
-                let error = super::resolve_aliases(items, &mut types, self.host);
+                let error = crate::resolve::resolve_aliases(items, &mut types, self.host);
                 for parsed in items {
                     let rawr_runtime::item::Parsed::TypeAlias(alias) = parsed else {
                         continue;
@@ -2131,7 +2145,7 @@ impl<'a> Resolver<'a> {
         {
             let name = &address.name;
             let message = match &declaration.reach {
-                super::Reach::Within(module) if module.modules().is_empty() => {
+                crate::resolve::Reach::Within(module) if module.modules().is_empty() => {
                     format!("`{name}` is only public within the crate, and cannot be re-exported outside")
                 }
                 _ => format!("`{name}` is private, and cannot be re-exported"),
@@ -2208,7 +2222,7 @@ impl<'a> Resolver<'a> {
                 }
                 // A std module std doesn't have is marked at the segment
                 // that misses, as rustc marks a group's prefix.
-                _ => match super::std_path::import(&module, prefix.span) {
+                _ => match crate::resolve::std_path::import(&module, prefix.span) {
                     Err(Error::UnknownImport {
                         path,
                         missing: Unresolved::Item { module, .. } | Unresolved::Module(module),
@@ -2259,7 +2273,7 @@ impl<'a> Resolver<'a> {
     /// Every name a glob import of `segments` reaches from `context`: a
     /// crate enum's variants (`use Shape::*;`) or std `Ordering`'s; the
     /// names a module of this crate binds that `context` sees (`use
-    /// super::*;`); or a std or crate module's names. `None` when the
+    /// crate::resolve::*;`); or a std or crate module's names. `None` when the
     /// prefix names none of these.
     fn names_of_glob(
         &self,
@@ -2273,9 +2287,9 @@ impl<'a> Resolver<'a> {
                 .variants(&definition)
                 .map(<[ImmutableString]>::to_vec);
         }
-        if super::std_ordering(&self.through_use(context, segments)) {
+        if crate::resolve::std_ordering(&self.through_use(context, segments)) {
             return Some(
-                super::ORDERING_VARIANTS
+                crate::resolve::ORDERING_VARIANTS
                     .iter()
                     .map(|name| ImmutableString::from(*name))
                     .collect(),
@@ -2283,7 +2297,7 @@ impl<'a> Resolver<'a> {
         }
         if let Some(variants) = self
             .host
-            .enum_variants(&super::std_reexport(&module, self.host))
+            .enum_variants(&crate::resolve::std_reexport(&module, self.host))
         {
             return Some(variants);
         }
@@ -2291,7 +2305,7 @@ impl<'a> Resolver<'a> {
             return Some(self.module_names(context, &modules));
         }
         // `use std::collections::*;`: every name of that std module.
-        if let Some(names) = super::std_path::glob(&module) {
+        if let Some(names) = crate::resolve::std_path::glob(&module) {
             return Some(names);
         }
         matches!(
@@ -2333,7 +2347,7 @@ impl<'a> Resolver<'a> {
 
     /// Where a path of this crate's names its item: through each `use` or
     /// glob import that binds it, to the path that import names
-    /// (`super::Circle` after the root's `use Shape::*;` is `Shape::Circle`
+    /// (`crate::resolve::Circle` after the root's `use Shape::*;` is `Shape::Circle`
     /// in the root).
     fn origin(
         &self,
@@ -2409,15 +2423,15 @@ impl<'a> Resolver<'a> {
     }
 
     /// The variant `path` names from `context`, after [`Self::origin`]:
-    /// `Shape::Circle` of an enum of this crate, which `super::Circle`
+    /// `Shape::Circle` of an enum of this crate, which `crate::resolve::Circle`
     /// reaches through the parent's import, std's `Ordering::Less`, or a
     /// crate enum's, as `iced::Alignment::Center` or the re-exported
     /// `iced::Center`.
     fn variant(&self, context: &Context, path: &[ImmutableString]) -> Option<item::Import> {
         let (last, prefix) = path.split_last()?;
         let Some((definition, identity)) = self.script_enum(context, prefix) else {
-            if super::std_ordering(&self.through_use(context, prefix))
-                && super::ORDERING_VARIANTS.contains(&last.as_str())
+            if crate::resolve::std_ordering(&self.through_use(context, prefix))
+                && crate::resolve::ORDERING_VARIANTS.contains(&last.as_str())
             {
                 return Some(item::Import::OrderingVariant);
             }
@@ -2431,7 +2445,7 @@ impl<'a> Resolver<'a> {
                 .chain(spelled)
                 .find_map(|path| {
                     self.host
-                        .enum_variant(&super::std_reexport(&path.join("::"), self.host))
+                        .enum_variant(&crate::resolve::std_reexport(&path.join("::"), self.host))
                 })
                 .map(|owner| item::Import::HostVariant { owner });
         };
@@ -2445,7 +2459,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The crate enum a `use` prefix names, as `Shape`, `shapes::Shape` or
-    /// `super::Shape`, or a name another `use` of this module imported.
+    /// `crate::resolve::Shape`, or a name another `use` of this module imported.
     fn script_enum(
         &self,
         context: &Context,
@@ -2519,7 +2533,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The modules of this crate a glob import's prefix names: `super`,
-    /// `super::super`, `crate`, `crate::a`, `self::a` or a child module.
+    /// `crate::resolve::super`, `crate`, `crate::a`, `self::a` or a child module.
     fn local_glob_module(
         &self,
         context: &Context,
@@ -2612,7 +2626,7 @@ impl<'a> Resolver<'a> {
             &mut occupied,
             &mut uses,
         )?;
-        super::module_header_types(parsed_items, &uses, self.host, &mut types);
+        crate::resolve::module_header_types(parsed_items, &uses, self.host, &mut types);
         for (name, declaration) in modules {
             occupied.entry(name).or_insert(declaration);
         }
@@ -2716,7 +2730,11 @@ impl<'a> Resolver<'a> {
                 // `use ::image::ColorType;` names the crate `image`, never a
                 // module of this crate or one another `use` brought in.
                 if parsed.global() {
-                    self.reject_local_global(context, &path, super::prefix_span(&parsed.tree))?;
+                    self.reject_local_global(
+                        context,
+                        &path,
+                        crate::resolve::prefix_span(&parsed.tree),
+                    )?;
                 }
                 // `use keyboard::key;` after `use iced::keyboard;`: a path
                 // through a library module this unit imported, as Rust's
@@ -2748,7 +2766,7 @@ impl<'a> Resolver<'a> {
                 let (origin_context, origin_path) = self.origin(context, &path);
                 let variant = self.variant(&origin_context, &origin_path);
                 // A std or crate path another module's import names, as
-                // `use super::*;` reaches the root's `use
+                // `use crate::resolve::*;` reaches the root's `use
                 // std::collections::HashMap;`, is spelled as that import
                 // spells it.
                 let spelled = if self.is_script_path(&origin_context, &origin_path) {
@@ -2766,7 +2784,7 @@ impl<'a> Resolver<'a> {
                 // only when the crate holds no item there. One rustc
                 // resolved as a macro before stays one.
                 let variant = variant.or_else(|| {
-                    let qualified = super::std_reexport(&spelled.join("::"), self.host);
+                    let qualified = crate::resolve::std_reexport(&spelled.join("::"), self.host);
                     // An item of a program module that stands for a crate
                     // module, as its generic type alias, which no facade
                     // holds, is that item.
@@ -2822,7 +2840,8 @@ impl<'a> Resolver<'a> {
                                     name.span,
                                     failure,
                                 );
-                                let error = super::whole_import(failure.error, &parsed.tree);
+                                let error =
+                                    crate::resolve::whole_import(failure.error, &parsed.tree);
                                 // A miss against the retained facades stays
                                 // the miss of the import rustc's E0432 marks.
                                 #[cfg(feature = "rust-import")]
@@ -2883,7 +2902,7 @@ impl<'a> Resolver<'a> {
                     }
                     _ => None,
                 };
-                let qualified = super::std_reexport(
+                let qualified = crate::resolve::std_reexport(
                     &self.rust_spelling(context, &path).map_or_else(
                         || reexported.unwrap_or_else(|| spelled.join("::")),
                         |spelling| spelling.join("::"),
@@ -2987,7 +3006,7 @@ impl<'a> Resolver<'a> {
                     }
                 };
                 occupied.insert(name.text.clone(), (context.source, name.span));
-                let written = |side| super::Import {
+                let written = |side| crate::resolve::Import {
                     written: parsed.written(&name),
                     rename: parsed.rename(&name),
                     kind: import.kind(side, &qualified),
@@ -3015,7 +3034,7 @@ impl<'a> Resolver<'a> {
                 // A std type imported under another name, as iced's `Never`
                 // is std's `Infallible`, names Rawr's type for that std path.
                 if matches!(import, item::Import::Module)
-                    && let Some(builtin) = super::renamed_std_type(&qualified, &name.text)
+                    && let Some(builtin) = crate::resolve::renamed_std_type(&qualified, &name.text)
                 {
                     types.insert(
                         name.text.clone(),
@@ -3026,12 +3045,12 @@ impl<'a> Resolver<'a> {
                 // resolves by, unless it names one of Rawr's types above.
                 if matches!(import, item::Import::Module)
                     && !types.contains_key(&name.text)
-                    && let Some(path) = super::std_path::bound_type(&qualified)
+                    && let Some(path) = crate::resolve::std_path::bound_type(&qualified)
                 {
                     types.insert(name.text.clone(), resolved::Target::Std(path));
                 }
                 if let Some((key, beside)) = beside {
-                    let written = super::Import {
+                    let written = crate::resolve::Import {
                         written: parsed.written(&name),
                         rename: parsed.rename(&name),
                         kind: "function",
@@ -3078,7 +3097,7 @@ impl<'a> Resolver<'a> {
         uses: &mut [Option<item::Use>],
     ) -> Result<BTreeMap<Span, BTreeMap<ImmutableString, resolved::Target>>, Failure> {
         let mut block_types = BTreeMap::new();
-        for block in super::block::scopes(parsed_items) {
+        for block in crate::resolve::block::scopes(parsed_items) {
             let members = (0..parsed_items.len())
                 .filter(|index| parsed_items[*index].scope() == Some(block))
                 .collect::<Vec<_>>();
@@ -3103,7 +3122,7 @@ impl<'a> Resolver<'a> {
             if !binds_type {
                 continue;
             }
-            let mut scoped = super::block::innermost(&block_types, block)
+            let mut scoped = crate::resolve::block::innermost(&block_types, block)
                 .unwrap_or(types)
                 .clone();
             scoped.extend(through);
@@ -3146,8 +3165,8 @@ impl<'a> Resolver<'a> {
                 .cloned()
                 .collect::<Vec<_>>();
             self.block_use_header_types(context, &members, &visible, &mut scoped);
-            super::module_header_types(&members, &visible, self.host, &mut scoped);
-            if let Some(error) = super::resolve_aliases(&members, &mut scoped, self.host) {
+            crate::resolve::module_header_types(&members, &visible, self.host, &mut scoped);
+            if let Some(error) = crate::resolve::resolve_aliases(&members, &mut scoped, self.host) {
                 return Err(Failure {
                     primary: context.source,
                     secondary: None,
@@ -3770,12 +3789,12 @@ impl<'a> Resolver<'a> {
     /// A program module of a crate module sees the private items of the
     /// program module of an ancestor of its crate module, as rustc lets
     /// iced's `layout::flex` import `layout`'s private `use crate::Vector;`.
-    fn reaches(&self, reach: &super::Reach, context: &Context) -> bool {
+    fn reaches(&self, reach: &crate::resolve::Reach, context: &Context) -> bool {
         reach.reaches(&context.namespace)
-            || matches!(reach, super::Reach::Within(module)
-            if module.package == context.namespace.package()
+            || matches!(reach, crate::resolve::Reach::Within(module)
+            if module.package() == context.namespace.package()
                 && matches!(
-                    (module.modules.as_ref(), context.namespace.modules()),
+                    (module.modules(), context.namespace.modules()),
                     ([ancestor], [here, ..])
                         if self.tables.crate_source_descends(context.package, here, ancestor)
                 ))
@@ -3877,7 +3896,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// A `use` or glob binding of a script module in `context` (`use
-    /// super::config;`, or `use super::*;` reaching the parent's), which a
+    /// crate::resolve::config;`, or `use crate::resolve::*;` reaching the parent's), which a
     /// longer path may start with.
     fn module_alias(&self, context: &Context, name: &str) -> Option<&Export> {
         let address = context.address(name);
@@ -4032,7 +4051,7 @@ impl<'a> Resolver<'a> {
     /// `path` as `context`'s module resolves it when it is written at
     /// `at`, when a block around `at` declares a module of its first
     /// segment: the path through that module's segment
-    /// (`super::block::module_segment`), the innermost block's first. A
+    /// (`crate::resolve::block::module_segment`), the innermost block's first. A
     /// block's module is no module's child, so nowhere else does its name
     /// reach it.
     fn in_blocks(
@@ -4052,7 +4071,7 @@ impl<'a> Resolver<'a> {
                 blocks
                     .range(..=at)
                     .rev()
-                    .filter(|(block, _)| super::block::encloses(**block, at))
+                    .filter(|(block, _)| crate::resolve::block::encloses(**block, at))
                     .find_map(|(_, modules)| modules.get(first))
             })
             .map(|(_, segment)| segment)?;
@@ -4080,7 +4099,7 @@ impl<'a> Resolver<'a> {
             && active.insert(address.clone())
         {
             // `use keyboard::key;` after `use iced::keyboard;`, wherever it
-            // is resolved from, as a child module's `use super::*;` reaches
+            // is resolved from, as a child module's `use crate::resolve::*;` reaches
             // it: the path starts at the name in scope, as rustc's do.
             let expanded = alias
                 .path
@@ -4223,7 +4242,7 @@ impl<'a> Resolver<'a> {
     /// Each path of `item`'s signatures and bounds through this crate's
     /// modules that lands on a std or crate item through an import
     /// ([`Self::rust_spelling`]), written as that item's own path, as
-    /// rustc resolves it: `super::fmt::Formatter` after the parent's `use
+    /// rustc resolves it: `crate::resolve::fmt::Formatter` after the parent's `use
     /// std::fmt;` is `std::fmt::Formatter`. The written path's last
     /// segment keeps its arguments and its span.
     fn write_outside_paths(&self, context: &Context, item: &mut rawr_runtime::item::Parsed) {
@@ -4337,7 +4356,9 @@ impl<'a> Resolver<'a> {
     /// body's `Shape::size(&c)` calls the trait the module names; and each
     /// trait a block declares, with its block, so a body's `Shape` in that
     /// block is the block's (#1708).
-    fn source_trait_names(&self) -> BTreeMap<(program::source::Id, ImmutableString), super::Known> {
+    fn source_trait_names(
+        &self,
+    ) -> BTreeMap<(program::source::Id, ImmutableString), crate::resolve::Known> {
         let names = self
             .trait_names
             .keys()
@@ -4379,7 +4400,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// Each path of `item`'s signatures and bounds that names a crate
-    /// trait, through its module (`m::Shape`, `super::Shape`,
+    /// trait, through its module (`m::Shape`, `crate::resolve::Shape`,
     /// `crate::home::IntoView`), by a name a `use` gives it (`Shape as
     /// Outline`) or as a block around the item declares it, written as the
     /// one segment the trait is known by ([`Resolver::known_trait_name`]),
@@ -4428,7 +4449,7 @@ impl<'a> Resolver<'a> {
             let known = match (address, std) {
                 (Some(address), _) => self.known_trait_name(address),
                 // `Write` after `use std::io::Write;` is `std::io::Write`.
-                (None, Some(definition)) => super::std_trait::known(definition).into(),
+                (None, Some(definition)) => crate::resolve::std_trait::known(definition).into(),
                 (None, None) => {
                     let mut names = written
                         .iter()
@@ -4448,7 +4469,7 @@ impl<'a> Resolver<'a> {
                         {
                             refused
                                 .borrow_mut()
-                                .get_or_insert_with(|| super::unknown_trait(&last.name));
+                                .get_or_insert_with(|| crate::resolve::unknown_trait(&last.name));
                             return;
                         }
                         _ => return,
@@ -4500,13 +4521,13 @@ impl<'a> Resolver<'a> {
         refused.into_inner().map_or(Ok(()), Err)
     }
 
-    /// `crate::…`, `super::…` or child-module paths that land in a `.rs`
+    /// `crate::…`, `crate::resolve::…` or child-module paths that land in a `.rs`
     /// module of the current package, or name one, spelled through the
     /// app's crate name. A `use` that binds a `.rs` module (`use
     /// crate::units;`) so binds the app crate's module, and paths through
     /// the binding (`units::BONUS`) reach its items as rustc's do. One
     /// that goes through an import of a std or crate item, as
-    /// `super::fmt::Display` after the parent's `use std::fmt;`, or
+    /// `crate::resolve::fmt::Display` after the parent's `use std::fmt;`, or
     /// `m::Display` after `m`'s `pub use std::fmt::Display;`, is that
     /// item's own path (`std::fmt::Display`).
     fn rust_spelling(
@@ -4580,8 +4601,8 @@ impl<'a> Resolver<'a> {
 
     /// The crate spelling of the absolute path `absolute` of `context`'s
     /// package when one of its segments is an import of the module before
-    /// it rather than a declaration there: `super::icon` from a module
-    /// whose parent's `use super::*;` binds `icon` is the path that glob
+    /// it rather than a declaration there: `crate::resolve::icon` from a module
+    /// whose parent's `use crate::resolve::*;` binds `icon` is the path that glob
     /// names, spelled from the glob's own module, as rustc follows it.
     fn imported_spelling(
         &self,
@@ -4728,7 +4749,7 @@ impl<'a> Resolver<'a> {
         } else if self.is_child_module(context, first) {
             (context.package, context.namespace.modules(), path)
         } else if let Some(alias) = self.module_alias(context, first).filter(|_| path.len() > 1) {
-            // `use super::config;` then `config::GAP`: expand the binding,
+            // `use crate::resolve::config;` then `config::GAP`: expand the binding,
             // whose own path starts directly at a module.
             let expanded = alias
                 .path
@@ -4837,7 +4858,7 @@ impl<'a> Resolver<'a> {
 
     /// `address` when one of its modules past the first `from` is an
     /// import of the module before it rather than a declaration there:
-    /// `super::m::two` where the parent's `use crate::m;` binds `m` goes on
+    /// `crate::resolve::m::two` where the parent's `use crate::m;` binds `m` goes on
     /// from the module that import names, in the import's own module, as
     /// rustc resolves each segment through the scope of the one before it.
     /// `None` when every module is declared, or one is no import that
@@ -5024,13 +5045,13 @@ impl<'a> Resolver<'a> {
             primary: context.source,
             secondary: Some(import.source),
             error: Error::PrivateItem {
-                item: imported.unwrap_or(Private::Import(super::Imported::Function)),
+                item: imported.unwrap_or(Private::Import(crate::resolve::Imported::Function)),
                 name: address.name.clone(),
                 reference: last_segment(reference, &address.name),
                 declaration: Some(import.written),
                 detail: self
                     .referent(context, import, &address.name, reference)
-                    .map(|referent| Box::new(super::Detail::Import(referent))),
+                    .map(|referent| Box::new(crate::resolve::Detail::Import(referent))),
             },
         }
     }
@@ -5044,7 +5065,7 @@ impl<'a> Resolver<'a> {
         import: &Export,
         bound: &ImmutableString,
         written: Span,
-    ) -> Option<super::Referent> {
+    ) -> Option<crate::resolve::Referent> {
         let (origin, path) = self.origin(&import.context, &import.path);
         let (address, declaration) = self.declared_at(&origin, &path)?;
         let file = |source: source::Id| self.evidence[source.index()].identity();
@@ -5052,7 +5073,7 @@ impl<'a> Resolver<'a> {
         // by the import's name, and by the import's path otherwise.
         let instead = if *bound == address.name && self.sees(context, &address, &declaration.reach)
         {
-            Some(super::Instead::Item(rustc_path(context, &address)))
+            Some(crate::resolve::Instead::Item(rustc_path(context, &address)))
         } else {
             let modules = import.path.split_last().map(|(_, modules)| modules);
             modules
@@ -5060,10 +5081,10 @@ impl<'a> Resolver<'a> {
                 .map(|modules| {
                     let segments = modules.iter().chain(std::iter::once(bound));
                     let path = segments.map(ImmutableString::as_str).collect::<Vec<_>>();
-                    super::Instead::Import(path.join("::").into())
+                    crate::resolve::Instead::Import(path.join("::").into())
                 })
         };
-        (file(declaration.source) == file(import.source)).then(|| super::Referent {
+        (file(declaration.source) == file(import.source)).then(|| crate::resolve::Referent {
             item: self.private_kind(&declaration.target),
             name: address.name.clone(),
             declaration: declaration.span,
@@ -5075,7 +5096,7 @@ impl<'a> Resolver<'a> {
 
     /// Whether `context` sees the item at `address`, which is visible
     /// where `reach` says: each module on its path, and the item itself.
-    fn sees(&self, context: &Context, address: &Address, reach: &super::Reach) -> bool {
+    fn sees(&self, context: &Context, address: &Address, reach: &crate::resolve::Reach) -> bool {
         self.reaches(reach, context)
             && self
                 .validate_module_hops(context, address, Span::NONE)
@@ -5124,13 +5145,15 @@ impl<'a> Resolver<'a> {
                     .is_ok_and(|target| target == declaration.target)
             })
             .map(|(at, _)| rustc_path(context, at));
-        *detail = Some(Box::new(super::Detail::Through(super::Beyond {
-            item,
-            name: outer.clone(),
-            reference: call.name_span,
-            reexport,
-            written: call.path_span,
-        })));
+        *detail = Some(Box::new(crate::resolve::Detail::Through(
+            crate::resolve::Beyond {
+                item,
+                name: outer.clone(),
+                reference: call.name_span,
+                reexport,
+                written: call.path_span,
+            },
+        )));
         failure
     }
 
@@ -5142,7 +5165,7 @@ impl<'a> Resolver<'a> {
         context: &Context,
         declaration: &Declaration,
         call: &QualifiedCall,
-    ) -> (Private, Option<super::Fields>) {
+    ) -> (Private, Option<crate::resolve::Fields>) {
         let item = self.private_kind(&declaration.target);
         let text = self.evidence[context.source.index()].text();
         if item != Private::Struct || !value_use(text, call.path_span) {
@@ -5194,7 +5217,7 @@ impl<'a> Resolver<'a> {
                 let count = declared.fields.len();
                 (
                     Private::TupleStructConstructor,
-                    Some(super::Fields {
+                    Some(crate::resolve::Fields {
                         fields,
                         private,
                         count,
@@ -5236,7 +5259,7 @@ impl<'a> Resolver<'a> {
         };
         let (used, fields) = self.used_kind(context, declaration, call);
         *item = used;
-        *detail = fields.map(|fields| Box::new(super::Detail::Constructor(fields)));
+        *detail = fields.map(|fields| Box::new(crate::resolve::Detail::Constructor(fields)));
         failure
     }
 
@@ -5278,7 +5301,7 @@ impl<'a> Resolver<'a> {
         Err(Failure {
             primary: context.source,
             secondary: None,
-            error: super::not_a_crate(first, reference),
+            error: crate::resolve::not_a_crate(first, reference),
         })
     }
 
@@ -5373,7 +5396,7 @@ impl<'a> Resolver<'a> {
                 .at(program::source::Id::from_index(context.source.index()))
                 .missing_binding(self.host, qualified)
         }) && self.tables.prelude().is_none_or(|prelude| {
-            super::resolved_macro_use(prelude.project(), qualified).is_none()
+            crate::resolve::resolved_macro_use(prelude.project(), qualified).is_none()
         });
         #[cfg(not(feature = "rust-import"))]
         {
@@ -5385,7 +5408,7 @@ impl<'a> Resolver<'a> {
     /// The crates this package's paths may start with, as rustc's extern
     /// prelude has them. `None` for a host's one in-memory file, whose host
     /// decides what it reaches.
-    fn prelude(&self) -> Option<super::extern_prelude::Prelude> {
+    fn prelude(&self) -> Option<crate::resolve::extern_prelude::Prelude> {
         self.tables.prelude().cloned()
     }
 
@@ -5598,7 +5621,7 @@ impl<'a> Resolver<'a> {
     /// that `failure` refuses as an unresolved import: the module has no
     /// type of its last segment's name. E0405 where `noun` is `trait`, the
     /// path an impl's trait. So for a std module the path reaches through
-    /// an import (`super::fmt::Missing` after `use std::fmt;`), which std's
+    /// an import (`crate::resolve::fmt::Missing` after `use std::fmt;`), which std's
     /// table refuses as having no item of the name.
     fn unresolved_type_path(
         &self,
@@ -5754,7 +5777,7 @@ fn text_end(mut position: rawr_runtime::Position, text: &str) -> rawr_runtime::P
     position
 }
 
-/// `self::super::m` is `super::m`: a leading `self` stays in the module
+/// `self::super::m` is `crate::resolve::m`: a leading `self` stays in the module
 /// the next `super` leaves.
 fn through_self(path: &[ImmutableString]) -> &[ImmutableString] {
     match path {
@@ -6075,7 +6098,7 @@ impl Context {
 fn sees(used: Option<Span>, here: Option<Span>) -> bool {
     match (used, here) {
         (None, _) => true,
-        (Some(used), Some(here)) => super::block::encloses(used, here),
+        (Some(used), Some(here)) => crate::resolve::block::encloses(used, here),
         (Some(_), None) => false,
     }
 }
@@ -6158,7 +6181,7 @@ fn block_use_path(
         .filter_map(|item| match item {
             rawr_runtime::item::Parsed::Use(used) => {
                 let block = item.scope()?;
-                super::block::encloses(block, at).then_some((block, used))
+                crate::resolve::block::encloses(block, at).then_some((block, used))
             }
             _ => None,
         })
@@ -6228,9 +6251,9 @@ fn host_target(
     host: &host::Registry,
     path: &[ImmutableString],
     reference: Span,
-    #[cfg(feature = "rust-import")] native: Option<super::native::Site<'_>>,
+    #[cfg(feature = "rust-import")] native: Option<crate::resolve::native::Site<'_>>,
 ) -> Result<Target, Error> {
-    let qualified = super::std_reexport(&path.join("::"), host);
+    let qualified = crate::resolve::std_reexport(&path.join("::"), host);
     match host.entry(&qualified) {
         Some(host::Entry::Module) => Ok(Target::Module),
         Some(host::Entry::ModuleItem(definitions)) => Ok(Target::HostModuleItem {
@@ -6258,14 +6281,16 @@ fn host_target(
             owner: host.item_owner(&qualified).cloned(),
         }),
         // `use tokio::join;`, a macro Rawr expands.
-        None if super::tokio_macro(&qualified, host).is_some()
-            || qualified.contains("::") && super::hasher_alias(&qualified).is_some() =>
+        None if crate::resolve::tokio_macro(&qualified, host).is_some()
+            || qualified.contains("::") && crate::resolve::hasher_alias(&qualified).is_some() =>
         {
             Ok(Target::Module)
         }
         // A path into std, which its uses name: `use std::fmt;` for
         // hand-written `Debug` and `Display` impls.
-        None if super::std_path::import(&qualified, reference)?.is_some() => Ok(Target::Module),
+        None if crate::resolve::std_path::import(&qualified, reference)?.is_some() => {
+            Ok(Target::Module)
+        }
         None => {
             #[cfg(feature = "rust-import")]
             let missing = native.filter(|site| site.missing_binding(host, &qualified));
@@ -6455,7 +6480,7 @@ fn std_private(path: &str) -> Option<Private> {
 
 /// Whether the prelude has a trait of `name`, which every module sees.
 fn prelude_trait(name: &str) -> bool {
-    rawr_runtime::std_table::prelude(super::std_path::EDITION)
+    rawr_runtime::std_table::prelude(crate::resolve::std_path::EDITION)
         .any(|path| path.kind == "trait" && path.path.rsplit("::").next() == Some(name))
 }
 

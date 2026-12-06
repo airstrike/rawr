@@ -1334,7 +1334,7 @@ fn counted() -> imported::Choice {
         &mut crate::project::cargo::Answers::new(),
     )
     .unwrap();
-    let program = resolve::package::resolve(graph, engine.host_registry())
+    let program = crate::package::resolution::resolve(graph, engine.host_registry())
         .unwrap_or_else(|failure| panic!("re-exported variants: {:?}", failure.error));
     let uses = symbolic_imported(&engine, &program)
         .unwrap_or_else(|failure| panic!("symbolic imported source: {}", failure.into_error()));

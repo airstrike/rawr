@@ -366,21 +366,22 @@ impl super::Compiler<'_> {
             let tolerated =
                 |source: super::source::Id,
                  error: &crate::resolve::Error,
-                 passing: crate::resolve::package::Passing| {
+                 passing: crate::package::resolution::Passing| {
                     !matches!(
                         error,
                         crate::resolve::Error::MacroExpansionRequired { .. }
                             | crate::resolve::Error::ImportedApplicationRequired { .. }
                     ) && (crate_bindings.as_ref().is_some_and(|bindings| {
-                        (passing == crate::resolve::package::Passing::Path
+                        (passing == crate::package::resolution::Passing::Path
                             || !bindings.unbound.contains(&source.index()))
                             && bound_items(bindings, &sources, source.index(), error).is_some()
                     }) || demanded_miss(contract, error).is_some())
                 };
-            crate::resolve::package::resolve_tolerating(graph, &registry, &tolerated, &others)
+            crate::package::resolution::resolve_tolerating(graph, &registry, &tolerated, &others)
         });
         #[cfg(target_arch = "wasm32")]
-        let resolved = expanded.and_then(|()| crate::resolve::package::resolve(graph, &registry));
+        let resolved =
+            expanded.and_then(|()| crate::package::resolution::resolve(graph, &registry));
         let mut program = match resolved {
             Ok(program) => program,
             Err(failure) => {
@@ -2306,7 +2307,7 @@ fn unresolved_uses(
             _ => None,
         })
         .collect();
-    let failure = crate::resolve::package::Failure {
+    let failure = crate::package::resolution::Failure {
         primary: super::source::Id::from_index(source.index()),
         secondary: None,
         error: error.clone(),
@@ -2315,7 +2316,7 @@ fn unresolved_uses(
 }
 
 fn imported_resolution_report(
-    failure: &crate::resolve::package::Failure,
+    failure: &crate::package::resolution::Failure,
     sources: &[diagnostic::Source],
     paths: &ImportedPaths<'_>,
     project: &std::path::Path,

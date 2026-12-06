@@ -52,7 +52,7 @@ fn terminal_native_miss_preserves_the_original_resolution_diagnostic() {
         &mut crate::project::cargo::Answers::new(),
     )
     .unwrap();
-    assert!(resolve::package::resolve(graph, engine.host_registry()).is_ok());
+    assert!(crate::package::resolution::resolve(graph, engine.host_registry()).is_ok());
     // Against the retained facades it is the import's own miss, which
     // preparation answers.
     let Error::NativeMiss(captured) = failure(&engine, source) else {

@@ -2,8 +2,8 @@
 //! text and reads are as they were (#1755): what it reuses is what a fresh
 //! reveal reads.
 
+use crate::package;
 use crate::package::compile::captured::tests::compiler;
-use crate::{package, resolve};
 use rawr_runtime::{host, Engine};
 
 /// The package: a screen whose struct has a private field, a widget
@@ -65,7 +65,8 @@ fn revealed(
             .unwrap();
     let native = graph.native_capture(&mut allocation).unwrap();
     let mut program =
-        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
+        crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
+            .unwrap();
     let host = engine.host_registry().share();
     super::reveal(engine, &mut program, &host, &mut allocation, kept)
         .unwrap_or_else(|_| panic!("the fixture reveals"));
@@ -114,7 +115,8 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
     .unwrap();
     let native = graph.native_capture(&mut allocation).unwrap();
     let program =
-        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
+        crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
+            .unwrap();
     let runtime =
         crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     let models =
@@ -243,7 +245,8 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
     .unwrap();
     let native = graph.native_capture(&mut allocation).unwrap();
     let mut program =
-        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
+        crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
+            .unwrap();
     let mut held = None;
     for script in program.scripts.iter_mut() {
         let modules = &mut script.namespace.modules;
@@ -387,7 +390,8 @@ fn instances(
             .unwrap();
     let native = graph.native_capture(&mut allocation).unwrap();
     let mut program =
-        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
+        crate::package::resolution::resolve_captured(graph, engine.host_registry(), native)
+            .unwrap();
     let host = engine.host_registry().share();
     super::reveal(engine, &mut program, &host, &mut allocation, kept)
         .unwrap_or_else(|_| panic!("the fixture reveals"));

@@ -23,7 +23,6 @@ pub(crate) mod model;
 #[cfg(feature = "rust-import")]
 pub(crate) mod native;
 pub mod outlives;
-pub(crate) mod package;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod record;
 pub mod report;

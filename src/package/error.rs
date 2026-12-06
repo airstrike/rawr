@@ -181,7 +181,7 @@ impl Error {
 
     pub(crate) fn resolution(
         sources: Box<[diagnostic::Source]>,
-        failure: crate::resolve::package::Failure,
+        failure: crate::package::resolution::Failure,
     ) -> Self {
         Self {
             sources,

@@ -12,7 +12,7 @@
 //! macros' expansions are (`parser::item_macro`), and calls among its items
 //! expand in turn.
 
-use crate::resolve::package::Failure;
+use crate::package::resolution::Failure;
 use rawr_runtime::item::MacroCall;
 use rawr_runtime::parser::item::Expansion;
 use rawr_runtime::{host, ImmutableString};
