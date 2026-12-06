@@ -1,13 +1,11 @@
 //! Proof-to-application transformation, independent of native compiler feedback.
 
-use sha2::{Digest as _, Sha256};
-
 use super::{call, resolve, scope, Catalog};
 use rawr_identity::ownership;
 use rawr_import_vocabulary::api::{identity, model};
 use rawr_import_vocabulary::classify::representability::{convert, signature};
 use rawr_import_vocabulary::surface::application::{
-    Application, Call, Expression, Invocation, Path, Type,
+    Application, Call, Expression, Invocation, Parts, Path, Type,
 };
 
 /// Why a lowering call has no application: Rust rejects it, Rust finds it
@@ -124,8 +122,7 @@ impl Catalog<'_> {
                 )
             }
         };
-        let mut invocation = Invocation {
-            identity: [0; 32],
+        let invocation = Invocation::new(Parts {
             proof: *proof.fingerprint(),
             catalog: self.fingerprint,
             source: proof.scope().request.source,
@@ -150,15 +147,9 @@ impl Catalog<'_> {
                 .traits()
                 .map(|trait_| trait_.path.clone())
                 .collect(),
-        };
-        let mut identity = Sha256::new();
-        identity.update(b"rawr.import.applicability.application/v1");
-        identity.update(
-            serde_json::to_vec(&invocation)
-                .map_err(|_| Error::Unsupported("application encoding failed"))?,
-        );
-        invocation.identity = identity.finalize().into();
-        Ok(Application { invocation })
+        })
+        .map_err(|_| Error::Unsupported("application encoding failed"))?;
+        Ok(Application::new(invocation))
     }
 
     /// Prove one lowering call in its source scope and classify it. Only

@@ -957,7 +957,7 @@ impl<'contract, B> Compiler<'contract, B> {
         byte_end: u32,
     ) -> Result<(), Error> {
         Origin::validate(byte_start, byte_end)?;
-        let invocation = application.invocation.clone();
+        let invocation = application.invocation().clone();
         let bytes = serde_json::to_vec(&invocation)
             .map_err(|_| Error::Encoding)?
             .len()
@@ -1936,7 +1936,7 @@ impl<B> Demand<Sealed, B> {
             .iter()
             .filter_map(|plan| {
                 plan.application_invocation()
-                    .map(|invocation| invocation.catalog)
+                    .map(|invocation| *invocation.catalog())
             })
             .collect::<Vec<_>>();
         catalogs.sort_unstable();
@@ -2033,7 +2033,7 @@ impl<B> Demand<Sealed, B> {
                         stored
                             .applications
                             .iter()
-                            .map(|applied| applied.invocation.identity),
+                            .map(|applied| *applied.invocation.identity()),
                     )
                     .collect::<std::collections::BTreeSet<_>>();
                 if !resolved

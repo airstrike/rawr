@@ -56,20 +56,54 @@ impl Call {
 /// A closed local application produced after applicability and ABI normalization.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Application {
-    pub invocation: Invocation,
+    invocation: Invocation,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Invocation {
+    /// The digest of the invocation's other fields ([`Invocation::new`]).
     #[serde(with = "crate::hex")]
-    pub identity: [u8; 32],
+    identity: [u8; 32],
     #[serde(with = "crate::hex")]
+    proof: [u8; 32],
+    #[serde(with = "crate::hex")]
+    catalog: [u8; 32],
+    #[serde(with = "crate::hex")]
+    source: [u8; 32],
+    #[serde(with = "crate::hex")]
+    scope: [u8; 32],
+    /// The lowering request this application answers.
+    call: Call,
+    /// The selected method declaration.
+    declaration: rawr_identity::Definition,
+    /// The receiver type's public export, which the adapter names.
+    export: api::Export,
+    /// Where the selected declaration is, for diagnostics.
+    origin: origin::Set,
+    receiver: convert::Type,
+    ownership: ownership::Receiver,
+    signature: signature::Signature,
+    native_receiver: Type,
+    native_inputs: Box<[Type]>,
+    native_output: Type,
+    expression: Expression,
+    prelude: Option<Path>,
+    traits: Box<[Path]>,
+}
+
+/// What an [`Invocation`] is made from: the applicability proof's and the
+/// catalog's fingerprints, the call it answers and the selected method's
+/// native spelling. The parts prove nothing; the catalog that proved the
+/// call gives them.
+#[derive(Clone, Debug)]
+pub struct Parts {
+    /// The applicability proof's fingerprint.
     pub proof: [u8; 32],
-    #[serde(with = "crate::hex")]
+    /// The catalog's fingerprint.
     pub catalog: [u8; 32],
-    #[serde(with = "crate::hex")]
+    /// The source's digest.
     pub source: [u8; 32],
-    #[serde(with = "crate::hex")]
+    /// The lexical scope's fingerprint.
     pub scope: [u8; 32],
     /// The lowering request this application answers.
     pub call: Call,
@@ -79,20 +113,145 @@ pub struct Invocation {
     pub export: api::Export,
     /// Where the selected declaration is, for diagnostics.
     pub origin: origin::Set,
+    /// The receiver's closed type.
     pub receiver: convert::Type,
+    /// The receiver's ownership at the call.
     pub ownership: ownership::Receiver,
+    /// The selected method's signature.
     pub signature: signature::Signature,
+    /// The receiver's native spelling.
     pub native_receiver: Type,
+    /// The inputs' native spellings, in order.
     pub native_inputs: Box<[Type]>,
+    /// The output's native spelling.
     pub native_output: Type,
+    /// The expression the call is made through.
     pub expression: Expression,
+    /// The prelude the call's scope glob-imports, if any.
     pub prelude: Option<Path>,
+    /// The traits the call's scope imports.
     pub traits: Box<[Path]>,
 }
 
 pub type Path = Box<[Box<str>]>;
 
 impl Invocation {
+    /// The invocation of `parts`, named by the digest of its encoding. It
+    /// proves nothing: only the catalog that proved the call makes the
+    /// parts of a new one.
+    pub fn new(parts: Parts) -> Result<Self, crate::Error> {
+        let Parts {
+            proof,
+            catalog,
+            source,
+            scope,
+            call,
+            declaration,
+            export,
+            origin,
+            receiver,
+            ownership,
+            signature,
+            native_receiver,
+            native_inputs,
+            native_output,
+            expression,
+            prelude,
+            traits,
+        } = parts;
+        let mut invocation = Self {
+            identity: [0; 32],
+            proof,
+            catalog,
+            source,
+            scope,
+            call,
+            declaration,
+            export,
+            origin,
+            receiver,
+            ownership,
+            signature,
+            native_receiver,
+            native_inputs,
+            native_output,
+            expression,
+            prelude,
+            traits,
+        };
+        let mut identity = Sha256::new();
+        identity.update(b"rawr.import.applicability.application/v1");
+        identity.update(serde_json::to_vec(&invocation).map_err(|_| crate::Error::Encoding)?);
+        invocation.identity = identity.finalize().into();
+        Ok(invocation)
+    }
+
+    /// The invocation's identity: the digest of its other fields.
+    #[must_use]
+    pub const fn identity(&self) -> &[u8; 32] {
+        &self.identity
+    }
+
+    /// The applicability proof's fingerprint.
+    #[must_use]
+    pub const fn proof(&self) -> &[u8; 32] {
+        &self.proof
+    }
+
+    /// The catalog's fingerprint.
+    #[must_use]
+    pub const fn catalog(&self) -> &[u8; 32] {
+        &self.catalog
+    }
+
+    /// The source's digest.
+    #[must_use]
+    pub const fn source(&self) -> &[u8; 32] {
+        &self.source
+    }
+
+    /// The lexical scope's fingerprint.
+    #[must_use]
+    pub const fn scope(&self) -> &[u8; 32] {
+        &self.scope
+    }
+
+    /// The lowering request this application answers.
+    #[must_use]
+    pub const fn call(&self) -> &Call {
+        &self.call
+    }
+
+    /// The selected method declaration.
+    #[must_use]
+    pub const fn declaration(&self) -> rawr_identity::Definition {
+        self.declaration
+    }
+
+    /// The receiver type's public export, which the adapter names.
+    #[must_use]
+    pub const fn export(&self) -> &api::Export {
+        &self.export
+    }
+
+    /// Where the selected declaration is, for diagnostics.
+    #[must_use]
+    pub const fn origin(&self) -> &origin::Set {
+        &self.origin
+    }
+
+    /// The receiver's closed type.
+    #[must_use]
+    pub const fn receiver(&self) -> &convert::Type {
+        &self.receiver
+    }
+
+    /// The selected method's signature.
+    #[must_use]
+    pub const fn signature(&self) -> &signature::Signature {
+        &self.signature
+    }
+
     /// The receiver's ownership at the call.
     #[must_use]
     pub const fn ownership(&self) -> ownership::Receiver {
@@ -154,6 +313,20 @@ pub enum Type {
 }
 
 impl Application {
+    /// The application of `invocation`. It proves nothing: only the
+    /// importer's catalog makes a new invocation, and a sealed demand and a
+    /// generated runner replay the one it made.
+    #[must_use]
+    pub const fn new(invocation: Invocation) -> Self {
+        Self { invocation }
+    }
+
+    /// The invocation this application calls through.
+    #[must_use]
+    pub const fn invocation(&self) -> &Invocation {
+        &self.invocation
+    }
+
     pub const fn identity(&self) -> &[u8; 32] {
         &self.invocation.identity
     }

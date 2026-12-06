@@ -346,15 +346,15 @@ impl Plan {
         invocation: &rawr_import_vocabulary::surface::application::Invocation,
     ) -> Self {
         Self {
-            identity: EntryIdentity(invocation.identity),
+            identity: EntryIdentity(*invocation.identity()),
             selector: None,
             definition: None,
-            export: invocation.export.clone(),
-            name: invocation.call.name.clone(),
-            origin: invocation.origin.clone(),
+            export: invocation.export().clone(),
+            name: invocation.call().name.clone(),
+            origin: invocation.origin().clone(),
             operation: Operation::Method {
-                receiver: invocation.ownership,
-                signature: invocation.signature.clone(),
+                receiver: invocation.ownership(),
+                signature: invocation.signature().clone(),
                 substitutions: Box::default(),
                 constants: Box::default(),
                 functions: Box::default(),
