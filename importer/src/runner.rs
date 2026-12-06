@@ -27,6 +27,8 @@ mod patches;
 pub(crate) mod piece;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod workspace;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]

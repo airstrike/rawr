@@ -1060,7 +1060,7 @@ fn current_plain(kind: Kind) -> Option<&'static [u32]> {
         Kind::Api => Some(&[crate::api::cached::Product::SCHEMA]),
         Kind::Generic => Some(&[crate::classify::cached::Product::SCHEMA]),
         Kind::Facade => Some(&[crate::surface::facade::cached::Product::SCHEMA]),
-        Kind::Overlay => Some(&[crate::bridge::generate::cached::SCHEMA]),
+        Kind::Overlay => Some(&[crate::runner::overlay::SCHEMA]),
         Kind::Profile => Some(&[crate::profile::cached::Product::SCHEMA]),
         Kind::ProfileProof => Some(&[
             crate::profile::demand::cached::Product::SCHEMA,

@@ -217,7 +217,7 @@ fn resident_level(project: &Path) -> Option<i64> {
 /// Whether `document` leaves the dependencies' opt-level to the runner.
 fn resident_unset(document: &DocumentMut) -> bool {
     let mut resolved = document.clone();
-    crate::bridge::generate::member::resident_optimized(&mut resolved);
+    crate::runner::workspace::member::resident_optimized(&mut resolved);
     let level = |document: &DocumentMut| {
         document
             .get("profile")

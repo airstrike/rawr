@@ -62,7 +62,7 @@ const RUNNER: [&str; 10] = [
     "Cargo.lock",
     "build.rs",
     "src",
-    crate::bridge::generate::member::DIRECTORY,
+    crate::runner::workspace::member::DIRECTORY,
     "target",
     "rawr-generated-manifest.carrier",
     "incremental-directories",

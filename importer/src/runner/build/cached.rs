@@ -448,7 +448,7 @@ fn compile<B>(
                 .and_then(|(_, bytes)| std::str::from_utf8(bytes).ok())?;
             crate::runner::patches::pruned(manifest, settled)
         });
-        crate::bridge::generate::sync_sources(
+        crate::runner::workspace::sync_sources(
             &work,
             sources
                 .iter()
@@ -756,12 +756,12 @@ struct Rewrites<'a, 'r> {
 /// runner at `version` when it has one (`directory::runner_version`). The runner starts
 /// from the project's own lock when it has one (#1912, #2142). Each
 /// member's manifest and lock entry take the runner's dependencies and
-/// version from the runner's as rewritten (`bridge::generate::member`).
+/// version from the runner's as rewritten (`runner::workspace::member`).
 fn runner_sources<'a, B>(
     manifest: &'a super::super::Manifest<super::super::Generated, B>,
     rewrites: Rewrites<'a, '_>,
 ) -> Vec<(&'a str, std::borrow::Cow<'a, [u8]>)> {
-    use crate::bridge::generate;
+    use crate::runner::workspace;
     use std::borrow::Cow;
     let Rewrites {
         mirrored,
@@ -777,13 +777,13 @@ fn runner_sources<'a, B>(
         .files
         .iter()
         .enumerate()
-        .filter(|(_, file)| generate::is_member_manifest(file.path()))
+        .filter(|(_, file)| workspace::is_member_manifest(file.path()))
         .filter_map(|(index, file)| {
             let text = std::str::from_utf8(file.bytes()).ok()?;
             Some((index, text.parse::<toml_edit::DocumentMut>().ok()?))
         })
         .collect::<Vec<_>>();
-    let without = generate::member::exclusions(members.iter().map(|(_, document)| document));
+    let without = workspace::member::exclusions(members.iter().map(|(_, document)| document));
     let mut sources = manifest
         .files
         .iter()
@@ -817,10 +817,10 @@ fn runner_sources<'a, B>(
                 }
                 path => {
                     let rewired = match (runtime, std::str::from_utf8(file.bytes()).ok()) {
-                        (Some(runtime), Some(text)) if generate::is_build_script(path) => {
+                        (Some(runtime), Some(text)) if workspace::is_build_script(path) => {
                             runtime.build_script(text)
                         }
-                        (Some(runtime), Some(text)) if generate::is_crate_root(path) => {
+                        (Some(runtime), Some(text)) if workspace::is_crate_root(path) => {
                             Some(runtime.main(text))
                         }
                         _ => None,
@@ -841,7 +841,7 @@ fn runner_sources<'a, B>(
         .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok());
     if let Some(runner) = &runner {
         for (index, mut member) in members {
-            if generate::member::rebase(runner, &mut member).is_some() {
+            if workspace::member::rebase(runner, &mut member).is_some() {
                 sources[index].1 = Cow::Owned(member.to_string().into_bytes());
             }
         }
@@ -892,7 +892,7 @@ fn runner_lock(
         .and_then(|host| crate::runner::floors::raise(&mut document, &host));
     let pruned = runtime.and_then(|runtime| runtime.lock(&mut document));
     let versioned = version.and_then(|version| with_version("Cargo.lock", &mut document, version));
-    let filled = crate::bridge::generate::member::fill_lock(&mut document, without);
+    let filled = crate::runner::workspace::member::fill_lock(&mut document, without);
     (raised.is_some() || pruned.is_some() || versioned.is_some() || filled.is_some())
         .then(|| document.to_string())
 }
@@ -1562,7 +1562,7 @@ mod tests {
         let mut document = reparsed(document);
         with_version("Cargo.lock", &mut document, version).unwrap();
         let mut document = reparsed(document);
-        crate::bridge::generate::member::fill_lock(&mut document, &without).unwrap();
+        crate::runner::workspace::member::fill_lock(&mut document, &without).unwrap();
         let once = runner_lock(
             lock.as_bytes(),
             None,

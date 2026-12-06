@@ -712,7 +712,7 @@ pub(crate) fn rendered() {
 }
 
 /// With `RAWR_VERBOSE`, say how the runner's tables split: the adapter
-/// table's lines and the structural rows (`bridge::generate::TABLES_PATH`).
+/// table's lines and the structural rows (`runner::workspace::TABLES_PATH`).
 pub(crate) fn tables_split(adapters: usize, structural: usize) {
     if verbose() {
         say(&format!(

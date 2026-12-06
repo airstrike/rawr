@@ -10,9 +10,6 @@ use crate::surface::{Demand, Sealed};
 pub(crate) mod generate;
 
 #[cfg(not(target_arch = "wasm32"))]
-#[doc(hidden)]
-pub use generate::sync_sources;
-#[cfg(not(target_arch = "wasm32"))]
 mod profile;
 pub mod request;
 pub(crate) mod source_map;

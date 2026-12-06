@@ -572,12 +572,12 @@ fn names_rawr(name: &str, root: Option<&str>) -> bool {
 }
 
 /// Whether a lock entry is the runner's own package or one of its members'
-/// (`bridge::generate::member`).
+/// (`runner::workspace::member`).
 fn is_runner(package: &Table) -> bool {
     package
         .get("name")
         .and_then(Item::as_str)
-        .is_some_and(crate::bridge::generate::member::is_runner_package)
+        .is_some_and(crate::runner::workspace::member::is_runner_package)
         && !package.contains_key("source")
 }
 

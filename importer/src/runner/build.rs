@@ -185,7 +185,7 @@ impl<B> super::Manifest<super::Generated, B> {
     /// settled with rawr's own dependency graph, which the harness locked
     /// rawr's crate without (#1914), and the manifest carrier beside them.
     pub fn write_sources(&self, directory: &Path) -> Result<(), Error> {
-        use crate::bridge::generate;
+        use crate::runner::workspace;
         // The runner compiles rawr's crate from the host, not from the
         // Cargo view its resolution read, and so does each of its members.
         let runner = self
@@ -208,12 +208,12 @@ impl<B> super::Manifest<super::Generated, B> {
             }
             let relocated = match file.path() {
                 "Cargo.toml" => runner.clone(),
-                path if generate::is_member_manifest(path) => parsed.as_ref().and_then(|runner| {
+                path if workspace::is_member_manifest(path) => parsed.as_ref().and_then(|runner| {
                     let mut member = std::str::from_utf8(file.bytes())
                         .ok()?
                         .parse::<toml_edit::DocumentMut>()
                         .ok()?;
-                    generate::member::rebase(runner, &mut member)?;
+                    workspace::member::rebase(runner, &mut member)?;
                     Some(member.to_string())
                 }),
                 _ => None,
@@ -266,7 +266,7 @@ fn executable(entry: &Path, files: &[super::manifest::File]) -> PathBuf {
         .find(|file| file.path() == "Cargo.toml")
         .and_then(|file| std::str::from_utf8(file.bytes()).ok())
         .unwrap_or_default();
-    let name = crate::bridge::generate::member::executable(manifest);
+    let name = crate::runner::workspace::member::executable(manifest);
     entry.join("target/debug").join(name)
 }
 

@@ -2,6 +2,23 @@
 
 use crate::node;
 
+/// The overlay's store schema: its codec with the versions its action key
+/// carries through the generator and the rendering key (request schema,
+/// contract schema and classifier), so an overlay an older generator wrote
+/// has another schema and the store evicts it (#630).
+pub(crate) const SCHEMA: u32 = {
+    let contract = crate::classify::contract_versions();
+    node::reader_schema(
+        2,
+        &[
+            crate::bridge::generator_version(),
+            crate::bridge::request_schema(),
+            contract[0],
+            contract[1],
+        ],
+    )
+};
+
 /// Owned ancestry is not a current parent or an execution capability.
 pub(crate) struct Overlay {
     context: crate::context::Context,

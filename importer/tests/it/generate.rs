@@ -125,7 +125,7 @@ fn one_adapter_change_rewrites_only_its_module_file() {
 
     let work = project.path().join("work");
     let sync = |files: &[(String, Vec<u8>)]| {
-        rawr_import::bridge::sync_sources(
+        rawr_import::runner::workspace::sync_sources(
             &work,
             files
                 .iter()

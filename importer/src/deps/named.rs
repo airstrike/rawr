@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::bridge::generate::member;
+use crate::runner::workspace::member;
 
 /// The units a build named, by hash.
 #[derive(Default)]

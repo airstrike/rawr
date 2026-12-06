@@ -12,23 +12,6 @@ const DOMAIN: &[u8] = b"rawr.generated.overlay/v4";
 const MAGIC: &[u8; 8] = b"RAWROVL2";
 const HEADER_BYTES: usize = 120;
 
-/// The overlay's store schema: its codec with the versions its action key
-/// carries through the generator and the rendering key (request schema,
-/// contract schema and classifier), so an overlay an older generator wrote
-/// has another schema and the store evicts it (#630).
-pub(crate) const SCHEMA: u32 = {
-    let contract = crate::classify::contract_versions();
-    node::reader_schema(
-        2,
-        &[
-            super::super::generator_version(),
-            super::super::request_schema(),
-            contract[0],
-            contract[1],
-        ],
-    )
-};
-
 #[cfg(all(test, feature = "test-fixtures"))]
 #[path = "cached/tests.rs"]
 mod retained_tests;
@@ -279,7 +262,7 @@ impl Product {
 
 impl node::Value for Product {
     const KIND: node::Kind = node::Kind::Overlay;
-    const SCHEMA: u32 = SCHEMA;
+    const SCHEMA: u32 = crate::runner::overlay::SCHEMA;
     const PARTS: bool = true;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {

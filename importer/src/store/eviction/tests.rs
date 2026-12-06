@@ -20,7 +20,7 @@ impl<const KIND: u8> node::Value for Unit<KIND> {
     // The current schemas, which the store keeps (#630).
     const SCHEMA: u32 = match KIND {
         GENERIC => <crate::classify::cached::Product as node::Value>::SCHEMA,
-        OVERLAY => crate::bridge::generate::cached::SCHEMA,
+        OVERLAY => crate::runner::overlay::SCHEMA,
         _ => 1,
     };
     const PARTS: bool = KIND == GENERIC || KIND == OVERLAY;

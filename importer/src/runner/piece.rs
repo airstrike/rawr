@@ -39,9 +39,9 @@ use sha2::{Digest as _, Sha256};
 
 use super::build::floor::{DIGEST_FILE, UNITS_FILE};
 use super::manifest::File;
-use crate::bridge::generate::item;
-use crate::bridge::generate::member::DIRECTORY;
-use crate::bridge::generate::{DIGESTS_EXTENSION, TABLES_PATH, TABLE_DIGESTS_PATH};
+use crate::runner::workspace::item;
+use crate::runner::workspace::member::DIRECTORY;
+use crate::runner::workspace::{DIGESTS_EXTENSION, TABLES_PATH, TABLE_DIGESTS_PATH};
 
 /// The runner binary's module, whose items under `#[cfg(test)]` no runner
 /// builds.

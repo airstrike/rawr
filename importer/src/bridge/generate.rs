@@ -8,6 +8,12 @@ use toml_edit::{value, DocumentMut, Item};
 use super::request;
 use crate::classify::representability::convert;
 use crate::classify::representability::signature::{Lifetime, Written};
+use crate::runner::workspace;
+use crate::runner::workspace::item;
+use crate::runner::workspace::{
+    BUILD_PATH, DIGESTS_EXTENSION, LIBRARY_PATH, LOCK_PATH, MANIFEST_PATH, PROGRAM_DIRECTORY,
+    SOURCE_PATH, TABLES_PATH, TABLE_DIGESTS_PATH,
+};
 use crate::surface::adapter::{EntryIdentity, Operation, Plan};
 use around::Around;
 use rawr_identity::ownership::Receiver;
@@ -16,7 +22,6 @@ mod around;
 pub(crate) mod cached;
 mod family;
 mod frame;
-pub(crate) mod item;
 mod lends;
 mod locked;
 pub(crate) mod member;
@@ -25,10 +30,6 @@ mod opaques;
 mod place;
 mod program;
 
-const MANIFEST_PATH: &str = "Cargo.toml";
-const LOCK_PATH: &str = "Cargo.lock";
-const BUILD_PATH: &str = "build.rs";
-const SOURCE_PATH: &str = "src/main.rs";
 const TOP_LEVEL_SOURCE: &[u8] = include_bytes!("generate/top_level.rs");
 /// The runner's build script. It names only itself as its input: the
 /// manifest carrier is included by the source ([`MANIFEST_CARRIER`]), whose
@@ -9147,7 +9148,10 @@ fn alias_crates(
     }
     // Each crate's root: the runner's and every member's.
     let mut roots = 0_usize;
-    for (path, root) in sources.iter_mut().filter(|(path, _)| is_crate_root(path)) {
+    for (path, root) in sources
+        .iter_mut()
+        .filter(|(path, _)| workspace::is_crate_root(path))
+    {
         let first = root
             .iter()
             .position(|byte| *byte == b'\n')
@@ -10703,19 +10707,10 @@ fn span_offset(output: &[u8]) -> Result<u32, request::Error> {
 /// binary reach as `crate::__rawr_runner`, as a crate of adapters does
 /// (#1793).
 const RUNNER_PATH: &str = "src/rawr_runner.rs";
-/// The runner's adapter table and structural rows, which its module
-/// includes, and a grown piece takes whole with its own modules' lines
-/// (D1149).
-pub(crate) const TABLES_PATH: &str = "src/rawr_tables.rs";
-/// The digests the structural rows name, which the tables read beside them
-/// and a grown piece takes with them.
-pub(crate) const TABLE_DIGESTS_PATH: &str = "src/rawr_tables.digests";
 /// The name the tables read their digests by.
 const TABLE_DIGESTS: &str = "TABLE_DIGESTS";
 /// The name an adapter module reads its table's digests by.
 const MODULE_DIGESTS: &str = "DIGESTS";
-/// The extension of the blob of digests beside a generated file.
-pub(crate) const DIGESTS_EXTENSION: &str = "digests";
 /// The runner's surfaces (D1149): its own build's, from its tables, and the
 /// ones grown pieces bring, the last of which its compiles use when the
 /// owner names no other.
@@ -10767,8 +10762,6 @@ fn adapters() -> impl Iterator<Item = &'static Adapter> {
 "#;
 /// The base's module `__rawr_runner`, the runtime every adapter calls.
 const RUNNER_FILE: &str = "rawr_runner.rs";
-/// A member's crate root, under its directory.
-const LIBRARY_PATH: &str = "src/lib.rs";
 /// A crate of adapters' module `__rawr_adapters`, which declares its
 /// adapter modules.
 const ADAPTERS_FILE: &str = "rawr_adapters.rs";
@@ -10866,9 +10859,6 @@ const REGISTER_PROGRAM: &str = "register_program_sequences";
 /// The base's glob in the runner's crate root, which the program's root
 /// follows.
 const RUNTIME_GLOB: &[u8] = b"use ::rawr_generated_runner_base::*;\n";
-/// The directory of the runner's own files that name the program (#1793),
-/// as its module, whose name no program spells.
-pub(crate) const PROGRAM_DIRECTORY: &str = "src/__rawr_program";
 /// The program's part of the runner's crate root: the proxies of script
 /// types (D594), at the root so each is named as the script names it, the
 /// program's module, and the adapters that name the program.
@@ -10914,23 +10904,6 @@ use crate::__rawr_program::{give_held, take_held};\n";
 /// The program's module's trait imports, besides the base's.
 const PROGRAM_TRAIT_IMPORTS: &[u8] = b"#[allow(unused_imports)]\n\
 use crate::__rawr_program::rawr_program_traits::*;\n";
-
-/// Whether `path`, a generated source, is a crate's root: the runner's or a
-/// member's.
-pub(crate) fn is_crate_root(path: &str) -> bool {
-    path == SOURCE_PATH || member::file(path) == Some(LIBRARY_PATH)
-}
-
-/// Whether `path`, a generated file, is a crate's build script: the
-/// runner's or a member's.
-pub(crate) fn is_build_script(path: &str) -> bool {
-    path == BUILD_PATH || member::file(path) == Some(BUILD_PATH)
-}
-
-/// Whether `path`, a generated file, is a member's manifest.
-pub(crate) fn is_member_manifest(path: &str) -> bool {
-    member::file(path) == Some(MANIFEST_PATH)
-}
 
 /// The proof-backed applications' encoded applications.
 const APPLICATIONS_PATH: &str = "src/rawr_applications.rs";
@@ -11096,62 +11069,6 @@ pub(crate) fn encode_sources(sources: &[(Box<str>, Vec<u8>)]) -> Result<Vec<u8>,
     Ok(encoded)
 }
 
-/// Make `root` hold exactly `files`, writing a file only when its bytes
-/// changed (an unchanged file keeps its mtime and Cargo sees it unchanged) and
-/// removing generated sources no longer produced: a source of the runner's
-/// or of a member's, and a member or the program's directory no longer
-/// produced, whole. Returns the paths written.
-pub fn sync_sources<'a>(
-    root: &std::path::Path,
-    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
-) -> std::io::Result<Vec<std::path::PathBuf>> {
-    let mut written = Vec::new();
-    let mut kept = std::collections::BTreeSet::new();
-    for (path, bytes) in files {
-        let target = root.join(path);
-        let unchanged = std::fs::metadata(&target)
-            .is_ok_and(|metadata| metadata.len() == bytes.len() as u64)
-            && std::fs::read(&target).is_ok_and(|current| current == bytes);
-        if !unchanged {
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&target, bytes)?;
-            written.push(std::path::PathBuf::from(path));
-        }
-        kept.insert(target);
-    }
-    let mut sources = vec![root.join("src")];
-    let program = root.join(PROGRAM_DIRECTORY);
-    if kept.iter().any(|path| path.starts_with(&program)) {
-        sources.push(program);
-    } else if program.is_dir() {
-        std::fs::remove_dir_all(&program)?;
-    }
-    for entry in std::fs::read_dir(root.join(member::DIRECTORY))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let directory = entry.path();
-        if kept.iter().any(|path| path.starts_with(&directory)) {
-            sources.push(directory.join("src"));
-        } else {
-            std::fs::remove_dir_all(&directory)?;
-        }
-    }
-    for directory in sources {
-        for entry in std::fs::read_dir(directory)?.flatten() {
-            let path = entry.path();
-            if !kept.contains(&path) && path.extension().is_some_and(|extension| extension == "rs")
-            {
-                std::fs::remove_file(&path)?;
-            }
-        }
-    }
-    Ok(written)
-}
-
 fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
     let (head, tail) = bytes.split_at_checked(length)?;
     *bytes = tail;
@@ -11187,7 +11104,7 @@ fn generated_source_path(path: &str) -> bool {
     if path == BINDINGS_PATH || source(path) || program {
         return true;
     }
-    path.strip_prefix(member::DIRECTORY)
+    path.strip_prefix(workspace::member::DIRECTORY)
         .and_then(|path| path.strip_prefix('/'))
         .and_then(|path| path.split_once('/'))
         .is_some_and(|(directory, file)| {

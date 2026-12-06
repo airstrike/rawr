@@ -3933,7 +3933,7 @@ fn render(
     }
     // The dependencies build at the runner's profile, so their build
     // scripts give the nightly what they give the runner (D1148.4, D609.4).
-    crate::bridge::generate::member::resident_optimized(&mut document);
+    crate::runner::workspace::member::resident_optimized(&mut document);
     if let Some(internal) = internal {
         internal.apply_profile(&mut document, &request.profile)?;
     }

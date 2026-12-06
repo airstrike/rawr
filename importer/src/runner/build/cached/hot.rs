@@ -25,7 +25,7 @@ impl<const KIND: u8> node::Value for Value<KIND> {
         7 => <crate::checked::Product as node::Value>::SCHEMA,
         8 => u32::MAX,
         9 => 99,
-        _ => crate::bridge::generate::cached::SCHEMA,
+        _ => crate::runner::overlay::SCHEMA,
     };
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {

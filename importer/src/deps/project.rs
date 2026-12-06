@@ -19,9 +19,9 @@ use std::time::SystemTime;
 use rawr_location::env::units;
 
 use super::named::Named;
-use crate::bridge::generate;
-use crate::bridge::generate::member;
 use crate::runner::mirror;
+use crate::runner::workspace;
+use crate::runner::workspace::member;
 
 /// The build directory as a runner build found it.
 pub(crate) struct Before {
@@ -324,7 +324,8 @@ fn generated_sources(unit: &Present, rawr: &super::Generated<'_>) -> bool {
                     .is_some_and(|(_, sources)| {
                         let mut sources = sources.split(' ').map(Path::new);
                         sources.next().is_some_and(generated)
-                            || sources.any(|source| source.starts_with(generate::PROGRAM_DIRECTORY))
+                            || sources
+                                .any(|source| source.starts_with(workspace::PROGRAM_DIRECTORY))
                     })
             })
         })
@@ -646,7 +647,7 @@ mod tests {
         // program's directory too.
         let generated = PathBuf::from(format!(
             "src/main.rs {}/rawr_proxies.rs",
-            super::generate::PROGRAM_DIRECTORY
+            super::workspace::PROGRAM_DIRECTORY
         ));
         let user = PathBuf::from("src/main.rs src/home.rs");
         let located = project.path().join("located/src/lib.rs");
