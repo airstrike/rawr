@@ -11,7 +11,7 @@ const PROOF_DOMAIN: &[u8] = b"rawr.profile.generated/v1";
 
 /// Demand hooks of `contract` under the checked program's node, `checked`
 /// when it has one, else the contract's node: the demand beside its node.
-#[cfg(test)]
+#[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
 pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition<C>>(
     definition: &D,
     evaluated: &node::Evaluated<Contract>,
@@ -54,7 +54,7 @@ pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition
 
 /// Generate the profile proof of `demand` under its node: the proof beside
 /// its node.
-#[cfg(test)]
+#[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
 pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition<C>>(
     definition: &D,
     evaluated: &node::Evaluated<Demand>,
@@ -177,7 +177,7 @@ impl Product {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     fn replay<C: crate::profile::Checked>(
         &self,
         contract: &Contract,
@@ -224,7 +224,7 @@ impl GeneratedProduct {
         crate::profile::Proof::decode_owned(&self.canonical, demand, product_lifecycle)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     fn replay(
         &self,
         demand: &Demand,

@@ -302,7 +302,7 @@ impl Store {
         lease::with_ownership(&self.root, self.project, evaluate)
     }
     /// Open an existing trusted root and initialize its fixed v1 layout.
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(crate) fn open(root: &Path, project: [u8; 32]) -> Result<Self, Error> {
         Self::open_with_budget(root, project, crate::node::GraphBudget::new())
     }

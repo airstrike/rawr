@@ -4,6 +4,10 @@ use std::sync::Arc;
 use crate::composition::tests::{demand, graph, snapshot, Root};
 use crate::profile;
 
+/// The generator these tests' requests are for, whose runners the
+/// pipeline's fixture renders.
+const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
+
 #[test]
 fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
     let root = Root::new();
@@ -51,12 +55,12 @@ fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
                 crate::input::proof::Proof::fixture_runner_harness(&root.0).expect("harness"),
                 generated,
                 owner.revision().expect("revision"),
-                crate::bridge::generate::VERSION,
+                GENERATOR,
             )
             .expect("owned request");
         witnesses.store(0, Ordering::Relaxed);
         let manifest = request
-            .generate(crate::bridge::generate::generator())
+            .generate(crate::bridge::fixture_generator(GENERATOR))
             .expect("retained overlay");
         let overlay = manifest.overlay.as_ref().expect("overlay receipt");
         assert!(overlay.retention().is_some());
@@ -703,7 +707,7 @@ fn pair_continuation_combines_promotion_with_render_check() {
                     native,
                     super::prepare_retained(&adapter, &prefix.profile, &prefix.checked).unwrap(),
                     owner.revision().unwrap(),
-                    crate::bridge::generate::VERSION,
+                    GENERATOR,
                 )
                 .unwrap()
         } else {
@@ -714,12 +718,12 @@ fn pair_continuation_combines_promotion_with_render_check() {
                         .unwrap()
                         .1,
                     owner.revision().unwrap(),
-                    crate::bridge::generate::VERSION,
+                    GENERATOR,
                 )
                 .unwrap()
         };
         let manifest = request
-            .generate(crate::bridge::generate::generator())
+            .generate(crate::bridge::fixture_generator(GENERATOR))
             .unwrap();
         assert!(
             manifest.profile.chain().is_some(),
@@ -766,7 +770,7 @@ fn pair_request_rejects_arbitrary_runner_before_callbacks() {
     // outside a rawr bug, which panics naming the invariant (#538, D664).
     let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         symbolic
-            .request_retained(native, pair, revision, crate::bridge::generate::VERSION)
+            .request_retained(native, pair, revision, GENERATOR)
             .map(|_| ())
             .map_err(|_| ())
     }))
@@ -819,16 +823,11 @@ fn stale_entries_after_the_check_report_stale() {
         .unwrap()
         .with_trusted_runner(false, &checked.facade, checked.contract.value())
         .unwrap()
-        .request_retained(
-            native(),
-            pair,
-            owner.revision().unwrap(),
-            crate::bridge::generate::VERSION,
-        )
+        .request_retained(native(), pair, owner.revision().unwrap(), GENERATOR)
         .unwrap();
     changed.store(true, Ordering::Relaxed);
     let error = request
-        .generate(crate::bridge::generate::generator())
+        .generate(crate::bridge::fixture_generator(GENERATOR))
         .map(drop)
         .expect_err("a stale request is never generated");
     assert!(error.is_stale(), "{error:?}");
@@ -871,11 +870,11 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
             crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap(),
             pair,
             owner.revision().unwrap(),
-            crate::bridge::generate::VERSION,
+            GENERATOR,
         )
         .unwrap();
     changed.store(true, Ordering::Relaxed);
     assert!(request
-        .generate(crate::bridge::generate::generator())
+        .generate(crate::bridge::fixture_generator(GENERATOR))
         .is_err());
 }

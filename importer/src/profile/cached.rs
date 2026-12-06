@@ -30,7 +30,7 @@ const fn schema_under(revision: u32, formats: [u32; 4]) -> u32 {
 
 /// Classify `graph` under its API node: the contract beside the profile node
 /// that classified it.
-#[cfg(test)]
+#[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
 pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
     definition: &D,
     fresh: &crate::api::fresh::Fresh,
@@ -90,7 +90,7 @@ pub(crate) struct Product {
 }
 
 impl Product {
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(crate) fn capture(contract: &super::Contract) -> Result<Self, Error> {
         Ok(Self {
             canonical: contract.encode()?,
@@ -123,7 +123,7 @@ impl Product {
         super::contract::Parts::decode_resolved(&self.canonical, identity, version, graph)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     fn replay(
         &self,
         identity: super::Identity,

@@ -2385,7 +2385,7 @@ impl Policy {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(crate) fn empty() -> Self {
         Self {
             exclusions: BTreeMap::new(),

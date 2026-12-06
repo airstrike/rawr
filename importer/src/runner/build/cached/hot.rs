@@ -10,6 +10,10 @@ use crate::runner::{Built, Generated, Manifest};
 #[path = "hot/outcome_tests.rs"]
 mod outcome_tests;
 
+/// The generator the fixture's requests are for, whose runners the
+/// pipeline's fixture renders.
+const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
+
 struct Value<const KIND: u8>(Box<[u8]>);
 
 impl<const KIND: u8> node::Value for Value<KIND> {
@@ -77,7 +81,7 @@ impl Fixture {
         &mut self,
         source: &[u8],
     ) -> (Manifest<Generated, ()>, crate::supervisor::snapshot::Bytes) {
-        self.generation_by(source, crate::bridge::generate::VERSION)
+        self.generation_by(source, GENERATOR)
     }
 
     /// [`generation`](Self::generation), its request keyed for `generator`.
@@ -180,17 +184,9 @@ impl Fixture {
             generator,
         )
         .unwrap();
-        let manifest = if generator == crate::bridge::generate::VERSION {
-            request.generate(crate::bridge::generate::generator())
-        } else {
-            // This generator's entry refuses another's request; the overlay
-            // materializes as that generator's would.
-            crate::bridge::generate::cached::materialize(
-                request,
-                crate::bridge::generate::generator(),
-            )
-        }
-        .unwrap();
+        let manifest = request
+            .generate(crate::bridge::fixture_generator(generator))
+            .unwrap();
         assert_eq!(
             manifest.chain.as_ref().unwrap().parent().action(),
             profile.parent().action(),
@@ -887,7 +883,7 @@ fn hot_profile_rejection_restores_exact_pins_and_success_replaces_the_current_pr
 #[test]
 fn another_generators_runner_and_overlay_miss_and_go_at_the_next_bind() {
     let mut fixture = Fixture::new();
-    let next = crate::generator::Version::new(crate::bridge::generate::VERSION.get() + 1);
+    let next = crate::generator::Version::new(GENERATOR.get() + 1);
     let store = fixture.context.open_store().unwrap();
     let held = |kind: node::Kind, action: node::ActionKey| {
         store

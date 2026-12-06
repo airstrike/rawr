@@ -899,3 +899,21 @@ fn identical_runner_restores_from_shared_node_without_cargo() {
         .retire_fixture()
         .expect("the immutable shared runner store retires as one fixture");
 }
+
+/// The fresh-process resolution worker with this generator: the child each
+/// run of
+/// [`full_owner_dag_warm_process_reuses_every_transform_and_admits_without_cargo`]
+/// launches.
+#[test]
+#[ignore = "launched only by the fresh-process full owner DAG proof"]
+fn full_owner_dag_worker() {
+    rawr_import::cargo::resolution::worker::run(Some(rawr_import::bridge::generate::generator()));
+}
+
+/// The full owner DAG, the generated runner included, reuses every node in
+/// a warm process and admits its runner with no Cargo.
+#[test]
+#[ignore = "requires the installed pinned toolchain and one private runner socket"]
+fn full_owner_dag_warm_process_reuses_every_transform_and_admits_without_cargo() {
+    rawr_import::cargo::resolution::worker::full_owner_dag("runner_dag::full_owner_dag_worker");
+}

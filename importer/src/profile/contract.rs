@@ -154,7 +154,7 @@ pub struct Contract {
     identity: Identity,
     version: Version,
     graph: crate::api::Fingerprint,
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     semantic_graph: crate::api::Fingerprint,
     evidence: Box<[Evidence]>,
     aliases: Box<[AliasTarget]>,
@@ -324,7 +324,7 @@ impl Parts {
             identity: self.identity,
             version: self.version,
             graph: self.graph,
-            #[cfg(test)]
+            #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
             semantic_graph: crate::api::Fingerprint::from_bytes(self.stored.graph),
             evidence: self.stored.evidence,
             aliases: self.stored.aliases,
@@ -338,7 +338,7 @@ impl Parts {
 }
 
 impl Contract {
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(super) fn encode(&self) -> Result<Box<[u8]>, Error> {
         let canonical = serde_json::to_vec(&Canonical {
             schema: SCHEMA,
@@ -361,7 +361,7 @@ impl Contract {
         Ok(canonical.into_boxed_slice())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(super) fn decode(
         bytes: &[u8],
         identity: Identity,

@@ -1086,11 +1086,13 @@ mod tests {
         snapshot.seal().unwrap()
     }
 
+    /// One row per plan, as a generator gives them: the inventory reads
+    /// only their identities.
     fn entries(request: &surface::Request<()>) -> Box<[manifest::Entry]> {
         request
-            .plans
+            .plans()
             .iter()
-            .map(|plan| crate::bridge::generate::entry(plan).unwrap())
+            .map(|plan| manifest::Entry::new(*plan.identity().as_bytes(), [0; 32], 0))
             .collect()
     }
 

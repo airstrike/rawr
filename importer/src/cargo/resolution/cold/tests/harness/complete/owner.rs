@@ -20,6 +20,10 @@ thread_local! {
     static FIXTURE_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
+/// The generator the owner fixture's request is for, whose runner the
+/// pipeline's fixture renders.
+const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
+
 /// Gallery's prior harness lock holds 345 packages, 338 of them from crates.io,
 /// in 85,521 bytes; this many synthetic registry packages renders about that.
 const GALLERY_REGISTRY: usize = 340;
@@ -1214,12 +1218,12 @@ fn derived_suffix(
             native,
             generated,
             crate::supervisor::Owner::new().revision().unwrap(),
-            crate::bridge::generate::VERSION,
+            GENERATOR,
         )
         .unwrap();
     semantic[6] = *request.build_request_key().as_bytes();
     let manifest = request
-        .generate(crate::bridge::generate::generator())
+        .generate(crate::bridge::fixture_generator(GENERATOR))
         .unwrap();
     semantic[7] = manifest.generated_manifest().digest();
     let files = manifest

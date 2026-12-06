@@ -131,7 +131,7 @@ impl Demand {
         Ok(canonical.into_boxed_slice())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-fixtures", feature = "rustc-driver")))]
     pub(super) fn decode<C: super::Checked>(
         bytes: &[u8],
         contract: &Contract,
