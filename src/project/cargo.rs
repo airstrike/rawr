@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::features;
 use crate::features::cfg;
@@ -686,24 +686,92 @@ impl Unit {
             _ => Panic::Unwind,
         };
         let directory = package.manifest.parent().unwrap_or(Path::new("."));
-        let target = cfg::Target::of_unit(directory, root).map_err(|error| match error {
-            cfg::Error::Spawn(source) => Error::Spawn {
-                command: PRINT_CFG,
-                source,
-            },
-            cfg::Error::Failed(stderr) => Error::Failed {
-                command: PRINT_CFG,
-                stderr,
-            },
-        })?;
+        let target = unit_target(directory, root)?;
         Ok(Self {
             crates: crates.into_boxed_slice(),
             build_crates: build_crates.into_boxed_slice(),
-            features: features::Enabled::of_unit(root).with_target(target),
+            features: unit_features(root).with_target(target),
             panic,
             mode,
         })
     }
+}
+
+/// The options of a source built outside any Cargo package, as `rustc
+/// file.rs` builds it on this host: rustc's own defaults. Asked once per
+/// process; none when rustc cannot be asked.
+#[must_use]
+pub fn host_target() -> &'static cfg::Target {
+    static HOST: OnceLock<cfg::Target> = OnceLock::new();
+    HOST.get_or_init(|| {
+        let output = rustc().args(["--print", "cfg"]).output();
+        match output {
+            Ok(output) if output.status.success() => {
+                cfg::Target::of_lines(String::from_utf8_lossy(&output.stdout).lines())
+            }
+            _ => cfg::Target::default(),
+        }
+    })
+}
+
+/// No features, with the options rustc sets for `platform` in Cargo's
+/// dev profile, asked from `directory`: a source Cargo builds for
+/// `platform` with no package it describes. The host's options when
+/// rustc can't say.
+#[must_use]
+pub fn platform(directory: &Path, platform: &str) -> features::Enabled {
+    let unit = serde_json::json!({
+        "platform": platform,
+        "profile": { "debug_assertions": true, "overflow_checks": true },
+    });
+    let enabled = features::Enabled::of_names([]);
+    match unit_target(directory, &unit) {
+        Ok(target) => enabled.with_target(target),
+        Err(_) => enabled,
+    }
+}
+
+/// The options rustc sets for a unit of Cargo's unit graph: for its
+/// `platform` (the host when it names none) and its profile's
+/// `debug_assertions` and `overflow_checks`. Asked from `directory`,
+/// where rustup picks the toolchain Cargo builds the package with.
+fn unit_target(directory: &Path, unit: &serde_json::Value) -> Result<cfg::Target, Error> {
+    let mut command = rustc();
+    command.current_dir(directory).args(["--print", "cfg"]);
+    if let Some(platform) = unit["platform"].as_str() {
+        command.args(["--target", platform]);
+    }
+    for (flag, setting) in [
+        ("debug-assertions", "debug_assertions"),
+        ("overflow-checks", "overflow_checks"),
+    ] {
+        let on = unit["profile"][setting].as_bool().unwrap_or(false);
+        command.arg(format!("-C{flag}={}", if on { "on" } else { "off" }));
+    }
+    let output = command.output().map_err(|source| Error::Spawn {
+        command: PRINT_CFG,
+        source,
+    })?;
+    if !output.status.success() {
+        return Err(Error::Failed {
+            command: PRINT_CFG,
+            stderr: String::from_utf8_lossy(&output.stderr).into(),
+        });
+    }
+    Ok(cfg::Target::of_lines(
+        String::from_utf8_lossy(&output.stdout).lines(),
+    ))
+}
+
+/// The features of a unit as Cargo's unit graph lists them.
+fn unit_features(unit: &serde_json::Value) -> features::Enabled {
+    features::Enabled::of_names(
+        unit["features"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str),
+    )
 }
 
 /// The unit at `index` of a unit graph's `units`.
@@ -759,6 +827,16 @@ fn answer(
     })
 }
 
+/// `$RUSTC`, else `rustc`, as Cargo picks its compiler, with no stdin.
+fn rustc() -> Command {
+    let program = std::env::var_os("RUSTC")
+        .filter(|rustc| !rustc.is_empty())
+        .unwrap_or_else(|| "rustc".into());
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null());
+    command
+}
+
 /// The sorted names in `directory`, none when it is absent.
 fn listing(directory: &Path) -> Box<[OsString]> {
     let mut names = std::fs::read_dir(directory)
@@ -772,4 +850,17 @@ fn listing(directory: &Path) -> Box<[OsString]> {
 
 fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_unit_s_features_hold_by_name() {
+        let enabled = unit_features(&serde_json::json!({ "features": ["x", "default"] }));
+        assert!(enabled.holds("x") && enabled.holds("default"));
+        assert!(!enabled.holds("y"));
+        assert_eq!(enabled.names().collect::<Vec<_>>(), ["default", "x"]);
+    }
 }

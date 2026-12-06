@@ -1335,7 +1335,7 @@ impl Graph {
         });
         let Some(package) = described else {
             let directory = entry.parent().unwrap_or(entry);
-            return Ok(crate::features::Enabled::of_platform(directory, platform));
+            return Ok(project::cargo::platform(directory, platform));
         };
         let target = package
             .target_at(entry)
@@ -1350,10 +1350,7 @@ impl Graph {
                 answers,
             )
             .map(|unit| unit.features().clone()),
-            None => Ok(crate::features::Enabled::of_platform(
-                package.directory(),
-                platform,
-            )),
+            None => Ok(project::cargo::platform(package.directory(), platform)),
         }
     }
 

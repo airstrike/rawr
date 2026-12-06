@@ -26,7 +26,7 @@ pub struct Enabled {
     /// Sorted.
     names: Arc<[Box<str>]>,
     /// `None` for a source built outside any Cargo package, which has the
-    /// host rustc's own (`Target::host`).
+    /// host rustc's own (`project::cargo::host_target`).
     target: Option<cfg::Target>,
     /// The crate builds as `rustc --test` builds it: `cfg(test)` holds.
     test: bool,
@@ -139,17 +139,6 @@ impl Selection {
 }
 
 impl Enabled {
-    /// The features of a unit as Cargo's unit graph lists them.
-    pub(super) fn of_unit(unit: &serde_json::Value) -> Self {
-        Self::of_names(
-            unit["features"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str),
-        )
-    }
-
     /// The features named: a set Cargo resolved, handed on to a runner in
     /// its snapshot.
     #[must_use]
@@ -167,27 +156,10 @@ impl Enabled {
     /// The set with `target`'s options: the ones rustc sets for the target
     /// and profile Cargo builds the unit with.
     #[must_use]
-    pub(super) fn with_target(self, target: cfg::Target) -> Self {
+    pub(crate) fn with_target(self, target: cfg::Target) -> Self {
         Self {
             target: Some(target),
             ..self
-        }
-    }
-
-    /// No features, with the options rustc sets for `platform` in Cargo's
-    /// dev profile, asked from `directory`: a source Cargo builds for
-    /// `platform` with no package it describes. The host's options when
-    /// rustc can't say.
-    #[must_use]
-    pub fn of_platform(directory: &std::path::Path, platform: &str) -> Self {
-        let unit = serde_json::json!({
-            "platform": platform,
-            "profile": { "debug_assertions": true, "overflow_checks": true },
-        });
-        let enabled = Self::of_names([]);
-        match cfg::Target::of_unit(directory, &unit) {
-            Ok(target) => enabled.with_target(target),
-            Err(_) => enabled,
         }
     }
 
@@ -246,7 +218,9 @@ impl Enabled {
     }
 
     fn target(&self) -> &cfg::Target {
-        self.target.as_ref().unwrap_or_else(|| cfg::Target::host())
+        self.target
+            .as_ref()
+            .unwrap_or_else(|| crate::project::cargo::host_target())
     }
 
     /// Whether the `cfg` option `name` holds, `name = "<value>"` with
@@ -336,14 +310,6 @@ mod tests {
         assert_eq!(rest, arguments(&["run", "app", "--", "--all-features"]));
         let (selection, _) = Selection::take(arguments(&["test", "-F", "x", "--features=y,z"]));
         assert_eq!(selection.flags(), arguments(&["-F", "x", "--features=y,z"]));
-    }
-
-    #[test]
-    fn a_unit_s_features_hold_by_name() {
-        let enabled = Enabled::of_unit(&serde_json::json!({ "features": ["x", "default"] }));
-        assert!(enabled.holds("x") && enabled.holds("default"));
-        assert!(!enabled.holds("y"));
-        assert_eq!(enabled.names().collect::<Vec<_>>(), ["default", "x"]);
     }
 
     #[test]
