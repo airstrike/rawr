@@ -11865,10 +11865,10 @@ fn language_held_callables_rebind_to_a_new_generation_by_stable_identity() {
             .unwrap_or_else(|error| panic!("{error}"));
         let authority = crate::program::Authority::new(&engine, executable).unwrap();
         let items = authority.items().cloned().collect::<Vec<_>>();
-        let program = crate::island::shared(
+        let program = crate::island::shared(crate::Shared::new(crate::reload::BoundCatalog::new(
             authority,
             crate::Shared::new(crate::host::runtime::Registry::new()),
-        );
+        )));
         (program, items)
     };
     let (first, items) = generation(

@@ -49,40 +49,10 @@ impl BoundCatalog {
         )
     }
 
-    /// Call the root package's `#[test]` function `test`. `None` when the
-    /// package has no such function.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn invoke_test(
-        &self,
-        test: &crate::package::Test,
-    ) -> Option<Result<crate::Dynamic, program::Error>> {
-        let package = self.authority.package();
-        let function = self
-            .authority
-            .items()
-            .find(|item| item.key().package() == package && test.names(item.key()))?;
-        Some(
-            self.authority
-                .invoke_bound(function, &mut [], self.runtime.clone()),
-        )
-    }
-
-    /// The generation's items and runtime model, for native islands.
+    /// The program, for its top level's evaluation.
     #[cfg(feature = "rust-import")]
     pub(crate) const fn authority(&self) -> &program::Authority {
         &self.authority
-    }
-
-    /// Call `item` with `args` against this catalog's native runtime. A
-    /// receiver or a `&mut` parameter the call changes is changed in `args`.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn invoke_item(
-        &self,
-        item: &item::Value,
-        args: &mut [Dynamic],
-    ) -> Result<Dynamic, program::Error> {
-        self.authority
-            .invoke_bound(item, args, self.runtime.clone())
     }
 
     /// Return the immutable generation.
@@ -91,27 +61,70 @@ impl BoundCatalog {
         self.authority.generation()
     }
 
-    /// The program and its runtime, for calls from other threads (D490).
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn shared(&self) -> (program::Authority, Shared<host::runtime::Registry>) {
-        (self.authority.clone(), self.runtime.clone())
-    }
-
     /// The runtime the program's witnesses are issued by.
     #[cfg(feature = "rust-import")]
     pub(crate) const fn runtime(&self) -> &Shared<host::runtime::Registry> {
         &self.runtime
     }
+}
 
-    /// Validate one value against the exact type a runtime witness proves.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn validate_witness(
+#[cfg(feature = "rust-import")]
+impl program::Bound for BoundCatalog {
+    fn generation(&self) -> program::GenerationId {
+        self.authority.generation()
+    }
+
+    fn package(&self) -> &str {
+        self.authority.package()
+    }
+
+    fn model(&self) -> &program::model::Model {
+        self.authority.model()
+    }
+
+    fn schemas(&self) -> &program::schema::Manifest {
+        self.authority.schemas()
+    }
+
+    fn items(&self) -> Box<dyn ExactSizeIterator<Item = &item::Value> + '_> {
+        Box::new(self.authority.items())
+    }
+
+    fn runtime(&self) -> &Shared<host::runtime::Registry> {
+        &self.runtime
+    }
+
+    fn libraries(&self) -> [&crate::SharedModule; 2] {
+        self.authority.libraries()
+    }
+
+    fn kept_statics(&self) -> std::collections::BTreeSet<crate::ImmutableString> {
+        self.authority.kept_statics()
+    }
+
+    fn machine_body(&self, key: &item::Key) -> Option<u64> {
+        self.authority.machine_body(key)
+    }
+
+    fn in_async_fn(&self, step: &item::Key) -> bool {
+        self.authority.in_async_fn(step)
+    }
+
+    fn rebind(&self, retained: &item::Value) -> Result<item::Value, program::Error> {
+        self.authority.rebind(retained)
+    }
+
+    fn invoke(
         &self,
-        witness: &host::runtime::Witness,
-        value: &Dynamic,
-    ) -> Result<(), host::runtime::ValueError> {
+        item: &item::Value,
+        arguments: &mut [Dynamic],
+    ) -> Result<Dynamic, program::Error> {
         self.authority
-            .validate_witness(witness, value, &self.runtime)
+            .invoke_bound(item, arguments, self.runtime.clone())
+    }
+
+    fn next_item(&self, value: &mut Dynamic) -> Result<Option<Dynamic>, Box<crate::EvalAltResult>> {
+        self.authority.next_item(value, self.runtime.clone())
     }
 }
 

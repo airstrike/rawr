@@ -27,12 +27,14 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::program::model::island::{Natives, Reader};
-use crate::reload::installation::Bootstrap;
 use crate::{item, program, type_def, Dynamic, ImmutableString};
 
+mod facts;
 pub mod lend;
 mod panic;
 pub mod place;
+
+pub use facts::{Facts, Next};
 
 /// The native `main` the program registered, for the runner to start.
 static START: Mutex<Option<fn() -> i32>> = Mutex::new(None);
@@ -743,16 +745,16 @@ pub fn __rawr_island_trait_v1(owner: &str, op: u8, handle: u64, other: u64) -> V
     if current().is_some() {
         let _entry = crate::future::trampoline();
         if let Some(current) = current() {
-            let catalog = current.bootstrap.catalog();
+            let program = &current.program;
             let caught = panic::Caught::default();
             let invoke = |function: &item::Value, arguments: &mut [Dynamic]| {
-                catalog
-                    .invoke_item(function, arguments)
+                program
+                    .invoke(function, arguments)
                     .map_err(|error| caught.text(&error))
             };
             let reply = current
                 .calls
-                .ask(&asked, catalog.authority().model(), &invoke)
+                .ask(&asked, program.model(), &invoke)
                 .unwrap_or_else(|message| failure(&message));
             return caught.reply(reply);
         }
@@ -762,12 +764,12 @@ pub fn __rawr_island_trait_v1(owner: &str, op: u8, handle: u64, other: u64) -> V
         let caught = panic::Caught::default();
         let invoke = |function: &item::Value, arguments: &mut [Dynamic]| {
             shared
-                .authority
-                .invoke_bound(function, arguments, shared.runtime.clone())
+                .program
+                .invoke(function, arguments)
                 .map_err(|error| caught.text(&error))
         };
         let reply = calls
-            .ask(&asked, shared.authority.model(), &invoke)
+            .ask(&asked, shared.program.model(), &invoke)
             .unwrap_or_else(|message| failure(&message));
         return caught.reply(reply);
     }
@@ -786,17 +788,16 @@ pub fn __rawr_island_next_v1(handle: u64, natives: &mut Natives) -> Vec<u8> {
     if current().is_some() {
         let _entry = crate::future::trampoline();
         if let Some(current) = current() {
-            let catalog = current.bootstrap.catalog();
+            let program = &current.program;
             let caught = panic::Caught::default();
             let invoke = |function: &item::Value, arguments: &mut [Dynamic]| {
-                catalog
-                    .invoke_item(function, arguments)
+                program
+                    .invoke(function, arguments)
                     .map_err(|error| caught.text(&error))
             };
-            let (authority, runtime) = catalog.shared();
             let step = |value: &mut Dynamic| {
-                authority
-                    .next_item(value, runtime.clone())
+                program
+                    .next_item(value)
                     .map_err(|error| caught.failure(&error))
             };
             let pull = Pull {
@@ -805,7 +806,7 @@ pub fn __rawr_island_next_v1(handle: u64, natives: &mut Natives) -> Vec<u8> {
             };
             let reply = current
                 .calls
-                .next(handle, catalog.authority().model(), &pull, natives)
+                .next(handle, program.model(), &pull, natives)
                 .unwrap_or_else(|message| failure(&message));
             return caught.reply(reply);
         }
@@ -816,14 +817,14 @@ pub fn __rawr_island_next_v1(handle: u64, natives: &mut Natives) -> Vec<u8> {
         let caught = panic::Caught::default();
         let invoke = |function: &item::Value, arguments: &mut [Dynamic]| {
             shared
-                .authority
-                .invoke_bound(function, arguments, shared.runtime.clone())
+                .program
+                .invoke(function, arguments)
                 .map_err(|error| caught.text(&error))
         };
         let step = |value: &mut Dynamic| {
             shared
-                .authority
-                .next_item(value, shared.runtime.clone())
+                .program
+                .next_item(value)
                 .map_err(|error| caught.failure(&error))
         };
         let pull = Pull {
@@ -831,7 +832,7 @@ pub fn __rawr_island_next_v1(handle: u64, natives: &mut Natives) -> Vec<u8> {
             step: &step,
         };
         let reply = calls
-            .next(handle, shared.authority.model(), &pull, natives)
+            .next(handle, shared.program.model(), &pull, natives)
             .unwrap_or_else(|message| failure(&message));
         return caught.reply(reply);
     }
@@ -926,14 +927,14 @@ pub fn __rawr_island_call_v4(
         let caught = panic::Caught::default();
         let invoke = |function: &item::Value, arguments: &mut [Dynamic]| {
             shared
-                .authority
-                .invoke_bound(function, arguments, shared.runtime.clone())
+                .program
+                .invoke(function, arguments)
                 .map_err(|error| caught.text(&error))
         };
         let call = Call {
             path,
             arguments,
-            model: shared.authority.model(),
+            model: shared.program.model(),
             invoke: &invoke,
         };
         let reply = calls.answer(&call, given, &lent, natives);
@@ -985,33 +986,17 @@ pub fn __rawr_scope_release_v1(nonce: u64, shared: bool) {
     crate::scope::end_claim(crate::scope::nonce(nonce), shared);
 }
 
-/// Make `bootstrap` the generation native calls run in, on this thread,
+/// Make `program` the generation native calls run in, on this thread,
 /// which owns the program from now on, and on every other thread. Async
 /// steps run in it too (D513.3).
-pub fn publish(bootstrap: Bootstrap) {
+pub fn publish(program: crate::Shared<dyn program::Bound>) {
     MOVED.set(None);
-    install(Current::new(bootstrap));
+    install(Current::new(program));
 }
 
 /// Make `current` the generation this thread's calls from native code
 /// run in, and any thread's.
 fn install(current: Current) {
-    // A panic on any of its threads names its place in the program's
-    // files, each by its path from the package's root, as Cargo names it.
-    #[cfg(feature = "debugging")]
-    if let Some(located) = current.bootstrap.located() {
-        let located = Arc::clone(located);
-        let root = current
-            .bootstrap
-            .generation()
-            .source()
-            .entry_package()
-            .root()
-            .to_path_buf();
-        crate::diagnostic::locate_panics_with(move |error| {
-            located.report(error, |file| cargo_named(file, &root))
-        });
-    }
     let current = Rc::new(current);
     crate::future::serve(current.clone());
     *ELSEWHERE
@@ -1074,23 +1059,6 @@ pub(crate) fn follow(
         }
         *moved = None;
     });
-}
-
-/// `file` named by its path from `root`, as a program Cargo builds names
-/// it in a panic; by its own path outside `root`.
-#[cfg(feature = "debugging")]
-fn cargo_named(
-    file: &crate::diagnostic::Source,
-    root: &std::path::Path,
-) -> crate::diagnostic::Source {
-    std::path::Path::new(file.identity())
-        .strip_prefix(root)
-        .ok()
-        .and_then(|relative| {
-            crate::diagnostic::Source::new(relative.to_string_lossy().into_owned(), file.text())
-                .ok()
-        })
-        .unwrap_or_else(|| file.clone())
 }
 
 /// The future of the program's async `main`, which its runtime's entry
@@ -1181,7 +1149,7 @@ fn main_panic(error: &crate::EvalAltResult) -> String {
 /// Call the published generation's Rawr `fn main`. `None` when nothing is
 /// published or it has no `main`.
 pub fn invoke_main() -> Option<Result<Dynamic, program::Error>> {
-    current()?.bootstrap.invoke_main()
+    invoke_root(&*current()?.program, "main", &mut [])
 }
 
 /// Call the published generation's root function `name` with
@@ -1191,59 +1159,32 @@ pub fn invoke_main() -> Option<Result<Dynamic, program::Error>> {
 /// function.
 pub fn invoke(name: &str, arguments: &mut [Dynamic]) -> Option<Result<Dynamic, program::Error>> {
     let _entry = crate::future::entry();
-    current()?.bootstrap.invoke_root(name, arguments)
+    invoke_root(&*current()?.program, name, arguments)
 }
 
-/// Run `tests`, the published generation's, as libtest runs those
-/// `options` selects, each called as a call from native code into script
-/// code. The status is libtest's.
-pub fn run_tests(
-    tests: &[crate::package::Test],
-    options: &crate::package::test::harness::Options,
-) -> u8 {
-    /// The tests of the generation published on this thread, whose files
-    /// are named from `root`, the package's.
-    struct Published {
-        root: std::path::PathBuf,
-    }
+/// The generation published on this thread, as bound to its runtime.
+#[must_use]
+pub fn program() -> Option<crate::Shared<dyn program::Bound>> {
+    current().map(|current| current.program.clone())
+}
 
-    impl crate::package::test::harness::Tests for Published {
-        fn call(
-            &mut self,
-            test: &crate::package::Test,
-        ) -> Result<Dynamic, Box<crate::EvalAltResult>> {
-            let _entry = crate::future::entry();
-            current()
-                .and_then(|current| current.bootstrap.invoke_test(test))
-                .ok_or_else(|| crate::future::error(format!("no test `{}`", test.name())))?
-                .map_err(runtime_error)
-        }
-
-        fn located(&self, error: &crate::EvalAltResult) -> crate::diagnostic::Report {
-            crate::diagnostic::located(error).unwrap_or_else(|| {
-                crate::diagnostic::Report::error(
-                    crate::diagnostic::code::ENVIRONMENT_DIAGNOSTIC,
-                    crate::future::message(error),
-                )
-                .finish()
-            })
-        }
-
-        fn named<'path>(&self, path: &'path std::path::Path) -> &'path std::path::Path {
-            path.strip_prefix(&self.root).unwrap_or(path)
-        }
-    }
-
-    let root = current().map_or_else(std::path::PathBuf::new, |current| {
-        current
-            .bootstrap
-            .generation()
-            .source()
-            .entry_package()
-            .root()
-            .to_path_buf()
-    });
-    crate::package::test::harness::run(tests, options, &mut Published { root })
+/// Call `program`'s function `name` at its root package's crate root with
+/// `arguments`. `None` when it has no such function. A `&mut` parameter
+/// the call changes is changed in `arguments`.
+fn invoke_root(
+    program: &dyn program::Bound,
+    name: &str,
+    arguments: &mut [Dynamic],
+) -> Option<Result<Dynamic, program::Error>> {
+    let package = program.package();
+    let function = program.items().find(|item| {
+        let key = item.key();
+        item.kind() == item::Kind::Function
+            && key.package() == package
+            && key.modules().is_empty()
+            && key.name() == name
+    })?;
+    Some(program.invoke(function, arguments))
 }
 
 /// Check `value`, which native code gave back where a script type was
@@ -1251,10 +1192,10 @@ pub fn run_tests(
 /// proves, in the generation published on this thread.
 pub fn validate(witness: &crate::host::runtime::Witness, value: &Dynamic) -> Result<(), String> {
     let current = current().ok_or("no generation is published on this thread")?;
-    current
-        .bootstrap
-        .catalog()
-        .validate_witness(witness, value)
+    let program = &current.program;
+    witness
+        .ty()
+        .validate(value, program.model(), program.runtime())
         .map_err(|error| error.to_string())
 }
 
@@ -1424,13 +1365,10 @@ fn with_types<R>(
     read: impl FnOnce(&program::model::Model, &program::model::island::Types) -> Result<R, String>,
 ) -> Result<R, String> {
     if let Some(current) = current() {
-        return read(
-            current.bootstrap.catalog().authority().model(),
-            &current.calls.types,
-        );
+        return read(current.program.model(), &current.calls.types);
     }
     if let Some((calls, shared)) = elsewhere() {
-        return read(shared.authority.model(), &calls.types);
+        return read(shared.program.model(), &calls.types);
     }
     Err("no program is published on this thread".to_owned())
 }
@@ -1494,7 +1432,7 @@ fn failure(message: &str) -> Vec<u8> {
 
 /// One published generation, on the thread that owns the program.
 struct Current {
-    bootstrap: Bootstrap,
+    program: crate::Shared<dyn program::Bound>,
     shared: Arc<Shared>,
     calls: Arc<Calls>,
 }
@@ -1535,9 +1473,8 @@ impl crate::future::Host for Current {
         function: &item::Value,
         arguments: &mut [Dynamic],
     ) -> crate::RawrResultOf<Dynamic> {
-        self.bootstrap
-            .catalog()
-            .invoke_item(function, arguments)
+        self.program
+            .invoke(function, arguments)
             .map_err(runtime_error)
     }
 
@@ -1546,24 +1483,18 @@ impl crate::future::Host for Current {
     }
 }
 
-/// `authority` with `runtime` as any thread may use it, with each script
-/// type's own `Clone` found once, as a test calls it.
+/// `program` as any thread may use it, with each script type's own
+/// `Clone` found once, as a test calls it.
 #[cfg(test)]
-pub(crate) fn shared(
-    authority: program::Authority,
-    runtime: crate::Shared<crate::host::runtime::Registry>,
-) -> crate::future::Program {
-    share(authority, runtime)
+pub(crate) fn shared(program: crate::Shared<dyn program::Bound>) -> crate::future::Program {
+    share(program)
 }
 
-/// `authority` with `runtime` as any thread may use it, with each script
-/// type's own `Clone` found once.
-fn share(
-    authority: program::Authority,
-    runtime: crate::Shared<crate::host::runtime::Registry>,
-) -> Arc<Shared> {
+/// `program` as any thread may use it, with each script type's own
+/// `Clone` found once.
+fn share(program: crate::Shared<dyn program::Bound>) -> Arc<Shared> {
     let methods = |name: &str| {
-        authority
+        program
             .items()
             .filter(|item| item.kind() == item::Kind::Method && item.key().name() == name)
             .filter_map(|item| Some((item.key().owner()?.clone(), item.clone())))
@@ -1574,7 +1505,7 @@ fn share(
     // `impl PartialOrd for T` is keyed by its `Rhs`, `T` itself
     // (`PartialOrd<Rank>::partial_cmp`): an order with another type is no
     // order of two values of `T`.
-    let partial_orders = authority
+    let partial_orders = program
         .items()
         .filter(|item| item.kind() == item::Kind::Method)
         .filter_map(|item| {
@@ -1604,7 +1535,7 @@ fn share(
         .collect::<HashMap<_, _>>();
     let orders = methods("Ord::cmp");
     let displays = methods("Display::fmt");
-    let defaults = authority
+    let defaults = program
         .items()
         .filter(|item| {
             item.kind() == item::Kind::AssociatedFunction && item.key().name() == "Default::default"
@@ -1617,12 +1548,12 @@ fn share(
                 }
                 path.push_str(owner.name());
                 // Keyed as the runner names the type (`crossing_path`).
-                Some((authority.model().crossing_path(&path), item.clone()))
+                Some((program.model().crossing_path(&path), item.clone()))
             }
             type_def::Identity::Host(_) => None,
         })
         .collect();
-    let members = authority
+    let members = program
         .items()
         .filter(|item| {
             matches!(
@@ -1637,7 +1568,7 @@ fn share(
                     path.push_str("::");
                 }
                 path.push_str(owner.name());
-                let mut path = authority.model().crossing_path(&path);
+                let mut path = program.model().crossing_path(&path);
                 path.push_str("::");
                 path.push_str(item.key().name());
                 Some((path, item.clone()))
@@ -1645,10 +1576,9 @@ fn share(
             type_def::Identity::Host(_) => None,
         })
         .collect();
-    let layouts = layouts(authority.items());
+    let layouts = layouts(program.items());
     Arc::new(Shared {
-        authority,
-        runtime,
+        program,
         clones,
         equals,
         partial_orders,
@@ -1836,9 +1766,10 @@ fn main_text(text: &str) -> Option<String> {
     Some(output)
 }
 
-/// Why `candidate` can't replace `current` while a marked `main` runs
-/// (D553.6), in one line for `rawr run` to restart with. `None` when it
-/// swaps in: a body edit, or a new function or type.
+/// Why `next`, the generation a save compiled, can't replace `running`'s
+/// while a marked `main` runs (D553.6), in one line for `rawr run` to
+/// restart with. `None` when it swaps in: a body edit, or a new function
+/// or type.
 ///
 /// - A script type that was removed while a live value of it is held:
 ///   the running program's state, a value native code holds as a handle,
@@ -1861,25 +1792,18 @@ fn main_text(text: &str) -> Option<String> {
 ///   its frame can't resume in the new body, and runs it from its start
 ///   only in a fresh program (#2117).
 #[must_use]
-pub fn refusal(
-    current: &crate::reload::Generation,
-    candidate: &crate::reload::Candidate,
-) -> Option<String> {
+pub fn refusal(running: &Facts<'_>, next: &Next<'_>) -> Option<String> {
     // A type a live value holds that the save changed the fields of is
     // left to the admission, which rewrites the value (#2026). A static the
     // candidate doesn't declare alike is a new one, and holds no value
     // that lives on (#2519).
     let departed = crate::place::statics::apart(
-        || candidate.kept_statics(),
+        || next.ast.kept_statics(),
         || {
-            let reason = departure(
-                current.schemas(),
-                candidate.schemas(),
-                |identity, schema| {
-                    (schema.is_none() && crate::types::nominal::census::holds(identity))
-                        .then_some(Hold::Value)
-                },
-            );
+            let reason = departure(running.schemas, next.facts.schemas, |identity, schema| {
+                (schema.is_none() && crate::types::nominal::census::holds(identity))
+                    .then_some(Hold::Value)
+            });
             (reason, crate::place::statics::After::Restore)
         },
     );
@@ -1890,14 +1814,16 @@ pub fn refusal(
         return Some("the source changed".to_owned());
     }
     // `main` runs once: an edit to it would need it to run again.
-    if main_text(current.source().entry_source().text())
-        != main_text(candidate.source().entry_source().text())
-    {
+    if main_text(running.entry) != main_text(next.facts.entry) {
         return Some("`main` changed".to_owned());
     }
     if let Some(reason) = suspension(
-        |key| candidate.machine_body(key),
-        |key| candidate.in_async_fn(key),
+        |key| next.machines.get(key).copied(),
+        |key| {
+            next.asynchronous
+                .iter()
+                .any(|function| function.writes(key))
+        },
     ) {
         return Some(reason);
     }
@@ -1905,11 +1831,12 @@ pub fn refusal(
     if held.is_empty() {
         return None;
     }
-    let items = candidate
-        .items()
-        .map(|item| (item.key(), item))
+    let items = next
+        .items
+        .iter()
+        .map(|item| (item.key(), *item))
         .collect::<HashMap<_, _>>();
-    let closures = layouts(candidate.items());
+    let closures = layouts(next.items.iter().copied());
     for (function, program) in held {
         let key = function.key();
         let same = items.get(key).is_some_and(|next| next.same_item(&function))
@@ -2172,10 +2099,10 @@ pub enum Admission {
     Refused(String),
     /// It can't replace the running generation yet, for this reason: a
     /// call on another thread has a live value its migration rewrites
-    /// (D1164). The caller admits the generation it gives back at the next
+    /// (D1164). The caller admits the generation again at the next
     /// admission point ([`crate::future::defer`]), with the program's state
     /// kept.
-    Waiting(String, Bootstrap),
+    Waiting(String),
 }
 
 impl std::fmt::Debug for Admission {
@@ -2183,7 +2110,7 @@ impl std::fmt::Debug for Admission {
         match self {
             Self::Admitted(report) => formatter.debug_tuple("Admitted").field(report).finish(),
             Self::Refused(reason) => formatter.debug_tuple("Refused").field(reason).finish(),
-            Self::Waiting(reason, _) => formatter.debug_tuple("Waiting").field(reason).finish(),
+            Self::Waiting(reason) => formatter.debug_tuple("Waiting").field(reason).finish(),
         }
     }
 }
@@ -2196,25 +2123,25 @@ enum Blocked {
     Waits(String),
 }
 
-/// Admit `bootstrap`, a generation committed beside the running one, at
+/// Admit `program`, a generation committed beside the running one, at
 /// the outermost entry from native code on the thread that owns the
 /// program (D553.3), where no call of the running generation is under
 /// way on it. A type the save removed or changed the fields of is checked
 /// again here, as values made since its compile may hold it (#1746): no
 /// value of a removed one may live, and no callable native code holds
-/// that won't rebind in `bootstrap` may run code that makes either. Each
+/// that won't rebind in `program` may run code that makes either. Each
 /// live value of a type whose fields changed is rewritten in place to the
 /// new fields (#2026), or the generation is refused when one can't be. A
 /// future that suspended since the compile is checked too: it can't
 /// resume in a body that changed (#2117).
-pub fn admit(bootstrap: Bootstrap) -> Admission {
-    let next = Current::new(bootstrap);
+pub fn admit(program: crate::Shared<dyn program::Bound>) -> Admission {
+    let next = Current::new(program);
     let mut migrated = None;
     if let Some(running) = CURRENT.with(|slot| slot.borrow().clone()) {
         // A static `next` doesn't declare alike is a new one: the old one's
         // value holds no type, and drops once `next` is admitted (#2519).
         let admitted = crate::place::statics::apart(
-            || next.bootstrap.catalog().authority().kept_statics(),
+            || next.program.kept_statics(),
             || match admission(&running, &next) {
                 Ok(report) => (Ok(report), crate::place::statics::After::Release),
                 Err(reason) => (Err(reason), crate::place::statics::After::Restore),
@@ -2223,7 +2150,7 @@ pub fn admit(bootstrap: Bootstrap) -> Admission {
         match admitted {
             Ok(report) => migrated = report,
             Err(Blocked::Refuses(reason)) => return Admission::Refused(reason),
-            Err(Blocked::Waits(reason)) => return Admission::Waiting(reason, next.bootstrap),
+            Err(Blocked::Waits(reason)) => return Admission::Waiting(reason),
         }
         replaced(&running, &next);
     }
@@ -2239,40 +2166,36 @@ pub fn admit(bootstrap: Bootstrap) -> Admission {
 fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocked> {
     let kept = crate::future::kept();
     let mut changed = Vec::new();
-    let old = running.bootstrap.generation().schemas();
-    let reason = departure(
-        old,
-        next.bootstrap.generation().schemas(),
-        |identity, schema| {
-            let makes = kept.iter().any(|(function, program)| {
-                !crate::future::Remote::rebinds(&*next.shared, function, program.as_ref())
-                    && program.makes(identity).is_some_and(|made| {
-                        schema.is_none_or(|schema| !made.same_representation(schema))
-                    })
-            });
-            if !crate::types::nominal::census::holds(identity) {
-                return makes.then_some(Hold::Code);
-            }
-            // Old code could make the old shape again after a rewrite.
-            if schema.is_none() || makes {
-                return Some(Hold::Value);
-            }
-            changed.push(identity.clone());
-            None
-        },
-    );
+    let old = running.program.schemas();
+    let reason = departure(old, next.program.schemas(), |identity, schema| {
+        let makes = kept.iter().any(|(function, program)| {
+            !crate::future::Remote::rebinds(&*next.shared, function, program.as_ref())
+                && program.makes(identity).is_some_and(|made| {
+                    schema.is_none_or(|schema| !made.same_representation(schema))
+                })
+        });
+        if !crate::types::nominal::census::holds(identity) {
+            return makes.then_some(Hold::Code);
+        }
+        // Old code could make the old shape again after a rewrite.
+        if schema.is_none() || makes {
+            return Some(Hold::Value);
+        }
+        changed.push(identity.clone());
+        None
+    });
     if let Some(reason) = reason {
         return Err(Blocked::Refuses(reason));
     }
-    let authority = next.bootstrap.catalog().authority();
+    let program = &next.program;
     if let Some(reason) = suspension(
-        |key| authority.machine_body(key),
-        |key| authority.in_async_fn(key),
+        |key| program.machine_body(key),
+        |key| program.in_async_fn(key),
     ) {
         return Err(Blocked::Refuses(reason));
     }
-    let [from, _] = running.bootstrap.catalog().authority().libraries();
-    let [to, _] = authority.libraries();
+    let [from, _] = running.program.libraries();
+    let [to, _] = program.libraries();
     if let Some(reason) = crate_frame_changed(&crate::future::crate_frames(), from, to) {
         return Err(Blocked::Refuses(reason));
     }
@@ -2294,14 +2217,7 @@ fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocke
 /// to follow ([`follow`]). A frame that hasn't followed the generation
 /// before runs with the libraries of the one it followed last.
 fn replaced(running: &Current, next: &Current) {
-    let libraries = |current: &Current| {
-        current
-            .bootstrap
-            .catalog()
-            .authority()
-            .libraries()
-            .map(Clone::clone)
-    };
+    let libraries = |current: &Current| current.program.libraries().map(Clone::clone);
     let to = libraries(next);
     succeed(&libraries(running), &to);
     let from = MOVED
@@ -2310,7 +2226,7 @@ fn replaced(running: &Current, next: &Current) {
     MOVED.set(Some(Moved {
         from,
         to,
-        runtime: next.bootstrap.catalog().runtime().clone(),
+        runtime: next.program.runtime().clone(),
     }));
 }
 
@@ -2394,10 +2310,10 @@ fn migrate(
     next: &Current,
     changed: &[type_def::Identity],
 ) -> Result<Option<String>, Blocked> {
-    let old = running.bootstrap.generation().schemas();
-    let model = next.shared.authority.model();
+    let old = running.program.schemas();
+    let model = next.program.model();
     let migration = model.migration(
-        running.shared.authority.model(),
+        running.program.model(),
         changed
             .iter()
             .filter_map(|identity| Some((identity, old.get(identity)?))),
@@ -2408,9 +2324,7 @@ fn migrate(
     // The program's `Drop`, when it has one, runs from its drop glue, which
     // a field the save drops doesn't run here.
     let drops = running
-        .bootstrap
-        .catalog()
-        .authority()
+        .program
         .items()
         .any(|item| item.key().name() == crate::naming::GLUE);
     // The values native code holds by their handle, taken from the table
@@ -2478,8 +2392,7 @@ fn migrate(
 /// evaluation of their own, checks of values native code gives, and each
 /// script type's own `Clone`.
 struct Shared {
-    authority: program::Authority,
-    runtime: crate::Shared<crate::host::runtime::Registry>,
+    program: crate::Shared<dyn program::Bound>,
     clones: HashMap<type_def::Identity, item::Value>,
     /// Each script type's own `PartialEq::eq`.
     equals: HashMap<type_def::Identity, item::Value>,
@@ -2505,8 +2418,8 @@ impl crate::future::Remote for Shared {
         function: &item::Value,
         arguments: &mut [Dynamic],
     ) -> crate::RawrResultOf<Dynamic> {
-        self.authority
-            .invoke_bound(function, arguments, self.runtime.clone())
+        self.program
+            .invoke(function, arguments)
             .map_err(runtime_error)
     }
 
@@ -2517,7 +2430,7 @@ impl crate::future::Remote for Shared {
     ) -> Result<(), String> {
         witness
             .ty()
-            .validate(value, self.authority.model(), &self.runtime)
+            .validate(value, self.program.model(), self.program.runtime())
             .map_err(|error| error.to_string())
     }
 
@@ -2527,7 +2440,7 @@ impl crate::future::Remote for Shared {
     }
 
     fn debug(&self, value: &Dynamic) -> Option<String> {
-        self.authority.model().debug_text(value)
+        self.program.model().debug_text(value)
     }
 
     fn equal(&self, lhs: &Dynamic, rhs: &Dynamic) -> Option<crate::RawrResultOf<bool>> {
@@ -2558,7 +2471,7 @@ impl crate::future::Remote for Shared {
             self.partial_orders.get(identity)
         };
         let Some(own) = own else {
-            return Some(Ok(self.authority.model().island_order(lhs, rhs)));
+            return Some(Ok(self.program.model().island_order(lhs, rhs)));
         };
         // An `Ordering` is its integer at runtime, and `partial_cmp` gives
         // an `Option` of one.
@@ -2593,7 +2506,7 @@ impl crate::future::Remote for Shared {
         if let Some(default) = self.defaults.get(path) {
             return Some(self.invoke(default, &mut []));
         }
-        self.authority.model().default_by_path(path).map(|made| {
+        self.program.model().default_by_path(path).map(|made| {
             made.map_err(|error| {
                 crate::future::error(format!("rawr: `{path}`'s `Default`: {error}"))
             })
@@ -2602,7 +2515,7 @@ impl crate::future::Remote for Shared {
 
     fn is_of(&self, value: &Dynamic, path: &str) -> bool {
         script_identity(value)
-            .is_some_and(|identity| self.authority.model().script_at(path) == Some(identity))
+            .is_some_and(|identity| self.program.model().script_at(path) == Some(identity))
     }
 
     fn member(&self, path: &str) -> Option<item::Value> {
@@ -2610,18 +2523,18 @@ impl crate::future::Remote for Shared {
     }
 
     fn member_witnesses(&self, path: &str) -> Vec<Option<crate::host::runtime::Witness>> {
-        self.authority
+        self.program
             .model()
             .member_types(path)
             .unwrap_or_default()
             .iter()
-            .map(|ty| ty.as_ref().map(|ty| self.runtime.witness_for(ty)))
+            .map(|ty| ty.as_ref().map(|ty| self.program.runtime().witness_for(ty)))
             .collect()
     }
 
     fn rebinds(&self, function: &item::Value, from: &dyn crate::future::Remote) -> bool {
         let key = function.key();
-        self.authority.rebind(function).is_ok()
+        self.program.rebind(function).is_ok()
             && (enclosing(key).is_none() || same_closures(self.closures(key), from.closures(key)))
     }
 
@@ -2632,20 +2545,16 @@ impl crate::future::Remote for Shared {
     }
 
     fn makes(&self, identity: &type_def::Identity) -> Option<&program::schema::Fingerprint> {
-        self.authority.model().schema(identity)
+        self.program.model().schema(identity)
     }
 }
 
 impl Current {
-    fn new(bootstrap: Bootstrap) -> Self {
-        let authority = bootstrap.catalog().authority();
-        let calls = Arc::new(Calls::new(authority, bootstrap.catalog().runtime()));
-        let shared = {
-            let (authority, runtime) = bootstrap.catalog().shared();
-            share(authority, runtime)
-        };
+    fn new(program: crate::Shared<dyn program::Bound>) -> Self {
+        let calls = Arc::new(Calls::new(&*program));
+        let shared = share(program.clone());
         Self {
-            bootstrap,
+            program,
             shared,
             calls,
         }
@@ -2659,17 +2568,17 @@ impl Current {
         lent: &[Loan],
         natives: &mut Natives,
     ) -> Vec<u8> {
-        let catalog = self.bootstrap.catalog();
+        let program = &self.program;
         let caught = panic::Caught::default();
         let invoke = |function: &item::Value, arguments: &mut [Dynamic]| {
-            catalog
-                .invoke_item(function, arguments)
+            program
+                .invoke(function, arguments)
                 .map_err(|error| caught.text(&error))
         };
         let call = Call {
             path,
             arguments,
-            model: catalog.authority().model(),
+            model: program.model(),
             invoke: &invoke,
         };
         let reply = self.calls.answer(&call, given, lent, natives);
@@ -2690,28 +2599,22 @@ pub(crate) fn published() -> Option<crate::future::Program> {
     Some(Arc::clone(shared) as crate::future::Program)
 }
 
-/// Publish `authority` with `runtime` as the generation threads that don't
-/// own the program call into, as a test does with no runner.
+/// Publish `program` as the generation threads that don't own the
+/// program call into, as a test does with no runner.
 #[cfg(test)]
-fn publish_shared(
-    authority: program::Authority,
-    runtime: crate::Shared<crate::host::runtime::Registry>,
-) {
-    let calls = Arc::new(Calls::new(&authority, &runtime));
+fn publish_shared(program: crate::Shared<dyn program::Bound>) {
+    let calls = Arc::new(Calls::new(&*program));
     *ELSEWHERE
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some((calls, share(authority, runtime)));
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((calls, share(program)));
 }
 
 impl Calls {
-    fn new(
-        authority: &program::Authority,
-        runtime: &crate::Shared<crate::host::runtime::Registry>,
-    ) -> Self {
+    fn new(program: &dyn program::Bound) -> Self {
+        let runtime = program.runtime();
         let mut items = HashMap::new();
         let mut ambiguous = Vec::new();
-        for item in authority.items() {
+        for item in program.items() {
             if !matches!(
                 item.kind(),
                 item::Kind::Function | item::Kind::AssociatedFunction | item::Kind::Method
@@ -2733,12 +2636,12 @@ impl Calls {
         for entry in ambiguous {
             items.remove(&entry);
         }
-        let inputs = authority
+        let inputs = program
             .model()
             .island_input_parts(|ty| runtime.witness_for(ty));
         Self {
             items,
-            types: authority.model().island_types(|ty| runtime.witness_for(ty)),
+            types: program.model().island_types(|ty| runtime.witness_for(ty)),
             inputs,
         }
     }
@@ -3604,7 +3507,10 @@ mod tests {
         };
         let counter = call("counter", &mut []);
         let job = call("job", &mut []);
-        super::publish_shared(authority.clone(), runtime.clone());
+        super::publish_shared(Shared::new(crate::reload::BoundCatalog::new(
+            authority.clone(),
+            runtime.clone(),
+        )));
         let copy = crate::Value::from(counter).clone();
         assert_eq!(call("count", &mut [copy.into_inner()]).as_int().unwrap(), 2);
         assert_eq!(

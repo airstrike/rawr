@@ -60,7 +60,8 @@ pub fn locate_panics_with(
 /// The report of `error`, a run-time failure of the running program, at
 /// its place in the program's files when the program was located, else at
 /// none.
-pub(crate) fn located(error: &crate::EvalAltResult) -> Option<Report> {
+#[must_use]
+pub fn located(error: &crate::EvalAltResult) -> Option<Report> {
     let locator = LOCATOR
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

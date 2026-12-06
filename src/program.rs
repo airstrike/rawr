@@ -1,6 +1,8 @@
 //! Opaque data owned by a resolved Rawr program.
 
 mod authority;
+#[cfg(feature = "rust-import")]
+mod bound;
 pub mod compile;
 pub mod construction;
 mod error;
@@ -16,6 +18,8 @@ pub(crate) mod source;
 mod termination;
 
 pub use authority::Authority;
+#[cfg(feature = "rust-import")]
+pub use bound::Bound;
 pub use error::{Aspect, Error};
 pub use executable::{Executable, Positions};
 pub use generation::GenerationId;

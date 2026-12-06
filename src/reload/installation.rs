@@ -53,13 +53,6 @@ impl reload::Candidate {
 }
 
 impl Bootstrap {
-    /// Where the generation's steps are in its files.
-    #[cfg(feature = "debugging")]
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) const fn located(&self) -> Option<&Arc<crate::inspect::Located>> {
-        self.located.as_ref()
-    }
-
     /// Return the immutable metadata proof for this initial generation.
     #[must_use]
     pub const fn generation(&self) -> &Arc<reload::Generation> {
@@ -84,16 +77,6 @@ impl Bootstrap {
         self.binding.invoke_root(name, args)
     }
 
-    /// Call the root package's `#[test]` function `test`. `None` when the
-    /// package has no such function.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn invoke_test(
-        &self,
-        test: &crate::package::Test,
-    ) -> Option<Result<Dynamic, program::Error>> {
-        self.binding.invoke_test(test)
-    }
-
     /// Evaluate the generation's top level with its runtime bound, as its
     /// functions are called.
     ///
@@ -107,11 +90,70 @@ impl Bootstrap {
             .evaluate_top_level(self.binding.runtime().clone())
     }
 
-    /// The bound catalog native islands call into.
+    /// Make this generation the one native calls run in, on this thread,
+    /// which owns the program from now on, and on every other thread
+    /// ([`crate::island::publish`]). A panic on any of its threads names
+    /// its place in the program's files.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn catalog(&self) -> &reload::BoundCatalog {
-        &self.binding
+    pub fn publish(&self) {
+        self.locate_panics();
+        crate::island::publish(self.program());
     }
+
+    /// Admit this generation, committed beside the running one, as
+    /// [`crate::island::admit`] does. Once it runs, a panic on any of its
+    /// threads names its place in the program's files. One that waits is
+    /// admitted again at the next point that admits one.
+    #[cfg(feature = "rust-import")]
+    pub fn admit(&self) -> crate::island::Admission {
+        let admission = crate::island::admit(self.program());
+        if let crate::island::Admission::Admitted(_) = admission {
+            self.locate_panics();
+        }
+        admission
+    }
+
+    /// The bound program, as the runtime's islands hold it.
+    #[cfg(feature = "rust-import")]
+    fn program(&self) -> Shared<dyn program::Bound> {
+        self.binding.clone()
+    }
+
+    /// Place the panics of this generation's threads in its files, each
+    /// named by its path from the package's root, as Cargo names it.
+    #[cfg(feature = "rust-import")]
+    fn locate_panics(&self) {
+        #[cfg(feature = "debugging")]
+        if let Some(located) = &self.located {
+            let located = Arc::clone(located);
+            let root = self
+                .generation
+                .source()
+                .entry_package()
+                .root()
+                .to_path_buf();
+            crate::diagnostic::locate_panics_with(move |error| {
+                located.report(error, |file| cargo_named(file, &root))
+            });
+        }
+    }
+}
+
+/// `file` named by its path from `root`, as a program Cargo builds names
+/// it in a panic; by its own path outside `root`.
+#[cfg(all(feature = "debugging", feature = "rust-import"))]
+fn cargo_named(
+    file: &crate::diagnostic::Source,
+    root: &std::path::Path,
+) -> crate::diagnostic::Source {
+    std::path::Path::new(file.identity())
+        .strip_prefix(root)
+        .ok()
+        .and_then(|relative| {
+            crate::diagnostic::Source::new(relative.to_string_lossy().into_owned(), file.text())
+                .ok()
+        })
+        .unwrap_or_else(|| file.clone())
 }
 
 impl fmt::Debug for Bootstrap {

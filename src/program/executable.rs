@@ -432,6 +432,24 @@ impl Executable {
             .any(|(key, callable)| callable.asynchronous && key.writes(step))
     }
 
+    /// Each of this program's functions lowered into a state machine, by
+    /// its key, with the machine's body hash.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn machines(&self) -> impl Iterator<Item = (&item::Key, u64)> {
+        self.callables
+            .keys()
+            .filter_map(|key| Some((key, self.machine_body(key)?)))
+    }
+
+    /// The keys of this program's `async fn`s and methods.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn asynchronous(&self) -> impl Iterator<Item = &item::Key> {
+        self.callables
+            .iter()
+            .filter(|(_, callable)| callable.asynchronous)
+            .map(|(key, _)| key)
+    }
+
     pub(crate) fn related_callable(&self, key: &item::Key) -> Option<&Callable> {
         let mut candidates = self
             .callables

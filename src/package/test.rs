@@ -2,9 +2,12 @@
 //! harness: each with its path from the crate root, what it must do to pass
 //! (`#[should_panic]`) and whether it is left out (`#[ignore]`), and the
 //! harness that runs them ([`harness`]), which catches and prints their
-//! panics as libtest does (`crate::harness`).
+//! panics as libtest does (`crate::harness`), in the generation a runner
+//! published (`published`).
 
 pub mod harness;
+#[cfg(feature = "rust-import")]
+pub mod published;
 
 use std::path::Path;
 

@@ -12,7 +12,8 @@ pub(crate) mod thread_id;
 mod view;
 pub mod wire;
 
-pub(crate) use panic::{call_position, located};
+pub(crate) use panic::call_position;
+pub use panic::located;
 pub use panic::{
     hook_text, hooked, locate_panics_with, note, panic, panic_message, panicked, BACKTRACE_NOTE,
 };

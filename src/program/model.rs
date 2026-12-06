@@ -31,7 +31,7 @@ type ById = std::collections::HashMap<type_def::Id, crate::Shared<Definition>, a
 
 /// The immutable nominal runtime model paired with one executable generation.
 #[derive(Clone)]
-pub(crate) struct Model {
+pub struct Model {
     generation: GenerationId,
     /// Each script type's definition, by its identity.
     definitions: Definitions,

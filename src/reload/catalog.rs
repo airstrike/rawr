@@ -26,24 +26,13 @@ impl Catalog {
         }
     }
 
+    /// This catalog's program as a refusal reads it, of `facts`.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn items(&self) -> impl ExactSizeIterator<Item = &crate::item::Value> {
-        self.executable.items()
-    }
-
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn machine_body(&self, key: &crate::item::Key) -> Option<u64> {
-        self.executable.machine_body(key)
-    }
-
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn in_async_fn(&self, step: &crate::item::Key) -> bool {
-        self.executable.in_async_fn(step)
-    }
-
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn kept_statics(&self) -> std::collections::BTreeSet<crate::ImmutableString> {
-        self.executable.kept_statics()
+    pub(crate) fn next<'a>(&'a self, facts: crate::island::Facts<'a>) -> crate::island::Next<'a> {
+        let executable = &self.executable;
+        crate::island::Next::new(facts, executable.ast(), executable.items())
+            .with_machines(executable.machines())
+            .with_asynchronous(executable.asynchronous())
     }
 
     /// Return the immutable executable generation owned by this catalog.

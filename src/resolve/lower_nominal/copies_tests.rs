@@ -350,7 +350,10 @@ fn a_proxy_lends_its_state_to_script_functions_without_a_copy() {
             .unwrap()
             .clone()
     };
-    let program = crate::island::shared(authority.clone(), registry.clone());
+    let program = crate::island::shared(crate::Shared::new(crate::reload::BoundCatalog::new(
+        authority.clone(),
+        registry.clone(),
+    )));
     crate::future::serve(std::rc::Rc::new(Serve(program)));
     let made = authority
         .invoke_bound(&item("make"), &mut [], registry)

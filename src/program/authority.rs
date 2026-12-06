@@ -66,6 +66,12 @@ impl Authority {
         self.executable.model()
     }
 
+    /// The stable schema of each of this generation's nominal types.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn schemas(&self) -> &super::schema::Manifest {
+        self.executable.schemas()
+    }
+
     /// The body hash of the async function `key` names, as its state
     /// machine has it.
     #[cfg(feature = "rust-import")]
@@ -137,19 +143,6 @@ impl Authority {
     ) -> Result<Option<Dynamic>, Box<crate::EvalAltResult>> {
         self.engine
             .next_hosted(self.executable.ast(), value, runtime)
-    }
-
-    /// Validate `value` against the exact type `witness` proves.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn validate_witness(
-        &self,
-        witness: &crate::host::runtime::Witness,
-        value: &Dynamic,
-        runtime: &crate::host::runtime::Registry,
-    ) -> Result<(), crate::host::runtime::ValueError> {
-        witness
-            .ty()
-            .validate(value, self.executable.model(), runtime)
     }
 
     /// Evaluate the program's top level against `runtime`, as its calls

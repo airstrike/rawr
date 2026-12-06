@@ -171,7 +171,7 @@ impl Program {
         let generation = candidate.generation().clone();
         let bootstrap = bind(universe.owner.engine(), candidate, universe.bind_runtime())?;
         bootstrap.evaluate_top_level().map_err(Error::Evaluate)?;
-        island::publish(bootstrap);
+        bootstrap.publish();
         Ok(Self {
             state: Arc::new(State {
                 owner: universe.owner.clone(),
@@ -342,7 +342,7 @@ impl Reloader {
             #[cfg(feature = "browser-debugger")]
             let candidate = placed(state.inspector.as_ref(), candidate);
             match swap(state.owner.engine(), candidate) {
-                Ok(admission) => admitted(state, admission),
+                Ok(bootstrap) => admitted(state, bootstrap),
                 Err(error) => {
                     state.said(Outcome::Failed {
                         message: error.to_string(),
@@ -375,7 +375,7 @@ impl State {
             .map_err(|error| failed(error.into()))?
             .with_features(self.features.clone());
         let candidate = compile(&self.owner, &snapshot).map_err(failed)?;
-        if let Some(reason) = island::refusal(&current.generation, &candidate) {
+        if let Some(reason) = candidate.refusal(&current.generation) {
             return Err(Outcome::Restarting { reason });
         }
         Ok(candidate)
@@ -425,27 +425,27 @@ fn bind(
     candidate.bind(engine, runtime).map_err(Error::Bind)
 }
 
-/// Bind `candidate` to a next generation of the running program's runtime,
-/// evaluate its top level there and admit it: its next calls from native
-/// code run in it, unless the admission refuses it (#1746) or waits.
-fn swap(engine: &Shared<Engine>, candidate: reload::Candidate) -> Result<island::Admission, Error> {
+/// Bind `candidate` to a next generation of the running program's runtime
+/// and evaluate its top level there, for [`admitted`] to admit.
+fn swap(
+    engine: &Shared<Engine>,
+    candidate: reload::Candidate,
+) -> Result<reload::installation::Bootstrap, Error> {
     let bootstrap = bind(engine, candidate, None)?;
     bootstrap.evaluate_top_level().map_err(Error::Evaluate)?;
-    Ok(island::admit(bootstrap))
+    Ok(bootstrap)
 }
 
-/// Tell `state`'s listeners what `admission` did. One that waits for a
-/// call on another thread to end (D1164) is admitted at the next point
-/// that admits one, and they hear then.
-fn admitted(state: Arc<State>, admission: island::Admission) {
-    let outcome = match admission {
+/// Admit `bootstrap` and tell `state`'s listeners what the admission did:
+/// its next calls from native code run in it, unless the admission refuses
+/// it (#1746). One that waits for a call on another thread to end (D1164)
+/// is admitted at the next point that admits one, and they hear then.
+fn admitted(state: Arc<State>, bootstrap: reload::installation::Bootstrap) {
+    let outcome = match bootstrap.admit() {
         island::Admission::Admitted(_) => Outcome::Swapped,
         island::Admission::Refused(reason) => Outcome::Restarting { reason },
-        island::Admission::Waiting(_, bootstrap) => {
-            future::defer(move || {
-                let admission = island::admit(bootstrap);
-                admitted(state, admission);
-            });
+        island::Admission::Waiting(_) => {
+            future::defer(move || admitted(state, bootstrap));
             return;
         }
     };

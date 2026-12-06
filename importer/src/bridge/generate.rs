@@ -6555,7 +6555,7 @@ mod __rawr_profile {
         program: super::Program,
         bootstrap: __rawr_internal::reload::installation::Bootstrap,
     ) {
-        match __rawr_internal::island::admit(bootstrap) {
+        match bootstrap.admit() {
             __rawr_internal::island::Admission::Admitted(report) => {
                 if let Some(report) = report {
                     eprintln!("rawr: {report}");
@@ -6564,7 +6564,7 @@ mod __rawr_profile {
                 super::admitted();
                 __rawr_internal::hot::taken();
             }
-            __rawr_internal::island::Admission::Waiting(reason, bootstrap) => {
+            __rawr_internal::island::Admission::Waiting(reason) => {
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
                     eprintln!("rawr runner: {reason}; the save waits for the next call");
                 }
@@ -6602,11 +6602,11 @@ mod __rawr_profile {
                 return super::Started::Exit(101);
             }
         };
-        __rawr_internal::island::publish(bootstrap);
+        bootstrap.publish();
         // A crate built for its tests runs them in place of its `main`, as
         // the libtest binary `cargo test` builds runs them (#1653).
         if let (Some(tests), Some(options)) = (tests, &program.tests) {
-            return super::Started::Exit(i32::from(__rawr_internal::island::run_tests(&tests, options)));
+            return super::Started::Exit(i32::from(__rawr_internal::package::test::published::run(&tests, options, bootstrap.generation())));
         }
         let mut result = __rawr_internal::island::invoke_main();
         // An async `main` gives its future, which the native entry its
@@ -6955,7 +6955,7 @@ fn compile_resident(
     let (candidate, carrier, coverage) = compiled.into_parts();
     if let Some(reason) = resident
         .running
-        .and_then(|running| __rawr_internal::island::refusal(running, &candidate))
+        .and_then(|running| candidate.refusal(running))
     {
         return Ok(ResidentResult::Refused(reason));
     }
@@ -7137,7 +7137,7 @@ fn serve_entry(
                     let refused = candidate
                         .as_ref()
                         .and_then(|program| program.candidate.as_ref())
-                        .and_then(|next| __rawr_internal::island::refusal(&running.generation, next));
+                        .and_then(|next| next.refusal(&running.generation));
                     if let Some(reason) = refused {
                         send_frame(&mut stream, 16, reason.as_bytes())?;
                         continue;
@@ -33349,7 +33349,7 @@ mod tests {
         assert!(compile.contains("owner: resident.owner.clone()"));
         // A generation the running `main` can't take is refused with its
         // reason, which the owner restarts with (D553.6).
-        assert!(compile.contains("island::refusal(running, &candidate)"));
+        assert!(compile.contains("candidate.refusal(running)"));
         assert!(compile.contains("ResidentResult::Refused(reason)"));
         let serve = source
             .split_once("fn serve_hot(")

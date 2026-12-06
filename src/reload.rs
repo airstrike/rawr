@@ -134,31 +134,17 @@ impl Candidate {
         self
     }
 
-    /// The items this candidate declares, lifted closures among them.
+    /// Why this candidate can't replace `running`, the generation a marked
+    /// `main` runs, as [`crate::island::refusal`] says. `None` when it swaps
+    /// in.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn items(&self) -> impl ExactSizeIterator<Item = &crate::item::Value> {
-        self.catalog.items()
-    }
-
-    /// The body hash of the async function `key` names, as its state
-    /// machine has it: a frame suspended in another body can't resume in
-    /// this generation.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn machine_body(&self, key: &crate::item::Key) -> Option<u64> {
-        self.catalog.machine_body(key)
-    }
-
-    /// Whether the closure `step` names is written by an `async fn` or
-    /// method of this generation.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn in_async_fn(&self, step: &crate::item::Key) -> bool {
-        self.catalog.in_async_fn(step)
-    }
-
-    /// The keys of the statics this candidate keeps a value of (#2519).
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn kept_statics(&self) -> std::collections::BTreeSet<crate::ImmutableString> {
-        self.catalog.kept_statics()
+    #[must_use]
+    pub fn refusal(&self, running: &Generation) -> Option<String> {
+        let next = self.catalog.next(crate::island::Facts::new(
+            self.schemas(),
+            self.source().entry_source().text(),
+        ));
+        crate::island::refusal(&running.facts(), &next)
     }
 
     /// Return this candidate's immutable metadata proof.
@@ -203,6 +189,12 @@ impl Generation {
     #[must_use]
     pub const fn schemas(&self) -> &program::schema::Manifest {
         &self.schemas
+    }
+
+    /// This generation as a refusal compares a candidate with it.
+    #[cfg(feature = "rust-import")]
+    fn facts(&self) -> crate::island::Facts<'_> {
+        crate::island::Facts::new(&self.schemas, self.source.entry_source().text())
     }
 }
 

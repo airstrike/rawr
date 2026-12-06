@@ -20,10 +20,9 @@ impl super::Host for Program {
 
     #[cfg(feature = "rust-import")]
     fn share(&self) -> Option<super::Program> {
-        Some(crate::island::shared(
-            self.authority.clone(),
-            self.runtime.clone(),
-        ))
+        Some(crate::island::shared(Shared::new(
+            crate::reload::BoundCatalog::new(self.authority.clone(), self.runtime.clone()),
+        )))
     }
 }
 
