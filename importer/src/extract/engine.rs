@@ -23,8 +23,6 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-#[path = "engine/home.rs"]
-pub(crate) mod home;
 #[path = "engine/model.rs"]
 pub(crate) mod model;
 

@@ -92,6 +92,7 @@ fn lease(bindings: &Path, key: &str) -> Option<Lease> {
 
 /// Read a table while retaining its publication lease. Its caller can read
 /// the metadata under the same lease without mixing publications.
+#[cfg(test)]
 pub(crate) fn read(bindings: &Path, key: &str) -> Option<(Lease, Vec<u8>)> {
     let lease = lease(bindings, key)?;
     let bytes = fs::read(bindings.join(key).join(TABLE)).ok()?;

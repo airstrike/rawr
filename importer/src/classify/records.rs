@@ -46,7 +46,7 @@ use sha2::{Digest as _, Sha256};
 use super::items::Items;
 use super::wanted::{self, Wanted};
 use super::{api, Policy};
-use crate::extract::engine::home;
+use crate::extract::home;
 use crate::surface::facade::bodies::{self, Bodies};
 use crate::surface::facade::contribution::{Contributions, Owner};
 
@@ -983,7 +983,7 @@ mod tests {
     /// the same bytes.
     #[test]
     fn records_read_back_from_an_entry_carry_every_item() {
-        if !crate::extract::engine::home::alone(
+        if !crate::extract::home::alone(
             "classify::records::tests::records_read_back_from_an_entry_carry_every_item",
         ) {
             return;
@@ -1065,7 +1065,7 @@ mod tests {
     /// the other lacks, and a classification from it classifies those anew.
     #[test]
     fn an_entry_read_for_a_graph_keeps_only_its_items_records() {
-        if !crate::extract::engine::home::alone(
+        if !crate::extract::home::alone(
             "classify::records::tests::an_entry_read_for_a_graph_keeps_only_its_items_records",
         ) {
             return;
@@ -1332,7 +1332,7 @@ mod tests {
     /// reads as every part joined, the later ones first (#2224).
     #[test]
     fn publishing_writes_a_layer_and_links_the_rest() {
-        if !crate::extract::engine::home::alone(
+        if !crate::extract::home::alone(
             "classify::records::tests::publishing_writes_a_layer_and_links_the_rest",
         ) {
             return;
@@ -1379,7 +1379,7 @@ mod tests {
     /// logarithmic number of layers, and it reads as every part joined.
     #[test]
     fn parts_of_falling_size_join_into_a_logarithmic_stack() {
-        if !crate::extract::engine::home::alone(
+        if !crate::extract::home::alone(
             "classify::records::tests::parts_of_falling_size_join_into_a_logarithmic_stack",
         ) {
             return;
@@ -1417,7 +1417,7 @@ mod tests {
     /// layers.
     #[test]
     fn a_layer_of_another_schema_is_left_out_of_its_entry() {
-        if !crate::extract::engine::home::alone(
+        if !crate::extract::home::alone(
             "classify::records::tests::a_layer_of_another_schema_is_left_out_of_its_entry",
         ) {
             return;

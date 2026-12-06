@@ -21,6 +21,8 @@ mod conflict;
 pub(crate) mod engine;
 mod fragment;
 #[cfg(feature = "rustc-driver")]
+pub(crate) mod home;
+#[cfg(feature = "rustc-driver")]
 pub(crate) mod plan;
 pub(crate) mod protocol;
 mod reads;

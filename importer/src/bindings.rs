@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::extract::engine::home;
+use crate::extract::home;
 
 pub(crate) mod early;
 pub mod format;

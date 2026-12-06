@@ -243,7 +243,7 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
         };
         // Keep the generation actually replayed, never a later publication
         // observed while recording the memo. Replacement here is a miss.
-        if crate::extract::engine::home::generation(directory, key).as_ref() != Some(generation) {
+        if crate::extract::home::generation(directory, key).as_ref() != Some(generation) {
             return;
         }
         entries.push(Used {
@@ -329,7 +329,7 @@ pub(super) fn recall(
     }
     for used in &memo.entries {
         let witness = used.witness(current, witnessed)?;
-        if crate::extract::engine::home::generation(&used.directory, &used.key).as_ref()
+        if crate::extract::home::generation(&used.directory, &used.key).as_ref()
             != Some(&used.generation)
         {
             return None;
@@ -459,9 +459,8 @@ mod tests {
         let root = scratch();
         let rawr = root.join("rawr");
         let bindings = root.join("bindings");
-        crate::extract::engine::home::publish(&bindings, "iced", &[("table.json", b"units")])
-            .unwrap();
-        let (lease, _) = crate::extract::engine::home::read(&bindings, "iced").unwrap();
+        crate::extract::home::publish(&bindings, "iced", &[("table.json", b"units")]).unwrap();
+        let (lease, _) = crate::extract::home::read(&bindings, "iced").unwrap();
         let generations = [("iced".to_owned(), lease.generation().to_owned())];
         drop(lease);
         let manifest = root.join("Cargo.toml");
@@ -578,8 +577,7 @@ mod tests {
         std::fs::remove_file(&lock).unwrap();
         assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_some());
         // A republished entry is a change.
-        crate::extract::engine::home::publish(&bindings, "iced", &[("table.json", b"other")])
-            .unwrap();
+        crate::extract::home::publish(&bindings, "iced", &[("table.json", b"other")]).unwrap();
         assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_none());
         // Replacement after replay but before remembering must not attach
         // the new generation to the old document.

@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use crate::extract::engine::home;
+use crate::extract::home;
 use crate::runner::runtime;
 
 /// Where the formats live, under rawr's home or `target/rawr`.
@@ -406,7 +406,7 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{Base, Kept, BINDINGS, DIGESTS, INVENTORIES, LOCK};
-    use crate::extract::engine::home;
+    use crate::extract::home;
 
     fn scratch(name: &str) -> PathBuf {
         let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
