@@ -57,6 +57,7 @@ fn pinned_normal_build_extracts_once_per_selected_unit_and_repeats_byte_identica
         .expect("the second one-pass Build extraction seals");
     let second = rawr_import::extract::from_resolution(second, &mut lane, &native, &limits)
         .expect("the second compiler capture canonicalizes");
+    let (first, second) = (first.value(), second.value());
 
     assert_eq!(first.invocation_count(), 2);
     assert_eq!(second.invocation_count(), 2);

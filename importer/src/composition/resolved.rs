@@ -338,7 +338,7 @@ where
 /// Seal the resolved demand after the full path, under the API node of the
 /// contract that resolved it. An existing product is kept as is.
 pub fn record<B, T>(
-    contract: &crate::Contract<crate::Classified>,
+    fresh: &crate::api::Fresh<crate::Contract<crate::Classified>>,
     demand: &crate::Demand<crate::Sealed, B>,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
@@ -346,9 +346,10 @@ pub fn record<B, T>(
 where
     T: crate::profile::trusted::Operations,
 {
-    let Some(api) = contract.raw_graph().node_chain() else {
+    let Some(api) = fresh.api_chain() else {
         return Ok(());
     };
+    let contract = fresh.value();
     if !adapter.uses_semantic_api() {
         return Ok(());
     }
@@ -393,10 +394,11 @@ mod tests {
             .classify(&crate::classify::Policy::standard(), &limits)
             .expect("fixture contract");
         let source = snapshot(&limits);
-        let sealed = demand(&contract, source, &limits);
+        let sealed = demand(contract.value(), source, &limits);
         let (bytes, retained) = (sealed.canonical_bytes(), sealed.cached_retained_usage());
-        let cached = crate::Demand::replay_cached(bytes, retained, (), &contract, source, &limits)
-            .expect("contract replay");
+        let cached =
+            crate::Demand::replay_cached(bytes, retained, (), contract.value(), source, &limits)
+                .expect("contract replay");
         assert!(!cached.adapter_plans().is_empty());
         let header = Header {
             contract: [1; 32],
@@ -415,11 +417,11 @@ mod tests {
             retained,
             (),
             (
-                contract.fingerprint(),
-                contract.node_chain().expect("generic node"),
+                contract.value().fingerprint(),
+                contract.value().node_chain().expect("generic node"),
             ),
-            contract.raw_graph().semantic_fingerprint(),
-            contract.allocation(&limits).expect("allocation"),
+            contract.value().raw_graph().semantic_fingerprint(),
+            contract.value().allocation(&limits).expect("allocation"),
             source,
             &limits,
             product.plans().expect("plans"),

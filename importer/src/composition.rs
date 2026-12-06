@@ -29,11 +29,19 @@ mod tests;
 type Profile = crate::profile::cached::Product;
 type Generic = crate::classify::cached::Product;
 type Facade = crate::surface::facade::cached::Product;
+/// The contract, profile and facade a composition makes current, each
+/// beside its evidence.
+type Prefix = (
+    crate::api::Fresh<crate::Contract<crate::Classified>>,
+    node::Evaluated<crate::profile::Contract>,
+    crate::surface::facade::Cached,
+);
 
 /// Current contract, profile and facade with the selected checked-output authority.
 pub struct Completed<C = checked::Cached> {
-    /// Generic Rust contract used by the checked program.
-    pub contract: crate::Contract<crate::Classified>,
+    /// Generic Rust contract used by the checked program, under its API's
+    /// evidence.
+    pub contract: crate::api::Fresh<crate::Contract<crate::Classified>>,
     /// Framework profile selected for this graph, beside its node.
     pub profile: node::Evaluated<crate::profile::Contract>,
     /// Canonical compiler facade.
@@ -45,7 +53,7 @@ pub struct Completed<C = checked::Cached> {
 /// Reuse exact authenticated prefix hits, or carry missing pure work to the
 /// genuine checked-source consumer under one retained ownership lifetime.
 pub fn evaluate<B, C, E, T>(
-    graph: crate::api::Graph<crate::api::Extracted>,
+    graph: crate::api::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -74,7 +82,7 @@ where
 
 /// Carry checked output into audited profile generation without promoting it.
 pub fn evaluate_retained<B, C, E, T>(
-    graph: crate::api::Graph<crate::api::Extracted>,
+    graph: crate::api::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -136,7 +144,7 @@ where
 /// are still supplied unchanged. Profile classification requires its separate
 /// `Adapter::semantic_api` selection; this does not opt arbitrary callbacks in.
 pub fn evaluate_semantic<B, C, E, T>(
-    graph: crate::api::Graph<crate::api::Extracted>,
+    graph: crate::api::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -168,7 +176,7 @@ where
 /// are still supplied unchanged. Profile classification requires its separate
 /// `Adapter::semantic_api` selection; this does not opt arbitrary callbacks in.
 pub fn evaluate_retained_semantic<B, C, E, T>(
-    graph: crate::api::Graph<crate::api::Extracted>,
+    graph: crate::api::Fresh,
     adapter: &crate::profile::trusted::Adapter<T>,
     policy: &crate::classify::Policy,
     snapshot: crate::surface::Snapshot,
@@ -501,8 +509,8 @@ where
                             crate::progress::phase("checking");
                             let checking = std::time::Instant::now();
                             let product =
-                                transform.capture(contract.fingerprint(), snapshot, || {
-                                    execute(&contract, profile.value(), &facade)
+                                transform.capture(contract.value().fingerprint(), snapshot, || {
+                                    execute(contract.value(), profile.value(), &facade)
                                 });
                             crate::progress::timed("the program was checked", checking.elapsed());
                             consumed = Some((contract, profile, facade));
@@ -587,27 +595,22 @@ fn replay(
 }
 
 fn current(
-    graph: crate::api::Graph<crate::api::Extracted>,
+    graph: crate::api::Fresh,
     profile_parts: crate::profile::contract::Parts,
     generic_parts: crate::classify::ClassifiedParts,
     context: &crate::context::Context,
     profile: node::Validated<Profile>,
     generic: node::Validated<Generic>,
     facade: node::Validated<Facade>,
-) -> Result<
-    (
-        crate::Contract<crate::Classified>,
-        node::Evaluated<crate::profile::Contract>,
-        crate::surface::facade::Cached,
-    ),
-    node::Error,
-> {
+) -> Result<Prefix, node::Error> {
     let profile =
         node::Evaluated::validated(context.clone(), &profile, profile_parts.into_contract());
-    let contract = generic_parts.into_contract(
-        graph,
-        Some(node::Chain::validated(context.clone(), &generic)),
-    );
+    let contract = graph.transform(|graph, _| {
+        Ok::<_, node::Error>(generic_parts.into_contract(
+            graph,
+            Some(node::Chain::validated(context.clone(), &generic)),
+        ))
+    })?;
     let facade = crate::surface::facade::Cached::from_validated(context.clone(), facade);
     Ok((contract, profile, facade))
 }

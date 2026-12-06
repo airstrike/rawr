@@ -174,14 +174,6 @@ impl Contract<Classified> {
         self.chain.as_ref()
     }
 
-    /// Consume the classified graph after demand sealing and transfer its exact
-    /// normal-build proof into runner generation.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[doc(hidden)]
-    pub fn into_native_proof(self) -> crate::input::proof::Proof {
-        self.graph.into_freshness_proof()
-    }
-
     /// Borrow the authoritative raw graph consumed by classification.
     #[must_use]
     pub const fn raw_graph(&self) -> &api::Graph<api::Extracted> {

@@ -61,6 +61,7 @@ pub fn graphs(count: usize) -> Vec<rawr_import::api::Graph<rawr_import::api::Ext
                     rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
                 })
                 .expect("the real P2 facade evidence canonicalizes")
+                .into_value()
         })
         .collect()
 }

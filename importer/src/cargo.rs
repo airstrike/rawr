@@ -417,7 +417,7 @@ impl Prepared {
     }
 
     /// Publish this currently validated owner through the extraction API node.
-    pub fn publish(self, limits: &Limits) -> Result<crate::api::Graph<crate::api::Extracted>> {
+    pub fn publish(self, limits: &Limits) -> Result<crate::api::Fresh> {
         match self.owner {
             resolution::owner::Resolved::Owner(owner) => owner.publish(limits),
             resolution::owner::Resolved::Shared(_) => {

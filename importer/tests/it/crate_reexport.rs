@@ -220,6 +220,7 @@ fn extract_demanding(
         .expect("the re-export fixture extraction seals");
     rawr_import::extract::from_resolution(resolution, lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes")
+        .into_value()
 }
 
 fn key(outcome: &ledger::Path) -> &rawr_import::api::identity::Export {

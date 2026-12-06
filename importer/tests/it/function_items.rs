@@ -5,7 +5,8 @@ use rawr_import::surface::instance::Arguments;
 
 #[test]
 fn concrete_function_item_generates_one_exact_rooted_thunk() {
-    let (_project, contract, limits) = p4::contract();
+    let (_project, fresh, limits) = p4::contract();
+    let contract = fresh.value();
     let outcome = contract
         .outcomes()
         .find(|outcome| outcome.export().path().eq(["identity"]))
@@ -75,7 +76,7 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
         )
         .expect("the const-generic function is demanded");
     let demand = compiler.seal().expect("the concrete demand seals");
-    let proof = contract.into_native_proof();
+    let proof = fresh.into_native_proof();
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the first revision exists");
     let request = demand

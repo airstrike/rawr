@@ -6,7 +6,8 @@ use rawr_import::surface::Origin;
 
 #[test]
 fn consuming_builder_generates_one_ordered_single_invocation_replay() {
-    let (_project, contract, limits) = p4::contract();
+    let (_project, fresh, limits) = p4::contract();
+    let contract = fresh.value();
     let builder = contract
         .outcomes()
         .find(|outcome| outcome.export().path().eq(["Builder"]))
@@ -54,7 +55,7 @@ fn consuming_builder_generates_one_ordered_single_invocation_replay() {
         .expect("the builder replay is contract-backed");
     let demand = compiler.seal().expect("the builder demand seals");
     assert_eq!(demand.entries().len(), 0, "no native receiver is retained");
-    let proof = contract.into_native_proof();
+    let proof = fresh.into_native_proof();
     let mut supervisor = rawr_import::supervisor::Owner::new();
     let revision = supervisor.revision().expect("the revision exists");
     let request = demand

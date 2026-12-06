@@ -56,7 +56,8 @@ pub(crate) enum Publication {
     Cached {
         graph: api::Graph<api::Captured>,
         input: crate::input::Baseline,
-        chain: crate::node::Chain,
+        context: crate::context::Context,
+        api: crate::node::Validated<api::cached::Product>,
     },
 }
 
@@ -94,7 +95,7 @@ pub fn from_resolution(
     lane: &mut cargo::Lane,
     native: &crate::process::Native,
     limits: &cargo::Limits,
-) -> Result<api::Graph<api::Extracted>> {
+) -> Result<api::Fresh> {
     resolution.publication(lane, native, limits, |resolution| {
         resolution.into_extraction(limits)?.publish(limits)
     })
@@ -123,7 +124,7 @@ pub(crate) fn from_owner_parts(
     policy: &Policy,
     limits: &cargo::Limits,
     reading: Option<&Reading>,
-) -> Result<api::Graph<api::Extracted>> {
+) -> Result<api::Fresh> {
     let policy_identity = policy.cache_identity()?;
     let (product, graph) = api::cached::evaluate_owner(
         context,
@@ -168,12 +169,12 @@ pub(crate) fn from_owner_parts(
             operation: "API successor retention",
             source: Box::new(source),
         })?;
-    let chain = crate::node::Chain::validated_retained(context.clone(), &product, successor)
-        .map_err(|source| Error::Node {
+    api::Fresh::evaluated_retained(graph, proof, context.clone(), &product, successor).map_err(
+        |source| Error::Node {
             operation: "API retained chain",
             source: Box::new(source),
-        })?;
-    graph.publish_with_chain(proof, Some(chain))
+        },
+    )
 }
 
 /// Rebuild the captured graph from the complete owner observations, replaying
@@ -463,8 +464,8 @@ impl FacadeSurfaceEvidenceCapability {
             policy,
         } = publication.into_direct()?;
         let graph = canonicalize_document(document, invocations, policy, &context, limits)?;
-        let proof = input.prove(limits)?;
-        let graph = graph.publish(proof)?;
+        input.prove(limits)?;
+        let graph = graph.publish();
         let contract = graph
             .classify(&crate::classify::Policy::standard(), limits)
             .map_err(|error| extraction("bindings-surface-classification", &error.to_string()))?;
@@ -523,8 +524,8 @@ impl ClassificationEvidenceCapability {
             policy,
         } = self.publication.into_direct()?;
         let graph = canonicalize_document(document, invocations, policy, &context, limits)?;
-        let proof = input.prove(limits)?;
-        let graph = graph.publish(proof)?;
+        input.prove(limits)?;
+        let graph = graph.publish();
         let evidence = graph
             .into_classification_evidence()
             .measure(&crate::classify::Policy::standard())
@@ -963,15 +964,15 @@ impl Publication {
             operation: "captured API graph",
             source: Box::new(source),
         })?;
-        let chain = crate::node::Chain::validated(dag.context, &product);
         Ok(Self::Cached {
             graph,
             input,
-            chain,
+            context: dag.context,
+            api: product,
         })
     }
 
-    fn publish(self, limits: &cargo::Limits) -> Result<api::Graph<api::Extracted>> {
+    fn publish(self, limits: &cargo::Limits) -> Result<api::Fresh> {
         match self {
             Self::Direct(DirectPublication {
                 context,
@@ -986,10 +987,11 @@ impl Publication {
             Self::Cached {
                 graph,
                 input,
-                chain,
+                context,
+                api,
             } => {
                 let proof = input.prove(limits)?;
-                graph.publish_with_chain(proof, Some(chain))
+                Ok(api::Fresh::evaluated(graph, proof, context, &api))
             }
         }
     }

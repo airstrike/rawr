@@ -108,10 +108,7 @@ impl Ready {
     pub(crate) const fn expansion(&self) -> &crate::extract::plan::Expansion {
         self.replay.capture.expansion()
     }
-    pub(crate) fn publish(
-        self,
-        limits: &Limits,
-    ) -> crate::Result<crate::api::Graph<crate::api::Extracted>> {
+    pub(crate) fn publish(self, limits: &Limits) -> crate::Result<crate::api::Fresh> {
         let Self {
             node,
             replay,

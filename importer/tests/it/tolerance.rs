@@ -47,6 +47,7 @@ fn unrepresentable_anonymous_constants_reject_only_their_own_paths() {
         .expect("one unrepresentable item never fails the extraction");
     let graph = rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes");
+    let graph = graph.into_value();
 
     // A `char` constant is one the extractor cannot represent. A `bool` or
     // integer one is evaluated, so `lanes` and `switch` import (D464.6).

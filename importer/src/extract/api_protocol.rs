@@ -65,8 +65,7 @@ fn an_unsized_struct_is_refused() {
         [],
     )]);
     let contract = graph(std::slice::from_ref(&root), Policy::empty())
-        .publish(crate::input::proof::Proof::fixture())
-        .expect("the unsized fixture publishes")
+        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),
@@ -119,8 +118,7 @@ fn a_static_slice_of_values_is_refused() {
             [],
         )]);
         let contract = graph(std::slice::from_ref(&root), Policy::empty())
-            .publish(crate::input::proof::Proof::fixture())
-            .expect("the slice fixture publishes")
+            .publish()
             .classify(
                 &crate::classify::Policy::standard(),
                 &cargo::Limits::standard(),
@@ -214,8 +212,7 @@ fn a_member_of_an_opaque_std_traits_impl_is_called_through_its_std_path() {
         [],
     )]);
     let contract = graph(std::slice::from_ref(&root), Policy::empty())
-        .publish(crate::input::proof::Proof::fixture())
-        .expect("the std trait fixture publishes")
+        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),
@@ -1547,8 +1544,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
     assert_eq!(excluded.canonical_bytes(), changed.canonical_bytes());
     assert_eq!(excluded.fingerprint(), changed.fingerprint());
     let standard_contract = excluded
-        .publish(crate::input::proof::Proof::fixture())
-        .expect("the first exclusion proof publishes")
+        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),
@@ -1562,8 +1558,7 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
         Some(crate::classify::representability::Representability::Excluded(_))
     ));
     let changed_contract = changed
-        .publish(crate::input::proof::Proof::fixture())
-        .expect("the changed exclusion proof publishes")
+        .publish()
         .classify(
             &crate::classify::Policy::standard(),
             &cargo::Limits::standard(),

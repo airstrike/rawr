@@ -12,6 +12,8 @@ use crate::{Error, Result};
 
 pub(crate) mod decode;
 pub(crate) mod frame;
+#[cfg(not(target_arch = "wasm32"))]
+mod fresh;
 pub mod identity;
 pub(crate) mod keyed;
 pub(crate) mod layout;
@@ -31,6 +33,8 @@ pub(crate) mod cached;
 pub(crate) mod memo;
 #[cfg(feature = "rustc-driver")]
 pub(crate) mod retained;
+#[cfg(not(target_arch = "wasm32"))]
+pub use fresh::Fresh;
 #[cfg(feature = "rustc-driver")]
 pub use retained::Continuation;
 #[cfg(feature = "rustc-driver")]
@@ -62,28 +66,13 @@ mod phase {
 }
 
 /// A closed compiler-evidence phase used by [`Graph`].
-pub trait Phase: phase::Sealed {
-    #[doc(hidden)]
-    type Evidence;
-}
+pub trait Phase: phase::Sealed {}
 
 impl phase::Sealed for Captured {}
-impl Phase for Captured {
-    type Evidence = ();
-}
+impl Phase for Captured {}
 
 impl phase::Sealed for Extracted {}
-impl Phase for Extracted {
-    type Evidence = FreshEvidence;
-}
-
-/// Fresh input proof plus the optional current content-addressed API receipt.
-#[doc(hidden)]
-pub struct FreshEvidence {
-    #[cfg(not(target_arch = "wasm32"))]
-    input: crate::input::proof::Proof,
-    chain: Option<crate::node_parts::Chain>,
-}
+impl Phase for Extracted {}
 
 /// A SHA-256 identity of canonical semantic API evidence.
 ///
@@ -126,7 +115,7 @@ pub struct Graph<P: Phase> {
     universe: Option<[u8; 32]>,
     transaction: Usage,
     retained: Usage,
-    evidence: P::Evidence,
+    phase: std::marker::PhantomData<fn() -> P>,
     /// What the graph's ledgers give at the first ask, shared with the
     /// graph's copies.
     lookup: Arc<Memo>,
@@ -966,7 +955,7 @@ impl<P: Phase> Graph<P> {
             universe: self.universe,
             transaction: self.transaction,
             retained: self.retained,
-            evidence: (),
+            phase: std::marker::PhantomData,
             lookup: Arc::clone(&self.lookup),
         }
     }
@@ -1248,7 +1237,7 @@ impl Graph<Captured> {
             universe,
             transaction: Usage { items: 0, bytes: 0 },
             retained: Usage { items: 0, bytes: 0 },
-            evidence: (),
+            phase: std::marker::PhantomData,
             lookup: Arc::default(),
         };
         graph
@@ -1286,16 +1275,11 @@ impl Graph<Captured> {
         Ok(graph)
     }
 
-    pub(crate) fn publish(self, input: crate::input::proof::Proof) -> Result<Graph<Extracted>> {
-        self.publish_with_chain(input, None)
-    }
-
-    pub(crate) fn publish_with_chain(
-        self,
-        input: crate::input::proof::Proof,
-        chain: Option<crate::node_parts::Chain>,
-    ) -> Result<Graph<Extracted>> {
-        Ok(Graph {
+    /// The graph, published once the build inputs it was extracted from
+    /// are proved current: the proof stays with the pipeline
+    /// (`api::Fresh`).
+    pub(crate) fn publish(self) -> Graph<Extracted> {
+        Graph {
             invocations: self.invocations,
             definitions: self.definitions,
             exports: self.exports,
@@ -1312,9 +1296,9 @@ impl Graph<Captured> {
             universe: self.universe,
             transaction: self.transaction,
             retained: self.retained,
-            evidence: FreshEvidence { input, chain },
+            phase: std::marker::PhantomData,
             lookup: self.lookup,
-        })
+        }
     }
 
     fn validate_cardinality(&self, allocation: &mut crate::extract::Allocation) -> Result<()> {
@@ -1538,35 +1522,6 @@ fn retains_support_provenance(
         ledger::SupportRole::Implementation => implementations
             .binary_search_by(|implementation| implementation.id().cmp(outcome.provenance()))
             .is_ok(),
-    }
-}
-
-impl Graph<Extracted> {
-    /// The content identity of the exact normal-build inputs sealed at publication.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub const fn freshness_fingerprint(&self) -> crate::input::fingerprint::Fingerprint {
-        self.evidence.input.fingerprint()
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn into_freshness_proof(self) -> crate::input::proof::Proof {
-        self.evidence.input
-    }
-
-    /// Borrow the current content-addressed API parent, when this graph came
-    /// through the shared DAG rather than a legacy or evidence-only path.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn node_chain(&self) -> Option<&crate::node_parts::Chain> {
-        self.evidence.chain.as_ref()
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[cfg(any(test, feature = "test-fixtures"))]
-    #[doc(hidden)]
-    pub fn with_node_chain_for_test(mut self, chain: crate::node_parts::Chain) -> Self {
-        self.evidence.chain = Some(chain);
-        self
     }
 }
 
@@ -2338,9 +2293,7 @@ mod tests {
         .expect("raw canonical graph seals with its context universe");
 
         assert_eq!(captured.resolution_universe(), Some(&expected));
-        let extracted = captured
-            .publish(crate::input::proof::Proof::fixture())
-            .expect("captured graph publishes");
+        let extracted = captured.publish();
         assert_eq!(extracted.resolution_universe(), Some(&expected));
     }
 

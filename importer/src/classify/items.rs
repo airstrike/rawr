@@ -1062,9 +1062,8 @@ mod tests {
             graph.anonymous_imports().cloned().collect(),
             &mut allocation,
         )
-        .ok()?
-        .publish(crate::input::proof::Proof::fixture())
         .ok()
+        .map(api::Graph::publish)
     }
 
     /// A graph with a definition an earlier one lacked classifies that

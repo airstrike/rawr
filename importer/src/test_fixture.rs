@@ -31,8 +31,7 @@ pub(crate) fn with_exports(
         &mut allocation,
     )
     .expect("the fixture's parts seal again")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("the resealed fixture publishes")
+    .publish()
 }
 
 /// Return classifier evidence with both complete and rejected recursive support.
@@ -131,8 +130,7 @@ pub fn classification_implementation_outcomes() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("implementation-outcome classifier fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("implementation-outcome freshness proof publishes")
+    .publish()
 }
 
 /// Return a deterministic graph containing exact pinned iced profile anchors.
@@ -698,8 +696,8 @@ fn iced_profile_graph_with_universe(
         Vec::new(),
         anonymous,
         &mut allocation,
-    )?
-    .publish(crate::input::proof::Proof::fixture())
+    )
+    .map(api::Graph::publish)
 }
 
 fn iced_abi_definitions(
@@ -900,9 +898,7 @@ fn graph_with_support_order(
     retain_support: bool,
     interleave_provenance: bool,
 ) -> api::Graph<api::Extracted> {
-    captured_graph_with_support_order(retain_support, interleave_provenance)
-        .publish(crate::input::proof::Proof::fixture())
-        .expect("freshness proof publishes classifier fixture")
+    captured_graph_with_support_order(retain_support, interleave_provenance).publish()
 }
 
 #[cfg(test)]
@@ -1232,8 +1228,7 @@ pub fn representability_families() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("representability-family fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes family fixture")
+    .publish()
 }
 
 /// A crate whose root exports a derive macro, `fixture::Serialize`, an
@@ -1283,8 +1278,7 @@ pub fn derive_exports() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("derive fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes derive fixture")
+    .publish()
 }
 
 /// A free function taking and returning core's `Option`:
@@ -1357,8 +1351,7 @@ pub fn option_function() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("option fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes the option fixture")
+    .publish()
 }
 
 /// A free function taking and returning core's `Result`:
@@ -1446,8 +1439,7 @@ pub fn result_function() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("result fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes the result fixture")
+    .publish()
 }
 
 /// Two free functions generic over `F: Future`, as tokio's
@@ -1609,8 +1601,7 @@ pub fn future_parameter_functions() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("future parameter fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes the future parameter fixture")
+    .publish()
 }
 
 /// Two crates' functions that give one opaque type, each leaving out
@@ -1759,8 +1750,7 @@ pub fn opaque_left_out_functions() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("opaque left-out fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes the opaque left-out fixture")
+    .publish()
 }
 
 /// Free functions that take a closure, as iced's `sipper` does:
@@ -1945,8 +1935,7 @@ pub fn future_closure_functions() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("future closure fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes the future closure fixture")
+    .publish()
 }
 
 /// The item shapes upstream iced examples reach (T204):
@@ -2271,8 +2260,7 @@ pub fn native_shapes() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("native shapes fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes the native shapes fixture")
+    .publish()
 }
 
 /// Return the generic free function from the family fixture as an installable
@@ -2301,8 +2289,7 @@ pub fn representability_generic() -> api::Graph<api::Extracted> {
         &mut allocation,
     )
     .expect("generic free-function fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes generic fixture")
+    .publish()
 }
 
 /// Return a trait `Shape` with an associated type `Out` and `count` unit
@@ -2425,8 +2412,7 @@ pub fn projected_implementations(
         &mut allocation,
     )
     .expect("projected implementations fixture seals")
-    .publish(crate::input::proof::Proof::fixture())
-    .expect("freshness proof publishes the projected implementations fixture");
+    .publish();
     (graph, shape, out)
 }
 

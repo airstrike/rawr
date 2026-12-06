@@ -1586,28 +1586,35 @@ mod tests {
                     .expect("the captured API graph validates");
                     assert!(!graph.canonical_bytes().is_empty());
                     if mode == "facade-chain" {
-                        let chain = crate::node::Chain::validated(context.clone(), &api);
-                        let graph = graph
-                            .publish_with_chain(crate::input::proof::Proof::fixture(), Some(chain))
-                            .expect("the fixture API graph publishes with its current chain");
+                        let graph = crate::api::Fresh::evaluated(
+                            graph,
+                            crate::input::proof::Proof::fixture(),
+                            context.clone(),
+                            &api,
+                        );
                         let contract = graph
                             .classify(
                                 &crate::classify::Policy::standard(),
                                 &super::super::Limits::standard(),
                             )
                             .expect("the fixture API graph classifies");
-                        let facade = crate::surface::facade::Plan::encode_cached(&contract)
+                        let facade = crate::surface::facade::Plan::encode_cached(contract.value())
                             .expect("the facade node validates");
                         assert!(!facade.bytes().is_empty());
                     } else if mode == "profile-chain" {
-                        let chain = crate::node::Chain::validated(context.clone(), &api);
-                        let graph = graph
-                            .publish_with_chain(crate::input::proof::Proof::fixture(), Some(chain))
-                            .expect("the fixture API graph publishes with its current chain");
+                        let graph = crate::api::Fresh::evaluated(
+                            graph,
+                            crate::input::proof::Proof::fixture(),
+                            context.clone(),
+                            &api,
+                        );
                         let profile =
                             crate::profile::cached::classify(&CachedProfileDefinition, &graph)
                                 .expect("the profile classification node validates");
-                        assert_eq!(profile.value().graph_fingerprint(), graph.fingerprint());
+                        assert_eq!(
+                            profile.value().graph_fingerprint(),
+                            graph.value().fingerprint()
+                        );
                         let demand = crate::profile::demand::cached::evaluate(
                             &CachedProfileDefinition,
                             &profile,
@@ -1619,17 +1626,19 @@ mod tests {
                             .expect("the generated profile proof node validates");
                     } else if mode == "runner-chain" {
                         let limits = super::super::Limits::standard();
-                        let chain = crate::node::Chain::validated(context.clone(), &api);
-                        let graph = graph
-                            .publish_with_chain(crate::input::proof::Proof::fixture(), Some(chain))
-                            .expect("the full-DAG API graph publishes with its current chain");
+                        let graph = crate::api::Fresh::evaluated(
+                            graph,
+                            crate::input::proof::Proof::fixture(),
+                            context.clone(),
+                            &api,
+                        );
                         let profile =
                             crate::profile::cached::classify(&CachedProfileDefinition, &graph)
                                 .expect("the full-DAG profile classification validates");
                         let contract = graph
                             .classify(&crate::classify::Policy::standard(), &limits)
                             .expect("the full-DAG generic classification validates");
-                        let facade = crate::surface::facade::Plan::encode_cached(&contract)
+                        let facade = crate::surface::facade::Plan::encode_cached(contract.value())
                             .expect("the full-DAG facade validates");
                         let (snapshot, transport) = runner_snapshot(&limits);
                         let checked = crate::checked::evaluate(
@@ -1638,15 +1647,17 @@ mod tests {
                             &facade,
                             snapshot,
                             || {
-                                let compiler =
-                                    contract.compiler((), snapshot, &limits).map_err(|_| ())?;
+                                let compiler = contract
+                                    .value()
+                                    .compiler((), snapshot, &limits)
+                                    .map_err(|_| ())?;
                                 let demand = compiler.seal().map_err(|_| ())?;
                                 Ok::<_, ()>((demand, CachedProfileChecked))
                             },
                         )
                         .unwrap_or_else(|_| panic!("the full-DAG checked node validates"));
                         let demand = checked
-                            .replay_demand((), &contract, snapshot, &limits)
+                            .replay_demand((), contract.value(), snapshot, &limits)
                             .expect("the full-DAG checked demand replays");
                         let profile_demand = crate::profile::demand::cached::evaluate(
                             &CachedProfileDefinition,

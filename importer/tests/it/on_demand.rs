@@ -383,4 +383,5 @@ fn extract_selecting(project: &Project, selected: &[(&str, &str)], demand: &[&[&
         .expect("the on-demand fixture extraction seals");
     rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes")
+        .into_value()
 }

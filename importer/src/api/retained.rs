@@ -362,14 +362,13 @@ impl Publication {
         self,
         graph: super::Graph<super::Captured>,
         api: node::Validated<super::cached::Product>,
-    ) -> Result<super::Graph<super::Extracted>, node::Error> {
+    ) -> Result<super::Fresh, node::Error> {
         self.check(&api)?;
         let input = match self.source {
             Source::Owner { owner, input } => input.publish(&owner, self.context.graph_budget())?,
             #[cfg(feature = "rustc-driver")]
             Source::Shared { proof, .. } => proof,
         };
-        let chain = node::Chain::validated_retained(self.context, &api, self.retention)?;
-        Ok(graph.publish_with_chain(input, Some(chain))?)
+        super::Fresh::evaluated_retained(graph, input, self.context, &api, self.retention)
     }
 }

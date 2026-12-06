@@ -33440,17 +33440,17 @@ mod tests {
         };
         let classify = |context| {
             let parent = crate::node::Chain::fixture(context).expect("fixture parent");
-            crate::test_fixture::graph()
-                .with_node_chain_for_test(parent)
+            crate::api::Fresh::fixture(crate::test_fixture::graph(), Some(parent))
                 .classify(&crate::classify::Policy::standard(), &limits)
                 .expect("fixture contract")
         };
         let contract = classify(context());
-        let facade =
-            crate::surface::facade::Plan::encode_cached(&contract).expect("authenticated facade");
+        let facade = crate::surface::facade::Plan::encode_cached(contract.value())
+            .expect("authenticated facade");
         let calls = Cell::new(0);
         let demand = || {
             contract
+                .value()
                 .compiler(
                     Effectful {
                         calls: &calls,
@@ -33466,7 +33466,7 @@ mod tests {
         let ordinary = demand().into_request();
         let before = demand().cached_retained_usage();
         let trusted = demand()
-            .with_trusted_runner(true, &facade, &contract)
+            .with_trusted_runner(true, &facade, contract.value())
             .expect("explicit trusted selection");
         assert_eq!(
             trusted.cached_retained_usage(),
@@ -33539,7 +33539,7 @@ mod tests {
         );
 
         let alternate_mode = demand()
-            .with_trusted_runner(false, &facade, &contract)
+            .with_trusted_runner(false, &facade, contract.value())
             .expect("owned noncompiling mode")
             .into_request();
         assert_ne!(
@@ -33559,35 +33559,38 @@ mod tests {
         );
         assert!(matches!(
             demand()
-                .with_trusted_runner(true, &facade, &contract)
+                .with_trusted_runner(true, &facade, contract.value())
                 .expect("first selection")
-                .with_trusted_runner(true, &facade, &contract),
+                .with_trusted_runner(true, &facade, contract.value()),
             Err(crate::surface::Error::ForeignRunner)
         ));
         // A distinct admitted parent in the same account prevents the two
         // different fixture graphs from aliasing the original cache recipe.
         let other_parent = facade.node_chain().clone();
-        let other_contract = crate::test_fixture::support_outcomes()
-            .with_node_chain_for_test(other_parent)
-            .classify(&crate::classify::Policy::standard(), &limits)
-            .expect("same account alternate contract");
-        let other_facade = crate::surface::facade::Plan::encode_cached(&other_contract)
+        let other_contract =
+            crate::api::Fresh::fixture(crate::test_fixture::support_outcomes(), Some(other_parent))
+                .classify(&crate::classify::Policy::standard(), &limits)
+                .expect("same account alternate contract");
+        let other_facade = crate::surface::facade::Plan::encode_cached(other_contract.value())
             .expect("same account alternate facade");
         assert!(matches!(
-            demand().with_trusted_runner(true, &other_facade, &contract),
+            demand().with_trusted_runner(true, &other_facade, contract.value()),
             Err(crate::surface::Error::ForeignRunner)
         ));
 
         let foreign = classify(context());
-        assert_eq!(foreign.fingerprint(), contract.fingerprint());
+        assert_eq!(
+            foreign.value().fingerprint(),
+            contract.value().fingerprint()
+        );
         let foreign_facade =
-            crate::surface::facade::Plan::encode_cached(&foreign).expect("foreign facade");
+            crate::surface::facade::Plan::encode_cached(foreign.value()).expect("foreign facade");
         assert!(matches!(
-            demand().with_trusted_runner(true, &foreign_facade, &contract),
+            demand().with_trusted_runner(true, &foreign_facade, contract.value()),
             Err(crate::surface::Error::ForeignRunner)
         ));
         assert!(matches!(
-            demand().with_trusted_runner(true, &facade, &foreign),
+            demand().with_trusted_runner(true, &facade, foreign.value()),
             Err(crate::surface::Error::ForeignRunner)
         ));
         let ancestry = |profile: &crate::node::Chain| {
@@ -33606,7 +33609,7 @@ mod tests {
             ancestry(foreign_facade.node_chain()).as_deref(),
             Some(expected)
         );
-        let missing_facade = contract.node_chain().expect("contract chain");
+        let missing_facade = contract.value().node_chain().expect("contract chain");
         assert_eq!(ancestry(missing_facade).as_deref(), Some(expected));
 
         std::fs::remove_dir_all(root).expect("remove fixture");

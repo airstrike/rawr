@@ -178,8 +178,8 @@ pub fn profile_contract(
         .and_then(|resolution| extract::from_resolution(resolution, lane, &native, &limits))
         .expect("real profile anchor evidence canonicalizes");
     let definition = Definition::new(mode, lease);
-    let contract =
-        profile::classify(&definition, &graph).expect("the exact synthetic profile contract seals");
+    let contract = profile::classify(&definition, graph.value())
+        .expect("the exact synthetic profile contract seals");
     (definition, contract)
 }
 
@@ -218,11 +218,12 @@ pub fn generation_request(
         .and_then(|resolution| extract::from_resolution(resolution, lane, &native, &limits))
         .expect("real profile anchor evidence canonicalizes");
     let definition = Definition::new(mode, lease);
-    let profile_contract =
-        profile::classify(&definition, &graph).expect("the exact synthetic profile contract seals");
-    let contract = graph
+    let profile_contract = profile::classify(&definition, graph.value())
+        .expect("the exact synthetic profile contract seals");
+    let fresh = graph
         .classify(&Policy::standard(), &limits)
         .expect("the profile anchor graph classifies");
+    let contract = fresh.value();
     let entry = project.entry(source);
     let snapshot = snapshot(&limits, &entry, source);
     let mut compiler = contract
@@ -258,7 +259,7 @@ pub fn generation_request(
         }
     }
     let demand = compiler.seal().expect("the synthetic surface demand seals");
-    let native = contract.into_native_proof();
+    let native = fresh.into_native_proof();
     let checked = Checked([0x5a; 32]);
     let profile_demand = profile::demand(&definition, &profile_contract, &checked)
         .expect("the checked profile demand seals");

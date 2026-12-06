@@ -1510,9 +1510,9 @@ fn prepare_round(
                 } = completed;
                 let brand = rawr_package::import::Brand::replay(&facade).map_err(Error::other)?;
                 let demand = cached
-                    .replay_demand(brand, &contract, expected, &limits)
+                    .replay_demand(brand, contract.value(), expected, &limits)
                     .map_err(Error::cache)?
-                    .with_trusted_runner(true, &facade, &contract)
+                    .with_trusted_runner(true, &facade, contract.value())
                     .map_err(Error::other)?;
                 rawr_import::composition::record_resolved(&contract, &demand, adapter, &policy)
                     .map_err(Error::other)?;

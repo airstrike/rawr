@@ -5244,17 +5244,6 @@ impl Serialize for Laid<'_, ImplementationRecord> {
 }
 
 impl api::Graph<api::Extracted> {
-    /// Classify and select the facade as one pure batch before publishing their
-    /// current DAG receipts. Legacy graphs retain their existing validation path.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn classify_with_facade(
-        self,
-        policy: &Policy,
-        limits: &crate::limits::Limits,
-    ) -> Result<(Contract<Classified>, crate::surface::facade::Cached), Error> {
-        cached::classify_facade(self, policy, limits)
-    }
-
     /// Consume an authenticated Graph into the private scalar-only evidence lane.
     #[cfg(feature = "rustc-driver")]
     #[allow(
@@ -5271,10 +5260,6 @@ impl api::Graph<api::Extracted> {
         policy: &Policy,
         limits: &crate::limits::Limits,
     ) -> Result<Contract<Classified>, Error> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.node_chain().is_some() {
-            return cached::classify(self, policy, limits);
-        }
         self.classify_with_scratch(policy, Authority::production(limits))
             .map(|(contract, _scratch_bytes)| contract)
     }

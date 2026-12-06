@@ -133,7 +133,7 @@ impl Graph<Captured> {
             universe: self.universe,
             transaction: self.transaction,
             retained: self.retained,
-            evidence: (),
+            phase: std::marker::PhantomData,
             lookup: std::sync::Arc::clone(&self.lookup),
         };
         graph

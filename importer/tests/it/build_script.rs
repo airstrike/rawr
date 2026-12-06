@@ -49,8 +49,11 @@ fn declared_build_inputs_and_default_fallback_publish_deterministically() {
     let second = extract(&mut lane, &native, &project, environment("set"), &limits)
         .expect("the repeated freshness graph publishes");
 
-    assert_canonical_equal(first.canonical_bytes(), second.canonical_bytes());
-    assert_eq!(first.fingerprint(), second.fingerprint());
+    assert_canonical_equal(
+        first.value().canonical_bytes(),
+        second.value().canonical_bytes(),
+    );
+    assert_eq!(first.value().fingerprint(), second.value().fingerprint());
     assert_eq!(
         first.freshness_fingerprint(),
         second.freshness_fingerprint()
@@ -72,8 +75,8 @@ fn declared_build_inputs_and_default_fallback_publish_deterministically() {
         &limits,
     )
     .expect("an unset declared environment publishes a new graph");
-    assert_ne!(first.fingerprint(), changed.fingerprint());
-    assert_ne!(changed.fingerprint(), unset.fingerprint());
+    assert_ne!(first.value().fingerprint(), changed.value().fingerprint());
+    assert_ne!(changed.value().fingerprint(), unset.value().fingerprint());
     assert_ne!(
         first.freshness_fingerprint(),
         changed.freshness_fingerprint()
@@ -120,16 +123,19 @@ fn authoritative_build_captures_out_dir_semantics_once_and_never_reuses_sidecars
     let second = extract_dependency(&mut lane, &native, &project, &copied, environment, &limits)
         .expect("a fresh authoritative Build republishes every required sidecar");
 
-    assert_eq!(first.invocation_count(), 1);
-    assert_eq!(second.invocation_count(), 1);
-    assert_canonical_equal(first.canonical_bytes(), second.canonical_bytes());
-    assert_eq!(first.fingerprint(), second.fingerprint());
+    assert_eq!(first.value().invocation_count(), 1);
+    assert_eq!(second.value().invocation_count(), 1);
+    assert_canonical_equal(
+        first.value().canonical_bytes(),
+        second.value().canonical_bytes(),
+    );
+    assert_eq!(first.value().fingerprint(), second.value().fingerprint());
     assert_eq!(
         first.freshness_fingerprint(),
         second.freshness_fingerprint()
     );
-    let canonical =
-        std::str::from_utf8(first.canonical_bytes()).expect("the canonical graph is UTF-8 JSON");
+    let canonical = std::str::from_utf8(first.value().canonical_bytes())
+        .expect("the canonical graph is UTF-8 JSON");
     assert!(canonical.contains("IMPORT_OUT_DIR"));
     // The build ran in the nightly's shared build directory, so its OUT_DIR
     // is there; extraction read the copy under the authoritative target.
@@ -174,7 +180,10 @@ fn declared_path_shapes_each_change_the_freshness_fingerprint() {
             &limits,
         )
         .expect("the changed declared input publishes");
-        assert_eq!(previous.fingerprint(), current.fingerprint());
+        assert_eq!(
+            previous.value().fingerprint(),
+            current.value().fingerprint()
+        );
         assert_ne!(
             previous.freshness_fingerprint(),
             current.freshness_fingerprint(),
@@ -283,7 +292,7 @@ fn cargo_process_environment_ignores_overridden_callers_and_retains_set_unset() 
         .expect("the first normalized process environment publishes");
     let second = extract(&mut lane, &native, &project, second_environment, &limits)
         .expect("the second normalized process environment publishes");
-    assert_eq!(first.fingerprint(), second.fingerprint());
+    assert_eq!(first.value().fingerprint(), second.value().fingerprint());
     assert_eq!(
         first.freshness_fingerprint(),
         second.freshness_fingerprint()
@@ -304,7 +313,7 @@ fn cargo_process_environment_ignores_overridden_callers_and_retains_set_unset() 
         &limits,
     )
     .expect("the caller TARGET process environment publishes");
-    assert_eq!(first.fingerprint(), target.fingerprint());
+    assert_eq!(first.value().fingerprint(), target.value().fingerprint());
     assert_ne!(
         first.freshness_fingerprint(),
         target.freshness_fingerprint()
@@ -327,7 +336,7 @@ fn package_without_rerun_inputs_is_proved_by_its_whole_tree() {
         .expect("the excluded package file can mutate");
     let excluded = extract_fallback(&mut lane, &native, &project, &copied, &limits)
         .expect("the excluded package mutation publishes");
-    assert_eq!(first.fingerprint(), excluded.fingerprint());
+    assert_eq!(first.value().fingerprint(), excluded.value().fingerprint());
     assert_ne!(
         first.freshness_fingerprint(),
         excluded.freshness_fingerprint()
@@ -337,7 +346,7 @@ fn package_without_rerun_inputs_is_proved_by_its_whole_tree() {
         .expect("the included package file can mutate");
     let included = extract_fallback(&mut lane, &native, &project, &copied, &limits)
         .expect("the included package mutation publishes");
-    assert_eq!(first.fingerprint(), included.fingerprint());
+    assert_eq!(first.value().fingerprint(), included.value().fingerprint());
     assert_ne!(
         excluded.freshness_fingerprint(),
         included.freshness_fingerprint()
@@ -404,7 +413,7 @@ fn extract(
     project: &Project,
     environment: Environment,
     limits: &Limits,
-) -> rawr_import::Result<rawr_import::api::Graph<rawr_import::api::Extracted>> {
+) -> rawr_import::Result<rawr_import::api::Fresh> {
     request(project, environment, limits)
         .resolve(lane, native, limits)
         .and_then(|resolution| {
@@ -419,7 +428,7 @@ fn extract_dependency(
     dependency: &Path,
     environment: Environment,
     limits: &Limits,
-) -> rawr_import::Result<rawr_import::api::Graph<rawr_import::api::Extracted>> {
+) -> rawr_import::Result<rawr_import::api::Fresh> {
     single_request(project, dependency, environment, limits)
         .resolve(lane, native, limits)
         .and_then(|resolution| {
@@ -471,7 +480,7 @@ fn extract_fallback(
     project: &Project,
     dependency: &Path,
     limits: &Limits,
-) -> rawr_import::Result<rawr_import::api::Graph<rawr_import::api::Extracted>> {
+) -> rawr_import::Result<rawr_import::api::Fresh> {
     Request::builder(&project.0, &project.cache(), limits)?
         .environment(Environment::capture()?.setting("CARGO_NET_OFFLINE", "true")?)
         .policy(Policy::manifest().seal())

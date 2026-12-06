@@ -52,6 +52,7 @@ fn reexports_keep_alias_evidence_while_sysroot_support_stays_leaf_only() {
     let selected_target = resolution.target().to_owned();
     let graph = rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
         .expect("the fixture compiler evidence canonicalizes");
+    let graph = graph.into_value();
 
     let point = imported(&graph, "geometry", &["Point"]);
     let point_aliases = point.aliases().collect::<Vec<_>>();

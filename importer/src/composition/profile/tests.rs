@@ -42,9 +42,9 @@ fn owned_runner_overlay_uses_retained_composition_on_cold_and_warm_requests() {
         );
         let symbolic = prefix
             .checked
-            .replay_demand((), &prefix.contract, source, &limits)
+            .replay_demand((), prefix.contract.value(), source, &limits)
             .expect("symbolic demand")
-            .with_trusted_runner(false, &prefix.facade, &prefix.contract)
+            .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
             .expect("owned Runner inputs");
         let request = symbolic
             .request_retained(
@@ -377,7 +377,10 @@ fn downstream_rejects_foreign_profile_with_matching_semantics_before_callbacks()
         first.profile.value().rules_digest(),
         second.profile.value().rules_digest()
     );
-    assert_eq!(first.contract.fingerprint(), second.contract.fingerprint());
+    assert_eq!(
+        first.contract.value().fingerprint(),
+        second.contract.value().fingerprint()
+    );
     assert_eq!(
         first.checked.checked_fingerprint(),
         second.checked.checked_fingerprint()
@@ -684,9 +687,9 @@ fn pair_continuation_combines_promotion_with_render_check() {
         .unwrap();
         let symbolic = prefix
             .checked
-            .replay_demand((), &prefix.contract, source, &limits)
+            .replay_demand((), prefix.contract.value(), source, &limits)
             .unwrap()
-            .with_trusted_runner(false, &prefix.facade, &prefix.contract)
+            .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
             .unwrap();
         let native = crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap();
         let mut owner = crate::supervisor::Owner::new();
@@ -747,7 +750,7 @@ fn pair_request_rejects_arbitrary_runner_before_callbacks() {
     let pair = super::prepare_retained(&adapter, &prefix.profile, &prefix.checked).unwrap();
     let symbolic = prefix
         .checked
-        .replay_demand(Arbitrary, &prefix.contract, source, &limits)
+        .replay_demand(Arbitrary, prefix.contract.value(), source, &limits)
         .unwrap();
     let mut owner = crate::supervisor::Owner::new();
     let native = crate::input::proof::Proof::fixture_runner_harness(&root.0).unwrap();
@@ -805,9 +808,9 @@ fn stale_entries_after_the_check_report_stale() {
     let pair = super::prepare_retained(&adapter, &checked.profile, &checked.checked).unwrap();
     let request = checked
         .checked
-        .replay_demand((), &checked.contract, source, &limits)
+        .replay_demand((), checked.contract.value(), source, &limits)
         .unwrap()
-        .with_trusted_runner(false, &checked.facade, &checked.contract)
+        .with_trusted_runner(false, &checked.facade, checked.contract.value())
         .unwrap()
         .request_retained(native(), pair, owner.revision().unwrap())
         .unwrap();
@@ -845,9 +848,9 @@ fn historical_pair_rejects_drift_at_actual_render_boundary() {
     let pair = super::prepare_retained(&adapter, &prefix.profile, &prefix.checked).unwrap();
     let symbolic = prefix
         .checked
-        .replay_demand((), &prefix.contract, source, &limits)
+        .replay_demand((), prefix.contract.value(), source, &limits)
         .unwrap()
-        .with_trusted_runner(false, &prefix.facade, &prefix.contract)
+        .with_trusted_runner(false, &prefix.facade, prefix.contract.value())
         .unwrap();
     let mut owner = crate::supervisor::Owner::new();
     let request = symbolic

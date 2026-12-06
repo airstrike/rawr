@@ -148,9 +148,10 @@ where
         .and_then(|resolution| extract::from_resolution(resolution, &mut lane, &native, &limits))
         .expect("real facade evidence canonicalizes");
     drop(lane);
-    let contract = graph
+    let fresh = graph
         .classify(&Policy::standard(), &limits)
         .expect("real facade evidence classifies");
+    let contract = fresh.value();
 
     // The supervisor revalidates a DAG request's snapshot sources on disk.
     let entry = match dag {
@@ -251,7 +252,7 @@ where
         }
     }
     let demand = compiler.seal().expect("the complete demand seals");
-    let proof = contract.into_native_proof();
+    let proof = fresh.into_native_proof();
     let profile = rawr_import::profile::Proof::neutral();
     let request = match dag {
         Some(chain) => demand.request_evaluated(

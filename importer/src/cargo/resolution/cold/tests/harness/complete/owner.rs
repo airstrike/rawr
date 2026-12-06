@@ -150,7 +150,7 @@ fn complete_owner_node_reuses_without_children_or_mutating_bundle() {
     let cold_api = cold
         .publish(&limits)
         .expect("current owner publishes the real API");
-    let api_identity = *cold_api.fingerprint().as_bytes();
+    let api_identity = *cold_api.value().fingerprint().as_bytes();
     drop(scope);
     let cold_metrics = cold_metrics.snapshot().unwrap();
     assert_eq!(
@@ -197,7 +197,7 @@ fn complete_owner_node_reuses_without_children_or_mutating_bundle() {
         api_count(&warm_metrics, crate::metrics::NodeEvent::ValidatedHit),
         1
     );
-    assert_eq!(warm_api.fingerprint().as_bytes(), &api_identity);
+    assert_eq!(warm_api.value().fingerprint().as_bytes(), &api_identity);
     assert_eq!(
         snapshot(&bundle),
         before,
@@ -415,8 +415,8 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
         .unwrap();
     prepared.pin_live_last_good().unwrap();
     let api = cold.publish(&limits).unwrap();
-    let api_content = api.node_chain().unwrap().parent().content();
-    let api_semantics = api.semantic_fingerprint();
+    let api_content = api.api_chain().unwrap().parent().content();
+    let api_semantics = api.value().semantic_fingerprint();
     let source = api_source(&limits);
     let adapter = api_adapter();
     let completed = crate::composition::evaluate_retained_semantic(
@@ -510,12 +510,17 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
     )
     .unwrap();
     assert_eq!(
-        completed.contract.raw_graph().semantic_fingerprint(),
+        completed
+            .contract
+            .value()
+            .raw_graph()
+            .semantic_fingerprint(),
         api_semantics
     );
-    let repaired_api_identity = completed.contract.raw_fingerprint();
+    let repaired_api_identity = completed.contract.value().raw_fingerprint();
     assert!(completed
         .contract
+        .value()
         .node_chain()
         .unwrap()
         .parent()
@@ -523,6 +528,7 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
         .contains(repair_action));
     assert!(!completed
         .contract
+        .value()
         .node_chain()
         .unwrap()
         .parent()
@@ -576,12 +582,12 @@ fn protected_owner_rebuild(registry: usize, limits: &Limits) -> Measured {
     assert_eq!(warm.node().content().digest(), repair_content);
     assert_eq!(warm.node().value().completed_identity(), &repair_completion);
     let warm_api = warm.publish(&limits).unwrap();
-    assert_eq!(warm_api.fingerprint(), repaired_api_identity);
+    assert_eq!(warm_api.value().fingerprint(), repaired_api_identity);
     assert_eq!(
-        warm_api.node_chain().unwrap().parent().content(),
+        warm_api.api_chain().unwrap().parent().content(),
         api_content
     );
-    assert_eq!(warm_api.semantic_fingerprint(), api_semantics);
+    assert_eq!(warm_api.value().semantic_fingerprint(), api_semantics);
     let recorder = crate::metrics::recorder::Recorder::transform_at(100_000, 1).unwrap();
     let scope = recorder.scope().unwrap();
     let completed = crate::composition::evaluate_retained_semantic(
@@ -1149,19 +1155,19 @@ fn derived_suffix(
         checked,
     } = completed;
     assert_eq!(
-        contract.raw_fingerprint(),
+        contract.value().raw_fingerprint(),
         profile.value().graph_fingerprint(),
         "profile is rebound to the exact current API"
     );
     let generated =
         crate::composition::profile::prepare_retained(adapter, &profile, &checked).unwrap();
     let symbolic = checked
-        .replay_demand((), &contract, source, limits)
+        .replay_demand((), contract.value(), source, limits)
         .unwrap()
-        .with_trusted_runner(false, &facade, &contract)
+        .with_trusted_runner(false, &facade, contract.value())
         .unwrap();
     let contents = [
-        contract.node_chain().unwrap().parent().content(),
+        contract.value().node_chain().unwrap().parent().content(),
         profile.chain().parent().content(),
         facade.node_chain().parent().content(),
         owned_identity(&checked.product).1,
@@ -1169,7 +1175,7 @@ fn derived_suffix(
         owned_identity(&generated.generated).1,
     ];
     let actions = [
-        contract.node_chain().unwrap().parent().action(),
+        contract.value().node_chain().unwrap().parent().action(),
         profile.chain().parent().action(),
         facade.node_chain().parent().action(),
         owned_identity(&checked.product).0,
@@ -1177,7 +1183,7 @@ fn derived_suffix(
         owned_identity(&generated.generated).0,
     ];
     let mut semantic = [[0; 32]; 8];
-    semantic[0] = *contract.fingerprint().as_bytes();
+    semantic[0] = *contract.value().fingerprint().as_bytes();
     semantic[1] = *profile.value().rules_digest();
     semantic[2] = checked.checked_fingerprint();
     semantic[3] = *generated.demand_digest();
@@ -1185,15 +1191,16 @@ fn derived_suffix(
     drop(scope);
     // Ordinary callbacks can observe exact identity even when the separately
     // audited source path reuses all of its semantic products.
-    let observed_raw = *contract.raw_fingerprint().as_bytes();
+    let observed_raw = *contract.value().raw_fingerprint().as_bytes();
     let ordinary = crate::checked::evaluate(&contract, &profile, &facade, source, || {
         Ok::<_, ()>((
             contract
+                .value()
                 .compiler((), source, limits)
                 .unwrap()
                 .seal()
                 .unwrap(),
-            RawChecked(*contract.raw_fingerprint().as_bytes()),
+            RawChecked(*contract.value().raw_fingerprint().as_bytes()),
         ))
     })
     .unwrap();
@@ -1509,8 +1516,8 @@ fn retained_api_composes_actual_owner_then_reuses_without_children() {
         )
         .unwrap();
         assert_eq!(
-            warm.contract.fingerprint(),
-            completed.contract.fingerprint()
+            warm.contract.value().fingerprint(),
+            completed.contract.value().fingerprint()
         );
         assert_eq!(
             warm.checked.checked_payload(),
@@ -1593,9 +1600,9 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
     )
     .unwrap();
     let cold = checked
-        .replay_demand((), &contract, source, &limits)
+        .replay_demand((), contract.value(), source, &limits)
         .unwrap()
-        .with_trusted_runner(true, &facade, &contract)
+        .with_trusted_runner(true, &facade, contract.value())
         .unwrap();
     crate::composition::record_resolved(&contract, &cold, &adapter, &policy).unwrap();
     let plans = serde_json::to_vec(cold.adapter_plans()).unwrap();
@@ -1729,9 +1736,9 @@ fn a_forged_stale_profile_entry_panics_in_the_warm_launch() {
     let completed = complete(retain(request, script));
     let cold = completed
         .checked
-        .replay_demand((), &completed.contract, source, &limits)
+        .replay_demand((), completed.contract.value(), source, &limits)
         .unwrap()
-        .with_trusted_runner(true, &completed.facade, &completed.contract)
+        .with_trusted_runner(true, &completed.facade, completed.contract.value())
         .unwrap();
     crate::composition::record_resolved(&completed.contract, &cold, &adapter, &policy).unwrap();
     drop((completed, cold));

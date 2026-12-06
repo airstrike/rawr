@@ -27,7 +27,7 @@ fn facade_graph() -> &'static rawr_import::api::Graph<rawr_import::api::Extracte
     // It holds read sets, whose validators stay on the thread that made
     // them, so each test thread makes its own, once.
     thread_local! {
-        static GRAPH: &'static rawr_import::api::Graph<rawr_import::api::Extracted> = {
+        static GRAPH: &'static rawr_import::api::Fresh = {
             let value = {
                 let fixture_digest_oracle = fixture_digests();
                 let root = std::env::temp_dir().join(format!(
@@ -57,7 +57,7 @@ fn facade_graph() -> &'static rawr_import::api::Graph<rawr_import::api::Extracte
             Box::leak(Box::new(value))
         };
     }
-    GRAPH.with(|value| *value)
+    GRAPH.with(|value| value.value())
 }
 
 #[test]
@@ -205,6 +205,7 @@ fn cross_package_support_and_duplicate_aliases_capture_once() {
 fn type_constants_schedule_exact_named_alias_identities() {
     let mut lane = crate::shared::lane();
     let graph = constant_graph(&mut lane).expect("the pinned type-constant fixture canonicalizes");
+    let graph = graph.into_value();
 
     assert_projected_constant_alias(&graph, "projected_array", 0);
     assert_projected_constant_alias(&graph, "second_projected_array", 1);
@@ -467,6 +468,7 @@ fn duplicate_crate_names_keep_distinct_artifact_and_compiler_identities() {
             rawr_import::extract::from_resolution(resolution, &mut lane, &native, &limits)
         })
         .expect("both same-name metadata artifacts canonicalize");
+    let graph = graph.into_value();
 
     assert!(imported(&graph, "duplicates", &["VersionOne"]));
     assert!(imported(&graph, "duplicates", &["VersionTwo"]));
@@ -1538,7 +1540,7 @@ fn imported<P: rawr_import::api::Phase>(
 
 fn constant_graph(
     lane: &mut rawr_import::cargo::Lane,
-) -> rawr_import::Result<rawr_import::api::Graph<rawr_import::api::Extracted>> {
+) -> rawr_import::Result<rawr_import::api::Fresh> {
     let root = std::env::temp_dir().join(format!(
         "rawr-constant-{}-{}",
         std::process::id(),

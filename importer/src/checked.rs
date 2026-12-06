@@ -26,7 +26,7 @@ pub enum Evaluation<E> {
 
 /// Evaluate or replay one exact checked-application node.
 pub fn evaluate<B, C, E>(
-    contract: &crate::Contract<crate::Classified>,
+    fresh: &crate::api::Fresh<crate::Contract<crate::Classified>>,
     evaluated: &node::Evaluated<crate::profile::Contract>,
     facade: &crate::surface::facade::Cached,
     snapshot: crate::surface::Snapshot,
@@ -35,11 +35,12 @@ pub fn evaluate<B, C, E>(
 where
     C: crate::profile::Checked,
 {
+    let contract = fresh.value();
     let profile = evaluated.value();
     let profile_parent = evaluated.chain();
     let observations = contract
         .raw_graph()
-        .callback_observations(contract.raw_graph().freshness_fingerprint());
+        .callback_observations(fresh.freshness_fingerprint());
     let authority = authority(
         contract.fingerprint(),
         contract.raw_fingerprint(),
@@ -595,7 +596,7 @@ mod tests {
             Some(
                 &contract
                     .raw_graph()
-                    .callback_observations(contract.raw_graph().freshness_fingerprint()),
+                    .callback_observations(crate::input::proof::Proof::fixture().fingerprint()),
             ),
         )
         .expect("owned checked identity prepares");
@@ -609,7 +610,7 @@ mod tests {
         expected.extend_from_slice(
             &contract
                 .raw_graph()
-                .callback_observations(contract.raw_graph().freshness_fingerprint()),
+                .callback_observations(crate::input::proof::Proof::fixture().fingerprint()),
         );
         assert_eq!(authority, expected);
         let mut foreign = *profile.graph_fingerprint().as_bytes();
@@ -711,26 +712,26 @@ mod tests {
         .expect("the checked DAG context seals");
         let parent =
             crate::node::Chain::fixture(context).expect("the checked DAG fixture parent validates");
-        let graph = crate::test_fixture::graph().with_node_chain_for_test(parent);
+        let graph = crate::api::Fresh::fixture(crate::test_fixture::graph(), Some(parent));
         let profile = crate::profile::cached::classify(&Definition, &graph)
             .expect("the checked profile classifies");
         let contract = graph
             .classify(&crate::classify::Policy::standard(), &limits)
             .expect("the checked generic contract classifies");
-        let facade = crate::surface::facade::Plan::encode_cached(&contract)
+        let facade = crate::surface::facade::Plan::encode_cached(contract.value())
             .expect("the checked facade seals");
         let source = snapshot(&limits);
         let executions = AtomicUsize::new(0);
 
         let evaluate = || {
             executions.fetch_add(1, Ordering::Relaxed);
-            Ok::<_, ()>((demand(&contract, source, &limits), Checked))
+            Ok::<_, ()>((demand(contract.value(), source, &limits), Checked))
         };
         let cold_started = Instant::now();
         let cold: Cached = super::evaluate(&contract, &profile, &facade, source, evaluate)
             .expect("the cold checked node publishes");
         let cold_demand = cold
-            .replay_demand((), &contract, source, &limits)
+            .replay_demand((), contract.value(), source, &limits)
             .expect("the cold checked demand replays");
         let cold_elapsed = cold_started.elapsed();
         assert_eq!(cold.checked_fingerprint(), [0x63; 32]);
@@ -739,11 +740,11 @@ mod tests {
         let warm_started = Instant::now();
         let warm: Cached = super::evaluate(&contract, &profile, &facade, source, || {
             executions.fetch_add(1, Ordering::Relaxed);
-            Ok::<_, ()>((demand(&contract, source, &limits), Checked))
+            Ok::<_, ()>((demand(contract.value(), source, &limits), Checked))
         })
         .expect("the warm checked node validates");
         let warm_demand = warm
-            .replay_demand((), &contract, source, &limits)
+            .replay_demand((), contract.value(), source, &limits)
             .expect("the warm checked demand replays");
         let warm_elapsed = warm_started.elapsed();
         assert_eq!(executions.load(Ordering::Relaxed), 1);

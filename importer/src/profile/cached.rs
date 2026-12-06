@@ -33,15 +33,15 @@ const fn schema_under(revision: u32, formats: [u32; 4]) -> u32 {
 #[cfg(test)]
 pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
     definition: &D,
-    graph: &crate::api::Graph<crate::api::Extracted>,
+    fresh: &crate::api::Fresh,
 ) -> Result<node::Evaluated<super::Contract>, Error> {
-    let parent = graph
-        .node_chain()
-        .cloned()
+    let graph = fresh.value();
+    let parent = fresh
+        .api_chain()
         .expect("the cached profile's graph has no node");
     let identity = definition.identity();
     let version = definition.version();
-    let observations = graph.callback_observations(graph.freshness_fingerprint());
+    let observations = graph.callback_observations(fresh.freshness_fingerprint());
     let authority = authority(identity, version, Some(&observations))?;
     let product = parent
         .direct::<Product>(&authority, || {
@@ -55,7 +55,7 @@ pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
         .value()
         .replay(identity, version, graph)
         .map_err(Error::fresh)?;
-    Ok(node::Evaluated::child(&parent, &product, contract))
+    Ok(node::Evaluated::child(parent, &product, contract))
 }
 
 pub(crate) fn authority(

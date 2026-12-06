@@ -117,7 +117,7 @@ pub(super) fn graph(
     root: &Path,
     calls: &Arc<AtomicUsize>,
     limits: &crate::cargo::Limits,
-) -> crate::api::Graph<crate::api::Extracted> {
+) -> crate::api::Fresh {
     graph_with_change(
         root,
         calls,
@@ -131,7 +131,7 @@ pub(super) fn graph_with_change(
     calls: &Arc<AtomicUsize>,
     changed: Arc<std::sync::atomic::AtomicBool>,
     limits: &crate::cargo::Limits,
-) -> crate::api::Graph<crate::api::Extracted> {
+) -> crate::api::Fresh {
     let cargo_home = root.join("cargo-home");
     let context = crate::context::Context::capture(
         root,
@@ -167,7 +167,7 @@ pub(super) fn graph_with_change(
         crate::node::read_set::Retention::from_validated(&api, None).expect("API retention");
     let chain = crate::node::Chain::validated_retained(context, &api, retained)
         .expect("retained API chain");
-    crate::test_fixture::graph().with_node_chain_for_test(chain)
+    crate::api::Fresh::fixture(crate::test_fixture::graph(), Some(chain))
 }
 
 pub(super) fn snapshot(limits: &crate::cargo::Limits) -> crate::surface::Snapshot {
@@ -223,7 +223,7 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
         if has_generic {
             let contract = seed.classify(&policy, &limits).expect("seed generic");
             if has_facade {
-                crate::surface::facade::Plan::encode_cached(&contract).expect("seed facade");
+                crate::surface::facade::Plan::encode_cached(contract.value()).expect("seed facade");
             }
         } else {
             drop(seed);
@@ -279,7 +279,10 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             1,
             "warm checked hit does not compile source"
         );
-        assert_eq!(cold.contract.fingerprint(), warm.contract.fingerprint());
+        assert_eq!(
+            cold.contract.value().fingerprint(),
+            warm.contract.value().fingerprint()
+        );
         assert_eq!(
             cold.profile.value().rules_digest(),
             warm.profile.value().rules_digest()
@@ -293,7 +296,7 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             warm.checked.checked_payload()
         );
         warm.checked
-            .replay_demand((), &warm.contract, source, &limits)
+            .replay_demand((), warm.contract.value(), source, &limits)
             .expect("warm symbolic demand replays");
         let mut edit = crate::surface::Snapshot::builder(&limits);
         edit.entry("/fixture/Cargo.toml").expect("edited entry");
@@ -328,14 +331,17 @@ fn connected_prefix_reuses_warm_receipts_without_mutable_union_or_source_work() 
             witnesses.load(Ordering::Relaxed) > 0,
             "actual source miss preserves mutable parent validation"
         );
-        assert_eq!(edited.contract.fingerprint(), warm.contract.fingerprint());
+        assert_eq!(
+            edited.contract.value().fingerprint(),
+            warm.contract.value().fingerprint()
+        );
         assert_eq!(
             edited.profile.value().rules_digest(),
             warm.profile.value().rules_digest()
         );
         edited
             .checked
-            .replay_demand((), &edited.contract, edited_source, &limits)
+            .replay_demand((), edited.contract.value(), edited_source, &limits)
             .expect("edited symbolic demand replays");
     }
 }
