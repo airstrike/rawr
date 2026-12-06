@@ -161,7 +161,7 @@ mod wide;
 #[cfg(all(test, feature = "rust-import"))]
 mod collected_tests;
 mod compare;
-#[cfg(test)]
+#[cfg(all(test, feature = "rust-import"))]
 mod divergence_tests;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
