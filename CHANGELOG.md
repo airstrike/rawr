@@ -5,6 +5,10 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 ## Unreleased
 
 - The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors.
+- The commit hook lints only the packages a commit can affect, so a one-file commit's Clippy takes 9-14 s instead of 16-20 s. (#2707)
+- rawr is five crates (rawr-runtime, rawr-resolve, rawr-lower, rawr-package and rawr) plus two leaf crates, and generated runners name them directly. An edit rebuilds its own crate and those above it, and a runner's runtime rebuild on a development machine is incremental. (#2709, #2708)
+- rawr-import is four crates and the driver's package: a pipeline edit no longer makes a new host or rebuilds a runner's runtime, a pipeline edit's local install takes about 12 s and a generator edit's about 10 s, and a generator edit made without a version bump still gives runners new keys. (#2710)
+- A project whose Rust side can't be laid out (a file error, an island refusal, a Rust module with no package) now reports that error and keeps its remembered crate demand, instead of discarding the demand first. (#2718)
 
 ## 0.5.24 (2026-11-27)
 

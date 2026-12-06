@@ -1,6 +1,6 @@
 {
   "$schema": "schema/gantt.schema.json",
-  "updated": "2026-12-05",
+  "updated": "2026-12-06",
   "version": "0.5.24",
   "examples": {
     "running": 55,
@@ -147,13 +147,13 @@
     {
       "id": "rebuilds",
       "title": "Fast rebuilds",
-      "subtitle": "An edit to rawr rebuilds its own crate and those above it, in 30 s or less",
-      "open": true,
+      "subtitle": "An edit rebuilds its own crate and those above it, in 30 s or less except a rawr-lower edit (about 45 s, D1185)",
+      "open": false,
       "rows": [
-        {"id":"scoped-hook","name":"The commit hook checks what a commit changes","start":100,"size":1,"state":"now","note":"","issues":[2707]},
-        {"id":"embedded-sources","name":"rawr-import stops embedding rawr's sources","start":100,"size":1,"state":"next","note":"","issues":[2708]},
-        {"id":"crate-split","name":"rawr in layered crates","start":101,"size":8,"state":"next","note":"rawr-runtime, rawr-resolve, rawr-lower, rawr-package and a thin rawr","issues":[2709]},
-        {"id":"importer-split","name":"rawr-import in layered crates","start":101,"size":6,"state":"now","note":"identity, vocabulary, model, the pipeline and the generator, with the driver as its own package","issues":[2710]}
+        {"id":"scoped-hook","name":"The commit hook checks what a commit changes","start":100,"size":1,"state":"done","note":"","issues":[2707]},
+        {"id":"embedded-sources","name":"rawr-import stops embedding rawr's sources","start":100,"size":1,"state":"done","note":"","issues":[2708]},
+        {"id":"crate-split","name":"rawr in layered crates","start":101,"size":8,"state":"done","note":"rawr-runtime, rawr-resolve, rawr-lower, rawr-package and a thin rawr; a rawr-lower edit stays at about 45 s (D1185)","issues":[2709]},
+        {"id":"importer-split","name":"rawr-import in layered crates","start":101,"size":6,"state":"done","note":"vocabulary, model, the pipeline and the generator, with the driver as its own package; importer edits rebuild in 10-13 s","issues":[2710]}
       ]
     },
     {
