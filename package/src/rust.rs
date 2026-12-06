@@ -1057,7 +1057,7 @@ fn opened_crates(
             .map(|package| {
                 let file = destination
                     .join(package.directory.strip_prefix(&root).ok()?)
-                    .join(rawr_import::cargo::unit::PIN_FILE);
+                    .join(rawr_location::canonical::PIN_FILE);
                 Some((file, pin(package, lock.as_deref())?))
             })
             .collect::<Option<Vec<_>>>();
@@ -1088,7 +1088,7 @@ fn opened_crates(
             if let Some(pin) = pin(&package, lock.as_deref()) {
                 let file = destination
                     .join(relative)
-                    .join(rawr_import::cargo::unit::PIN_FILE);
+                    .join(rawr_location::canonical::PIN_FILE);
                 if std::fs::read_to_string(&file).ok().as_deref() != Some(pin.as_str()) {
                     std::fs::write(&file, &pin).map_err(io)?;
                 }

@@ -257,10 +257,6 @@ pub(crate) struct Package {
     pinned: Option<Arc<str>>,
 }
 
-/// The file a canonical copy's package directory holds its pin in: the
-/// copy's format and the original's checksum or commit (D1126.1).
-pub const PIN_FILE: &str = ".rawr-pinned";
-
 /// The pin of the path package at `directory`, rawr's canonical copy of a
 /// registry or git package, read once per directory and process: the copy
 /// is written once under rawr's home and never changes under its pin.
@@ -273,7 +269,7 @@ pub(crate) fn pin(directory: &Path) -> Option<Arc<str>> {
     if let Some(known) = pins.lock().ok()?.get(directory) {
         return known.clone();
     }
-    let read = std::fs::read_to_string(directory.join(PIN_FILE))
+    let read = std::fs::read_to_string(directory.join(rawr_location::canonical::PIN_FILE))
         .ok()
         .map(|text| Arc::from(text.trim()))
         .filter(|text: &Arc<str>| !text.is_empty());
