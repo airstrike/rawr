@@ -315,7 +315,7 @@ impl Role {
     /// The stable canonical role spelling used by content identities.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Library => "library",
+            Self::Library => crate::api::LIBRARY,
             Self::Runtime => "runtime",
             Self::Compiler => "compiler",
         }

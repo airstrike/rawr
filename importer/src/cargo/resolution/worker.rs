@@ -395,7 +395,7 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                             Vec::new(),
                             Vec::new(),
                             Vec::new(),
-                            &mut allocation,
+                            &mut crate::api::Account::new(),
                         )
                         .map_err(crate::Error::from)
                     },

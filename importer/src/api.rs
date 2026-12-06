@@ -9,6 +9,7 @@ use sha2::{Digest as _, Sha256};
 #[cfg(feature = "rustc-driver")]
 use crate::cargo::{self, unit};
 
+mod account;
 pub(crate) mod decode;
 mod error;
 pub(crate) mod frame;
@@ -36,7 +37,10 @@ pub mod retained;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod schema;
 
+pub use account::Account;
 pub use error::Error;
+#[cfg(not(target_arch = "wasm32"))]
+pub use semantic::Home;
 
 /// What the API graph's own transformations give.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -596,6 +600,10 @@ pub struct Context {
     selections: Box<[Selection]>,
 }
 
+/// What a selection's roles name a library by: the selections whose
+/// package ids an API's meaning keeps whole (`semantic`).
+pub const LIBRARY: &str = "library";
+
 #[derive(Deserialize, Serialize)]
 struct Selection {
     alias: Box<str>,
@@ -972,6 +980,7 @@ impl Graph<Captured> {
         context: &Context,
         invocations: Vec<Invocation>,
         limits: &cargo::Limits,
+        home: &semantic::Home,
         allocation: &mut crate::extract::Allocation,
     ) -> crate::Result<Self> {
         // The scan folds the targets it crossed into this canonical
@@ -992,23 +1001,27 @@ impl Graph<Captured> {
             }
             .into());
         }
-        let (canonical, schema) = semantic::current(&sections, context, &invocations, allocation)?;
+        let (canonical, schema) = allocation
+            .lend(|account| semantic::current(&sections, context, &invocations, account))?;
         let head = frame::Head::of(&canonical, schema, context, &invocations);
-        let graph = Self::seal_canonical(
-            invocations,
-            selected.definitions,
-            selected.exports,
-            selected.implementations,
-            selected.scalar_predicate_proofs,
-            selected.support,
-            selected.anonymous,
-            selected.index,
-            canonical,
-            Semantic::Replayed(semantic::Home::current().fingerprint([&stored.canonical[..]])),
-            selected.universe,
-            head,
-            allocation,
-        )?;
+        let graph = allocation.lend(|account| {
+            Self::seal_canonical(
+                invocations,
+                selected.definitions,
+                selected.exports,
+                selected.implementations,
+                selected.scalar_predicate_proofs,
+                selected.support,
+                selected.anonymous,
+                selected.index,
+                canonical,
+                Semantic::Replayed(home.fingerprint([&stored.canonical[..]])),
+                selected.universe,
+                head,
+                home,
+                account,
+            )
+        })?;
         if graph.selected_usage()? != stored.selected_usage {
             return Err(Error::Extraction {
                 code: "stored-api-ownership",
@@ -1033,7 +1046,7 @@ impl Graph<Captured> {
         scalar_predicate_proofs: Vec<model::ScalarPredicateProof>,
         support: Vec<ledger::Support>,
         anonymous: Vec<ledger::AnonymousImport>,
-        allocation: &mut crate::extract::Allocation,
+        account: &mut Account,
     ) -> Result<Self> {
         let encoding = |error: serde_json::Error| Error::Extraction {
             code: "canonical-encoding",
@@ -1057,7 +1070,7 @@ impl Graph<Captured> {
         tables
             .close(&keyed::Tables::default(), &mut canonical)
             .map_err(encoding)?;
-        semantic::admit(canonical.len(), allocation)?;
+        semantic::admit(canonical.len(), account)?;
         let head = frame::Head::of(&canonical, None, context, &invocations);
         let (semantic, _) = tables.write(|| {
             semantic::encode_once(&Canonical {
@@ -1075,7 +1088,7 @@ impl Graph<Captured> {
         tables
             .close(&keyed::Tables::default(), &mut semantic)
             .map_err(encoding)?;
-        semantic::admit(semantic.len(), allocation)?;
+        semantic::admit(semantic.len(), account)?;
         let places = Arc::new(selected::Places::whole(
             tables,
             definitions.len(),
@@ -1095,7 +1108,8 @@ impl Graph<Captured> {
             Semantic::Captured { semantic, places },
             context.resolution_universe(),
             head,
-            allocation,
+            &semantic::Home::none(),
+            account,
         )
     }
 
@@ -1115,7 +1129,8 @@ impl Graph<Captured> {
         anonymous: Arc<[ledger::AnonymousImport]>,
         index: Arc<[ledger::Index]>,
         raw: Raw,
-        allocation: &mut crate::extract::Allocation,
+        home: &semantic::Home,
+        account: &mut Account,
     ) -> Result<Self> {
         let Raw {
             canonical,
@@ -1137,7 +1152,8 @@ impl Graph<Captured> {
             Semantic::Captured { semantic, places },
             universe,
             head,
-            allocation,
+            home,
+            account,
         )
     }
 
@@ -1155,12 +1171,13 @@ impl Graph<Captured> {
         semantic: Semantic,
         universe: Option<[u8; 32]>,
         head: Option<frame::Head>,
-        allocation: &mut crate::extract::Allocation,
+        home: &semantic::Home,
+        account: &mut Account,
     ) -> Result<Self> {
         let semantic_fingerprint = match &semantic {
             Semantic::Captured {
                 semantic: bytes, ..
-            } => semantic::Home::current().fingerprint([bytes.as_slice()]),
+            } => home.fingerprint([bytes.as_slice()]),
             Semantic::Replayed(fingerprint) => *fingerprint,
         };
         let fingerprint = Fingerprint(Sha256::digest(&canonical).into());
@@ -1184,16 +1201,16 @@ impl Graph<Captured> {
             phase: std::marker::PhantomData,
             lookup: Arc::default(),
         };
-        graph.validate_cardinality(allocation)?;
+        graph.validate_cardinality(account)?;
         if let Semantic::Captured {
             semantic: canonical,
             places,
         } = semantic
         {
             // The selected ledger is stored as node content; its size is
-            // recorded on `allocation`, never refused.
+            // recorded on `account`, never refused.
             let selected = places.encode(&graph)?;
-            semantic::admit(selected.len(), allocation)?;
+            semantic::admit(selected.len(), account)?;
             let selected_usage = graph.selected_usage()?;
             let stored = stored(canonical, selected.len(), selected_usage, |output| {
                 output.extend_from_slice(&selected);
@@ -1201,7 +1218,7 @@ impl Graph<Captured> {
             })?;
             graph.stored = Some(stored);
         }
-        let (items, bytes) = allocation.usage();
+        let (items, bytes) = account.usage();
         graph.transaction = Usage { items, bytes };
         graph.retained = graph
             .recount_retained()
@@ -1211,7 +1228,7 @@ impl Graph<Captured> {
                 actual: usize::MAX,
             })?
             .usage();
-        allocation.validate_retained()?;
+        account.admit()?;
         Ok(graph)
     }
 
@@ -1241,14 +1258,14 @@ impl Graph<Captured> {
         }
     }
 
-    fn validate_cardinality(&self, allocation: &mut crate::extract::Allocation) -> Result<()> {
+    fn validate_cardinality(&self, account: &mut Account) -> Result<()> {
         let mut invocations = Vec::new();
-        allocation.temporary_conversions(self.invocations.len());
-        allocation.reserve(&mut invocations, self.invocations.len())?;
+        account.temporary_conversions(self.invocations.len());
+        account.reserve(&mut invocations, self.invocations.len())?;
         for invocation in self.invocations.iter() {
             invocations.push(invocation.unit_key.as_ref());
         }
-        allocation.sort_keys(invocations.len());
+        account.sort_keys(invocations.len());
         invocations.sort_unstable();
         if invocations.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Error::Extraction {
@@ -1267,12 +1284,12 @@ impl Graph<Captured> {
             });
         }
         let mut paths = Vec::new();
-        allocation.temporary_conversions(self.exports.len());
-        allocation.reserve(&mut paths, self.exports.len())?;
+        account.temporary_conversions(self.exports.len());
+        account.reserve(&mut paths, self.exports.len())?;
         for path in self.exports.iter() {
             paths.push(path.key());
         }
-        allocation.sort_keys(paths.len());
+        account.sort_keys(paths.len());
         paths.sort_unstable();
         if paths.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Error::Extraction {
@@ -1313,12 +1330,12 @@ impl Graph<Captured> {
             }
         }
         let mut support = Vec::new();
-        allocation.temporary_conversions(self.support.len());
-        allocation.reserve(&mut support, self.support.len())?;
+        account.temporary_conversions(self.support.len());
+        account.reserve(&mut support, self.support.len())?;
         for outcome in self.support.iter() {
             support.push((outcome.id(), outcome.provenance(), outcome.role()));
         }
-        allocation.sort_keys(support.len());
+        account.sort_keys(support.len());
         support.sort_unstable();
         if support.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Error::Extraction {
@@ -2018,6 +2035,7 @@ mod selected_preflight {
                 &Context::fixture(),
                 Vec::new(),
                 &limits,
+                &super::semantic::Home::none(),
                 &mut allocation,
             )
             .err()
@@ -2040,11 +2058,11 @@ mod selected_preflight {
 
 #[cfg(test)]
 mod tests {
+    use super::Account;
     use super::Error;
     use super::{retains_support_provenance, Artifact, Context, Graph, Invocation};
     use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
     use crate::api::ledger::{Support, SupportRole};
-    use crate::extract::Allocation;
 
     fn invocation(unit_key: &str) -> Invocation {
         Invocation::new(
@@ -2097,7 +2115,7 @@ mod tests {
 
     fn seal_with_context(
         context: &Context,
-        allocation: &mut Allocation,
+        allocation: &mut Account,
     ) -> super::Result<Graph<super::Captured>> {
         Graph::seal(
             context,
@@ -2112,14 +2130,14 @@ mod tests {
         )
     }
 
-    fn seal(allocation: &mut Allocation) -> super::Result<Graph<super::Captured>> {
+    fn seal(allocation: &mut Account) -> super::Result<Graph<super::Captured>> {
         seal_with_context(&Context::fixture(), allocation)
     }
 
     /// A graph an owner keeps is shared with each save, never copied (#1822).
     #[test]
     fn a_shared_graph_copies_no_ledger() {
-        let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut allocation = Account::new();
         let graph = seal(&mut allocation).expect("graph seals");
         let shared = graph.share();
         assert!(std::sync::Arc::ptr_eq(
@@ -2142,7 +2160,7 @@ mod tests {
             invocation.artifact.crate_hash = "another-crate-hash".into();
             invocation
         };
-        let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut allocation = Account::new();
         let kept = seal(&mut allocation).expect("graph seals");
         let invocations = vec![rebuilt("unit-a"), rebuilt("unit-b")];
         let sealed = Graph::seal(
@@ -2154,11 +2172,16 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            &mut Allocation::with_limits(usize::MAX, usize::MAX),
+            &mut Account::new(),
         )
         .expect("the new build's graph seals");
         let framed = kept
-            .framed(&Context::fixture(), invocations, &mut allocation)
+            .framed(
+                &Context::fixture(),
+                invocations,
+                &super::semantic::Home::none(),
+                &mut allocation,
+            )
             .expect("framing fits")
             .expect("the same API frames");
         assert_ne!(framed.fingerprint(), kept.fingerprint());
@@ -2172,26 +2195,31 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&framed.lookup, &kept.lookup));
         let other = vec![invocation("unit-a"), invocation("unit-c")];
         assert!(kept
-            .framed(&Context::fixture(), other, &mut allocation)
+            .framed(
+                &Context::fixture(),
+                other,
+                &super::semantic::Home::none(),
+                &mut allocation,
+            )
             .expect("framing fits")
             .is_none());
     }
 
     #[test]
     fn cross_universe_context_changes_api_fingerprint() {
-        let mut first_allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut first_allocation = Account::new();
         let first = seal_with_context(
             &Context::fixture_with_universe_proof(Some([1; 32]), Some([3; 32])),
             &mut first_allocation,
         )
         .expect("first universe graph seals");
-        let mut second_allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut second_allocation = Account::new();
         let second = seal_with_context(
             &Context::fixture_with_universe_proof(Some([1; 32]), Some([4; 32])),
             &mut second_allocation,
         )
         .expect("changed completed proof graph seals");
-        let mut third_allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut third_allocation = Account::new();
         let third = seal_with_context(
             &Context::fixture_with_universe_proof(Some([2; 32]), Some([4; 32])),
             &mut third_allocation,
@@ -2211,7 +2239,7 @@ mod tests {
             b"{\"context\":{\"resolution_universe\":\"fixture\"}}".to_vec(),
             Some(expected),
         );
-        let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut allocation = Account::new();
         let captured = Graph::seal_with_raw(
             vec![invocation("unit-a"), invocation("unit-b")],
             std::sync::Arc::default(),
@@ -2222,6 +2250,7 @@ mod tests {
             std::sync::Arc::default(),
             std::sync::Arc::default(),
             raw,
+            &super::semantic::Home::none(),
             &mut allocation,
         )
         .expect("raw canonical graph seals with its context universe");
@@ -2233,10 +2262,10 @@ mod tests {
 
     #[test]
     fn retained_graph_usage_is_history_independent_and_recounted() {
-        let mut first = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut first = Account::new();
         let first = seal(&mut first).expect("the first graph seals");
 
-        let mut second = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut second = Account::new();
         second.items(17).expect("history item charge fits");
         second.bytes(19).expect("history byte charge fits");
         let second = seal(&mut second).expect("the second graph seals");
@@ -2258,7 +2287,7 @@ mod tests {
 
     #[test]
     fn retained_graph_categories_are_scalar_exact_and_allocation_free() {
-        let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut allocation = Account::new();
         let graph = seal(&mut allocation).expect("the retained graph is measured");
         let evidence = graph
             .retained_evidence()
@@ -2274,7 +2303,7 @@ mod tests {
 
     #[test]
     fn duplicate_invocation_cardinality_rejects_without_a_tree_allocation() {
-        let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut allocation = Account::new();
         let result = Graph::seal(
             &Context::fixture(),
             vec![invocation("duplicate"), invocation("duplicate")],

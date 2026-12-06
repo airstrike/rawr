@@ -211,7 +211,11 @@ pub(crate) fn materialize_owner(
     // this build's invocations, which the handshakes name.
     if let api::retained::Basis::Kept { graph, .. } = basis {
         let invocations = capture.invocations()?;
-        if let Some(framed) = graph.framed(&context, invocations, capture.allocation_mut())? {
+        let home = crate::store::api_home();
+        if let Some(framed) = capture
+            .allocation_mut()
+            .lend(|account| graph.framed(&context, invocations, &home, account))?
+        {
             crate::progress::framed_graph();
             return Ok(framed);
         }
@@ -1328,9 +1332,11 @@ impl PendingSupport {
     }
 }
 
+/// Extraction's account: the model's accounting core ([`api::Account`]),
+/// which the graph's own transformations charge, with the limits it was
+/// opened under and the counters the evidence lane reads.
 pub(crate) struct Allocation {
-    items: usize,
-    bytes: usize,
+    account: api::Account,
     item_limit: usize,
     byte_limit: usize,
     string_limit: usize,
@@ -1339,9 +1345,6 @@ pub(crate) struct Allocation {
     captured_document_nodes: usize,
     evidence: Option<EvidenceCounters>,
     evidence_category: EvidenceCategory,
-    /// Set only by genuine allocation failure or checked-arithmetic overflow;
-    /// a latched account does no further work.
-    refused: bool,
 }
 
 const EVIDENCE_CATEGORY_COUNT: usize = 6;
@@ -1430,8 +1433,7 @@ impl EvidenceCounters {
 impl Allocation {
     pub(crate) fn new(limits: &cargo::Limits) -> Self {
         Self {
-            items: 0,
-            bytes: 0,
+            account: api::Account::new(),
             item_limit: limits.canonical_items,
             byte_limit: limits.canonical_bytes,
             string_limit: limits.string_bytes,
@@ -1440,15 +1442,13 @@ impl Allocation {
             captured_document_nodes: 0,
             evidence: None,
             evidence_category: EvidenceCategory::Entry,
-            refused: false,
         }
     }
 
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn with_limits(item_limit: usize, byte_limit: usize) -> Self {
         Self {
-            items: 0,
-            bytes: 0,
+            account: api::Account::new(),
             item_limit,
             byte_limit,
             string_limit: byte_limit,
@@ -1457,34 +1457,58 @@ impl Allocation {
             captured_document_nodes: 0,
             evidence: None,
             evidence_category: EvidenceCategory::Entry,
-            refused: false,
         }
     }
 
     pub(crate) const fn usage(&self) -> (usize, usize) {
-        (self.items, self.bytes)
+        self.account.usage()
     }
 
     /// Whether a genuine failure has latched this account.
     #[cfg_attr(not(test), allow(dead_code, reason = "latch inspection"))]
     pub(crate) const fn is_refused(&self) -> bool {
-        self.refused
+        self.account.is_refused()
     }
 
     /// A latched account does no further work.
-    fn check(&self) -> api::Result<()> {
-        if self.refused {
-            Err(refused_account())
-        } else {
-            Ok(())
-        }
+    const fn check(&self) -> api::Result<()> {
+        self.account.admit()
     }
 
     /// Latch this account on a genuine failure (test-only cause injection).
     #[cfg(any(test, feature = "test-fixtures"))]
     #[cfg_attr(not(test), allow(dead_code, reason = "test cause injection"))]
     pub(crate) fn refuse(&mut self) {
-        self.refused = true;
+        self.account.refuse();
+    }
+
+    /// Lend the accounting core to a model transformation: what it charges
+    /// is this account's, and the evidence lane counts it in the current
+    /// category, as though this account had charged it.
+    pub(crate) fn lend<T>(&mut self, transform: impl FnOnce(&mut api::Account) -> T) -> T {
+        let (items, bytes) = self.account.usage();
+        let (sort_keys, conversions) = self.account.work();
+        let transformed = transform(&mut self.account);
+        let (charged_items, charged_bytes) = self.account.usage();
+        let (sorted, converted) = self.account.work();
+        let category = self.evidence_category.index();
+        self.observe(|evidence| {
+            let sum = |total: &mut usize, amount: usize| *total = total.saturating_add(amount);
+            sum(
+                &mut evidence.item_charges[category],
+                charged_items.saturating_sub(items),
+            );
+            sum(
+                &mut evidence.byte_charges[category],
+                charged_bytes.saturating_sub(bytes),
+            );
+            sum(&mut evidence.sort_keys, sorted.saturating_sub(sort_keys));
+            sum(
+                &mut evidence.temporary_conversions,
+                converted.saturating_sub(conversions),
+            );
+        });
+        transformed
     }
 
     /// A latched account for ordering tests: every charge fails first.
@@ -1496,35 +1520,20 @@ impl Allocation {
         allocation
     }
 
-    /// Checked-arithmetic overflow is a genuine failure: it latches the
-    /// account and stays terminal.
-    fn overflow(&mut self, operation: &'static str) -> api::Error {
-        self.refused = true;
-        api::Error::Refused { operation }
-    }
-
     /// Genuine allocator failure latches the account and stays terminal.
     fn allocation_failure(
         &mut self,
         operation: &'static str,
         source: std::collections::TryReserveError,
     ) -> api::Error {
-        self.refused = true;
-        api::Error::Allocation { operation, source }
+        self.account.allocation_failure(operation, source)
     }
 
     /// Admit decoder peak work against this same transaction without charging
     /// the peak as exact retained ownership. The caller debits decode work
     /// before entering the allocating decoder, including on malformed input.
-    pub(crate) fn admit_decode(&mut self) -> api::Result<()> {
-        self.check()?;
-        Ok(())
-    }
-
-    /// A latched account refuses the retained graph.
-    pub(crate) fn validate_retained(&self) -> api::Result<()> {
-        self.check()?;
-        Ok(())
+    pub(crate) const fn admit_decode(&self) -> api::Result<()> {
+        self.check()
     }
 
     fn into_evidence(
@@ -1541,9 +1550,10 @@ impl Allocation {
                 "canonical evidence must descend from the normal capture allocation",
             ));
         }
+        let (captured_items, captured_bytes) = self.account.usage();
         self.evidence = Some(EvidenceCounters {
-            captured_items: self.items,
-            captured_bytes: self.bytes,
+            captured_items,
+            captured_bytes,
             document_nodes: self.captured_document_nodes,
             population,
             decoded_documents: self.decoded_documents,
@@ -1573,8 +1583,7 @@ impl Allocation {
     /// keeps evidence.
     fn worker(&self) -> Self {
         Self {
-            items: 0,
-            bytes: 0,
+            account: self.account.worker(),
             item_limit: self.item_limit,
             byte_limit: self.byte_limit,
             string_limit: self.string_limit,
@@ -1583,22 +1592,13 @@ impl Allocation {
             captured_document_nodes: 0,
             evidence: self.evidence.map(|_| EvidenceCounters::default()),
             evidence_category: self.evidence_category,
-            refused: self.refused,
         }
     }
 
     /// Adds what a [`worker`](Self::worker) of this account charged, as
     /// though this account had charged it, and its latch.
     fn absorb(&mut self, worker: Self) -> api::Result<()> {
-        self.refused |= worker.refused;
-        let Some(items) = self.items.checked_add(worker.items) else {
-            return Err(self.overflow("canonical allocation items"));
-        };
-        let Some(bytes) = self.bytes.checked_add(worker.bytes) else {
-            return Err(self.overflow("canonical allocation bytes"));
-        };
-        self.items = items;
-        self.bytes = bytes;
+        self.account.absorb(worker.account)?;
         self.decoded_documents = self
             .decoded_documents
             .saturating_add(worker.decoded_documents);
@@ -1619,11 +1619,7 @@ impl Allocation {
     }
 
     pub(crate) fn items(&mut self, amount: usize) -> api::Result<()> {
-        self.check()?;
-        let Some(actual) = self.items.checked_add(amount) else {
-            return Err(self.overflow("canonical allocation items"));
-        };
-        self.items = actual;
+        self.account.items(amount)?;
         let category = self.evidence_category.index();
         self.observe(|evidence| {
             evidence.item_charges[category] =
@@ -1633,11 +1629,7 @@ impl Allocation {
     }
 
     pub(crate) fn bytes(&mut self, amount: usize) -> api::Result<()> {
-        self.check()?;
-        let Some(actual) = self.bytes.checked_add(amount) else {
-            return Err(self.overflow("canonical allocation bytes"));
-        };
-        self.bytes = actual;
+        self.account.bytes(amount)?;
         let category = self.evidence_category.index();
         self.observe(|evidence| {
             evidence.byte_charges[category] =
@@ -1647,15 +1639,7 @@ impl Allocation {
     }
 
     fn retain(&mut self, usage: PolicyUsage) -> api::Result<()> {
-        self.check()?;
-        let Some(items) = self.items.checked_add(usage.items) else {
-            return Err(self.overflow("canonical allocation items"));
-        };
-        let Some(bytes) = self.bytes.checked_add(usage.bytes) else {
-            return Err(self.overflow("canonical allocation bytes"));
-        };
-        self.items = items;
-        self.bytes = bytes;
+        self.account.charge(usage.items, usage.bytes)?;
         let category = self.evidence_category.index();
         self.observe(|evidence| {
             evidence.item_charges[category] =
@@ -2030,8 +2014,8 @@ impl Allocation {
             evidence.final_anonymous,
             evidence.final_graph_items,
             evidence.raw_canonical_bytes,
-            self.items,
-            self.bytes,
+            self.account.usage().0,
+            self.account.usage().1,
         );
         eprintln!(
             "CANONICAL_CHARGES entry_items={} candidate_items={} raw_items={} closure_items={} retained_items={} graph_items={} entry_bytes={} candidate_bytes={} raw_bytes={} closure_bytes={} retained_bytes={} graph_bytes={}",
@@ -5099,7 +5083,8 @@ fn raw_pair(
         serde_json::to_vec(&api::semantic::Context(context)).map_err(encoding)?,
         serde_json::to_vec(&api::semantic::Invocations(invocations)).map_err(encoding)?,
     )?;
-    api::semantic::admit(semantic.len(), allocation)?;
+    allocation.items(1)?;
+    allocation.bytes(semantic.len())?;
     Ok((canonical, semantic))
 }
 
@@ -6878,13 +6863,8 @@ fn fallback_span(allocation: &mut Allocation) -> Result<model::Span> {
 }
 
 /// The terminal error of a canonical account latched by a genuine failure.
-pub(crate) const REFUSED_ACCOUNT_OPERATION: &str = "canonical allocation account";
-
-fn refused_account() -> api::Error {
-    api::Error::Refused {
-        operation: REFUSED_ACCOUNT_OPERATION,
-    }
-}
+#[cfg(test)]
+pub(crate) const REFUSED_ACCOUNT_OPERATION: &str = api::Account::REFUSED;
 
 /// Fixed (non-accounting) bounds keep their terminal `Error::Limit`.
 fn limited(resource: &'static str, limit: usize, actual: usize) -> Result<()> {
@@ -7016,7 +6996,6 @@ mod allocation {
         assert_eq!(&*owned, "hello");
         assert_eq!(allocation.usage(), (8, 10));
         allocation.admit_decode().unwrap();
-        allocation.validate_retained().unwrap();
         assert_eq!(allocation.usage(), (8, 10));
         assert!(!allocation.is_refused());
     }
@@ -7039,9 +7018,6 @@ mod allocation {
         assert!(is_refused_account(&allocation.string("x").unwrap_err()));
         assert!(is_refused_account(&allocation.owned("x").unwrap_err()));
         assert!(is_refused_account(&allocation.admit_decode().unwrap_err()));
-        assert!(is_refused_account(
-            &allocation.validate_retained().unwrap_err()
-        ));
         assert!(is_refused_account(
             &allocation.reserve(&mut Vec::<u8>::new(), 1).unwrap_err()
         ));
@@ -7194,6 +7170,42 @@ mod allocation {
                 ..
             })
         ));
+    }
+
+    /// What a worker charges, itself or through the model's accounting
+    /// core it lends, is its parent's once absorbed: the same usage, in the
+    /// evidence category the worker charged it in, with the latch.
+    #[test]
+    fn a_workers_charges_are_its_parents_once_absorbed() {
+        let limits = crate::limits::Limits::standard();
+        let mut parent = Allocation::new(&limits)
+            .into_evidence(&limits, super::protocol::Population::default())
+            .expect("the capture account keeps evidence");
+        parent.category(super::EvidenceCategory::Graph);
+        let mut worker = parent.worker();
+        worker.items(2).unwrap();
+        worker
+            .lend(|account| {
+                account.sort_keys(3);
+                account.bytes(7)
+            })
+            .unwrap();
+        assert_eq!(parent.usage(), (0, 0), "a worker's charges are its own");
+        parent.absorb(worker).unwrap();
+        assert_eq!(parent.usage(), (2, 7));
+        let graph = super::EvidenceCategory::Graph.index();
+        let counters = parent
+            .evidence_counters()
+            .expect("the parent keeps evidence");
+        assert_eq!(counters.item_charges[graph], 2);
+        assert_eq!(counters.byte_charges[graph], 7);
+        assert_eq!(counters.sort_keys, 3);
+
+        let mut latched = parent.worker();
+        latched.refuse();
+        parent.absorb(latched).unwrap();
+        assert!(parent.is_refused(), "a worker's latch is its parent's");
+        assert_eq!(parent.usage(), (2, 7));
     }
 
     #[test]

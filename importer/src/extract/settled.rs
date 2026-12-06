@@ -67,20 +67,25 @@ impl Settled {
             self.support.len(),
             self.anonymous.len(),
         );
+        let home = crate::store::api_home();
         let seal_graph = || {
-            api::Graph::seal_with_raw(
-                invocations,
-                Arc::clone(&self.definitions),
-                Arc::clone(&self.paths),
-                Arc::clone(&self.implementations),
-                Arc::clone(&self.scalar_predicate_proofs),
-                Arc::clone(&self.support),
-                Arc::clone(&self.anonymous),
-                Arc::clone(&self.index),
-                raw,
-                allocation,
-            )
-            .map_err(crate::Error::from)
+            allocation
+                .lend(|account| {
+                    api::Graph::seal_with_raw(
+                        invocations,
+                        Arc::clone(&self.definitions),
+                        Arc::clone(&self.paths),
+                        Arc::clone(&self.implementations),
+                        Arc::clone(&self.scalar_predicate_proofs),
+                        Arc::clone(&self.support),
+                        Arc::clone(&self.anonymous),
+                        Arc::clone(&self.index),
+                        raw,
+                        &home,
+                        account,
+                    )
+                })
+                .map_err(crate::Error::from)
         };
         match seal {
             SealMode::Direct => seal_graph(),

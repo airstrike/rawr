@@ -2101,8 +2101,7 @@ fn canonical_rejection_fanout_charges_exact_recursive_owned_payload() {
     measured
         .clone_rejected(&rejected)
         .expect("one recursive rejection clone is measurable");
-    let items = measured.items;
-    let bytes = measured.bytes;
+    let (items, bytes) = measured.usage();
 
     let mut both = Allocation::with_limits(usize::MAX, usize::MAX);
     both.clone_rejected(&rejected)

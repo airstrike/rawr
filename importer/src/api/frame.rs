@@ -85,7 +85,8 @@ impl Graph<Captured> {
         &self,
         context: &Context,
         invocations: Vec<Invocation>,
-        allocation: &mut crate::extract::Allocation,
+        home: &semantic::Home,
+        account: &mut super::Account,
     ) -> Result<Option<Self>> {
         let Some(head) = self.head else {
             return Ok(None);
@@ -99,7 +100,7 @@ impl Graph<Captured> {
             semantic::Context(context),
             semantic::Invocations(&invocations),
         )?;
-        let meaning = semantic::Home::current().fingerprint([semantic_head.as_slice(), body]);
+        let meaning = home.fingerprint([semantic_head.as_slice(), body]);
         if meaning != self.semantic_fingerprint {
             return Ok(None);
         }
@@ -113,8 +114,8 @@ impl Graph<Captured> {
             })?;
         canonical.extend_from_slice(&current);
         canonical.extend_from_slice(body);
-        allocation.items(1)?;
-        allocation.bytes(canonical.len())?;
+        account.items(1)?;
+        account.bytes(canonical.len())?;
         let mut graph = Self {
             invocations: invocations.into(),
             definitions: std::sync::Arc::clone(&self.definitions),
@@ -135,7 +136,7 @@ impl Graph<Captured> {
             phase: std::marker::PhantomData,
             lookup: std::sync::Arc::clone(&self.lookup),
         };
-        graph.validate_cardinality(allocation)?;
+        graph.validate_cardinality(account)?;
         graph.retained = graph
             .recount_retained()
             .ok_or(Error::Limit {

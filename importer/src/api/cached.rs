@@ -304,7 +304,14 @@ impl Product {
             operation: "replay stored API",
             source: Box::new(source),
         })?;
-        Graph::from_stored(stored, context, invocations, limits, allocation)
+        Graph::from_stored(
+            stored,
+            context,
+            invocations,
+            limits,
+            &crate::store::api_home(),
+            allocation,
+        )
     }
 }
 
@@ -481,7 +488,7 @@ mod tests {
     use crate::extract::Allocation;
     use crate::limits::Limits;
 
-    fn graph(context: &Context, allocation: &mut Allocation) -> Graph<crate::api::Captured> {
+    fn graph(context: &Context, account: &mut crate::api::Account) -> Graph<crate::api::Captured> {
         Graph::seal(
             context,
             Vec::new(),
@@ -491,7 +498,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            allocation,
+            account,
         )
         .expect("the fixture graph seals")
     }
@@ -505,8 +512,7 @@ mod tests {
     }
 
     fn product() -> Product {
-        let limits = Limits::standard();
-        let graph = graph(&Context::fixture(), &mut Allocation::new(&limits));
+        let graph = graph(&Context::fixture(), &mut crate::api::Account::new());
         capture(graph)
     }
 
@@ -593,7 +599,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            &mut Allocation::new(&limits),
+            &mut crate::api::Account::new(),
         )
         .unwrap();
         let product = capture(graph);
@@ -691,7 +697,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            &mut Allocation::new(&limits),
+            &mut crate::api::Account::new(),
         )
         .unwrap();
         let product = capture(graph);
@@ -791,7 +797,7 @@ mod tests {
         let limits = Limits::standard();
         let universe = [7; 32];
         let context = Context::fixture_with_universe(Some(universe));
-        let mut allocation = Allocation::new(&limits);
+        let mut allocation = crate::api::Account::new();
         let mut source = graph(&context, &mut allocation);
         let stored = source.take_stored().expect("semantic source is present");
         // Retain a pre-policy rejection absent from the selected typed graph.
@@ -827,6 +833,7 @@ mod tests {
                 None,
                 std::sync::Arc::default(),
             ),
+            &crate::store::api_home(),
             &mut allocation,
         )
         .expect("the pre-policy raw graph seals");
@@ -852,8 +859,8 @@ mod tests {
         current_context.metadata = [21; 32];
         current_context.build_unit = [22; 32];
         current_context.resolution_proof = [23; 32];
-        let first = graph(&first_context, &mut Allocation::new(&limits));
-        let mut current = graph(&current_context, &mut Allocation::new(&limits));
+        let first = graph(&first_context, &mut crate::api::Account::new());
+        let mut current = graph(&current_context, &mut crate::api::Account::new());
         assert_ne!(first.fingerprint(), current.fingerprint());
         let expected_exact = current.canonical_bytes().to_vec();
         let expected_fingerprint = current.fingerprint();
@@ -995,7 +1002,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            &mut Allocation::new(&limits),
+            &mut crate::api::Account::new(),
         )
         .unwrap();
         let product = capture(graph);

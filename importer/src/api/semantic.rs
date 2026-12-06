@@ -75,10 +75,7 @@ impl Serialize for Selections<'_> {
 impl Serialize for Selection<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let selection = self.0;
-        let library = selection
-            .roles
-            .iter()
-            .any(|role| **role == *crate::cargo::config::Role::Library.as_str());
+        let library = selection.roles.iter().any(|role| **role == *super::LIBRARY);
         let package_id = match selection.package_id.rsplit_once('#') {
             Some((_, name)) if !library => name,
             _ => &selection.package_id,
@@ -233,7 +230,7 @@ pub(super) fn current(
     sections: &Sections<'_>,
     context: &super::Context,
     invocations: &[super::Invocation],
-    allocation: &mut crate::extract::Allocation,
+    account: &mut super::Account,
 ) -> Result<(Vec<u8>, Option<u32>)> {
     require(sections.context.get().as_bytes(), &Context(context))?;
     require(
@@ -247,7 +244,7 @@ pub(super) fn current(
             context,
             invocations,
         },
-        allocation,
+        account,
     )?;
     Ok((current, schema))
 }
@@ -277,26 +274,22 @@ fn require(expected: &[u8], value: &impl Serialize) -> Result<()> {
 /// spans and paths of an API name it. The rawr half is shared per machine
 /// (D1153.1), so what an API means leaves the home out: the same crates
 /// mean the same on any home.
-pub(crate) struct Home(Option<Box<[u8]>>);
+pub struct Home(Option<Box<[u8]>>);
 
 /// What a path under rawr's home is named in an API's meaning.
 const HOME: &[u8] = b"$RAWR_HOME/";
 
 impl Home {
-    /// The home of this process: `$RAWR_HOME`, else the Cargo home's.
-    pub(crate) fn current() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::at(&crate::store::home(&rawr_location::env::cargo_home()))
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self(None)
-        }
+    /// A home that names nothing: what a graph that names no path under
+    /// any home means is its encoding's SHA-256.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self(None)
     }
 
     /// The home at `home`. A home no JSON string spells names nothing.
-    pub(crate) fn at(home: &std::path::Path) -> Self {
+    #[must_use]
+    pub fn at(home: &std::path::Path) -> Self {
         let mut spelled = home.as_os_str().to_owned();
         spelled.push(std::path::MAIN_SEPARATOR_STR);
         let spelled = spelled
@@ -309,10 +302,7 @@ impl Home {
     /// What the semantic encoding given in `parts`, in order, means: its
     /// SHA-256 with each path under this home named [`HOME`]. A path lies
     /// within one part, since each part is whole JSON values.
-    pub(crate) fn fingerprint<'a>(
-        &self,
-        parts: impl IntoIterator<Item = &'a [u8]>,
-    ) -> super::Fingerprint {
+    pub fn fingerprint<'a>(&self, parts: impl IntoIterator<Item = &'a [u8]>) -> super::Fingerprint {
         use sha2::{Digest as _, Sha256};
         let mut digest = Sha256::new();
         let finder = self.0.as_deref().map(memchr::memmem::Finder::new);
@@ -335,13 +325,10 @@ impl Home {
 
 /// Encode one semantic API document, whatever its size, in one pass: a
 /// large program's API is never refused (no resource gating).
-/// `allocation.bytes` records the encoded size.
-pub(crate) fn encode(
-    value: &impl Serialize,
-    allocation: &mut crate::extract::Allocation,
-) -> Result<Vec<u8>> {
+/// `account.bytes` records the encoded size.
+pub(crate) fn encode(value: &impl Serialize, account: &mut super::Account) -> Result<Vec<u8>> {
     let output = encode_once(value)?;
-    admit(output.len(), allocation)?;
+    admit(output.len(), account)?;
     Ok(output)
 }
 
@@ -367,9 +354,8 @@ pub(crate) fn encode_once(value: &impl Serialize) -> Result<Vec<u8>> {
 }
 
 /// Record one composed semantic document of `length` bytes as `measure` does.
-pub(crate) fn admit(length: usize, allocation: &mut crate::extract::Allocation) -> Result<()> {
-    allocation.items(1)?;
-    allocation.bytes(length)
+pub(crate) fn admit(length: usize, account: &mut super::Account) -> Result<()> {
+    account.charge(1, length)
 }
 
 /// A buffer whose growth is fallible, so an allocator failure is an

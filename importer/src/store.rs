@@ -96,6 +96,13 @@ pub fn home(cargo_home: &Path) -> PathBuf {
     }
 }
 
+/// Rawr's home ([`home`]) of this process, as an API's meaning names a path
+/// under it (`api::Home`).
+#[must_use]
+pub(crate) fn api_home() -> crate::api::Home {
+    crate::api::Home::at(&home(&rawr_location::env::cargo_home()))
+}
+
 /// Where rawr keeps its host sources (`hosts`) and its compiled runtime
 /// (`runtime`): `$RAWR_RUNTIME_HOME` when set, otherwise [`home`]. Both
 /// depend only on rawr's sources and the toolchain, never on what a home

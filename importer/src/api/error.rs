@@ -38,7 +38,7 @@ pub enum Error {
 
     /// The account refused work: an allocator failure or a checked count
     /// that overflowed latched it, and a latched account does no more.
-    #[error("the API account refused {operation} after an allocation failure")]
+    #[error("the API account refused {operation}: an allocation failed or a count overflowed")]
     Refused {
         /// The charge the account refused.
         operation: &'static str,

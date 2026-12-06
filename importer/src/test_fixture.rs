@@ -13,7 +13,7 @@ pub(crate) fn with_exports(
     graph: &api::Graph<api::Extracted>,
     keep: impl Fn(usize) -> bool,
 ) -> api::Graph<api::Extracted> {
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -117,7 +117,7 @@ pub fn classification_implementation_outcomes() -> api::Graph<api::Extracted> {
         Box::default(),
         span(506, 507),
     ))];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -685,7 +685,7 @@ fn iced_profile_graph_with_universe(
     } else {
         Vec::new()
     };
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture_with_universe(Some(universe)),
         Vec::new(),
@@ -1083,7 +1083,7 @@ fn captured_graph_with_support_order(
         ))
     })
     .collect();
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -1216,7 +1216,7 @@ pub fn representability_families() -> api::Graph<api::Extracted> {
         reason: ledger::Reason::InvalidAliasChain,
         span: span(274, 275),
     });
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -1266,7 +1266,7 @@ pub fn derive_exports() -> api::Graph<api::Extracted> {
             span: span(5, 6),
         },
     ];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -1339,7 +1339,7 @@ pub fn option_function() -> api::Graph<api::Extracted> {
         Box::default(),
         span(332, 333),
     ))];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -1427,7 +1427,7 @@ pub fn result_function() -> api::Graph<api::Extracted> {
         Box::default(),
         span(362, 363),
     ))];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -1589,7 +1589,7 @@ pub fn future_parameter_functions() -> api::Graph<api::Extracted> {
         export("run", identity::Namespace::Value, &run, 655),
         export("scope", identity::Namespace::Value, &scope, 657),
     ];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -1738,7 +1738,7 @@ pub fn opaque_left_out_functions() -> api::Graph<api::Extracted> {
         export("fixture", "wait", &wait, 1044),
         export("holder", "hold", &hold, 1046),
     ];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -1923,7 +1923,7 @@ pub fn future_closure_functions() -> api::Graph<api::Extracted> {
         export("ready", &ready, 757),
         export("sip_core", &sip_core, 759),
     ];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -2248,7 +2248,7 @@ pub fn native_shapes() -> api::Graph<api::Extracted> {
         export("Pair", &pair, 914),
         export("download", &download, 916),
     ];
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -2269,7 +2269,7 @@ pub fn native_shapes() -> api::Graph<api::Extracted> {
 pub fn representability_generic() -> api::Graph<api::Extracted> {
     let graph = representability_families();
     let generic = definition("12", identity::Namespace::Value);
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
@@ -2400,7 +2400,7 @@ pub fn projected_implementations(
     }
     definitions.sort_by(|left, right| left.id().cmp(right.id()));
     implementations.sort_by(|left, right| left.id().cmp(right.id()));
-    let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+    let mut allocation = api::Account::new();
     let graph = api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),

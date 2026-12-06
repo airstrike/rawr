@@ -1042,7 +1042,7 @@ mod tests {
             crate::api::ledger::Path::Imported(export) => *export.target() == id,
             _ => false,
         };
-        let mut allocation = crate::extract::Allocation::with_limits(usize::MAX, usize::MAX);
+        let mut allocation = api::Account::new();
         api::Graph::seal(
             &api::Context::fixture(),
             Vec::new(),
