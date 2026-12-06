@@ -477,10 +477,12 @@ impl LoweringFailure {
 }
 
 /// The kept source of rustc's answer to a `use` of the dependency macro
-/// `qualified` in the project at `project`, when rustc resolved it there.
+/// `qualified` in the project at `project`, when rustc resolved it there
+/// or another project shared its resolution in rawr's home `home`.
 #[cfg(feature = "rust-import")]
 pub fn resolved_macro_use(
     project: &std::path::Path,
+    home: &std::path::Path,
     qualified: &str,
 ) -> Option<std::path::PathBuf> {
     use rawr_import::expand::call;
@@ -492,7 +494,7 @@ pub fn resolved_macro_use(
             .is_some_and(|text| call::kept(&text).is_some())
     };
     // Another project of the same build may have resolved it (D1156.4).
-    (kept(&path) || used.adopt_shared(project) && kept(&path)).then_some(path)
+    (kept(&path) || used.adopt_shared(home, project) && kept(&path)).then_some(path)
 }
 
 impl Program {
@@ -503,11 +505,13 @@ impl Program {
     /// runs in, so one that names no macro is E0432 whether or not a body
     /// calls it (#2155). One rustc resolved is kept as an empty expansion
     /// source, named in `named` as a check reads it so a passing check
-    /// keeps it.
+    /// keeps it. `home` is rawr's home, where projects share resolutions
+    /// ([`resolved_macro_use`]).
     #[cfg(feature = "rust-import")]
     pub fn unresolved_crate_macros(
         &self,
         project: &std::path::Path,
+        home: &std::path::Path,
         named: &mut rawr_import::expand::kept::Named,
     ) -> Vec<(program::source::Id, Error)> {
         use rawr_import::expand::call;
@@ -521,7 +525,7 @@ impl Program {
                 if binding.target != item::Import::CrateMacro {
                     continue;
                 }
-                if let Some(path) = resolved_macro_use(project, &binding.qualified) {
+                if let Some(path) = resolved_macro_use(project, home, &binding.qualified) {
                     named.name(&path);
                     continue;
                 }

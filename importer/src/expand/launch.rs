@@ -254,7 +254,10 @@ pub fn calls(
         std::fs::rename(&staged, &path).map_err(io("keep a call's expansion"))?;
         // A `use`'s resolution is shared with every project of the same
         // build; a failed write only costs another project a round.
-        if let Some(shared) = call.shared_path(artifact) {
+        let shared = crate::host::cargo_home()
+            .ok()
+            .and_then(|cargo| call.shared_path(&rawr_location::env::home_in(&cargo), artifact));
+        if let Some(shared) = shared {
             let staged = shared.with_extension(format!("rs.{}", std::process::id()));
             let _ = shared
                 .parent()

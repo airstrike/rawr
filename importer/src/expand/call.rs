@@ -93,18 +93,17 @@ impl Call {
         }
     }
 
-    /// Where every project on the machine shares this `use`'s resolution
-    /// against the artifact of its macro's crate whose digest is
-    /// `artifact`: the resolution is a function of the crate's build, which
-    /// a configuration fixes, so a second project finds it already
-    /// resolved (D1153, D1156.4). `None` for a call at another place, or
-    /// when rawr's home can't be found.
+    /// Where every project on the machine shares, in rawr's home `home`,
+    /// this `use`'s resolution against the artifact of its macro's crate
+    /// whose digest is `artifact`: the resolution is a function of the
+    /// crate's build, which a configuration fixes, so a second project
+    /// finds it already resolved (D1153, D1156.4). `None` for a call at
+    /// another place.
     #[must_use]
-    pub fn shared_path(&self, artifact: &str) -> Option<PathBuf> {
+    pub fn shared_path(&self, home: &Path, artifact: &str) -> Option<PathBuf> {
         if self.place != Place::Use {
             return None;
         }
-        let home = rawr_location::env::home_in(&crate::host::cargo_home().ok()?);
         let mut digest = Sha256::new();
         digest.update(b"rawr.import.expand.shared/v1");
         digest.update(self.text().as_bytes());
@@ -117,15 +116,16 @@ impl Call {
     }
 
     /// Keep in the project at `project` this `use`'s resolution, which
-    /// another project kept against the artifact the project's basis
-    /// names for the macro's crate ([`Call::shared_path`]). Whether it did.
+    /// another project kept in rawr's home `home` against the artifact the
+    /// project's basis names for the macro's crate ([`Call::shared_path`]).
+    /// Whether it did.
     #[must_use]
-    pub fn adopt_shared(&self, project: &Path) -> bool {
+    pub fn adopt_shared(&self, home: &Path, project: &Path) -> bool {
         let Some(artifact) = super::kept_artifact(project, &self.path) else {
             return false;
         };
         let Some(text) = self
-            .shared_path(&artifact)
+            .shared_path(home, &artifact)
             .and_then(|shared| std::fs::read_to_string(shared).ok())
         else {
             return false;
@@ -376,15 +376,16 @@ mod tests {
         let digest = format!("toy{}", std::process::id());
         let used = Call::used("numerals::double");
         let source = header(&used, &digest, &[]);
-        let shared = used.shared_path(&digest).unwrap();
+        let home = root.join("home");
+        let shared = used.shared_path(&home, &digest).unwrap();
         std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
         std::fs::write(&shared, &source).unwrap();
         let same = project("same", &digest);
-        assert!(used.adopt_shared(&same));
+        assert!(used.adopt_shared(&home, &same));
         let text = std::fs::read_to_string(used.source_path(&same)).unwrap();
         assert_eq!(kept(&text), Some(""));
         let other = project("other", "another build");
-        assert!(!used.adopt_shared(&other));
+        assert!(!used.adopt_shared(&home, &other));
         assert!(!used.source_path(&other).exists());
         let _ = std::fs::remove_file(&shared);
         let _ = std::fs::remove_dir_all(&root);

@@ -537,7 +537,8 @@ impl super::Compiler<'_> {
         begin_step("checking › lowering your program");
         // rustc resolves each macro a `use` binds by name with the calls the
         // pass finds, in one driver run (#2155).
-        let unresolved = program.unresolved_crate_macros(&project, &mut named);
+        let unresolved =
+            program.unresolved_crate_macros(&project, &crate::manifest::script::home(), &mut named);
         if let Some(kept) = kept.as_deref_mut() {
             kept.named().append(&mut named);
         }

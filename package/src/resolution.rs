@@ -5390,7 +5390,12 @@ impl<'a> Resolver<'a> {
                 .at(program::source::Id::from_index(context.source.index()))
                 .missing_binding(self.host, qualified)
         }) && self.tables.prelude().is_none_or(|prelude| {
-            rawr_resolve::resolved_macro_use(prelude.project(), qualified).is_none()
+            rawr_resolve::resolved_macro_use(
+                prelude.project(),
+                &crate::manifest::script::home(),
+                qualified,
+            )
+            .is_none()
         });
         #[cfg(not(feature = "rust-import"))]
         {
