@@ -68,7 +68,7 @@ impl Adapter {
 /// runner to.
 pub struct Surface {
     pub tables: &'static [&'static [Adapter]],
-    pub structural: &'static [__rawr_internal::package::import::runner::StructuralRow],
+    pub structural: &'static [__rawr_internal::host::structural::Row],
     pub manifest: &'static [u8],
     pub bindings: &'static [u8],
     pub fingerprint: [u8; 32],
@@ -78,7 +78,7 @@ pub struct Surface {
 impl Surface {
     pub const fn new(
         tables: &'static [&'static [Adapter]],
-        structural: &'static [__rawr_internal::package::import::runner::StructuralRow],
+        structural: &'static [__rawr_internal::host::structural::Row],
         manifest: &'static [u8],
         bindings: &'static [u8],
         fingerprint: [u8; 32],
@@ -11539,7 +11539,7 @@ impl Matcher {
         format!("{}_{suffix}", adapter_name(plan))
     }
 
-    /// The runner's `StructuralKind` variant.
+    /// The runtime's `host::structural::Kind` variant.
     fn kind(self) -> String {
         match self {
             Self::Copy => "Match".to_owned(),
@@ -12571,7 +12571,7 @@ fn structural_kind_path(kind: &str) -> String {
 /// What the tables' file imports its rows' runtime types by, so each row
 /// names them by a short name.
 const TABLE_IMPORTS: &str = "#[allow(unused_imports)]\n\
-use __rawr_internal::package::import::runner::{StructuralKind as RawrKind, StructuralRow as RawrRow};\n";
+use __rawr_internal::host::structural::{Kind as RawrKind, Row as RawrRow};\n";
 
 /// Where the field named `name` that `plan` reads is among its struct's
 /// fields, and the function that splits the struct into them, as Rust
@@ -32227,7 +32227,7 @@ mod tests {
         assert!(runtime.contains("bound: flags & 1 != 0, application: flags & 2 != 0"));
         assert_eq!(super::structural_kind_path("Variant"), "RawrKind::Variant");
         assert!(
-            super::TABLE_IMPORTS.contains("StructuralKind as RawrKind, StructuralRow as RawrRow")
+            super::TABLE_IMPORTS.contains("host::structural::{Kind as RawrKind, Row as RawrRow}")
         );
     }
 

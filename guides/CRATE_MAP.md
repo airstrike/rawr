@@ -84,7 +84,9 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
   takes a configuration the caller knows (done, D1176.3).
 - `host`, without `image`, which goes to `rawr-package` (Phase 9).
   `image::outline`'s data (`Outline`, `Entry`, `Key`), which the lowering
-  reads, stays in the runtime's `host` (D1170.4).
+  reads, stays in the runtime's `host` (D1170.4). The adapter tables' rows
+  are the runtime's `host::structural::{Row, Kind}`, which prove nothing;
+  `authenticate_structural` stays in `rawr-package` (done, D1176.4).
 - `island`, without `refusal`, `run_tests` and `publish`'s
   `reload::installation::Bootstrap`, which go up (Phase 8).
 - `program`, without `compile` (to `rawr-package`, D1169.6),

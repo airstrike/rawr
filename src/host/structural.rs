@@ -1,4 +1,5 @@
-//! Private executable proofs for authenticated generated Rust structure.
+//! Generated Rust structure: the rows a runner's adapter tables list, and
+//! the private executable proofs authenticated from them.
 // Generated structural adapters are only admitted by the Rust importer; without
 // `rust-import` the definitions stay empty but remain part of runtime tables.
 #![cfg_attr(not(feature = "rust-import"), allow(dead_code))]
@@ -8,11 +9,15 @@ use crate::{host, Dynamic, EvalAltResult, ImmutableString, RawrResult, Span};
 /// Exact generated structural operation family.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
-pub(crate) enum Kind {
+pub enum Kind {
+    /// A struct's constructor.
     Constructor,
+    /// A struct's field, read.
     Field {
+        /// The read copies the field and leaves the struct whole.
         copy: bool,
     },
+    /// An enum's variant, constructed.
     Variant,
     /// A variant's fields when the value is that variant, else `None`.
     Match,
@@ -33,6 +38,7 @@ pub(crate) enum Kind {
     /// One field of a value of the variant, copied, as a binding of a
     /// `Copy` field reads it.
     Read {
+        /// The field's index in the variant.
         field: u32,
     },
     /// One field of a value of the variant, lent for the rest of the scope
@@ -40,6 +46,7 @@ pub(crate) enum Kind {
     /// a field's selector, that field of a struct, as `&value.field` reads
     /// it.
     Borrow {
+        /// The field's index in the variant.
         field: u32,
     },
     /// A field set in place to a value, through the place's handle or a
@@ -70,6 +77,105 @@ impl Kind {
     /// accessors and whose copies are Rawr's own values.
     pub(crate) const fn lends(self) -> bool {
         matches!(self, Self::Lend | Self::LendMut | Self::Borrow { .. })
+    }
+}
+
+/// One row of a runner's generated structural adapter table: an adapter's
+/// claim of the item it reaches, which proves nothing. The package tier
+/// authenticates it against the runner's manifest.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Row {
+    root: &'static str,
+    /// The owning type's path below the root, `echo::Event`, which tells
+    /// two types' variants or fields of one name apart.
+    owner: &'static str,
+    selector: [u8; 32],
+    identity: [u8; 32],
+    signature: [u8; 32],
+    arguments: u32,
+    kind: Kind,
+    instance: Option<[u8; 32]>,
+}
+
+impl Row {
+    /// The row of the adapter of `kind` below the crate `root`, for the
+    /// type at `owner` below it: the item's `selector`, the adapter's
+    /// `identity` and `signature`, and how many `arguments` it takes.
+    #[must_use]
+    pub const fn new(
+        root: &'static str,
+        owner: &'static str,
+        selector: [u8; 32],
+        identity: [u8; 32],
+        signature: [u8; 32],
+        arguments: u32,
+        kind: Kind,
+    ) -> Self {
+        Self {
+            root,
+            owner,
+            selector,
+            identity,
+            signature,
+            arguments,
+            kind,
+            instance: None,
+        }
+    }
+
+    /// This row for the exact generic instance its adapter is at.
+    #[must_use]
+    pub const fn with_instance(mut self, instance: [u8; 32]) -> Self {
+        self.instance = Some(instance);
+        self
+    }
+
+    /// The crate root the adapter's item is below.
+    #[must_use]
+    pub const fn root(&self) -> &'static str {
+        self.root
+    }
+
+    /// The owning type's path below the root.
+    #[must_use]
+    pub const fn owner(&self) -> &'static str {
+        self.owner
+    }
+
+    /// The fingerprint of the constructor, field or variant's selector.
+    #[must_use]
+    pub const fn selector(&self) -> &[u8; 32] {
+        &self.selector
+    }
+
+    /// The adapter's identity in the runner's manifest.
+    #[must_use]
+    pub const fn identity(&self) -> &[u8; 32] {
+        &self.identity
+    }
+
+    /// The adapter's signature in the runner's manifest.
+    #[must_use]
+    pub const fn signature(&self) -> &[u8; 32] {
+        &self.signature
+    }
+
+    /// How many arguments the adapter takes.
+    #[must_use]
+    pub const fn arguments(&self) -> u32 {
+        self.arguments
+    }
+
+    /// The adapter's operation family.
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// The generic instance the adapter is at, when it is at one.
+    #[must_use]
+    pub const fn instance(&self) -> Option<[u8; 32]> {
+        self.instance
     }
 }
 

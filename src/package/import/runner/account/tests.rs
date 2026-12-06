@@ -139,14 +139,14 @@ fn retained_install_authenticates_structural_rows() {
     let mut native = Native::transform(carrier);
     let mut engine = Engine::new();
     let definitions = runner::install_retained(&mut engine, plan(), &[], &mut native).unwrap();
-    let row = runner::StructuralRow::new(
+    let row = host::structural::Row::new(
         "native",
         "",
         identity::Selector::StructConstructor(identity::Form::Unit).fingerprint(),
         [31; 32],
         [32; 32],
         0,
-        runner::StructuralKind::Constructor,
+        host::structural::Kind::Constructor,
     );
     runner::admit_generated_structural_retained(&mut engine, &definitions, &[row], &mut native)
         .unwrap();
@@ -159,7 +159,7 @@ fn retained_install_authenticates_structural_rows() {
 fn runtime_fixture() -> (
     Owner,
     Box<[host::facade::Definition]>,
-    runner::StructuralRow,
+    host::structural::Row,
 ) {
     let carrier = carrier_entries(&[([31; 32], [32; 32], 0)]);
     let mut native = Native::transform(carrier);
@@ -168,14 +168,14 @@ fn runtime_fixture() -> (
     (
         Owner::new(engine, native),
         definitions,
-        runner::StructuralRow::new(
+        host::structural::Row::new(
             "native",
             "",
             identity::Selector::StructConstructor(identity::Form::Unit).fingerprint(),
             [31; 32],
             [32; 32],
             0,
-            runner::StructuralKind::Constructor,
+            host::structural::Kind::Constructor,
         ),
     )
 }

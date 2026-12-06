@@ -17,7 +17,7 @@ pub(crate) mod path;
 pub(crate) mod projection;
 pub mod runtime;
 pub mod signature;
-pub(crate) mod structural;
+pub mod structural;
 pub mod type_def;
 pub mod type_ref;
 pub mod usage;

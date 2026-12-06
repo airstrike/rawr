@@ -41,7 +41,7 @@ impl<'engine> Runtime<'engine> {
     pub fn authenticate_structural(
         &mut self,
         definitions: &[host::facade::Definition],
-        rows: &[StructuralRow],
+        rows: &[host::structural::Row],
     ) -> Result<(), host::runtime::Error> {
         if self.structural.is_some() {
             return Err(host::runtime::Error::profile(
@@ -85,87 +85,6 @@ fn runtime_error(error: Error) -> host::runtime::Error {
             host::runtime::Error::ImportedAllocation
         }
         error => host::runtime::Error::profile(error),
-    }
-}
-
-/// Closed generated structural operation family carried by runner source.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum StructuralKind {
-    Constructor,
-    Field {
-        copy: bool,
-    },
-    Variant,
-    Match,
-    /// A variant's test, which shares the variant's selector.
-    Test,
-    /// A variant's fields moved out, which shares the variant's selector.
-    Take,
-    /// A variant's fields lent, which shares the variant's selector.
-    Lend,
-    /// A variant's fields lent mutably, which shares the variant's selector.
-    LendMut,
-    /// One of a variant's fields copied, which shares the variant's
-    /// selector.
-    Read {
-        field: u32,
-    },
-    /// One of a variant's fields lent, which shares the variant's
-    /// selector.
-    Borrow {
-        field: u32,
-    },
-    /// A field set in place, which shares the field's selector.
-    Store,
-}
-
-/// One scalar-only generated structural row awaiting manifest authentication.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct StructuralRow {
-    root: &'static str,
-    /// The owning type's path below the root, `echo::Event`, which tells
-    /// two types' variants or fields of one name apart.
-    owner: &'static str,
-    selector: [u8; 32],
-    identity: [u8; 32],
-    signature: [u8; 32],
-    arguments: u32,
-    kind: StructuralKind,
-    instance: Option<[u8; 32]>,
-}
-
-impl StructuralRow {
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn new(
-        root: &'static str,
-        owner: &'static str,
-        selector: [u8; 32],
-        identity: [u8; 32],
-        signature: [u8; 32],
-        arguments: u32,
-        kind: StructuralKind,
-    ) -> Self {
-        Self {
-            root,
-            owner,
-            selector,
-            identity,
-            signature,
-            arguments,
-            kind,
-            instance: None,
-        }
-    }
-
-    /// The exact generic instance authenticated by this row's adapter.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn with_instance(mut self, instance: [u8; 32]) -> Self {
-        self.instance = Some(instance);
-        self
     }
 }
 
@@ -410,7 +329,7 @@ pub fn admit_generated_structural(
     engine: &mut crate::Engine,
     definitions: &[host::facade::Definition],
     manifest: &[u8],
-    rows: &[StructuralRow],
+    rows: &[host::structural::Row],
 ) -> Result<(), Error> {
     let adapters = authenticate_generated_structural(definitions, manifest, rows)?;
     let mut allocation = account::Attempt::fresh();
@@ -452,7 +371,7 @@ pub fn admit_generated_applications(
 pub fn admit_generated_structural_retained(
     engine: &mut crate::Engine,
     definitions: &[host::facade::Definition],
-    rows: &[StructuralRow],
+    rows: &[host::structural::Row],
     native: &mut account::Native,
 ) -> Result<(), Error> {
     let mut scratch = native.attempt()?;
@@ -470,7 +389,7 @@ pub fn admit_generated_structural_retained(
 pub fn authenticate_generated_structural(
     definitions: &[host::facade::Definition],
     manifest: &[u8],
-    rows: &[StructuralRow],
+    rows: &[host::structural::Row],
 ) -> Result<Box<[host::runtime::StructuralAdapter]>, Error> {
     let carrier = rawr_import::runner::manifest::Carrier::transform(manifest)?;
     let mut allocation = account::Attempt::fresh();
@@ -481,7 +400,7 @@ pub fn authenticate_generated_structural(
 #[doc(hidden)]
 pub fn authenticate_generated_structural_retained(
     definitions: &[host::facade::Definition],
-    rows: &[StructuralRow],
+    rows: &[host::structural::Row],
     native: &mut account::Native,
 ) -> Result<Box<[host::runtime::StructuralAdapter]>, Error> {
     authenticate_structural(
@@ -495,7 +414,7 @@ pub fn authenticate_generated_structural_retained(
 fn authenticate_structural(
     definitions: &[host::facade::Definition],
     carrier: &rawr_import::runner::manifest::Carrier,
-    rows: &[StructuralRow],
+    rows: &[host::structural::Row],
     allocation: &mut account::Attempt,
 ) -> Result<Box<[host::runtime::StructuralAdapter]>, Error> {
     use host::ImportAllocation as _;
@@ -510,7 +429,7 @@ fn authenticate_structural(
         .map_err(|_| Error::Allocation)?;
     if !carrier.contains_all(
         rows.iter()
-            .map(|row| (&row.identity, &row.signature, row.arguments)),
+            .map(|row| (row.identity(), row.signature(), row.arguments())),
     ) {
         panic!("each structural adapter is in the runner's manifest");
     }
@@ -520,10 +439,10 @@ fn authenticate_structural(
         .collect::<std::collections::HashMap<_, _>>();
     for row in rows {
         let facade = *facades
-            .get(row.root)
+            .get(row.root())
             .expect("each structural adapter names installed bindings");
         let (path, kind) = structural_path(facade, row);
-        if kind != row.kind {
+        if kind != row.kind() {
             panic!("each structural adapter's selector is of its kind");
         }
         let path_bytes = path.display_len().ok_or(Error::Allocation)?;
@@ -542,26 +461,14 @@ fn authenticate_structural(
         let definition = host::structural::Definition::new(
             owner,
             display.into(),
-            row.selector,
-            row.identity,
-            row.signature,
-            row.arguments,
+            *row.selector(),
+            *row.identity(),
+            *row.signature(),
+            row.arguments(),
             *carrier.identity(),
-            match row.kind {
-                StructuralKind::Constructor => host::structural::Kind::Constructor,
-                StructuralKind::Field { copy } => host::structural::Kind::Field { copy },
-                StructuralKind::Variant => host::structural::Kind::Variant,
-                StructuralKind::Match => host::structural::Kind::Match,
-                StructuralKind::Test => host::structural::Kind::Test,
-                StructuralKind::Take => host::structural::Kind::Take,
-                StructuralKind::Lend => host::structural::Kind::Lend,
-                StructuralKind::LendMut => host::structural::Kind::LendMut,
-                StructuralKind::Read { field } => host::structural::Kind::Read { field },
-                StructuralKind::Borrow { field } => host::structural::Kind::Borrow { field },
-                StructuralKind::Store => host::structural::Kind::Store,
-            },
+            row.kind(),
         )
-        .with_instance(row.instance);
+        .with_instance(row.instance());
         adapters.push(host::runtime::StructuralAdapter::transform(definition));
     }
     let mut generated = std::collections::HashSet::with_capacity(adapters.len());
@@ -662,16 +569,16 @@ fn copy_scalar(ty: &host::type_ref::Type, facade: &host::facade::Definition) -> 
 
 fn structural_path<'facade>(
     facade: &'facade host::facade::Definition,
-    row: &StructuralRow,
-) -> (&'facade host::path::Path, StructuralKind) {
+    row: &host::structural::Row,
+) -> (&'facade host::path::Path, host::structural::Kind) {
     let mut found: Option<(
         &host::path::Path,
-        StructuralKind,
+        host::structural::Kind,
         Option<&host::type_def::import::Identity>,
     )> = None;
     // An owner below a re-exported module is held below the module it
     // names.
-    let held = host::path::Path::parse(rust_item(facade.root(), row.owner))
+    let held = host::path::Path::parse(rust_item(facade.root(), row.owner()))
         .ok()
         .and_then(|path| facade.through_reexports(&path))
         .map(|path| path.to_string());
@@ -679,7 +586,7 @@ fn structural_path<'facade>(
         .as_deref()
         .and_then(|path| path.strip_prefix(facade.root()))
         .and_then(|path| path.strip_prefix("::"))
-        .unwrap_or(row.owner);
+        .unwrap_or(row.owner());
     let owned = |definition: &host::type_def::Definition| {
         held.is_empty() || {
             let path = definition.path();
@@ -693,7 +600,7 @@ fn structural_path<'facade>(
     // Only a type whose constructor, field or variant has the row's
     // selector is a candidate: a held facade finds those by its index.
     let candidates = match facade.held() {
-        Some(held) => held.structural(&row.selector),
+        Some(held) => held.structural(row.selector()),
         None => facade.types().collect(),
     };
     for definition in candidates
@@ -707,31 +614,33 @@ fn structural_path<'facade>(
                 ..
             } => constructor
                 .iter()
-                .filter(|selector| selector.fingerprint() == row.selector)
-                .map(|_| StructuralKind::Constructor)
+                .filter(|selector| selector.fingerprint() == *row.selector())
+                .map(|_| host::structural::Kind::Constructor)
                 .chain(fields.iter().filter_map(|field| {
                     // A field's selector names its reader, its store and
                     // its lenders.
                     (field
                         .imported_identity()
-                        .is_some_and(|selector| selector.fingerprint() == row.selector))
+                        .is_some_and(|selector| selector.fingerprint() == *row.selector()))
                     .then_some(
                         if matches!(
-                            row.kind,
-                            StructuralKind::Store
-                                | StructuralKind::Borrow { .. }
-                                | StructuralKind::LendMut
+                            row.kind(),
+                            host::structural::Kind::Store
+                                | host::structural::Kind::Borrow { .. }
+                                | host::structural::Kind::LendMut
                         ) {
-                            row.kind
-                        } else if row.instance.is_some() && !definition.parameters().is_empty() {
+                            row.kind()
+                        } else if row.instance().is_some() && !definition.parameters().is_empty() {
                             // The authenticated adapter's signature is at
                             // the selected instance, not the type's defaults.
-                            match row.kind {
-                                StructuralKind::Field { copy } => StructuralKind::Field { copy },
+                            match row.kind() {
+                                host::structural::Kind::Field { copy } => {
+                                    host::structural::Kind::Field { copy }
+                                }
                                 _ => return None,
                             }
                         } else {
-                            StructuralKind::Field {
+                            host::structural::Kind::Field {
                                 copy: shared_field(defaulted(field.ty(), definition), facade),
                             }
                         },
@@ -742,16 +651,16 @@ fn structural_path<'facade>(
             host::type_def::Shape::Enum { variants, .. } => variants.iter().find_map(|variant| {
                 (variant
                     .imported_identity()
-                    .is_some_and(|selector| selector.fingerprint() == row.selector))
-                .then_some(match row.kind {
-                    StructuralKind::Match
-                    | StructuralKind::Test
-                    | StructuralKind::Take
-                    | StructuralKind::Lend
-                    | StructuralKind::LendMut
-                    | StructuralKind::Read { .. }
-                    | StructuralKind::Borrow { .. } => row.kind,
-                    _ => StructuralKind::Variant,
+                    .is_some_and(|selector| selector.fingerprint() == *row.selector()))
+                .then_some(match row.kind() {
+                    host::structural::Kind::Match
+                    | host::structural::Kind::Test
+                    | host::structural::Kind::Take
+                    | host::structural::Kind::Lend
+                    | host::structural::Kind::LendMut
+                    | host::structural::Kind::Read { .. }
+                    | host::structural::Kind::Borrow { .. } => row.kind(),
+                    _ => host::structural::Kind::Variant,
                 })
             }),
             host::type_def::Shape::Opaque | host::type_def::Shape::Trait(_) => None,
@@ -782,7 +691,7 @@ fn structural_path<'facade>(
                 // is the one the row names (#954).
                 Some((first_path, _, _)) => {
                     let named = |path: &host::path::Path| {
-                        path.to_string() == format!("{}::{held}", row.root)
+                        path.to_string() == format!("{}::{held}", row.root())
                     };
                     match (named(first_path), named(definition.path_ref())) {
                         (true, false) => {}
