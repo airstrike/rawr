@@ -757,15 +757,14 @@ impl<P: Phase> Graph<P> {
     }
 
     /// Existing callback-visible exact evidence and accounting, without changing
-    /// when a callback runs or certifying its treatment of external inputs.
+    /// when a callback runs or certifying its treatment of external inputs:
+    /// `input` is the content identity of the build inputs the graph was
+    /// extracted from.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn callback_observations(
-        &self,
-        input: crate::input::fingerprint::Fingerprint,
-    ) -> [u8; 96] {
+    pub(crate) fn callback_observations(&self, input: &[u8; 32]) -> [u8; 96] {
         let mut bytes = [0; 96];
         bytes[..32].copy_from_slice(self.fingerprint.as_bytes());
-        bytes[32..64].copy_from_slice(input.as_bytes());
+        bytes[32..64].copy_from_slice(input);
         for (slot, value) in bytes[64..].as_chunks_mut::<8>().0.iter_mut().zip([
             self.retained.items,
             self.retained.bytes,

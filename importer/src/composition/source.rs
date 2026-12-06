@@ -70,7 +70,7 @@ impl Source for Current {
     fn callback_observations(&self) -> [u8; 96] {
         self.graph
             .value()
-            .callback_observations(self.graph.freshness_fingerprint())
+            .callback_observations(self.graph.freshness_fingerprint().as_bytes())
     }
     fn context(&self) -> &crate::context::Context {
         self.chain().context()

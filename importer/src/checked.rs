@@ -40,7 +40,7 @@ where
     let profile_parent = evaluated.chain();
     let observations = contract
         .raw_graph()
-        .callback_observations(fresh.freshness_fingerprint());
+        .callback_observations(fresh.freshness_fingerprint().as_bytes());
     let authority = authority(
         contract.fingerprint(),
         contract.raw_fingerprint(),
@@ -593,9 +593,11 @@ mod tests {
             profile.graph_fingerprint(),
             source,
             Some(
-                &contract
-                    .raw_graph()
-                    .callback_observations(crate::input::proof::Proof::fixture().fingerprint()),
+                &contract.raw_graph().callback_observations(
+                    crate::input::proof::Proof::fixture()
+                        .fingerprint()
+                        .as_bytes(),
+                ),
             ),
         )
         .expect("owned checked identity prepares");
@@ -607,9 +609,11 @@ mod tests {
         expected.extend_from_slice(source.as_bytes());
         expected.push(1);
         expected.extend_from_slice(
-            &contract
-                .raw_graph()
-                .callback_observations(crate::input::proof::Proof::fixture().fingerprint()),
+            &contract.raw_graph().callback_observations(
+                crate::input::proof::Proof::fixture()
+                    .fingerprint()
+                    .as_bytes(),
+            ),
         );
         assert_eq!(authority, expected);
         let mut foreign = *profile.graph_fingerprint().as_bytes();

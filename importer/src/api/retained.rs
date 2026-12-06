@@ -327,9 +327,13 @@ fn rebuild(
 impl Publication {
     pub(crate) fn callback_observations(&self, graph: &super::Graph<super::Captured>) -> [u8; 96] {
         match &self.source {
-            Source::Owner { input, .. } => graph.callback_observations(input.fingerprint()),
+            Source::Owner { input, .. } => {
+                graph.callback_observations(input.fingerprint().as_bytes())
+            }
             #[cfg(feature = "rustc-driver")]
-            Source::Shared { proof, .. } => graph.callback_observations(proof.fingerprint()),
+            Source::Shared { proof, .. } => {
+                graph.callback_observations(proof.fingerprint().as_bytes())
+            }
         }
     }
 

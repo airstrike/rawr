@@ -41,7 +41,7 @@ pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
         .expect("the cached profile's graph has no node");
     let identity = definition.identity();
     let version = definition.version();
-    let observations = graph.callback_observations(fresh.freshness_fingerprint());
+    let observations = graph.callback_observations(fresh.freshness_fingerprint().as_bytes());
     let authority = authority(identity, version, Some(&observations))?;
     let product = parent
         .direct::<Product>(&authority, || {
