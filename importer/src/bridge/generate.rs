@@ -33012,7 +33012,8 @@ mod tests {
         );
         assert!(document.get("lib").is_none());
         // The harness's build dependency on Rawr's own crate, which it never
-        // builds, is a dependency of the runner, and its build script has none.
+        // builds, is a dependency of the runner, beside the runtime and the
+        // package tier in its directory, and its build script has none.
         let harness = b"[workspace]\n\n[package]\nname = \"rawr-resolution-harness\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\npath = \"src/lib.rs\"\n\n[dependencies]\nzeta = \"1\"\n\n[build-dependencies]\n__rawr_internal = { package = \"rawr\", path = \"/rawr\" }\n";
         let manifest = super::runner_manifest(harness, &[]).unwrap();
         let document = std::str::from_utf8(&manifest)
@@ -33026,8 +33027,20 @@ mod tests {
                 .iter()
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>(),
-            ["__rawr_internal", "zeta"]
+            [
+                "__rawr_internal",
+                "__rawr_package",
+                "__rawr_runtime",
+                "zeta"
+            ]
         );
+        for (alias, package, path) in [
+            ("__rawr_package", "rawr-package", "/rawr/package"),
+            ("__rawr_runtime", "rawr-runtime", "/rawr/runtime"),
+        ] {
+            assert_eq!(dependencies[alias]["package"].as_str(), Some(package));
+            assert_eq!(dependencies[alias]["path"].as_str(), Some(path));
+        }
     }
 
     /// A path crate a macro's `$crate` names, which the project reaches only
