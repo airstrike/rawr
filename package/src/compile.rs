@@ -199,7 +199,7 @@ fn snapshot_executable(
             engine.optimization_level(),
         )
         .map_err(|failure| match failure {
-            rawr_resolve::ImportedFailure::Surface(error) => resource(error),
+            rawr_resolve::ImportedFailure::Surface(error) => resource(error.into()),
             rawr_resolve::ImportedFailure::Lowering(failure) => {
                 let (evidence, error) = failure.into_parts();
                 Error::compilation(sources.into(), evidence, error)

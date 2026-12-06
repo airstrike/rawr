@@ -327,7 +327,9 @@ fn lower<A: host::ImportAllocation, T>(
     // check's refusal settles (D1120.4).
     #[cfg(not(target_arch = "wasm32"))]
     let bindings = graph.entry_package().crate_source_bindings(graph.sources());
-    let native = graph.native_capture(allocation)?;
+    let native = graph
+        .native_capture(allocation)
+        .map_err(rawr_import::surface::Error::from)?;
     rawr_resolve::steps::next("resolve");
     let program = expanded
         .and_then(|()| {
@@ -425,7 +427,7 @@ fn lower<A: host::ImportAllocation, T>(
         engine.optimization_level(),
     )
     .map_err(|failure| match failure {
-        rawr_resolve::ImportedFailure::Surface(error) => Error::Resource(error),
+        rawr_resolve::ImportedFailure::Surface(error) => Error::Resource(error.into()),
         rawr_resolve::ImportedFailure::Lowering(failure) => {
             let (evidence, mut error) = failure.into_parts();
             // A miss a proof could settle is still the miss here: this

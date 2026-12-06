@@ -3803,7 +3803,7 @@ pub(super) fn names_variant(
 pub(super) struct ImportedContext<'a> {
     pub(super) native: Option<&'a rawr_resolve::native::Capture>,
     pub(super) allocation: &'a mut dyn rawr_runtime::host::ImportAllocation,
-    pub(super) failure: &'a mut Option<rawr_import::surface::Error>,
+    pub(super) failure: &'a mut Option<rawr_import::vocabulary::Error>,
     pub(super) source: rawr_runtime::program::source::Id,
     pub(super) uses: &'a mut Vec<ImportedUse>,
     pub(super) dependencies: &'a mut BTreeSet<rawr_runtime::host::facade::Dependency>,
@@ -3814,7 +3814,7 @@ pub(super) struct ImportedContext<'a> {
 
 #[cfg(feature = "rust-import")]
 impl ImportedContext<'_> {
-    pub(super) fn allocation_failure(&mut self, error: rawr_import::surface::Error) -> Error {
+    pub(super) fn allocation_failure(&mut self, error: rawr_import::vocabulary::Error) -> Error {
         self.failure.replace(error);
         Error::LoweringUnavailable {
             item: "<imported allocation>".into(),
@@ -3837,7 +3837,7 @@ impl ImportedContext<'_> {
         let mut entries = Vec::new();
         entries
             .try_reserve_exact(count)
-            .map_err(|_| self.allocation_failure(rawr_import::surface::Error::Allocation))?;
+            .map_err(|_| self.allocation_failure(rawr_import::vocabulary::Error::Allocation))?;
         Ok(entries)
     }
 

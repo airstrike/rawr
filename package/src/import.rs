@@ -556,7 +556,7 @@ impl super::Compiler<'_> {
                 None => lowered,
             },
             Err(rawr_resolve::ImportedFailure::Surface(error)) => {
-                return Err(super::Error::import(Error::Surface(error)));
+                return Err(super::Error::import(Error::Surface(error.into())));
             }
             Err(rawr_resolve::ImportedFailure::Lowering(mut failure)) => {
                 // What the pass missed besides this failure, asked for

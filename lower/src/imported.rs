@@ -124,7 +124,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         let mut charges = Vec::new();
         let mut reads = Vec::new();
         let looked = looked.entry(source).or_default();
-        let mut lower = |recover: bool, failure: &mut Option<rawr_import::surface::Error>| {
+        let mut lower = |recover: bool, failure: &mut Option<rawr_import::vocabulary::Error>| {
             let mut recording = kept::Recording {
                 inner: &mut *allocation,
                 charges: Vec::new(),
@@ -655,7 +655,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
                         .as_ref()
                         .expect("an opaque function declares its output");
                     let mut lower =
-                        |recover: bool, failure: &mut Option<rawr_import::surface::Error>| {
+                        |recover: bool, failure: &mut Option<rawr_import::vocabulary::Error>| {
                             let mut parser = Parser::for_function(
                                 engine,
                                 &body_source,
@@ -703,7 +703,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
                         definition.body(),
                     );
                     let mut lower =
-                        |recover: bool, failure: &mut Option<rawr_import::surface::Error>| {
+                        |recover: bool, failure: &mut Option<rawr_import::vocabulary::Error>| {
                             let mut parser = match Parser::for_method(
                                 engine,
                                 &body_source,
@@ -2618,7 +2618,7 @@ impl Programs {
 pub(super) fn body<T>(
     lowered: Result<T, Error>,
     more: Vec<Error>,
-    allocation_failure: &mut Option<rawr_import::surface::Error>,
+    allocation_failure: &mut Option<rawr_import::vocabulary::Error>,
     source: rawr_runtime::program::source::Id,
     missed: &mut Option<LoweringFailure>,
 ) -> Result<Option<T>, rawr_resolve::ImportedFailure> {
@@ -2658,7 +2658,7 @@ pub(super) fn again<T>(
 pub(super) fn recovered_result<T>(
     lowered: Result<T, Error>,
     more: Vec<Error>,
-    allocation_failure: &mut Option<rawr_import::surface::Error>,
+    allocation_failure: &mut Option<rawr_import::vocabulary::Error>,
     source: rawr_runtime::program::source::Id,
 ) -> Result<T, rawr_resolve::ImportedFailure> {
     match imported_result(lowered, allocation_failure, source) {
@@ -2696,7 +2696,7 @@ pub(super) fn missing<T>(
 #[cfg(feature = "rust-import")]
 pub(super) fn imported_result<T>(
     result: Result<T, Error>,
-    allocation_failure: &mut Option<rawr_import::surface::Error>,
+    allocation_failure: &mut Option<rawr_import::vocabulary::Error>,
     source: rawr_runtime::program::source::Id,
 ) -> Result<T, rawr_resolve::ImportedFailure> {
     match result {

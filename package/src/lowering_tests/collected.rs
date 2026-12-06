@@ -326,7 +326,7 @@ fn executable_use_collection_preserves_original_cumulative_allocation() {
         assert!(matches!(
             lower(&engine, program(&engine, CALLS), &mut allocation),
             Err(rawr_resolve::ImportedFailure::Surface(
-                rawr_import::surface::Error::Allocation
+                rawr_import::vocabulary::Error::Allocation
             ))
         ));
     }
@@ -335,7 +335,7 @@ fn executable_use_collection_preserves_original_cumulative_allocation() {
     assert!(matches!(
         lower(&engine, program(&engine, CALLS), &mut original),
         Err(rawr_resolve::ImportedFailure::Surface(
-            rawr_import::surface::Error::Allocation
+            rawr_import::vocabulary::Error::Allocation
         ))
     ));
     assert!(

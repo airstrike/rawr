@@ -58,7 +58,7 @@ impl<'a> Parser<'a> {
         if context.uses.try_reserve_exact(1).is_err() {
             context
                 .failure
-                .replace(rawr_import::surface::Error::Allocation);
+                .replace(rawr_import::vocabulary::Error::Allocation);
             return Err(Error::LoweringUnavailable {
                 item: "<imported allocation>".into(),
                 body: Span::NONE,
@@ -804,7 +804,7 @@ impl<'a> Parser<'a> {
                     .imported
                     .as_mut()
                     .expect("imported lowering retains allocation authority")
-                    .allocation_failure(rawr_import::surface::Error::Allocation));
+                    .allocation_failure(rawr_import::vocabulary::Error::Allocation));
             }
             for (name, ty) in &function.parameters {
                 instance.push(

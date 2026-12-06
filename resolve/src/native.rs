@@ -48,7 +48,7 @@ impl Capture {
     pub fn new<'a>(
         aliases: impl ExactSizeIterator<Item = &'a ImmutableString> + Clone,
         allocation: &mut impl host::ImportAllocation,
-    ) -> Result<Rc<Self>, rawr_import::surface::Error> {
+    ) -> Result<Rc<Self>, rawr_import::vocabulary::Error> {
         let bytes = aliases
             .len()
             .checked_mul(size_of::<ImmutableString>())
@@ -63,7 +63,7 @@ impl Capture {
             .map_err(crate::imported_refusal)?;
         let mut kept = Vec::new();
         kept.try_reserve_exact(aliases.len())
-            .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            .map_err(|_| rawr_import::vocabulary::Error::Allocation)?;
         kept.extend(aliases.cloned());
         Ok(Rc::new(Self {
             aliases: kept.into_boxed_slice(),

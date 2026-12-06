@@ -722,7 +722,7 @@ fn read_one(
     ),
     (templates, key): (&Templates<'_>, &rawr_runtime::item::Key),
     fixed: &[(ImmutableString, Ty)],
-) -> Result<kept::Found, rawr_import::surface::Error> {
+) -> Result<kept::Found, rawr_import::vocabulary::Error> {
     let Some(template) = templates.get(key) else {
         return Ok(kept::Found::default());
     };

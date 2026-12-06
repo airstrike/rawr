@@ -350,7 +350,7 @@ impl Outside {
     pub(super) fn charge(
         &self,
         allocation: &mut dyn host::ImportAllocation,
-    ) -> Result<(), rawr_import::surface::Error> {
+    ) -> Result<(), rawr_import::vocabulary::Error> {
         self.charges.iter().try_for_each(|&(items, bytes)| {
             allocation
                 .retain_checked(items, bytes)
@@ -744,8 +744,8 @@ impl<'e> Readings<'e> {
         read: impl FnOnce(
             &mut dyn host::ImportAllocation,
             &mut Vec<Read>,
-        ) -> Result<Found, rawr_import::surface::Error>,
-    ) -> Result<Found, rawr_import::surface::Error> {
+        ) -> Result<Found, rawr_import::vocabulary::Error>,
+    ) -> Result<Found, rawr_import::vocabulary::Error> {
         let Some(pass) = &mut self.pass else {
             let mut reads = Vec::new();
             let found = read(allocation, &mut reads);

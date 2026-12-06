@@ -833,7 +833,7 @@ impl Program {
 #[cfg(feature = "rust-import")]
 pub enum ImportedFailure {
     Lowering(LoweringFailure),
-    Surface(rawr_import::surface::Error),
+    Surface(rawr_import::vocabulary::Error),
 }
 
 #[cfg(feature = "rust-import")]
@@ -853,18 +853,18 @@ impl ImportedFailure {
 /// refused: a limit keeps its axis and amounts, and any other refusal is the
 /// importer's allocation refusal.
 #[cfg(feature = "rust-import")]
-pub fn imported_refusal(error: host::Error) -> rawr_import::surface::Error {
+pub fn imported_refusal(error: host::Error) -> rawr_import::vocabulary::Error {
     match error {
         host::Error::Limit {
             resource,
             limit,
             actual,
-        } => rawr_import::surface::Error::Limit {
+        } => rawr_import::vocabulary::Error::Limit {
             resource,
             limit,
             actual,
         },
-        _ => rawr_import::surface::Error::Allocation,
+        _ => rawr_import::vocabulary::Error::Allocation,
     }
 }
 
