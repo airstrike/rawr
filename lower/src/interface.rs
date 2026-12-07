@@ -61,6 +61,14 @@
 //! respawned runner whose program the exiting runner compiled lexes no
 //! source, digests no item or instance and walks no declaration again
 //! (#1898, #1899, #1755).
+//!
+//! A compile's first interface keeps what the last one read of each source
+//! whose resolution stamp (`Program::resolution`) and text are as they
+//! were (`Earlier`): its items' digests while what the program holds of
+//! each is as it was, what the program resolved of its names, and its
+//! walk while the walk asked no name whose declarations moved. So a save
+//! that edits one body digests and walks that source alone, and one that
+//! binds another name walks the sources that write it (#2698).
 
 use super::disk::{self, Disk};
 use super::instances;
@@ -543,19 +551,47 @@ impl Base {
             &mut remembered.outlined,
             disk.as_deref_mut(),
         );
+        let identities = (0..outlines.sources.len())
+            .map(|index| program.source().identity_at(source::Id::from_index(index)))
+            .collect::<Vec<_>>();
+        // What the last first build read of each source whose resolution
+        // and text are as they were, which this one keeps (#2698).
+        let earlier = remembered.earlier.take();
+        let kept = identities
+            .iter()
+            .zip(&outlines.sources)
+            .enumerate()
+            .map(|(index, (identity, outline))| {
+                let stamp = program.resolution(source::Id::from_index(index))?;
+                earlier
+                    .as_ref()?
+                    .sources
+                    .get(*identity)
+                    .filter(|kept| kept.stamp == stamp && kept.outline == outline.key)
+            })
+            .collect::<Vec<_>>();
         let scopes = Scopes::new((program, &models.instances), &outlines, native);
+        let mut reusing = Reusing {
+            kept: kept
+                .iter()
+                .map(|kept| kept.map(|kept| &kept.digested))
+                .collect(),
+            made: vec![SourceDigests::default(); outlines.sources.len()],
+        };
         let declarations = Declarations::new(
             (program, &models.instances),
             &outlines,
             &scopes,
             native,
-            Digesting {
-                engine,
-                digests: &mut remembered.digests,
-                disk: disk.as_deref_mut(),
-            },
+            (
+                Digesting {
+                    engine,
+                    digests: &mut remembered.digests,
+                    disk: disk.as_deref_mut(),
+                },
+                &mut reusing,
+            ),
         )?;
-        let own = own(program)?;
         // A runner's compiler reads the facades registered in the process
         // as its image holds them; a check reads its own registry's alone,
         // which the facades below write whole, so another engine's
@@ -578,12 +614,54 @@ impl Base {
             .map(|script| script.source())
             .collect::<HashSet<_>>();
         let scoped = scoped(program, &opened, &outlines);
-        let key = declarations.key(program, (&outlines, &scoped), &scopes, native, drops);
-        let walks = &mut remembered.walks_made;
-        let walked = remembered.walks.get_or_make(engine, disk, &key, || {
-            *walks += 1;
-            Some(declarations.walked((&outlines, &scoped), &scopes, &namespaces, drops))
-        })?;
+        let shapes = declarations.shapes(&identities);
+        let walking = walking(program, &identities, native, drops);
+        // A program no resolution stamped walks by the key of what its
+        // walks read, which keeps every walk of a save that moves no name.
+        let stamped = kept.iter().any(Option::is_some);
+        let walked = match earlier
+            .as_ref()
+            .filter(|earlier| stamped && earlier.walking == walking)
+        {
+            // A source's walk is walked again when its stamp or its text
+            // moved, or a name it asked is one a declaration that moved
+            // declares (#2698).
+            Some(earlier) => {
+                let walks = earlier.walks((&identities, &kept), &scoped, (&declarations, &shapes));
+                remembered.rewalked = identities
+                    .iter()
+                    .zip(&walks)
+                    .filter(|(_, walk)| walk.is_none())
+                    .map(|(identity, _)| Box::from(*identity))
+                    .collect();
+                declarations.walked((&outlines, &scoped), &scopes, &namespaces, drops, walks)
+            }
+            None => {
+                let key = declarations.key(program, (&outlines, &scoped), &scopes, native, drops);
+                let walks = &mut remembered.walks_made;
+                let mut walked = false;
+                let made = remembered.walks.get_or_make(engine, disk, &key, || {
+                    *walks += 1;
+                    walked = true;
+                    Some(declarations.walked(
+                        (&outlines, &scoped),
+                        &scopes,
+                        &namespaces,
+                        drops,
+                        Vec::new(),
+                    ))
+                })?;
+                remembered.rewalked = if walked {
+                    identities
+                        .iter()
+                        .map(|identity| Box::from(*identity))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                made
+            }
+        };
         let digests = declarations.digests();
         let type_declarations = declarations.type_declarations(program, &opened);
         let types = types_of(&type_declarations, &digests);
@@ -616,17 +694,21 @@ impl Base {
                     .macros()
                     .write_lookup(source, |source| &names[source.index()], written)
             })?;
+            let resolved = match kept.get(index).copied().flatten() {
+                Some(kept) => kept.resolved,
+                None => resolved(
+                    program,
+                    (source, &outline.places),
+                    own(program, source)?,
+                    |_| true,
+                )?,
+            };
             sources.push(Read {
                 macros,
                 script: scripts.get(&source).copied().unwrap_or_default(),
                 lowering,
                 reveal,
-                resolved: resolved(
-                    program,
-                    (source, &outline.places),
-                    *own.get(&Some(source)).unwrap_or(&[0; 32]),
-                    |_| true,
-                )?,
+                resolved,
             });
         }
         // Each function of a crate-source module reads its own text, the
@@ -636,53 +718,128 @@ impl Base {
         let mut items = Vec::with_capacity(scoped.len());
         let mut places = BTreeMap::new();
         // What each crate-source module's functions read of the module it
-        // is and its globs, and where each of its lines starts, once per
-        // module.
+        // is and its globs, where each of its lines starts, and how many
+        // of its functions came before, once per module.
         let mut modules = HashMap::new();
+        let mut lines = HashMap::new();
+        let mut made_items = vec![Vec::new(); outlines.sources.len()];
         for (index, item) in scoped.iter().enumerate() {
             let source = item.source;
             let outline = outlines.sources.get(source.index())?;
             let (lowering, reveal) = sums.items.get(index)?.clone();
-            let named = item
-                .mentioned
-                .iter()
-                .map(|(name, _)| name.as_ref())
-                .collect::<HashSet<_>>();
-            let (script, lines) = match modules.entry(source) {
-                std::collections::hash_map::Entry::Occupied(module) => module.into_mut(),
+            let script = match modules.entry(source) {
+                std::collections::hash_map::Entry::Occupied(module) => *module.get(),
                 std::collections::hash_map::Entry::Vacant(module) => {
-                    let script = section(|written| {
+                    *module.insert(section(|written| {
                         write!(
                             written,
                             "{:?}|{:?}|",
                             namespaces.get(&source),
                             outline.globs
                         )
-                    })?;
-                    module.insert((script, Lines::of(program.source().text_at(source))))
+                    })?)
                 }
             };
-            let script = *script;
-            let mut elided = item.others.clone();
-            elided.push(item.body);
-            // Its positions by its own item's places, so a save or a round
-            // that adds an item before it writes them the same.
-            let local = outline.places.between(item.item.start(), item.item.end());
-            let own = own_within(program, source, (item.item, &item.others), &local)?;
+            let made = made_items.get_mut(source.index())?;
+            let found = kept
+                .get(source.index())
+                .copied()
+                .flatten()
+                .and_then(|kept| kept.items.get(made.len()))
+                .filter(|(body, ..)| *body == item.body)
+                .map(|(_, resolved, within)| (*resolved, *within));
+            let (resolved, within) = match found {
+                Some(found) => found,
+                None => {
+                    let named = item
+                        .mentioned
+                        .iter()
+                        .map(|(name, _)| name.as_ref())
+                        .collect::<HashSet<_>>();
+                    let mut elided = item.others.clone();
+                    elided.push(item.body);
+                    // Its positions by its own item's places, so a save or
+                    // a round that adds an item before it writes them the
+                    // same.
+                    let local = outline.places.between(item.item.start(), item.item.end());
+                    let own = own_within(program, source, (item.item, &item.others), &local)?;
+                    let lines = lines
+                        .entry(source)
+                        .or_insert_with(|| Lines::of(program.source().text_at(source)));
+                    (
+                        resolved(program, (source, &local), own, |name| named.contains(name))?,
+                        within(lines, item.item, elided),
+                    )
+                }
+            };
+            made.push((item.body, resolved, within));
             items.push((
                 Read {
                     macros: sources.get(source.index())?.macros,
                     script,
                     lowering,
                     reveal,
-                    resolved: resolved(program, (source, &local), own, |name| {
-                        named.contains(name)
-                    })?,
+                    resolved,
                 },
-                within(lines, item.item, elided),
+                within,
             ));
             places.insert((source, item.body), index);
         }
+        // What the next first build keeps of each source a resolution
+        // stamped.
+        let made = identities
+            .iter()
+            .zip(&outlines.sources)
+            .zip(reusing.made)
+            .zip(made_items)
+            .enumerate()
+            .filter_map(|(index, (((identity, outline), digested), items))| {
+                let source = source::Id::from_index(index);
+                let earliest = Earliest {
+                    stamp: program.resolution(source)?,
+                    outline: outline.key,
+                    digested,
+                    resolved: sources.get(index)?.resolved,
+                    items,
+                };
+                Some((Box::from(*identity), earliest))
+            })
+            .collect();
+        let shaped = declarations
+            .idents()
+            .into_iter()
+            .zip(shapes)
+            .map(|((category, label, ordinal), shape)| {
+                let ident = Ident {
+                    category,
+                    label: label.into(),
+                    ordinal,
+                };
+                (ident, shape)
+            })
+            .collect();
+        let mut place = HashMap::<source::Id, usize>::new();
+        let scoped_places = scoped
+            .iter()
+            .map(|item| {
+                let next = place.entry(item.source).or_default();
+                let at = *next;
+                *next += 1;
+                (item.source.index(), at)
+            })
+            .collect();
+        remembered.earlier = Some(Earlier {
+            walking,
+            identities: identities
+                .iter()
+                .map(|identity| Box::from(*identity))
+                .collect(),
+            sources: made,
+            declarations: shaped,
+            walked: walked.clone(),
+            items: scoped_places,
+        });
+        drop(earlier);
         let reads = rawr_runtime::Shared::new(Reads {
             declarations: declarations
                 .declarations
@@ -725,7 +882,8 @@ impl Base {
         };
         Some(Self {
             compiler,
-            unowned: *own.get(&None).unwrap_or(&[0; 32]),
+            // Every path a body resolves is its source's (`own`).
+            unowned: [0; 32],
             everywhere,
             sources,
             items,
@@ -1588,6 +1746,8 @@ struct Declaration {
     /// source that reaches it reaches too, each as its text names it
     /// (`By`).
     writes: Vec<(usize, By)>,
+    /// Which kind of declaration it is (`Ident`).
+    category: Category,
 }
 
 /// Which texts' names reach a declaration that declares them (#1886).
@@ -1688,7 +1848,7 @@ impl<'p> Declarations<'p> {
         outlines: &'p Outlines,
         scopes: &Scopes<'p>,
         native: &'p Native,
-        digesting: Digesting<'_, '_>,
+        (digesting, reusing): (Digesting<'_, '_>, &mut Reusing<'_>),
     ) -> Option<Self> {
         let mut digesting = digesting;
         let Holding {
@@ -1836,7 +1996,10 @@ impl<'p> Declarations<'p> {
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
             let outline = outlines.sources.get(shell.source.index());
             let identity = program.source().identity_at(shell.source);
-            let found = item_digest(&mut digesting, (program, tables), outline, shell, held)?;
+            let held_key = (shell.span, held_key(held, tables)?);
+            let found = reusing.digest((shell.source, Category::Item), held_key, || {
+                item_digest(&mut digesting, (program, tables), outline, shell, held)
+            })?;
             // An inherent impl's functions write their own names.
             let own = members_of
                 .get(&index)
@@ -1870,6 +2033,7 @@ impl<'p> Declarations<'p> {
                 source: Some(shell.source),
                 std_trait: false,
                 writes,
+                category: Category::Item,
             });
         }
         for entry in native.entries() {
@@ -1884,6 +2048,7 @@ impl<'p> Declarations<'p> {
                 source: None,
                 std_trait: false,
                 writes,
+                category: Category::Native,
             });
         }
         for mirror in program.mirrors() {
@@ -1893,6 +2058,7 @@ impl<'p> Declarations<'p> {
                 source: None,
                 std_trait: false,
                 writes: Vec::new(),
+                category: Category::Mirror,
             });
         }
         let sources = super::naming::source_names(program);
@@ -1938,6 +2104,7 @@ impl<'p> Declarations<'p> {
                 source: Some(definition.source()),
                 std_trait: false,
                 writes,
+                category: Category::Macro,
             });
         }
         // A std trait writes its supertraits and the traits its
@@ -1966,6 +2133,7 @@ impl<'p> Declarations<'p> {
                 source: None,
                 std_trait: true,
                 writes,
+                category: Category::StdTrait,
             });
         }
         for (offset, (index, span, function)) in members.iter().enumerate() {
@@ -1973,13 +2141,16 @@ impl<'p> Declarations<'p> {
             let held = &held[items.len() + offset];
             let outline = outlines.sources.get(shell.source.index());
             let identity = program.source().identity_at(shell.source);
-            let found = member_digest(
-                &mut digesting,
-                (program, tables),
-                outline,
-                (shell, *span, function),
-                held,
-            )?;
+            let held_key = (*span, held_key(held, tables)?);
+            let found = reusing.digest((shell.source, Category::Member), held_key, || {
+                member_digest(
+                    &mut digesting,
+                    (program, tables),
+                    outline,
+                    (shell, *span, function),
+                    held,
+                )
+            })?;
             let writes = scopes.writes(
                 shell.source,
                 outline
@@ -1993,6 +2164,7 @@ impl<'p> Declarations<'p> {
                 source: Some(shell.source),
                 std_trait: false,
                 writes,
+                category: Category::Member,
             });
         }
         for (named, held) in &unheld {
@@ -2006,6 +2178,7 @@ impl<'p> Declarations<'p> {
                 },
                 std_trait: false,
                 writes: Vec::new(),
+                category: Category::Unheld,
             });
         }
         for (index, declaration, binding) in &bindings {
@@ -2053,6 +2226,7 @@ impl<'p> Declarations<'p> {
                 source: Some(shell.source),
                 std_trait: false,
                 writes,
+                category: Category::Binding,
             });
         }
         let residual = digest(None, |written| write_held(&unnamed_held, tables, written))?;
@@ -2081,15 +2255,22 @@ impl<'p> Declarations<'p> {
     /// crate-source module's walk reaches no declaration of the program's
     /// own sources: a crate's text names its own modules alone, and the
     /// program's types reach it only through the types its templates are
-    /// instanced at (`Interface::of`, D1167.2).
+    /// instanced at (`Interface::of`, D1167.2). Each walk `kept` holds,
+    /// by its place among the sources' then the functions', is kept as it
+    /// is, with the names it asked, and every other is walked (#2698).
     fn walked(
         &self,
         (outlines, scoped): (&Outlines, &[Scoped]),
         scopes: &Scopes<'_>,
         namespaces: &BTreeMap<source::Id, &rawr_resolve::Namespace>,
         drops: bool,
+        mut kept: Vec<Option<KeptWalk>>,
     ) -> Walked {
         let mut walk = Walk::new(self);
+        let mut hashes = vec![0; self.declaring.len()];
+        for (name, number) in &self.names {
+            hashes[*number] = name_hash(name);
+        }
         let mentioned = outlines
             .sources
             .iter()
@@ -2103,7 +2284,11 @@ impl<'p> Declarations<'p> {
             .collect::<Vec<_>>();
         let mut walks = mentioned
             .into_iter()
-            .map(|(source, mentioned)| {
+            .enumerate()
+            .map(|(index, (source, mentioned))| {
+                if let Some(kept) = kept.get_mut(index).and_then(Option::take) {
+                    return kept;
+                }
                 // Another module's struct, unless the source is that module
                 // or below it: as the source's lowering reads it, without
                 // its private fields of a plain type, and as its bodies'
@@ -2128,15 +2313,32 @@ impl<'p> Declarations<'p> {
                         .is_some_and(|here| opened(here))
                         .then_some(&crate_source),
                 };
-                let lowering = self.reached(start, &mut walk, (!drops).then_some(&outside));
-                let reveal = self.reached(start, &mut walk, Some(&outside));
-                (lowering, reveal)
+                // Each name it asked of the declarations, whether one
+                // declares it or not.
+                let mut asked = mentioned
+                    .iter()
+                    .map(|(name, _)| name_hash(name))
+                    .collect::<Vec<_>>();
+                let lowering = self.reached(
+                    start,
+                    (&mut walk, (&hashes, &mut asked)),
+                    (!drops).then_some(&outside),
+                );
+                let reveal =
+                    self.reached(start, (&mut walk, (&hashes, &mut asked)), Some(&outside));
+                asked.sort_unstable();
+                asked.dedup();
+                ((lowering, reveal), asked.into())
             })
             .collect::<Vec<_>>();
         let items = walks.split_off(outlines.sources.len());
+        let (sources, mut asked): (Vec<_>, Vec<_>) = walks.into_iter().unzip();
+        let (items, items_asked): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+        asked.extend(items_asked);
         rawr_runtime::Shared::new(Walks {
-            sources: walks.into(),
+            sources: sources.into(),
             items: items.into(),
+            asked: asked.into(),
         })
     }
 
@@ -2158,7 +2360,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v10");
+        written.0.update(b"rawr.lowering.walks/v11");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -2209,11 +2411,12 @@ impl<'p> Declarations<'p> {
 
     /// The declarations `start` reaches, each with whether `outside` says
     /// the text's module doesn't see its private items. The walk touches
-    /// only what it reaches (#1850).
+    /// only what it reaches (#1850). Each name it follows goes into
+    /// `asked`, by its hash among `hashes`.
     fn reached(
         &self,
         start: Start<'_, '_>,
-        walk: &mut Walk,
+        (walk, (hashes, asked)): (&mut Walk, (&[u64], &mut Vec<u64>)),
         outside: Option<&dyn Fn(source::Id) -> bool>,
     ) -> Reached {
         let Start {
@@ -2250,6 +2453,7 @@ impl<'p> Declarations<'p> {
                 }
             }
         }
+        asked.extend(walk.seen.iter().map(|(name, _)| hashes[*name]));
         walk.clear();
         found.sort_unstable();
         Reached(found.into())
@@ -2260,6 +2464,96 @@ impl<'p> Declarations<'p> {
         self.declarations
             .iter()
             .map(|declaration| declaration.digest)
+            .collect()
+    }
+
+    /// Which declaration each is, in order (`Ident`).
+    fn idents(&self) -> Vec<IdentKey<'_>> {
+        let mut ordinals = HashMap::<(Category, &str), usize>::new();
+        self.declarations
+            .iter()
+            .map(|declaration| {
+                let next = ordinals
+                    .entry((declaration.category, &declaration.label))
+                    .or_default();
+                let ordinal = *next;
+                *next += 1;
+                (declaration.category, &*declaration.label, ordinal)
+            })
+            .collect()
+    }
+
+    /// What a walk reads of each declaration, in order (#2698): the digest
+    /// of its source, whether it is a std trait, the names it declares with
+    /// which texts' names reach it, and the names it writes with how, each
+    /// source written by its identity among `identities`, with the hashes
+    /// of the names it declares (`name_hash`). A walk that reaches the
+    /// same declarations of the same shapes walks the same.
+    fn shapes(&self, identities: &[&str]) -> Vec<Shape> {
+        let mut names = vec![""; self.declaring.len()];
+        for (name, number) in &self.names {
+            names[*number] = name;
+        }
+        let identity = |source: source::Id| identities.get(source.index()).copied();
+        let mut declares = vec![Vec::new(); self.declarations.len()];
+        for (number, declaring) in self.declaring.iter().enumerate() {
+            for (index, declared) in declaring {
+                let (how, source) = match declared {
+                    Declared::In(source) => (0, identity(*source)),
+                    Declared::Native => (1, None),
+                    Declared::Any => (2, None),
+                };
+                declares[*index].push((names[number], how, source));
+            }
+        }
+        self.declarations
+            .iter()
+            .zip(declares)
+            .map(|(declaration, declares)| {
+                let mut writes = declaration
+                    .writes
+                    .iter()
+                    .map(|(number, by)| {
+                        let (how, source) = match by {
+                            By::Open => (0, None),
+                            By::Local(source) => (1, identity(*source)),
+                            By::Foreign => (2, None),
+                        };
+                        (names[*number], how, source)
+                    })
+                    .collect::<Vec<_>>();
+                writes.sort_unstable();
+                let mut digest = Sha256::new();
+                digest.update(b"rawr.lowering.shape/v2");
+                let write = |digest: &mut Sha256, name: Option<&str>| match name {
+                    Some(name) => {
+                        digest.update([1]);
+                        framed(digest, name);
+                    }
+                    None => digest.update([0]),
+                };
+                write(&mut digest, declaration.source.and_then(identity));
+                digest.update([u8::from(declaration.std_trait)]);
+                digest.update(writes.len().to_le_bytes());
+                for (name, how, source) in writes {
+                    framed(&mut digest, name);
+                    digest.update([how]);
+                    write(&mut digest, source);
+                }
+                // Each name it declares, by its hash, with that of how.
+                let mut declares = declares
+                    .into_iter()
+                    .map(|(name, how, source)| {
+                        let entry = format!("{name}|{how}|{}", source.unwrap_or_default());
+                        (name_hash(name), name_hash(&entry))
+                    })
+                    .collect::<Vec<_>>();
+                declares.sort_unstable();
+                Shape {
+                    digest: digest.finalize().into(),
+                    declares: declares.into(),
+                }
+            })
             .collect()
     }
 
@@ -2494,6 +2788,10 @@ type Walked = rawr_runtime::Shared<Walks>;
 struct Walks {
     sources: Box<[(Reached, Reached)]>,
     items: Box<[(Reached, Reached)]>,
+    /// Each name each walk asked, the sources' then the functions', by
+    /// its hash (`name_hash`), in order: a later interface keeps a walk
+    /// that asked no name a declaration that moved declares (`Earlier`).
+    asked: Box<[Box<[u64]>]>,
 }
 
 /// What a compiler's interfaces keep for the next interface: each text's
@@ -2511,6 +2809,12 @@ pub(super) struct Remembered {
     /// How many times its interfaces walked the declarations rather than
     /// reusing an earlier interface's walks.
     walks_made: usize,
+    /// What the last first build read, which the next keeps of each
+    /// source as it was.
+    earlier: Option<Earlier>,
+    /// The identities of the sources whose walks the last first build
+    /// walked again (`Earlier::walks`).
+    rewalked: Vec<Box<str>>,
 }
 
 impl Remembered {
@@ -2523,12 +2827,21 @@ impl Remembered {
             walks: Memo::new(disk::Kind::Walks),
             sums: None,
             walks_made: 0,
+            earlier: None,
+            rewalked: Vec::new(),
         }
     }
 
     /// How many times its interfaces walked the declarations so far.
     pub(super) const fn walks_made(&self) -> usize {
         self.walks_made
+    }
+
+    /// The identities of the sources whose walks the last first build of
+    /// an interface walked again, in order.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(super) fn rewalked(&self) -> &[Box<str>] {
+        &self.rewalked
     }
 
     /// A compile begins: what the one before kept is what it reuses.
@@ -2545,6 +2858,325 @@ impl Remembered {
         self.instanced.succeeded(engine, disk.as_deref_mut());
         self.walks.succeeded(engine, disk);
     }
+}
+
+/// What a walk reads of one declaration (`Declarations::shapes`).
+struct Shape {
+    /// Its source, whether it is a std trait, and what it writes.
+    digest: [u8; 32],
+    /// Each name it declares, by its hash (`name_hash`), with the hash of
+    /// the name and which texts' names reach it, in order.
+    declares: Box<[(u64, u64)]>,
+}
+
+impl Shape {
+    /// The hash of each name a walk reaches otherwise through `self` than
+    /// through `was`, the same declaration's then: each name of either
+    /// when it writes otherwise, else each it declares otherwise.
+    fn moved(&self, was: &Self, moved: &mut HashSet<u64>) {
+        if self.digest != was.digest {
+            moved.extend(
+                self.declares
+                    .iter()
+                    .chain(&was.declares)
+                    .map(|(name, _)| *name),
+            );
+            return;
+        }
+        let now = self.declares.iter().collect::<HashSet<_>>();
+        let then = was.declares.iter().collect::<HashSet<_>>();
+        moved.extend(now.symmetric_difference(&then).map(|(name, _)| *name));
+    }
+}
+
+/// A walk a later interface keeps, by its place in [`Walks`], with the
+/// names it asked (`Walks::asked`).
+type KeptWalk = ((Reached, Reached), Box<[u64]>);
+
+/// The hash of the name `name` a walk asks (`Walks::asked`), by FNV-1a,
+/// which every runner writes the same. Two names of one hash only make a
+/// later interface walk again what it could keep.
+fn name_hash(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Which kind of declaration one is (`Ident`).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Category {
+    Item,
+    Native,
+    Mirror,
+    Macro,
+    StdTrait,
+    Member,
+    Unheld,
+    Binding,
+}
+
+/// Which declaration one is from one interface to the next (#2698): its
+/// kind, what a miss calls it, which names it and its source by its
+/// identity, and its place among those of its kind called so.
+#[derive(Clone, Debug)]
+struct Ident {
+    category: Category,
+    label: Box<str>,
+    ordinal: usize,
+}
+
+/// [`Ident`], borrowed.
+type IdentKey<'a> = (Category, &'a str, usize);
+
+impl Ident {
+    fn key(&self) -> IdentKey<'_> {
+        (self.category, &self.label, self.ordinal)
+    }
+}
+
+/// The digest of `held`, what the program holds of a declaration beside
+/// its text, each with whether reveal reads it otherwise: what of an item
+/// or a function a later interface reads again before it reuses its
+/// digest (`Reusing`).
+fn held_key(held: &[Held<'_>], tables: &instances::Instances) -> Option<[u8; 32]> {
+    let mut written = Written(Sha256::new());
+    written.0.update(b"rawr.lowering.held/v1");
+    let held = held
+        .iter()
+        .map(|held| (held, held.instanced(tables)))
+        .collect::<Vec<_>>();
+    rawr_runtime::stored::digesting(|| rmp_serde::encode::write(&mut written, &held)).ok()?;
+    Some(written.0.finalize().into())
+}
+
+/// The digests of one source's items and of its inherent impls'
+/// functions, in order, each with where it is and what the program holds
+/// of it (`held_key`).
+#[derive(Clone, Default)]
+struct SourceDigests {
+    items: Vec<(HeldAt, Digest)>,
+    members: Vec<(HeldAt, Digest)>,
+}
+
+/// Where a declaration is and what the program holds of it beside its
+/// text (`held_key`), which a reused digest's are (`Reusing`).
+type HeldAt = (Span, [u8; 32]);
+
+/// What an interface reuses of the declarations the last one digested
+/// (#2698): of each source whose resolution stamp and text are as they
+/// were, by its index, each item's and each inherent impl's function's
+/// digest while what the program holds of it is as it was; and what this
+/// one digests of each source, which the next reuses.
+struct Reusing<'k> {
+    kept: Vec<Option<&'k SourceDigests>>,
+    made: Vec<SourceDigests>,
+}
+
+impl Reusing<'_> {
+    /// The digest of the next item, or inherent impl's function, of its
+    /// source, as `category` says, which is where `held` says and which
+    /// the program holds `held` of: the one kept while both are as they
+    /// were, else what `make` makes.
+    fn digest(
+        &mut self,
+        (source, category): (source::Id, Category),
+        held: HeldAt,
+        make: impl FnOnce() -> Option<Digest>,
+    ) -> Option<Digest> {
+        let Some(made) = self.made.get_mut(source.index()) else {
+            return make();
+        };
+        let kept = self.kept.get(source.index()).copied().flatten();
+        let (made, kept) = match category {
+            Category::Member => (&mut made.members, kept.map(|kept| &kept.members)),
+            _ => (&mut made.items, kept.map(|kept| &kept.items)),
+        };
+        let found = kept
+            .and_then(|kept| kept.get(made.len()))
+            .filter(|(was, _)| *was == held)
+            .map(|(_, digest)| *digest);
+        let digest = match found {
+            Some(digest) => digest,
+            None => make()?,
+        };
+        made.push((held, digest));
+        Some(digest)
+    }
+}
+
+/// What the last first build of an interface read (`Base::new`), which
+/// the next keeps of each source whose resolution stamp and text are as
+/// they were (`Program::resolution`, #2698): its declarations' digests
+/// and what it resolved, and its walk, while it asked no name whose
+/// declarations moved. Never on disk: a stamp is one process's.
+struct Earlier {
+    /// What every walk reads beside the declarations (`walking`).
+    walking: [u8; 32],
+    /// Each source's identity, by its index then.
+    identities: Box<[Box<str>]>,
+    /// What it read of each source a resolution stamped, by its identity.
+    sources: HashMap<Box<str>, Earliest>,
+    /// Each declaration, by its index then, with what a walk reads of it.
+    declarations: Box<[(Ident, Shape)]>,
+    walked: Walked,
+    /// Each crate-source module's function, by its number then: its
+    /// source's index then and its place among its source's.
+    items: Box<[(usize, usize)]>,
+}
+
+/// What the last first build read of one source (`Earlier`).
+struct Earliest {
+    stamp: rawr_resolve::stamp::Stamp,
+    /// Its outline's key: its text and its bodies.
+    outline: [u8; 32],
+    digested: SourceDigests,
+    /// What the program resolved of its names (`resolved`).
+    resolved: [u8; 32],
+    /// Each of its functions' as a crate-source module's, in order: its
+    /// body, what the program resolved of its names, and its item's text
+    /// (`within`).
+    items: Vec<(Span, [u8; 32], [u8; 32])>,
+}
+
+impl Earlier {
+    /// Each walk of this build, by its place among the sources' then
+    /// `scoped`'s, kept from these: one of a source whose resolution stamp
+    /// and text are as they were (`kept`) that asked no name a declaration
+    /// that moved declares, its declarations each at its place among
+    /// `declarations` now, whose identities are `identities` and whose
+    /// shapes are `shapes`. `None` for each other, which is walked again.
+    fn walks(
+        &self,
+        (identities, kept): (&[&str], &[Option<&Earliest>]),
+        scoped: &[Scoped],
+        (declarations, shapes): (&Declarations<'_>, &[Shape]),
+    ) -> Vec<Option<KeptWalk>> {
+        let identity = |source: source::Id| identities.get(source.index()).copied();
+        let now = declarations
+            .idents()
+            .into_iter()
+            .enumerate()
+            .map(|(index, ident)| (ident, index))
+            .collect::<HashMap<_, _>>();
+        // Each name a declaration that moved declares, now or then, and
+        // each declaration's place now.
+        let mut moved = HashSet::<u64>::new();
+        let mut found = vec![false; shapes.len()];
+        let mut places = vec![None; self.declarations.len()];
+        for (place, (ident, shape)) in places.iter_mut().zip(&self.declarations) {
+            let at = now.get(&ident.key()).copied();
+            match at {
+                // One that writes as it did is where it is now: a walk
+                // that reaches it through a name it still declares so
+                // reaches it the same.
+                Some(at) => {
+                    found[at] = true;
+                    shapes[at].moved(shape, &mut moved);
+                    *place = (shapes[at].digest == shape.digest).then_some(at);
+                }
+                None => moved.extend(shape.declares.iter().map(|(name, _)| *name)),
+            }
+        }
+        for (shape, _) in shapes.iter().zip(&found).filter(|(_, found)| !**found) {
+            moved.extend(shape.declares.iter().map(|(name, _)| *name));
+        }
+        let keep = |walk: usize| -> Option<KeptWalk> {
+            let asked = self.walked.asked.get(walk)?;
+            if asked.iter().any(|name| moved.contains(name)) {
+                return None;
+            }
+            let sources = &self.walked.sources;
+            let (lowering, reveal) = match walk.checked_sub(sources.len()) {
+                None => sources.get(walk)?,
+                Some(item) => self.walked.items.get(item)?,
+            };
+            let placed = |reached: &Reached| {
+                let mut entries = reached
+                    .0
+                    .iter()
+                    .map(|entry| {
+                        let (index, unseen) = Reached::split(*entry);
+                        Some(Reached::entry((*places.get(index)?)?, unseen))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                entries.sort_unstable();
+                Some(Reached(entries.into()))
+            };
+            Some(((placed(lowering)?, placed(reveal)?), asked.clone()))
+        };
+        let sources = self
+            .identities
+            .iter()
+            .enumerate()
+            .map(|(index, identity)| (identity.as_ref(), index))
+            .collect::<HashMap<_, _>>();
+        let items = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(number, (source, place))| {
+                Some(((self.identities.get(*source)?.as_ref(), *place), number))
+            })
+            .collect::<HashMap<_, _>>();
+        let mut walks = identities
+            .iter()
+            .zip(kept)
+            .map(|(identity, kept)| {
+                kept.and_then(|_| sources.get(identity))
+                    .and_then(|walk| keep(*walk))
+            })
+            .collect::<Vec<_>>();
+        let earlier_sources = self.walked.sources.len();
+        let mut place = HashMap::<source::Id, usize>::new();
+        for item in scoped {
+            let next = place.entry(item.source).or_default();
+            let at = *next;
+            *next += 1;
+            let walk = kept
+                .get(item.source.index())
+                .copied()
+                .flatten()
+                .and_then(|_| items.get(&(identity(item.source)?, at)))
+                .and_then(|number| keep(earlier_sources + number));
+            walks.push(walk);
+        }
+        walks
+    }
+}
+
+/// What every walk reads of `program` beside the declarations and its
+/// own source's text and names (`Earlier`): each source by its identity
+/// among `identities` with its module, which say which sources see which
+/// private fields and which are crate-source modules, the crates a path
+/// may start with, the facades' roots, and whether every struct is read
+/// whole (`drops`).
+fn walking(program: &Program, identities: &[&str], native: &Native, drops: bool) -> [u8; 32] {
+    let mut written = Written(Sha256::new());
+    written.0.update(b"rawr.lowering.walking/v1");
+    written.0.update([u8::from(drops)]);
+    let mut sources = identities.to_vec();
+    sources.sort_unstable();
+    written.0.update(sources.len().to_le_bytes());
+    for identity in sources {
+        framed(&mut written.0, identity);
+    }
+    let mut namespaces = program
+        .scripts()
+        .iter()
+        .filter_map(|script| {
+            let identity = identities.get(script.source().index())?;
+            Some((*identity, format!("{:?}", script.namespace())))
+        })
+        .collect::<Vec<_>>();
+    namespaces.sort_unstable();
+    for (identity, namespace) in namespaces {
+        framed(&mut written.0, identity);
+        framed(&mut written.0, &namespace);
+    }
+    // A prelude's and a name's `Debug` can't fail to write.
+    let _ = write_crates(&mut written, program);
+    let _ = write!(written, "{:?}|{:?}|", program.own(), native.roots);
+    written.0.finalize().into()
 }
 
 /// What one walk over the declarations marked (`Declarations::reached`),
@@ -4052,35 +4684,49 @@ fn callers(program: &Program) -> BTreeMap<&rawr_runtime::item::Key, source::Id> 
         .collect()
 }
 
-/// What only one source's bodies read, by the source: the paths and
-/// imports its bodies resolve. The instances their calls take are
-/// `Calls`'.
-fn own(program: &Program) -> Option<BTreeMap<Option<source::Id>, [u8; 32]>> {
-    let mut written = BTreeMap::<Option<source::Id>, Written>::new();
-    for ((source, span), key) in program.qualified_functions() {
-        write!(of(&mut written, Some(*source)), "f{span:?}|{key:?}|").ok()?;
+/// What only `source`'s bodies read: the paths and imports its bodies
+/// resolve; zeros when they resolve none. The instances their calls take
+/// are `Calls`'.
+fn own(program: &Program, source: source::Id) -> Option<[u8; 32]> {
+    fn in_source<V>(
+        map: &BTreeMap<(source::Id, Span), V>,
+        source: source::Id,
+    ) -> impl Iterator<Item = (&Span, &V)> {
+        map.range((source, Span::new(Position::NONE, Position::NONE))..)
+            .take_while(move |((at, _), _)| *at == source)
+            .map(|((_, span), value)| (span, value))
     }
-    for ((source, span), owner) in program.qualified_owners() {
-        write!(of(&mut written, Some(*source)), "o{span:?}|{owner:?}|").ok()?;
+    let mut written = Written(Sha256::new());
+    let mut wrote = false;
+    for (span, key) in in_source(program.qualified_functions(), source) {
+        write!(written, "f{span:?}|{key:?}|").ok()?;
+        wrote = true;
     }
-    for ((source, span), owner) in program.qualified_pattern_owners() {
-        write!(of(&mut written, Some(*source)), "p{span:?}|{owner:?}|").ok()?;
+    for (span, owner) in in_source(program.qualified_owners(), source) {
+        write!(written, "o{span:?}|{owner:?}|").ok()?;
+        wrote = true;
     }
-    for ((source, span), path) in program.qualified_rust() {
-        write!(of(&mut written, Some(*source)), "r{span:?}|{path:?}|").ok()?;
+    for (span, owner) in in_source(program.qualified_pattern_owners(), source) {
+        write!(written, "p{span:?}|{owner:?}|").ok()?;
+        wrote = true;
     }
-    for ((source, span), name) in program.qualified_traits() {
-        write!(of(&mut written, Some(*source)), "t{span:?}|{name:?}|").ok()?;
+    for (span, path) in in_source(program.qualified_rust(), source) {
+        write!(written, "r{span:?}|{path:?}|").ok()?;
+        wrote = true;
     }
-    for (source, imports) in program.lexical() {
-        write!(of(&mut written, Some(*source)), "l{imports:?}|").ok()?;
+    for (span, name) in in_source(program.qualified_traits(), source) {
+        write!(written, "t{span:?}|{name:?}|").ok()?;
+        wrote = true;
     }
-    Some(
-        written
-            .into_iter()
-            .map(|(source, written)| (source, written.0.finalize().into()))
-            .collect(),
-    )
+    if let Some(imports) = program.lexical().get(&source) {
+        write!(written, "l{imports:?}|").ok()?;
+        wrote = true;
+    }
+    Some(if wrote {
+        written.0.finalize().into()
+    } else {
+        [0; 32]
+    })
 }
 
 /// The digest among `written` of what only `source`'s bodies read.

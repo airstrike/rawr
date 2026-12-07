@@ -2197,14 +2197,13 @@ pub fn outline(circle: &Circle) -> f64 {
         assert_eq!(reused, fresh);
     }
 
-    /// Each module's resolution stamp in the program of `MAIN`'s text
-    /// `main` beside `shapes` and `paint`, resolved with what `kept`
-    /// holds, by the module's file.
-    fn stamps(
+    /// The program of `MAIN`'s text `main` beside `shapes` and `paint`,
+    /// resolved with what `kept` holds.
+    fn kept_program(
         engine: &Engine,
         kept: &mut Resolutions,
         (main, shapes, paint): (&str, &str, &str),
-    ) -> std::collections::BTreeMap<&'static str, rawr_resolve::stamp::Stamp> {
+    ) -> Program {
         let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
         let files = vec![
             ("/shapes/Cargo.toml".into(), manifest.into()),
@@ -2219,8 +2218,19 @@ pub fn outline(circle: &Circle) -> f64 {
             &mut rawr_resolve::project::cargo::Answers::new(),
         )
         .unwrap();
-        let program = resolution::resolve_kept(graph, engine.host_registry(), None, kept)
-            .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
+        resolution::resolve_kept(graph, engine.host_registry(), None, kept)
+            .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error))
+    }
+
+    /// Each module's resolution stamp in the program of `MAIN`'s text
+    /// `main` beside `shapes` and `paint`, resolved with what `kept`
+    /// holds, by the module's file.
+    fn stamps(
+        engine: &Engine,
+        kept: &mut Resolutions,
+        files: (&str, &str, &str),
+    ) -> std::collections::BTreeMap<&'static str, rawr_resolve::stamp::Stamp> {
+        let program = kept_program(engine, kept, files);
         ["main.rs", "shapes.rs", "paint.rs"]
             .into_iter()
             .map(|file| {
@@ -2272,5 +2282,48 @@ pub fn outline(circle: &Circle) -> f64 {
         for file in ["main.rs", "shapes.rs", "paint.rs"] {
             assert_ne!(traited[file], edited[file], "{file}'s stamp moves");
         }
+    }
+
+    /// A save's interface walks again only the sources whose resolution
+    /// stamp or text moved and those that asked a name a declaration that
+    /// moved declares, and it is the interface built afresh (#2698): an
+    /// edit to one body walks its source alone, and a `use` that binds one
+    /// more name walks the sources that write the name.
+    #[test]
+    fn a_saves_interface_walks_again_only_the_sources_it_moved() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let mut interfaces = rawr_lower::fixtures::Interfaces::default();
+        let mut save = |files| {
+            let program = kept_program(&engine, &mut kept, files);
+            let (reused, fresh, rewalked) = interfaces.interface(&engine, &program);
+            assert_eq!(reused, fresh, "the interface is the one built afresh");
+            let mut files = rewalked
+                .iter()
+                .map(|identity| identity.rsplit('/').next().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>();
+            files.sort_unstable();
+            files
+        };
+        save((MAIN, SHAPES, PAINT));
+        assert_eq!(save((MAIN, SHAPES, PAINT)), Vec::<String>::new());
+        let body = PAINT.replace("    circle.radius\n", "    circle.radius * 2.0\n");
+        assert_eq!(save((MAIN, SHAPES, &body)), ["paint.rs"]);
+        // A name no other module writes, which the root's glob of the
+        // module binds: the root's resolution moves, `shapes`' holds.
+        let used = body.replace(
+            "pub use super::shapes::circle;\n",
+            "pub use super::shapes::circle;\npub use super::shapes::Circle as Round;\n",
+        );
+        assert_eq!(save((MAIN, SHAPES, &used)), ["main.rs", "paint.rs"]);
+        // A name `shapes` writes too.
+        let area = used.replace(
+            "pub use super::shapes::circle;\n",
+            "pub use super::shapes::circle;\npub use super::shapes::area;\n",
+        );
+        assert_eq!(
+            save((MAIN, SHAPES, &area)),
+            ["main.rs", "paint.rs", "shapes.rs"]
+        );
     }
 }

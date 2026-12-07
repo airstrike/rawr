@@ -337,6 +337,59 @@ pub fn interfaces(
     (format!("{reused:?}"), format!("{fresh:?}"))
 }
 
+/// What a compiler's interfaces keep from one compile to the next
+/// (`interface::Remembered`), which a test lends each program's interface
+/// (#2698).
+#[cfg(feature = "rust-import")]
+pub struct Interfaces(super::interface::Remembered);
+
+#[cfg(feature = "rust-import")]
+impl Default for Interfaces {
+    /// Nothing kept yet.
+    fn default() -> Self {
+        Self(super::interface::Remembered::new())
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl Interfaces {
+    /// The interface of `program` built from what the earlier ones kept,
+    /// and the one built afresh, each written out, with the identities of
+    /// the sources whose walks the first walked again.
+    pub fn interface(
+        &mut self,
+        engine: &Engine,
+        program: &rawr_resolve::Program,
+    ) -> (String, String, Vec<String>) {
+        let models = |program: &rawr_resolve::Program| {
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
+            super::models::Models::new(
+                program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                engine,
+            )
+        };
+        let interface = |models: &super::models::Models, remembered| {
+            super::interface::Interface::new(
+                engine,
+                program,
+                models,
+                remembered,
+                None,
+                &super::interface::Native::new(program, &models.host),
+                None,
+            )
+        };
+        let kept = interface(&models(program), &mut self.0);
+        let fresh = interface(&models(program), &mut super::interface::Remembered::new());
+        let rewalked = self.0.rewalked().iter().map(ToString::to_string).collect();
+        (format!("{kept:?}"), format!("{fresh:?}"), rewalked)
+    }
+}
+
 /// The instances `engine`'s reveal of `program`, lent `kept`, has, each
 /// instance's name by its template's and its types' names.
 #[cfg(feature = "rust-import")]
