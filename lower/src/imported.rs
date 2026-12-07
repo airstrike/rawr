@@ -1205,6 +1205,19 @@ pub struct CarriedInstance {
     types: Box<[Ty]>,
 }
 
+/// By its template and its types' outlines (`Ty::hash_outline`): two equal
+/// instances hash alike.
+#[cfg(feature = "rust-import")]
+impl std::hash::Hash for CarriedInstance {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.template.hash(state);
+        self.types.len().hash(state);
+        for ty in &self.types {
+            ty.hash_outline(state);
+        }
+    }
+}
+
 /// The script types and the functions and methods a program has, by
 /// their identities, which a carried instance's types must all name: a
 /// carried instance at a type a save removed is no instance of the new
@@ -3352,6 +3365,56 @@ mod tests {
             looked(&readings).len(),
             2,
             "the next reveal looks at each again"
+        );
+    }
+    /// A compile's rounds that add an instance already carried carry it
+    /// once, in the place it was first carried, and one at other types
+    /// beside it.
+    #[test]
+    fn carrying_an_instance_again_keeps_one_in_its_first_place() {
+        use super::super::ty::Ty;
+        let engine = rawr_runtime::Engine::new();
+        let program = rawr_resolve::resolve(
+            engine
+                .parse_unit("fn pick() {}\nfn take() {}\nfn main() {}\n")
+                .unwrap(),
+            engine.host_registry(),
+        )
+        .unwrap();
+        let key = |name: &str| {
+            program
+                .items()
+                .iter()
+                .find_map(|shell| shell.key.clone().filter(|key| key.name() == name))
+                .unwrap()
+        };
+        let instance = |name: &str, ty: Ty| super::CarriedInstance {
+            template: key(name),
+            types: Box::new([ty]),
+        };
+        let mut lowerings = super::super::Lowerings::new();
+        let rounds = [
+            vec![instance("pick", Ty::Unit), instance("take", Ty::Unit)],
+            vec![
+                instance("take", Ty::Unit),
+                instance("pick", Ty::Bool),
+                instance("pick", Ty::Unit),
+            ],
+        ];
+        for added in rounds {
+            let mut readings = super::kept::Readings::open(&engine, &mut lowerings);
+            readings.add(added);
+            readings.succeeded();
+            drop(readings);
+            lowerings.carry();
+        }
+        assert_eq!(
+            lowerings.carried(),
+            [
+                instance("pick", Ty::Unit),
+                instance("take", Ty::Unit),
+                instance("pick", Ty::Bool),
+            ]
         );
     }
 }

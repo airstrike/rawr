@@ -1087,6 +1087,45 @@ impl Parameter {
 }
 
 impl Ty {
+    /// Feed `state` part of what `==` compares of the type: its kind at
+    /// each level it reaches, a script type's definition and a reference's
+    /// mutability. Two equal types hash alike, as a set needs; a native
+    /// type's definition, which `==` compares by what it names, is left
+    /// out.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn hash_outline(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash as _;
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Script(definition, arguments) => {
+                definition.hash(state);
+                for argument in arguments {
+                    argument.hash_outline(state);
+                }
+            }
+            Self::Reference { mutable, target } => {
+                mutable.hash(state);
+                target.hash_outline(state);
+            }
+            Self::Tuple(members)
+            | Self::Host {
+                arguments: members, ..
+            } => {
+                for member in members {
+                    member.hash_outline(state);
+                }
+            }
+            Self::Option(inner) | Self::Boxed(inner) | Self::Array { element: inner, .. } => {
+                inner.hash_outline(state);
+            }
+            Self::Result(ok, error) => {
+                ok.hash_outline(state);
+                error.hash_outline(state);
+            }
+            _ => {}
+        }
+    }
+
     /// The type parameter `name` the item declares.
     pub(super) const fn param(name: ImmutableString) -> Self {
         Self::Param(name, Parameter::Declared)

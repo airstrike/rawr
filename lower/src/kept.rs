@@ -702,6 +702,8 @@ pub struct Lowerings {
     /// later compile adds again (D1165.1): a from-source crate item belongs
     /// to the runner, its instances included.
     carried: Vec<super::CarriedInstance>,
+    /// The same instances, which a carried one is found among.
+    carried_set: std::collections::HashSet<super::CarriedInstance>,
     /// The instances the last compile's rounds added, carried once that
     /// compile succeeds.
     added: Option<Vec<super::CarriedInstance>>,
@@ -717,7 +719,7 @@ pub struct Lowerings {
 
 impl Lowerings {
     /// No lowering kept yet.
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             kept: BTreeMap::new(),
             scanned: BTreeMap::new(),
@@ -737,6 +739,7 @@ impl Lowerings {
             readings_read: BTreeMap::new(),
             named: Named::new(),
             carried: Vec::new(),
+            carried_set: std::collections::HashSet::new(),
             added: None,
             carried_ops: BTreeMap::new(),
             registered: None,
@@ -759,7 +762,8 @@ impl Lowerings {
             return;
         };
         for demand in added {
-            if !self.carried.contains(&demand) {
+            if !self.carried_set.contains(&demand) {
+                self.carried_set.insert(demand.clone());
                 self.carried.push(demand);
             }
         }
