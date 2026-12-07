@@ -218,6 +218,50 @@ fn a_method_on_a_lent_element_changes_it_where_it_is() {
     );
 }
 
+/// A receiver's entry check and a match subject's, which a site passes
+/// again for a value of the schema it last passed, give what they gave
+/// the first time: each variant matches its own arm, call after call.
+#[test]
+fn a_repeated_check_matches_each_variant_as_the_first_did() {
+    let (value, _) = engines(
+        r#"
+        #[derive(Clone, Copy)]
+        pub enum Step { Up(i64), Down(i64), Stay }
+        pub struct Walker { pub at: i64 }
+        impl Walker {
+            fn take(&mut self, step: Step) -> i64 {
+                match step {
+                    Step::Up(by) => self.at += by,
+                    Step::Down(by) => self.at -= by,
+                    Step::Stay => {}
+                }
+                self.at
+            }
+        }
+        pub fn run() -> i64 {
+            let mut walker = Walker { at: 0 };
+            let steps = [Step::Up(5), Step::Stay, Step::Down(2), Step::Up(10), Step::Down(1)];
+            let mut trail = 0;
+            for round in 0..4 {
+                for step in steps {
+                    trail = trail * 3 % 1_000_003 + walker.take(step) + round;
+                }
+            }
+            trail * 1000 + walker.at
+        }
+        "#,
+    );
+    let steps = [(1, 5), (0, 0), (-1, 2), (1, 10), (-1, 1)];
+    let (mut at, mut trail) = (0i64, 0i64);
+    for round in 0..4 {
+        for (sign, by) in steps {
+            at += sign * by;
+            trail = trail * 3 % 1_000_003 + at + round;
+        }
+    }
+    assert_eq!(value, trail * 1000 + at);
+}
+
 /// A `u64` and an `f32` passed to a generic parameter keep their kinds
 /// there, as their `Debug` text shows: the slot engine tags each where
 /// it is passed.

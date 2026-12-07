@@ -718,11 +718,38 @@ impl Engine {
             // A native function the site settled on is called directly,
             // as `exec_fn_call` calls it once it finds no script function.
             None => match self.settled_native(global, &expr.site, expr.hashes, None, &args) {
-                Some(entry) => self
-                    .native_at(
-                        global, caches, &expr.name, entry, &mut args, is_ref_mut, true, *pos,
-                    )
-                    .map(|(value, ..)| value),
+                // A match subject of the schema its check last passed here
+                // is the subject, as the check gives it.
+                // A first argument passed by reference is copied first,
+                // as `call_native` copies it for a function that isn't a
+                // method, and the check gives the copy.
+                Some(entry)
+                    if let Some(check) = &call.check
+                        && (!is_ref_mut || !entry.func.is_method())
+                        && Self::checks_plainly(entry, args[0])
+                        && check.passes(args[0]) =>
+                {
+                    crate::func::call::ensure_no_data_race(&expr.name, &args, is_ref_mut)
+                        .and_then(|()| self.track_operation(global, *pos))
+                        .map(|()| {
+                            if is_ref_mut {
+                                args[0].clone()
+                            } else {
+                                std::mem::take(&mut *args[0])
+                            }
+                        })
+                }
+                Some(entry) => {
+                    let called = self
+                        .native_at(
+                            global, caches, &expr.name, entry, &mut args, is_ref_mut, true, *pos,
+                        )
+                        .map(|(value, ..)| value);
+                    if let (Some(check), Ok(value)) = (&call.check, &called) {
+                        check.pass(value);
+                    }
+                    called
+                }
                 None => self
                     .exec_fn_call(
                         global,
@@ -780,6 +807,13 @@ impl Engine {
             Root::This => frame.this.as_deref_mut(),
             Root::Place => None,
         }
+    }
+
+    /// Whether `entry`, a check's native function, would run on `first`:
+    /// only a pure function runs on a read-only first argument
+    /// (`call_native`).
+    fn checks_plainly(entry: &crate::eval::FnResolutionCacheEntry, first: &Dynamic) -> bool {
+        entry.func.is_pure() || !first.is_read_only()
     }
 
     /// Once a call ends, each place `loans` names, which its `args` lent,
@@ -913,16 +947,28 @@ impl Engine {
                 // as `make_method_call` calls it once it finds no script
                 // method.
                 let is_ref_mut = target.is_ref();
-                let mut args: FnArgsVec<&mut Dynamic> = std::iter::once(target.as_mut())
-                    .chain(call_args.iter_mut())
-                    .collect();
-                let called = self.native_at(
-                    global, caches, &call.name, entry, &mut args, is_ref_mut, false, *pos,
-                );
-                drop(args);
-                match called {
-                    Ok((value, true)) => target.propagate_changed_value(*pos).map(|()| value),
-                    called => called.map(|(value, ..)| value),
+                // A receiver of the schema its entry check last passed
+                // here passes it again.
+                if let Some(check) = &method.check
+                    && Self::checks_plainly(entry, target.as_ref())
+                    && check.passes(target.as_ref())
+                {
+                    self.track_operation(global, *pos).map(|()| Dynamic::UNIT)
+                } else {
+                    let mut args: FnArgsVec<&mut Dynamic> = std::iter::once(target.as_mut())
+                        .chain(call_args.iter_mut())
+                        .collect();
+                    let called = self.native_at(
+                        global, caches, &call.name, entry, &mut args, is_ref_mut, false, *pos,
+                    );
+                    drop(args);
+                    if let (Some(check), Ok(..)) = (&method.check, &called) {
+                        check.pass(target.as_ref());
+                    }
+                    match called {
+                        Ok((value, true)) => target.propagate_changed_value(*pos).map(|()| value),
+                        called => called.map(|(value, ..)| value),
+                    }
                 }
             }
             None => {

@@ -7,8 +7,8 @@
 //! a debugger and `inspect` find every local where they always have.
 
 use super::code::{
-    Assign, Call, Case, Chain, Code, Fields, First, For, Loans, Method, Narrow, Next, Op, Operator,
-    Part, Root, Scalar, Tag, Unwind,
+    Assign, Call, Case, Chain, Checked, Code, Fields, First, For, Loans, Method, Narrow, Next, Op,
+    Operator, Part, Root, Scalar, Tag, Unwind,
 };
 use crate::ast::{
     ASTFlags, BinaryExpr, Expr, FlowControl, FnCallExpr, ScriptFuncDef, Stmt, StmtBlock,
@@ -906,6 +906,7 @@ impl Lower {
                 values,
                 loans: loans.clone(),
                 flatten: false,
+                check: Checked::of(&call.name, call.args.len(), false),
             }))
         };
         match args.split_first() {
@@ -1072,6 +1073,7 @@ impl Lower {
                 this_pos: lhs.position(),
                 loans: self.loans(&m.args),
                 flatten: false,
+                check: Checked::of(&m.name, m.args.len(), true),
             })));
             self.values = before + 1;
             return Ok(());

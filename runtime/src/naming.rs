@@ -51,7 +51,13 @@ pub const GLUE: &str = "__rawr_drop_glue";
 /// The name a lowering calls `narrow` by.
 pub(crate) const NARROW: &str = "\0rawr.number.narrow";
 
-/// What the names begin with that a lowering calls by to tag a value it
+/// What the names of a script type's own operations begin with, the
+/// type's key, its schema's and its support's ids and the operation's
+/// name following: `\0rawr.nominal.main::Size.<schema>.<support>.validate`.
+pub(crate) const NOMINAL: &str = "\0rawr.nominal.";
+
+/// What the names of a script type's own operations begin with that a
+/// lowering calls by to tag a value it
 /// passes to a generic parameter as unsigned or `f32`, the shape and the
 /// flags following: `\0rawr.number.unsigned.shaped.u.0`.
 pub(crate) const TAG_SHAPED: &str = "\0rawr.number.unsigned.shaped.";

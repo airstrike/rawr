@@ -250,6 +250,67 @@ pub(super) struct Call {
     pub(super) loans: Loans,
     /// Whether its value is flattened.
     pub(super) flatten: bool,
+    /// For a match subject's check, the schema it passed.
+    pub(super) check: Option<Box<Checked>>,
+}
+
+/// A script type's own check of a value, a receiver's entry check
+/// (`validate`) or a match subject's (`match-subject`), and the schema of
+/// the value it last passed where its site settled. The check depends on
+/// the value's identity, schema and member count alone, which its schema
+/// names, so a value of that very schema passes it again.
+pub(super) struct Checked {
+    passed: std::sync::Mutex<Option<crate::program::schema::Fingerprint>>,
+}
+
+impl Checked {
+    /// The check a call of `name` with `count` arguments, a method's
+    /// receiver among them, makes: `None` for any other call.
+    pub(super) fn of(name: &str, count: usize, method: bool) -> Option<Box<Self>> {
+        let operation = name
+            .strip_prefix(crate::naming::NOMINAL)?
+            .rsplit('.')
+            .next()?;
+        let checks = match (operation, method) {
+            ("validate", true) => count == 0,
+            ("match-subject", false) => count == 1,
+            _ => false,
+        };
+        checks.then(|| {
+            Box::new(Self {
+                passed: std::sync::Mutex::new(None),
+            })
+        })
+    }
+
+    /// Whether `value` is of the schema this check last passed.
+    pub(super) fn passes(&self, value: &crate::Dynamic) -> bool {
+        let Some(schema) = schema(value) else {
+            return false;
+        };
+        self.passed
+            .try_lock()
+            .is_ok_and(|passed| passed.as_ref().is_some_and(|passed| passed.is(schema)))
+    }
+
+    /// Keep the schema of `value`, which this check passed.
+    pub(super) fn pass(&self, value: &crate::Dynamic) {
+        if let Some(schema) = schema(value)
+            && let Ok(mut passed) = self.passed.try_lock()
+            && !passed.as_ref().is_some_and(|passed| passed.is(schema))
+        {
+            *passed = Some(schema.clone());
+        }
+    }
+}
+
+/// The schema of a script type's value held plainly.
+fn schema(value: &crate::Dynamic) -> Option<&crate::program::schema::Fingerprint> {
+    match &value.0 {
+        crate::types::dynamic::Union::Struct(value, ..) => Some(value.schema()),
+        crate::types::dynamic::Union::Enum(value, ..) => Some(value.schema()),
+        _ => None,
+    }
 }
 
 /// How a call's first argument is passed, as the tree-walker passes it.
@@ -300,6 +361,8 @@ pub(super) struct Method {
     pub(super) loans: Loans,
     /// Whether its value is flattened.
     pub(super) flatten: bool,
+    /// For a receiver's entry check, the schema it passed.
+    pub(super) check: Option<Box<Checked>>,
 }
 
 /// A part of a local or `this` below literal field slots, which a loan or
