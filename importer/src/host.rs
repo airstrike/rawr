@@ -403,8 +403,8 @@ const HOSTS_KEPT: usize = 3;
 
 /// `rawr cache clean`: retire idle hosts beyond the most recently used ones,
 /// idle compiled runtimes the same way, the wheels nothing reaches and the
-/// entries of the rawr half's stores no live wheel names, the protocols no
-/// installed rawr uses, idle nightly check build directories, the global
+/// entries of the rawr half's stores no live wheel names, the protocols and
+/// nightly check build directories no installed rawr uses, the global
 /// env's build directories no project's record names and drivers built
 /// from other sources (everything else a project derives lives in its own
 /// target directory).

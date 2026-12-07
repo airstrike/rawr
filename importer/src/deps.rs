@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub(crate) mod generations;
 mod named;
@@ -67,8 +68,9 @@ const NIGHTLY_DIRECTORY: &str = "rawr's shared extraction directory";
 /// Lock the nightly `directory` for one Cargo run and the copy of what it
 /// wrote, so no other project's build rewrites those files in between and
 /// cleanup skips the directory. A wait names the directory as rawr's, with
-/// the process that uses it and the project it extracts for. Records the
-/// directory's last use, which cleanup orders by.
+/// the process that uses it and the project it extracts for. The rawr
+/// executable that locks it is recorded among its users, as a runtime's
+/// are (#963), which keeps it while that rawr stays installed.
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub(crate) fn nightly_lock(
     directory: &Path,
@@ -84,32 +86,32 @@ pub(crate) fn nightly_lock(
         // Cleanup renames an unlocked directory aside before removing it; a
         // lock taken on the retired one is retaken on a new directory.
         if fs::metadata(&path).is_ok_and(|on_disk| on_disk.ino() == opened) {
-            let _ = File::open(directory)
-                .and_then(|entry| entry.set_modified(std::time::SystemTime::now()));
+            if let Ok(executable) = std::env::current_exe() {
+                crate::runner::runtime::users::Users::of(directory).enroll(&executable);
+            }
             return Ok(held);
         }
     }
 }
 
-/// Retire, in the background, the nightly directories of other pins unused
-/// for a day. It never waits for a lock or reads free disk (D608.7).
+/// Retire, in the background, the nightly directories of other pins that
+/// no installed rawr uses and no build holds: by reference, never by age
+/// (D986). It never waits for a lock or reads free disk (D608.7).
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub(crate) fn retire_nightly(home: &Path, current: &Path) {
     let (root, current) = (home.join(NIGHTLY), current.to_path_buf());
     let _ = std::thread::Builder::new()
         .name("rawr-nightly-cleanup".into())
-        .spawn(move || crate::runner::runtime::prune(&root, &[current.as_path()], DAY));
+        .spawn(move || {
+            crate::runner::runtime::prune(&root, &[current.as_path()], Duration::ZERO);
+        });
 }
 
-/// `rawr cache clean`: remove every nightly directory unused for an hour,
-/// the current pin's included, unless a build holds it.
+/// `rawr cache clean`: remove every nightly directory no installed rawr
+/// uses, the current pin's included, unless a build holds it.
 pub fn clean_nightly(home: &Path) {
-    crate::runner::runtime::prune(&home.join(NIGHTLY), &[], HOUR);
+    crate::runner::runtime::prune(&home.join(NIGHTLY), &[], Duration::ZERO);
 }
-
-#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-const HOUR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// After a successful build in `shared`, remove Rawr's own crates left by
 /// other Rawr installs: units whose dep-info names sources outside the Rawr
@@ -532,11 +534,13 @@ mod tests {
     }
 
     /// The nightly check build's directory is one per pin in rawr's home.
-    /// Cleanup reaches it by last use: another pin's goes after a day, `rawr
-    /// cache clean` takes any idle for an hour, and a held one stays, with
-    /// no wait (D608.7, D700).
+    /// Cleanup reaches it by reference, never by age (D986): another pin's
+    /// goes once no installed rawr uses it, `rawr cache clean` takes the
+    /// current pin's on the same terms, and a held one stays, with no wait
+    /// (D608.7, D700).
     #[test]
-    fn nightly_directories_go_by_last_use_and_a_held_one_stays() {
+    fn nightly_directories_go_once_no_installed_rawr_uses_them() {
+        use std::path::Path;
         use std::time::{Duration, SystemTime};
         let home = std::env::temp_dir().join(format!("rawr-nightly-home-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
@@ -546,19 +550,22 @@ mod tests {
             home.join("nightly").join(crate::cargo::toolchain::CHANNEL)
         );
         let root = home.join("nightly");
-        let age = |name: &str, hours: u64| {
+        // An installed rawr, outside any Cargo profile directory.
+        let installed = home.join("bin/rawr-import");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::write(&installed, b"rawr").unwrap();
+        let used = |name: &str, user: Option<&Path>| {
             let directory = root.join(name);
-            drop(super::nightly_lock(&directory, &home).unwrap());
-            let used = SystemTime::now() - Duration::from_secs(hours * 60 * 60);
-            fs::File::open(&directory)
-                .unwrap()
-                .set_modified(used)
-                .unwrap();
+            let held = super::nightly_lock(&directory, &home).unwrap();
+            if let Some(user) = user {
+                crate::runner::runtime::users::Users::of(&directory).enroll(user);
+            }
+            drop(held);
         };
-        age(crate::cargo::toolchain::CHANNEL, 30);
-        age("nightly-old", 30);
-        age("nightly-held", 30);
-        age("nightly-recent", 2);
+        used(crate::cargo::toolchain::CHANNEL, None);
+        used("nightly-old", None);
+        used("nightly-held", None);
+        used("nightly-installed", Some(&installed));
         let held = super::nightly_lock(&root.join("nightly-held"), &home).unwrap();
         let left = || {
             let mut names = fs::read_dir(&root)
@@ -568,25 +575,31 @@ mod tests {
             names.sort();
             names
         };
-        // Each build: other pins idle for a day, the current one kept.
-        crate::runner::runtime::prune(&root, &[current.as_path()], super::DAY);
+        // Each build: other pins no installed rawr uses, the current one
+        // kept, however recently each was used.
+        crate::runner::runtime::prune(&root, &[current.as_path()], Duration::ZERO);
         assert_eq!(
             left(),
             [
                 crate::cargo::toolchain::CHANNEL,
                 "nightly-held",
-                "nightly-recent"
+                "nightly-installed"
             ]
         );
-        // `rawr cache clean`: anything idle for an hour unless held.
+        // `rawr cache clean`: the current pin's too, unless held.
         super::clean_nightly(&home);
-        assert_eq!(left(), ["nightly-held"]);
-        // Taking the lock was a use; once it is an hour old and released,
-        // the directory goes too.
+        assert_eq!(left(), ["nightly-held", "nightly-installed"]);
         drop(held);
         super::clean_nightly(&home);
-        assert_eq!(left(), ["nightly-held"]);
-        age("nightly-held", 2);
+        assert_eq!(left(), ["nightly-installed"]);
+        // A reinstall replaces its user, which then reaches nothing.
+        fs::write(&installed, b"reinstalled").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&installed)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
         super::clean_nightly(&home);
         assert!(left().is_empty());
         fs::remove_dir_all(home).unwrap();

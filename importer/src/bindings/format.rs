@@ -40,9 +40,6 @@ const LOCK: &str = ".lock";
 /// The file digests rawr's home kept before they moved to each project's
 /// target directory; nothing reads it.
 const DIGESTS: &str = "digests";
-/// `rawr cache clean` removes the formats no installed rawr uses once
-/// they have gone this long unused.
-const CLEAN_IDLE: Duration = Duration::from_secs(60 * 60);
 
 /// What a project keeps of one protocol, in its format under `target/rawr`.
 #[derive(Clone, Copy)]
@@ -345,8 +342,8 @@ fn retire_versions(classified: &Path, current: &[String]) {
 
 /// `rawr cache clean`: remove every wheel nothing reaches and every entry
 /// of the rawr half's stores no live wheel names, in every format, with
-/// the writes their writers abandoned; then each format unused for an hour
-/// that no installed rawr uses.
+/// the writes their writers abandoned; then each format no installed rawr
+/// uses and no process leases, however recently it was used (D986).
 pub(crate) fn clean(home: &Path) {
     let _retired = rawr_location::env::Registry::new(home).clean();
     let formats = home.join(DIRECTORY);
@@ -357,7 +354,7 @@ pub(crate) fn clean(home: &Path) {
             }
         }
     }
-    runtime::prune(&formats, &[], CLEAN_IDLE);
+    runtime::prune(&formats, &[], Duration::ZERO);
     legacy(home, &Base::Home.legacy());
 }
 
