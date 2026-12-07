@@ -209,6 +209,68 @@ impl Engine {
         _result
     }
 
+    /// Call `fn_def`, a script function with no environment of its own
+    /// and no machine, with `args` and, for a method, `this_ptr`, as
+    /// `call_script_fn` calls it in a scope of its own while no debugger
+    /// is registered: in an empty scope an ended call left, with
+    /// `source`, and with none of the debugger's steps or an environment
+    /// to merge.
+    pub(crate) fn call_plain(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        fn_def: &ScriptFuncDef,
+        source: Option<&crate::ImmutableString>,
+        mut this_ptr: Option<&mut Dynamic>,
+        args: &mut FnCallArgs,
+        pos: Position,
+    ) -> RawrResult {
+        debug_assert_eq!(fn_def.params.len(), args.len());
+        self.track_operation(global, pos)?;
+        if global.level > self.max_call_levels() {
+            return Err(ERR::ErrorStackOverflow(pos).into());
+        }
+        // Live while the call runs, for an admission's checks (D1141).
+        #[cfg(feature = "rust-import")]
+        let _frame = crate::future::frame(fn_def, args, global.level);
+        // The call's scope holds its parameters alone at first.
+        if fn_def.params.len() > self.max_variables() {
+            return Err(ERR::ErrorTooManyVariables(pos).into());
+        }
+        let this_shared = this_ptr.as_deref().is_some_and(Dynamic::is_shared);
+        let source = std::mem::replace(&mut global.source, source.cloned());
+        let lib = global.lib.len();
+        let imports = global.num_imports();
+        let resolutions = caches.fn_resolution_caches_len();
+        let mut scope = caches.take_scope();
+        scope.push_parameters(&fn_def.params, args);
+        let ran = crate::eval::stack::with_room(|| {
+            match fn_def.slot.code(fn_def).filter(|_| self.runs_slots(global)) {
+                Some(code) => {
+                    self.run_slot(global, caches, &mut scope, this_ptr.as_deref_mut(), code, 0)
+                }
+                None => self.eval_stmt_block(
+                    global,
+                    caches,
+                    &mut scope,
+                    this_ptr.as_deref_mut(),
+                    fn_def.body.statements(),
+                    true,
+                ),
+            }
+        });
+        let result = ran.or_else(|err| Self::call_failed(global, fn_def, None, err, pos));
+        caches.keep_scope(scope);
+        global.lib.truncate(lib);
+        global.truncate_imports(imports);
+        global.source = source;
+        if !this_shared && let Some(this) = this_ptr {
+            this.unshare_if_unique();
+        }
+        caches.rewind_fn_resolution_caches(resolutions);
+        result
+    }
+
     /// What a call of `fn_def` at `pos` gives when its body stopped at
     /// `err`, while `global` has the call's source: a `return`'s value, an
     /// exit or a system error as it is, any other error wrapped in the

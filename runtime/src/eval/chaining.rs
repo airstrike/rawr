@@ -628,7 +628,7 @@ impl Engine {
         }
 
         self.walk_chain(
-            global, caches, scope, this_ptr, expr, idx_values, new_val, None,
+            global, caches, scope, this_ptr, expr, idx_values, new_val, None, None,
         )
     }
 
@@ -636,7 +636,9 @@ impl Engine {
     /// `idx_values`, in the order `eval_dot_index_chain_arguments` leaves
     /// them. A chain whose start is an expression, not a local or `this`,
     /// starts at `start` when it is given, evaluated after the operands,
-    /// as here; the slot engine gives it (`eval::slot`).
+    /// as here; the slot engine gives it (`eval::slot`). A chain whose
+    /// start is a local the slot engine knows the place of starts at
+    /// `local`, its index in `scope`, which no search finds again.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn walk_chain(
         &self,
@@ -648,6 +650,7 @@ impl Engine {
         idx_values: &mut FnArgsVec<Dynamic>,
         new_val: Option<(Dynamic, &OpAssignment)>,
         start: Option<Dynamic>,
+        local: Option<usize>,
     ) -> RawrResult {
         let BinaryExpr { lhs, rhs } = match expr {
             Expr::Index(x, ..) => &**x,
@@ -665,6 +668,7 @@ impl Engine {
                 expr,
                 rhs,
                 idx_values,
+                local,
             )?
         {
             return Ok(result);
@@ -712,16 +716,22 @@ impl Engine {
                 // recent borrows while the chain runs (#540).
                 let scope_ptr = std::ptr::NonNull::from(&mut *scope);
                 let this_lent = this_ptr.map(std::ptr::NonNull::from);
-                // SAFETY: the pointers are this function's own borrows of
-                // `scope` and `this_ptr`, which nothing else uses while the
-                // target lives, until the chain returns.
-                let target = &mut self.search_namespace(
-                    global,
-                    caches,
-                    unsafe { &mut *scope_ptr.as_ptr() },
-                    this_lent.map(|this| unsafe { &mut *this.as_ptr() }),
-                    lhs,
-                )?;
+                // SAFETY: the pointer is this function's own borrow of
+                // `scope`, which nothing else uses while the target lives,
+                // until the chain returns.
+                let searched = unsafe { &mut *scope_ptr.as_ptr() };
+                let target = &mut match local {
+                    Some(index) => Target::try_from(searched.get_mut_by_index(index))?,
+                    None => self.search_namespace(
+                        global,
+                        caches,
+                        searched,
+                        // SAFETY: as the scope's, this function's own
+                        // borrow of `this_ptr`.
+                        this_lent.map(|this| unsafe { &mut *this.as_ptr() }),
+                        lhs,
+                    )?,
+                };
                 let lent = ChainLent::local(scope_ptr, this_lent, target);
                 // Its steps show the frame's locals through the scope the
                 // search borrowed, which they aren't lent.
@@ -783,6 +793,7 @@ impl Engine {
         parent: &Expr,
         rhs: &Expr,
         idx_values: &mut FnArgsVec<Dynamic>,
+        local: Option<usize>,
     ) -> RawrResultOf<Option<Dynamic>> {
         // The index steps down to the method call: `[i]`, then `[j]`, ..
         let mut steps = 0;
@@ -823,9 +834,12 @@ impl Engine {
                     Some(this) if this.is_shared() => Target::try_from(this)?,
                     _ => return Ok(None),
                 },
-                Expr::Variable(..) => {
-                    self.search_namespace(global, caches, scope, this_ptr.as_deref_mut(), root)?
-                }
+                Expr::Variable(..) => match local {
+                    Some(index) => Target::try_from(scope.get_mut_by_index(index))?,
+                    None => {
+                        self.search_namespace(global, caches, scope, this_ptr.as_deref_mut(), root)?
+                    }
+                },
                 _ => return Ok(None),
             };
             // A whole shared local is lent as it is; a stored `&mut`'s
@@ -868,9 +882,10 @@ impl Engine {
         });
         drop(cell);
         // The part is plain again where it is, once nothing else holds it.
-        let again = match root {
-            Expr::ThisPtr(..) => this_ptr.map(Target::try_from).transpose(),
-            _ => self
+        let again = match (root, local) {
+            (Expr::ThisPtr(..), _) => this_ptr.map(Target::try_from).transpose(),
+            (_, Some(index)) => Target::try_from(scope.get_mut_by_index(index)).map(Some),
+            (_, None) => self
                 .search_namespace(global, caches, scope, this_ptr, root)
                 .map(Some),
         };

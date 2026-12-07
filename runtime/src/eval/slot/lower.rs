@@ -1081,6 +1081,10 @@ impl Lower {
                 expr: expr.clone(),
                 layout: Box::default(),
                 start: false,
+                local: match root {
+                    Root::Local(slot) => Some(slot),
+                    Root::This | Root::Place => None,
+                },
                 fields: Some(Fields { root, slots }),
                 assign: assign.cloned(),
                 flatten: false,
@@ -1121,6 +1125,10 @@ impl Lower {
             expr: expr.clone(),
             layout: layout.into_boxed_slice(),
             start,
+            local: match root {
+                Some(Root::Local(slot)) => Some(slot),
+                _ => None,
+            },
             fields: None,
             assign: assign.cloned(),
             flatten: false,

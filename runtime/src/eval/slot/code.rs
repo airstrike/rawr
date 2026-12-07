@@ -275,6 +275,9 @@ pub(super) struct Chain {
     /// Whether the chain starts at an expression, whose value is on top,
     /// above the operands.
     pub(super) start: bool,
+    /// The slot of the local the chain starts at, which its walk reaches
+    /// there rather than by its name.
+    pub(super) local: Option<usize>,
     /// A field read or write through literal slots below a local or
     /// `this`, reached directly when every value on the way is a plain
     /// struct.

@@ -794,6 +794,13 @@ impl Engine {
         if fn_def.body.is_empty() {
             return Ok(Dynamic::UNIT);
         }
+        #[cfg(feature = "debugging")]
+        let debugging = self.is_debugger_registered();
+        #[cfg(not(feature = "debugging"))]
+        let debugging = false;
+        if scope.is_none() && env.is_none() && fn_def.machine.is_none() && !debugging {
+            return self.call_plain(global, caches, fn_def, source.as_ref(), this_ptr, args, pos);
+        }
 
         let orig_source = mem::replace(&mut global.source, source.clone());
         defer! { global => move |g| g.source = orig_source }

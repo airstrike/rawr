@@ -710,7 +710,8 @@ impl Engine {
                     }
                     let level = global.level;
                     global.level += 1;
-                    let result = self.enter_resolved(global, caches, &entry, None, &mut args, *pos);
+                    let result =
+                        self.enter_script(global, caches, None, &entry, None, &mut args, *pos);
                     global.level = level;
                     result
                 }),
@@ -743,78 +744,6 @@ impl Engine {
         drop(loaned);
         frame.values.truncate(at);
         Self::end_slot_loans(frame, loans, &expr.args);
-        result
-    }
-
-    /// Enter `entry`, the script function a call site resolved, with
-    /// `args` and, for a method, `this`, as `enter_script` enters it: one
-    /// that runs no machine and has no environment of its own runs here,
-    /// in a scope an ended call left, without the debugger's steps (none
-    /// is registered) or an environment to merge; any other, or any while
-    /// a debugger is registered, through `enter_script`.
-    fn enter_resolved(
-        &self,
-        global: &mut GlobalRuntimeState,
-        caches: &mut Caches,
-        entry: &crate::eval::FnResolutionCacheEntry,
-        mut this: Option<&mut Dynamic>,
-        args: &mut crate::func::FnCallArgs,
-        pos: crate::Position,
-    ) -> RawrResult {
-        #[cfg(feature = "debugging")]
-        let debugging = self.is_debugger_registered();
-        #[cfg(not(feature = "debugging"))]
-        let debugging = false;
-        let fn_def = match &entry.func {
-            crate::func::RawrFunc::Script { fn_def, env: None }
-                if !debugging && fn_def.machine.is_none() && !fn_def.body.is_empty() =>
-            {
-                fn_def
-            }
-            _ => return self.enter_script(global, caches, None, entry, this, args, pos),
-        };
-        self.track_operation(global, pos)?;
-        if global.level > self.max_call_levels() {
-            return Err(ERR::ErrorStackOverflow(pos).into());
-        }
-        // Live while the call runs, for an admission's checks (D1141).
-        #[cfg(feature = "rust-import")]
-        let _frame = crate::future::frame(fn_def, args, global.level);
-        // The call's scope holds its parameters alone at first.
-        if fn_def.params.len() > self.max_variables() {
-            return Err(ERR::ErrorTooManyVariables(pos).into());
-        }
-        let this_shared = this.as_deref().is_some_and(Dynamic::is_shared);
-        let source = std::mem::replace(&mut global.source, entry.source.clone());
-        let lib = global.lib.len();
-        let imports = global.num_imports();
-        let resolutions = caches.fn_resolution_caches_len();
-        let mut scope = caches.take_scope();
-        scope.push_parameters(&fn_def.params, args);
-        let ran = crate::eval::stack::with_room(|| {
-            match fn_def.slot.code(fn_def).filter(|_| self.runs_slots(global)) {
-                Some(code) => {
-                    self.run_slot(global, caches, &mut scope, this.as_deref_mut(), code, 0)
-                }
-                None => self.eval_stmt_block(
-                    global,
-                    caches,
-                    &mut scope,
-                    this.as_deref_mut(),
-                    fn_def.body.statements(),
-                    true,
-                ),
-            }
-        });
-        let result = ran.or_else(|err| Self::call_failed(global, fn_def, None, err, pos));
-        caches.keep_scope(scope);
-        global.lib.truncate(lib);
-        global.truncate_imports(imports);
-        global.source = source;
-        if !this_shared && let Some(this) = this {
-            this.unshare_if_unique();
-        }
-        caches.rewind_fn_resolution_caches(resolutions);
         result
     }
 
@@ -951,8 +880,15 @@ impl Engine {
                 Self::no_data_race(&call.name, this, &args, is_ref_mut).and_then(|()| {
                     let level = global.level;
                     global.level += 1;
-                    let result =
-                        self.enter_resolved(global, caches, &entry, Some(this), &mut args, *pos);
+                    let result = self.enter_script(
+                        global,
+                        caches,
+                        None,
+                        &entry,
+                        Some(this),
+                        &mut args,
+                        *pos,
+                    );
                     global.level = level;
                     result
                 })
@@ -1056,6 +992,7 @@ impl Engine {
             }
         };
         let assigned = new_val.is_some();
+        let local = chain.local.map(|slot| frame.base + slot);
         let result = self.walk_chain(
             global,
             caches,
@@ -1065,6 +1002,7 @@ impl Engine {
             &mut idx_values,
             new_val,
             start,
+            local,
         );
         if let crate::ast::Expr::Index(x, ..) | crate::ast::Expr::Dot(x, ..) = expr {
             let mut this = frame.this.as_deref_mut();
