@@ -42,6 +42,7 @@
 
 use std::collections::BTreeMap;
 
+use super::declared::{self, Declared, Items};
 use super::rebase::{Identities, Rebase, Rebased, Sources};
 use super::tables::{Changed, History, Reads, Stamped, Tables};
 use super::{
@@ -78,6 +79,10 @@ pub(crate) struct Resolutions {
     /// What the tables held when a compile last resolved, and their
     /// stamps.
     history: History,
+    /// What declaring each unit did, by its source's identity, which the
+    /// next compile's declaring reuses while the unit's items are as they
+    /// were (`declared`).
+    declarations: declared::Kept,
 }
 
 /// A glob import of a unit, by its source's identity and its prefix, read
@@ -125,7 +130,7 @@ impl Every {
 /// One unit as it was resolved, and what its resolutions gave.
 pub(super) struct Unit {
     context: Context,
-    items: Box<[rawr_runtime::item::Parsed]>,
+    items: Items,
     /// Each item's key, `None` for an item with no slot.
     keys: Box<[Option<Option<rawr_runtime::item::Key>>]>,
     blocks: BlockItems,
@@ -209,6 +214,7 @@ impl Resolutions {
             fresh: BTreeMap::new(),
             misses: std::cell::RefCell::new(Misses::new(Family::Resolution)),
             history: History::new(),
+            declarations: BTreeMap::new(),
         }
     }
 
@@ -254,21 +260,10 @@ impl Resolutions {
     /// as it was, and every unit when what every resolution reads isn't, is
     /// resolved again.
     pub(super) fn refresh(&mut self, resolver: &Resolver<'_>, registry: [u8; 32], native: bool) {
-        let modules = resolver
-            .units
-            .iter()
-            .map(|unit| {
-                (
-                    unit.context.source,
-                    unit.context.namespace.modules().join("::"),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        let identities = Identities::new(
-            &resolver.evidence,
-            |source| modules.get(&source).cloned(),
-            self.identities.as_ref().map(Identities::sources),
-        );
+        let identities = self
+            .identities
+            .take()
+            .expect("identify names the compile's sources before its units are declared");
         let every = Every {
             registry,
             package: resolver.package.clone(),
@@ -300,17 +295,26 @@ impl Resolutions {
                 .iter()
                 .map(|slot| slot.as_ref().map(|slot| slot.key.clone()))
                 .collect::<Box<[_]>>();
+            // The unit's items as its declaring found them: a kept unit
+            // that holds those very items needs no other look at them.
+            let items = self
+                .declarations
+                .get(&identity)
+                .map(Declared::items)
+                .cloned();
             let kept = units.remove(&identity);
             if kept.as_ref().is_some_and(|kept| !kept.is(&unit.context)) {
                 self.earlier.retain(|(at, ..), _| *at != identity);
             }
             let differs = match &kept {
                 None => changed.or(Some("no unit kept of its source")),
-                Some(kept) => kept.first_difference(unit, &keys),
+                Some(kept) => kept.first_difference(unit, &keys, items.as_ref()),
             };
+            let items = items.unwrap_or_else(|| unit.parsed.items().into());
             // A kept unit holds the current compile's id of its source.
             let kept = kept.filter(|_| differs.is_none()).map(|kept| Unit {
                 context: unit.context.clone(),
+                items: items.clone(),
                 ..kept
             });
             if let Some(differs) = differs {
@@ -318,7 +322,7 @@ impl Resolutions {
             }
             let kept = kept.unwrap_or_else(|| Unit {
                 context: unit.context.clone(),
-                items: unit.parsed.items().into(),
+                items,
                 keys,
                 blocks: unit.blocks.clone(),
                 calls: None,
@@ -327,6 +331,44 @@ impl Resolutions {
             });
             self.units.insert(identity, kept);
         }
+        self.identities = Some(identities);
+    }
+
+    /// The identity of the current compile's `source`, which `identify`
+    /// named.
+    pub(super) fn identity(&self, source: source::Id) -> ImmutableString {
+        self.identities().identity(source)
+    }
+
+    /// What the last compile's declaring of each unit did, which this
+    /// compile's declaring takes.
+    pub(super) fn take_declarations(&mut self) -> declared::Kept {
+        std::mem::take(&mut self.declarations)
+    }
+
+    /// Keep what this compile's declaring of each unit did.
+    pub(super) fn keep_declarations(&mut self, declared: declared::Kept) {
+        self.declarations = declared;
+    }
+
+    /// Name each source of `resolver`'s compile by its identity, with the
+    /// module its unit is, before its units are declared.
+    pub(super) fn identify(&mut self, resolver: &Resolver<'_>) {
+        let modules = resolver
+            .units
+            .iter()
+            .map(|unit| {
+                (
+                    unit.context.source,
+                    unit.context.namespace.modules().join("::"),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let identities = Identities::new(
+            &resolver.evidence,
+            |source| modules.get(&source).cloned(),
+            self.identities.as_ref().map(Identities::sources),
+        );
         self.identities = Some(identities);
     }
 }
@@ -344,7 +386,10 @@ impl Unit {
         &self,
         unit: &super::Unit,
         keys: &[Option<Option<rawr_runtime::item::Key>>],
+        declared: Option<&Items>,
     ) -> Option<&'static str> {
+        let items = declared.is_some_and(|declared| std::rc::Rc::ptr_eq(&self.items, declared))
+            || *self.items == *unit.parsed.items();
         let context = &unit.context;
         let parts = [
             (
@@ -354,7 +399,7 @@ impl Unit {
             (self.context.package == context.package, "its package"),
             (*self.keys == *keys, "its items' keys"),
             (self.blocks == unit.blocks, "the items its blocks declare"),
-            (*self.items == *unit.parsed.items(), "its items"),
+            (items, "its items"),
         ];
         parts
             .into_iter()
@@ -821,6 +866,70 @@ pub fn outline(circle: &Circle) -> f64 {
         let reused = resolution::resolve_kept(load(), engine.host_registry(), None, kept)
             .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
         (Program::written(&reused), Program::written(&fresh))
+    }
+
+    /// Each unit's kept declaring's items, by the file of its source.
+    fn declared_items(kept: &Resolutions) -> Vec<(String, super::Items)> {
+        kept.declarations
+            .iter()
+            .map(|(identity, declared)| (identity.to_string(), declared.items().clone()))
+            .collect()
+    }
+
+    /// A unit whose items are as they were declares from what the compile
+    /// before kept of its declaring, as declaring it afresh does (D1152.2,
+    /// #2698): when a module opened before it moves its source and its
+    /// items' numbers, and another unit's text changes, as a growth
+    /// round's opened modules do.
+    #[test]
+    fn a_kept_declaring_declares_as_fresh_when_a_module_opens_and_another_changes() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (reused, fresh) = resolved(&engine, &mut kept, (MAIN, SHAPES, PAINT));
+        assert_eq!(reused, fresh, "the first compile");
+        let before = declared_items(&kept);
+        let main = MAIN.replace("mod paint;", "mod added;\nmod paint;");
+        let added = "// rawr\npub enum Tone {\n    Warm,\n    Cool,\n}\n\n\
+            pub use super::shapes::Circle as Round;\n";
+        let paint = PAINT.replace(
+            "pub fn shade",
+            "pub fn tint(tone: super::added::Tone) -> super::added::Tone {\n    tone\n}\n\n\
+             pub fn shade",
+        );
+        let (reused, fresh) = resolved_files(
+            &engine,
+            &mut kept,
+            &[
+                ("main.rs", &main),
+                ("added.rs", added),
+                ("paint.rs", &paint),
+                ("shapes.rs", SHAPES),
+            ],
+        );
+        assert_eq!(reused, fresh, "a module opened and another changed");
+        let after = declared_items(&kept);
+        let shapes = |items: &[(String, super::Items)]| {
+            items
+                .iter()
+                .find(|(identity, _)| identity.contains("shapes.rs"))
+                .map(|(_, items)| items.clone())
+                .expect("the module shapes is declared")
+        };
+        assert!(
+            std::rc::Rc::ptr_eq(&shapes(&before), &shapes(&after)),
+            "the unchanged module's kept declaring is replayed"
+        );
+        let paint = |items: &[(String, super::Items)]| {
+            items
+                .iter()
+                .find(|(identity, _)| identity.contains("paint.rs"))
+                .map(|(_, items)| items.clone())
+                .expect("the module paint is declared")
+        };
+        assert!(
+            !std::rc::Rc::ptr_eq(&paint(&before), &paint(&after)),
+            "the changed module is declared afresh"
+        );
     }
 
     /// `SHAPES` with an alias, which a unit's resolution binds.

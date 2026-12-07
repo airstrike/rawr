@@ -887,3 +887,42 @@ fn a_growth_rounds_kept_graph_loads_as_a_fresh_load_of_the_final_records() {
     .unwrap();
     assert_eq!(format!("{kept:?}"), format!("{fresh:?}"));
 }
+
+/// A save whose growth round opens more of a module a round before it
+/// opened, so the module's text changes, while every other unit keeps its
+/// declaring (D1152.2, #2698): the runner ends at the program a fresh
+/// runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
+    let growing = Growing::new(
+        "changed",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n\
+         pub fn thrice<T: Clone>(value: T) -> (T, T, T) { (value.clone(), value.clone(), value) }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let runner = owner();
+    let mut cache = Cache::new();
+    let (_, records) = grown(&runner, &mut cache, &growing);
+    assert!(records.contains("|shapes|twice"), "{records}");
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::shapes::{thrice, twice};\n\
+         fn main() { let _ = twice(1i64); let _ = thrice(2i64); }\n",
+    )
+    .unwrap();
+    let (saved, records) = grown(&runner, &mut cache, &growing);
+    assert!(records.contains("|shapes|thrice"), "{records}");
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, saved);
+}

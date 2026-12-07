@@ -1,5 +1,6 @@
 //! Aggregate semantic resolution for a validated static package graph.
 
+mod declared;
 mod kept;
 mod rebase;
 mod scope;
@@ -266,6 +267,9 @@ struct Resolver<'a> {
     /// The unit failures the pass goes on past, and where it keeps them
     /// ([`resolve_tolerating`]).
     tolerated: Option<Tolerated<'a>>,
+    /// What declaring the unit being declared did, which a compile that
+    /// keeps its resolutions keeps.
+    recording: declared::Recording,
 }
 
 /// Which unit failures a pass goes on past, and where it keeps them.
@@ -614,7 +618,11 @@ impl<'a> Resolver<'a> {
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             natives,
             tolerated: None,
+            recording: declared::Recording::off(),
         };
+        if let Some(kept) = kept {
+            kept.borrow_mut().identify(&resolver);
+        }
         resolver.predeclare()?;
         resolver.trait_names = resolver.shared_trait_names();
         resolver.trait_spellings = resolver.trait_spellings();
@@ -639,10 +647,50 @@ impl<'a> Resolver<'a> {
         declared
     }
 
+    /// Declare each unit, from what an earlier compile kept of its
+    /// declaring while its items are as they were (D1152.2, #2698), and
+    /// keep each one's declaring for the next compile.
     fn predeclare_units(&mut self, units: &mut [Unit]) -> Result<(), Failure> {
         let mut next_item = 0_usize;
+        let mut kept = self
+            .kept
+            .map(|kept| kept.borrow_mut().take_declarations())
+            .unwrap_or_default();
+        let mut declared = BTreeMap::new();
+        let declared_units = units.iter_mut().try_for_each(|unit| {
+            let identity = self
+                .kept
+                .map(|kept| kept.borrow().identity(unit.context.source));
+            let reused = identity
+                .as_ref()
+                .and_then(|identity| kept.remove(identity))
+                .and_then(|kept| self.redeclare(unit, kept, &mut next_item));
+            let unit_declared = match reused {
+                Some(reused) => Some(reused),
+                None => {
+                    let first = next_item;
+                    if identity.is_some() {
+                        self.recording = declared::Recording::new(first);
+                    }
+                    self.declare_unit(unit, &mut next_item)?;
+                    self.recorded(unit, next_item - first)
+                }
+            };
+            if let (Some(identity), Some(unit_declared)) = (identity, unit_declared) {
+                declared.insert(identity, unit_declared);
+            }
+            Ok(())
+        });
+        if let Some(kept) = self.kept {
+            kept.borrow_mut().keep_declarations(declared);
+        }
+        declared_units
+    }
 
-        for unit in units {
+    /// Declare `unit`'s items and imports, its items numbered from
+    /// `next_item`, recording what it declares.
+    fn declare_unit(&mut self, unit: &mut Unit, next_item: &mut usize) -> Result<(), Failure> {
+        {
             let context = &unit.context;
             // A crate module whose generic items the package holds is a
             // module of its root that no `mod` item declares
@@ -760,8 +808,8 @@ impl<'a> Resolver<'a> {
                         }
                     }
                 }
-                let id = rawr_runtime::item::Id::from_index(next_item);
-                next_item += 1;
+                let id = rawr_runtime::item::Id::from_index(*next_item);
+                *next_item += 1;
                 let mut slot = Slot { id, key: None };
 
                 if let Some((name, type_kind, item_kind)) = rawr_resolve::named_declaration(parsed)
@@ -775,9 +823,9 @@ impl<'a> Resolver<'a> {
                     let target = match type_kind {
                         Some(kind) => {
                             let type_key = context.namespace.type_key(&name.text).in_block(ordinal);
-                            let definition = type_def::Id::keyed(&type_key, &mut self.type_ids);
+                            let definition = self.define(&type_key);
                             if let rawr_runtime::item::Parsed::Enum(declared) = parsed {
-                                self.tables.declare_variants(
+                                self.declare_variants(
                                     definition,
                                     declared
                                         .variants
@@ -786,14 +834,17 @@ impl<'a> Resolver<'a> {
                                         .collect(),
                                 );
                             }
-                            self.type_declarations.push(type_def::Declaration::new(
-                                definition,
-                                id,
-                                type_key.clone(),
-                                name.text.clone(),
-                                name.span,
-                                kind,
-                            ));
+                            self.declare_type(
+                                type_def::Declaration::new(
+                                    definition,
+                                    id,
+                                    type_key.clone(),
+                                    name.text.clone(),
+                                    name.span,
+                                    kind,
+                                ),
+                                *next_item - 1,
+                            );
                             Target::Type(resolved::Target::Script {
                                 definition,
                                 identity: type_def::Identity::Script(type_key),
@@ -839,7 +890,7 @@ impl<'a> Resolver<'a> {
                             reach: context.namespace.reach(None),
                             glob: false,
                         };
-                        self.tables.alias_at(address, export);
+                        self.alias_at(address, export);
                     }
                     continue;
                 }
@@ -878,7 +929,7 @@ impl<'a> Resolver<'a> {
                             ),
                         });
                     }
-                    if let Some(previous) = self.tables.export_at(
+                    if let Some(previous) = self.export_at(
                         address,
                         Export {
                             source: context.source,
@@ -1132,6 +1183,8 @@ impl<'a> Resolver<'a> {
         address: Address,
         declaration: Declaration,
     ) -> Result<(), Failure> {
+        self.recording
+            .record(declared::Op::Declare(address.clone(), declaration.clone()));
         if let Some(previous) = self.tables.declare(address.clone(), declaration.clone()) {
             return Err(Failure {
                 primary: declaration.source,

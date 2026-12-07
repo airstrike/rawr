@@ -183,6 +183,13 @@ impl Declaration {
         self.kind
     }
 
+    /// The same declaration of the item numbered `item`, as a compile that
+    /// numbers the program's items otherwise numbers it.
+    #[must_use]
+    pub fn numbered(self, item: item::Id) -> Self {
+        Self { item, ..self }
+    }
+
     pub const fn id(&self) -> Id {
         self.id
     }

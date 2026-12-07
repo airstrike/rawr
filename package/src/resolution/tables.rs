@@ -971,6 +971,16 @@ impl Tables {
             || self.globs.contains_key(address)
     }
 
+    /// The declaration at `address` and whether a re-export binds it,
+    /// which no read notes: what replaying a unit's kept declaring checks
+    /// it meets nothing (`declared`).
+    pub(super) fn held(&self, address: &Address) -> (Option<&Declaration>, bool) {
+        (
+            self.declarations.get(address),
+            self.exports.contains_key(address),
+        )
+    }
+
     /// Declare `declaration` at `address`; the declaration there before,
     /// when there was one.
     pub(super) fn declare(
