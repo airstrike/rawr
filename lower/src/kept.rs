@@ -721,10 +721,14 @@ struct Scanned {
     /// where it now is (`Scanned::moved`). `None` for a demand read's.
     #[serde(default)]
     lines: Option<(u16, u16)>,
-    /// Whether this reveal read or reused it: one it didn't is gone once
-    /// it succeeds.
+    /// Whether this reveal read or reused it.
     #[serde(skip)]
     used: bool,
+    /// How many reveals in a row went by since one read or reused it: one
+    /// neither this reveal nor the one before used is gone once this one
+    /// succeeds (`Readings::succeeded`).
+    #[serde(skip)]
+    unused: u8,
 }
 
 impl Scanned {
@@ -776,6 +780,7 @@ impl Scanned {
         }
         moved.lines = Some(lines);
         moved.used = self.used;
+        moved.unused = self.unused;
         moved.reached = Arc::clone(&self.reached);
         Ok(moved)
     }
@@ -1574,6 +1579,7 @@ impl<'e> Readings<'e> {
             reached,
             lines,
             used: true,
+            unused: 0,
         };
         self.made.insert(key, body.source);
         let kept = self.kept.entry(key).or_default();
@@ -1594,16 +1600,23 @@ impl<'e> Readings<'e> {
     }
 
     /// The reveal succeeded: what the earlier one kept and
-    /// this one didn't reuse is gone. Each key it read a body under again
-    /// keeps its readings on disk, in its own file.
+    /// this one didn't reuse is gone. Of a key it looked up, a reading
+    /// neither it nor the reveal before it used is gone, so a round whose
+    /// call binds otherwise than the round before's, as an import a round
+    /// opens the module of, keeps the reading of each (#2698). Each key it
+    /// read a body under again keeps its readings on disk, in its own
+    /// file.
     pub(super) fn succeeded(&mut self) {
         self.earlier.clear();
         self.lowerings.added = Some(std::mem::take(&mut self.added));
         for kept in self.kept.values_mut() {
-            kept.retain(|scanned| scanned.used);
-            for scanned in kept.iter_mut() {
-                scanned.used = false;
-            }
+            kept.retain_mut(|scanned| {
+                scanned.unused = match std::mem::take(&mut scanned.used) {
+                    true => 0,
+                    false => scanned.unused.saturating_add(1),
+                };
+                scanned.unused < 2
+            });
         }
         let lowerings = &mut *self.lowerings;
         let (Some(disk), Some(identities)) = (lowerings.disk.as_mut(), &self.identities) else {
@@ -3306,7 +3319,58 @@ mod tests {
             reached: Arc::clone(reached),
             lines: Some((4, 6)),
             used: false,
+            unused: 0,
         }
+    }
+
+    /// Of a key a reveal looks up, a reading the reveal before used stays
+    /// kept though this one didn't use it, and one neither used is gone
+    /// (#2698): two rounds whose calls bind otherwise each keep the
+    /// reading of theirs, as a round that opens an import's module.
+    #[test]
+    fn a_reading_the_reveal_before_used_stays_kept() {
+        let engine = rawr_runtime::Engine::new();
+        let mut lowerings = super::Lowerings::new();
+        let reached: Arc<[Lookup]> = Arc::from([]);
+        let reading = |stamp: u8, used: bool| Scanned {
+            stamp: [stamp; 32],
+            used,
+            ..scanned(&reached)
+        };
+        // One reveal that looks the key up, with the readings it then holds
+        // marked by whether it used each, and the stamps it keeps.
+        let mut reveal = |looked: &dyn Fn(Vec<Scanned>) -> Vec<Scanned>| {
+            let mut readings = super::Readings::open(&engine, &mut lowerings);
+            let earlier = readings.earlier.remove(&[0; 32]).unwrap_or_default();
+            readings.kept.insert([0; 32], looked(earlier));
+            readings.succeeded();
+            readings.kept[&[0; 32]]
+                .iter()
+                .map(|scanned| scanned.stamp[0])
+                .collect::<Vec<_>>()
+        };
+        let using = |stamp: u8| {
+            move |mut kept: Vec<Scanned>| {
+                for scanned in &mut kept {
+                    scanned.used = scanned.stamp[0] == stamp;
+                }
+                kept
+            }
+        };
+        assert_eq!(reveal(&|_| vec![reading(1, true)]), [1]);
+        assert_eq!(
+            reveal(&|mut kept| {
+                kept.push(reading(2, true));
+                kept
+            }),
+            [1, 2],
+            "the first round's reading stays while the round after it reads another"
+        );
+        assert_eq!(
+            reveal(&using(2)),
+            [2],
+            "a reading two reveals left unused is gone"
+        );
     }
 
     /// A source's file holds each list of reached declarations its
