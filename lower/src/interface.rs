@@ -1149,7 +1149,7 @@ impl Native {
 /// reads (`every`); `None` when it can't write.
 fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v16");
+    written.0.update(b"rawr.lowering.interface/v17");
     write(&mut written).ok()?;
     Some(written.0.finalize().into())
 }
@@ -1713,6 +1713,30 @@ impl<'p> Declarations<'p> {
             });
             declaring[number].push((functions + offset, Declared::Any));
         }
+        // What the program holds of no item, each a declaration of its
+        // own, after them, which the names it is known by reach: a method
+        // by its name, its type's and its trait's, a type, a template or a
+        // native call by its own. A growth round that adds one keeps what
+        // each source that names none of them reads, rather than what
+        // every source reads (#2698). One known by no name, an impl's
+        // instances held by no item, is what every source reads.
+        let unheld = unheld
+            .into_iter()
+            .filter(|held| !held.instanced(tables))
+            .map(|held| (held.names(), held))
+            .collect::<Vec<_>>();
+        let (unheld, unnamed_held): (Vec<_>, Vec<_>) =
+            unheld.into_iter().partition(|(names, _)| !names.is_empty());
+        let unheld_at = functions + members.len();
+        for (offset, (named, _)) in unheld.iter().enumerate() {
+            for name in named {
+                let number = *names.entry(name).or_insert_with(|| {
+                    declaring.push(Vec::new());
+                    declaring.len() - 1
+                });
+                declaring[number].push((unheld_at + offset, Declared::Any));
+            }
+        }
         let declares = scopes.declares(&names);
         let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
@@ -1940,8 +1964,25 @@ impl<'p> Declarations<'p> {
                 writes,
             });
         }
+        for (named, held) in &unheld {
+            let held = std::slice::from_ref(held);
+            declarations.push(Declaration {
+                digest: Digest::plain(digest(None, |written| write_held(held, tables, written))?),
+                label: format!("what the program holds of no item, `{}`", named[0]).into(),
+                source: match held {
+                    [Held::Method(definition)] => Some(definition.source()),
+                    _ => None,
+                },
+                std_trait: false,
+                writes: Vec::new(),
+            });
+        }
+        let unnamed_held = unnamed_held
+            .into_iter()
+            .map(|(_, held)| held)
+            .collect::<Vec<_>>();
         everywhere.0.update(digest(None, |written| {
-            write_held(&unheld, tables, written)
+            write_held(&unnamed_held, tables, written)
         })?);
         Some(Self {
             names,
@@ -2037,7 +2078,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v8");
+        written.0.update(b"rawr.lowering.walks/v9");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -2464,7 +2505,28 @@ enum Held<'p> {
     Native(&'p rawr_resolve::record::Native),
 }
 
-impl Held<'_> {
+impl<'p> Held<'p> {
+    /// The names a source knows it by when no item holds it, each once: a
+    /// method's, its type's and its trait's, a type's, a template's and a
+    /// native call's last segment; none for an impl's instances.
+    fn names(self) -> Vec<&'p str> {
+        let mut names = match self {
+            Self::Type(definition) => vec![definition.name()],
+            Self::Method(definition) => std::iter::once(definition.name())
+                .chain(Some(last(definition.owner_name())))
+                .chain(definition.trait_name().map(|name| last(name)))
+                .collect(),
+            Self::Template(key, _) | Self::Instance(key, _) => vec![last(key.name())],
+            Self::Impl(_) => Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Native(native) => vec![last(&native.path)],
+        };
+        names.retain(|name| !name.is_empty());
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     /// Whether reveal reads it otherwise than a lowering does
     /// (`write_held`): an impl's instances, an instance method, or an
     /// instance's types.
@@ -4282,6 +4344,59 @@ mod tests {
                 "{after}"
             );
         }
+    }
+
+    /// What the program holds of no item a growth round adds, a template
+    /// no item declares here, is a declaration of its own, which its name
+    /// reaches: a source that names it reads it, and one that doesn't
+    /// reads what it read, its declarations no name reaches among it
+    /// (#2698).
+    #[test]
+    fn what_no_item_holds_is_read_by_the_sources_that_name_it() {
+        let engine = Engine::new();
+        let root = source::Id::from_index(0);
+        let read = |text: &str, phantom: bool| {
+            let program = program(&engine, text);
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+            let mut instances = crate::instances::Instances::default();
+            if phantom {
+                let key = rawr_resolve::Namespace::new("elsewhere", &["far"])
+                    .item_key("phantom", rawr_runtime::item::Kind::Function);
+                instances.templates.insert(key, Vec::new());
+            }
+            let models = Models::new(
+                &program,
+                &instances,
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
+            let native = Native::new(&program, &models.host);
+            Interface::new(
+                &engine,
+                &program,
+                &models,
+                &mut Remembered::new(),
+                None,
+                &native,
+                None,
+            )
+            .unwrap()
+            .of(root)
+            .clone()
+        };
+        assert_eq!(
+            read(SOURCE, false).first_difference(&read(SOURCE, true)),
+            None
+        );
+        let naming = SOURCE.replace("fn main() {", "fn phantom() {}\nfn main() { phantom();");
+        assert!(
+            read(&naming, false)
+                .first_difference(&read(&naming, true))
+                .is_some(),
+            "a source that names it reads it"
+        );
     }
 
     /// What the root's lowering reads of `text`'s program, what an earlier
