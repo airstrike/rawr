@@ -35,7 +35,8 @@ impl Fingerprint {
 
     /// Whether `other` is a clone of this very fingerprint, which compares
     /// no part. Its parts name its type, so it is also that type's.
-    pub(crate) fn is(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn is(&self, other: &Self) -> bool {
         crate::Shared::ptr_eq(&self.0, &other.0)
     }
 

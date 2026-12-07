@@ -519,6 +519,17 @@ impl Model {
         schema: &schema::Fingerprint,
     ) -> Result<(), construction::Error> {
         let definition = self.definition(identity, schema)?;
+        // A value made under its definition's own schema has the identity,
+        // the variant and the member count its construction proved there:
+        // a schema's parts name them all.
+        let made = match &value.0 {
+            Union::Struct(value, ..) => Some(value.schema()),
+            Union::Enum(value, ..) => Some(value.schema()),
+            _ => None,
+        };
+        if made.is_some_and(|made| made.is(&definition.schema)) {
+            return Ok(());
+        }
         self.validate_nominal(
             value,
             identity,
@@ -1010,6 +1021,13 @@ impl Model {
                 })
             };
         }
+        // Each element, pointer, cell and wrapper below is a builtin
+        // path's, so any other path is its target's own.
+        if let resolved::Type::Path(path) = expected
+            && !matches!(path.target, resolved::Target::Builtin)
+        {
+            return self.validate_path(value, expected, path, reach, shared);
+        }
         if let Some(element) = expected.option_element() {
             return match crate::option::read(value) {
                 Some(Some(inner)) => self.validate_type(&inner, element, reach, shared),
@@ -1122,6 +1140,19 @@ impl Model {
         let resolved::Type::Path(path) = expected else {
             return matches_simple_type(value, expected);
         };
+        self.validate_path(value, expected, path, reach, shared)
+    }
+
+    /// Validate `value` as a member of the path type `expected`: a script
+    /// type's value as its definition gives it, any other by its type.
+    fn validate_path(
+        &self,
+        value: &Dynamic,
+        expected: &resolved::Type,
+        path: &resolved::Path,
+        reach: Reach,
+        shared: &mut BTreeSet<usize>,
+    ) -> Result<(), construction::Error> {
         let resolved::Target::Script {
             definition,
             identity,

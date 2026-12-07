@@ -2963,6 +2963,12 @@ impl ExecutableOp {
                 let Union::Enum(value, ..) = &args[0].union() else {
                     return Ok(args[0].take());
                 };
+                // A value made under its definition's own schema is of its
+                // type, holds one of its variants and the payload its
+                // construction proved: a schema's parts name them all.
+                if value.schema().is(definition.schema()) {
+                    return Ok(args[0].take());
+                }
                 let expected_identity = type_def::Identity::Script(definition.key().clone());
                 if value.identity() != &expected_identity {
                     return Ok(args[0].take());

@@ -93,7 +93,10 @@ fn collect_nominal_pattern_bindings(
         };
     };
 
-    if nominal.identity() != &pattern.identity {
+    // A value made under the pattern's own schema is of its type and holds
+    // one of its variants: a schema's parts name both.
+    let own = nominal.schema().is(&pattern.schema);
+    if !own && nominal.identity() != &pattern.identity {
         return if root {
             Ok(false)
         } else {
@@ -103,16 +106,17 @@ fn collect_nominal_pattern_bindings(
             ))
         };
     }
-    if nominal.schema() != &pattern.schema {
+    if !own && nominal.schema() != &pattern.schema {
         return Err(format!(
             "nominal enum '{}' has a stale schema while matching '{}::{}'",
             pattern.enum_name, pattern.enum_name, pattern.variant
         ));
     }
-    if !pattern
-        .variants
-        .iter()
-        .any(|variant| variant == nominal.variant().name())
+    if !own
+        && !pattern
+            .variants
+            .iter()
+            .any(|variant| variant == nominal.variant().name())
     {
         return Err(format!(
             "nominal enum '{}' contains unknown variant '{}'",

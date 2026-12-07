@@ -237,6 +237,13 @@ impl Enum {
 }
 
 pub fn matches_type(value: &Dynamic, ty: &resolved::Type) -> bool {
+    // Each element, pointer, wrapper and std type below is a builtin
+    // path's, so any other path is its target's own.
+    if let resolved::Type::Path(path) = ty
+        && !matches!(path.target, resolved::Target::Builtin)
+    {
+        return matches_target(value, &path.target);
+    }
     if let Some(element) = ty.option_element() {
         return match crate::option::read(value) {
             Some(Some(inner)) => matches_type(&inner, element),
@@ -373,25 +380,33 @@ pub fn matches_type(value: &Dynamic, ty: &resolved::Type) -> bool {
                 crate::item::type_ref::ITER_TYPE | crate::item::type_ref::PEEKABLE_TYPE => true,
                 _ => false,
             },
-            // An imported Rust value is a handle the generated runner
-            // names, whose type its bridge checks where the value is used.
-            resolved::Target::Host { definition, .. } => definition
-                .native_identity()
-                .map_or(definition.identity().imported().is_some(), |native| {
-                    native == value.type_id()
-                }),
-            // A generic parameter and its associated types are erased:
-            // any value.
-            resolved::Target::Parameter
-            | resolved::Target::Opaque(_)
-            | resolved::Target::Projection(..)
-            | resolved::Target::Alias(_)
-            | resolved::Target::Std(_) => true,
-            resolved::Target::Script { identity, .. } => match &value.0 {
-                Union::Struct(value, ..) => value.identity() == identity,
-                Union::Enum(value, ..) => value.identity() == identity,
-                _ => false,
-            },
+            target => matches_target(value, target),
+        },
+    }
+}
+
+/// Whether `value` is of a type that `target`, no builtin's, names.
+fn matches_target(value: &Dynamic, target: &resolved::Target) -> bool {
+    match target {
+        resolved::Target::Builtin => unreachable!("a builtin path is matched by its name"),
+        // An imported Rust value is a handle the generated runner names,
+        // whose type its bridge checks where the value is used.
+        resolved::Target::Host { definition, .. } => definition
+            .native_identity()
+            .map_or(definition.identity().imported().is_some(), |native| {
+                native == value.type_id()
+            }),
+        // A generic parameter and its associated types are erased: any
+        // value.
+        resolved::Target::Parameter
+        | resolved::Target::Opaque(_)
+        | resolved::Target::Projection(..)
+        | resolved::Target::Alias(_)
+        | resolved::Target::Std(_) => true,
+        resolved::Target::Script { identity, .. } => match &value.0 {
+            Union::Struct(value, ..) => value.identity() == identity,
+            Union::Enum(value, ..) => value.identity() == identity,
+            _ => false,
         },
     }
 }

@@ -4,7 +4,7 @@ use crate::ImmutableString;
 use std::fmt;
 
 /// The canonical path shared by stable semantic keys.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialOrd)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Path {
     package: ImmutableString,
@@ -30,6 +30,30 @@ impl fmt::Display for Path {
         }
 
         write!(formatter, "::{}", self.name)
+    }
+}
+
+/// Paths compare part by part, as their text does. Most compares are of
+/// clones of one path, as a value's type and its pattern's, whose parts
+/// are shared, so each part is first compared by where it is.
+impl PartialEq for Path {
+    fn eq(&self, other: &Self) -> bool {
+        let same = |a: &ImmutableString, b: &ImmutableString| a.ptr_eq(b) || a == b;
+        self.block == other.block
+            && same(&self.name, &other.name)
+            && same(&self.package, &other.package)
+            && (crate::Shared::ptr_eq(&self.modules, &other.modules)
+                || self.modules == other.modules)
+    }
+}
+
+/// The parts in their order, as `PartialEq` compares them.
+impl std::hash::Hash for Path {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.package.hash(state);
+        self.modules.hash(state);
+        self.name.hash(state);
+        self.block.hash(state);
     }
 }
 
