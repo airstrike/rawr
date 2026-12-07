@@ -377,7 +377,9 @@ pub(crate) fn resolve_tolerating(
     resolver.resolve()
 }
 
-#[cfg(feature = "rust-import")]
+/// The resolution of `graph`, which records misses against native code in
+/// `native`; a compile resolves through [`resolve_gathering`].
+#[cfg(all(test, feature = "rust-import"))]
 pub(crate) fn resolve_captured(
     graph: Graph,
     host: &host::Registry,
@@ -386,10 +388,42 @@ pub(crate) fn resolve_captured(
     Resolver::new(graph, host, Some(native), None)?.resolve()
 }
 
+/// [`resolve_captured`], or [`resolve_kept`] when lent `kept`, going on past
+/// each unit or item whose failure `tolerated` takes, as
+/// [`resolve_tolerating`] does: the pass fails at its first such failure
+/// and keeps each later one in `others`. A runner's round so finds every
+/// failure its growth settles in one pass, and grows them all at once
+/// (#2698).
+#[cfg(feature = "rust-import")]
+pub(crate) fn resolve_gathering(
+    graph: Graph,
+    host: &host::Registry,
+    native: std::rc::Rc<rawr_resolve::native::Capture>,
+    kept: Option<&mut Resolutions>,
+    tolerated: &dyn Fn(source::Id, &Error, Passing) -> bool,
+    others: &RefCell<Vec<Failure>>,
+) -> Result<Program, Failure> {
+    let Some(kept) = kept else {
+        let mut resolver = Resolver::new(graph, host, Some(native), None)?;
+        resolver.tolerated = Some((tolerated, others));
+        return resolver.resolve();
+    };
+    rawr_resolve::steps::next("resolve › declaring units");
+    let cell = RefCell::new(std::mem::take(kept));
+    let resolved =
+        Resolver::new(graph, host, Some(native), Some(&cell)).and_then(|mut resolver| {
+            resolver.tolerated = Some((tolerated, others));
+            resolver.resolve()
+        });
+    *kept = cell.into_inner();
+    kept.said();
+    resolved
+}
+
 /// [`resolve_captured`], reusing each unit's resolution that `kept` holds
 /// while what it reads is as it was, and keeping each one it resolves
-/// again (#1876).
-#[cfg(feature = "rust-import")]
+/// again (#1876). A compile resolves through [`resolve_gathering`].
+#[cfg(all(test, feature = "rust-import"))]
 pub(crate) fn resolve_kept(
     graph: Graph,
     registry: &host::Current,
@@ -6617,6 +6651,100 @@ mod tests {
         assert_eq!(others.len(), 1, "{:?}", first.error);
         assert_ne!(first.primary, others[0].primary);
         assert!(modules.contains(&first.primary.index()));
+    }
+
+    /// A runner's round goes on past each failure its growth may settle
+    /// (#2698): a gathering pass lent kept resolutions fails at the first
+    /// of two modules' failures and keeps the other, and the resolutions it
+    /// kept resolve the program those modules' fix makes as a fresh pass
+    /// does.
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_gathering_pass_keeps_each_failure_and_what_it_kept_resolves_as_fresh() {
+        let engine = rawr_runtime::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let snapshot = |left: &str, right: &str| {
+            crate::snapshot::Snapshot::new(
+                "/pair/src/main.rs".into(),
+                vec![
+                    ("/pair/Cargo.toml".into(), manifest.into()),
+                    (
+                        "/pair/src/main.rs".into(),
+                        "// rawr\nmod left;\nmod right;\n\n\
+                         fn main() {\n    left::left();\n    right::right();\n}\n"
+                            .into(),
+                    ),
+                    ("/pair/src/left.rs".into(), left.into()),
+                    ("/pair/src/right.rs".into(), right.into()),
+                ],
+            )
+            .unwrap()
+        };
+        let resolved =
+            |snapshot: &crate::snapshot::Snapshot,
+             kept: Option<&mut super::Resolutions>,
+             tolerated: &dyn Fn(super::source::Id, &super::Error, super::Passing) -> bool,
+             others: &RefCell<Vec<super::Failure>>| {
+                let graph = crate::Graph::load_snapshot(
+                    &engine,
+                    snapshot,
+                    &mut rawr_resolve::project::cargo::Answers::new(),
+                )
+                .unwrap();
+                let native = graph
+                    .native_capture(&mut rawr_runtime::host::TestImportAllocation::default())
+                    .unwrap();
+                super::resolve_gathering(
+                    graph,
+                    engine.host_registry(),
+                    native,
+                    kept,
+                    tolerated,
+                    others,
+                )
+            };
+        let failing = snapshot(
+            "// rawr\npub fn left() {}\nlet left = 1;\n",
+            "// rawr\npub fn right() {}\nlet right = 2;\n",
+        );
+        // Each module's source but the entry's.
+        let modules = crate::Graph::load_snapshot(
+            &engine,
+            &failing,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .unwrap()
+        .sources()
+        .iter()
+        .enumerate()
+        .filter(|(_, source)| !source.modules().is_empty())
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+        let modules = |source: super::source::Id| modules.contains(&source.index());
+        let mut kept = super::Resolutions::new();
+        let others = RefCell::new(Vec::new());
+        let Err(first) = resolved(
+            &failing,
+            Some(&mut kept),
+            &|source, _, _| modules(source),
+            &others,
+        ) else {
+            panic!("both modules fail");
+        };
+        let others = others.into_inner();
+        assert_eq!(others.len(), 1, "{:?}", first.error);
+        assert_ne!(first.primary, others[0].primary);
+        let fixed = snapshot(
+            "// rawr\npub fn left() {}\n",
+            "// rawr\npub fn right() {}\n",
+        );
+        let none = |_: super::source::Id, _: &super::Error, _: super::Passing| false;
+        let written = |program: super::Program| format!("{:?}", program.items());
+        let reused = resolved(&fixed, Some(&mut kept), &none, &RefCell::default())
+            .unwrap_or_else(|failure| panic!("{:?}", failure.error));
+        let fresh = resolved(&fixed, None, &none, &RefCell::default())
+            .unwrap_or_else(|failure| panic!("{:?}", failure.error));
+        assert_eq!(written(reused), written(fresh));
     }
 
     /// A unit the pass goes on past declared its types, and has no shell

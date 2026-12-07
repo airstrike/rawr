@@ -827,3 +827,26 @@ fn a_module_that_inherits_macros_is_parsed_once() {
     assert_eq!(started, 2, "the start parses both modules");
     assert_eq!(compile("Bar") - started, 1, "the save parses only main");
 }
+
+/// A round grows what runs from source by each failure the pass went on
+/// past, together (#2698): the records after the last that grew, and the
+/// instances they all grew by; a failure that grows nothing adds none,
+/// and a round where none grows grows nothing.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_round_grows_by_every_failure_the_pass_met() {
+    let grown = |count: usize| {
+        Some((
+            std::path::PathBuf::from("records"),
+            format!("{count}"),
+            count,
+        ))
+    };
+    assert_eq!(
+        super::settled_all([2, 0, 3], |count| (count > 0)
+            .then(|| grown(count))
+            .flatten()),
+        Some((std::path::PathBuf::from("records"), "3".to_owned(), 5))
+    );
+    assert_eq!(super::settled_all([0, 0], |_| None), None);
+}
