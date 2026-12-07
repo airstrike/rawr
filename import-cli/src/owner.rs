@@ -19,6 +19,7 @@ const DEBOUNCE: Duration = Duration::from_millis(30);
 pub type Lane = crate::native::Lane<rawr_package::import::Brand>;
 type Built = rawr_import::runner::Manifest<rawr_import::runner::Built, rawr_package::import::Brand>;
 
+mod native_form;
 pub mod resident;
 
 struct Initial {
@@ -698,6 +699,9 @@ fn session(
     // A save whose runner build found a cache entry stale is attempted
     // again, whose preparation rebuilds it (#613).
     let mut restarts = crate::Restarts::default();
+    // The runner's growth by the native form of what a save runs from
+    // source, built beside the save loop (D1152.7 step 9).
+    let mut growth = native_form::Growth::new(rawr_package::records::recorded(&root));
     // The program's run, as a block whose failures are checked against
     // the program's own end below.
     let ran = (|| -> Result<Ended, diagnostic::Report> {
@@ -734,9 +738,17 @@ fn session(
                     .observe(now)
                     .map_err(|error| framework(error, source.clone()))?;
             }
+            // A native build that ended grows the runner, and its
+            // generation swaps in as a save's does.
+            if growth.finish(&mut lane, &root, kept, &adapter.waker()) {
+                swapped_marked = true;
+            }
             if let Some(watch_request) = adapter.start(now) {
-                // The program taking the save says how long it took.
-                rawr_cli::events::saved(now);
+                // A build in flight serves an older revision.
+                growth.saved();
+                // The program taking the save says how long it took, from
+                // when the watcher saw it.
+                rawr_cli::events::saved(watch_request.observed());
                 let revision = match lane.revision() {
                     Ok(revision) => revision,
                     Err(error) => {
@@ -789,6 +801,11 @@ fn session(
                         swap = Some(save);
                         rawr_cli::events::queued();
                         work.tell(cells);
+                        // Crate code the save runs from source that the
+                        // runner's build doesn't hold is owed its native
+                        // form, which builds beside the program (D1147.1,
+                        // D1148.3).
+                        growth.swapped(rawr_package::records::recorded(&root));
                         continue;
                     }
                     Ok(resident::Attempt::Swapped(save)) => {
@@ -1215,6 +1232,19 @@ fn session(
                 }
             }
 
+            // What a save left owed a native form builds beside the save
+            // loop, which a build's end wakes.
+            if admits {
+                growth.start(
+                    &mut lane,
+                    native_form::Start {
+                        profile,
+                        target: &target_path,
+                        root: &root,
+                        waker: adapter.waker(),
+                    },
+                );
+            }
             // The next file event, the debounce's end, or the program's end
             // wakes the owner (D765).
             match adapter.wait() {

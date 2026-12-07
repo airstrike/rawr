@@ -145,6 +145,10 @@ impl crate::Profile for Plain {
         self.build
     }
 
+    fn detached(&self) -> Box<dyn crate::Profile + Send> {
+        Box::new(Self { build: self.build })
+    }
+
     fn prepare(
         &self,
         target: &rawr_resolve::project::Target,

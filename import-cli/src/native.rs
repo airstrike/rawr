@@ -494,6 +494,23 @@ impl<B> Lane<B> {
         self.slot.grow(next, directory).map_err(Error::Process)
     }
 
+    /// What a piece that grows the running runner builds from, on any
+    /// thread.
+    pub(crate) fn piece_base(&self) -> Result<rawr_import::process::runner::PieceBase, Error> {
+        self.slot.piece_base().map_err(Error::Process)
+    }
+
+    /// Grow the running runner to `next` with `piece`, built from `base`
+    /// (D1149), as [`Self::grow`] grows it with one it builds.
+    pub(crate) fn grow_by(
+        &mut self,
+        next: &Manifest<Generated, B>,
+        base: &rawr_import::process::runner::PieceBase,
+        piece: std::path::PathBuf,
+    ) -> Result<(), Error> {
+        self.slot.grow_by(next, base, piece).map_err(Error::Process)
+    }
+
     /// Compile a save against the build [`Self::grow`] grew the running
     /// runner to. A compile that fails gives the build back.
     pub(crate) fn prepare_grown_compile(

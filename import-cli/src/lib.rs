@@ -50,6 +50,9 @@ pub trait Profile {
         kept: Option<&mut crate::Kept>,
     ) -> Result<Prepared, Error>;
 
+    /// This profile for a native build on a thread of its own (D1148.3).
+    fn detached(&self) -> Box<dyn Profile + Send>;
+
     /// A socket under the project's build directory that the host's window
     /// listens on, which the owner removes when the run ends.
     fn socket(&self, _project: &Path) -> Option<PathBuf> {
