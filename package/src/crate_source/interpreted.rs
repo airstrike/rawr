@@ -453,11 +453,11 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             let at = format!("{}::{}", module.join("::"), sibling.name);
             match sibling.kind {
                 Sibling::Function => {
-                    !holds_value(&at, self.registry)
+                    bound(&at, |at| holds_value(at, self.registry)).is_none()
                         && !declares_function(program, &module, sibling.name)
                 }
                 Sibling::Type => {
-                    !resident_type(&at, self.registry)
+                    bound(&at, |at| resident_type(at, self.registry)).is_none()
                         && !declares_type(program, &module, sibling.name)
                 }
             }
@@ -711,6 +711,25 @@ fn type_paths(
     paths.into_iter().collect()
 }
 
+/// The path the running build holds the crate item the crates' index
+/// spells `at` by, when `holds` finds it at one: `at` itself, or, when
+/// `at` starts at a crate's library name, the same path under the
+/// program's hidden dependency on that crate, at which the build binds a
+/// crate the program names by no dependency of its own, as
+/// `iced_widget::container::Container` is
+/// `__rawr_source_iced_widget::container::Container` (D1156.1).
+fn bound(at: &str, holds: impl Fn(&str) -> bool) -> Option<String> {
+    if holds(at) {
+        return Some(at.to_owned());
+    }
+    let (first, rest) = at.split_once("::")?;
+    if super::located::Graph::hidden_library(first).is_some() {
+        return None;
+    }
+    let hidden = format!("{}::{rest}", super::located::hidden_name(first));
+    holds(&hidden).then_some(hidden)
+}
+
 /// Whether `registry`, the build's, holds a value at `path`, a function a
 /// facade declares: a crate macro of the same name is no such value.
 fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
@@ -816,7 +835,7 @@ pub(crate) fn first_used_types(
             continue;
         };
         let module = configuration.module_path(&item, path);
-        let held = |at: &str| holds_value(at, registry);
+        let held = |at: &str| bound(at, |at| holds_value(at, registry)).is_some();
         let own = format!("{}::{}", module.join("::"), item.canonical.name);
         let runs_from_source =
             item.impl_.is_none() && item.from_source && !held(&path.join("::")) && !held(&own);
@@ -968,13 +987,13 @@ impl Build<'_> {
             .cloned()
             .collect::<Vec<_>>();
         let module = self.configuration.module_path(ty, &spelled);
-        let at = format!("{}::{}", module.join("::"), ty.canonical.name);
-        let why = if !resident_type(&at, self.registry) {
-            "the running build holds no native type for it"
-        } else if self.held_nowhere(ty, &at) {
-            "the runner holds its members at no instance"
-        } else {
-            return None;
+        let written = format!("{}::{}", module.join("::"), ty.canonical.name);
+        let (at, why) = match bound(&written, |at| resident_type(at, self.registry)) {
+            None => (written, "the running build holds no native type for it"),
+            Some(at) if self.held_nowhere(ty, &at) => {
+                (at, "the runner holds its members at no instance")
+            }
+            Some(_) => return None,
         };
         if self.verbose {
             eprintln!(

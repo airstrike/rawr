@@ -2169,3 +2169,139 @@ fn a_type_only_another_module_s_body_builds_opens_in_one_compile() {
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
 }
+
+/// [`Growing::engine`] with a facade of `deep`, a crate the program reaches
+/// only through `parts`, at the program's hidden dependency on it
+/// (`__rawr_source_deep`), holding the resident generic type
+/// `cells::Cell<T>` and its member `Cell::new` by its identity, as a
+/// runner's build holds a transitive crate's type.
+#[cfg(not(target_arch = "wasm32"))]
+fn engine_deep() -> rawr_runtime::Engine {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
+    let mut engine = Growing::engine();
+    let mut deep =
+        facade::Builder::new("__rawr_source_deep", facade::Abi::new(1).unwrap()).unwrap();
+    deep.module(rawr_runtime::naming::REGISTRY).unwrap();
+    deep.module("cells").unwrap();
+    deep.module(format!("{}::cells", rawr_runtime::naming::REGISTRY))
+        .unwrap();
+    struct Cell;
+    deep.type_::<Cell>("cells::Cell", &["T"], &[]).unwrap();
+    let mut new = signature::Builder::new();
+    new.type_parameter("T", &[]).unwrap();
+    new.parameter(type_ref::Type::parameter("T").unwrap());
+    new.output(
+        type_ref::Type::applied("cells::Cell", [type_ref::Type::parameter("T").unwrap()]).unwrap(),
+    );
+    deep.item(
+        item::Definition::associated_function("cells::Cell::new", new.finish())
+            .unwrap()
+            .imported(cell_new()),
+    )
+    .unwrap();
+    engine.register_host_facade(deep.finish().unwrap()).unwrap();
+    engine
+}
+
+/// The selector of the fixture's `deep::cells::Cell::new`.
+#[cfg(not(target_arch = "wasm32"))]
+fn cell_new() -> rawr_identity::Selector {
+    rawr_identity::Selector::AssociatedFunction {
+        item: rawr_identity::Definition::authenticated([0x43; 32]),
+    }
+}
+
+/// A save's first call of a crate function whose result is a resident
+/// type of a crate the program reaches only through another, which the
+/// running build holds at the program's instance (D1156.1, D1187.5,
+/// #2698): `parts::shapes::make` returns `deep::cells::Cell<T>`, the build
+/// binds `deep` at the program's hidden dependency on it, and its carrier
+/// holds `Cell::new` at `i32`. The type is found by its canonical path in
+/// `deep`, which the build holds at `__rawr_source_deep::cells::Cell`, so
+/// it is resident and held, and no load opens its module: the call stays
+/// native, and the save compiles as a fresh runner does. A carrier that
+/// holds `Cell::new` at no instance opens it, as no value of it can be
+/// native.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_held_transitive_resident_type_stays_native() {
+    let growing = Growing::new(
+        "deep",
+        "// rawr\nuse parts::shapes::make;\nfn main() { let _ = make(1i32); }\n",
+    );
+    for (path, text) in [
+        (
+            "parts/Cargo.toml",
+            "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\nmore = { path = \"../more\" }\ndeep = { path = \"../deep\" }\n",
+        ),
+        (
+            "deep/Cargo.toml",
+            "[package]\nname = \"deep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("deep/src/lib.rs", "pub mod cells;\n"),
+        (
+            "deep/src/cells.rs",
+            "pub struct Cell<T> { value: T }\n\
+             impl<T> Cell<T> {\n    pub fn new(value: T) -> Self { Self { value } }\n}\n",
+        ),
+    ] {
+        let file = growing.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!(
+            "{twice}pub fn make<T>(value: T) -> deep::cells::Cell<T> {{ \
+             deep::cells::Cell::new(value) }}\n"
+        ),
+    )
+    .unwrap();
+    let engine = engine_deep();
+    let carrier = holding_at_i32("__rawr_source_deep::cells::Cell::new", &cell_new());
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        &growing.snapshot(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let crates = crate::crate_source::interpreted::Program::of(&graph).unwrap();
+    let called = [vec![
+        "parts".to_owned(),
+        "shapes".to_owned(),
+        "make".to_owned(),
+    ]];
+    let first = |carrier| {
+        crate::crate_source::interpreted::first_used_types(
+            &crates,
+            &called,
+            engine.host_registry(),
+            Some(carrier),
+            || None,
+        )
+    };
+    let held = first(&carrier);
+    assert!(held.is_empty(), "`Cell` stays the build's: {held:?}");
+    // A runner whose carrier holds `Cell::new` at no instance opens it.
+    let unheld = first(&account::fixtures::carrier());
+    assert!(
+        unheld.iter().any(|(seed, _)| seed.ends_with("|cells|Cell")),
+        "no value of `Cell` can be native: {unheld:?}"
+    );
+    let owner = || {
+        Owner::new(
+            engine_deep(),
+            account::Native::transform(holding_at_i32(
+                "__rawr_source_deep::cells::Cell::new",
+                &cell_new(),
+            )),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew");
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
