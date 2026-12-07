@@ -501,6 +501,15 @@ impl Carrier {
         coverage::stands_in(self, used, functions, mappers)
     }
 
+    /// Whether the carrier holds the item `selector` names at any instance,
+    /// at a trait's stand-in included. A generic it holds at no instance
+    /// has no native code in the runner, so each use of it runs from source
+    /// (D1156.4). `None` for a selector that names no item.
+    #[must_use]
+    pub fn holds(&self, selector: &rawr_identity::Selector) -> Option<bool> {
+        coverage::holds(self, selector)
+    }
+
     /// Borrow the canonical inventory digest; this is metadata, not authority.
     #[must_use]
     pub const fn coverage_digest(&self) -> &[u8; 32] {
@@ -595,7 +604,9 @@ mod tests {
     use super::{carrier_fixture, Carrier};
 
     /// The floor's `boxed` at `Widget`'s stand-in serves a use of `boxed`
-    /// at a crate type of its own, and no use that differs elsewhere.
+    /// at a crate type of its own, and no use that differs elsewhere. The
+    /// carrier holds `boxed` at some instance, and an item it has no row
+    /// of at none.
     #[test]
     fn a_use_at_a_type_of_its_own_stands_in_where_the_floor_holds_the_stand_in() {
         use super::coverage::Use;
@@ -634,6 +645,11 @@ mod tests {
         );
         assert!(stands_in(Box::leak(Box::new([nominal(3), nominal(2)]))).is_none());
         assert!(stands_in(held).is_none());
+        assert_eq!(carrier.holds(&selector), Some(true));
+        let other = Selector::Function {
+            item: Definition::authenticated([40; 32]),
+        };
+        assert_eq!(carrier.holds(&other), Some(false));
     }
 
     #[test]

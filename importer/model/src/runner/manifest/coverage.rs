@@ -854,6 +854,51 @@ where
     })
 }
 
+/// Whether `carrier` holds the item `selector` names at any instance, at a
+/// trait's stand-in included: a row whose facts name it. A build that holds
+/// a generic at no instance holds no native code for it, so a use of it at
+/// any types runs from source (D1156.4). `None` for a selector that names
+/// no item, which only a use's path tells apart.
+pub(super) fn holds(carrier: &super::Carrier, selector: &rawr_identity::Selector) -> Option<bool> {
+    if unnamed(selector) {
+        return None;
+    }
+    let Some(index) = carrier.coverage.index.as_deref() else {
+        return Some(false);
+    };
+    // Every row of the item starts with these bytes, as `cover` writes a
+    // use's facts: the path, which a named selector leaves out, then the
+    // selector.
+    let facts = Facts {
+        used: Use {
+            path: "",
+            selector,
+            endpoint: None,
+            types: &[],
+            constants: &[],
+            slots: &[],
+            impls: &[],
+        },
+        functions: Sequence(std::iter::empty::<Function<'_>>()),
+        mappers: Sequence(std::iter::empty::<Mapper<'_>>()),
+    };
+    let encoded = serde_json::to_vec(&facts).ok()?;
+    let end = encoded
+        .windows(ENDPOINT.len())
+        .position(|window| window == ENDPOINT)?;
+    let prefix = &encoded[..end];
+    let at = |row: &Row| &carrier.coverage.bytes[row.facts.clone()];
+    let first = index.partition_point(|row| at(row) < prefix);
+    Some(
+        index
+            .get(first)
+            .is_some_and(|row| at(row).starts_with(prefix)),
+    )
+}
+
+/// What follows a use's selector in its facts.
+const ENDPOINT: &[u8] = b",\"endpoint\":";
+
 /// How a stand-in's pointer is written in a row's facts.
 const STAND_IN: &[u8] = b"\"StandIn\"";
 
