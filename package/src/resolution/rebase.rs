@@ -8,7 +8,7 @@
 //! identity, the path it is kept at.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{Context, Export};
 use crate::source;
@@ -16,7 +16,7 @@ use rawr_runtime::{diagnostic, program, ImmutableString};
 
 /// Each source of one compile by its identity, at its id's index.
 #[derive(Clone)]
-pub(super) struct Sources(Rc<[ImmutableString]>);
+pub(super) struct Sources(Arc<[ImmutableString]>);
 
 /// The id the current compile gives each source of an earlier one, by its
 /// identity: `None` for one the current compile no longer has.
@@ -32,7 +32,7 @@ impl Sources {
     /// Whether `self` and `other` are one compile's sources, or sources
     /// each of the same identity at the same id.
     pub(super) fn same(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// The identity of `source`, when it is one of these.
@@ -61,7 +61,7 @@ impl Identities {
                     None => ImmutableString::from(source.identity()),
                 }
             })
-            .collect::<Rc<[_]>>();
+            .collect::<Arc<[_]>>();
         let sources = match earlier {
             Some(earlier) if *earlier.0 == *now => earlier.clone(),
             _ => Sources(now),

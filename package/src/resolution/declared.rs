@@ -17,7 +17,7 @@
 //! reports or probes as it does; so does a unit whose declaring probed.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{Address, BlockItems, BlockModules, Declaration, Export, Resolver, Slot, Target, Unit};
 use crate::graph;
@@ -25,7 +25,7 @@ use rawr_resolve::Namespace;
 use rawr_runtime::{type_def, ImmutableString};
 
 /// A unit's items, shared by what keeps them.
-pub(super) type Items = Rc<[rawr_runtime::item::Parsed]>;
+pub(super) type Items = Arc<[rawr_runtime::item::Parsed]>;
 
 /// One operation declaring a unit made, in the order it made them.
 pub(super) enum Op {

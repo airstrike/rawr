@@ -388,7 +388,7 @@ impl Unit {
         keys: &[Option<Option<rawr_runtime::item::Key>>],
         declared: Option<&Items>,
     ) -> Option<&'static str> {
-        let items = declared.is_some_and(|declared| std::rc::Rc::ptr_eq(&self.items, declared))
+        let items = declared.is_some_and(|declared| std::sync::Arc::ptr_eq(&self.items, declared))
             || *self.items == *unit.parsed.items();
         let context = &unit.context;
         let parts = [
@@ -916,7 +916,7 @@ pub fn outline(circle: &Circle) -> f64 {
                 .expect("the module shapes is declared")
         };
         assert!(
-            std::rc::Rc::ptr_eq(&shapes(&before), &shapes(&after)),
+            std::sync::Arc::ptr_eq(&shapes(&before), &shapes(&after)),
             "the unchanged module's kept declaring is replayed"
         );
         let paint = |items: &[(String, super::Items)]| {
@@ -927,7 +927,7 @@ pub fn outline(circle: &Circle) -> f64 {
                 .expect("the module paint is declared")
         };
         assert!(
-            !std::rc::Rc::ptr_eq(&paint(&before), &paint(&after)),
+            !std::sync::Arc::ptr_eq(&paint(&before), &paint(&after)),
             "the changed module is declared afresh"
         );
     }

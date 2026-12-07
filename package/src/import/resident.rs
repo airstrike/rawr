@@ -429,3 +429,13 @@ impl Compiled {
         (self.candidate, self.carrier, self.coverage)
     }
 }
+
+// The generated runner moves its kept state onto the thread that serves
+// each entry (`Live` in importer/generate), so everything a save keeps
+// across compiles must be Send. A kept table holding an `Rc` fails here,
+// not in a runner build.
+const _: fn() = || {
+    fn sendable<T: Send>() {}
+    sendable::<Cache>();
+    sendable::<Owner>();
+};
