@@ -73,6 +73,15 @@ pub(crate) mod provided;
     )
 )]
 pub(crate) mod reach;
+#[cfg(feature = "rust-import")]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(
+        dead_code,
+        reason = "a wasm build runs no crate code from source, so it asks only coverage"
+    )
+)]
+pub(crate) mod verdict;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 mod wheel;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

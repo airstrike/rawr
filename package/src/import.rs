@@ -809,20 +809,31 @@ impl super::Compiler<'_> {
         let prepared_only = std::env::var_os("RAWR_PREPARED_ONLY").is_some_and(|only| only == "1");
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(crate_program) = &crate_program {
+            // The check decides each use against the native generation
+            // plan it builds, as a runner decides it against its carrier
+            // (D1186.1).
+            let crossing = |using: &rawr_resolve::imported_use::ImportedUse| {
+                crossing_impls(&using.types, &impls, symbolic.programs.source(using.source))
+            };
+            let resident = |using: &rawr_resolve::imported_use::ImportedUse| {
+                super::crate_source::interpreted::resident(using, &registry)
+            };
+            let build = super::crate_source::verdict::Build::new(
+                if prepared_only {
+                    super::crate_source::verdict::Coverage::Prepared(&symbolic.prepared)
+                } else {
+                    super::crate_source::verdict::Coverage::Plan
+                },
+                &crossing,
+                &resident,
+            );
             let interpreted = super::crate_source::interpreted::of_uses(
                 crate_program,
                 &symbolic.uses,
                 || crate_indexes.and_then(|find| find()),
-                |using| {
-                    no_stand_in_carries(&crossing_impls(
-                        &using.types,
-                        &impls,
-                        symbolic.programs.source(using.source),
-                    ))
-                },
-                |using| !prepared_only || symbolic.prepared.binary_search(using).is_ok(),
-                |using| super::crate_source::interpreted::resident(using, &registry),
-            );
+                &build,
+            )
+            .instances;
             if prepared_only
                 && let Some(outside) = super::crate_source::interpreted::outside(
                     crate_program,
@@ -1096,14 +1107,24 @@ impl super::Compiler<'_> {
         if let Some(crate_program) = &crate_program
             && !unheld.is_empty()
         {
+            let crossing = |using: &rawr_resolve::imported_use::ImportedUse| {
+                crossing_impls(&using.types, &impls, symbolic.programs.source(using.source))
+            };
+            let resident = |using: &rawr_resolve::imported_use::ImportedUse| {
+                super::crate_source::interpreted::resident(using, &registry)
+            };
+            let build = super::crate_source::verdict::Build::new(
+                super::crate_source::verdict::Coverage::Unheld,
+                &crossing,
+                &resident,
+            );
             let interpreted = super::crate_source::interpreted::of_uses(
                 crate_program,
                 &unheld,
                 || crate_indexes.and_then(|find| find()),
-                |_| false,
-                |_| false,
-                |using| super::crate_source::interpreted::resident(using, &registry),
-            );
+                &build,
+            )
+            .instances;
             if let Some(grew) = next_round(&project, &crate_source_records, &sources, &interpreted)
             {
                 return Err(grew);
@@ -1561,33 +1582,43 @@ impl Rounds {
         self.next_round_closed(sources, &[instance], registry)
     }
 
-    /// Whether `uncovered`, the crate generic uses of the compile's
-    /// program in `sources` that the runner doesn't hold, grew what runs
-    /// from source: each whose item runs from source is kept by its
-    /// program item, as a check's round keeps an unheld use, and the
-    /// runner compiles again. A use of a native item grows nothing.
-    pub(crate) fn grew(
+    /// The verdict `build`, the running build, gives each of `uses`, the
+    /// compile's crate uses (D1186.1): what runs from source and what
+    /// crosses at a stand-in. Nothing when the program is no Cargo
+    /// package's.
+    pub(crate) fn decided(
         &self,
-        sources: &[diagnostic::Source],
-        uncovered: &[rawr_resolve::imported_use::ImportedUse],
-        registry: &rawr_runtime::host::Registry,
-    ) -> bool {
+        uses: &[rawr_resolve::imported_use::ImportedUse],
+        build: &super::crate_source::verdict::Build<'_>,
+    ) -> super::crate_source::interpreted::Decided {
         let Some(program) = &self.program else {
-            return false;
+            return super::crate_source::interpreted::Decided::default();
         };
         // The store of the crates' indexes the owner's checks keep, which
         // the owner names as it spawns the runner. With none, the runner
         // reads them from the crates' sources.
-        let interpreted = super::crate_source::interpreted::of_uses(
+        super::crate_source::interpreted::of_uses(
             program,
-            uncovered,
+            uses,
             || std::env::var_os("RAWR_CRATE_INDEXES").map(std::path::PathBuf::from),
-            |_| false,
-            |_| false,
-            |using| super::crate_source::interpreted::resident(using, registry),
-        );
-        self.next_round_closed(sources, &interpreted, registry)
-            .is_some()
+            build,
+        )
+    }
+
+    /// Whether `interpreted`, the instances of the compile's program in
+    /// `sources` the verdict runs from source, grew what runs from
+    /// source: each is kept by its program item, as a check's round keeps
+    /// an unheld use, and the runner compiles again.
+    pub(crate) fn grew(
+        &self,
+        sources: &[diagnostic::Source],
+        interpreted: &[super::crate_source::interpreted::Instance],
+        registry: &rawr_runtime::host::Registry,
+    ) -> bool {
+        !interpreted.is_empty()
+            && self
+                .next_round_closed(sources, interpreted, registry)
+                .is_some()
     }
 
     /// Whether `first`, the crate types the compile's uses reach at a
@@ -2440,22 +2471,6 @@ fn refusal(
         _ if !names_declared(outcome, &paths.declared()) => Some(UNDECLARED),
         _ => None,
     }
-}
-
-/// Whether one of `crossing`, the program impls a crate generic use
-/// crosses with, is one no runner stand-in can carry (D1120.2): an impl
-/// of a std or foreign trait for a crate type at a program type, as
-/// `From<Mood> for Tint`. Such a use is interpreted. An impl for a
-/// program type, of a crate trait (`impl canvas::Program for Arc`, a
-/// custom `Widget`) or a std one, is forwarded by the type's stand-in
-/// (D594), so it leaves the use native.
-fn no_stand_in_carries(crossing: &[rawr_import_vocabulary::surface::instance::ScriptImpl]) -> bool {
-    crossing.iter().any(|script| {
-        !matches!(
-            script.owner(),
-            representability::convert::Type::Script { .. }
-        )
-    })
 }
 
 /// The failure that asks rustc to resolve each of `unresolved`, the

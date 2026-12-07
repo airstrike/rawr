@@ -4,7 +4,9 @@ use std::rc::Rc;
 use rawr_identity::{Definition, Selector};
 use rawr_import_vocabulary::classify::representability::convert::{Builtin, Holder, Type};
 
-use super::{of_uses, Program};
+use super::verdict::{self, Build, Coverage, Verdict};
+use super::{of_uses, Instance, Program};
+use rawr_import_vocabulary::surface::instance::ScriptImpl;
 use rawr_resolve::imported_use::ImportedUse;
 use rawr_runtime::Span;
 
@@ -31,6 +33,89 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
     }
 }
 
+/// The program's `From<Mood> for Tint`: an impl for a crate type, which
+/// no stand-in carries.
+fn from_mood(mood: &Type) -> ScriptImpl {
+    ScriptImpl::new(
+        Type::Nominal {
+            definition: Definition::authenticated([7; 32]),
+            arguments: Box::default(),
+        },
+        "From".into(),
+        Box::new([mood.clone()]),
+        Box::default(),
+        Box::default(),
+        Box::default(),
+    )
+}
+
+/// The instances `of_uses` runs from source among `uses` against
+/// `coverage`, `crosses` saying which cross with `From<Mood> for Tint`,
+/// each naming a resident type where `resident` says so.
+fn sourced(
+    program: &Program,
+    uses: &[ImportedUse],
+    coverage: Coverage<'_>,
+    crosses: impl Fn(&ImportedUse) -> bool,
+    resident: bool,
+) -> Vec<Instance> {
+    let mood = mood();
+    let crossing = |using: &ImportedUse| -> Box<[ScriptImpl]> {
+        if crosses(using) {
+            Box::new([from_mood(&mood)])
+        } else {
+            Box::default()
+        }
+    };
+    let resident = |_: &ImportedUse| resident;
+    of_uses(
+        program,
+        uses,
+        || None,
+        &Build::new(coverage, &crossing, &resident),
+    )
+    .instances
+}
+
+/// The program's `Mood`, a type of its own.
+fn mood() -> Type {
+    Type::Script {
+        path: "crossing::Mood".into(),
+        arguments: Box::default(),
+        holder: Holder::Proxy,
+    }
+}
+
+/// The program of `variant`, a `variants` file of the crossing fixture,
+/// written out at `name` beside the fixture's crates.
+fn crossing_program(name: &str, variant: &str) -> (std::path::PathBuf, Program) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("import-cli/tests/fixtures/crossing");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for part in ["Cargo.toml", "events", "parts", "relay"] {
+        copy(&source.join(part), &root.join(part));
+    }
+    let main = std::fs::read_to_string(source.join("variants").join(variant)).unwrap();
+    std::fs::write(root.join("src/main.rs"), &main).unwrap();
+    let program = Program {
+        manifest: root.join("Cargo.toml"),
+        modules: vec![(
+            Vec::new(),
+            root.join("src/main.rs"),
+            Rc::from(main.as_str()),
+        )],
+    };
+    (root, program)
+}
+
 /// Rule C on a round of `tinted_shaded.rs`. `shade`, `draw` and the
 /// generic method `Style::retinted` at the program's `Mood` need its
 /// `From<Mood> for Tint` to cross, so the next round runs each from its
@@ -42,35 +127,8 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
 /// re-exports, is kept by its own crate's path.
 #[test]
 fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rawr-package is a member of rawr's workspace")
-        .join("import-cli/tests/fixtures/crossing");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rawr-package is a member of rawr's workspace")
-        .join("target/tmp")
-        .join(format!("rawr-interpreted-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    for part in ["Cargo.toml", "events", "parts", "relay"] {
-        copy(&source.join(part), &root.join(part));
-    }
-    let main = std::fs::read_to_string(source.join("variants/tinted_shaded.rs")).unwrap();
-    std::fs::write(root.join("src/main.rs"), &main).unwrap();
-    let program = Program {
-        manifest: root.join("Cargo.toml"),
-        modules: vec![(
-            Vec::new(),
-            root.join("src/main.rs"),
-            Rc::from(main.as_str()),
-        )],
-    };
-    let mood = Type::Script {
-        path: "crossing::Mood".into(),
-        arguments: Box::default(),
-        holder: Holder::Proxy,
-    };
+    let (root, program) = crossing_program("interpreted", "tinted_shaded.rs");
+    let mood = mood();
     let uses = [
         called("events::tinted::shade", &[Type::Builtin(Builtin::U8)]),
         called("events::tinted::shade", std::slice::from_ref(&mood)),
@@ -89,40 +147,32 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     let crosses = |using: &ImportedUse| {
         using.types.contains(&mood) && using.path.as_str() != "events::tinted::tallied"
     };
-    let names = |instances: &[super::Instance]| {
+    let names = |instances: &[Instance]| {
         instances
             .iter()
             .map(|instance| instance.item.canonical.name.clone())
             .collect::<Vec<_>>()
     };
-    let started = of_uses(&program, &uses, || None, crosses, |_| true, |_| false);
+    let started = sourced(&program, &uses, Coverage::Plan, crosses, false);
     // A use the build holds natively as a resident type never runs from
     // source (D1156.1).
-    assert!(of_uses(&program, &uses, || None, crosses, |_| false, |_| true).is_empty());
+    assert!(sourced(&program, &uses, Coverage::Unheld, crosses, true).is_empty());
     assert_eq!(names(&started), ["shade", "draw", "impl#2::retinted"]);
     assert_eq!(*started[0].types, *std::slice::from_ref(&mood));
-    let saved = of_uses(
-        &program,
-        &uses,
-        || None,
-        crosses,
-        |using| using.path.as_str() != "events::tinted::shade",
-        |_| false,
-    );
+    // A later runner that holds every use but `shade`'s.
+    let mut held = uses
+        .iter()
+        .filter(|using| using.path.as_str() != "events::tinted::shade")
+        .cloned()
+        .collect::<Vec<_>>();
+    held.sort_unstable();
+    let saved = sourced(&program, &uses, Coverage::Prepared(&held), crosses, false);
     assert_eq!(
         names(&saved),
         ["shade", "shade", "draw", "impl#2::retinted"]
     );
     assert_eq!(*saved[0].types, [Type::Builtin(Builtin::U8)]);
-    assert!(of_uses(
-        &program,
-        &uses[5..6],
-        || None,
-        |_| true,
-        |_| false,
-        |_| false
-    )
-    .is_empty());
+    assert!(sourced(&program, &uses[5..6], Coverage::Unheld, |_| true, false).is_empty());
     // A use at a type the check left to rustc to infer that no input
     // names has no exact instance in the runner, so it runs from source
     // though covered. One an input names, as an opaque value's, is
@@ -135,7 +185,7 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         open: true,
         ..given.clone()
     };
-    let inferred = of_uses(&program, &[open], || None, |_| false, |_| true, |_| false);
+    let inferred = sourced(&program, &[open], Coverage::Plan, |_| false, false);
     assert_eq!(names(&inferred), ["tallied"]);
     // A use whose bound asks of a program type what the runner's class
     // can't answer runs from source though covered (D1136).
@@ -144,20 +194,13 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         unlent: false,
         ..given.clone()
     };
-    let beyond = of_uses(
-        &program,
-        &[defaulted],
-        || None,
-        |_| false,
-        |_| true,
-        |_| false,
-    );
+    let beyond = sourced(&program, &[defaulted], Coverage::Plan, |_| false, false);
     assert_eq!(names(&beyond), ["tallied"]);
-    assert!(of_uses(&program, &[given], || None, |_| false, |_| true, |_| false).is_empty());
+    assert!(sourced(&program, &[given], Coverage::Plan, |_| false, false).is_empty());
     // A module `events` re-exports from `parts` is read as `parts`' own,
     // in `parts`' scope, never as a module of `events`.
     let tally = called("events::tally::tallied", &[Type::Builtin(Builtin::U8)]);
-    let reexported = of_uses(&program, &[tally], || None, |_| false, |_| false, |_| false);
+    let reexported = sourced(&program, &[tally], Coverage::Unheld, |_| false, false);
     assert_eq!(names(&reexported), ["tallied"]);
     assert_eq!(&*reexported[0].module, ["parts", "tally"]);
     // A trait's provided member over its `Self`, as `column!`'s
@@ -165,16 +208,15 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     // the root of the crate a macro's `$crate` names, and the runner
     // holding none of it at a type runs it from source (D1144.5).
     let held = |path: &str| called(path, &[Type::Builtin(Builtin::U8)]);
-    let provided = of_uses(
+    let provided = sourced(
         &program,
         &[
             held("events::framed::Shown::__rawr_self::held"),
             held("events::__rawr_crate_events_0123456789abcdef::framed::Shown::__rawr_self::held"),
         ],
-        || None,
+        Coverage::Unheld,
         |_| false,
-        |_| false,
-        |_| false,
+        false,
     );
     assert_eq!(names(&provided), ["Shown::held", "Shown::held"]);
     // A first-used crate type is the same item whichever path spells it:
@@ -281,5 +323,100 @@ fn a_reexported_generic_function_a_save_first_names_runs_from_source() {
     let text = refused("events::via::text").expect("the re-exported `text` runs from source");
     assert_eq!(text.item.canonical.name, "text");
     assert!(refused("events::via::missing").is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The check and the runner reach one verdict on each crate use (D1186.1):
+/// the check decides `tinted_shaded.rs`'s uses against the native
+/// generation plan, and a runner whose carrier holds exactly what that
+/// plan builds, the uses the check left native, decides each the same.
+/// `shade` and `draw` at `Mood` cross with `From<Mood> for Tint`, a use
+/// open to rustc runs from source, `tallied` at `Mood` and `shade` at a
+/// `u8` stay native, `plain` is concrete, and `std::mem::take` is no
+/// crate item.
+#[test]
+fn a_runner_built_from_the_checks_plan_reaches_its_verdicts() {
+    let (root, program) = crossing_program("verdicts", "tinted_shaded.rs");
+    let mood = mood();
+    let open = ImportedUse {
+        open: true,
+        ..called(
+            "events::tinted::tallied",
+            &[Type::Option(Box::new(Type::Builtin(Builtin::U8)))],
+        )
+    };
+    let uses = [
+        called("events::tinted::shade", &[Type::Builtin(Builtin::U8)]),
+        called("events::tinted::shade", std::slice::from_ref(&mood)),
+        called("events::tinted::draw", std::slice::from_ref(&mood)),
+        called("events::tinted::tallied", std::slice::from_ref(&mood)),
+        called("events::tinted::plain", &[]),
+        called("events::tinted::coats", &[Type::Unit]),
+        called("std::mem::take", &[Type::Unit]),
+        open,
+    ];
+    let crossing = |using: &ImportedUse| -> Box<[ScriptImpl]> {
+        if using.types.contains(&mood) && using.path.as_str() != "events::tinted::tallied" {
+            Box::new([from_mood(&mood)])
+        } else {
+            Box::default()
+        }
+    };
+    let resident = |_: &ImportedUse| false;
+    let configuration = program
+        .configuration(None)
+        .expect("the fixture's crates index");
+    let form = |using: &ImportedUse| {
+        configuration
+            .item(&super::item_path(using), super::namespace(&using.selector))
+            .is_some_and(|item| item.from_source)
+    };
+    let decide = |build: &Build<'_>| {
+        uses.iter()
+            .map(|using| verdict::of(using, build, || form(using)))
+            .collect::<Vec<_>>()
+    };
+    let checked = decide(&Build::new(Coverage::Plan, &crossing, &resident));
+    assert_eq!(
+        checked,
+        [
+            Verdict::Native,
+            Verdict::Source(verdict::Why::Crosses),
+            Verdict::Source(verdict::Why::Crosses),
+            Verdict::Native,
+            Verdict::Native,
+            Verdict::Native,
+            Verdict::Native,
+            Verdict::Source(verdict::Why::Open),
+        ]
+    );
+    // The plan builds each use the check leaves native: the carrier of
+    // the runner it makes covers exactly those.
+    let paths = uses
+        .iter()
+        .map(|using| rawr_runtime::host::path::public(&using.path).into_owned())
+        .collect::<Vec<_>>();
+    let impls = uses.iter().map(crossing).collect::<Vec<_>>();
+    let native = (0..uses.len())
+        .filter(|at| checked[*at] == Verdict::Native)
+        .collect::<Vec<_>>();
+    let entries = (0..native.len())
+        .map(|entry| ([entry as u8 + 1; 32], [0; 32], 0))
+        .collect::<Vec<_>>();
+    let covered = native
+        .iter()
+        .enumerate()
+        .map(|(entry, at)| (entry, verdict::facts(&uses[*at], &paths[*at], &impls[*at])))
+        .collect::<Vec<_>>();
+    let carrier = rawr_import_model::runner::manifest::Carrier::transform(
+        &rawr_import_model::runner::manifest::carrier_fixture_covering(&entries, &covered),
+    )
+    .expect("the fixture carrier reads");
+    let ran = decide(&Build::new(
+        Coverage::Carrier(&carrier),
+        &crossing,
+        &resident,
+    ));
+    assert_eq!(ran, checked);
     let _ = std::fs::remove_dir_all(&root);
 }

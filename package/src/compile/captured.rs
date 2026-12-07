@@ -9,6 +9,7 @@ pub(crate) mod tests;
 pub(crate) mod native_tests;
 
 use super::Reuse;
+use crate::crate_source::verdict;
 use crate::reload;
 use rawr_import_model::runner::manifest;
 use rawr_import_model::runner::manifest::coverage;
@@ -181,31 +182,35 @@ impl Output {
     }
 
     /// Whether the crate generic uses `carrier` doesn't cover grew what
-    /// runs from source (D1140.2): the runner compiles the save again,
-    /// in its own round, rather than preparing it. A use `carrier` holds at
-    /// a trait's stand-in grows the crate types it gives there instead,
-    /// which `registry` names: each is first used, so it runs from source
-    /// and its value crosses at the stand-in (D1152.5).
+    /// runs from source (D1140.2): the runner compiles the save again, in
+    /// its own round, rather than preparing it. Each use is decided by the
+    /// verdict the check gives it, against the running build (D1186.1). A
+    /// use `carrier` holds at a trait's stand-in grows the crate types it
+    /// gives there instead, which `registry` names: each is first used, so
+    /// it runs from source and its value crosses at the stand-in (D1152.5).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn grew(&self, carrier: &manifest::Carrier, registry: &host::Registry) -> bool {
-        let mut uncovered = Vec::new();
-        let mut first = Vec::new();
-        for used in self
-            .imported
-            .uses
+        let crossing = |used: &rawr_resolve::imported_use::ImportedUse| {
+            crate::import::crossing_impls(
+                &used.types,
+                &self.imported.impls,
+                self.imported.programs.source(used.source),
+            )
+        };
+        let resident = |used: &rawr_resolve::imported_use::ImportedUse| {
+            crate::crate_source::interpreted::resident(used, registry)
+        };
+        let build = verdict::Build::new(verdict::Coverage::Carrier(carrier), &crossing, &resident);
+        let decided = self.rounds.decided(&self.imported.uses, &build);
+        let first = decided
+            .stand_ins
             .iter()
-            .filter(|used| !used.types.is_empty())
-        {
-            if matched(used, &self.imported, carrier).is_some() {
-                continue;
-            }
-            match stands_in(used, &self.imported, carrier) {
-                Some(positions) => first.extend(first_used(used, &positions, registry)),
-                None => uncovered.push(used.clone()),
-            }
-        }
+            .flat_map(|(at, positions)| first_used(&self.imported.uses[*at], positions, registry))
+            .collect::<Vec<_>>();
         let opened = !first.is_empty() && self.rounds.opened(&self.sources, &first);
-        let grew = !uncovered.is_empty() && self.rounds.grew(&self.sources, &uncovered, registry);
+        let grew = self
+            .rounds
+            .grew(&self.sources, &decided.instances, registry);
         opened || grew
     }
 
@@ -693,10 +698,6 @@ fn matched<'c>(
     imported: &rawr_lower::ImportedOutput,
     carrier: &'c manifest::Carrier,
 ) -> Option<coverage::Matched<'c>> {
-    // A dependency crate's item from that crate's root, as the carrier
-    // names it: `iced::__rawr_crate_iced_widget_<id>::Column` is
-    // `iced_widget::Column`.
-    let path = host::path::public(&used.path);
     // The impls that cross with its script types, as the runner was built
     // with them: a changed shape is a use it doesn't cover (#326).
     let impls = crate::import::crossing_impls(
@@ -704,74 +705,23 @@ fn matched<'c>(
         &imported.impls,
         imported.programs.source(used.source),
     );
-    carrier.cover(
-        coverage::Use {
-            path: &*path,
-            selector: &used.selector,
-            endpoint: None,
-            types: &used.types,
-            constants: &used.constants,
-            slots: &used.slots,
-            impls: &impls,
-        },
-        used.functions.iter().map(|function| coverage::Function {
-            position: function.position,
-            path: &*function.path,
-            selector: &function.selector,
-        }),
-        used.mappers.iter().map(|mapper| coverage::Mapper {
-            position: mapper.position,
-            seal: &mapper.seal,
-        }),
-    )
+    verdict::matched(used, &impls, carrier)
 }
 
-/// The positions of `used`'s types at which `carrier` holds its item at a
-/// trait's stand-in where `used` gives a crate type of its own, as a save
-/// that adds a `container(..)` to a `column![..]` sees `Widget::boxed` at
-/// a `Container` the floor never held: the container runs from source
-/// next round and its value crosses as `Widget`'s stand-in, which the
-/// floor holds `boxed` at (D1156.2, D1156.3), so `boxed` runs from source
-/// for no round. `None` when `carrier` holds it at no stand-in.
+/// Where `carrier` holds `used`, a native use of `imported`, at a trait's
+/// stand-in (`verdict::stands_in`).
 #[cfg(not(target_arch = "wasm32"))]
 fn stands_in(
     used: &rawr_resolve::imported_use::ImportedUse,
     imported: &rawr_lower::ImportedOutput,
     carrier: &manifest::Carrier,
 ) -> Option<Box<[usize]>> {
-    let path = host::path::public(&used.path);
     let impls = crate::import::crossing_impls(
         &used.types,
         &imported.impls,
         imported.programs.source(used.source),
     );
-    let held = carrier.stands_in(
-        coverage::Use {
-            path: &*path,
-            selector: &used.selector,
-            endpoint: None,
-            types: &used.types,
-            constants: &used.constants,
-            slots: &used.slots,
-            impls: &impls,
-        },
-        used.functions.iter().map(|function| coverage::Function {
-            position: function.position,
-            path: &*function.path,
-            selector: &function.selector,
-        }),
-        used.mappers.iter().map(|mapper| coverage::Mapper {
-            position: mapper.position,
-            seal: &mapper.seal,
-        }),
-    );
-    if held.is_some() && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-        eprintln!(
-            "rawr: crate use {} is held at a trait's stand-in, which its value crosses as once it runs from source",
-            used.path
-        );
-    }
-    held
+    verdict::stands_in(used, &impls, carrier)
 }
 
 /// The crate types `used` gives at `positions`, the stand-in's, each by

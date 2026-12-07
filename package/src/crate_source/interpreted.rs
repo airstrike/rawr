@@ -18,6 +18,7 @@ use rawr_import_vocabulary::classify::representability::convert::Type;
 use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;
 use super::index::scope::Crates;
+use super::verdict;
 use rawr_resolve::imported_use::ImportedUse;
 use rawr_runtime::{ImmutableString, Span};
 
@@ -121,62 +122,45 @@ impl Program {
     }
 }
 
-/// The instances among `uses` the next round runs from source: each use
-/// at type arguments whose item runs from source and that the runner's
-/// stand-ins don't serve by themselves. The crates' indexes are kept
-/// where `store` finds, which it is asked only when a use is generic.
-///
-/// A use stays native where the stand-ins of its program types meet its
-/// bounds on their own: through the traits a holder carries, program
-/// functions crossing as callable adapters, program impls the stand-ins
-/// forward (D594), and native arguments. A use that `crosses` needs a
-/// program impl no stand-in carries, as a crate's `Tint: From<S>` met by
-/// the program's `From<Mood> for Tint`: the impl is the crate type's, and
-/// no stand-in proves its selection, so the use is interpreted, as is a
-/// use whose type the check left to rustc to infer where no input of the
-/// item names it (`ImportedUse::open`), or a use whose bound asks of a
-/// program type what the runner's class can't answer, as `iced::run`'s
-/// `State: Default` (`ImportedUse::beyond_class`, D1136). Any other use is
-/// native where `covered` says the runner
-/// holds it. A start with no runner builds one from the program's own
-/// demand, so its `covered` holds every use.
+/// What the verdict (`verdict::of`) gave a round's crate generic uses:
+/// the instances the next round runs from source, and each use the build
+/// holds at a trait's stand-in, by its index in the uses and the
+/// positions of its types there.
+#[derive(Debug, Default)]
+pub(crate) struct Decided {
+    pub(crate) instances: Vec<Instance>,
+    pub(crate) stand_ins: Vec<(usize, Box<[usize]>)>,
+}
+
+/// Each of `uses` at type arguments, as `build` decides it (D1186.1): the
+/// instances whose verdict runs them from source, and the uses it holds
+/// at a stand-in. The crates' indexes are kept where `store` finds, which
+/// it is asked only when a verdict turns on a use's source form.
 pub(crate) fn of_uses(
     program: &Program,
     uses: &[ImportedUse],
     store: impl FnOnce() -> Option<PathBuf>,
-    crosses: impl Fn(&ImportedUse) -> bool,
-    covered: impl Fn(&ImportedUse) -> bool,
-    resident: impl Fn(&ImportedUse) -> bool,
-) -> Vec<Instance> {
-    let generic = uses
-        .iter()
-        .filter(|using| !using.types.is_empty() && !resident(using))
-        .collect::<Vec<_>>();
-    if generic.is_empty() {
-        return Vec::new();
-    }
-    let Some(configuration) = program.configuration(store()) else {
-        return Vec::new();
-    };
+    build: &verdict::Build<'_>,
+) -> Decided {
     let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
-    let mut instances = Vec::new();
-    for using in generic {
+    let mut store = Some(store);
+    let mut configuration = None;
+    let mut decided = Decided::default();
+    for (at, using) in uses.iter().enumerate() {
+        if using.types.is_empty() {
+            continue;
+        }
         let path = item_path(using);
-        let item = configuration.item(&path, namespace(&using.selector));
-        let reason = if crosses(using) {
-            Some("crosses a program impl no stand-in carries")
-        } else if using.open {
-            Some("open to rustc")
-        } else if using.beyond_class {
-            Some("asks of a program type what the runner's class can't answer")
-        } else if using.unlent {
-            Some("a slot takes a borrow no slot lends")
-        } else if !covered(using) {
-            Some("not in the runner")
-        } else {
-            None
-        };
-        let interpreted = item.as_ref().is_some_and(|item| item.from_source) && reason.is_some();
+        let mut item = None;
+        let verdict = verdict::of(using, build, || {
+            let configuration = configuration.get_or_insert_with(|| {
+                program.configuration(store.take().and_then(|store| store()))
+            });
+            item = configuration
+                .as_ref()
+                .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
+            item.as_ref().is_some_and(|item| item.from_source)
+        });
         if verbose {
             eprintln!(
                 "rawr: crate use {} at {:?} ({} functions, {} slots{}): {}",
@@ -185,30 +169,37 @@ pub(crate) fn of_uses(
                 using.functions.len(),
                 using.slots.len(),
                 if using.callable { ", callable" } else { "" },
-                match (&item, interpreted) {
-                    (None, _) => "no crate item",
-                    (Some(_), true) => reason.unwrap_or("from source"),
-                    (Some(item), false) if item.from_source => "covered",
-                    (Some(_), false) => "native",
+                match &verdict {
+                    verdict::Verdict::Native => "native",
+                    verdict::Verdict::StandIn(_) => "at a stand-in",
+                    verdict::Verdict::Source(why) => why.says(),
+                    verdict::Verdict::Refused => "refused",
                 }
             );
         }
-        if let (Some(item), true) = (item, interpreted) {
-            let module = configuration
-                .module_path(&item, &path)
-                .into_iter()
-                .map(ImmutableString::from)
-                .collect();
-            instances.push(Instance {
-                item,
-                module,
-                types: using.types.clone(),
-                source: using.source,
-                span: using.span,
-            });
+        match verdict {
+            verdict::Verdict::Source(_) => {
+                let (Some(item), Some(Some(configuration))) = (item, &configuration) else {
+                    continue;
+                };
+                let module = configuration
+                    .module_path(&item, &path)
+                    .into_iter()
+                    .map(ImmutableString::from)
+                    .collect();
+                decided.instances.push(Instance {
+                    item,
+                    module,
+                    types: using.types.clone(),
+                    source: using.source,
+                    span: using.span,
+                });
+            }
+            verdict::Verdict::StandIn(positions) => decided.stand_ins.push((at, positions)),
+            verdict::Verdict::Native | verdict::Verdict::Refused => {}
         }
     }
-    instances
+    decided
 }
 
 /// Each of `called`, the program's paths to the crate functions its own
