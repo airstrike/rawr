@@ -2508,6 +2508,17 @@ impl<'a> Parser<'a> {
                 }
             }
             let function = self.models.function(&name).cloned();
+            // A program module of a crate module calls one of its own
+            // generics the build's facades declare by that crate function,
+            // whatever runs it: the verdict decides the call, and lowers it
+            // to the declaration where it runs from source (D1186.2).
+            #[cfg(feature = "rust-import")]
+            if let Some((items, owner)) = function
+                .as_ref()
+                .and_then(|function| self.native_beside(function))
+            {
+                return self.parse_host_function(items, owner, name_span);
+            }
             return self.parse_script_call(name, function, name_span);
         }
 

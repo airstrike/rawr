@@ -761,6 +761,37 @@ impl<'a> Parser<'a> {
         self.models.function_by_key(declaration).cloned()
     }
 
+    /// The crate function a bare call of `function` names, when
+    /// `function` is a generic its crate module's program module declares
+    /// and the build's facades declare the function at the crate module's
+    /// path with its identity, with the facade that declares it (D1186.2):
+    /// the verdict decides each call of it, and lowers one it runs from
+    /// source to `function` again (`sourced_call`).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn native_beside(
+        &self,
+        function: &super::models::ScriptFunction,
+    ) -> Option<(
+        Box<[rawr_runtime::host::item::Definition]>,
+        Option<rawr_runtime::host::facade::Dependency>,
+    )> {
+        if function.definition.generics.is_empty() {
+            return None;
+        }
+        let [module] = function.key.modules() else {
+            return None;
+        };
+        let mut path = rawr_runtime::naming::path_of(module)?;
+        path.push(function.key.name());
+        let path = path.join("::");
+        let items = self.models.host_items(&path)?;
+        let native = items.iter().any(|item| {
+            matches!(item.kind(), rawr_runtime::host::item::Kind::Function)
+                && item.imported_identity().is_some()
+        });
+        native.then(|| (items.into(), self.models.item_owner(&path).cloned()))
+    }
+
     pub(super) fn parse_host_function_or_item(
         &mut self,
         items: Box<[rawr_runtime::host::item::Definition]>,

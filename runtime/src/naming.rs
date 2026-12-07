@@ -135,6 +135,20 @@ pub fn crate_of(module: &str) -> Option<&str> {
     Some(&rest[..end]).filter(|krate| krate.len() > leading)
 }
 
+/// The path of the crate module whose generic items the program module
+/// `module` holds ([`name`]): `events::tinted` of
+/// `__rawr_crate__events__tinted`, its crate first ([`crate_of`]).
+pub fn path_of(module: &str) -> Option<Vec<&str>> {
+    let krate = crate_of(module)?;
+    let rest = module.strip_prefix(PREFIX)?.strip_prefix("__")?;
+    let modules = rest.get(krate.len()..)?;
+    let mut path = vec![krate];
+    if !modules.is_empty() {
+        path.extend(modules.strip_prefix("__")?.split("__"));
+    }
+    Some(path)
+}
+
 /// The program module that holds the generic items of the crate module at
 /// `path` (`events::tinted` is `__rawr_crate__events__tinted`).
 pub fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {

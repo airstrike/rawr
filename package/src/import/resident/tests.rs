@@ -1527,3 +1527,56 @@ fn a_held_instance_stays_native_once_its_template_runs_from_source() {
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);
 }
+
+/// A from-source body's bare call of its module's own generic, which the
+/// build holds at the call's types, stays native once a round runs the
+/// generic from source for another instance (D1186.2, D1156.1, #2698):
+/// the generic `relay`, which the build holds no native code for, calls
+/// `marked` by its bare name at `i32`, which the build holds, while the
+/// program's `marked(3u8, None)` runs `marked` from source. The bare call
+/// is the crate function's, so the verdict keeps it native, and only the
+/// `u8` call lowers to the declaration's instance. The rounds end at the
+/// program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_bare_call_of_a_modules_own_held_generic_stays_native() {
+    let growing = Growing::new(
+        "bare",
+        "// rawr\nuse more::inner::relay;\nfn main() {\n    let _ = relay(1i64);\n    \
+         let _ = more::inner::marked(3u8, None);\n}\n",
+    );
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        "pub fn once<T>(value: T) -> T { value }\n\
+         pub struct Mark<T>(pub T);\n\
+         pub fn marked<T>(value: T, _mark: Option<Mark<T>>) -> T { value }\n\
+         pub fn relay<T>(value: T) -> T { let _ = marked(2i32, None); value }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_marking(),
+            account::Native::transform(holding_marked_at_i32()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    for seed in ["|inner|marked", "|inner|relay"] {
+        assert!(records.contains(seed), "{seed} runs from source: {records}");
+    }
+    assert!(
+        grown_program.contains("rawr.intrinsic.more::inner::marked."),
+        "`relay`'s `marked(2i32, None)` calls the native item: {grown_program}"
+    );
+    // The `u8` instance's declaration and its one call: the `i32` call
+    // has no instance.
+    assert_eq!(
+        grown_program
+            .matches("rawr.function.app::__rawr_crate__more__inner::marked#")
+            .count(),
+        2,
+        "`marked(3u8, None)` calls the declaration's instance: {grown_program}"
+    );
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    assert_eq!(fresh_program, grown_program);
+}
