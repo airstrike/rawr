@@ -76,6 +76,9 @@ pub fn with_uses<A: rawr_runtime::host::ImportAllocation>(
     // The models the compile's reveal built and extended (#2698).
     let mut models = revealed.models().clone();
     models._imported_owner = allocation.support_owner();
+    // The executable calls what its calls prove, never the inventory the
+    // native build's plan prepares (#2698).
+    models.collecting = super::exact::Collecting::Proven;
     let mut uses = Vec::new();
     let mut dependencies = BTreeSet::new();
     let mut allocation_failure = None;

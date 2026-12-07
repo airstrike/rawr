@@ -244,9 +244,10 @@ struct Boxed;
 /// Into<u32>)` takes a parameter its argument fills, and `impl<M> Shape<M>
 /// for Boxed<M>` gives it, its `M` fixed by the receiver's type. `Shape`
 /// declares `type Size`, which Square's impl gives as `u32`. The crate's
-/// imported `Disc` has `impl<M> Shape<M> for Disc`, whose `size(&self) ->
-/// u32` names no `M`, so only a call through the trait fixes it, and whose
-/// `visit(&self, visitor: &mut dyn Visit)` takes an object.
+/// imported `Disc`, which `disc()` makes, has `impl<M> Shape<M> for
+/// Disc`, whose `size(&self) -> u32` names no `M`, so only a call through
+/// the trait fixes it, and whose `visit(&self, visitor: &mut dyn Visit)`
+/// takes an object.
 fn shapes_facade() -> host::facade::Definition {
     shapes_loaded(false)
 }
@@ -510,12 +511,22 @@ fn shapes_loaded(more: bool) -> host::facade::Definition {
         .unwrap();
     let mut square = host::signature::Builder::new();
     square.output(host::type_ref::Type::registered("Square").unwrap());
+    let mut disc = host::signature::Builder::new();
+    disc.output(host::type_ref::Type::registered("Disc").unwrap());
     builder
         .item(
             host::item::Definition::function("square", square.finish())
                 .unwrap()
                 .imported(Selector::Function {
                     item: Definition::authenticated([0x64; 32]),
+                }),
+        )
+        .unwrap()
+        .item(
+            host::item::Definition::function("disc", disc.finish())
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x6d; 32]),
                 }),
         )
         .unwrap();
@@ -527,8 +538,10 @@ fn shapes_loaded(more: bool) -> host::facade::Definition {
 
 /// A save that edits a body binds no crate trait instance again: the
 /// instance a call of a trait's method over `Self` fixes, `Shape<Message>`
-/// here, is read from the cell the start made, and lowering after reveal
-/// reads it too (D1152.1).
+/// at the program's `Circle` here, is read from the cell the start made,
+/// and lowering after reveal reads it too (D1152.1). The cell binds what
+/// the call proves, never another impl's member, as `Square::boxed`
+/// (#2698).
 #[test]
 fn a_body_edit_binds_no_trait_instance_again() {
     let mut engine = Engine::new();
@@ -566,10 +579,10 @@ pub fn main() {{ let _ = shown(); }}
     let before = cache.instances_bound();
     let started = compile("Foo", &mut cache);
     assert!(
-        started
+        !started
             .iter()
             .any(|(path, _)| path == "shapes::Square::boxed"),
-        "the instance binds Square's member: {started:?}"
+        "the instance binds no other impl's member: {started:?}"
     );
     let bound = cache.instances_bound() - before;
     assert_eq!(bound, 1, "the start binds Shape<Message> once");
@@ -655,18 +668,11 @@ fn shown() -> shapes::Boxed<Message> { shapes::Shape::boxed(Circle) }
 pub fn main() { let _ = shown(); }
 ";
 
-/// The native uses a compile of `CELL_SOURCE` against `engine` binds,
-/// lent `cache`, sorted.
-fn cell_uses(engine: &Engine, cache: Option<&mut crate::import::resident::Cache>) -> Uses {
-    let output = Output::transform_plain(
-        crate::Compiler::new(engine),
-        &snapshot(CELL_SOURCE),
-        &mut host::TestImportAllocation::default(),
-        cache,
-    )
-    .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
-    let mut paths = output
-        .imported
+/// The native uses the native build's planner reads of `CELL_SOURCE`
+/// against `engine`, sorted: the whole inventory of the trait instance
+/// its call fixes, from the cells the thread keeps (#2698).
+fn cell_uses(engine: &Engine) -> Uses {
+    let mut paths = planned(engine, CELL_SOURCE)
         .uses
         .iter()
         .map(|used| (used.path.to_string(), used.types.clone()))
@@ -678,7 +684,7 @@ fn cell_uses(engine: &Engine, cache: Option<&mut crate::import::resident::Cache>
 /// What a compile of `CELL_SOURCE` binds on a thread that has kept no
 /// cell, against the facades `facades` gives.
 fn fresh_cell_uses(facades: fn() -> Vec<host::facade::Definition>) -> Uses {
-    std::thread::spawn(move || cell_uses(&engine_of(facades()), None))
+    std::thread::spawn(move || cell_uses(&engine_of(facades())))
         .join()
         .unwrap()
 }
@@ -710,22 +716,21 @@ fn unmarked(uses: Uses) -> (Uses, bool) {
     (uses, marked)
 }
 
-/// A compile of `CELL_SOURCE` against `before`, then, with each cell it
-/// keeps marked, one against `after` lent the same cache: whether the
+/// A plan of `CELL_SOURCE` against `before`, then, with each cell it
+/// keeps marked, one against `after` on the same thread: whether the
 /// second reused a kept cell, and what it bound, which is what a fresh
-/// compile against `after` binds.
+/// plan against `after` binds.
 fn grown(
     before: fn() -> Vec<host::facade::Definition>,
     after: fn() -> Vec<host::facade::Definition>,
 ) -> (bool, Uses) {
     std::thread::spawn(move || {
-        let mut cache = crate::import::resident::Cache::new();
-        cell_uses(&engine_of(before()), Some(&mut cache));
+        cell_uses(&engine_of(before()));
         assert!(
             rawr_lower::fixtures::mark_kept_cells(KEPT) > 0,
             "the start keeps the cell of Shape<Message>"
         );
-        let (uses, reused) = unmarked(cell_uses(&engine_of(after()), Some(&mut cache)));
+        let (uses, reused) = unmarked(cell_uses(&engine_of(after())));
         assert_eq!(
             uses,
             fresh_cell_uses(after),
@@ -759,9 +764,10 @@ fn a_growth_that_loads_more_of_a_crate_a_trait_cell_read_keeps_it() {
     assert!(reused, "loading more of shapes keeps the cell");
 }
 
-/// A growth that installs a facade with an impl a trait cell selects reads
-/// the cell again: the compile after it binds the new impl's member, as a
-/// fresh compile against the grown registry does (D1167.2, D1166).
+/// A growth that installs a facade with an impl of a trait a cell read
+/// reads the cell again: the compile after it binds what a fresh compile
+/// against the grown registry does (D1167.2, D1166): the plan's cell binds
+/// the new impl's member.
 #[test]
 fn a_growth_that_adds_an_impl_a_trait_cell_selects_binds_it_again() {
     let (reused, uses) = grown(
@@ -774,6 +780,222 @@ fn a_growth_that_adds_an_impl_a_trait_cell_selects_binds_it_again() {
             .any(|(path, _)| path == "extra::Triangle::boxed"),
         "the cell binds the impl the growth adds: {uses:?}"
     );
+}
+
+/// A build that holds each use of `output` but those `unheld` names, as
+/// a runner's carrier holds what its compile used: every use at its
+/// public path, with the program's impls that cross with its types.
+fn holding(
+    output: &Output,
+    unheld: impl Fn(&str) -> bool,
+) -> rawr_import_model::runner::manifest::Carrier {
+    use rawr_import_model::runner::manifest;
+    let imported = &output.imported;
+    let held = imported
+        .uses
+        .iter()
+        .map(|used| {
+            let path = host::path::public(&used.path);
+            let impls = crate::import::crossing_impls(
+                &used.types,
+                &imported.impls,
+                imported.programs.source(used.source),
+            );
+            (used, path, impls)
+        })
+        .filter(|(_, path, _)| !unheld(path))
+        .collect::<Vec<_>>();
+    // One adapter row each, of its own identity.
+    let entries = (1..=held.len())
+        .map(|row| {
+            let mut identity = [0; 32];
+            identity[..8].copy_from_slice(&(row as u64).to_le_bytes());
+            (identity, [0; 32], 0)
+        })
+        .collect::<Vec<_>>();
+    let covered = held
+        .iter()
+        .enumerate()
+        .map(|(row, (used, path, impls))| {
+            (row, crate::crate_source::verdict::facts(used, path, impls))
+        })
+        .collect::<Vec<_>>();
+    manifest::Carrier::transform(&manifest::carrier_fixture_covering(&entries, &covered))
+        .expect("the fixture carrier reads")
+}
+
+/// The program `source`, compiled as a save compiles it against
+/// `engine`, lent `cache`.
+fn saved(
+    engine: &Engine,
+    source: &str,
+    cache: Option<&mut crate::import::resident::Cache>,
+) -> Output {
+    Output::transform_plain(
+        crate::Compiler::new(engine),
+        &snapshot(source),
+        &mut host::TestImportAllocation::default(),
+        cache,
+    )
+    .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"))
+}
+
+/// A save that coerces one crate type to a trait is admitted by a build
+/// that holds no member of the trait's other impls (#2698), as a save
+/// that boxes iced's `Text` is by a build without `Checkbox::new`:
+/// boxing `Disc` uses the call alone, whose adapter compiles Disc's native
+/// impl whole, and never `Square::boxed` or `Boxed::paint`, which only the
+/// native build's plan prepares.
+#[test]
+fn a_coercion_of_one_crate_type_needs_no_member_of_another_impl() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = r"
+pub fn main() { let _: shapes::Boxed<u32> = shapes::Shape::boxed(shapes::disc()); }
+";
+    let output = saved(&engine, source, None);
+    let paths = output
+        .imported
+        .uses
+        .iter()
+        .map(|used| used.path.to_string())
+        .collect::<Vec<_>>();
+    assert!(
+        paths
+            .iter()
+            .any(|path| path == "shapes::Shape::__rawr_self::boxed"),
+        "the call is the trait's member over Disc: {paths:?}"
+    );
+    let other =
+        |path: &str| path.starts_with("shapes::Square") || path.starts_with("shapes::Boxed");
+    assert!(
+        !paths.iter().any(|path| other(path)),
+        "no other impl's member is bound: {paths:?}"
+    );
+    let carrier = holding(&output, other);
+    if let super::Coverage::Uncovered(unbound) = output.cover(&carrier) {
+        panic!(
+            "the save is admitted: {}",
+            unbound.describe(engine.host_registry())
+        );
+    }
+}
+
+/// The source of a program whose `Circle` crosses at `shapes::Shape`
+/// with its own `size`, the member native code calls back, and that
+/// boxes one `Circle` when `boxing`.
+fn holding_source(boxing: bool) -> String {
+    let made = if boxing {
+        "let _: shapes::Boxed<Message> = shapes::Shape::boxed(Circle);"
+    } else {
+        ""
+    };
+    format!(
+        r"
+#[derive(Clone)] enum Message {{ Tick }}
+#[derive(Clone)] struct Circle;
+impl shapes::Shape<Message> for Circle {{ fn size(&self) -> u32 {{ 7 }} }}
+pub fn main() {{
+    let _: shapes::Boxed<Message> = shapes::Shape::boxed(shapes::disc());
+    {made}
+}}
+"
+    )
+}
+
+/// A held value's callbacks still cross after a save removes the
+/// expression that made it (#2698): the program's `Circle`, which a
+/// running build holds boxed, keeps its impl of `Shape` and its `size`,
+/// which native code calls back, and the save is admitted by the build
+/// that ran the program before it: what its calls prove is among what
+/// that one's did.
+#[test]
+fn a_held_values_callbacks_cross_after_the_expression_that_made_it_is_removed() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let mut cache = crate::import::resident::Cache::new();
+    let running = saved(&engine, &holding_source(true), Some(&mut cache));
+    let carrier = holding(&running, |_| false);
+    let save = saved(&engine, &holding_source(false), Some(&mut cache));
+    let impls = |output: &Output| {
+        output
+            .imported
+            .impls
+            .iter()
+            .map(|native| format!("{} {:?}", native.owner, native.script))
+            .collect::<Vec<_>>()
+    };
+    let crossing = impls(&save);
+    assert_eq!(crossing, impls(&running), "Circle's impl crosses as it did");
+    assert!(
+        crossing.iter().any(|native| native.contains("size")),
+        "the impl holds the callback `size`: {crossing:?}"
+    );
+    if let super::Coverage::Uncovered(unbound) = save.cover(&carrier) {
+        panic!(
+            "the save is admitted: {}",
+            unbound.describe(engine.host_registry())
+        );
+    }
+}
+
+/// What the native build's planner reads of the program `source`
+/// against `engine`.
+fn planned(engine: &Engine, source: &str) -> rawr_lower::ImportedOutput {
+    let host = engine.host_registry().share();
+    let mut allocation = host::TestImportAllocation::default();
+    let revealed = rawr_lower::Revealed::sourcing(
+        engine,
+        rawr_lower::fixtures::program(engine, source),
+        &host,
+        &mut allocation,
+        None,
+        None,
+    )
+    .unwrap_or_else(|failure| panic!("the fixture reveals: {}", failure.into_error()));
+    rawr_lower::imported(engine, &revealed, &mut allocation, None, &|_| false)
+        .unwrap_or_else(|failure| panic!("the fixture plans: {}", failure.into_error()))
+}
+
+/// The native build's planner reads the whole inventory of a trait
+/// instance a call fixes (#2698): boxing the program's `Circle` prepares
+/// every impl of `Shape` that fits, `Square::boxed` among them, which the
+/// executable never binds, and the planner reads the same whether or not
+/// an executable kept its narrower cell on the thread first.
+#[test]
+fn the_planner_reads_the_inventory_an_executable_never_binds() {
+    let source = CELL_SOURCE;
+    let read = |engine: &Engine| {
+        let imported = planned(engine, source);
+        format!("{:?}\n{:?}", imported.uses, imported.prepared)
+    };
+    let fresh = std::thread::spawn(move || read(&engine_of(vec![shapes_facade()])))
+        .join()
+        .unwrap();
+    let (after, executable) = std::thread::spawn(move || {
+        let engine = engine_of(vec![shapes_facade()]);
+        let mut cache = crate::import::resident::Cache::new();
+        let executable = saved(&engine, source, Some(&mut cache))
+            .imported
+            .uses
+            .iter()
+            .map(|used| used.path.to_string())
+            .collect::<Vec<_>>();
+        (read(&engine), executable)
+    })
+    .join()
+    .unwrap();
+    assert!(
+        fresh.contains("shapes::Square::boxed"),
+        "the plan prepares Square's member: {fresh}"
+    );
+    assert!(
+        !executable
+            .iter()
+            .any(|path| path == "shapes::Square::boxed"),
+        "the executable never binds it: {executable:?}"
+    );
+    assert_eq!(after, fresh, "the planner reads what it read fresh");
 }
 
 /// A compile's models, built once and extended by its rounds, name the
@@ -862,7 +1084,7 @@ pub fn main() { let _ = show(shapes::square()); }
 /// one neither the type nor the member's signature names: `M` of `impl<M>
 /// Shape<M> for Disc` in `size(&self) -> u32` is the trait's to give, as
 /// `Message` of a widget's `impl<Message, ..> Widget<Message, ..>` is in
-/// `labels(&self, ..)`.
+/// `labels(&self, ..)`. The native build's plan prepares it (#2698).
 #[test]
 fn an_impl_parameter_no_type_fixes_keeps_the_trait_member_over_self() {
     let mut engine = Engine::new();
@@ -873,17 +1095,8 @@ fn an_impl_parameter_no_type_fixes_keeps_the_trait_member_over_self() {
 impl shapes::Shape<Message> for Circle {}
 pub fn main() { let _: shapes::Boxed<Message> = shapes::Shape::boxed(Circle); }
 ";
-    let mut allocation = host::TestImportAllocation::default();
-    let output = Output::transform_plain(
-        crate::Compiler::new(&engine),
-        &snapshot(source),
-        &mut allocation,
-        None,
-    )
-    .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
     let disc = Definition::authenticated([0x69; 32]);
-    let uses = output
-        .imported
+    let uses = planned(&engine, source)
         .uses
         .iter()
         .map(|used| (used.path.to_string(), used.types.clone()))

@@ -108,7 +108,7 @@ impl Parser<'_> {
                 arguments: arguments.clone(),
             };
             if self.demand_bound.insert(whole) {
-                self.bind_trait_cell(identity, &given, span);
+                self.bind_trait_cell(identity, &given, Proof::Unproven, span);
             }
             let member = ImmutableString::from(path.as_str());
             self.bind_through_bound(
@@ -119,15 +119,49 @@ impl Parser<'_> {
                 span,
             );
         } else if !self.collecting_instances {
-            // Another call at the same arguments, as each child `column!`
-            // boxes, binds what the first bound: once is enough. The
-            // arguments are compared as types, never by name: two modules'
-            // `Message`s are two types.
-            let bound = (identity, given.into_boxed_slice());
+            // Another call at the same arguments and proof, as each child
+            // `column!` boxes, binds what the first bound: once is enough.
+            // The arguments are compared as types, never by name: two
+            // modules' `Message`s are two types.
+            let proof = self.proof(requirements);
+            // A native `Self`'s impl is compiled whole into the adapter of
+            // the call itself, as `_boxed::<Text>` builds `Text`'s vtable:
+            // each slot a dispatch calls there is native code calling
+            // native code, and no rawr adapter stands between them.
+            if proof == Proof::Native {
+                return;
+            }
+            let bound = (identity, given.into_boxed_slice(), proof);
             if !self.exact_bound.contains(&bound) {
-                self.bind_trait_cell(bound.0, &bound.1, span);
+                self.bind_trait_cell(bound.0, &bound.1, bound.2, span);
                 self.exact_bound.push(bound);
             }
+        }
+    }
+
+    /// What the call of a crate trait's member over `Self` whose types are
+    /// `requirements` proves the executable dispatches through the trait's
+    /// native impls (#2698). Only an executable's lowering narrows: every
+    /// other reading binds the whole inventory the native build prepares.
+    fn proof(
+        &mut self,
+        requirements: &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
+    ) -> Proof {
+        use rawr_import_vocabulary::classify::representability::signature::argument_impl_name;
+        if self.models.collecting == Collecting::Inventory {
+            return Proof::Unproven;
+        }
+        let own = argument_impl_name(0);
+        let Some((_, receiver, _)) = requirements.iter().find(|(name, ..)| **name == *own) else {
+            return Proof::Unproven;
+        };
+        match self.inference.resolve(receiver) {
+            Ty::Script(..) => Proof::Program,
+            // An object's `Self` is whatever made it, which any impl may
+            // be.
+            Ty::Dyn(..) => Proof::Unproven,
+            receiver if settled(&receiver) => Proof::Native,
+            _ => Proof::Unproven,
         }
     }
 
@@ -304,10 +338,11 @@ impl Parser<'_> {
     /// answers the same (D1167.2, D1166): a growth that installs facades
     /// keeps each cell none of whose queries it answers otherwise. A save
     /// that edits a body, and lowering after reveal in one save, bind no
-    /// instance again.
-    fn bind_trait_cell(&mut self, identity: [u8; 32], given: &[Ty], span: Span) {
-        let Some(key) = self.trait_cell_key(identity, given) else {
-            self.bind_trait_instance(identity, given, None, span, true);
+    /// instance again. What it binds is what `proof` proves (`bind_proven`),
+    /// and the cell is kept by it too.
+    fn bind_trait_cell(&mut self, identity: [u8; 32], given: &[Ty], proof: Proof, span: Span) {
+        let Some(key) = self.trait_cell_key(identity, given, proof) else {
+            self.bind_proven(identity, given, proof, span);
             return;
         };
         let registry = self.models.host.clone();
@@ -338,7 +373,7 @@ impl Parser<'_> {
             let length = self.imported.as_ref().map(|context| context.uses.len());
             self.binding = Some(Vec::new());
             let ((), reads) = rawr_runtime::host::Registry::recording(|| {
-                self.bind_trait_instance(identity, given, None, span, true);
+                self.bind_proven(identity, given, proof, span);
             });
             let uses = self.binding.take().unwrap_or_default();
             if let (Some(context), Some(length)) = (self.imported.as_mut(), length) {
@@ -376,12 +411,13 @@ impl Parser<'_> {
         cell.replay(context.uses, &mut self.members, context.source, span);
     }
 
-    /// The key of the instance of the crate trait `identity` at `given`:
-    /// the arguments as the runner holds them, so two modules' `Message`s
-    /// are two keys, and whether the trait is the crate's here, which a
-    /// program trait of its name shadows. `None` without an imported
-    /// lowering under way, which binds nothing a cell could keep.
-    fn trait_cell_key(&mut self, identity: [u8; 32], given: &[Ty]) -> Option<Key> {
+    /// The key of the instance of the crate trait `identity` at `given`,
+    /// bound as `proof` proves: the arguments as the runner holds them, so
+    /// two modules' `Message`s are two keys, whether the trait is the
+    /// crate's here, which a program trait of its name shadows, and what
+    /// the proof reaches. `None` without an imported lowering under way,
+    /// which binds nothing a cell could keep.
+    fn trait_cell_key(&mut self, identity: [u8; 32], given: &[Ty], proof: Proof) -> Option<Key> {
         let native = self
             .models
             .host
@@ -394,28 +430,57 @@ impl Parser<'_> {
                 imported_surface_type(&self.inference, &self.models, ty, Span::NONE, context).ok()
             })
             .collect::<Option<Box<[_]>>>()?;
+        let reach = match proof {
+            Proof::Native | Proof::Program => Reach::Program,
+            Proof::Unproven => Reach::Every,
+        };
         Some(Key {
             identity,
             arguments: types,
             native,
+            reach,
         })
+    }
+
+    /// Binds what `proof` proves of the crate trait `identity`'s native
+    /// impls at the trait arguments `given` (#2698). A program's own `Self`
+    /// crosses at the trait's stand-in, whose members are bound; a native
+    /// one needs nothing past the call's own adapter. Anything else binds
+    /// every impl that fits (`Scope::Inventory`).
+    fn bind_proven(&mut self, identity: [u8; 32], given: &[Ty], proof: Proof, span: Span) {
+        match proof {
+            Proof::Native => {}
+            Proof::Program => {
+                let host = self.models.host.clone();
+                let paths = host.trait_paths(&identity);
+                let Some(first) = paths.first() else {
+                    return;
+                };
+                let names = header_names(&host, first);
+                self.bind_stand_in_members(identity, given, &paths, &names, span);
+            }
+            Proof::Unproven => {
+                self.bind_trait_instance(identity, given, None, span, Scope::Inventory);
+            }
+        }
     }
 
     /// Binds each member of every native impl of the crate trait
     /// `identity` at the trait arguments `given`, for the self type `fixed`
-    /// when there is one. With `bounds`, each where-clause bound of a
-    /// fitting impl at settled types is such an instance too, for its
-    /// bounded type, one level down: an opened impl's body runs from
-    /// source and calls through them, as `Container`'s `draw` calls
-    /// `Catalog::style` at iced's `Theme` and `Renderer::fill_quad` at its
-    /// renderer, and rustc compiles each for the impl's instance.
+    /// when there is one, as far as `scope` reaches. A scope that follows
+    /// bounds binds each where-clause bound of a fitting impl at settled
+    /// types as such an instance too, for its bounded type, one level
+    /// down: an opened impl's body runs from source and calls through
+    /// them, as `Container`'s `draw` calls `Catalog::style` at iced's
+    /// `Theme` and `Renderer::fill_quad` at its renderer, and rustc
+    /// compiles each for the impl's instance.
     fn bind_trait_instance(
         &mut self,
         identity: [u8; 32],
         given: &[Ty],
         fixed: Option<&Ty>,
         span: Span,
-        bounds: bool,
+        scope: Scope,
     ) {
         let host = self.models.host.clone();
         let paths = host.trait_paths(&identity);
@@ -427,7 +492,7 @@ impl Parser<'_> {
         // value of it at these arguments, as a program's widget given to
         // `column!`'s `_boxed` is: each member over `Self` that takes the
         // value itself is bound at it.
-        if bounds {
+        if scope.stand_in() {
             self.bind_stand_in_members(identity, given, &paths, &names, span);
         }
         let mut headers = Vec::<(&ImplHeader, Option<&Dependency>)>::new();
@@ -531,9 +596,9 @@ impl Parser<'_> {
                 }
             }
             self.bind_inherent_members(&found.self_type, span);
-            if bounds {
+            if let Some(bound) = scope.bound() {
                 for (bounded, inner, arguments) in &found.bounds {
-                    self.bind_trait_instance(*inner, arguments, Some(bounded), span, false);
+                    self.bind_trait_instance(*inner, arguments, Some(bounded), span, bound);
                 }
             }
         }
@@ -1432,8 +1497,79 @@ impl Members {
 }
 
 /// The crate traits a body's calls bound the exact native instances of,
-/// each by its identity and its arguments (`Parser::exact_bound`).
-pub(super) type Bound = Vec<([u8; 32], Box<[Ty]>)>;
+/// each by its identity, its arguments and what the call proved
+/// (`Parser::exact_bound`).
+pub(super) type Bound = Vec<([u8; 32], Box<[Ty]>, Proof)>;
+
+/// What a lowering's calls of a crate trait's member over `Self` bind of
+/// the trait's native impls (#2698).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum Collecting {
+    /// Every impl that fits the call's trait arguments, with what each
+    /// settles: what the native build's plan prepares for whatever a later
+    /// save writes, and what every reading but an executable's binds.
+    #[default]
+    Inventory,
+    /// What the call proves the executable it is lowered into dispatches
+    /// (`Proof`): an executable a save swaps in calls nothing else.
+    Proven,
+}
+
+/// What one call of a crate trait's member over `Self` proves the
+/// executable dispatches through the trait (#2698), as its producer
+/// decides it (`Parser::proof`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Proof {
+    /// `Self` is a settled crate type, coerced to the trait, as `column!`'s
+    /// `_boxed` of iced's `Text`: a dispatch calls that type's native impl
+    /// alone, which the call's own adapter compiles whole.
+    Native,
+    /// `Self` is a program's own type, which crosses at the trait's
+    /// stand-in: its value dispatches through the stand-in's members.
+    Program,
+    /// Nothing narrower is proven, as for an object or an open `Self`, or
+    /// the reading binds the inventory (`Collecting::Inventory`): every
+    /// impl that fits.
+    Unproven,
+}
+
+/// What a trait cell's binding reaches, as its key holds it
+/// (`Proof`).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
+pub(super) enum Reach {
+    /// Every impl that fits (`Proof::Unproven`).
+    Every,
+    /// The stand-in's members (`Proof::Program`).
+    Program,
+}
+
+/// How far `bind_trait_instance` binds a trait instance (#2698).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Scope {
+    /// Every impl that fits, the trait's stand-in's members, each settled
+    /// owner's inherent members, and each impl's where-clause bounds one
+    /// level down: the native build's inventory.
+    Inventory,
+    /// A where-clause bound `Inventory` follows: its impls' members and
+    /// their owners' inherent members.
+    InventoryBound,
+}
+
+impl Scope {
+    /// Whether it binds the trait's stand-in's members.
+    fn stand_in(self) -> bool {
+        self == Self::Inventory
+    }
+
+    /// The scope each impl's where-clause bounds are bound in, when it
+    /// follows them.
+    fn bound(self) -> Option<Self> {
+        match self {
+            Self::Inventory => Some(Self::InventoryBound),
+            Self::InventoryBound => None,
+        }
+    }
+}
 
 /// The types each crate trait instance's own members over `Self` give
 /// that implement it there, by the trait and its arguments' names
@@ -1510,6 +1646,8 @@ pub(super) struct Key {
     /// Whether the trait is the crate's, which a program trait of its name
     /// shadows.
     native: bool,
+    /// What the binding reaches.
+    reach: Reach,
 }
 
 /// The cells a thread's compiles made, against the marks they read.
