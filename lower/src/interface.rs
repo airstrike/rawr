@@ -1471,20 +1471,17 @@ impl<'p> Declarations<'p> {
         // after the others, which its name reaches: a call names the
         // function it calls, as no operator or loop calls an inherent
         // one, so a round that adds a method to `impl Container` keeps
-        // what reaches only the others (#2698). A trait impl's functions
-        // stay its own, which code calls without their names.
+        // what reaches only the others (#2698). So is each of a
+        // crate-source module's inherent methods of a crate type, which
+        // its module holds as an impl of a trait of their own and that
+        // trait (`naming::is_inherent`). A trait impl's functions stay its
+        // own, which code calls without their names.
         let members = items
             .iter()
             .enumerate()
-            .filter_map(|(index, shell)| match &shell.kind {
-                item::Kind::Impl(implementation) if implementation.trait_.is_none() => {
-                    Some((index, implementation))
-                }
-                _ => None,
-            })
-            .flat_map(|(index, implementation)| {
-                implementation
-                    .functions
+            .filter_map(|(index, shell)| Some((index, named_functions(&shell.kind)?)))
+            .flat_map(|(index, (functions, _))| {
+                functions
                     .iter()
                     .map(move |function| (index, whole(function), function))
             })
@@ -1543,8 +1540,15 @@ impl<'p> Declarations<'p> {
             })
             .collect::<HashMap<_, _>>();
         for definition in program.methods().iter().chain(program.builtin_methods()) {
-            let found = within
-                .item(definition.source(), definition.name_span().start())
+            // A trait's provided function whose text is another's, a
+            // facade trait's or std's, is at a place of that text, never
+            // of its source's: the item of its source a place there falls
+            // within is any, and another once a round adds items before
+            // it, so it is its impl's alone (#2698).
+            let foreign = definition.body_text().is_some();
+            let found = (!foreign)
+                .then(|| within.item(definition.source(), definition.name_span().start()))
+                .flatten()
                 .or_else(|| {
                     let trait_name = definition.trait_name()?;
                     impls
@@ -1557,6 +1561,9 @@ impl<'p> Declarations<'p> {
                 });
             // An inherent impl's function's, its own.
             let found = found.map(|index| {
+                if foreign {
+                    return index;
+                }
                 let at = definition.name_span().start();
                 members_of
                     .get(&index)
@@ -1724,12 +1731,7 @@ impl<'p> Declarations<'p> {
                     let kind = header(&shell.kind);
                     // An inherent impl's text is its header's, its
                     // functions' their own.
-                    let span = match &kind {
-                        item::Kind::Impl(implementation) if implementation.trait_.is_none() => {
-                            implementation.header.span
-                        }
-                        _ => shell.span,
-                    };
+                    let span = named_functions(&shell.kind).map_or(shell.span, |(_, span)| span);
                     write!(
                         written,
                         "{identity}|{:?}|{span:?}|{:?}|{kind:?}|",
@@ -1903,7 +1905,7 @@ impl<'p> Declarations<'p> {
             };
             let key = outline.and_then(|outline| {
                 let mut written = Written(Sha256::new());
-                written.0.update(b"rawr.lowering.member/v1");
+                written.0.update(b"rawr.lowering.member/v2");
                 framed(&mut written.0, identity);
                 written.0.update(outline.key);
                 let held = held
@@ -2648,7 +2650,7 @@ impl Item<'_> {
     fn key(self, instances: &instances::Instances) -> Option<[u8; 32]> {
         let outline = self.outline?;
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.item/v4");
+        written.0.update(b"rawr.lowering.item/v5");
         framed(&mut written.0, self.identity);
         written.0.update(outline);
         let shell = self.shell;
@@ -3388,15 +3390,49 @@ fn digest(
 /// Rawr wrote it stay. A trait's provided bodies stay, as each impl that
 /// doesn't override one receives it.
 /// [`outlined`] of `kind`, an inherent impl's without its functions,
-/// which are each a declaration of their own (`Declarations::new`).
+/// which are each a declaration of their own (`Declarations::new`), as a
+/// crate-source module's inherent trait's and its impl's
+/// (`named_functions`).
 fn header(kind: &item::Kind) -> item::Kind {
+    let named = named_functions(kind).is_some();
     let mut kind = outlined(kind);
-    if let item::Kind::Impl(implementation) = &mut kind
-        && implementation.trait_.is_none()
-    {
-        implementation.functions = Box::default();
+    match &mut kind {
+        item::Kind::Impl(implementation) if named => {
+            implementation.functions = Box::default();
+        }
+        item::Kind::Trait(declaration) if named => {
+            declaration.functions = Box::default();
+            declaration.provided = Box::default();
+        }
+        _ => {}
     }
     kind
+}
+
+/// The functions of `kind` a call reaches by their names, each a
+/// declaration of its own, with its header's span, which its own
+/// declaration's text is: an inherent impl's, and those of the trait that
+/// holds a crate type's inherent methods a crate-source module gives it
+/// and of its impl (`naming::is_inherent`), whose functions a call names
+/// as an inherent one's. `None` for any other item.
+fn named_functions(kind: &item::Kind) -> Option<(&[item::Function], Span)> {
+    match kind {
+        item::Kind::Impl(implementation) => {
+            let inherent = match &implementation.trait_ {
+                None => true,
+                Some(item::TraitImpl::User { name, .. } | item::TraitImpl::Native { name, .. }) => {
+                    rawr_runtime::naming::is_inherent(last(&name.text))
+                }
+            };
+            inherent.then_some((&implementation.functions[..], implementation.header.span))
+        }
+        item::Kind::Trait(declaration)
+            if rawr_runtime::naming::is_inherent(&declaration.name.text) =>
+        {
+            Some((&declaration.functions[..], declaration.header.span))
+        }
+        _ => None,
+    }
 }
 
 /// `function` of an inherent impl as another source reads it, as
@@ -4189,6 +4225,63 @@ mod tests {
             own
         );
         assert_ne!(written(&["iced", "palette"]), own);
+    }
+
+    /// A method a growth round adds to a crate-source module's inherent
+    /// methods of a crate type, which the module holds as an impl of a
+    /// trait of their own, and an item a round adds before the items of a
+    /// source with an impl that takes a std trait's provided functions,
+    /// keep each declaration a source that calls another method reaches as
+    /// it was: each function of that trait and of its impl is a
+    /// declaration of its own, and a provided function whose text is std's
+    /// is its impl's (#2698).
+    #[test]
+    fn a_method_or_an_item_a_round_adds_keeps_the_declarations_its_siblings_reach() {
+        let engine = Engine::new();
+        let root = source::Id::from_index(0);
+        let text = |added: &str, before: &str| {
+            format!(
+                "{before}struct Tree {{ size: i64 }}\n\
+                 pub trait __rawr_inherent__Tree {{\n    fn size(&self) -> i64;\n{}}}\n\
+                 impl __rawr_inherent__Tree for Tree {{\n    \
+                 fn size(&self) -> i64 {{ self.size }}\n{}}}\n\
+                 struct Counter {{ left: i64 }}\n\
+                 impl Iterator for Counter {{\n    type Item = i64;\n    \
+                 fn next(&mut self) -> Option<i64> {{ self.left -= 1; \
+                 if self.left < 0 {{ None }} else {{ Some(self.left) }} }}\n}}\n\
+                 fn main() {{ let tree = Tree {{ size: 2 }}; let _ = tree.size(); \
+                 let counter = Counter {{ left: 3 }}; let _ = counter.count(); }}\n",
+                if added.is_empty() {
+                    String::new()
+                } else {
+                    format!("    fn {added}(&self) -> i64;\n")
+                },
+                if added.is_empty() {
+                    String::new()
+                } else {
+                    format!("    fn {added}(&self) -> i64 {{ self.size * 2 }}\n")
+                },
+            )
+        };
+        let reached =
+            |text: &str| interface(&engine, text, &mut Remembered::new(), None).reached(root);
+        let before = reached(&text("", ""));
+        for after in [
+            text("double", ""),
+            // Before each item: a place in std's text that was the
+            // trait's falls in it now.
+            text("", "fn helper() -> i64 { 1 }\n\n\n"),
+        ] {
+            let now = reached(&after);
+            // The root's text is each declaration's: it reaches the added
+            // method too.
+            let kept = before.iter().filter(|lookup| !now.contains(lookup));
+            assert_eq!(
+                kept.collect::<Vec<_>>(),
+                Vec::<&super::Lookup>::new(),
+                "{after}"
+            );
+        }
     }
 
     /// What the root's lowering reads of `text`'s program, what an earlier
