@@ -37,7 +37,7 @@ pub(super) enum Input {
     RegistryFacades,
     /// What no name reaches of the native surface's outline.
     NativeOutline,
-    /// The program's package, std traits, entry crate and crates.
+    /// The program's package, entry crate and crates.
     Crates,
     /// The source's own statements outside its items, and the module it
     /// is.
@@ -76,6 +76,8 @@ pub(super) enum Input {
     /// module's templates are instanced at, or a reading's instance's
     /// types name.
     InstanceTypeDeclarations,
+    /// The declarations of the std traits a source's names reach.
+    StdTraitDeclarations,
 }
 
 impl fmt::Display for Input {
@@ -110,6 +112,7 @@ impl fmt::Display for Input {
             Self::Selections => "the template's selections",
             Self::FixedTypeDeclarations => "its fixed types' declarations",
             Self::InstanceTypeDeclarations => "its instances' types' declarations",
+            Self::StdTraitDeclarations => "the std trait declarations it reaches",
         })
     }
 }

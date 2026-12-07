@@ -198,6 +198,7 @@ impl Interface {
             .without(Input::ProgramDeclarations)
             .without(Input::CrateSourceDeclarations)
             .without(Input::NativeDeclarations)
+            .without(Input::StdTraitDeclarations)
     }
 
     /// Each declaration `source`'s lowering reaches by name, as it reads
@@ -251,6 +252,7 @@ impl Interface {
             .without(Input::ProgramDeclarations)
             .without(Input::CrateSourceDeclarations)
             .without(Input::NativeDeclarations)
+            .without(Input::StdTraitDeclarations)
     }
 
     /// What reveal's reading of a body of `source` reads of the program,
@@ -464,7 +466,8 @@ impl Base {
                 write!(written, "{at:?}|{name:?}|{path:?}|").ok()?;
             }
             written.0.update(own.get(&Some(source)).unwrap_or(&[0; 32]));
-            let kind = |declared: Option<source::Id>| match declared {
+            let kind = |declaration: &Declaration| match declaration.source {
+                _ if declaration.std_trait => Input::StdTraitDeclarations,
                 None => Input::NativeDeclarations,
                 Some(declared) if opened.contains(&declared) => Input::CrateSourceDeclarations,
                 Some(_) => Input::ProgramDeclarations,
@@ -558,7 +561,12 @@ impl Base {
                     .with(Input::Resolved, read.resolved),
             );
             if self.opened.contains(&source) {
-                let crate_source = read.reveal.only(Input::CrateSourceDeclarations);
+                // And the std traits its names reach, which are no
+                // program source's.
+                let crate_source = read
+                    .reveal
+                    .only(Input::CrateSourceDeclarations)
+                    .and(&read.reveal.only(Input::StdTraitDeclarations));
                 opened.insert(
                     source,
                     every_revealed
@@ -1010,9 +1018,8 @@ fn every(
     let crates = section(|written| {
         write!(
             written,
-            "{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}",
             program.package(),
-            program.std_traits(),
             program.entry_crate(),
             program.crates(),
         )
@@ -1116,6 +1123,9 @@ struct Declaration {
     /// The source that declares it, whose module and those below it see
     /// its private fields.
     source: Option<source::Id>,
+    /// It is a std trait the program's items name (`Program::
+    /// std_traits`), which no source declares.
+    std_trait: bool,
     /// The numbers of the declared names its declaration writes, which a
     /// source that reaches it reaches too, each as its text names it
     /// (`By`).
@@ -1177,6 +1187,7 @@ impl Declaration {
             }
             None => digest.update([0]),
         }
+        digest.update([u8::from(self.std_trait)]);
         digest.update(self.writes.len().to_le_bytes());
         for (name, by) in &self.writes {
             digest.update(name.to_le_bytes());
@@ -1354,6 +1365,30 @@ impl<'p> Declarations<'p> {
             });
             declaring[number].push((macros + offset, Declared::Any));
         }
+        // Each std trait the program's items name, after them: by its
+        // name and those of its functions and associated types, as a
+        // source that names the trait, calls one of its methods or reaches
+        // an impl of it does. A growth round's crate module that names
+        // another std trait keeps what each source that reaches none of
+        // it reads (#2698).
+        let std_traits = macros + program.macros().definitions().count();
+        for (offset, (name, declared)) in program.std_traits().iter().enumerate() {
+            let named = std::iter::once(name.as_str())
+                .chain(
+                    declared
+                        .functions
+                        .iter()
+                        .map(|function| function.name.text.as_str()),
+                )
+                .chain(declared.associated.iter().map(|name| name.text.as_str()));
+            for name in named {
+                let number = *names.entry(name).or_insert_with(|| {
+                    declaring.push(Vec::new());
+                    declaring.len() - 1
+                });
+                declaring[number].push((std_traits + offset, Declared::Any));
+            }
+        }
         let declares = scopes.declares(&names);
         let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
@@ -1412,6 +1447,7 @@ impl<'p> Declarations<'p> {
                 digest: found,
                 label: format!("{named} in {identity}").into(),
                 source: Some(shell.source),
+                std_trait: false,
                 writes,
             });
         }
@@ -1425,6 +1461,7 @@ impl<'p> Declarations<'p> {
                 )
                 .into(),
                 source: None,
+                std_trait: false,
                 writes,
             });
         }
@@ -1433,6 +1470,7 @@ impl<'p> Declarations<'p> {
                 digest: Digest::plain(digest(None, |written| write!(written, "{mirror:?}"))?),
                 label: format!("the mirror {mirror:?}").into(),
                 source: None,
+                std_trait: false,
                 writes: Vec::new(),
             });
         }
@@ -1477,6 +1515,35 @@ impl<'p> Declarations<'p> {
                 )
                 .into(),
                 source: Some(definition.source()),
+                std_trait: false,
+                writes,
+            });
+        }
+        // A std trait writes its supertraits and the traits its
+        // associated types are bound by, whose declarations a source that
+        // reaches it reads too.
+        for (name, declared) in program.std_traits() {
+            let writes = open(
+                declared
+                    .supertraits
+                    .1
+                    .iter()
+                    .chain(
+                        declared
+                            .associated_bounds
+                            .iter()
+                            .flat_map(|(_, traits)| traits.iter()),
+                    )
+                    .map(|name| name.text.as_str()),
+                &names,
+            );
+            declarations.push(Declaration {
+                digest: Digest::plain(digest(None, |written| {
+                    write!(written, "{name:?}|{declared:?}")
+                })?),
+                label: format!("the std trait `{name}`").into(),
+                source: None,
+                std_trait: true,
                 writes,
             });
         }
@@ -1564,7 +1631,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v3");
+        written.0.update(b"rawr.lowering.walks/v4");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -1666,19 +1733,20 @@ impl<'p> Declarations<'p> {
         &self,
         reached: &Reached,
         reader: Reader,
-        kind: impl Fn(Option<source::Id>) -> Input,
+        kind: impl Fn(&Declaration) -> Input,
     ) -> Parts {
-        const KINDS: [Input; 3] = [
+        const KINDS: [Input; 4] = [
             Input::ProgramDeclarations,
             Input::CrateSourceDeclarations,
             Input::NativeDeclarations,
+            Input::StdTraitDeclarations,
         ];
-        let mut sums = [[0_u64; 4]; 3];
-        let mut counts = [0_u64; 3];
+        let mut sums = [[0_u64; 4]; 4];
+        let mut counts = [0_u64; 4];
         for &entry in reached.0.iter() {
             let (index, unseen) = Reached::split(entry);
             let declaration = &self.declarations[index];
-            let input = kind(declaration.source);
+            let input = kind(declaration);
             let Some(at) = KINDS.iter().position(|kind| *kind == input) else {
                 continue;
             };
