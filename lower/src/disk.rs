@@ -19,14 +19,16 @@
 //! program the exiting runner compiled lexes no source, digests no item
 //! or instance and walks no declaration again.
 //!
-//! So do each source's bodies' lowerings, each by its key, which a part
-//! lowered again reuses body by body (#2698). A runner reads each
-//! source's files the first time a compile reaches the source, whichever
-//! compile that is: a growth round's crate module finds what an earlier
-//! runner kept of it. A source's file of readings and its file of bodies'
-//! lowerings keep what each round of each runner kept of the source, each
-//! entry valid by its key and reads and retired only by one made again in
-//! its place, never by its age (`Disk::join_later`).
+//! So do reveal's readings of a source's bodies and its bodies'
+//! lowerings, each key's in a file of its own under `keyed` (#2698): a
+//! compile reads the file of a key the first time it looks the key up, so
+//! a growth round's crate module finds what an earlier runner kept of it
+//! and reads nothing else of its source, and a save writes the files of
+//! the keys it read or lowered afresh alone. Each file keeps what each
+//! round of each runner kept under its key, each entry valid by its reads
+//! and retired only by one made again in its place, never by its age
+//! (`Disk::join_later`). A file that doesn't decode loses its key's
+//! entries alone.
 
 use rawr_runtime::stored::Known;
 use rawr_runtime::Engine;
@@ -38,7 +40,7 @@ const MAGIC: &[u8; 4] = b"RKLW";
 
 /// Bumped when what a file holds changes in a way the build stamp doesn't
 /// show.
-const FORMAT: u32 = 9;
+const FORMAT: u32 = 10;
 
 /// A runner's files of kept lowerings and readings.
 pub struct Disk {
@@ -74,8 +76,11 @@ type Job = Box<dyn FnOnce() + Send>;
 pub(super) enum Kind {
     /// A part's lowering.
     Part(super::kept::Part),
-    /// Reveal's readings of its bodies.
+    /// Reveal's readings of its bodies, all of them in one file, as an
+    /// earlier format kept them: only ever removed (`Disk::remove_later`).
     Readings,
+    /// Reveal's readings under one key (`kept::Readings::read`).
+    Reading,
     /// The outline of the image's own facades, one for the runner.
     Outline,
     /// The outline of a source's text or of its script.
@@ -90,9 +95,12 @@ pub(super) enum Kind {
     Instances,
     /// What a check found of a source (`kept::Checked`).
     Check,
-    /// The lowerings of a source's bodies, each by its key
-    /// (`kept::Session::reuse_body`).
+    /// The lowerings of a source's bodies, each by its key, all of them
+    /// in one file, as an earlier format kept them: only ever removed.
     Bodies,
+    /// The lowerings of a body under one key
+    /// (`kept::Session::reuse_body`).
+    Body,
 }
 
 /// One source's file of one kind, at the key it is made at.
@@ -202,6 +210,20 @@ impl Disk {
         }));
     }
 
+    /// Remove `entry`'s file off the compile, after each write handed off
+    /// before it: what an earlier format kept, which no read finds.
+    pub(super) fn remove_later(&mut self, entry: Entry<'_>) {
+        let path = self.path(entry);
+        self.hand_off(Box::new(move || {
+            let _ = std::fs::remove_file(path);
+        }));
+    }
+
+    /// Whether `entry`'s file is there, whether or not it decodes.
+    pub(super) fn holds(&self, entry: Entry<'_>) -> bool {
+        self.path(entry).is_file()
+    }
+
     /// Return once each write handed off so far is done.
     #[cfg(test)]
     pub(super) fn settle(&mut self) {
@@ -267,23 +289,35 @@ impl Disk {
 
     fn path(&self, entry: Entry<'_>) -> PathBuf {
         let digest = Sha256::digest(entry.identity.as_bytes());
-        let mut name = String::with_capacity(40);
+        let mut name = String::with_capacity(80);
         for byte in &digest[..16] {
             name.push_str(&format!("{byte:02x}"));
         }
-        name.push_str(match entry.kind {
-            Kind::Part(super::kept::Part::Bodies) => ".bodies",
-            Kind::Part(super::kept::Part::Script) => ".script",
-            Kind::Readings => ".readings",
-            Kind::Outline => ".outline",
-            Kind::Text(super::interface::Text::Source) => ".text",
-            Kind::Text(super::interface::Text::Script) => ".script-text",
-            Kind::Walks => ".walks",
-            Kind::Digests => ".digests",
-            Kind::Instances => ".instances",
-            Kind::Check => ".check",
-            Kind::Bodies => ".body-lowerings",
-        });
+        let (extension, keyed) = match entry.kind {
+            Kind::Part(super::kept::Part::Bodies) => (".bodies", false),
+            Kind::Part(super::kept::Part::Script) => (".script", false),
+            Kind::Readings => (".readings", false),
+            Kind::Reading => (".reading", true),
+            Kind::Outline => (".outline", false),
+            Kind::Text(super::interface::Text::Source) => (".text", false),
+            Kind::Text(super::interface::Text::Script) => (".script-text", false),
+            Kind::Walks => (".walks", false),
+            Kind::Digests => (".digests", false),
+            Kind::Instances => (".instances", false),
+            Kind::Check => (".check", false),
+            Kind::Bodies => (".body-lowerings", false),
+            Kind::Body => (".body", true),
+        };
+        // A key's file of its own, named for its source and its key.
+        if keyed {
+            name.push('-');
+            for byte in &entry.key[..16] {
+                name.push_str(&format!("{byte:02x}"));
+            }
+            name.push_str(extension);
+            return self.directory.join("keyed").join(name);
+        }
+        name.push_str(extension);
         self.directory.join(name)
     }
 }
@@ -370,7 +404,7 @@ impl Encoded {
             std::process::id(),
             PARTIALS.fetch_add(1, Ordering::Relaxed)
         ));
-        let written = std::fs::create_dir_all(directory)
+        let written = std::fs::create_dir_all(path.parent().unwrap_or(directory))
             .and_then(|()| std::fs::write(&partial, &bytes))
             .and_then(|()| std::fs::rename(&partial, path));
         if written.is_err() {

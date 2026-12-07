@@ -682,6 +682,11 @@ struct Scanned {
     /// (`Pass::stamp`): it is reused only while that is the same.
     #[serde(default)]
     stamp: [u8; 32],
+    /// The named inputs of `stamp` (`Pass::stamp`), which a demand read
+    /// that misses under the same key in a later runner names the first
+    /// of that differed by (D1167.1); none for another reading.
+    #[serde(default)]
+    stamped: Parts,
     /// Which source and impl each id `found` holds named when it was
     /// read, which a reuse rewrites to the current compile's (D1167.4).
     #[serde(default)]
@@ -759,12 +764,11 @@ impl Scanned {
     }
 }
 
-/// A source's readings as its file holds them (`Readings::succeeded`):
-/// each distinct list of the declarations its bodies' names reached
+/// A key's readings as its file holds them (`Readings::succeeded`): each
+/// distinct list of the declarations their bodies' names reached
 /// (`Scanned::reached`) once, and each reading under its key with the
-/// place of its list among them. A source's readings share a few lists,
-/// and the carried instances of its templates are each a reading, so a
-/// list per reading made each save's write grow with them (#2698).
+/// place of its list among them. Readings share a few lists, so a list
+/// per reading made each write grow with them (#2698).
 #[derive(serde::Deserialize)]
 struct Stored {
     reached: Vec<Box<[Lookup]>>,
@@ -778,17 +782,17 @@ struct Storing<'s> {
     readings: Vec<(&'s [u8; 32], u32, &'s Scanned)>,
 }
 
-/// A source's readings a save hands its disk's thread to write
+/// A key's readings a save hands its disk's thread to write
 /// (`Readings::succeeded`), stored as [`Storing`] stores them.
 struct Keeping(Vec<([u8; 32], Scanned)>);
 
 impl Keeping {
-    /// These readings, and each of `held`, what the source's file holds,
-    /// that none of these is (`Scanned::same`): a file keeps what every
-    /// runner and round kept of its source, each valid by its key and
-    /// reads, and retired only by a reading made again in its place, never
-    /// by its age, so a later runner's round finds the reading an earlier
-    /// runner's same round kept after a later round wrote the file (#2698).
+    /// These readings, and each of `held`, what the key's file holds, that
+    /// none of these is (`Scanned::same`): a file keeps what every runner
+    /// and round kept under its key, each valid by its reads, and retired
+    /// only by a reading made again in its place, never by its age, so a
+    /// later runner's round finds the reading an earlier runner's same
+    /// round kept after a later round wrote the file (#2698).
     fn joined(mut self, held: Option<Stored>) -> Self {
         let held = held.and_then(Stored::readings).unwrap_or_default();
         for (key, scanned) in held {
@@ -1069,36 +1073,106 @@ impl Default for Lowerings {
     }
 }
 
-/// What a runner's disk holds of the sources its compiler's compiles
-/// reached, each source's files read the first time a compile reaches it,
-/// whichever compile that is (#2698): a growth round's crate module, which
-/// the runner's first compile didn't hold, finds what an earlier runner
-/// kept of it, as each source of the first compile does. What it holds is
-/// valid by its keys and reads, as what a compile keeps in memory is, and
-/// a compile takes what it reuses out of it.
+/// What a runner's disk holds under the keys its compiler's compiles
+/// looked up, each key's file read the first time a compile looks the key
+/// up, whichever compile that is (#2698): a growth round's crate module,
+/// which the runner's first compile didn't hold, finds what an earlier
+/// runner kept of it, and no compile reads what its source holds under
+/// keys it never looks up. What it holds is valid by its keys and reads,
+/// as what a compile keeps in memory is, and a compile takes what it
+/// reuses out of it.
 #[derive(Default)]
 struct Loaded {
-    /// Each source whose files were read, by its identity and what they
-    /// hold.
-    read: BTreeSet<(Box<str>, Held)>,
-    /// Reveal's readings, by their keys.
-    readings: BTreeMap<[u8; 32], Vec<Scanned>>,
+    /// Each key whose file was read, with what it holds.
+    read: BTreeSet<(Held, [u8; 32])>,
+    /// Each source whose file of an earlier format, all its readings or
+    /// bodies in one, was removed, by its identity and what it held.
+    retired: BTreeSet<(Box<str>, Held)>,
+    /// Under `RAWR_VERBOSE`, each key whose file is there but doesn't
+    /// decode, which a miss under it says (D1167.1).
+    undecoded: BTreeSet<[u8; 32]>,
     /// The bodies' lowerings, by their keys, each key's read otherwise.
     bodies: BTreeMap<[u8; 32], Vec<(Box<str>, Kept)>>,
 }
 
-/// What a source's file a runner reads once holds (`Loaded::read`).
+/// What a key's file a runner reads once holds (`Loaded::read`).
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Held {
     Readings,
     Bodies,
 }
 
+impl Held {
+    /// The kind of a key's file of these.
+    const fn keyed(self) -> disk::Kind {
+        match self {
+            Self::Readings => disk::Kind::Reading,
+            Self::Bodies => disk::Kind::Body,
+        }
+    }
+
+    /// The kind of a source's file of these all, as an earlier format
+    /// kept them.
+    const fn whole(self) -> disk::Kind {
+        match self {
+            Self::Readings => disk::Kind::Readings,
+            Self::Bodies => disk::Kind::Bodies,
+        }
+    }
+}
+
 impl Loaded {
-    /// Whether `identity`'s file of `held` is yet to be read, which it is
-    /// once this asks.
-    fn first(&mut self, identity: &str, held: Held) -> bool {
-        self.read.insert((identity.into(), held))
+    /// What `disk` holds of `held` under `key` of the source `identity`,
+    /// the first time this asks: `None` after, or when it holds nothing
+    /// this runner reads.
+    fn read<T: serde::de::DeserializeOwned>(
+        &mut self,
+        (engine, disk): (&Engine, &mut Disk),
+        identity: &str,
+        held: Held,
+        key: &[u8; 32],
+    ) -> Option<T> {
+        if !self.read.insert((held, *key)) {
+            return None;
+        }
+        let entry = disk::Entry {
+            identity,
+            kind: held.keyed(),
+            key,
+        };
+        let read = disk.read::<T>(engine, entry);
+        if read.is_none() && rawr_resolve::miss::verbose() && disk.holds(entry) {
+            self.undecoded.insert(*key);
+        }
+        read
+    }
+
+    /// Write `value` as `held`'s file under `key` of the source
+    /// `identity`, joined with what it holds (`Disk::join_later`), and
+    /// remove the source's file of an earlier format the first time.
+    fn write<N, O>(
+        &mut self,
+        (engine, disk): (&Engine, &mut Disk),
+        (identity, held, key): (&str, Held, &[u8; 32]),
+        value: N,
+        join: impl FnOnce(N, Option<O>) -> N + Send + 'static,
+    ) where
+        N: serde::Serialize + Send + 'static,
+        O: serde::de::DeserializeOwned,
+    {
+        if self.retired.insert((identity.into(), held)) {
+            disk.remove_later(disk::Entry {
+                identity,
+                kind: held.whole(),
+                key: &EACH_KEYED,
+            });
+        }
+        let entry = disk::Entry {
+            identity,
+            kind: held.keyed(),
+            key,
+        };
+        disk.join_later(engine, entry, value, join);
     }
 }
 
@@ -1119,8 +1193,9 @@ pub(super) struct Readings<'e> {
     earlier: BTreeMap<[u8; 32], Vec<Scanned>>,
     kept: BTreeMap<[u8; 32], Vec<Scanned>>,
     read: BTreeSet<source::Id>,
-    /// The keys of each source's readings this reveal.
-    keys: BTreeMap<source::Id, BTreeSet<[u8; 32]>>,
+    /// Each key a reading of this reveal was read afresh under, with its
+    /// source: its file is written once the reveal succeeds.
+    made: BTreeMap<[u8; 32], source::Id>,
     /// Under `RAWR_VERBOSE`, the inputs of each reading this reveal read,
     /// by its identity (`Lowerings::readings_read`).
     parts: BTreeMap<[u8; 32], Vec<Parts>>,
@@ -1195,7 +1270,7 @@ impl<'e> Readings<'e> {
             earlier,
             kept: BTreeMap::new(),
             read: BTreeSet::new(),
-            keys: BTreeMap::new(),
+            made: BTreeMap::new(),
             parts: BTreeMap::new(),
             misses: Misses::new(Family::Reading),
             demand_misses: Misses::new(Family::Demand),
@@ -1259,8 +1334,9 @@ impl<'e> Readings<'e> {
     /// What reading `body` finds (`read`): what an earlier reading under
     /// the same key found, when each of its reads outside the program
     /// reads the same, charged again to `allocation`. The first reveal of
-    /// a compiler that reaches a source finds the earlier readings of it
-    /// in its file, a growth round's crate module's among them (#2698).
+    /// a compiler that looks a key up finds the earlier readings under it
+    /// in the key's file, a growth round's crate module's among them
+    /// (#2698).
     pub(super) fn read(
         &mut self,
         body: Reading<'_>,
@@ -1288,32 +1364,25 @@ impl<'e> Readings<'e> {
         // By the source's name: the inline modules of one file are each
         // their own.
         let identity = identities.identity(body.source);
-        if let Some(disk) = self.lowerings.disk.as_mut()
-            && self.lowerings.loaded.first(identity, Held::Readings)
-        {
-            let entry = disk::Entry {
-                identity,
-                kind: disk::Kind::Readings,
-                key: &EACH_KEYED,
-            };
-            let stored = disk
-                .read::<Stored>(self.engine, entry)
-                .and_then(Stored::readings);
-            for (key, scanned) in stored.into_iter().flatten() {
-                self.lowerings
-                    .loaded
-                    .readings
-                    .entry(key)
-                    .or_default()
-                    .push(scanned);
-            }
-        }
-        self.keys.entry(body.source).or_default().insert(key);
         if let Some(earlier) = self.earlier.remove(&key) {
             self.kept.entry(key).or_insert(earlier);
         }
-        if let Some(loaded) = self.lowerings.loaded.readings.remove(&key) {
-            self.kept.entry(key).or_default().extend(loaded);
+        // What the runners kept under the key on disk, the first time this
+        // runner looks it up: its key's file alone, whichever source and
+        // round it is of (#2698).
+        let lowerings = &mut *self.lowerings;
+        if let Some(disk) = lowerings.disk.as_mut()
+            && let Some(stored) = lowerings
+                .loaded
+                .read::<Stored>((self.engine, disk), identity, Held::Readings, &key)
+                .and_then(Stored::readings)
+        {
+            let kept = self.kept.entry(key).or_default();
+            for (_, scanned) in stored {
+                if !kept.iter().any(|kept| kept.same(&scanned)) {
+                    kept.push(scanned);
+                }
+            }
         }
         let place = (self.engine, self.lowerings.carrier);
         let found = self
@@ -1400,14 +1469,30 @@ impl<'e> Readings<'e> {
                         scanned.outside.changed(models).to_owned()
                     }
                 }
-                None => self
-                    .lowerings
-                    .readings_read
-                    .get(&identity)
-                    .and_then(|earlier| earlier.iter().max_by_key(|earlier| earlier.shared(&now)))
-                    .and_then(|earlier| earlier.first_difference(&now))
+                // A demand read kept under the key read otherwise beside
+                // it, which any runner's kept reading names.
+                None => under_key
+                    .clone()
+                    .filter(|scanned| scanned.stamped != Parts::new())
+                    .max_by_key(|scanned| scanned.stamped.shared(&stamped))
+                    .and_then(|scanned| scanned.stamped.first_difference(&stamped))
+                    .or_else(|| {
+                        self.lowerings
+                            .readings_read
+                            .get(&identity)
+                            .and_then(|earlier| {
+                                earlier.iter().max_by_key(|earlier| earlier.shared(&now))
+                            })
+                            .and_then(|earlier| earlier.first_difference(&now))
+                    })
                     .map_or_else(
-                        || "nothing kept of it".to_owned(),
+                        || {
+                            if self.lowerings.loaded.undecoded.contains(&key) {
+                                "its key's file, which this runner can't decode".to_owned()
+                            } else {
+                                "nothing kept of it".to_owned()
+                            }
+                        },
                         |input| input.to_string(),
                     ),
             };
@@ -1453,11 +1538,13 @@ impl<'e> Readings<'e> {
             instances,
             looked: pass.instances.looked(&found.bound),
             stamp,
+            stamped,
             origins,
             reached,
             lines,
             used: true,
         };
+        self.made.insert(key, body.source);
         let kept = self.kept.entry(key).or_default();
         match kept
             .iter_mut()
@@ -1476,8 +1563,8 @@ impl<'e> Readings<'e> {
     }
 
     /// The reveal succeeded: what the earlier one kept and
-    /// this one didn't reuse is gone. Each source it read a body of again
-    /// keeps its readings on disk.
+    /// this one didn't reuse is gone. Each key it read a body under again
+    /// keeps its readings on disk, in its own file.
     pub(super) fn succeeded(&mut self) {
         self.earlier.clear();
         self.lowerings.added = Some(std::mem::take(&mut self.added));
@@ -1487,29 +1574,24 @@ impl<'e> Readings<'e> {
                 scanned.used = false;
             }
         }
-        let (Some(disk), Some(identities)) = (self.lowerings.disk.as_mut(), &self.identities)
-        else {
+        let lowerings = &mut *self.lowerings;
+        let (Some(disk), Some(identities)) = (lowerings.disk.as_mut(), &self.identities) else {
             return;
         };
         // The swap reads them in memory: the disk's thread writes the
         // files after the save is admitted (#2698).
-        for source in &self.read {
-            let readings = self.keys.get(source).into_iter().flatten().flat_map(|key| {
-                self.kept
-                    .get(key)
-                    .into_iter()
-                    .flatten()
-                    .map(move |scanned| (*key, scanned.clone()))
-            });
-            let entry = disk::Entry {
-                identity: identities.identity(*source),
-                kind: disk::Kind::Readings,
-                key: &EACH_KEYED,
-            };
-            disk.join_later(
-                self.engine,
-                entry,
-                Keeping(readings.collect()),
+        for (key, source) in std::mem::take(&mut self.made) {
+            let readings = self
+                .kept
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .map(|scanned| (key, scanned.clone()))
+                .collect();
+            lowerings.loaded.write(
+                (self.engine, disk),
+                (identities.identity(source), Held::Readings, &key),
+                Keeping(readings),
                 Keeping::joined,
             );
         }
@@ -1835,9 +1917,9 @@ pub(super) struct Session<'e> {
     lowered: BTreeSet<source::Id>,
     earlier_bodies: Bodies,
     bodies: Bodies,
-    /// The identity of each source a body of which this compile lowered,
-    /// whose bodies' file it writes (`Session::drop`).
-    bodies_made: BTreeSet<Box<str>>,
+    /// The key of each body this compile lowered, whose file it writes
+    /// (`Session::drop`).
+    bodies_made: BTreeSet<[u8; 32]>,
     /// The identity of each source a part of which this compile reused
     /// whole, whose bodies' kept lowerings it keeps for a later compile
     /// that lowers the part again (`succeeded`).
@@ -2246,7 +2328,7 @@ impl<'e> Session<'e> {
     /// its reads outside the program reads the same and the runner
     /// admitted each adapter it calls (`Session::reuse`).
     pub(super) fn reuse_body(&mut self, key: &BodyKey, models: &Models) -> Option<&Kept> {
-        self.load_bodies(&key.source);
+        self.load_body(key);
         // What this runner kept of it in memory first, then each of what
         // its runners kept of it on disk under the same key, each read
         // otherwise (#2698).
@@ -2360,32 +2442,28 @@ impl<'e> Session<'e> {
         }
     }
 
-    /// Read what the runner's disk holds of the bodies of the source
-    /// `identity` the first time a compile reaches it (`Loaded`, #2698).
-    fn load_bodies(&mut self, identity: &str) {
+    /// Read what the runner's disk holds of the body under `key` the
+    /// first time a compile looks it up: its key's file alone (`Loaded`,
+    /// #2698).
+    fn load_body(&mut self, key: &BodyKey) {
         let lowerings = &mut *self.lowerings;
         let Some(disk) = lowerings.disk.as_mut() else {
             return;
         };
-        if !lowerings.loaded.first(identity, Held::Bodies) {
-            return;
-        }
-        let entry = disk::Entry {
-            identity,
-            kind: disk::Kind::Bodies,
-            key: &EACH_KEYED,
-        };
-        let Some(bodies) = disk.read::<Vec<([u8; 32], Kept)>>(self.engine, entry) else {
+        let Some(bodies) = lowerings.loaded.read::<Vec<Kept>>(
+            (self.engine, disk),
+            &key.source,
+            Held::Bodies,
+            &key.digest,
+        ) else {
             return;
         };
-        for (digest, kept) in bodies {
-            lowerings
-                .loaded
-                .bodies
-                .entry(digest)
-                .or_default()
-                .push((identity.into(), kept));
-        }
+        lowerings
+            .loaded
+            .bodies
+            .entry(key.digest)
+            .or_default()
+            .extend(bodies.into_iter().map(|kept| (key.source.clone(), kept)));
     }
 
     /// Keep what a body lowered to under `key`.
@@ -2405,7 +2483,7 @@ impl<'e> Session<'e> {
         let looked = self.looked(lowered);
         let reached = self.reached(key.site);
         let origins = Origins::new(&self.identities, uses, super::rebase::placed(lowered));
-        self.bodies_made.insert(key.source.clone());
+        self.bodies_made.insert(key.digest);
         let kept = Kept {
             key: key.digest,
             parts: Parts::new(),
@@ -2452,43 +2530,29 @@ impl Drop for Session<'_> {
     }
 }
 
-/// Keep on `lowerings`' disk, for the next runner, the bodies' lowerings
-/// it holds of each source of `made`, whose bodies a compile lowered,
-/// whether or not the compile succeeded (#2698). The disk's thread writes
-/// them, off the save's path.
-fn store_bodies(engine: &Engine, lowerings: &mut Lowerings, made: &BTreeSet<Box<str>>) {
+/// Keep on `lowerings`' disk, for the next runner, the lowering of each
+/// body under a key of `made`, which a compile lowered, whether or not
+/// the compile succeeded, each in its key's file (#2698). The disk's
+/// thread writes them, off the save's path.
+fn store_bodies(engine: &Engine, lowerings: &mut Lowerings, made: &BTreeSet<[u8; 32]>) {
     let Some(disk) = lowerings.disk.as_mut() else {
         return;
     };
-    let mut by_source = BTreeMap::<&str, Vec<([u8; 32], Kept)>>::new();
-    for (digest, (source, kept)) in &lowerings.bodies {
-        if made.contains(source) {
-            by_source
-                .entry(source)
-                .or_default()
-                .push((*digest, kept.copied()));
-        }
-    }
-    for (identity, bodies) in by_source {
-        let entry = disk::Entry {
-            identity,
-            kind: disk::Kind::Bodies,
-            key: &EACH_KEYED,
+    for digest in made {
+        let Some((identity, kept)) = lowerings.bodies.get(digest) else {
+            continue;
         };
-        // Each body the file holds that none of these is (`Kept::same`),
-        // valid by its key and reads, stays, retired only by a lowering
-        // made again in its place, never by its age (#2698).
-        disk.join_later(
-            engine,
-            entry,
-            bodies,
-            |mut bodies, held: Option<Vec<([u8; 32], Kept)>>| {
-                for (digest, kept) in held.unwrap_or_default() {
-                    if !bodies
-                        .iter()
-                        .any(|(keeping, body)| *keeping == digest && body.same(&kept))
-                    {
-                        bodies.push((digest, kept));
+        // Each lowering the file holds that this isn't (`Kept::same`),
+        // valid by its reads, stays, retired only by a lowering made again
+        // in its place, never by its age (#2698).
+        lowerings.loaded.write(
+            (engine, disk),
+            (identity, Held::Bodies, digest),
+            vec![kept.copied()],
+            |mut bodies: Vec<Kept>, held: Option<Vec<Kept>>| {
+                for kept in held.unwrap_or_default() {
+                    if !bodies.iter().any(|body| body.same(&kept)) {
+                        bodies.push(kept);
                     }
                 }
                 bodies
@@ -3170,6 +3234,7 @@ mod tests {
             instances: Box::default(),
             looked: Box::default(),
             stamp: [0; 32],
+            stamped: super::Parts::new(),
             origins: crate::rebase::Origins::default(),
             reached: Arc::clone(reached),
             lines: Some((4, 6)),
@@ -3935,6 +4000,106 @@ mod tests {
             compile(&mut later, first, "later"),
             ["first"; 4],
             "the first round's results stay in the file the second round wrote"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// Each key's readings are a file of their own, which a later runner
+    /// reads the first time it looks the key up (#2698): a file that
+    /// doesn't decode loses its own key's readings alone, and the readings
+    /// of the source's other bodies are the earlier runner's.
+    #[test]
+    fn a_key_s_file_that_does_not_decode_loses_that_key_s_readings_alone() {
+        let directory =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+                .join(format!("rawr-kept-keyed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let engine = rawr_runtime::Engine::new();
+        let text = "fn f<T: Clone>(value: T) -> T {\n    value.clone()\n}\n\
+            fn g<T: Clone>(value: T) -> T {\n    value\n}\nfn main() {}\n";
+        let program =
+            rawr_resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
+                .unwrap();
+        let runtime =
+            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+        let models = super::Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
+        let runner = || {
+            let mut lowerings = super::Lowerings::new();
+            lowerings.store(super::Disk::new(directory.clone(), "a build"));
+            lowerings
+        };
+        // What one reveal of `f` and `g` finds of each, `fresh` and its
+        // name where it reads afresh.
+        let reveal = |lowerings: &mut super::Lowerings, fresh: &str| {
+            let mut readings = super::Readings::open(&engine, lowerings);
+            readings.begin(&program, &models);
+            let mut found = Vec::new();
+            for shell in program.items().iter() {
+                let (Some(key), rawr_resolve::item::Kind::Function(definition)) =
+                    (&shell.key, &shell.kind)
+                else {
+                    continue;
+                };
+                if key.name() == "main" {
+                    continue;
+                }
+                let reading = super::Reading {
+                    program: &program,
+                    source: shell.source,
+                    key,
+                    body: Some(crate::entry::Body::Function(shell, definition)),
+                    purpose: super::Purpose::Calls,
+                };
+                let named = format!("{fresh} {}", key.name());
+                let read = readings
+                    .read(
+                        reading,
+                        &models,
+                        &mut host::TestImportAllocation::default(),
+                        |_, _| {
+                            Ok(super::Found {
+                                templates: BTreeSet::from([key.renamed(named.as_str().into())]),
+                                ..super::Found::default()
+                            })
+                        },
+                    )
+                    .unwrap();
+                found.extend(read.templates.iter().map(|key| key.name().to_string()));
+            }
+            readings.succeeded();
+            found
+        };
+
+        let mut earlier = runner();
+        assert_eq!(reveal(&mut earlier, "first"), ["first f", "first g"]);
+        earlier.disk.as_mut().unwrap().settle();
+        drop(earlier);
+        let keyed = directory.join("keyed");
+        let files = std::fs::read_dir(&keyed)
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), 2, "one file per key: {files:?}");
+        let f = files
+            .iter()
+            .find(|file| {
+                let bytes = std::fs::read(file).unwrap();
+                bytes.windows(7).any(|window| window == b"first f")
+            })
+            .expect("f's reading is in its key's file");
+        std::fs::write(f, b"not a file of readings").unwrap();
+
+        let mut later = runner();
+        assert_eq!(
+            reveal(&mut later, "later"),
+            ["later f", "first g"],
+            "g's reading is the earlier runner's"
         );
         let _ = std::fs::remove_dir_all(&directory);
     }

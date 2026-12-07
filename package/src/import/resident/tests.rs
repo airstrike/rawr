@@ -1050,3 +1050,48 @@ fn a_save_on_another_thread_reuses_what_the_start_kept() {
     );
     assert_eq!(program, fresh);
 }
+
+/// A later runner, of fresh process state but the same disk, reuses what
+/// an earlier runner's growth rounds read of a crate-source module
+/// (#2698): its own growth rounds read no body of the module again, each
+/// key's file read the first time it looks the key up, and it compiles
+/// the program the earlier runner's rounds compiled.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_later_runner_reuses_the_reads_an_earlier_runner_s_growth_rounds_made() {
+    let growing = Growing::new(
+        "runners",
+        "// rawr\nuse parts::shapes::twice;\n\
+         fn main() { let _ = twice(1i64); let _ = more::inner::once(2i64); }\n",
+    );
+    let directory = growing.root.join("target/rawr");
+    // One engine for both runners: a runner's keys read the facades
+    // registered in its process, which a second engine's moves.
+    let owner = Owner::new(
+        Growing::engine(),
+        account::Native::transform(account::fixtures::carrier()),
+    );
+    // Each runner on a thread of its own, whose crate modules none made.
+    let run = |owner: &Owner| {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let mut cache = Cache::in_directory(&directory);
+                    let (program, records) = grown(owner, &mut cache, &growing);
+                    (program, records, cache.revealed())
+                })
+                .join()
+                .unwrap()
+        })
+    };
+    let (earlier, records, read) = run(&owner);
+    assert!(records.contains("|inner|once"), "{records}");
+    assert!(read > 0, "the earlier runner reads the bodies afresh");
+    std::fs::remove_file(crate::crate_source::records_path(
+        &rawr_location::rawr_directory_here(&growing.root),
+    ))
+    .unwrap();
+    let (later, _, read) = run(&owner);
+    assert_eq!(read, 0, "the later runner reads no body again");
+    assert_eq!(later, earlier);
+}
