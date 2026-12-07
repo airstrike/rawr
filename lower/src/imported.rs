@@ -1692,7 +1692,10 @@ fn reaches_host(parser: &mut Parser<'_>) -> bool {
 /// trait each call on one of its parameters selects through the
 /// parameter's bound, by the method's position (`Instances::selections`).
 /// A read stops at what it can't lower generically; the calls it reached
-/// keep their selection, and the rest are their instances' own.
+/// keep their selection, and the rest are their instances' own. Each read
+/// is kept in `readings` by its template and valid by what it read, as a
+/// body's reading for its calls is, so a save that leaves a template's
+/// source as it was selects nothing again (#2698).
 #[cfg(feature = "rust-import")]
 fn select_templates(
     engine: &Engine,
@@ -1700,105 +1703,179 @@ fn select_templates(
     models: &Models,
     templates: &BTreeSet<rawr_runtime::item::Key>,
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
+    mut readings: Option<&mut kept::Readings<'_>>,
     ahead: &mut Vec<ImportedUse>,
 ) -> Vec<(rawr_runtime::item::Key, super::instances::Selections)> {
-    let mut selected = Vec::new();
-    for key in templates {
-        if models.instances.selections.contains_key(key) {
-            continue;
+    // Each template not selected yet, found in one walk of the program
+    // (D1166.4): a method's key is its own before a function's.
+    let mut found = BTreeMap::new();
+    for definition in program
+        .methods()
+        .iter()
+        .chain(program.builtin_methods().iter())
+    {
+        let key = definition.key();
+        if templates.contains(key) && !models.instances.selections.contains_key(key) {
+            found.entry(key).or_insert(Selected::Method(definition));
         }
-        let mut uses = Vec::new();
-        let mut dependencies = BTreeSet::new();
-        let mut reads = Vec::new();
-        let mut allocation_failure = None;
-        let function = program.items().iter().find_map(|shell| match &shell.kind {
-            item::Kind::Function(definition) if shell.key.as_ref() == Some(key) => {
-                Some((shell, definition))
-            }
-            _ => None,
-        });
-        let method = program
-            .methods()
-            .iter()
-            .chain(program.builtin_methods().iter())
-            .find(|definition| definition.key() == key);
-        let source = match (function, method) {
-            (Some((shell, _)), _) => shell.source,
-            (None, Some(definition)) => definition.source(),
-            (None, None) => continue,
+    }
+    for shell in program.items().iter() {
+        if let (item::Kind::Function(definition), Some(key)) = (&shell.kind, &shell.key)
+            && templates.contains(key)
+            && !models.instances.selections.contains_key(key)
+        {
+            found
+                .entry(key)
+                .or_insert(Selected::Function(shell, definition));
+        }
+    }
+    let mut selected = Vec::new();
+    for (key, template) in found {
+        let source = match template {
+            Selected::Function(shell, _) => shell.source,
+            Selected::Method(definition) => definition.source(),
         };
-        let context = ImportedContext {
-            native: None,
-            allocation: &mut *allocation,
-            failure: &mut allocation_failure,
+        let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
+                    reads: &mut Vec<kept::Read>| {
+            let (selections, ahead) = select_template(
+                engine,
+                (program, models),
+                (key, template),
+                allocation,
+                reads,
+            )?;
+            Ok(kept::Found {
+                selections: Some(selections),
+                ahead,
+                ..kept::Found::default()
+            })
+        };
+        let reading = kept::Reading {
+            program,
             source,
-            uses: &mut uses,
-            dependencies: &mut dependencies,
-            reads: &mut reads,
+            key,
+            purpose: kept::Purpose::Selection,
         };
-        let selections = match (function, method) {
-            (Some((shell, definition)), _) => {
-                let body_source = body_source(
-                    definition
-                        .body
-                        .text
-                        .as_deref()
-                        .unwrap_or_else(|| program.source().text_at(shell.source)),
-                    &definition.body,
-                );
-                let mut parser = Parser::for_function(
-                    engine,
-                    &body_source,
-                    models.for_source(shell.source),
-                    definition,
-                    key.clone(),
-                    0,
-                    0,
-                    Some(context),
-                );
-                parser.symbolic_only = true;
-                parser.collecting_instances = true;
-                parser.selecting = true;
-                let _ = parser
-                    .expect_output(definition.output.as_ref())
-                    .and_then(|()| parser.parse_function_body(definition));
-                ahead.append(&mut parser.all_native_uses());
-                std::mem::take(&mut parser.selections)
-            }
-            (None, Some(definition)) => {
-                let body_source = source_span(
-                    definition
-                        .body_text()
-                        .unwrap_or_else(|| program.source().text_at(definition.source())),
-                    definition.body(),
-                );
-                match Parser::for_method(
-                    engine,
-                    &body_source,
-                    models.for_source(definition.source()),
-                    definition,
-                    0,
-                    0,
-                    Some(context),
-                ) {
-                    Ok(mut parser) => {
-                        parser.symbolic_only = true;
-                        parser.collecting_instances = true;
-                        parser.selecting = true;
-                        let _ = parser
-                            .expect_output(Some(definition.output()))
-                            .and_then(|()| parser.parse_method_body(definition));
-                        ahead.append(&mut parser.all_native_uses());
-                        std::mem::take(&mut parser.selections)
-                    }
-                    Err(_) => Vec::new(),
-                }
-            }
-            (None, None) => continue,
+        let read = match readings.as_deref_mut() {
+            Some(readings) => readings.read(reading, models, allocation, read),
+            None => read(allocation, &mut Vec::new()),
         };
-        selected.push((key.clone(), selections.into_boxed_slice()));
+        // A read the allocation stopped selects nothing: the program's own
+        // check reports what ran out.
+        let Ok(kept::Found {
+            selections: Some(selections),
+            ahead: mut uses,
+            ..
+        }) = read
+        else {
+            continue;
+        };
+        ahead.append(&mut uses);
+        selected.push((key.clone(), selections));
     }
     selected
+}
+
+/// A template `select_templates` reads.
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Copy)]
+enum Selected<'p> {
+    Function(&'p item::Shell, &'p item::Function),
+    Method(&'p method::Definition),
+}
+
+/// The selections of the generic read of `template`, whose key is `key`,
+/// and the native uses it reached; what `allocation` refused, when it
+/// stopped the read.
+#[cfg(feature = "rust-import")]
+fn select_template(
+    engine: &Engine,
+    (program, models): (&Program, &Models),
+    (key, template): (&rawr_runtime::item::Key, Selected<'_>),
+    allocation: &mut dyn rawr_runtime::host::ImportAllocation,
+    reads: &mut Vec<kept::Read>,
+) -> Result<(super::instances::Selections, Vec<ImportedUse>), rawr_import_vocabulary::Error> {
+    let source = match template {
+        Selected::Function(shell, _) => shell.source,
+        Selected::Method(definition) => definition.source(),
+    };
+    let mut uses = Vec::new();
+    let mut dependencies = BTreeSet::new();
+    let mut allocation_failure = None;
+    let context = ImportedContext {
+        native: None,
+        allocation,
+        failure: &mut allocation_failure,
+        source,
+        uses: &mut uses,
+        dependencies: &mut dependencies,
+        reads,
+    };
+    let selections = match template {
+        Selected::Function(shell, definition) => {
+            let body_source = body_source(
+                definition
+                    .body
+                    .text
+                    .as_deref()
+                    .unwrap_or_else(|| program.source().text_at(shell.source)),
+                &definition.body,
+            );
+            let mut parser = Parser::for_function(
+                engine,
+                &body_source,
+                models.for_source(shell.source),
+                definition,
+                key.clone(),
+                0,
+                0,
+                Some(context),
+            );
+            parser.symbolic_only = true;
+            parser.collecting_instances = true;
+            parser.selecting = true;
+            let _ = parser
+                .expect_output(definition.output.as_ref())
+                .and_then(|()| parser.parse_function_body(definition));
+            (
+                parser.all_native_uses(),
+                std::mem::take(&mut parser.selections),
+            )
+        }
+        Selected::Method(definition) => {
+            let body_source = source_span(
+                definition
+                    .body_text()
+                    .unwrap_or_else(|| program.source().text_at(definition.source())),
+                definition.body(),
+            );
+            match Parser::for_method(
+                engine,
+                &body_source,
+                models.for_source(definition.source()),
+                definition,
+                0,
+                0,
+                Some(context),
+            ) {
+                Ok(mut parser) => {
+                    parser.symbolic_only = true;
+                    parser.collecting_instances = true;
+                    parser.selecting = true;
+                    let _ = parser
+                        .expect_output(Some(definition.output()))
+                        .and_then(|()| parser.parse_method_body(definition));
+                    (
+                        parser.all_native_uses(),
+                        std::mem::take(&mut parser.selections),
+                    )
+                }
+                Err(_) => (Vec::new(), Vec::new()),
+            }
+        }
+    };
+    let (ahead, selections) = selections;
+    allocation_failure.map_or(Ok((selections.into_boxed_slice(), ahead)), Err)
 }
 
 /// The crate-trait bounds `generics` declare, at the types `substituted`
@@ -2059,8 +2136,15 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         }
         rawr_resolve::steps::next("reveal › instance round: selecting templates");
         let mut ahead = Vec::new();
-        let selections =
-            select_templates(engine, program, models, &templates, allocation, &mut ahead);
+        let selections = select_templates(
+            engine,
+            program,
+            models,
+            &templates,
+            allocation,
+            readings.as_deref_mut(),
+            &mut ahead,
+        );
         instances.selections.extend(selections);
         instances.ahead.append(&mut ahead);
         // Each call, by the body that makes it: the template and its types.
@@ -2133,6 +2217,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     seeds: std::mem::take(&mut parser.demand_seeds),
                     bound: super::demand::BoundInstances::new(),
                     demand: None,
+                    ..kept::Found::default()
                 };
                 drop(parser);
                 allocation_failure.map_or(Ok(found), Err)

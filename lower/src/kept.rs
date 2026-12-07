@@ -401,6 +401,14 @@ pub(super) struct Found {
     /// What a demand read of a template at fixed types found (D1166.3).
     #[serde(default)]
     pub(super) demand: Option<super::demand::Read>,
+    /// The crate trait each call on a template's parameter selects
+    /// through the parameter's bound, from its generic read
+    /// (`select_templates`).
+    #[serde(default)]
+    pub(super) selections: Option<super::instances::Selections>,
+    /// The native uses that generic read reached.
+    #[serde(default)]
+    pub(super) ahead: Vec<ImportedUse>,
 }
 
 /// What reveal's reading of one body found, kept under its key with what
@@ -661,6 +669,8 @@ pub(super) struct Readings<'e> {
     misses: Misses,
     /// What this reveal's demand reads reused and missed.
     demand_misses: Misses,
+    /// What this reveal's template selections reused and missed.
+    selection_misses: Misses,
     /// The instances this reveal's rounds added (D1165.1), which the
     /// lowerings carry once the compile succeeds.
     added: Vec<super::CarriedInstance>,
@@ -695,6 +705,9 @@ pub(super) enum Purpose<'a> {
     /// A template's native uses at the runner's fixed types
     /// (`demand::read`), kept by the template and those types alone.
     Demand(&'a super::demand::Node),
+    /// The crate trait each call on a template's parameter selects
+    /// (`select_templates`).
+    Selection,
 }
 
 impl<'e> Readings<'e> {
@@ -717,6 +730,7 @@ impl<'e> Readings<'e> {
             parts: BTreeMap::new(),
             misses: Misses::new(Family::Reading),
             demand_misses: Misses::new(Family::Demand),
+            selection_misses: Misses::new(Family::Selection),
             added: Vec::new(),
         }
     }
@@ -820,6 +834,7 @@ impl<'e> Readings<'e> {
             });
         let misses = match body.purpose {
             Purpose::Demand(_) => &mut self.demand_misses,
+            Purpose::Selection => &mut self.selection_misses,
             Purpose::Calls | Purpose::Erased => &mut self.misses,
         };
         if let Some((scanned, rebase)) = found.filter(|(scanned, _)| scanned.outside.holds(models))
@@ -835,11 +850,15 @@ impl<'e> Readings<'e> {
         if miss::verbose() {
             let identity = match body.purpose {
                 Purpose::Demand(_) => key,
-                Purpose::Calls | Purpose::Erased => {
+                Purpose::Calls | Purpose::Erased | Purpose::Selection => {
                     let mut digest = Sha256::new();
                     framed(&mut digest, body.program.source().identity_at(body.source));
                     framed(&mut digest, &format!("{:?}", body.key));
-                    digest.update([u8::from(matches!(body.purpose, Purpose::Erased))]);
+                    digest.update([match body.purpose {
+                        Purpose::Erased => 1,
+                        Purpose::Selection => 2,
+                        Purpose::Calls | Purpose::Demand(_) => 0,
+                    }]);
                     digest.finalize().into()
                 }
             };
@@ -896,7 +915,11 @@ impl<'e> Readings<'e> {
             .iter()
             .map(|template| (template.clone(), pass.instances.of(template)))
             .collect();
-        let uses = found.demand.iter().flat_map(|demand| demand.uses());
+        let uses = found
+            .demand
+            .iter()
+            .flat_map(|demand| demand.uses())
+            .chain(&found.ahead);
         let origins = Origins::new(identities, uses, super::rebase::found_placed(&found))
             .with_impls(
                 (body.program, identities),
@@ -1021,6 +1044,7 @@ impl Pass {
                 digest.update([match purpose {
                     Purpose::Calls => 0,
                     Purpose::Erased | Purpose::Demand(_) => 1,
+                    Purpose::Selection => 2,
                 }]);
             })
             .written(Input::Item, |digest| framed(digest, &format!("{key:?}")));
@@ -2360,6 +2384,76 @@ mod tests {
         assert_eq!(reveal(text, "first"), ["first"]);
         assert_eq!(reveal(text, "second"), ["first"], "nothing it read changed");
         let edited = "fn f() { let _ = 1; }\nfn main() {}\n";
+        assert_eq!(
+            reveal(edited, "third"),
+            ["third"],
+            "its source's text changed"
+        );
+    }
+
+    /// A template's selection is kept by the template and valid by what
+    /// its reading reads (#2698): a later reveal of the same program
+    /// reuses what it selected, which is what a fresh selection gives, and
+    /// one whose template's source changed selects again.
+    #[test]
+    fn a_kept_template_selection_is_reused_until_its_templates_source_changes() {
+        let engine = rawr_runtime::Engine::new();
+        let mut lowerings = super::Lowerings::new();
+        // The trait a reveal of `text` finds `f` selects, given a fresh
+        // selection finds `fresh`.
+        let mut reveal = |text: &str, fresh: &str| {
+            let program =
+                rawr_resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
+                    .unwrap();
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+            let models = super::Models::new(
+                &program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
+            let key = program
+                .items()
+                .iter()
+                .find_map(|shell| shell.key.clone().filter(|key| key.name() == "f"))
+                .unwrap();
+            let mut readings = super::Readings::open(&engine, &mut lowerings);
+            readings.begin(&program, &models);
+            let reading = super::Reading {
+                program: &program,
+                source: program.source().entry(),
+                key: &key,
+                purpose: super::Purpose::Selection,
+            };
+            let found = readings
+                .read(
+                    reading,
+                    &models,
+                    &mut host::TestImportAllocation::default(),
+                    |_, _| {
+                        Ok(super::Found {
+                            selections: Some(Box::new([(
+                                rawr_runtime::Position::new(1, 1),
+                                fresh.into(),
+                            )])),
+                            ..super::Found::default()
+                        })
+                    },
+                )
+                .unwrap();
+            found
+                .selections
+                .unwrap_or_default()
+                .iter()
+                .map(|(_, selected)| selected.to_string())
+                .collect::<Vec<_>>()
+        };
+        let text = "fn f<T: Clone>(value: T) -> T { value.clone() }\nfn main() {}\n";
+        assert_eq!(reveal(text, "first"), ["first"]);
+        assert_eq!(reveal(text, "second"), ["first"], "nothing it read changed");
+        let edited = "fn f<T: Clone>(value: T) -> T { let _ = 1; value.clone() }\nfn main() {}\n";
         assert_eq!(
             reveal(edited, "third"),
             ["third"],

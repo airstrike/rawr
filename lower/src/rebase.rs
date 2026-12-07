@@ -253,6 +253,7 @@ impl Rebased for Found {
         if let Some(demand) = &mut self.demand {
             demand.uses_mut().rebase(rebase);
         }
+        self.ahead.rebase(rebase);
     }
 }
 

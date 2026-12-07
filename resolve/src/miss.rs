@@ -32,6 +32,9 @@ pub enum Family {
     Reading,
     /// A demand read of a template at fixed types (`demand::read`).
     Demand,
+    /// A template's generic read for the crate traits its calls select
+    /// (`select_templates`).
+    Selection,
 }
 
 impl fmt::Display for Family {
@@ -43,6 +46,7 @@ impl fmt::Display for Family {
             Self::Body => "body lowerings",
             Self::Reading => "readings",
             Self::Demand => "demand reads",
+            Self::Selection => "template selections",
         })
     }
 }
