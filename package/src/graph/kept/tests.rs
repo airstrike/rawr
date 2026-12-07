@@ -44,6 +44,7 @@ fn reloaded(
             cells: &cells,
             answers: &mut answers,
             carried: &carried,
+            carrier: None,
         },
     )
     .unwrap();
@@ -57,6 +58,7 @@ fn reloaded(
             cells: &cells,
             answers: &mut answers,
             carried: &carried,
+            carrier: None,
         },
     )
     .unwrap();

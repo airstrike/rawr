@@ -48,6 +48,9 @@ pub(crate) struct Lent<'a> {
     pub(crate) cells: &'a crate::Cells,
     pub(crate) answers: &'a mut project::cargo::Answers,
     pub(crate) carried: &'a crate::crate_source::Carried,
+    /// The carrier of the running build the load is for, when it is a
+    /// runner's (D1187.5).
+    pub(crate) carrier: Option<&'a rawr_import_model::runner::manifest::Carrier>,
 }
 
 impl Kept {
@@ -68,9 +71,10 @@ impl Kept {
         #[cfg(not(target_arch = "wasm32"))]
         {
             builder.carried = Some(lent.carried);
+            builder.carrier = lent.carrier;
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = lent.carried;
+        let _ = (lent.carried, lent.carrier);
         let program = match patched {
             Some(program) => {
                 program.clone().resume(&mut builder);

@@ -728,6 +728,7 @@ pub(crate) fn first_used_types(
     program: &Program,
     called: &[Vec<String>],
     registry: &rawr_runtime::host::Registry,
+    carrier: Option<&rawr_import_model::runner::manifest::Carrier>,
     store: impl FnOnce() -> Option<PathBuf>,
 ) -> Vec<(String, Box<[ImmutableString]>)> {
     if called.is_empty() {
@@ -738,49 +739,12 @@ pub(crate) fn first_used_types(
     };
     let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
     let mut found = Vec::<(String, Box<[ImmutableString]>)>::new();
-    // Whether `ty`, which the call of `path` reads, is first used.
-    let consider =
-        |found: &mut Vec<(String, Box<[ImmutableString]>)>, ty: &Fetched, path: &[String]| {
-            if !ty.from_source {
-                return false;
-            }
-            let spelled = path
-                .iter()
-                .take(1)
-                .chain(&ty.canonical.module)
-                .chain(std::iter::once(&ty.canonical.name))
-                .cloned()
-                .collect::<Vec<_>>();
-            let module = configuration.module_path(ty, &spelled);
-            if resident_type(
-                &format!("{}::{}", module.join("::"), ty.canonical.name),
-                registry,
-            ) {
-                return false;
-            }
-            let seed = super::seed(
-                &ty.canonical.package,
-                &ty.canonical.module,
-                &ty.canonical.name,
-            );
-            if found.iter().any(|(known, _)| *known == seed) {
-                return true;
-            }
-            if verbose {
-                eprintln!(
-                "rawr: crate type {}::{} is first used by the program's call of {}: from source \
-                 in this compile",
-                module.join("::"),
-                ty.canonical.name,
-                path.join("::")
-            );
-            }
-            found.push((
-                seed,
-                module.into_iter().map(ImmutableString::from).collect(),
-            ));
-            true
-        };
+    let build = Build {
+        configuration: &configuration,
+        registry,
+        carrier,
+        verbose,
+    };
     for path in called {
         let Some(item) = configuration
             .item(path, Namespace::Value)
@@ -813,12 +777,12 @@ pub(crate) fn first_used_types(
             && let Some((_, owner)) = path.split_last()
             && let Some(owner) = configuration.item(owner, Namespace::Type)
         {
-            consider(&mut found, &owner, path);
+            build.first_use(&mut found, owner, path);
         }
         let mut first = false;
         for written in written {
             if let Some(ty) = configuration.type_in(&item, &written) {
-                first |= consider(&mut found, &ty, path);
+                first |= build.first_use(&mut found, Rc::new(ty), path);
             }
         }
         // A function the compile runs from source whose reads first use a
@@ -833,6 +797,136 @@ pub(crate) fn first_used_types(
         }
     }
     found
+}
+
+/// What [`first_used_types`] decides a type's first use against: the
+/// crates' index and the running build, its registry and, for a runner,
+/// its carrier.
+struct Build<'b> {
+    configuration: &'b Configuration,
+    registry: &'b rawr_runtime::host::Registry,
+    carrier: Option<&'b rawr_import_model::runner::manifest::Carrier>,
+    verbose: bool,
+}
+
+impl Build<'_> {
+    /// Whether `ty`, which the program's call of `path` reads, is first
+    /// used, adding the seed that opens it and each type it reaches that
+    /// is first used too to `found` (D1187.5): a from-source type the
+    /// build holds no native type for, or one it holds whose impls'
+    /// members its carrier holds at no instance, so no value of it can be
+    /// native and it runs from source and crosses as its stand-in, as the
+    /// round that opens it would find (D1156.2, D1152.5, D1156.4). The
+    /// types an opened type's fields and members' signatures name are
+    /// followed in turn.
+    fn first_use(
+        &self,
+        found: &mut Vec<(String, Box<[ImmutableString]>)>,
+        ty: Rc<Fetched>,
+        path: &[String],
+    ) -> bool {
+        let mut pending = vec![ty];
+        let mut first = None;
+        while let Some(ty) = pending.pop() {
+            let used = self.opens(found, &ty, path);
+            first.get_or_insert(used.is_some());
+            if used != Some(true) {
+                continue;
+            }
+            let Some(text) = self.configuration.text(&ty) else {
+                continue;
+            };
+            let tokens = rawr_resolve::project::polyglot::placed(&text);
+            let mut read = vec![ty.bytes.clone()];
+            read.extend(
+                self.configuration
+                    .members_of(&ty)
+                    .into_iter()
+                    .map(|(_, signature)| signature),
+            );
+            for written in type_paths(&tokens, &read) {
+                if let Some(reached) = self.configuration.type_in(&ty, &written) {
+                    pending.push(Rc::new(reached));
+                }
+            }
+        }
+        first.unwrap_or(false)
+    }
+
+    /// Whether `ty` is first used: `Some` once its seed is in `found`, with
+    /// whether this put it there.
+    fn opens(
+        &self,
+        found: &mut Vec<(String, Box<[ImmutableString]>)>,
+        ty: &Fetched,
+        path: &[String],
+    ) -> Option<bool> {
+        if !ty.from_source {
+            return None;
+        }
+        let seed = super::seed(
+            &ty.canonical.package,
+            &ty.canonical.module,
+            &ty.canonical.name,
+        );
+        if found.iter().any(|(known, _)| *known == seed) {
+            return Some(false);
+        }
+        let spelled = path
+            .iter()
+            .take(1)
+            .chain(&ty.canonical.module)
+            .chain(std::iter::once(&ty.canonical.name))
+            .cloned()
+            .collect::<Vec<_>>();
+        let module = self.configuration.module_path(ty, &spelled);
+        let at = format!("{}::{}", module.join("::"), ty.canonical.name);
+        let why = if !resident_type(&at, self.registry) {
+            "the running build holds no native type for it"
+        } else if self.held_nowhere(ty, &at) {
+            "the runner holds its members at no instance"
+        } else {
+            return None;
+        };
+        if self.verbose {
+            eprintln!(
+                "rawr: crate type {at} is first used by the program's call of {}, as {why}: from \
+                 source in this compile",
+                path.join("::")
+            );
+        }
+        found.push((
+            seed,
+            module.into_iter().map(ImmutableString::from).collect(),
+        ));
+        Some(true)
+    }
+
+    /// Whether the carrier holds no member of `ty`'s impls, the resident
+    /// type at `at`, at any instance: each such member the registry
+    /// declares with its identity (`Carrier::holds`). A type with no such
+    /// member, or a compile with no carrier, says no.
+    fn held_nowhere(&self, ty: &Fetched, at: &str) -> bool {
+        let Some(carrier) = self.carrier else {
+            return false;
+        };
+        let mut asked = false;
+        for (name, _) in self.configuration.members_of(ty) {
+            let Some(selector) = self
+                .registry
+                .item(&format!("{at}::{name}"))
+                .and_then(rawr_runtime::host::item::Definition::imported_identity)
+            else {
+                continue;
+            };
+            match carrier.holds(selector) {
+                Some(true) => return false,
+                Some(false) => asked = true,
+                None => {}
+            }
+        }
+        asked
+    }
 }
 
 /// Each path that names a type in the signature of the function at

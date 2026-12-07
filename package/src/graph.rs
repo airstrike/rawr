@@ -1668,6 +1668,10 @@ struct Builder<'a> {
     /// runs from source too (D1165.1).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     carried: Option<&'a super::crate_source::Carried>,
+    /// The carrier of the running build a runner's load is for, which a
+    /// crate type's first use is read against (D1187.5).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    carrier: Option<&'a rawr_import_model::runner::manifest::Carrier>,
     /// How each module source was loaded, which a kept load patches its
     /// text by (`kept`).
     modules: BTreeMap<source::Id, Loaded>,
@@ -1736,6 +1740,8 @@ impl<'a> Builder<'a> {
             named: rawr_import_vocabulary::expand::kept::Named::default(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             carried: None,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            carrier: None,
             modules: BTreeMap::new(),
             hosted: false,
         }
@@ -2226,6 +2232,7 @@ impl<'a> Builder<'a> {
                         &program,
                         &called,
                         self.engine.host_registry(),
+                        self.carrier,
                         super::crate_source::interpreted::indexes,
                     );
                     for seed in first {

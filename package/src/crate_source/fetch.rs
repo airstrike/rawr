@@ -118,6 +118,40 @@ impl Configuration {
             .filter(|found| matches!(found.kind, Kind::Struct | Kind::Enum | Kind::Union))
     }
 
+    /// Each member of an impl of the type `ty`, inherent or of a trait, by
+    /// its name and its signature's bytes in `ty`'s module's file, as the
+    /// one that declares it writes it: what a call of the type reaches.
+    /// None for an impl in another module's file.
+    pub(crate) fn members_of(&self, ty: &Fetched) -> Vec<(String, Range<usize>)> {
+        let package = self.crates.package(ty.module.package);
+        let declared = &package.modules[ty.module.module];
+        let Some(item) = declared
+            .items
+            .iter()
+            .position(|item| item.name == ty.canonical.name && item.bytes == ty.bytes)
+        else {
+            return Vec::new();
+        };
+        let owner = ItemId {
+            module: ty.module,
+            item,
+        };
+        self.crates
+            .headers(ty.module.package)
+            .iter()
+            .filter(|header| header.self_type == Some(owner))
+            .filter(|header| package.modules[header.id.module.module].file == ty.file)
+            .flat_map(|header| {
+                package.modules[header.id.module.module].impls[header.id.impl_]
+                    .members
+                    .iter()
+                    .filter(|member| member.kind == Kind::Fn)
+                    .map(|member| (member.name.clone(), member.bytes.start..member.signature))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {
         let through = self
             .crates

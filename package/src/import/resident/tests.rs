@@ -748,6 +748,14 @@ impl Growing {
         Self::engine_of(&[], &[], Resident::Mark)
     }
 
+    /// [`Self::engine`], `parts`'s facade holding the resident generic type
+    /// `boxes::Boxed<T>` too, with its members `Boxed::new` and
+    /// `Boxed::get` by their identities, as a runner's build holds a crate
+    /// type for a stand-in's crossing.
+    pub(crate) fn engine_boxing() -> rawr_runtime::Engine {
+        Self::engine_of(&[], &[], Resident::Boxed)
+    }
+
     /// [`Self::engine_holding`] with no macros, `parts`'s facade holding
     /// the resident type `shapes::Holder` too, with its generic method
     /// `keep<T>(&self, T) -> T` and its maker `shapes::holder() -> Holder`,
@@ -816,6 +824,55 @@ impl Growing {
                     make.output(type_ref::Type::registered("shapes::Holder").unwrap());
                     facade
                         .item(item::Definition::function("shapes::holder", make.finish()).unwrap())
+                        .unwrap();
+                }
+                if resident == Resident::Boxed {
+                    use rawr_runtime::host::{item, signature, type_ref};
+                    struct Boxed;
+                    facade.type_::<Boxed>("boxes::Boxed", &["T"], &[]).unwrap();
+                    let boxed = || {
+                        type_ref::Type::applied(
+                            "boxes::Boxed",
+                            [type_ref::Type::parameter("T").unwrap()],
+                        )
+                        .unwrap()
+                    };
+                    let mut new = signature::Builder::new();
+                    new.type_parameter("T", &[]).unwrap();
+                    new.parameter(type_ref::Type::parameter("T").unwrap());
+                    new.output(boxed());
+                    facade
+                        .item(
+                            item::Definition::associated_function(
+                                "boxes::Boxed::new",
+                                new.finish(),
+                            )
+                            .unwrap()
+                            .imported(
+                                rawr_identity::Selector::AssociatedFunction {
+                                    item: rawr_identity::Definition::authenticated([0x62; 32]),
+                                },
+                            ),
+                        )
+                        .unwrap();
+                    let mut get = signature::Builder::new();
+                    get.type_parameter("T", &[]).unwrap();
+                    get.output(type_ref::Type::parameter("T").unwrap());
+                    facade
+                        .item(
+                            item::Definition::method(
+                                "boxes::Boxed::get",
+                                rawr_runtime::receiver::Mode::Owned,
+                                get.finish(),
+                            )
+                            .unwrap()
+                            .imported(
+                                rawr_identity::Selector::Method {
+                                    item: rawr_identity::Definition::authenticated([0x67; 32]),
+                                    receiver: rawr_identity::ownership::Receiver::Owned,
+                                },
+                            ),
+                        )
                         .unwrap();
                 }
                 for (path, source) in macros {
@@ -944,6 +1001,8 @@ enum Resident {
     None,
     /// `parts::shapes::Holder`, with its generic method and its maker.
     Holder,
+    /// `parts::boxes::Boxed<T>`, with its members.
+    Boxed,
     /// `more::inner::Mark<T>`, with the generic function `marked`.
     Mark,
 }
@@ -1109,6 +1168,7 @@ fn a_growth_rounds_kept_graph_loads_as_a_fresh_load_of_the_final_records() {
             cells: &crate::Cells::in_memory(),
             answers: &mut rawr_resolve::project::cargo::Answers::new(),
             carried: &cache.carried,
+            carrier: None,
         },
     )
     .unwrap();
@@ -1819,6 +1879,49 @@ fn a_first_used_type_of_another_module_a_call_returns_opens_in_one_compile() {
     assert!(
         program.contains("__rawr_crate__parts__boxes"),
         "`Boxed` is the program's: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
+/// A save's first call of a crate function whose result is a resident
+/// generic type whose members the running build's carrier holds at no
+/// instance, as iced's `container(..)` gives a `Container` the base never
+/// made (D1187.5, D1156.2, #2698): the build holds `boxes::Boxed<T>` for a
+/// stand-in's crossing, and no native code of `Boxed::new` or `Boxed::get`
+/// at any instance, so no value of it can be native. The compile's load
+/// finds it first used from `make`'s signature against the carrier and
+/// opens its module, as the round that opens it would: the save completes
+/// in its first compile, keeps no record, and compiles the program a fresh
+/// runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_resident_type_whose_members_no_instance_holds_opens_in_one_compile() {
+    let growing = Growing::new(
+        "resident-boxed",
+        "// rawr\nuse parts::shapes::make;\nfn main() { let _ = make(1i64).get(); }\n",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!(
+            "{twice}use crate::boxes::Boxed;\n\
+             pub fn make<T>(value: T) -> Boxed<T> {{ Boxed::new(value) }}\n"
+        ),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_boxing(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1187.5)");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes"),
+        "`Boxed` runs from source: {program}"
     );
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);

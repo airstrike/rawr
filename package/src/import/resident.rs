@@ -37,6 +37,10 @@ pub struct Cache {
     /// What the last compile's load ran from source, carried once that
     /// compile succeeds.
     loaded: Option<crate::crate_source::Carried>,
+    /// The running build a compile's rounds are for, whose carrier their
+    /// loads read the first uses of crate types against (D1187.5), lent
+    /// for those rounds alone.
+    native: Option<account::Native>,
     /// The last load of the program's own sources, which the next save's
     /// load patches where it changes only their texts (D1152.1).
     graph: Option<crate::graph::kept::Kept>,
@@ -238,6 +242,11 @@ impl Owner {
         let (output, attempt) = loop {
             let current = grown.as_ref().unwrap_or(snapshot);
             let mut attempt = account::support::Pending::transform(native.attempt()?);
+            // Lent to the round's load alone, so the cache holds no share
+            // of the account past the rounds.
+            if let Some(cache) = cache.as_deref_mut() {
+                cache.native = Some(native.clone());
+            }
             let settling = if rounds {
                 captured::Settling::InRound
             } else {
@@ -271,6 +280,9 @@ impl Owner {
             }
             break (output, attempt);
         };
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.native = None;
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = rounds;
         let output = match output {
@@ -328,6 +340,7 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            native: None,
             graph: None,
             held: None,
         }
@@ -352,6 +365,7 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            native: None,
             graph: None,
             held: None,
         }
@@ -423,6 +437,7 @@ impl Cache {
                 cells: &self.parses,
                 answers: &mut self.answers,
                 carried: &self.carried,
+                carrier: self.native.as_ref().map(account::Native::carrier),
             },
         )?;
         self.graph = Some(kept);
