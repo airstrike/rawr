@@ -289,22 +289,48 @@ where
     let generic_recipe = Recipe::<Generic>::from_inputs(
         context,
         &[graph.input()],
-        &crate::classify::cached::authority(policy).map_err(|error| cache(failure(error)))?,
+        &crate::classify::cached::key(policy, graph.graph().semantic_fingerprint())
+            .map_err(|error| cache(failure(error)))?,
     )
     .map_err(cache)?;
     let profile = profile_recipe.lookup_owned(&evaluator).map_err(cache)?;
     let generic = generic_recipe.lookup_owned(&evaluator).map_err(cache)?;
+    // A stored classification made against another input than its key names
+    // is a miss: it is classified afresh and written over (D1167).
+    let (generic, parts) = match generic {
+        Outcome::Hit(hit) => {
+            let replayed = replay(classification.as_deref_mut(), &hit, graph.graph(), policy);
+            match replayed {
+                Ok(parts) => (Outcome::Hit(hit), Some(parts)),
+                Err(rawr_import_model::classify::Error::Stale(input)) => {
+                    let earlier = classification
+                        .as_deref_mut()
+                        .map(|kept| kept.earlier(graph.graph()))
+                        .unwrap_or_default();
+                    let fresh = Generic::stale(input, graph.graph(), policy, limits, &earlier)
+                        .map_err(|error| cache(failure(error)))?;
+                    let parts = fresh
+                        .replay(graph.graph(), policy)
+                        .map_err(|error| cache(failure(error)))?;
+                    // A staged recipe's entry stays as it is while its API
+                    // is staged; this round uses the fresh parts all the same.
+                    let hit = match hit {
+                        Owned::Current(_) => Owned::Current(
+                            generic_recipe.overwrite(&evaluator, fresh).map_err(cache)?,
+                        ),
+                        staged @ Owned::Staged(_) => staged,
+                    };
+                    (Outcome::Hit(hit), Some(parts))
+                }
+                Err(error) => return Err(cache(failure(error))),
+            }
+        }
+        miss @ Outcome::Miss(_) => (miss, None),
+    };
     // Only the generic parent selects the facade. A missing profile must not
     // fabricate a sibling dependency or prevent an already usable facade hit.
-    let facade = match &generic {
-        Outcome::Hit(generic) => {
-            let parts = replay(
-                classification.as_deref_mut(),
-                generic,
-                graph.graph(),
-                policy,
-            )
-            .map_err(|error| cache(failure(error)))?;
+    let facade = match (&generic, parts) {
+        (Outcome::Hit(generic), Some(parts)) => {
             let recipe = Recipe::<Facade>::from_inputs(
                 context,
                 &[generic.input()],
@@ -315,7 +341,7 @@ where
             let outcome = recipe.lookup_owned(&evaluator).map_err(cache)?;
             Some((recipe, outcome, parts))
         }
-        Outcome::Miss(_) => None,
+        _ => None,
     };
     let prepared_checked = match (&profile, &facade) {
         (Outcome::Hit(profile), Some((_, Outcome::Hit(facade), parts))) => {
@@ -402,12 +428,22 @@ where
                     Some(prepared) => prepared,
                     None => {
                         crate::progress::phase("replaying the classification");
-                        let parts = replay(
+                        let parts = match replay(
                             classification.as_deref_mut(),
                             &generic,
                             graph.graph(),
                             policy,
-                        )
+                        ) {
+                            Err(rawr_import_model::classify::Error::Stale(_)) => {
+                                crate::classify::cached::replay_fresh(
+                                    generic.value(),
+                                    graph.graph(),
+                                    policy,
+                                    limits,
+                                )
+                            }
+                            replayed => replayed,
+                        }
                         .map_err(failure)?;
                         let recipe = Recipe::<Facade>::from_inputs(
                             context,

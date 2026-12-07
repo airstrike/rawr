@@ -173,8 +173,8 @@ where
         let Outcome::Hit(Owned::Current(profile)) = lookup.at::<Profile>(&input, &profile)? else {
             return Ok(None);
         };
-        let generic =
-            crate::classify::cached::authority(policy).map_err(|error| failure(&error))?;
+        let generic = crate::classify::cached::key(policy, resolution.semantic())
+            .map_err(|error| failure(&error))?;
         let Outcome::Hit(Owned::Current(generic)) = lookup.at::<Generic>(&input, &generic)? else {
             return Ok(None);
         };

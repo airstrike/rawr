@@ -223,6 +223,21 @@ impl Chain {
             .direct(&recipe, execute)
     }
 
+    /// Publish `value` as the large artifact child `semantic_inputs` names
+    /// under this chain, over the entry there: one made against another
+    /// input than its key names, which its reader found stale.
+    pub(crate) fn overwrite_artifact<K: Value>(
+        &self,
+        semantic_inputs: &[u8],
+        value: K,
+    ) -> Result<Validated<K>, super::Error> {
+        let recipe = self
+            .context
+            .direct_with_parents::<K>(semantic_inputs, std::slice::from_ref(&self.parent))?;
+        super::Evaluator::new(&self.context.open_store()?, &crate::metrics::Current)
+            .overwrite_direct(&recipe, value)
+    }
+
     /// Evaluate one exact child under this chain and additional current parents.
     pub fn direct_with_parents<K: Value>(
         &self,

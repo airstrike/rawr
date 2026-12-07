@@ -5792,6 +5792,12 @@ impl ClassifiedParts {
     /// content-addressed, read back under their digest, and were encoded
     /// canonically when captured, so they are trusted as they are: they are
     /// decoded once, never encoded again to prove them canonical.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Stale`] naming the first input the bytes were made against
+    /// that `graph` or `policy` differs in, or [`Differing::Encoding`] when
+    /// this classifier can't read them.
     pub fn decode(bytes: &[u8], graph: &api::Graph, policy: &Policy) -> Result<Self, Error> {
         (|| {
             let mut stored: StoredCanonical =
@@ -5799,13 +5805,36 @@ impl ClassifiedParts {
             // The plans are stored in source order (`layout`) and kept in
             // digest order.
             stored.definitions.sort_unstable();
-            if stored.semantic_api != *graph.semantic_fingerprint().as_bytes()
-                || stored.schema != policy.schema
-                || stored.classifier != policy.classifier
-                || stored.compiler_abi != policy.compiler_abi
-                || stored.definitions.windows(2).any(|pair| pair[0] >= pair[1])
-                || stored.outcomes.len() != graph.exports().len()
-            {
+            // The inputs the classification was made against come first,
+            // so a replay against another API or policy names the first
+            // that differs (D1167.1).
+            let differing = [
+                (
+                    stored.semantic_api != *graph.semantic_fingerprint().as_bytes(),
+                    Differing::SemanticApi,
+                ),
+                (stored.schema != policy.schema, Differing::Schema),
+                (
+                    stored.classifier != policy.classifier,
+                    Differing::Classifier,
+                ),
+                (
+                    stored.compiler_abi != policy.compiler_abi,
+                    Differing::CompilerAbi,
+                ),
+                (
+                    stored.outcomes.len() != graph.exports().len(),
+                    Differing::Exports,
+                ),
+                (
+                    stored.support.len() != graph.support().len(),
+                    Differing::Support,
+                ),
+            ];
+            if let Some((_, input)) = differing.into_iter().find(|(differs, _)| *differs) {
+                return Err(Error::Stale(input));
+            }
+            if stored.definitions.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return Err(Error::Canonical);
             }
 
@@ -5867,6 +5896,12 @@ impl ClassifiedParts {
                 resolved: None,
             })
         })()
+        // Bytes this classifier can't read were written for another
+        // encoding of the same schema: as stale as any other input.
+        .map_err(|error| match error {
+            Error::Canonical => Error::Stale(Differing::Encoding),
+            error => error,
+        })
     }
 }
 
@@ -19818,6 +19853,29 @@ pub enum Error {
     Encoding,
     #[error("stored classified contract is not canonical")]
     Canonical,
+    #[error("the stored classification was made against another {0}")]
+    Stale(Differing),
+}
+
+/// The input a stored classification was made against that differs in the
+/// API or policy it is replayed against: the first one a replay finds
+/// (D1167.1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum Differing {
+    #[error("classification encoding")]
+    Encoding,
+    #[error("semantic API")]
+    SemanticApi,
+    #[error("contract schema")]
+    Schema,
+    #[error("classifier version")]
+    Classifier,
+    #[error("compiler ABI")]
+    CompilerAbi,
+    #[error("set of API exports")]
+    Exports,
+    #[error("API support ledger")]
+    Support,
 }
 
 impl From<rawr_import_vocabulary::Error> for Error {

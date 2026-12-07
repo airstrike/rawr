@@ -208,10 +208,19 @@ impl<K: Value> Recipe<K> {
         batch.resume(&self.direct, miss, execute)
     }
 
-    /// See [`Evaluator::overwrite_direct`].
-    #[cfg(test)]
-    pub(crate) fn overwrite(&self, evaluator: &Evaluator<'_>, value: K) -> Result<(), Error> {
-        evaluator.overwrite_direct(&self.direct, value).map(drop)
+    /// See [`Evaluator::overwrite_direct`]. Only a recipe of current
+    /// parents publishes over its entry.
+    pub(crate) fn overwrite(
+        &self,
+        evaluator: &Evaluator<'_>,
+        value: K,
+    ) -> Result<Validated<K>, Error> {
+        if !self.current {
+            return Err(Error::State(
+                "a staged recipe cannot publish over its entry",
+            ));
+        }
+        evaluator.overwrite_direct(&self.direct, value)
     }
 
     pub(crate) fn evaluate(

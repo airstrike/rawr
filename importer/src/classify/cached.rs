@@ -3,7 +3,7 @@
 use crate::node;
 
 use rawr_import_model::api;
-use rawr_import_model::classify::{Authority, ClassifiedParts, Error, Policy};
+use rawr_import_model::classify::{Authority, ClassifiedParts, Differing, Error, Policy};
 use rawr_import_model::contract::{Classified, Contract};
 
 const DOMAIN: &[u8] = b"rawr.generic.classification/v2";
@@ -77,17 +77,18 @@ fn classify_facade(
     };
     let context = parent.context();
     let store = context.open_store().map_err(failure)?;
-    let recipe = node::staging::Recipe::<Product>::from_chain(parent, &authority(policy)?)
-        .map_err(failure)?;
+    let recipe = node::staging::Recipe::<Product>::from_chain(
+        parent,
+        &key(policy, graph.semantic_fingerprint())?,
+    )
+    .map_err(failure)?;
     store
         .with_staged_batch(retention, &crate::metrics::Current, |batch| {
             let generic = recipe.evaluate(batch, || {
                 Product::capture(&graph, policy, limits)
                     .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
             })?;
-            let parts = generic
-                .value()
-                .replay(&graph, policy)
+            let parts = replay_fresh(generic.value(), &graph, policy, limits)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
             let authority =
                 crate::surface::facade::cached::authority(parts.fingerprint().as_bytes())?;
@@ -114,19 +115,46 @@ fn classify(
     policy: &Policy,
     limits: &rawr_import_vocabulary::limits::Limits,
 ) -> crate::Result<node::Evaluated<Contract<Classified>>> {
-    let authority = authority(policy)?;
+    let key = key(policy, graph.semantic_fingerprint())?;
     let product = parent
-        .direct_artifact::<Product>(&authority, || {
+        .direct_artifact::<Product>(&key, || {
             Product::capture(&graph, policy, limits)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
         .map_err(failure)?;
-    let parts = product.value().replay(&graph, policy)?;
+    let (product, parts) = match product.value().replay(&graph, policy) {
+        Ok(parts) => (product, parts),
+        Err(Error::Stale(input)) => {
+            let fresh = Product::stale(input, &graph, policy, limits, &[])?;
+            let parts = fresh.replay(&graph, policy)?;
+            let product = parent.overwrite_artifact(&key, fresh).map_err(failure)?;
+            (product, parts)
+        }
+        Err(error) => return Err(error.into()),
+    };
     Ok(node::Evaluated::child(
         parent,
         &product,
         parts.into_contract(graph),
     ))
+}
+
+/// The parts of the stored classification `generic` for `graph`, or of a
+/// fresh classification of `graph` when `generic` was made against another
+/// input ([`Product::stale`]). The fresh one is used, not kept: a caller that
+/// can write it over the stale entry does so itself.
+pub(crate) fn replay_fresh(
+    generic: &Product,
+    graph: &api::Graph,
+    policy: &Policy,
+    limits: &rawr_import_vocabulary::limits::Limits,
+) -> Result<ClassifiedParts, Error> {
+    match generic.replay(graph, policy) {
+        Err(Error::Stale(input)) => {
+            Product::stale(input, graph, policy, limits, &[])?.replay(graph, policy)
+        }
+        replayed => replayed,
+    }
 }
 
 /// A node failure of generic classification, in the pipeline's error.
@@ -137,6 +165,19 @@ fn failure(source: node::Error) -> crate::Error {
     }
 }
 
+/// A classification's inputs beside its API parent: its policy and what
+/// the API it classifies means. The API node's content alone doesn't name
+/// that meaning: the graph a consumer classifies is built from the product
+/// and the home it is read under, so a classification made of one API's
+/// meaning is never looked up for another's (D1167).
+pub(crate) fn key(policy: &Policy, semantic: api::Fingerprint) -> Result<Vec<u8>, Error> {
+    let mut key = authority(policy)?;
+    key.try_reserve_exact(32).map_err(|_| Error::Allocation)?;
+    key.extend_from_slice(semantic.as_bytes());
+    Ok(key)
+}
+
+/// The policy's part of a classification's key ([`key`]).
 pub(crate) fn authority(policy: &Policy) -> Result<Vec<u8>, Error> {
     let mut authority = Vec::new();
     authority
@@ -206,6 +247,26 @@ impl Product {
                 items: std::sync::Arc::new(items),
             }),
         })
+    }
+
+    /// A fresh classification of `graph`, in place of a stored one made
+    /// against `input`, which `graph` or `policy` differs in: a kept result
+    /// that no longer matches its inputs is a miss, never a failure, and
+    /// says which input differed under `RAWR_VERBOSE` (D1167.1).
+    pub(crate) fn stale(
+        input: Differing,
+        graph: &api::Graph,
+        policy: &Policy,
+        limits: &rawr_import_vocabulary::limits::Limits,
+        earlier: &[&rawr_import_model::classify::Items],
+    ) -> Result<Self, Error> {
+        if crate::progress::verbose() {
+            crate::progress::say(&format!(
+                "rawr-import: the stored classification missed: it was made against another \
+                 {input}; classifying afresh"
+            ));
+        }
+        Self::capture_from(graph, policy, limits, earlier)
     }
 
     /// Each item's classification, for a product this process classified.
@@ -400,6 +461,101 @@ mod tests {
         drop(scope);
         assert_eq!(counts.misses.load(Ordering::Relaxed), 1);
         assert_eq!(counts.hits.load(Ordering::Relaxed), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// An API rebuilt from a newer generation of the entries it was read
+    /// from means something else under the same API node: its
+    /// classification is another key's, and a stale entry under its own key
+    /// is classified afresh and written over, never an error (D1167).
+    #[test]
+    fn a_rebuilt_api_misses_the_older_classification_and_a_stale_entry_is_classified_afresh() {
+        let root = std::env::temp_dir().join(format!(
+            "rawr-generic-stale-{}-{}",
+            std::process::id(),
+            TEST_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        let project = root.join("project");
+        let cargo_home = root.join("cargo-home");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&cargo_home).unwrap();
+        let cargo_home = fs::canonicalize(cargo_home).unwrap();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let policy = Policy::standard();
+        let context = crate::context::Context::capture(
+            &project,
+            crate::cargo::config::Environment::from_pairs([(
+                "CARGO_HOME",
+                cargo_home.to_str().unwrap(),
+            )])
+            .unwrap(),
+            "generic-stale-test-target",
+            &limits,
+        )
+        .unwrap();
+        let store = context.open_store().unwrap();
+        let api_recipe = context.direct::<Product>(b"one-api-node").unwrap();
+        let api = crate::node::Evaluator::new(&store, &crate::metrics::Current)
+            .direct(&api_recipe, || {
+                Product::capture(
+                    &rawr_import_model::test_fixture::support_outcomes(),
+                    &policy,
+                    &limits,
+                )
+                .map_err(|error| crate::node::Error::Transform(error.to_string().into_boxed_str()))
+            })
+            .unwrap();
+        let chain = crate::node::Chain::validated(context, &api);
+        let older = rawr_import_model::test_fixture::support_outcomes;
+        let newer = rawr_import_model::test_fixture::graph;
+        assert_ne!(
+            older().semantic_fingerprint(),
+            newer().semantic_fingerprint()
+        );
+        let classify = |graph: rawr_import_model::api::Graph| {
+            crate::api::fresh::Fresh::fixture(graph, Some(chain.clone()))
+                .classify_evaluated(&policy, &limits)
+                .unwrap()
+                .value()
+                .value()
+                .fingerprint()
+        };
+        let expected = |graph: rawr_import_model::api::Graph| {
+            graph.classify(&policy, &limits).unwrap().fingerprint()
+        };
+        let counts = Arc::new(Counts::default());
+        let scope = crate::metrics::Scope::transform_at(
+            Arc::clone(&counts) as Arc<dyn crate::metrics::Sink>,
+            1,
+        )
+        .unwrap();
+
+        assert_eq!(classify(older()), expected(older()));
+        assert_eq!(classify(newer()), expected(newer()));
+        assert_eq!(classify(older()), expected(older()));
+        assert_eq!(counts.misses.load(Ordering::Relaxed), 2);
+        assert_eq!(counts.hits.load(Ordering::Relaxed), 1);
+
+        // The older API's classification, under the newer one's key.
+        chain
+            .overwrite_artifact(
+                &super::key(&policy, newer().semantic_fingerprint()).unwrap(),
+                Product::capture(&older(), &policy, &limits).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(classify(newer()), expected(newer()));
+        // The fresh classification was written over the stale entry.
+        let kept = chain
+            .direct_artifact::<Product>(
+                &super::key(&policy, newer().semantic_fingerprint()).unwrap(),
+                || panic!("the fresh classification is kept"),
+            )
+            .unwrap();
+        assert!(kept.value().replay(&newer(), &policy).is_ok());
+        drop(scope);
+        assert_eq!(counts.misses.load(Ordering::Relaxed), 2);
+        assert_eq!(counts.hits.load(Ordering::Relaxed), 3);
         fs::remove_dir_all(root).unwrap();
     }
 

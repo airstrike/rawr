@@ -652,9 +652,8 @@ impl<'store> Evaluator<'store> {
         }
     }
 
-    /// Publish `value` at the recipe's action over the entry already there,
-    /// as an entry written for other inputs would sit under this key.
-    #[cfg(test)]
+    /// Publish `value` at the recipe's action over the entry already there:
+    /// one its reader found was made for other inputs than the key names.
     pub(crate) fn overwrite_direct<K: Value>(
         &self,
         recipe: &Direct<K>,
