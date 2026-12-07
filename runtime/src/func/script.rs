@@ -160,31 +160,8 @@ impl Engine {
                 },
             })
         });
-        let mut _result: RawrResult = evaluated.or_else(|err| match *err {
-            // Convert return statement to return value
-            ERR::Return(x, ..) => Ok(x),
-            // Exit value is passed straight-through
-            mut err @ ERR::Exit(..) => {
-                err.set_position(pos);
-                Err(err.into())
-            }
-            // System errors are passed straight-through
-            mut err if err.is_system_exception() => {
-                err.set_position(pos);
-                Err(err.into())
-            }
-            // Other errors are wrapped in `ErrorInFunctionCall`
-            _ => Err(ERR::ErrorInFunctionCall(
-                fn_def.name.to_string(),
-                _env.and_then(|env| env.lib.last())
-                    .and_then(|m| m.id())
-                    .unwrap_or_else(|| global.source().unwrap_or(""))
-                    .to_string(),
-                err,
-                pos,
-            )
-            .into()),
-        });
+        let mut _result: RawrResult =
+            evaluated.or_else(|err| Self::call_failed(global, fn_def, _env, err, pos));
 
         #[cfg(feature = "debugging")]
         if self.is_debugger_registered() {
@@ -230,5 +207,43 @@ impl Engine {
         caches.rewind_fn_resolution_caches(orig_fn_resolution_caches_len);
 
         _result
+    }
+
+    /// What a call of `fn_def` at `pos` gives when its body stopped at
+    /// `err`, while `global` has the call's source: a `return`'s value, an
+    /// exit or a system error as it is, any other error wrapped in the
+    /// call that failed.
+    pub(crate) fn call_failed(
+        global: &GlobalRuntimeState,
+        fn_def: &ScriptFuncDef,
+        env: Option<&EncapsulatedEnviron>,
+        err: Box<ERR>,
+        pos: Position,
+    ) -> RawrResult {
+        match *err {
+            // Convert return statement to return value
+            ERR::Return(x, ..) => Ok(x),
+            // Exit value is passed straight-through
+            mut err @ ERR::Exit(..) => {
+                err.set_position(pos);
+                Err(err.into())
+            }
+            // System errors are passed straight-through
+            mut err if err.is_system_exception() => {
+                err.set_position(pos);
+                Err(err.into())
+            }
+            // Other errors are wrapped in `ErrorInFunctionCall`
+            _ => Err(ERR::ErrorInFunctionCall(
+                fn_def.name.to_string(),
+                env.and_then(|env| env.lib.last())
+                    .and_then(|m| m.id())
+                    .unwrap_or_else(|| global.source().unwrap_or(""))
+                    .to_string(),
+                err,
+                pos,
+            )
+            .into()),
+        }
     }
 }

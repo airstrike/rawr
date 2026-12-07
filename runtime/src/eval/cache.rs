@@ -2,7 +2,7 @@
 
 use crate::func::{RawrFunc, StraightHashMap};
 use crate::types::BloomFilterU64;
-use crate::{ImmutableString, StaticVec};
+use crate::{Dynamic, ImmutableString, Scope, StaticVec};
 
 /// _(internals)_ An entry in a function resolution cache.
 /// Exported under the `internals` feature only.
@@ -47,6 +47,35 @@ impl FnResolutionCache {
 #[derive(Debug, Clone, Default)]
 pub struct Caches {
     fn_resolution: StaticVec<FnResolutionCache>,
+    kept: Kept,
+}
+
+/// How many of each container ended calls left [`Kept`] holds.
+const KEPT: usize = 64;
+
+/// The empty scopes and operand stacks ended script calls left, which the
+/// evaluation's next calls take, so a call allocates neither.
+#[derive(Default)]
+struct Kept {
+    scopes: Vec<Scope<'static>>,
+    operands: Vec<Vec<Dynamic>>,
+}
+
+/// A copy of the caches keeps no containers: they are only room.
+impl Clone for Kept {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Kept")
+            .field("scopes", &self.scopes.len())
+            .field("operands", &self.operands.len())
+            .finish()
+    }
 }
 
 impl Caches {
@@ -56,6 +85,10 @@ impl Caches {
     pub fn new() -> Self {
         Self {
             fn_resolution: StaticVec::new(),
+            kept: Kept {
+                scopes: Vec::new(),
+                operands: Vec::new(),
+            },
         }
     }
     /// Get the number of function resolution cache(s) in the stack.
@@ -85,5 +118,33 @@ impl Caches {
     #[inline(always)]
     pub fn rewind_fn_resolution_caches(&mut self, len: usize) {
         self.fn_resolution.truncate(len);
+    }
+    /// An empty scope for a script call: one an ended call left, or a new
+    /// one.
+    pub(crate) fn take_scope(&mut self) -> Scope<'static> {
+        self.kept.scopes.pop().unwrap_or_default()
+    }
+    /// Keep `scope`, which an ended call ran in, emptied, for a later
+    /// call.
+    pub(crate) fn keep_scope(&mut self, mut scope: Scope<'static>) {
+        if self.kept.scopes.len() < KEPT {
+            scope.rewind(0);
+            self.kept.scopes.push(scope);
+        }
+    }
+    /// An empty operand stack for a slot frame: one an ended frame left,
+    /// or a new one.
+    pub(crate) fn take_operands(&mut self) -> Vec<Dynamic> {
+        self.kept
+            .operands
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(16))
+    }
+    /// Keep `operands`, an ended slot frame's, emptied, for a later frame.
+    pub(crate) fn keep_operands(&mut self, mut operands: Vec<Dynamic>) {
+        if self.kept.operands.len() < KEPT {
+            operands.clear();
+            self.kept.operands.push(operands);
+        }
     }
 }

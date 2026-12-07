@@ -795,17 +795,25 @@ impl Engine {
             return Ok(Dynamic::UNIT);
         }
 
-        let mut pooled;
-        let scope = if let Some(scope) = scope {
-            scope
-        } else {
-            pooled = super::scopes::Pooled::take();
-            &mut *pooled
-        };
-
         let orig_source = mem::replace(&mut global.source, source.clone());
         defer! { global => move |g| g.source = orig_source }
 
+        let Some(scope) = scope else {
+            let mut kept = caches.take_scope();
+            let result = self.call_script_fn(
+                global,
+                caches,
+                &mut kept,
+                this_ptr,
+                env.as_deref(),
+                fn_def,
+                args,
+                true,
+                pos,
+            );
+            caches.keep_scope(kept);
+            return result;
+        };
         self.call_script_fn(
             global,
             caches,
