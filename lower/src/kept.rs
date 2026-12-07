@@ -450,9 +450,11 @@ pub(super) struct Kept {
     origins: Origins,
     /// Each declaration its source's names reached, with its digest as it
     /// read it: it is reused only while its names reach each as it was,
-    /// and no other, which its key leaves out (D1167.2).
+    /// and no other, which its key leaves out (D1167.2). It shares the
+    /// list its site's names reach in the compile that kept or reused it
+    /// (`Interface::reached_at`), never a copy.
     #[serde(default)]
-    reached: Box<[Lookup]>,
+    reached: Arc<[Lookup]>,
     /// A body's lines when it was kept, from its name's to its body's
     /// last (`Body::lines`): a body a save moves by whole lines is read
     /// where it now is (`Kept::moved`). `None` for a part's.
@@ -491,8 +493,12 @@ impl Kept {
             return Err("an opaque output's place its code writes");
         }
         let by = i32::from(lines.0) - i32::from(was.0);
+        // Its lookups hold no place: they stay shared, never written out
+        // and read back.
+        let mut shell = self.copied();
+        shell.reached = Arc::default();
         let (moved, outside) = Disk::in_memory(engine, carrier, || {
-            let bytes = rmp_serde::to_vec(self).ok()?;
+            let bytes = rmp_serde::to_vec(&shell).ok()?;
             Some(rawr_runtime::types::position::shifted(
                 was.0..=was.1,
                 by,
@@ -504,6 +510,7 @@ impl Kept {
         if outside {
             return Err("a place outside it its code holds");
         }
+        moved.reached = Arc::clone(&self.reached);
         for lowered in &mut moved.lowered {
             for declared in &mut lowered.declared {
                 let line = u16::try_from(declared.line).unwrap_or(0);
@@ -538,7 +545,7 @@ impl Kept {
             outside: self.outside.clone(),
             looked: self.looked.clone(),
             origins: self.origins.clone(),
-            reached: self.reached.clone(),
+            reached: Arc::clone(&self.reached),
             lines: self.lines,
             parsed: None,
         }
@@ -1245,9 +1252,6 @@ struct Pass {
     /// Each site's inputs so far as a demand read reads it: its text and
     /// what its bodies read of the program, not where it is in it.
     texts: BTreeMap<Site, Parts>,
-    /// Each declaration the names of each place's bodies reach now, as a
-    /// reading reads them, once asked (`Pass::reached`).
-    reached: BTreeMap<Site, Arc<[Lookup]>>,
 }
 
 /// What a reveal's pass reads its bodies for.
@@ -1333,7 +1337,6 @@ impl<'e> Readings<'e> {
                 sources: BTreeMap::new(),
                 spans: None,
                 texts: BTreeMap::new(),
-                reached: BTreeMap::new(),
             });
         #[cfg(any(test, feature = "test-fixtures"))]
         if let Some(pass) = &self.pass {
@@ -1738,18 +1741,13 @@ impl Pass {
 
     /// Each declaration the names of `body`'s source reach now, as its
     /// reading reads them (D1167.2), shared by each reading of the source
-    /// in this pass; none for a demand read.
-    fn reached(&mut self, body: Reading<'_>) -> Arc<[Lookup]> {
+    /// in each pass and round whose walk reads as this one's does
+    /// (`Interface::revealed_reached_at`); none for a demand read.
+    fn reached(&self, body: Reading<'_>) -> Arc<[Lookup]> {
         if let Purpose::Demand(_) = body.purpose {
             return Arc::default();
         }
-        let place = self.site(body);
-        let interface = &self.interface;
-        Arc::clone(
-            self.reached
-                .entry(place)
-                .or_insert_with(|| interface.revealed_reached_at(place).into()),
-        )
+        self.interface.revealed_reached_at(self.site(body))
     }
 
     /// Where `body`'s reading reads its text and its names from: its
@@ -1992,9 +1990,6 @@ pub(super) struct Session<'e> {
     parts: std::cell::RefCell<BTreeMap<(source::Id, Part), Parts>>,
     /// What this compile's parts reused and missed.
     misses: Misses,
-    /// Each declaration each place's names reach now, as its lowering
-    /// reads them, once asked (`reached`).
-    reached: std::cell::RefCell<BTreeMap<Site, Box<[Lookup]>>>,
 }
 
 /// Each kept body's lowering, by its key (`Session::body_key`), with the
@@ -2086,7 +2081,6 @@ impl<'e> Session<'e> {
             body_misses: Misses::new(Family::Body),
             parts: std::cell::RefCell::new(BTreeMap::new()),
             misses: Misses::new(Family::Lowering),
-            reached: std::cell::RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -2171,6 +2165,7 @@ impl<'e> Session<'e> {
             kept.uses.rebase(rebase);
             kept.origins.rebase(rebase);
         }
+        self.share(Site::Source(key.source), &mut kept);
         kept.outside.name(&mut self.lowerings.named);
         self.reused.insert(key.identity.into());
         Some(self.kept.entry(place).or_insert(kept))
@@ -2185,16 +2180,23 @@ impl<'e> Session<'e> {
     }
 
     /// Each declaration `site`'s names reach now, as its lowering reads
-    /// them, read once a compile.
-    fn reached(&self, site: Site) -> Box<[Lookup]> {
+    /// them: the interface's list, shared, never copied
+    /// (`Interface::reached_at`).
+    fn reached(&self, site: Site) -> Arc<[Lookup]> {
         let Some((interface, _)) = &self.interface else {
-            return Box::default();
+            return Arc::default();
         };
-        self.reached
-            .borrow_mut()
-            .entry(site)
-            .or_insert_with(|| interface.reached_at(site))
-            .clone()
+        interface.reached_at(site)
+    }
+
+    /// Let `kept`, a lowering read at `site` that reads each declaration
+    /// as its names reach them now (`changed`), share the list they reach
+    /// now, as a reused reading does: what holds it then holds one list,
+    /// however many compiles kept it.
+    fn share(&self, site: Site, kept: &mut Kept) {
+        if self.interface.is_some() {
+            kept.reached = self.reached(site);
+        }
     }
 
     /// Whether each instance of `looked` is as a kept lowering read it.
@@ -2472,6 +2474,7 @@ impl<'e> Session<'e> {
             kept.uses.rebase(rebase);
             kept.origins.rebase(rebase);
         }
+        self.share(key.site, &mut kept);
         self.body_misses.reused();
         kept.outside.name(&mut self.lowerings.named);
         let (_, kept) = self
@@ -2641,9 +2644,10 @@ pub(super) struct Checked {
     origins: Origins,
     /// Each declaration its source's names reached, with its digest as its
     /// lowering read it: it is reused only while they reach each as it
-    /// was, and no other, which its key leaves out (D1167.2).
+    /// was, and no other, which its key leaves out (D1167.2). It shares
+    /// the interface's list (`Interface::reached`).
     #[serde(default)]
-    reached: Box<[Lookup]>,
+    reached: Arc<[Lookup]>,
 }
 
 /// One check's use of its compiler's kept checks: a source is lowered
@@ -2786,6 +2790,7 @@ impl<'e> Checks<'e> {
                 let rebase = earlier.origins.onto(&self.identities, None)?;
                 earlier.uses.rebase(&rebase);
                 earlier.origins.rebase(&rebase);
+                earlier.reached = Arc::clone(&reached);
                 Some(earlier)
             });
         let Some(earlier) = earlier else {
@@ -3387,7 +3392,7 @@ mod tests {
             outside: Outside::new(Vec::new(), Vec::new()),
             looked: Box::default(),
             origins: super::Origins::default(),
-            reached: Box::default(),
+            reached: Arc::default(),
             lines: None,
             parsed: None,
         }
@@ -3422,7 +3427,7 @@ mod tests {
             outside: Outside::new(Vec::new(), reads),
             looked: Box::default(),
             origins: super::Origins::default(),
-            reached: Box::default(),
+            reached: Arc::default(),
             lines: Some((4, 6)),
             parsed: None,
         }
@@ -3448,6 +3453,121 @@ mod tests {
         assert!(placed(at(5), vec![super::Read::Place])
             .moved((&engine, None), (6, 8))
             .is_err());
+    }
+
+    /// A body a compile reuses and one it lowers afresh share one list of
+    /// the declarations their source's names reach, the interface's, never
+    /// a copy each; and a later compile whose names reach a declaration
+    /// otherwise names it in the miss (D1167.1, #2698).
+    #[test]
+    fn a_reused_body_and_a_fresh_one_share_their_lookups_and_a_miss_names_the_declaration() {
+        let engine = rawr_runtime::Engine::new();
+        let resolve = |text: &str| {
+            let program =
+                rawr_resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
+                    .unwrap();
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+            let models = super::Models::new(
+                &program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
+            (program, models)
+        };
+        let text = |level: &str| {
+            format!(
+                "struct Tone {{ level: {level} }}\n\
+                 fn f(tone: Tone) {{ let _ = tone.level; }}\n\
+                 fn g(tone: Tone) {{ let _ = tone.level; }}\n\
+                 fn main() {{}}\n"
+            )
+        };
+        let mut lowerings = super::Lowerings::new();
+        // The lookups `f`'s and `g`'s bodies read in one compile: each
+        // reused when the lowerings keep it under its key, and lowered
+        // afresh when it is `fresh`, whose text is another.
+        let mut compile = |(program, models): &(rawr_resolve::Program, super::Models),
+                           fresh: &str| {
+            let source = program.source().entry();
+            let mut session = super::Session::open(
+                &engine,
+                &mut lowerings,
+                program,
+                models,
+                None,
+                rawr_runtime::OptimizationLevel::default(),
+            );
+            let part = session.key(super::Part::Bodies, source, program, &[]);
+            let mut reached = Vec::new();
+            for name in ["f", "g"] {
+                let (shell, definition) = program
+                    .items()
+                    .iter()
+                    .find_map(|shell| match (&shell.key, &shell.kind) {
+                        (Some(key), rawr_resolve::item::Kind::Function(definition))
+                            if key.name() == name =>
+                        {
+                            Some((shell, definition))
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                let body = crate::entry::Body::Function(shell, definition);
+                let text = if name == fresh { "again" } else { "kept" };
+                let key = session
+                    .body_key(part, &[0; 32], body, text, None)
+                    .expect("a session that keeps lowerings keys each body");
+                let reused = session
+                    .reuse_body(&key, models)
+                    .map(|kept| Arc::clone(&kept.reached));
+                let was_reused = reused.is_some();
+                let list = reused.unwrap_or_else(|| {
+                    let digest = key.digest;
+                    let lowered = placed(rawr_runtime::Span::NONE, Vec::new()).lowered[0].clone();
+                    session.keep_body(
+                        Some(key),
+                        &lowered,
+                        &[],
+                        &BTreeSet::new(),
+                        Outside::new(Vec::new(), Vec::new()),
+                    );
+                    Arc::clone(&session.bodies[&digest].1.reached)
+                });
+                reached.push((was_reused, list));
+            }
+            session.succeeded();
+            reached
+        };
+        let first = resolve(&text("i32"));
+        let made = compile(&first, "");
+        assert!(format!("{:?}", made[0].1).contains("Tone"), "{made:#?}");
+        let again = compile(&first, "g");
+        assert_eq!(
+            (again[0].0, again[1].0),
+            (true, false),
+            "f is reused, g lowered"
+        );
+        assert!(
+            Arc::ptr_eq(&again[0].1, &again[1].1),
+            "the reused body and the fresh one share one list"
+        );
+        let wider = resolve(&text("i64"));
+        let mut session = super::Session::open(
+            &engine,
+            &mut lowerings,
+            &wider.0,
+            &wider.1,
+            None,
+            rawr_runtime::OptimizationLevel::default(),
+        );
+        let miss = session
+            .changed(super::Site::Source(wider.0.source().entry()), &again[0].1)
+            .expect("a declaration it reads changed");
+        assert!(miss.contains("Tone"), "{miss}");
+        session.succeeded();
     }
 
     #[test]
@@ -3752,7 +3872,7 @@ mod tests {
                 outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
                 looked: Box::default(),
                 origins: super::Origins::default(),
-                reached: Box::default(),
+                reached: Arc::default(),
             },
         );
         assert!(checks.reuse((&program, source), key, &models).is_some());

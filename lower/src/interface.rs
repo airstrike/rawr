@@ -85,6 +85,7 @@ use rawr_runtime::{Engine, ImmutableString, Position, Span};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::{Arc, OnceLock};
 
 /// What each source's lowering reads of the program, the other sources'
 /// bodies aside.
@@ -155,6 +156,86 @@ struct Reads {
     /// Each function of a crate-source module by its source and its
     /// body, with its number (`Site::Item`).
     places: BTreeMap<(source::Id, Span), usize>,
+    /// Each walk's lookups as each reader reads them, made once asked.
+    lists: Lists,
+}
+
+/// Each walk's lookups for each reader (`Interface::reached_at`), made
+/// the first time one is asked and shared from then on: by each reveal
+/// pass and round, the lowering session, its kept bodies and the writer
+/// (#2698). A list is what its walk and its declarations' digests make,
+/// so a round that keeps both keeps it (`Lists::carried`).
+#[derive(Default)]
+struct Lists {
+    /// By each source's index.
+    sources: Box<[WalkLists]>,
+    /// By each crate-source module's function's number.
+    items: Box<[WalkLists]>,
+}
+
+/// One walk's list for each reader, by `Reader::slot` (`Lists`).
+type WalkLists = [OnceLock<Arc<[Lookup]>>; 2];
+
+impl Lists {
+    /// No list yet of each walk of `walked`.
+    fn new(walked: &Walks) -> Self {
+        let empty = |count: usize| {
+            std::iter::repeat_with(Default::default)
+                .take(count)
+                .collect()
+        };
+        Self {
+            sources: empty(walked.sources.len()),
+            items: empty(walked.items.len()),
+        }
+    }
+
+    /// The lists of `walked` that read no declaration `changed` marks:
+    /// each lists what it listed, since its walk and the digests of what
+    /// it reaches are as they were.
+    fn carried(&self, walked: &Walks, changed: &[bool]) -> Self {
+        let carried = Self::new(walked);
+        let reads_changed = |reached: &Reached| {
+            reached.0.iter().any(|entry| {
+                changed
+                    .get(Reached::split(*entry).0)
+                    .copied()
+                    .unwrap_or(true)
+            })
+        };
+        let walks = walked
+            .sources
+            .iter()
+            .zip(&self.sources)
+            .zip(&carried.sources);
+        let items = walked.items.iter().zip(&self.items).zip(&carried.items);
+        for (((lowering, reveal), was), now) in walks.chain(items) {
+            for (reader, walk) in [(Reader::Lowering, lowering), (Reader::Reveal, reveal)] {
+                let slot = reader.slot();
+                if let Some(list) = was[slot].get()
+                    && !reads_changed(walk)
+                {
+                    let _ = now[slot].set(Arc::clone(list));
+                }
+            }
+        }
+        carried
+    }
+}
+
+/// A memo is no part of what an interface reads.
+#[cfg(any(test, feature = "test-fixtures"))]
+impl PartialEq for Lists {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl std::fmt::Debug for Lists {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Lists")
+    }
 }
 
 /// One declaration as a lowering reads it (`Reads`).
@@ -167,8 +248,8 @@ struct Readable {
     /// As reveal's reading of a body outside its module reads it, when
     /// that is another.
     outside: Option<[u8; 32]>,
-    /// What a miss calls it (`Lookup`).
-    label: Box<str>,
+    /// What a miss calls it (`Lookup`), shared by each lookup of it.
+    label: Arc<str>,
 }
 
 /// A lookup a lowering's names made, with its answer: a declaration they
@@ -177,7 +258,7 @@ struct Readable {
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(super) struct Lookup {
     digest: [u8; 32],
-    label: Box<str>,
+    label: Arc<str>,
 }
 
 impl Lookup {
@@ -195,6 +276,10 @@ impl Lookup {
     /// it read that changed or is gone, or one it reaches now that it
     /// didn't; `None` when it reads each as it did.
     pub(super) fn changed(kept: &[Self], now: &[Self]) -> Option<String> {
+        // One list shared is read the same.
+        if std::ptr::eq(kept, now) {
+            return None;
+        }
         let same = kept.len() == now.len()
             && kept
                 .iter()
@@ -242,28 +327,43 @@ impl Interface {
 
     /// Each declaration `source`'s lowering reaches by name, as it reads
     /// it, in the order of their digests (D1167.2).
-    pub(super) fn reached(&self, source: source::Id) -> Box<[Lookup]> {
-        self.lookups(source, Reader::Lowering)
+    pub(super) fn reached(&self, source: source::Id) -> Arc<[Lookup]> {
+        self.lookups(Site::Source(source), Reader::Lowering)
     }
 
     /// Each declaration the names of `source`'s bodies reach, as reveal's
     /// reading of a body reads them, in the order of their digests
     /// (D1167.2).
-    pub(super) fn revealed_reached(&self, source: source::Id) -> Box<[Lookup]> {
-        self.lookups(source, Reader::Reveal)
+    pub(super) fn revealed_reached(&self, source: source::Id) -> Arc<[Lookup]> {
+        self.lookups(Site::Source(source), Reader::Reveal)
     }
 
-    /// Each declaration `source`'s walk for `reader` reached, as `reader`
-    /// reads it (`Declarations::read`), in the order of their digests.
-    fn lookups(&self, source: source::Id, reader: Reader) -> Box<[Lookup]> {
-        self.walk_lookups(self.reads.walked.sources.get(source.index()), reader)
+    /// Each declaration `site`'s walk for `reader` reached, as `reader`
+    /// reads it (`Declarations::read`), in the order of their digests:
+    /// made once, and shared by each that asks for it (`Lists`).
+    fn lookups(&self, site: Site, reader: Reader) -> Arc<[Lookup]> {
+        let (walks, lists) = match site {
+            Site::Source(source) => (
+                self.reads.walked.sources.get(source.index()),
+                self.reads.lists.sources.get(source.index()),
+            ),
+            Site::Item(item) => (
+                self.reads.walked.items.get(item),
+                self.reads.lists.items.get(item),
+            ),
+        };
+        let make = || self.walk_lookups(walks, reader);
+        match lists {
+            Some(lists) => Arc::clone(lists[reader.slot()].get_or_init(make)),
+            None => make(),
+        }
     }
 
     /// Each declaration `walks`, a source's or an item's, reached for
     /// `reader`, as `reader` reads it, in the order of their digests.
-    fn walk_lookups(&self, walks: Option<&(Reached, Reached)>, reader: Reader) -> Box<[Lookup]> {
+    fn walk_lookups(&self, walks: Option<&(Reached, Reached)>, reader: Reader) -> Arc<[Lookup]> {
         let Some((lowering, reveal)) = walks else {
-            return Box::default();
+            return Arc::default();
         };
         let walk = match reader {
             Reader::Lowering => lowering,
@@ -281,7 +381,7 @@ impl Interface {
                 };
                 Lookup {
                     digest: other.filter(|_| unseen).unwrap_or(read.lowering),
-                    label: read.label.clone(),
+                    label: Arc::clone(&read.label),
                 }
             })
             .collect::<Vec<_>>();
@@ -395,23 +495,13 @@ impl Interface {
     }
 
     /// [`Self::reached`] of `place`.
-    pub(super) fn reached_at(&self, site: Site) -> Box<[Lookup]> {
-        match site {
-            Site::Source(source) => self.reached(source),
-            Site::Item(item) => {
-                self.walk_lookups(self.reads.walked.items.get(item), Reader::Lowering)
-            }
-        }
+    pub(super) fn reached_at(&self, site: Site) -> Arc<[Lookup]> {
+        self.lookups(site, Reader::Lowering)
     }
 
     /// [`Self::revealed_reached`] of `place`.
-    pub(super) fn revealed_reached_at(&self, site: Site) -> Box<[Lookup]> {
-        match site {
-            Site::Source(source) => self.revealed_reached(source),
-            Site::Item(item) => {
-                self.walk_lookups(self.reads.walked.items.get(item), Reader::Reveal)
-            }
-        }
+    pub(super) fn revealed_reached_at(&self, site: Site) -> Arc<[Lookup]> {
+        self.lookups(site, Reader::Reveal)
     }
 
     /// What each source's lowering reads of `program`; `None` when it
@@ -863,9 +953,10 @@ impl Base {
                     lowering: declaration.digest.lowering,
                     lowered: declaration.digest.lowered,
                     outside: declaration.digest.outside,
-                    label: declaration.label.clone(),
+                    label: Arc::from(&*declaration.label),
                 })
                 .collect(),
+            lists: Lists::new(&walked),
             walked: walked.clone(),
             places,
         });
@@ -1044,19 +1135,31 @@ impl Base {
             })
             .collect();
         remembered.sums = Some(sums);
+        let declarations = self
+            .reads
+            .declarations
+            .iter()
+            .zip(&digests)
+            .map(|(read, digest)| Readable {
+                lowering: digest.lowering,
+                lowered: digest.lowered,
+                outside: digest.outside,
+                label: Arc::clone(&read.label),
+            })
+            .collect::<Box<[_]>>();
+        // A walk none of whose declarations changed keeps its lists.
+        let changed = self
+            .reads
+            .declarations
+            .iter()
+            .zip(&declarations)
+            .map(|(was, now)| {
+                (was.lowering, was.lowered, was.outside) != (now.lowering, now.lowered, now.outside)
+            })
+            .collect::<Vec<_>>();
         let reads = rawr_runtime::Shared::new(Reads {
-            declarations: self
-                .reads
-                .declarations
-                .iter()
-                .zip(&digests)
-                .map(|(read, digest)| Readable {
-                    lowering: digest.lowering,
-                    lowered: digest.lowered,
-                    outside: digest.outside,
-                    label: read.label.clone(),
-                })
-                .collect(),
+            lists: self.reads.lists.carried(walked, &changed),
+            declarations,
             walked: walked.clone(),
             places: self.reads.places.clone(),
         });
@@ -1710,6 +1813,16 @@ enum Reader {
     Lowering,
     /// Reveal's reading of a body (`Digest::revealed`).
     Reveal,
+}
+
+impl Reader {
+    /// Where a walk's list for this reader is among its lists (`Lists`).
+    const fn slot(self) -> usize {
+        match self {
+            Self::Lowering => 0,
+            Self::Reveal => 1,
+        }
+    }
 }
 
 /// Write each of `held` into `written`: a template's key alone, its
@@ -6006,6 +6119,13 @@ mod tests {
                 program.reveal_output(*member, hidden.clone());
             }
             kept.reveal(&engine, &program, &kept.instances.clone(), &revealed);
+            // Each walk's lists made before the round, which it keeps
+            // where they read as they did (`Lists::carried`).
+            let sources = (0..program.source().texts().count()).map(source::Id::from_index);
+            let made = base.finish(&program, &kept.instances).unwrap();
+            for source in sources.clone() {
+                let _ = (made.reached(source), made.revealed_reached(source));
+            }
             let updated = base
                 .revealed(
                     (&engine, None),
@@ -6034,6 +6154,14 @@ mod tests {
                 "the outputs are read"
             );
             assert_eq!(finished(&updated, &kept), finished(&anew, &fresh));
+            let (carried, read) = (finished(&updated, &kept), finished(&anew, &fresh));
+            for source in sources {
+                assert_eq!(carried.reached(source), read.reached(source));
+                assert_eq!(
+                    carried.revealed_reached(source),
+                    read.revealed_reached(source)
+                );
+            }
             assert_eq!(updated.digested.digests, anew.digested.digests);
             assert_eq!(updated.digested.residual, anew.digested.residual);
             base = updated;

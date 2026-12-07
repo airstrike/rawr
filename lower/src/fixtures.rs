@@ -528,7 +528,7 @@ pub struct Keys(std::collections::BTreeMap<String, Read>);
 #[cfg(feature = "rust-import")]
 type Read = (
     [super::parts::Parts; 3],
-    [Box<[super::interface::Lookup]>; 2],
+    [std::sync::Arc<[super::interface::Lookup]>; 2],
 );
 
 #[cfg(feature = "rust-import")]
