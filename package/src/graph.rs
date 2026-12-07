@@ -2205,7 +2205,35 @@ impl<'a> Builder<'a> {
                 // so a crate type a live value holds stays in the
                 // generation when the program stops naming it (D1165.1).
                 let carried = self.carried.cloned().unwrap_or_default();
-                let seeds = super::crate_source::seeds_carrying(&records, &items, &carried);
+                let mut seeds = super::crate_source::seeds_carrying(&records, &items, &carried);
+                // A runner's compile opens each crate type its program's
+                // calls first use, which its build holds no native type
+                // for, as it loads, from what the calls read rather than by
+                // a round that fails at them (D1187.5). A check, which has
+                // no running build to be resident in, finds them by its
+                // rounds.
+                if self.snapshot.is_some() {
+                    let called = program_sources(&self.sources, name)
+                        .flat_map(|source| {
+                            super::rust::called_crate_paths(source.text(), |first| {
+                                dependencies
+                                    .iter()
+                                    .any(|dependency| dependency.alias.as_str() == first)
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let first = super::crate_source::interpreted::first_used_types(
+                        &program,
+                        &called,
+                        self.engine.host_registry(),
+                        super::crate_source::interpreted::indexes,
+                    );
+                    for seed in first {
+                        if !seeds.contains(&seed) {
+                            seeds.push(seed);
+                        }
+                    }
+                }
                 failed = super::crate_source::failed_in(&records);
                 let modules = super::crate_source::modules_of(&seeds);
                 self.packages[package.0].crate_source_records =

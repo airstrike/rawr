@@ -446,30 +446,33 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             Some(member) => Root::Member(member.bytes.clone()),
             None => Root::Function(&item.canonical.name),
         };
-        let declares = Closure::of(&text, root, |sibling| {
+        // A type of the module the running build doesn't hold is the
+        // program's once the compile's load opened it, as a first use found
+        // from its signatures opens it (`first_used_types`, D1187.5).
+        let closure = Closure::of(&text, root, |sibling| {
             let at = format!("{}::{}", module.join("::"), sibling.name);
             match sibling.kind {
                 Sibling::Function => {
                     !holds_value(&at, self.registry)
                         && !declares_function(program, &module, sibling.name)
                 }
-                Sibling::Type => !resident_type(&at, self.registry),
+                Sibling::Type => {
+                    !resident_type(&at, self.registry)
+                        && !declares_type(program, &module, sibling.name)
+                }
             }
         });
-        let declares = match declares {
-            Closure::Functions(declares) => declares,
-            Closure::Type(name) => {
-                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-                    eprintln!(
-                        "rawr: `{}` names `{name}`, a type of its module the running build \
-                         doesn't hold, which no piece declares: a round opens its module",
-                        path.join("::")
-                    );
-                }
-                return None;
+        if let Some(name) = closure.types.first() {
+            if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                eprintln!(
+                    "rawr: `{}` names `{name}`, a type of its module the running build \
+                     doesn't hold, which no piece declares: a round opens its module",
+                    path.join("::")
+                );
             }
-        };
-        let mut piece = piece(&text, &module, &declares);
+            return None;
+        }
+        let mut piece = piece(&text, &module, &closure.functions);
         if let Some(member) = member {
             piece.push('\n');
             piece.push_str(&member.function);
@@ -511,11 +514,14 @@ fn piece(text: &str, module: &[String], declares: &BTreeSet<&str>) -> String {
 /// includes a seed's unheld callees. A bare call of such a sibling would
 /// otherwise resolve through the module's glob to what the build holds
 /// there, as a crate macro of the same name.
-enum Closure<'t> {
-    Functions(BTreeSet<&'t str>),
-    /// A type of the module a body or signature names that the piece must
-    /// hold, which no piece declares (D1187.5): a round opens the module.
-    Type(&'t str),
+struct Closure<'t> {
+    tokens: Vec<(rawr_resolve::project::polyglot::Token<'t>, usize)>,
+    functions: BTreeSet<&'t str>,
+    /// Each type of the module a body or signature names that the piece
+    /// must hold, which no piece declares (D1187.5).
+    types: BTreeSet<&'t str>,
+    /// The bytes of each body it read, the root's and each function's.
+    read: Vec<std::ops::Range<usize>>,
 }
 
 /// An item of a piece's crate module a function of the piece names.
@@ -553,22 +559,24 @@ impl<'t> Closure<'t> {
                 .find(|item| item.keyword == "fn" && item.name == Some(name))
                 .map(|item| item.bytes.clone())
         };
-        let mut declares = BTreeSet::new();
+        let mut functions = BTreeSet::new();
+        let mut types = BTreeSet::new();
         let mut pending = Vec::new();
         match root {
             Root::Function(name) => {
-                declares.insert(name);
+                functions.insert(name);
                 pending.extend(function(name));
             }
             Root::Member(bytes) => pending.push(bytes),
         }
+        let mut read = Vec::new();
         while let Some(body) = pending.pop() {
             let words = tokens.iter().filter_map(|(token, at)| match token {
                 Token::Ident(word, _) if body.contains(at) => Some(*word),
                 _ => None,
             });
             for word in words {
-                if declares.contains(word) {
+                if functions.contains(word) || types.contains(word) {
                     continue;
                 }
                 let Some(kind) = items
@@ -587,15 +595,72 @@ impl<'t> Closure<'t> {
                 }
                 match kind {
                     Sibling::Function => {
-                        declares.insert(word);
+                        functions.insert(word);
                         pending.extend(function(word));
                     }
-                    Sibling::Type => return Self::Type(word),
+                    Sibling::Type => {
+                        types.insert(word);
+                    }
                 }
             }
+            read.push(body);
         }
-        Self::Functions(declares)
+        Self {
+            tokens,
+            functions,
+            types,
+            read,
+        }
     }
+
+    /// Each path the bodies it read write that names a type, by its
+    /// segments: `Boxed::new` and `Pair`, a segment of each starting upper
+    /// case, as a type's name does.
+    fn type_paths(&self) -> Vec<Vec<String>> {
+        type_paths(&self.tokens, &self.read)
+    }
+}
+
+/// Each path `tokens` write inside one of `read`'s byte ranges that names
+/// a type, by its segments ([`Closure::type_paths`]).
+fn type_paths(
+    tokens: &[(rawr_resolve::project::polyglot::Token<'_>, usize)],
+    read: &[std::ops::Range<usize>],
+) -> Vec<Vec<String>> {
+    use rawr_resolve::project::polyglot::Token;
+    let mut paths = BTreeSet::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let (Token::Ident(first, _), at) = &tokens[index] else {
+            index += 1;
+            continue;
+        };
+        if !read.iter().any(|bytes| bytes.contains(at)) {
+            index += 1;
+            continue;
+        }
+        let mut path = vec![(*first).to_owned()];
+        index += 1;
+        while let (
+            Some((Token::Punct(b':'), _)),
+            Some((Token::Punct(b':'), _)),
+            Some((Token::Ident(next, _), _)),
+        ) = (
+            tokens.get(index),
+            tokens.get(index + 1),
+            tokens.get(index + 2),
+        ) {
+            path.push((*next).to_owned());
+            index += 3;
+        }
+        if path
+            .iter()
+            .any(|segment| segment.starts_with(|first: char| first.is_ascii_uppercase()))
+        {
+            paths.insert(path);
+        }
+    }
+    paths.into_iter().collect()
 }
 
 /// Whether `registry`, the build's, holds a value at `path`, a function a
@@ -612,13 +677,174 @@ fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
 /// the crate module at `module`, as an opened module or an earlier piece
 /// does.
 fn declares_function(program: &rawr_resolve::Program, module: &[String], name: &str) -> bool {
+    declares(program, module, name, |kind| {
+        matches!(kind, rawr_resolve::item::Kind::Function(_))
+    })
+}
+
+/// Whether `program` declares the type `name` in the program module of the
+/// crate module at `module`, as a module its load opened does.
+fn declares_type(program: &rawr_resolve::Program, module: &[String], name: &str) -> bool {
+    declares(program, module, name, |kind| {
+        matches!(
+            kind,
+            rawr_resolve::item::Kind::Struct(_) | rawr_resolve::item::Kind::Enum(_)
+        )
+    })
+}
+
+/// Whether `program` declares an item `name` of a kind `of` takes in the
+/// program module of the crate module at `module`.
+fn declares(
+    program: &rawr_resolve::Program,
+    module: &[String],
+    name: &str,
+    of: impl Fn(&rawr_resolve::item::Kind) -> bool,
+) -> bool {
     let module = rawr_runtime::naming::name(module);
     program.items().iter().any(|shell| {
-        matches!(shell.kind, rawr_resolve::item::Kind::Function(_))
+        of(&shell.kind)
             && shell.key.as_ref().is_some_and(|key| {
                 key.name() == name && matches!(key.modules(), [declared] if *declared == *module)
             })
     })
+}
+
+/// The crate types the program's calls of `called`, its paths to crate
+/// functions and members, first use, each as the seed that opens it and
+/// the program's path to its module: each struct, enum or union that runs
+/// from source and that `registry`, the running build's, holds no native
+/// type for (D1187.5, D1186.2). They are found from what the calls read,
+/// never by failing: the signature of each, the owner of a member, and,
+/// of a generic function the build holds no native code for, which the
+/// compile runs from source, its body and the bodies of the functions of
+/// its module it calls that the build doesn't hold either (`Closure`), as
+/// `twice` builds its module's `Pair`; such a function joins them, as a
+/// round opens both. The load opens each beside the seeds its records
+/// hold, so the type is the program's from the compile's resolution on,
+/// and no round grows it. A type only a body of another function's module
+/// reaches stays a round's (D1187.5).
+pub(crate) fn first_used_types(
+    program: &Program,
+    called: &[Vec<String>],
+    registry: &rawr_runtime::host::Registry,
+    store: impl FnOnce() -> Option<PathBuf>,
+) -> Vec<(String, Box<[ImmutableString]>)> {
+    if called.is_empty() {
+        return Vec::new();
+    }
+    let Some(configuration) = program.configuration(store()) else {
+        return Vec::new();
+    };
+    let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
+    let mut found = Vec::<(String, Box<[ImmutableString]>)>::new();
+    // Whether `ty`, which the call of `path` reads, is first used.
+    let consider =
+        |found: &mut Vec<(String, Box<[ImmutableString]>)>, ty: &Fetched, path: &[String]| {
+            if !ty.from_source {
+                return false;
+            }
+            let spelled = path
+                .iter()
+                .take(1)
+                .chain(&ty.canonical.module)
+                .chain(std::iter::once(&ty.canonical.name))
+                .cloned()
+                .collect::<Vec<_>>();
+            let module = configuration.module_path(ty, &spelled);
+            if resident_type(
+                &format!("{}::{}", module.join("::"), ty.canonical.name),
+                registry,
+            ) {
+                return false;
+            }
+            let seed = super::seed(
+                &ty.canonical.package,
+                &ty.canonical.module,
+                &ty.canonical.name,
+            );
+            if found.iter().any(|(known, _)| *known == seed) {
+                return true;
+            }
+            if verbose {
+                eprintln!(
+                "rawr: crate type {}::{} is first used by the program's call of {}: from source \
+                 in this compile",
+                module.join("::"),
+                ty.canonical.name,
+                path.join("::")
+            );
+            }
+            found.push((
+                seed,
+                module.into_iter().map(ImmutableString::from).collect(),
+            ));
+            true
+        };
+    for path in called {
+        let Some(item) = configuration
+            .item(path, Namespace::Value)
+            .filter(|item| item.kind == super::index::package::Kind::Fn)
+        else {
+            continue;
+        };
+        let Some(text) = configuration.text(&item) else {
+            continue;
+        };
+        let module = configuration.module_path(&item, path);
+        let held = |at: &str| holds_value(at, registry);
+        let own = format!("{}::{}", module.join("::"), item.canonical.name);
+        let runs_from_source =
+            item.impl_.is_none() && item.from_source && !held(&path.join("::")) && !held(&own);
+        let written = match item.impl_ {
+            None if runs_from_source => Closure::of(
+                &text,
+                Root::Function(&item.canonical.name),
+                |sibling| match sibling.kind {
+                    Sibling::Function => !held(&format!("{}::{}", module.join("::"), sibling.name)),
+                    Sibling::Type => false,
+                },
+            )
+            .type_paths(),
+            _ => signature_paths(&text, item.bytes.clone()),
+        };
+        // A member's owner, which the call names.
+        if item.impl_.is_some()
+            && let Some((_, owner)) = path.split_last()
+            && let Some(owner) = configuration.item(owner, Namespace::Type)
+        {
+            consider(&mut found, &owner, path);
+        }
+        let mut first = false;
+        for written in written {
+            if let Some(ty) = configuration.type_in(&item, &written) {
+                first |= consider(&mut found, &ty, path);
+            }
+        }
+        // A function the compile runs from source whose reads first use a
+        // type joins the load with it, as a round opens both: its module's
+        // `crate::` and `super::` paths resolve once the module is open.
+        if runs_from_source && first {
+            let canonical = &item.canonical;
+            let seed = super::seed(&canonical.package, &canonical.module, &canonical.name);
+            if !found.iter().any(|(known, _)| *known == seed) {
+                found.push((seed, module.iter().map(ImmutableString::from).collect()));
+            }
+        }
+    }
+    found
+}
+
+/// Each path that names a type in the signature of the function at
+/// `bytes` of `text`, up to its body ([`type_paths`]).
+fn signature_paths(text: &str, bytes: std::ops::Range<usize>) -> Vec<Vec<String>> {
+    use rawr_resolve::project::polyglot::Token;
+    let tokens = rawr_resolve::project::polyglot::placed(text);
+    let end = tokens
+        .iter()
+        .find(|(token, at)| bytes.contains(at) && *token == Token::Punct(b'{'))
+        .map_or(bytes.end, |(_, at)| *at);
+    type_paths(&tokens, std::slice::from_ref(&(bytes.start..end)))
 }
 
 /// Each of `called`, the program's paths to the crate functions its own

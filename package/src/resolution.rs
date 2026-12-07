@@ -1950,6 +1950,22 @@ impl<'a> Resolver<'a> {
         assembled
     }
 
+    /// Whether the program module `redirected`, a path `crate_source_path`
+    /// gave, names through, declares the item it names there.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn declares_redirected(&self, context: &Context, redirected: &[ImmutableString]) -> bool {
+        let [_, module, name] = redirected else {
+            return true;
+        };
+        self.tables
+            .declaration(&Address {
+                package: self.tables.package_name(context.package).into(),
+                modules: Box::new([module.clone()]),
+                name: name.clone(),
+            })
+            .is_some()
+    }
+
     /// Whether `path`, of the unit `context`, names a crate's generic function the crates' index
     /// holds, which no facade holds an item at and no program module of
     /// its crate module declares (D1186.2). Asking reads the program
@@ -1958,7 +1974,10 @@ impl<'a> Resolver<'a> {
     fn crate_source_function(&self, context: &Context, path: &[ImmutableString]) -> bool {
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         {
-            self.crate_source_path(context, path).is_none()
+            // A program module its load opened for other items, as for a
+            // type a call first uses (D1187.5), declares no more than they.
+            self.crate_source_path(context, path)
+                .is_none_or(|redirected| !self.declares_redirected(context, &redirected))
                 && path.len() > 1
                 && self.tables.reaches(&path[0])
                 && self.host.entry(&path.join("::")).is_none()

@@ -105,6 +105,19 @@ impl Configuration {
         path[..path.len().saturating_sub(own)].to_vec()
     }
 
+    /// The crate type `path`, written in the module that defines `from`,
+    /// names, or whose member it names: `Container` and `Container::new`
+    /// in iced_widget's `helpers`, through its `use`s (D1187.5). `None`
+    /// when it names no struct, enum or union.
+    pub(crate) fn type_in(&self, from: &Fetched, path: &[String]) -> Option<Fetched> {
+        let item = match self.crates.resolve(from.module, path, Namespace::Type)? {
+            Resolved::Item(item) | Resolved::Member(item, _) => item,
+            Resolved::Module(_) => return None,
+        };
+        self.of_item(item)
+            .filter(|found| matches!(found.kind, Kind::Struct | Kind::Enum | Kind::Union))
+    }
+
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {
         let through = self
             .crates

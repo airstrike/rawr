@@ -824,6 +824,21 @@ fn app_crate_path<'a>(
 
 /// Where `text` first calls a function named `name`: the name, then `(`
 /// or a turbofish, as a word of its own.
+/// Each path `text`, a program source, calls into a crate `declares` names
+/// by its first segment, by its segments: what `seed::paths` finds there
+/// whose last segment is called (D1187.5).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn called_crate_paths(text: &str, declares: impl Fn(&str) -> bool) -> Vec<Vec<String>> {
+    seed::paths(text)
+        .into_iter()
+        .filter(|path| {
+            path.len() >= 2
+                && declares(&path[0])
+                && call_of(text, path.last().map_or("", String::as_str)).is_some()
+        })
+        .collect()
+}
+
 fn call_of(text: &str, name: &str) -> Option<usize> {
     if name.is_empty() {
         return None;
