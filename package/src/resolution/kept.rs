@@ -1488,6 +1488,113 @@ pub fn outline(circle: &Circle) -> f64 {
         );
     }
 
+    /// A path through a `use` of its own crate's module that a
+    /// crate-source module writes through `super`, `crate` or `self` finds
+    /// that `use` (`Resolver::path_import`): the module's address starts
+    /// after the program's `crate`, never at it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_crate_source_path_through_its_parents_use_finds_the_use() {
+        use crate::crate_source::{keep_in, program_item, program_items, Cause};
+        use rawr_runtime::ImmutableString;
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/graph-tests")
+            .join(format!("crate-source-use-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let main = "// rawr\nfn helper() -> (i32, i32) { parts::shapes::inner::twice(1) }\n\
+                    fn main() { println!(\"{:?}\", helper()); }\n";
+        let files = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\nparts = { path = \"parts\" }\n\n[workspace]\n",
+            ),
+            ("src/main.rs", main),
+            (
+                "parts/Cargo.toml",
+                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("parts/src/lib.rs", "pub mod shapes;\n"),
+            (
+                "parts/src/shapes.rs",
+                "pub mod inner;\nuse self::base as again;\n\
+                 pub fn base<T: Clone>(value: T) -> T { value }\n",
+            ),
+            (
+                "parts/src/shapes/inner.rs",
+                "use super::again;\n\
+                 pub fn twice<T: Clone>(value: T) -> (T, T) { (again(value.clone()), value) }\n",
+            ),
+        ];
+        for (path, text) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let root = std::fs::canonicalize(root).unwrap();
+        let entry = root.join("src/main.rs");
+        // A check found that `helper`'s call runs `twice` from source, and
+        // `twice` runs `base` from source.
+        let rawr = rawr_location::rawr_directory_here(&root);
+        let helper = program_item(&entry, main, main.find("twice").unwrap()).unwrap();
+        let shapes = ["parts", "shapes"].map(ImmutableString::from);
+        let inner = ["parts", "shapes", "inner"].map(ImmutableString::from);
+        assert!(keep_in(
+            &rawr,
+            &program_items([(entry.as_path(), main)].into_iter()),
+            &Cause::Item(helper),
+            &[
+                (inner.into(), "parts|shapes|inner|twice".to_owned()),
+                (shapes.into(), "parts|shapes|base".to_owned()),
+            ],
+        ));
+        let mut engine = Engine::new();
+        let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
+        let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
+        for module in [
+            "shapes",
+            "shapes::inner",
+            "__rawr_registry",
+            "__rawr_registry::shapes",
+            "__rawr_registry::shapes::inner",
+        ] {
+            parts.module(module).unwrap();
+        }
+        engine
+            .register_host_facade(parts.finish().unwrap())
+            .unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+        let graph = crate::Graph::load(&engine, &target, &mut answers).unwrap();
+        let mut allocation = rawr_runtime::host::TestImportAllocation::default();
+        let native = graph.native_capture(&mut allocation).unwrap();
+        let resolver = resolution::Resolver::new(graph, engine.host_registry(), Some(native), None)
+            .unwrap_or_else(|failure| panic!("resolver: {:?}", failure.error));
+        let inner = resolver
+            .units
+            .iter()
+            .find(|unit| {
+                matches!(unit.context.namespace.modules(),
+                    [module] if module.ends_with("__inner"))
+            })
+            .expect("the program holds `inner` as a crate-source module");
+        let path = ["super", "again"].map(ImmutableString::from);
+        let import = resolver
+            .path_import(&inner.context, &path)
+            .expect("`super::again` is the parent's `use`");
+        assert_eq!(
+            import
+                .path
+                .iter()
+                .map(ImmutableString::as_str)
+                .collect::<Vec<_>>(),
+            ["self", "base"]
+        );
+    }
+
     /// An empty facade at `root`.
     fn facade(root: &str) -> rawr_runtime::host::facade::Definition {
         rawr_runtime::host::facade::Builder::new(

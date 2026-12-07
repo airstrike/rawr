@@ -2529,7 +2529,15 @@ impl<'a> Resolver<'a> {
     fn path_import(&self, context: &Context, path: &[ImmutableString]) -> Option<&Export> {
         let (name, prefix) = path.split_last()?;
         let modules = match self.own_crate_module(context, prefix) {
-            Some(own) => own?,
+            // Its own crate's module, by its path from the program's
+            // `crate`, which an address's modules start after.
+            Some(own) => {
+                let own = own?;
+                match own.split_first() {
+                    Some((first, rest)) if first == "crate" => rest.to_vec(),
+                    _ => own,
+                }
+            }
             None => self.local_glob_module(context, prefix)?,
         };
         let address = Address {
