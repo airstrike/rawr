@@ -674,6 +674,10 @@ pub(super) struct Readings<'e> {
     /// The instances this reveal's rounds added (D1165.1), which the
     /// lowerings carry once the compile succeeds.
     added: Vec<super::CarriedInstance>,
+    /// Each carried instance a round of this reveal found listed or
+    /// added, by its place among the carried ones: a later round, whose
+    /// program lists it, doesn't look at it again.
+    listed: BTreeSet<usize>,
 }
 
 /// A source's readings on disk hold each one's own key (`Readings::read`).
@@ -732,13 +736,25 @@ impl<'e> Readings<'e> {
             demand_misses: Misses::new(Family::Demand),
             selection_misses: Misses::new(Family::Selection),
             added: Vec::new(),
+            listed: BTreeSet::new(),
         }
     }
 
     /// The instances the compiler's earlier successful compiles added,
-    /// which this reveal's rounds add again (D1165.1).
-    pub(super) fn carried(&self) -> &[super::CarriedInstance] {
-        self.lowerings.carried()
+    /// which this reveal's rounds add again (D1165.1), each by its place
+    /// among them: those no round of this reveal found listed yet.
+    pub(super) fn carried(&self) -> impl Iterator<Item = (usize, &super::CarriedInstance)> {
+        self.lowerings
+            .carried()
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !self.listed.contains(at))
+    }
+
+    /// Note that the program lists the carried instances at `places`, or
+    /// that this round adds them: no later round looks at them again.
+    pub(super) fn list(&mut self, places: impl IntoIterator<Item = usize>) {
+        self.listed.extend(places);
     }
 
     /// Record the instances a round added (D1165.1).

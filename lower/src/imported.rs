@@ -2472,12 +2472,20 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // added it lowered it at (D1165.1, D1152.2), after the round's own
         // uses, which come first.
         rawr_resolve::steps::next("reveal › instance round: carried instances");
-        let held = Held::of(program);
-        let carried = readings.as_deref().map_or(&[][..], kept::Readings::carried);
-        for carried in carried {
+        // Once one is listed or added, the program lists it in each later
+        // round, which doesn't look at it again, nor at what the program
+        // holds when none is left.
+        let mut held = None;
+        let mut listed_carried = Vec::new();
+        for (at, carried) in readings
+            .as_deref()
+            .into_iter()
+            .flat_map(kept::Readings::carried)
+        {
             let Some(listed) = instances.templates.get(&carried.template) else {
                 continue;
             };
+            let held = held.get_or_insert_with(|| Held::of(program));
             if !carried.types.iter().all(|ty| held.holds(ty)) {
                 continue;
             }
@@ -2491,6 +2499,10 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             if !known {
                 added.push(carried.template.clone(), names, carried.types.to_vec());
             }
+            listed_carried.push(at);
+        }
+        if let Some(readings) = readings.as_deref_mut() {
+            readings.list(listed_carried);
         }
         // One instance is added once, however many uses reach it, in this
         // round or an earlier one: a carried impl function and the impl's
@@ -3269,5 +3281,60 @@ mod tests {
             "a type the program no longer declares"
         );
         assert!(held.holds(&Ty::Unit));
+    }
+
+    /// A carried instance a round of a reveal found listed or added is
+    /// one no later round of that reveal looks at again; the next reveal
+    /// looks at each carried instance again (#2698).
+    #[test]
+    fn a_carried_instance_a_round_listed_is_left_to_the_reveals_later_rounds() {
+        use super::super::ty::Ty;
+        let engine = rawr_runtime::Engine::new();
+        let program = rawr_resolve::resolve(
+            engine
+                .parse_unit("fn pick() {}\nfn take() {}\nfn main() {}\n")
+                .unwrap(),
+            engine.host_registry(),
+        )
+        .unwrap();
+        let key = |name: &str| {
+            program
+                .items()
+                .iter()
+                .find_map(|shell| shell.key.clone().filter(|key| key.name() == name))
+                .unwrap()
+        };
+        let carried = [key("pick"), key("take")].map(|template| super::CarriedInstance {
+            template,
+            types: Box::new([Ty::Unit]),
+        });
+        let mut lowerings = super::super::Lowerings::new();
+        {
+            let mut readings = super::kept::Readings::open(&engine, &mut lowerings);
+            readings.add(carried.iter().cloned());
+            readings.succeeded();
+        }
+        lowerings.carry();
+        let looked = |readings: &super::kept::Readings<'_>| {
+            readings
+                .carried()
+                .map(|(at, instance)| (at, instance.template.name().to_string()))
+                .collect::<Vec<_>>()
+        };
+        let mut readings = super::kept::Readings::open(&engine, &mut lowerings);
+        assert_eq!(looked(&readings), [(0, "pick".into()), (1, "take".into())]);
+        readings.list([0]);
+        assert_eq!(
+            looked(&readings),
+            [(1, "take".into())],
+            "a later round looks only at the one no round listed"
+        );
+        drop(readings);
+        let readings = super::kept::Readings::open(&engine, &mut lowerings);
+        assert_eq!(
+            looked(&readings).len(),
+            2,
+            "the next reveal looks at each again"
+        );
     }
 }
