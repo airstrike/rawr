@@ -1149,7 +1149,7 @@ impl Native {
 /// reads (`every`); `None` when it can't write.
 fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v15");
+    written.0.update(b"rawr.lowering.interface/v16");
     write(&mut written).ok()?;
     Some(written.0.finalize().into())
 }
@@ -1215,15 +1215,7 @@ fn every(
         }
         Ok(())
     })?;
-    let crates = section(|written| {
-        write!(
-            written,
-            "{:?}|{:?}|{:?}",
-            program.package(),
-            program.entry_crate(),
-            program.crates(),
-        )
-    })?;
+    let crates = section(|written| write_crates(written, program))?;
     // The `IndexMut` bodies, which a body's lowering reads with their
     // places: at those places.
     let index_mut = section(|written| write!(written, "{:?}", models.index_mut))?;
@@ -1236,6 +1228,43 @@ fn every(
             .with(Input::Crates, crates)
             .with(Input::IndexMut, index_mut),
     )
+}
+
+/// Write what identifies `program`'s package and crates: its package, its
+/// entry crate, the project it is built in and the dependencies its
+/// manifest names. Not the program's hidden dependencies on the crates
+/// whose modules run from source (`__rawr_source_<crate>`), which a growth
+/// round adds with the modules it makes: only those modules' texts name
+/// them, and each is there while a module that names it is, so a round
+/// that makes more modules keeps what every source reads (#2698).
+fn write_crates(written: &mut Written, program: &Program) -> std::fmt::Result {
+    write_package(
+        written,
+        (program.package(), program.entry_crate()),
+        program.crates(),
+    )
+}
+
+/// [`write_crates`] of the package `package` whose entry crate is
+/// `entry` and whose extern prelude is `crates`.
+fn write_package(
+    written: &mut Written,
+    (package, entry): (&str, Option<&ImmutableString>),
+    crates: Option<&rawr_resolve::extern_prelude::Prelude>,
+) -> std::fmt::Result {
+    write!(written, "{package:?}|{entry:?}|")?;
+    let Some(crates) = crates else {
+        return written.write_str("none|");
+    };
+    write!(written, "{:?}|", crates.project())?;
+    let own = crates
+        .dependencies()
+        .iter()
+        .filter(|dependency| !rawr_runtime::host::path::through_source_dependency(dependency));
+    for dependency in own {
+        write!(written, "{dependency:?}|")?;
+    }
+    Ok(())
 }
 
 /// Which reader a declaration's digest is written for.
@@ -2006,7 +2035,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v7");
+        written.0.update(b"rawr.lowering.walks/v8");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -2023,13 +2052,8 @@ impl<'p> Declarations<'p> {
         for script in program.scripts() {
             let _ = write!(written, "{:?}|{:?}|", script.source(), script.namespace());
         }
-        let _ = write!(
-            written,
-            "{:?}|{:?}|{:?}|",
-            program.crates(),
-            program.own(),
-            native.roots
-        );
+        let _ = write_crates(&mut written, program);
+        let _ = write!(written, "{:?}|{:?}|", program.own(), native.roots);
         let mut names = vec![""; self.declaring.len()];
         for (name, number) in &self.names {
             names[*number] = name;
@@ -4134,6 +4158,37 @@ mod tests {
                 "{indices:?}"
             );
         }
+    }
+
+    /// What every source reads of the package and its crates is the same
+    /// with the program's hidden dependencies on the crates a growth round
+    /// runs from source, and another with a dependency the manifest names
+    /// (#2698).
+    #[test]
+    fn a_hidden_dependency_keeps_what_identifies_the_package_and_crates() {
+        let written = |dependencies: &[&str]| {
+            let dependencies = dependencies
+                .iter()
+                .map(|name| ImmutableString::from(*name))
+                .collect::<Vec<_>>();
+            let crates = rawr_resolve::extern_prelude::Prelude::new(
+                &dependencies,
+                std::path::Path::new("/project"),
+            );
+            let mut written = Written(Sha256::new());
+            super::write_package(&mut written, ("app", None), Some(&crates)).unwrap();
+            <[u8; 32]>::from(written.0.finalize())
+        };
+        let own = written(&["iced"]);
+        assert_eq!(
+            written(&[
+                "iced",
+                "__rawr_source_iced_widget",
+                "__rawr_source_iced_core"
+            ]),
+            own
+        );
+        assert_ne!(written(&["iced", "palette"]), own);
     }
 
     /// What the root's lowering reads of `text`'s program, what an earlier

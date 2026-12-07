@@ -48,6 +48,13 @@ impl Prelude {
             .any(|dependency| dependency.as_str() == name)
     }
 
+    /// The package's dependencies, by the names its code spells them:
+    /// its manifest's, and the program's hidden ones on the crates whose
+    /// modules run from source.
+    pub fn dependencies(&self) -> &[ImmutableString] {
+        &self.dependencies
+    }
+
     /// The project the package is built in.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub fn project(&self) -> &Path {
