@@ -86,12 +86,12 @@ check_fmt() {
 }
 
 check_clippy() {
-    # Clippy over the packages "$@" selects. It compiles the working tree as
-    # a whole, so another agent's unfinished code in a shared checkout can
-    # still fail it. It runs through scripts/cargo.mjs, which records its
-    # units and removes the ones a newer build supersedes (#2314).
+    # Clippy over the packages "$@" selects, in the current directory's tree:
+    # pre-commit runs it in a mirror of the index, pre-push in the checkout.
+    # It runs through scripts/cargo.mjs, which records its units and removes
+    # the ones a newer build supersedes (#2314).
     echo "Running cargo clippy $* ..."
-    if ! node "$(git rev-parse --show-toplevel)/scripts/cargo.mjs" "+$clippy_toolchain" clippy -q "$@" --all-targets -- -D warnings; then
+    if ! node "$PWD/scripts/cargo.mjs" "+$clippy_toolchain" clippy -q "$@" --all-targets -- -D warnings; then
         echo "ERROR: Clippy found issues (D114: fix them; only narrow, named, documented exceptions)."
         return 1
     fi

@@ -22,7 +22,17 @@ fi
 
 selection=$(printf '%s\n' "$staged" | node "$root/scripts/affected.mjs" "+$clippy_toolchain") || exit 1
 if [ -n "$selection" ]; then
+    # Clippy reads what the commit holds, not the working tree: the index is
+    # mirrored into target/hook-tree (unchanged files keep their mtimes, so
+    # the build there stays incremental) and built into its own target, so
+    # another agent's unfinished code in a shared checkout never fails it.
+    tree="$root/target/hook-tree"
+    staging=$(mktemp -d "$root/target/hook-index.XXXXXX") || exit 1
+    git checkout-index -a --prefix="$staging/" || { rm -rf "$staging"; exit 1; }
+    mkdir -p "$tree"
+    rsync -a --checksum --delete --exclude /target "$staging/" "$tree/" || { rm -rf "$staging"; exit 1; }
+    rm -rf "$staging"
     # shellcheck disable=SC2086
-    check_clippy $selection || exit 1
+    (cd "$tree" && CARGO_TARGET_DIR="$root/target/hook" check_clippy $selection) || exit 1
 fi
 exit 0
