@@ -20,6 +20,7 @@ pub struct Gate {
 pub struct Request {
     stamp: Arc<Stamp>,
     revision: Revision,
+    observed: Instant,
 }
 
 /// One watcher-registration checkpoint that can authorize exactly one
@@ -75,6 +76,8 @@ struct Stamp;
 struct Pending {
     revision: Revision,
     deadline: Instant,
+    /// When the first event of the burst this revision ends was observed.
+    observed: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -104,10 +107,13 @@ impl Gate {
     /// Start the newest queued request after its debounce deadline.
     #[must_use]
     pub fn start(&mut self, now: Instant) -> Option<Request> {
-        self.scheduler.start(now).map(|revision| Request {
-            stamp: Arc::clone(&self.stamp),
-            revision,
-        })
+        self.scheduler
+            .start(now)
+            .map(|(revision, observed)| Request {
+                stamp: Arc::clone(&self.stamp),
+                revision,
+                observed,
+            })
     }
 
     /// Observe and start one request in one step. Nonzero debounce still
@@ -196,6 +202,14 @@ impl Gate {
 }
 
 impl Request {
+    /// When the watcher saw the save this request compiles: the first
+    /// event of its burst, which a save's time is counted from, whatever
+    /// work the owner did before it started it.
+    #[must_use]
+    pub const fn observed(&self) -> Instant {
+        self.observed
+    }
+
     /// Pair this exact request with its finished compilation result.
     #[must_use = "the completed candidate retains revision authority"]
     pub fn complete<T>(self, value: T) -> Candidate<T> {
@@ -346,7 +360,16 @@ impl Scheduler {
             self.pending = None;
             return Err(Error::DeadlineOverflow);
         };
-        self.pending = Some(Pending { revision, deadline });
+        // A burst's events, each before the last's deadline, are one save,
+        // seen when its first event was.
+        let observed = self
+            .pending
+            .map_or(now, |pending| pending.observed.min(now));
+        self.pending = Some(Pending {
+            revision,
+            deadline,
+            observed,
+        });
         Ok(revision)
     }
 
@@ -354,7 +377,7 @@ impl Scheduler {
         self.pending.map(|pending| pending.deadline)
     }
 
-    fn start(&mut self, now: Instant) -> Option<Revision> {
+    fn start(&mut self, now: Instant) -> Option<(Revision, Instant)> {
         if self.suspended {
             return None;
         }
@@ -363,7 +386,7 @@ impl Scheduler {
             return None;
         }
         self.pending = None;
-        (self.latest == Some(pending.revision)).then_some(pending.revision)
+        (self.latest == Some(pending.revision)).then_some((pending.revision, pending.observed))
     }
 
     fn is_current(&self, revision: Revision) -> bool {
@@ -432,6 +455,21 @@ mod tests {
         assert_eq!(gate.deadline(), Some(now + Duration::from_millis(75)));
         assert!(gate.start(now).is_none());
         assert!(gate.start(now + Duration::from_millis(75)).is_some());
+    }
+
+    /// A save is seen when the watcher saw its first event, not when the
+    /// owner, free again, starts it: the events of one burst are one save.
+    #[test]
+    fn a_request_is_observed_at_its_bursts_first_event() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::from_millis(75));
+        gate.observe(now).unwrap();
+        gate.observe(now + Duration::from_millis(50)).unwrap();
+        let request = gate.start(now + Duration::from_secs(9)).unwrap();
+        assert_eq!(request.observed(), now);
+        gate.observe(now + Duration::from_secs(10)).unwrap();
+        let next = gate.start(now + Duration::from_secs(11)).unwrap();
+        assert_eq!(next.observed(), now + Duration::from_secs(10));
     }
 
     #[test]
