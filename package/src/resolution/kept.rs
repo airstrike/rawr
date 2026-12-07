@@ -395,15 +395,24 @@ impl Resolutions {
     /// Read what the last passes read of the unit `source`, whose
     /// resolution gave `shells`, when one of its resolutions was made or
     /// bound again this compile: its stamping compares it with what they
-    /// read when it was last stamped.
-    pub(super) fn read_header(&mut self, source: source::Id, shells: &[item::Shell]) {
+    /// read when it was last stamped. `names` holds the sources' names it
+    /// is written with, which the first unit read of a pass names and the
+    /// rest share.
+    pub(super) fn read_header(
+        &mut self,
+        source: source::Id,
+        shells: &[item::Shell],
+        names: &mut Option<std::rc::Rc<[Box<str>]>>,
+    ) {
         let identity = self.identity(source);
         let unstamped = self
             .units
             .get(&identity)
             .is_none_or(|unit| unit.stamp.is_none());
         if unstamped {
-            let names = self.identities().sources().names();
+            let names = names
+                .get_or_insert_with(|| self.identities().sources().names())
+                .clone();
             self.headers.insert(identity, header(shells, names));
         }
     }

@@ -1498,6 +1498,10 @@ impl<'a> Resolver<'a> {
         // written in (D869).
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         let mut root_types = None;
+        // The sources' names each unit's header is written with, once for
+        // every unit rather than once per unit (`kept::Resolutions::
+        // read_header`, #2698).
+        let mut names = None;
         for Unit {
             context,
             parsed,
@@ -1588,7 +1592,7 @@ impl<'a> Resolver<'a> {
             };
             if let Some(kept) = self.kept {
                 kept.borrow_mut()
-                    .read_header(context.source, &resolved.shells);
+                    .read_header(context.source, &resolved.shells, &mut names);
             }
             around.extend(resolved.around);
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
