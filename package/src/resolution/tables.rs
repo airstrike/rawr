@@ -377,6 +377,22 @@ impl Reads {
     }
 }
 
+#[cfg(test)]
+impl Reads {
+    /// Whether one of these lists what the module `modules` of the entry
+    /// package binds: its declarations, or the names its declarations or
+    /// imports bind, as a glob of it reads them.
+    pub(super) fn lists(&self, modules: &[&str]) -> bool {
+        self.0.keys().any(|read| match read {
+            Read::Declared(_, at) | Read::DeclaredNames(_, at) | Read::BoundNames(_, _, at) => at
+                .iter()
+                .map(ImmutableString::as_str)
+                .eq(modules.iter().copied()),
+            _ => false,
+        })
+    }
+}
+
 impl Rebased for Reads {
     fn rebased(self, rebase: &Rebase) -> Option<Self> {
         self.0

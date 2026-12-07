@@ -1108,10 +1108,9 @@ impl<'a> Resolver<'a> {
                     let rawr_runtime::item::UseTree::Glob { prefix, span } = &used.tree else {
                         continue;
                     };
-                    let segments = path_segments(prefix);
-                    let segments = self
-                        .crate_source_start(context, &segments)
-                        .map_or(segments, Vec::into_boxed_slice);
+                    let Some(segments) = self.glob_prefix(context, path_segments(prefix)) else {
+                        continue;
+                    };
                     // `pub use Shade::*;` re-exports the enum's variants,
                     // and `pub use inner::*;` the module's names (#1349).
                     let public = used.header.visibility.is_some();
@@ -2309,9 +2308,9 @@ impl<'a> Resolver<'a> {
             .scope
             .and_then(|block| self.in_blocks(context, &segments, block))
             .unwrap_or(segments);
-        let segments = self
-            .crate_source_start(context, &segments)
-            .map_or(segments, Vec::into_boxed_slice);
+        let Some(segments) = self.glob_prefix(context, segments) else {
+            return Ok(Vec::new());
+        };
         let module: ImmutableString = segments.join("::").into();
         let Some(names) = self.glob_names(context, &segments) else {
             // rustc stops at a first segment that names no crate or module.
@@ -2373,6 +2372,28 @@ impl<'a> Resolver<'a> {
             .collect())
     }
 
+    /// The prefix a glob import written `segments` in `context` names:
+    /// in a crate-source module, a prefix through `crate`, `super` or
+    /// `self` names its own crate's module by its path from the program's
+    /// `crate`, never the program root (D1167.6), so its glob reads only
+    /// that module's names.
+    /// `None` when the program holds no module of the crate there: the
+    /// native module, which the crate-source route reaches, is no module
+    /// of the program, and the glob binds nothing of it.
+    fn glob_prefix(
+        &self,
+        context: &Context,
+        segments: Box<[ImmutableString]>,
+    ) -> Option<Box<[ImmutableString]>> {
+        let segments = self
+            .crate_source_start(context, &segments)
+            .map_or(segments, Vec::into_boxed_slice);
+        match self.own_crate_module(context, through_self(&segments)) {
+            None => Some(segments),
+            Some(own) => own.map(Vec::into_boxed_slice),
+        }
+    }
+
     /// Every name a glob import of `segments` reaches from `context`: a
     /// crate enum's variants (`use Shape::*;`) or std `Ordering`'s; the
     /// names a module of this crate binds that `context` sees (`use
@@ -2422,7 +2443,11 @@ impl<'a> Resolver<'a> {
     /// glob import of it reaches them: its public items and re-exports,
     /// and, from inside it, its private items and imports too.
     fn module_names(&self, context: &Context, modules: &[ImmutableString]) -> Vec<ImmutableString> {
-        let inside = context.namespace.modules().starts_with(modules);
+        // A crate-source module is inside the program module of each of
+        // its crate module's ancestors, as its crate module is.
+        let inside = context.namespace.modules().starts_with(modules)
+            || matches!((modules, context.namespace.modules()), ([ancestor], [here, ..])
+                if self.tables.crate_source_descends(context.package, here, ancestor));
         let package = context.namespace.package();
         let mut names = self
             .tables
