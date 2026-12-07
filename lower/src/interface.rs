@@ -1737,6 +1737,34 @@ impl<'p> Declarations<'p> {
                 declaring[number].push((unheld_at + offset, Declared::Any));
             }
         }
+        // Each binding of a `use`, after them, a declaration of its own,
+        // which its name reaches as it reaches the `use`, whose own
+        // declaration is its header alone: a body that names `Element`
+        // reads `Element`'s binding, not the binding of each other name
+        // the `use` lists, which a growth round's made module resolves
+        // otherwise (#2698).
+        let bindings = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shell)| match &shell.kind {
+                item::Kind::Use(declaration) => Some((index, declaration)),
+                _ => None,
+            })
+            .flat_map(|(index, declaration)| {
+                declaration
+                    .bindings
+                    .iter()
+                    .map(move |binding| (index, declaration, binding))
+            })
+            .collect::<Vec<_>>();
+        let bindings_at = unheld_at + unheld.len();
+        for (offset, (index, _, binding)) in bindings.iter().enumerate() {
+            let number = *names.entry(binding.name.text.as_str()).or_insert_with(|| {
+                declaring.push(Vec::new());
+                declaring.len() - 1
+            });
+            declaring[number].push((bindings_at + offset, Declared::In(items[*index].source)));
+        }
         let declares = scopes.declares(&names);
         let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
@@ -1755,7 +1783,10 @@ impl<'p> Declarations<'p> {
                     let kind = header(&shell.kind);
                     // An inherent impl's text is its header's, its
                     // functions' their own.
-                    let span = named_functions(&shell.kind).map_or(shell.span, |(_, span)| span);
+                    let span = match &shell.kind {
+                        item::Kind::Use(_) => Span::new(shell.span.start(), shell.span.start()),
+                        kind => named_functions(kind).map_or(shell.span, |(_, span)| span),
+                    };
                     write!(
                         written,
                         "{identity}|{:?}|{span:?}|{:?}|{kind:?}|",
@@ -1787,20 +1818,25 @@ impl<'p> Declarations<'p> {
                 .iter()
                 .map(|(span, _)| *span)
                 .collect::<Vec<_>>();
-            let writes = scopes.writes(
-                shell.source,
-                outline
-                    .into_iter()
-                    .flat_map(|outline| outline.identifiers_but(shell.span, &own)),
-                &names,
-            );
+            // A `use`'s bindings write its names.
+            let writes = if let item::Kind::Use(_) = &shell.kind {
+                Vec::new()
+            } else {
+                scopes.writes(
+                    shell.source,
+                    outline
+                        .into_iter()
+                        .flat_map(|outline| outline.identifiers_but(shell.span, &own)),
+                    &names,
+                )
+            };
             if unnamed[index] {
                 everywhere.0.update(found.lowering);
             }
             let named = shell
                 .key
                 .as_ref()
-                .map_or_else(|| "an item".to_owned(), |key| format!("`{}`", key.name()));
+                .map_or_else(|| unkeyed(&shell.kind), |key| format!("`{}`", key.name()));
             declarations.push(Declaration {
                 digest: found,
                 label: format!("{named} in {identity}").into(),
@@ -1977,6 +2013,53 @@ impl<'p> Declarations<'p> {
                 writes: Vec::new(),
             });
         }
+        for (index, declaration, binding) in &bindings {
+            let shell = items[*index];
+            let outline = outlines.sources.get(shell.source.index());
+            let identity = program.source().identity_at(shell.source);
+            // Its own text: from its name's place, and the traits the
+            // `use` puts in scope by its name.
+            let places = outline.map(|outline| {
+                outline
+                    .places
+                    .between(binding.name.span.start(), binding.name.span.end())
+            });
+            let traits = declaration
+                .traits
+                .iter()
+                .filter(|name| last(name) == binding.name.text.as_str())
+                .collect::<Vec<_>>();
+            let mut attributes = declaration.header.attributes.clone();
+            meaningful(&mut attributes);
+            let found = digest(places.as_ref(), |written| {
+                write!(
+                    written,
+                    "binding|{identity}|{:?}|{attributes:?}|{:?}|{binding:?}|{traits:?}|",
+                    shell.key, declaration.header.visibility,
+                )
+            })?;
+            // The names its path writes, but the other bindings'.
+            let others = declaration
+                .bindings
+                .iter()
+                .filter(|other| other.name.span != binding.name.span)
+                .map(|other| other.name.span)
+                .collect::<Vec<_>>();
+            let writes = scopes.writes(
+                shell.source,
+                outline
+                    .into_iter()
+                    .flat_map(|outline| outline.identifiers_but(shell.span, &others)),
+                &names,
+            );
+            declarations.push(Declaration {
+                digest: Digest::plain(found),
+                label: format!("the import `{}` in {identity}", binding.name.text).into(),
+                source: Some(shell.source),
+                std_trait: false,
+                writes,
+            });
+        }
         let unnamed_held = unnamed_held
             .into_iter()
             .map(|(_, held)| held)
@@ -2078,7 +2161,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v9");
+        written.0.update(b"rawr.lowering.walks/v10");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -2712,7 +2795,7 @@ impl Item<'_> {
     fn key(self, instances: &instances::Instances) -> Option<[u8; 32]> {
         let outline = self.outline?;
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.item/v5");
+        written.0.update(b"rawr.lowering.item/v6");
         framed(&mut written.0, self.identity);
         written.0.update(outline);
         let shell = self.shell;
@@ -3466,9 +3549,49 @@ fn header(kind: &item::Kind) -> item::Kind {
             declaration.functions = Box::default();
             declaration.provided = Box::default();
         }
+        // A `use`'s header: each binding is a declaration of its own, with
+        // the traits it names, and the `use` is written where it starts.
+        item::Kind::Use(declaration) => {
+            let bound = |name: &rawr_runtime::ImmutableString| {
+                declaration
+                    .bindings
+                    .iter()
+                    .any(|binding| binding.name.text.as_str() == last(name))
+            };
+            declaration.traits = declaration
+                .traits
+                .iter()
+                .filter(|name| !bound(name))
+                .cloned()
+                .collect();
+            declaration.bindings = Box::default();
+            let start = declaration.span.start();
+            declaration.span = Span::new(start, start);
+            declaration.header.span = Span::new(start, start);
+        }
         _ => {}
     }
     kind
+}
+
+/// What a miss calls `kind`, an item with no key: an impl by its trait
+/// and its type, a `use` as one.
+fn unkeyed(kind: &item::Kind) -> String {
+    match kind {
+        item::Kind::Impl(implementation) => {
+            let mut types = Vec::new();
+            type_names(&implementation.owner, &mut types);
+            let owner = types.first().map_or("a type", |(name, _)| name);
+            match &implementation.trait_ {
+                Some(item::TraitImpl::User { name, .. } | item::TraitImpl::Native { name, .. }) => {
+                    format!("the impl of `{}` for `{owner}`", last(&name.text))
+                }
+                None => format!("the impl of `{owner}`"),
+            }
+        }
+        item::Kind::Use(_) => "a `use`".to_owned(),
+        _ => "an item".to_owned(),
+    }
 }
 
 /// The functions of `kind` a call reaches by their names, each a
@@ -4397,6 +4520,37 @@ mod tests {
                 .is_some(),
             "a source that names it reads it"
         );
+    }
+
+    /// A binding a `use` gains before another keeps what a source that
+    /// names the other reads of it: each binding of a `use` is a
+    /// declaration of its own, written from its own place, and the `use`
+    /// its header (#2698).
+    #[test]
+    fn a_binding_a_use_gains_keeps_what_another_binding_reads() {
+        let engine = Engine::new();
+        let root = source::Id::from_index(0);
+        let text = |list: &str| {
+            format!(
+                "use std::collections::{{{list}}};\n\
+                 fn main() {{ let mut counts = HashMap::new(); counts.insert(1, 2); }}\n"
+            )
+        };
+        let reached =
+            |text: &str| interface(&engine, text, &mut Remembered::new(), None).reached(root);
+        let before = reached(&text("HashMap"));
+        let now = reached(&text("BTreeMap, HashMap"));
+        assert!(
+            before
+                .iter()
+                .any(|lookup| lookup.label.contains("import `HashMap`")),
+            "{before:#?}"
+        );
+        let kept = before
+            .iter()
+            .filter(|lookup| !now.contains(lookup))
+            .collect::<Vec<_>>();
+        assert_eq!(kept, Vec::<&super::Lookup>::new(), "{before:#?}\n{now:#?}");
     }
 
     /// What the root's lowering reads of `text`'s program, what an earlier
