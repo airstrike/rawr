@@ -467,6 +467,7 @@ pub fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
 /// `kept::reading_inputs`, `kept::demand_inputs`), and the lookups its
 /// lowering's and its readings' names made (`interface::Lookup`).
 #[cfg(feature = "rust-import")]
+#[derive(Clone)]
 pub struct Keys(std::collections::BTreeMap<String, Read>);
 
 /// What one source's kept results read (`Keys`): their inputs, and the
@@ -535,6 +536,63 @@ impl Keys {
                 })
                 .collect(),
         )
+    }
+
+    /// What each function and method of `program`'s crate-source modules
+    /// reads of it, by its source's identity and its key: its readings'
+    /// and its demand reads' inputs and its lowering's, but for its body's
+    /// own (`kept::item_inputs`, `Interface::site`), and the lookups its
+    /// lowering's and its readings' names made.
+    pub(super) fn items(
+        program: &rawr_resolve::Program,
+        interface: &super::interface::Interface,
+    ) -> Self {
+        use super::interface::Site;
+        let functions = program
+            .items()
+            .iter()
+            .filter_map(|shell| match &shell.kind {
+                rawr_resolve::item::Kind::Function(function) => {
+                    Some((shell.source, shell.key.as_ref()?, function.body.span))
+                }
+                _ => None,
+            })
+            .chain(
+                program
+                    .methods()
+                    .iter()
+                    .map(|definition| (definition.source(), definition.key(), definition.body())),
+            );
+        Self(
+            functions
+                .filter_map(|(source, key, body)| {
+                    let site = interface.site(source, body);
+                    let Site::Item(_) = site else {
+                        return None;
+                    };
+                    let inputs = [
+                        super::kept::item_inputs(program, source, site, interface),
+                        interface.lowering_at(site),
+                        interface.opened_at(site).clone(),
+                    ];
+                    Some((
+                        format!("{}|{key:?}", program.source().identity_at(source)),
+                        (
+                            inputs,
+                            [
+                                interface.reached_at(site),
+                                interface.revealed_reached_at(site),
+                            ],
+                        ),
+                    ))
+                })
+                .collect(),
+        )
+    }
+
+    /// The identity of each source or item it holds the reads of.
+    pub fn read(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
     }
 
     /// Each source both read, by its identity, whose reads differ in

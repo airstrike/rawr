@@ -144,7 +144,7 @@ pub(super) fn read(
             program,
             source: template.source(),
             key: &key,
-            body: None,
+            body: Some(template.body()),
             purpose: kept::Purpose::Demand(&node),
         };
         let found = match readings.as_deref_mut() {
@@ -176,11 +176,20 @@ enum Template<'p> {
     Function(&'p item::Shell, &'p item::Function),
 }
 
-impl Template<'_> {
+impl<'p> Template<'p> {
     fn source(self) -> rawr_runtime::program::source::Id {
         match self {
             Self::Method(definition) => definition.source(),
             Self::Function(shell, _) => shell.source,
+        }
+    }
+
+    /// Its body, which a demand read of a function of a crate-source
+    /// module is keyed by (`kept::Pass::stamp`).
+    const fn body(self) -> super::entry::Body<'p> {
+        match self {
+            Self::Method(definition) => super::entry::Body::Method(definition),
+            Self::Function(shell, definition) => super::entry::Body::Function(shell, definition),
         }
     }
 

@@ -104,8 +104,36 @@ pub(super) struct Interface {
     /// What each instance of a crate-source module's template reads of the
     /// program's types its types name, by the instance's key (`instance`).
     instances: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
+    /// What each function of a crate-source module reads, by its number
+    /// (`Scoped`).
+    items: Box<[ItemParts]>,
     /// Each declaration each source's lowering reaches (`reached`).
     reads: rawr_runtime::Shared<Reads>,
+}
+
+/// What one function of a crate-source module reads of the program and of
+/// its module (`Interface::items`), as a source's reads are.
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+struct ItemParts {
+    /// Its item's text outside its own body and its impl's or trait's
+    /// other functions.
+    outline: [u8; 32],
+    lowering: Parts,
+    revealed: Parts,
+    opened: Parts,
+}
+
+/// Where a kept result reads its text and its names from
+/// (`Interface::site`): a whole source, or one function or method of a
+/// crate-source module, which reads its own item's text and what its own
+/// names reach, so a growth round that makes the module with more items
+/// keeps it (#2698).
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Site {
+    Source(source::Id),
+    /// The function by its number among the crate-source modules'
+    /// (`Scoped`).
+    Item(usize),
 }
 
 /// What a source's lowering reads of each declaration its names reach
@@ -116,6 +144,9 @@ pub(super) struct Interface {
 struct Reads {
     declarations: Box<[Readable]>,
     walked: Walked,
+    /// Each function of a crate-source module by its source and its
+    /// body, with its number (`Site::Item`).
+    places: BTreeMap<(source::Id, Span), usize>,
 }
 
 /// One declaration as a lowering reads it (`Reads`).
@@ -217,7 +248,13 @@ impl Interface {
     /// Each declaration `source`'s walk for `reader` reached, as `reader`
     /// reads it (`Declarations::read`), in the order of their digests.
     fn lookups(&self, source: source::Id, reader: Reader) -> Box<[Lookup]> {
-        let Some((lowering, reveal)) = self.reads.walked.get(source.index()) else {
+        self.walk_lookups(self.reads.walked.sources.get(source.index()), reader)
+    }
+
+    /// Each declaration `walks`, a source's or an item's, reached for
+    /// `reader`, as `reader` reads it, in the order of their digests.
+    fn walk_lookups(&self, walks: Option<&(Reached, Reached)>, reader: Reader) -> Box<[Lookup]> {
+        let Some((lowering, reveal)) = walks else {
             return Box::default();
         };
         let walk = match reader {
@@ -289,6 +326,86 @@ impl Interface {
         self.types.get(name).copied()
     }
 
+    /// Where a result of the body at `body` in `source` reads from: the
+    /// body's function, when it is one of a crate-source module, else the
+    /// whole source.
+    pub(super) fn site(&self, source: source::Id, body: Span) -> Site {
+        self.reads
+            .places
+            .get(&(source, body))
+            .map_or(Site::Source(source), |item| Site::Item(*item))
+    }
+
+    /// The text of a function of a crate-source module outside its own
+    /// body and its impl's or trait's other functions: what its results
+    /// read of its module in place of the module's text. `None` for a
+    /// whole source.
+    pub(super) fn outline(&self, site: Site) -> Option<[u8; 32]> {
+        match site {
+            Site::Source(_) => None,
+            Site::Item(item) => self.items.get(item).map(|item| item.outline),
+        }
+    }
+
+    /// [`Self::lowering`] of `place`.
+    pub(super) fn lowering_at(&self, site: Site) -> Parts {
+        match site {
+            Site::Source(source) => self.lowering(source),
+            Site::Item(item) => self.items.get(item).map_or_else(Parts::new, |item| {
+                item.lowering
+                    .without(Input::ProgramDeclarations)
+                    .without(Input::CrateSourceDeclarations)
+                    .without(Input::NativeDeclarations)
+                    .without(Input::StdTraitDeclarations)
+            }),
+        }
+    }
+
+    /// [`Self::revealing`] of `place`.
+    pub(super) fn revealing_at(&self, site: Site) -> Parts {
+        match site {
+            Site::Source(source) => self.revealing(source),
+            Site::Item(item) => self.items.get(item).map_or_else(Parts::new, |item| {
+                item.revealed
+                    .without(Input::ProgramDeclarations)
+                    .without(Input::CrateSourceDeclarations)
+                    .without(Input::NativeDeclarations)
+                    .without(Input::StdTraitDeclarations)
+            }),
+        }
+    }
+
+    /// [`Self::opened`] of `place`.
+    pub(super) fn opened_at(&self, site: Site) -> &Parts {
+        match site {
+            Site::Source(source) => self.opened(source),
+            Site::Item(item) => self
+                .items
+                .get(item)
+                .map_or(&self.every_revealed, |item| &item.opened),
+        }
+    }
+
+    /// [`Self::reached`] of `place`.
+    pub(super) fn reached_at(&self, site: Site) -> Box<[Lookup]> {
+        match site {
+            Site::Source(source) => self.reached(source),
+            Site::Item(item) => {
+                self.walk_lookups(self.reads.walked.items.get(item), Reader::Lowering)
+            }
+        }
+    }
+
+    /// [`Self::revealed_reached`] of `place`.
+    pub(super) fn revealed_reached_at(&self, site: Site) -> Box<[Lookup]> {
+        match site {
+            Site::Source(source) => self.revealed_reached(source),
+            Site::Item(item) => {
+                self.walk_lookups(self.reads.walked.items.get(item), Reader::Reveal)
+            }
+        }
+    }
+
     /// What each source's lowering reads of `program`; `None` when it
     /// can't be written. `remembered` keeps what it makes for the next
     /// interface, and `disk`, a runner's, for the next runner's. A
@@ -330,6 +447,9 @@ pub(super) struct Base {
     everywhere: [u8; 32],
     /// Each source's reads, by its index (`Read`).
     sources: Vec<Read>,
+    /// Each crate-source module's function's reads, by its number
+    /// (`Scoped`), with its outline.
+    items: Vec<(Read, [u8; 32])>,
     /// The crate-source modules.
     opened: HashSet<source::Id>,
     /// What reveal reads of each program type's declarations (`types`).
@@ -422,18 +542,19 @@ impl Base {
             .iter()
             .map(|script| (script.source(), script.namespace()))
             .collect::<BTreeMap<_, _>>();
-        let key = declarations.key(program, &outlines, &scopes, native, drops);
-        let walks = &mut remembered.walks_made;
-        let walked = remembered.walks.get_or_make(engine, disk, &key, || {
-            *walks += 1;
-            Some(declarations.walked(&outlines, &scopes, &namespaces, drops))
-        })?;
         let opened = program
             .scripts()
             .iter()
             .filter(|script| opened(script.namespace()))
             .map(|script| script.source())
             .collect::<HashSet<_>>();
+        let scoped = scoped(program, &opened, &outlines);
+        let key = declarations.key(program, (&outlines, &scoped), &scopes, native, drops);
+        let walks = &mut remembered.walks_made;
+        let walked = remembered.walks.get_or_make(engine, disk, &key, || {
+            *walks += 1;
+            Some(declarations.walked((&outlines, &scoped), &scopes, &namespaces, drops))
+        })?;
         let types = declarations.types(program, &opened);
         let scripts = program
             .scripts()
@@ -442,36 +563,16 @@ impl Base {
             .map(|(script, outline)| Some((script.source(), self::script(script, outline)?)))
             .collect::<Option<BTreeMap<_, _>>>()?;
         let names = super::naming::source_names(program);
+        let kind = |declaration: &Declaration| match declaration.source {
+            _ if declaration.std_trait => Input::StdTraitDeclarations,
+            None => Input::NativeDeclarations,
+            Some(declared) if opened.contains(&declared) => Input::CrateSourceDeclarations,
+            Some(_) => Input::ProgramDeclarations,
+        };
         let mut sources = Vec::with_capacity(outlines.sources.len());
         for (index, outline) in outlines.sources.iter().enumerate() {
             let source = source::Id::from_index(index);
-            let (lowering_walk, reveal_walk) = walked.get(index)?;
-            // What the program resolved of the source's own names.
-            let mut written = Written(Sha256::new());
-            let aliases = program
-                .aliases()
-                .range(from(source))
-                .take_while(|((at, _), _)| *at == source);
-            for ((at, name), alias) in aliases {
-                outline
-                    .places
-                    .writing(|| write!(written, "{at:?}|{name:?}|{alias:?}|"))
-                    .ok()?;
-            }
-            let trait_names = program
-                .trait_names()
-                .range(from(source))
-                .take_while(|((at, _), _)| *at == source);
-            for ((at, name), path) in trait_names {
-                write!(written, "{at:?}|{name:?}|{path:?}|").ok()?;
-            }
-            written.0.update(own.get(&Some(source)).unwrap_or(&[0; 32]));
-            let kind = |declaration: &Declaration| match declaration.source {
-                _ if declaration.std_trait => Input::StdTraitDeclarations,
-                None => Input::NativeDeclarations,
-                Some(declared) if opened.contains(&declared) => Input::CrateSourceDeclarations,
-                Some(_) => Input::ProgramDeclarations,
-            };
+            let (lowering_walk, reveal_walk) = walked.sources.get(index)?;
             let macros = section(|written| {
                 program
                     .macros()
@@ -482,8 +583,57 @@ impl Base {
                 script: scripts.get(&source).copied().unwrap_or_default(),
                 lowering: declarations.read(lowering_walk, Reader::Lowering, kind),
                 reveal: declarations.read(reveal_walk, Reader::Reveal, kind),
-                resolved: written.0.finalize().into(),
+                resolved: resolved(
+                    program,
+                    (source, &outline.places),
+                    *own.get(&Some(source)).unwrap_or(&[0; 32]),
+                    |_| true,
+                )?,
             });
+        }
+        // Each function of a crate-source module reads its own text, the
+        // names it writes and the module it is, beside its module's macro
+        // lookups: not the text of the module's other items, which a
+        // growth round adds to (#2698).
+        let mut items = Vec::with_capacity(scoped.len());
+        let mut places = BTreeMap::new();
+        for (index, item) in scoped.iter().enumerate() {
+            let source = item.source;
+            let outline = outlines.sources.get(source.index())?;
+            let (lowering_walk, reveal_walk) = walked.items.get(index)?;
+            let named = item
+                .mentioned
+                .iter()
+                .map(|(name, _)| name.as_ref())
+                .collect::<HashSet<_>>();
+            let script = section(|written| {
+                write!(
+                    written,
+                    "{:?}|{:?}|",
+                    namespaces.get(&source),
+                    outline.globs
+                )
+            })?;
+            let text = program.source().text_at(source);
+            let mut elided = item.others.clone();
+            elided.push(item.body);
+            // Its positions by its own item's places, so a save or a round
+            // that adds an item before it writes them the same.
+            let local = outline.places.between(item.item.start(), item.item.end());
+            let own = own_within(program, source, (item.item, &item.others), &local)?;
+            items.push((
+                Read {
+                    macros: sources.get(source.index())?.macros,
+                    script,
+                    lowering: declarations.read(lowering_walk, Reader::Lowering, kind),
+                    reveal: declarations.read(reveal_walk, Reader::Reveal, kind),
+                    resolved: resolved(program, (source, &local), own, |name| {
+                        named.contains(name)
+                    })?,
+                },
+                within(text, item.item, elided),
+            ));
+            places.insert((source, item.body), index);
         }
         let reads = rawr_runtime::Shared::new(Reads {
             declarations: declarations
@@ -497,12 +647,14 @@ impl Base {
                 })
                 .collect(),
             walked: walked.clone(),
+            places,
         });
         Some(Self {
             compiler,
             unowned: *own.get(&None).unwrap_or(&[0; 32]),
             everywhere: declarations.everywhere,
             sources,
+            items,
             opened,
             types,
             reads,
@@ -578,6 +730,40 @@ impl Base {
                 );
             }
         }
+        // A function of a crate-source module reads as its module does,
+        // but for its own reads; its body's key writes the instances its
+        // own calls take and its instance's types' declarations
+        // (`kept::Session::body_key`).
+        let items = self
+            .items
+            .iter()
+            .map(|(read, outline)| {
+                let crate_source = read
+                    .reveal
+                    .only(Input::CrateSourceDeclarations)
+                    .and(&read.reveal.only(Input::StdTraitDeclarations));
+                let revealed = every_revealed
+                    .clone()
+                    .with(Input::Scripts, read.script)
+                    .with(Input::MacroLookup, read.macros);
+                ItemParts {
+                    outline: *outline,
+                    lowering: every
+                        .clone()
+                        .with(Input::Scripts, read.script)
+                        .with(Input::MacroLookup, read.macros)
+                        .and(&read.lowering)
+                        .with(Input::Resolved, read.resolved),
+                    opened: revealed
+                        .clone()
+                        .and(&crate_source)
+                        .with(Input::Resolved, read.resolved),
+                    revealed: revealed
+                        .and(&read.reveal)
+                        .with(Input::Resolved, read.resolved),
+                }
+            })
+            .collect();
         Some(Interface {
             every,
             every_revealed,
@@ -586,6 +772,7 @@ impl Base {
             opened,
             types: self.types.clone(),
             instances: instanced.instances,
+            items,
             reads: self.reads.clone(),
         })
     }
@@ -1570,18 +1757,26 @@ impl<'p> Declarations<'p> {
     /// instanced at (`Interface::of`, D1167.2).
     fn walked(
         &self,
-        outlines: &Outlines,
+        (outlines, scoped): (&Outlines, &[Scoped]),
         scopes: &Scopes<'_>,
         namespaces: &BTreeMap<source::Id, &rawr_resolve::Namespace>,
         drops: bool,
     ) -> Walked {
         let mut walk = Walk::new(self);
-        outlines
+        let mentioned = outlines
             .sources
             .iter()
             .enumerate()
-            .map(|(index, outline)| {
-                let source = source::Id::from_index(index);
+            .map(|(index, outline)| (source::Id::from_index(index), &outline.mentioned[..]))
+            .chain(
+                scoped
+                    .iter()
+                    .map(|item| (item.source, item.mentioned.as_slice())),
+            )
+            .collect::<Vec<_>>();
+        let mut walks = mentioned
+            .into_iter()
+            .map(|(source, mentioned)| {
                 // Another module's struct, unless the source is that module
                 // or below it: as the source's lowering reads it, without
                 // its private fields of a plain type, and as its bodies'
@@ -1601,7 +1796,7 @@ impl<'p> Declarations<'p> {
                 let start = Start {
                     source,
                     scopes,
-                    mentioned: &outline.mentioned,
+                    mentioned,
                     within: here
                         .is_some_and(|here| opened(here))
                         .then_some(&crate_source),
@@ -1610,7 +1805,12 @@ impl<'p> Declarations<'p> {
                 let reveal = self.reached(start, &mut walk, Some(&outside));
                 (lowering, reveal)
             })
-            .collect()
+            .collect::<Vec<_>>();
+        let items = walks.split_off(outlines.sources.len());
+        rawr_runtime::Shared::new(Walks {
+            sources: walks.into(),
+            items: items.into(),
+        })
     }
 
     /// What `walked` reads, and so what its walks are made from: the
@@ -1625,13 +1825,13 @@ impl<'p> Declarations<'p> {
     fn key(
         &self,
         program: &Program,
-        outlines: &Outlines,
+        (outlines, scoped): (&Outlines, &[Scoped]),
         scopes: &Scopes<'_>,
         native: &Native,
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v4");
+        written.0.update(b"rawr.lowering.walks/v5");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -1670,6 +1870,14 @@ impl<'p> Declarations<'p> {
         written.0.update(self.declarations.len().to_le_bytes());
         for declaration in &self.declarations {
             declaration.write(&mut written.0);
+        }
+        // Each function of a crate-source module walks from the names it
+        // writes.
+        written.0.update(scoped.len().to_le_bytes());
+        for item in scoped {
+            written.0.update(item.source.index().to_le_bytes());
+            // A name's and a head's `Debug` can't fail to write.
+            let _ = write!(written, "{:?}|", item.mentioned);
         }
         written.0.finalize().into()
     }
@@ -1836,7 +2044,16 @@ impl Reached {
 
 /// One interface's walks, each source's by its index: as its lowering and
 /// as its bodies' reveal read the declarations.
-type Walked = rawr_runtime::Shared<[(Reached, Reached)]>;
+type Walked = rawr_runtime::Shared<Walks>;
+
+/// The walks an interface made (`Declarations::walked`): each source's, by
+/// its index, and each function's of a crate-source module, by its number
+/// among them (`Scoped`), each what its lowering and its reveal reach.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+struct Walks {
+    sources: Box<[(Reached, Reached)]>,
+    items: Box<[(Reached, Reached)]>,
+}
 
 /// What a compiler's interfaces keep for the next interface: each text's
 /// outline, each item's and each instance's digest, and the walks an
@@ -2216,6 +2433,234 @@ impl Within {
 /// every text reaches. An impl of its own module's type is that module's,
 /// as the type is; any other impl is any text's that names its type or
 /// its trait.
+/// A function or a method of a crate-source module, whose kept results
+/// read its own item's text and what its own names reach rather than its
+/// module's whole (`Site::Item`): a growth round that makes the module
+/// with more items keeps them (#2698).
+struct Scoped {
+    source: source::Id,
+    /// Its body, by which a result finds it (`Interface::site`).
+    body: Span,
+    /// Its item's text: the function's, or its impl's or its trait's.
+    item: Span,
+    /// The other functions of its impl or trait, each whole, whose texts
+    /// it doesn't read.
+    others: Vec<Span>,
+    /// Each name its item's text writes, but the other functions', with
+    /// the path it is below, once.
+    mentioned: Vec<(Box<str>, Head)>,
+}
+
+/// Each function and method of `program`'s crate-source modules `opened`
+/// whose body is in its module's text, with the names each writes of
+/// `outlines`.
+fn scoped(program: &Program, opened: &HashSet<source::Id>, outlines: &Outlines) -> Vec<Scoped> {
+    // A function whole: its attributes and signature through its body.
+    let whole = |function: &item::Function| {
+        let end = if function.body.span.is_none() {
+            function.header.span.end()
+        } else {
+            function.body.span.end()
+        };
+        function
+            .header
+            .written_span(Span::new(function.header.span.start(), end))
+    };
+    let mut scoped = Vec::new();
+    for shell in program.items().iter() {
+        if !opened.contains(&shell.source) || shell.scope().is_some() {
+            continue;
+        }
+        let Some(outline) = outlines.sources.get(shell.source.index()) else {
+            continue;
+        };
+        let (functions, alone) = match &shell.kind {
+            item::Kind::Function(function) => (std::slice::from_ref(function), true),
+            item::Kind::Impl(implementation) => (&implementation.functions[..], false),
+            item::Kind::Trait(declaration) => (&declaration.functions[..], false),
+            _ => continue,
+        };
+        for (index, function) in functions.iter().enumerate() {
+            if function.body.text.is_some() || function.body.span.is_none() {
+                continue;
+            }
+            let others = if alone {
+                Vec::new()
+            } else {
+                functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != index)
+                    .map(|(_, other)| whole(other))
+                    .collect()
+            };
+            let inside = |at: Position, span: &Span| span.start() <= at && at < span.end();
+            let mut mentioned = outline
+                .named
+                .iter()
+                .filter(|(_, at, _)| {
+                    inside(*at, &shell.span) && !others.iter().any(|other| inside(*at, other))
+                })
+                .map(|(name, _, head)| (name.clone(), head.clone()))
+                .collect::<Vec<_>>();
+            mentioned.sort_unstable();
+            mentioned.dedup();
+            scoped.push(Scoped {
+                source: shell.source,
+                body: function.body.span,
+                item: shell.span,
+                others,
+                mentioned,
+            });
+        }
+    }
+    scoped
+}
+
+/// The digest of `text` within `item` but for the texts at `elided`,
+/// written as it is, not where: what a function of a crate-source module
+/// reads of its module's text beside its own body (`Scoped`).
+fn within(text: &str, item: Span, elided: Vec<Span>) -> [u8; 32] {
+    let mut elided = elided;
+    elided.sort_by_key(|span| span.start());
+    let mut digest = Sha256::new();
+    digest.update(b"rawr.lowering.item-outline/v1");
+    let mut kept = String::new();
+    let mut elided = elided.into_iter().peekable();
+    let first = item.start().line().unwrap_or(1);
+    let last = item.end().line().unwrap_or(usize::MAX);
+    // Lines counted from 1 and columns from the line's first character,
+    // as `entry::outline_of` counts them.
+    for (line, text) in text.split_inclusive('\n').enumerate() {
+        let line = line + 1;
+        if line < first {
+            continue;
+        }
+        if line > last {
+            break;
+        }
+        let mut column = 0_u16;
+        let line = u16::try_from(line).unwrap_or(u16::MAX);
+        for character in text.chars() {
+            let position = if character == '\n' {
+                Position::new(line.saturating_add(1), 0)
+            } else {
+                column = column.saturating_add(1);
+                Position::new(line, column)
+            };
+            if position < item.start() || item.end() <= position {
+                continue;
+            }
+            while elided.next_if(|span| span.end() <= position).is_some() {}
+            if elided
+                .peek()
+                .is_some_and(|span| span.start() <= position && position < span.end())
+            {
+                continue;
+            }
+            kept.push(character);
+        }
+    }
+    framed(&mut digest, &kept);
+    digest.finalize().into()
+}
+
+/// What `program` resolved of `source`'s own names, those `named` holds
+/// of them, each position written by `places`: their aliases and the
+/// names it writes crate traits by, with `own`, what only its bodies read
+/// (`own`). `None` when it can't be written.
+fn resolved(
+    program: &Program,
+    (source, places): (source::Id, &Places),
+    own: [u8; 32],
+    named: impl Fn(&str) -> bool,
+) -> Option<[u8; 32]> {
+    let mut written = Written(Sha256::new());
+    let aliases = program
+        .aliases()
+        .range(from(source))
+        .take_while(|((at, _), _)| *at == source)
+        .filter(|((_, name), _)| named(name));
+    for ((at, name), alias) in aliases {
+        places
+            .writing(|| write!(written, "{at:?}|{name:?}|{alias:?}|"))
+            .ok()?;
+    }
+    let trait_names = program
+        .trait_names()
+        .range(from(source))
+        .take_while(|((at, _), _)| *at == source)
+        .filter(|((_, name), _)| named(name));
+    for ((at, name), path) in trait_names {
+        write!(written, "{at:?}|{name:?}|{path:?}|").ok()?;
+    }
+    written.0.update(own);
+    Some(written.0.finalize().into())
+}
+
+/// [`own`] of the item at `item` in `source` alone, but for its impl's or
+/// trait's other functions at `others`, each position written by
+/// `places`, the item's: the paths and the block imports its own text
+/// resolves (`Scoped`). `None` when it can't be written.
+fn own_within(
+    program: &Program,
+    source: source::Id,
+    (item, others): (Span, &[Span]),
+    places: &Places,
+) -> Option<[u8; 32]> {
+    let at =
+        |span: &Span, within: &Span| within.start() <= span.start() && span.start() < within.end();
+    let inside = |span: &Span| at(span, &item) && !others.iter().any(|other| at(span, other));
+    fn in_source<V>(
+        map: &BTreeMap<(source::Id, Span), V>,
+        (source, item): (source::Id, Span),
+    ) -> impl Iterator<Item = (&Span, &V)> {
+        map.range((source, Span::new(item.start(), item.start()))..)
+            .take_while(move |((at, span), _)| *at == source && span.start() < item.end())
+            .map(|((_, span), value)| (span, value))
+    }
+    let mut written = Written(Sha256::new());
+    places
+        .writing(|| -> std::fmt::Result {
+            let from = (source, item);
+            for (span, key) in in_source(program.qualified_functions(), from) {
+                if inside(span) {
+                    write!(written, "f{span:?}|{key:?}|")?;
+                }
+            }
+            for (span, owner) in in_source(program.qualified_owners(), from) {
+                if inside(span) {
+                    write!(written, "o{span:?}|{owner:?}|")?;
+                }
+            }
+            for (span, owner) in in_source(program.qualified_pattern_owners(), from) {
+                if inside(span) {
+                    write!(written, "p{span:?}|{owner:?}|")?;
+                }
+            }
+            for (span, path) in in_source(program.qualified_rust(), from) {
+                if inside(span) {
+                    write!(written, "r{span:?}|{path:?}|")?;
+                }
+            }
+            for (span, name) in in_source(program.qualified_traits(), from) {
+                if inside(span) {
+                    write!(written, "t{span:?}|{name:?}|")?;
+                }
+            }
+            // A module's own imports are its declarations, which the
+            // item's names reach; a block's within the item are its own.
+            let imports = program.lexical().get(&source).into_iter().flatten();
+            for import in imports.filter(|import| import.scope.is_some_and(|scope| inside(&scope)))
+            {
+                write!(written, "l{import:?}|")?;
+            }
+            Ok(())
+        })
+        .ok()?;
+    Some(written.0.finalize().into())
+}
+
 fn declared_names<'k>(
     kind: &'k item::Kind,
     source: source::Id,
@@ -2770,6 +3215,10 @@ pub(super) struct Outline {
     /// Each name its whole text writes, its bodies' too, with the path it
     /// is below, once.
     mentioned: rawr_runtime::Shared<[(Box<str>, Head)]>,
+    /// Each name its whole text writes, its bodies' too, with where it
+    /// starts and the path it is below, in order: what one function of a
+    /// crate-source module writes of them (`Scoped`).
+    named: rawr_runtime::Shared<[(Box<str>, Position, Head)]>,
     /// Each name a `use` writes, with the path the `use` starts with.
     imports: rawr_runtime::Shared<[(Box<str>, Head)]>,
     /// The path each glob `use` starts with.
@@ -2817,6 +3266,7 @@ impl Outline {
         let mut starts = Vec::new();
         let mut identifiers = Vec::new();
         let mut mentioned = Vec::new();
+        let mut named = Vec::new();
         let mut written = Written(Sha256::new());
         let mut next = 0;
         let mut index = 0;
@@ -2826,6 +3276,11 @@ impl Outline {
             }
             if let Token::Identifier(name) = token {
                 mentioned.push((Box::<str>::from(name.as_str()), paths.heads[index].clone()));
+                named.push((
+                    Box::<str>::from(name.as_str()),
+                    *position,
+                    paths.heads[index].clone(),
+                ));
             }
             while merged.get(next).is_some_and(|(_, end)| end <= position) {
                 next += 1;
@@ -2875,6 +3330,7 @@ impl Outline {
             places: Places::new(starts),
             identifiers: identifiers.into(),
             mentioned: mentioned.into(),
+            named: named.into(),
             imports: paths.imports.into(),
             globs: paths.globs.into(),
             modules: paths.modules.into(),

@@ -70,7 +70,7 @@ use super::disk::{self, Disk};
 use super::entry::{Body, Lowered};
 use super::imported::ImplUse;
 use super::interface::{
-    framed, Base, Calls, Instances, Interface, Looked, Lookup, Native, Remembered, Written,
+    framed, Base, Calls, Instances, Interface, Looked, Lookup, Native, Remembered, Site, Written,
 };
 use super::models::{Models, Nominal};
 use super::op::ExecutableOp;
@@ -715,6 +715,10 @@ pub struct Lowerings {
     /// The crate operations the last compile registered, carried once that
     /// compile succeeds.
     registered: Option<BTreeMap<ImmutableString, ExecutableOp>>,
+    /// What each function of a crate-source module read in the last
+    /// reveal's last pass (`item_keys`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    item_keys: Option<super::fixtures::Keys>,
 }
 
 impl Lowerings {
@@ -743,7 +747,16 @@ impl Lowerings {
             added: None,
             carried_ops: BTreeMap::new(),
             registered: None,
+            #[cfg(any(test, feature = "test-fixtures"))]
+            item_keys: None,
         }
+    }
+
+    /// What each function and method of a crate-source module read in the
+    /// last reveal's last pass (`fixtures::Keys::items`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn item_keys(&self) -> Option<&super::fixtures::Keys> {
+        self.item_keys.as_ref()
     }
 
     /// The instances this compiler's earlier successful compiles added
@@ -893,17 +906,18 @@ struct Pass {
     /// Each template's instances, which a reading reads of each template
     /// its calls bind.
     instances: Instances,
-    /// Each source's inputs so far: what its bodies' readings read of it.
-    sources: BTreeMap<source::Id, Parts>,
+    /// Each site's inputs so far: what its bodies' readings read of it
+    /// (`Interface::site`).
+    sources: BTreeMap<Site, Parts>,
     /// Where each source's function and method bodies are, which its
     /// outline leaves out (`reading_inputs`), once asked.
     spans: Option<BTreeMap<source::Id, Vec<Span>>>,
-    /// Each source's inputs so far as a demand read reads it: its text and
+    /// Each site's inputs so far as a demand read reads it: its text and
     /// what its bodies read of the program, not where it is in it.
-    texts: BTreeMap<source::Id, Parts>,
-    /// Each declaration the names of each source's bodies reach now, as a
+    texts: BTreeMap<Site, Parts>,
+    /// Each declaration the names of each place's bodies reach now, as a
     /// reading reads them, once asked (`Pass::reached`).
-    reached: BTreeMap<source::Id, Arc<[Lookup]>>,
+    reached: BTreeMap<Site, Arc<[Lookup]>>,
 }
 
 /// What a reveal's pass reads its bodies for.
@@ -993,6 +1007,10 @@ impl<'e> Readings<'e> {
                 texts: BTreeMap::new(),
                 reached: BTreeMap::new(),
             });
+        #[cfg(any(test, feature = "test-fixtures"))]
+        if let Some(pass) = &self.pass {
+            self.lowerings.item_keys = Some(super::fixtures::Keys::items(program, &pass.interface));
+        }
     }
 
     /// What reading `body` finds (`read`): what an earlier reading under
@@ -1253,8 +1271,9 @@ pub(super) struct Reading<'a> {
     /// The function's or the method's key.
     pub(super) key: &'a rawr_runtime::item::Key,
     /// The body it reads, whose own text at places counted from its first
-    /// line keys it (D1167.2); `None` for a demand read, which its node
-    /// names, and a reading keyed by its source's whole text.
+    /// line keys it (D1167.2), and a demand read's template's, which its
+    /// node names and which keys it in a crate-source module; `None` for a
+    /// reading keyed by its source's whole text.
     pub(super) body: Option<Body<'a>>,
     pub(super) purpose: Purpose<'a>,
 }
@@ -1272,38 +1291,37 @@ impl Pass {
             body: read,
             purpose,
         } = body;
+        let lines = read.and_then(|read| read.lines());
         // A demand read is named by what it reads, never by where its
-        // template is in the program (D1166.3).
+        // template is in the program (D1166.3); one of a function of a
+        // crate-source module that a round moved by whole lines is read
+        // where it now is.
         if let Purpose::Demand(node) = purpose {
             let mut written = Written(Sha256::new());
             written.0.update(b"rawr.reveal.demand/v3");
             written.0.update(node.types());
             let _ = write!(written, "{key:?}");
-            return (written.0.finalize().into(), Parts::new(), None);
+            let lines = lines.filter(|_| matches!(self.site(body), Site::Item(_)));
+            return (written.0.finalize().into(), Parts::new(), lines);
         }
+        let place = self.site(body);
         let interface = &self.interface;
         let spans = self.spans.get_or_insert_with(|| body_spans(program));
-        let of_source = self.sources.entry(source).or_insert_with(|| {
-            reading_inputs(
+        let of_source = self.sources.entry(place).or_insert_with(|| match place {
+            Site::Item(_) => item_inputs(program, source, place, interface),
+            Site::Source(_) => reading_inputs(
                 program,
                 source,
                 spans.get(&source).map_or(&[], Vec::as_slice),
                 interface,
-            )
+            ),
         });
-        let lines = read.and_then(|read| read.lines());
         // Its body's own text at places counted from its first line, so a
         // body a save moves by whole lines keeps its key; one with no body
         // reads its source's whole text (D1167.2).
         let parts = match read {
             Some(read) => of_source.clone().written(Input::Body, |digest| {
-                let mut written = Written(Sha256::new());
-                match lines {
-                    Some((first, _)) => read.write_moved_key(&mut written, first),
-                    None => read.write_key(&mut written),
-                }
-                digest.update(written.0.finalize());
-                framed(digest, read.text(program).trim_start_matches('\n'));
+                write_body(digest, program, read);
             }),
             None => of_source.clone().written(Input::Text, |digest| {
                 framed(digest, program.source().text_at(source));
@@ -1335,12 +1353,23 @@ impl Pass {
         if let Purpose::Demand(_) = body.purpose {
             return Arc::default();
         }
+        let place = self.site(body);
         let interface = &self.interface;
         Arc::clone(
             self.reached
-                .entry(body.source)
-                .or_insert_with(|| interface.revealed_reached(body.source).into()),
+                .entry(place)
+                .or_insert_with(|| interface.revealed_reached_at(place).into()),
         )
+    }
+
+    /// Where `body`'s reading reads its text and its names from: its
+    /// function, when it is one of a crate-source module, else its whole
+    /// source (`Interface::site`).
+    fn site(&self, body: Reading<'_>) -> Site {
+        match body.body.and_then(|read| read.span()) {
+            Some(span) => self.interface.site(body.source, span),
+            None => Site::Source(body.source),
+        }
     }
 
     /// What `body`'s reading reads of the program beyond its key and the
@@ -1355,13 +1384,25 @@ impl Pass {
         let Purpose::Demand(node) = body.purpose else {
             return Parts::new();
         };
+        let place = self.site(body);
         let interface = &self.interface;
         let program = body.program;
-        let text = self
-            .texts
-            .entry(body.source)
-            .or_insert_with(|| demand_inputs(program, body.source, interface));
+        let text = self.texts.entry(place).or_insert_with(|| match place {
+            Site::Item(_) => Parts::new()
+                .with(Input::Outline, interface.outline(place).unwrap_or_default())
+                .and(interface.opened_at(place)),
+            Site::Source(_) => demand_inputs(program, body.source, interface),
+        });
+        // A function of a crate-source module's own text, at places
+        // counted from its first line, as its readings' keys write it.
+        let own = match (place, body.body) {
+            (Site::Item(_), Some(read)) => Parts::new().written(Input::Body, |digest| {
+                write_body(digest, program, read);
+            }),
+            _ => Parts::new(),
+        };
         text.clone()
+            .and(&own)
             .and(&node.reads())
             .written(Input::FixedTypeDeclarations, |digest| {
                 for name in node.declaring() {
@@ -1369,6 +1410,37 @@ impl Pass {
                 }
             })
     }
+}
+
+/// Write `read`'s own text into `digest`, at places counted from its first
+/// line, so a body a save moves by whole lines writes the same (D1167.2).
+fn write_body(digest: &mut Sha256, program: &Program, read: Body<'_>) {
+    let mut written = Written(Sha256::new());
+    match read.lines() {
+        Some((first, _)) => read.write_moved_key(&mut written, first),
+        None => read.write_key(&mut written),
+    }
+    digest.update(written.0.finalize());
+    framed(digest, read.text(program).trim_start_matches('\n'));
+}
+
+/// What a reading of a body of a function of a crate-source module,
+/// `place`, reads of its module and of the program, but for the body's
+/// own inputs (`Pass::key`): its item's text outside its body and its
+/// impl's or trait's other functions, never its module's other items'
+/// (`Interface::site`).
+pub(super) fn item_inputs(
+    program: &Program,
+    source: source::Id,
+    place: Site,
+    interface: &Interface,
+) -> Parts {
+    Parts::new()
+        .written(Input::Identity, |digest| {
+            framed(digest, program.source().identity_at(source));
+        })
+        .with(Input::Outline, interface.outline(place).unwrap_or_default())
+        .and(&interface.revealing_at(place))
 }
 
 /// The inputs of a part of `source` its own text gives: the source at its
@@ -1502,9 +1574,9 @@ pub(super) struct Session<'e> {
     parts: std::cell::RefCell<BTreeMap<(source::Id, Part), Parts>>,
     /// What this compile's parts reused and missed.
     misses: Misses,
-    /// Each declaration each source's names reach now, as its lowering
+    /// Each declaration each place's names reach now, as its lowering
     /// reads them, once asked (`reached`).
-    reached: std::cell::RefCell<BTreeMap<source::Id, Box<[Lookup]>>>,
+    reached: std::cell::RefCell<BTreeMap<Site, Box<[Lookup]>>>,
 }
 
 /// Each kept body's lowering, by its key (`Session::body_key`), with the
@@ -1519,8 +1591,9 @@ pub(super) struct BodyKey {
     /// The body's lines, from its name's to its body's last
     /// (`Body::lines`), which its key leaves out.
     lines: Option<(u16, u16)>,
-    /// The body's source, whose names' lookups it reads (`Lookup`).
-    part_source: source::Id,
+    /// Where the body reads its names from, its source or its function of a
+    /// crate-source module, whose names' lookups it reads (`Lookup`).
+    site: Site,
     parts: Parts,
     identity: Box<str>,
     /// The identity of the body's source.
@@ -1654,7 +1727,9 @@ impl<'e> Session<'e> {
             Some(kept) if !self.holds(&kept.looked) => {
                 Some("an instance its bodies' calls look up".to_owned())
             }
-            Some(kept) if let Some(changed) = self.changed(key.source, &kept.reached) => {
+            Some(kept)
+                if let Some(changed) = self.changed(Site::Source(key.source), &kept.reached) =>
+            {
                 Some(changed)
             }
             Some(kept) if !kept.outside.holds(models) => {
@@ -1685,21 +1760,21 @@ impl<'e> Session<'e> {
     /// What first differs between `reached`, the declarations a kept
     /// lowering of `source` read, and those `source`'s names reach now
     /// (`Lookup::changed`); `None` when it reads each as it did.
-    fn changed(&self, source: source::Id, reached: &[Lookup]) -> Option<String> {
+    fn changed(&self, site: Site, reached: &[Lookup]) -> Option<String> {
         self.interface.as_ref()?;
-        Lookup::changed(reached, &self.reached(source))
+        Lookup::changed(reached, &self.reached(site))
     }
 
-    /// Each declaration `source`'s names reach now, as its lowering reads
+    /// Each declaration `site`'s names reach now, as its lowering reads
     /// them, read once a compile.
-    fn reached(&self, source: source::Id) -> Box<[Lookup]> {
+    fn reached(&self, site: Site) -> Box<[Lookup]> {
         let Some((interface, _)) = &self.interface else {
             return Box::default();
         };
         self.reached
             .borrow_mut()
-            .entry(source)
-            .or_insert_with(|| interface.reached(source))
+            .entry(site)
+            .or_insert_with(|| interface.reached_at(site))
             .clone()
     }
 
@@ -1755,7 +1830,7 @@ impl<'e> Session<'e> {
             outside,
             looked: self.looked(lowered),
             origins,
-            reached: self.reached(source),
+            reached: self.reached(Site::Source(source)),
             lines: None,
             parsed: None,
         };
@@ -1806,6 +1881,12 @@ impl<'e> Session<'e> {
         let (interface, _) = self.interface.as_ref()?;
         let item = instance.or_else(|| body.key());
         let lines = body.lines();
+        // A function of a crate-source module reads its own item's text and
+        // what its own names reach, not its module's other items'.
+        let place = body.span().map_or(Site::Source(part_key.source), |span| {
+            interface.site(part_key.source, span)
+        });
+        let outline = interface.outline(place).unwrap_or(*outline);
         let parts = Parts::new()
             .written(Input::Item, |digest| {
                 // A key's `Debug` can't fail to write.
@@ -1822,7 +1903,7 @@ impl<'e> Session<'e> {
                 digest.update(written.0.finalize());
                 framed(digest, text.trim_start_matches('\n'));
             })
-            .with(Input::Outline, *outline)
+            .with(Input::Outline, outline)
             .written(Input::Level, |digest| {
                 // A level's `Debug` can't fail to write.
                 framed(digest, &format!("{:?}", self.level));
@@ -1830,17 +1911,29 @@ impl<'e> Session<'e> {
             .written(Input::Part, |digest| {
                 digest.update([u8::from(part_key.part == Part::Script)]);
             });
-        let read = interface.lowering(part_key.source);
+        let read = interface.lowering_at(place);
         let parts = match (item, &self.calls) {
             (Some(item), Some(calls)) => parts
                 .and(&read.without(Input::Calls))
                 .with(Input::BodyCalls, calls.of(item)),
+            // A function of a crate-source module with no calls of its own
+            // read reads its module's.
+            _ if matches!(place, Site::Item(_)) => parts
+                .and(&read)
+                .and(&interface.of(part_key.source).only(Input::Calls)),
             _ => parts.and(&read),
+        };
+        // An instance of a crate-source module's template reads the
+        // program's types its types name, its module's other instances
+        // aside (D1167.2).
+        let parts = match (place, item.and_then(|item| interface.instance(item))) {
+            (Site::Item(_), Some(digest)) => parts.with(Input::InstanceTypeDeclarations, digest),
+            _ => parts,
         };
         Some(BodyKey {
             digest: parts.key(b"rawr.lowering.body/v8"),
             lines,
-            part_source: part_key.source,
+            site: place,
             identity: format!("{item:?} in {}", part_key.identity).into(),
             source: part_key.identity.into(),
             parts,
@@ -1892,9 +1985,7 @@ impl<'e> Session<'e> {
                     |input| input.to_string(),
                 ),
             Some(kept) if !self.holds(&kept.looked) => "an instance its calls look up".to_owned(),
-            Some(kept) if let Some(changed) = self.changed(key.part_source, &kept.reached) => {
-                changed
-            }
+            Some(kept) if let Some(changed) = self.changed(key.site, &kept.reached) => changed,
             Some(kept) if !kept.outside.holds(models) => kept.outside.changed(models).to_owned(),
             Some(kept) if !kept.admitted(&models.host) => {
                 "an adapter or application the runner lacks".to_owned()
@@ -1952,7 +2043,7 @@ impl<'e> Session<'e> {
         };
         let lowered = std::slice::from_ref(lowered);
         let looked = self.looked(lowered);
-        let reached = self.reached(key.part_source);
+        let reached = self.reached(key.site);
         let origins = Origins::new(&self.identities, uses, super::rebase::placed(lowered));
         let kept = Kept {
             key: key.digest,

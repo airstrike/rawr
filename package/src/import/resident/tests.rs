@@ -927,6 +927,70 @@ fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
     assert_eq!(fresh, saved);
 }
 
+/// A growth round that makes an opened module with one more item keeps
+/// what each of its other items' readings, demand reads and body
+/// lowerings read: each reads its own item's text and what its own names
+/// reach, not the module's whole text (#2698). The runner ends at the
+/// program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_growth_that_adds_an_item_to_an_opened_module_keeps_what_its_other_items_read() {
+    let growing = Growing::new(
+        "items",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn thrice<T: Clone>(value: T) -> (T, T, T) { (value.clone(), value.clone(), value) }\n\
+         pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let runner = owner();
+    let mut cache = Cache::new();
+    let (_, records) = grown(&runner, &mut cache, &growing);
+    assert!(records.contains("|shapes|twice"), "{records}");
+    let item_keys = |cache: &Cache| {
+        cache
+            .lowerings
+            .item_keys()
+            .expect("the save's reveal read its program")
+            .clone()
+    };
+    let before = item_keys(&cache);
+    assert!(
+        before.read().any(|item| item.contains("name: \"twice")),
+        "twice is an item of its opened module: {:?}",
+        before.read().collect::<Vec<_>>()
+    );
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::shapes::{thrice, twice};\n\
+         fn main() { let _ = twice(1i64); let _ = thrice(2i64); }\n",
+    )
+    .unwrap();
+    let (saved, records) = grown(&runner, &mut cache, &growing);
+    assert!(records.contains("|shapes|thrice"), "{records}");
+    // A runner's keys read the facades registered in the process, which
+    // another test registering its own moves.
+    let changed = before
+        .changed(&item_keys(&cache))
+        .into_iter()
+        .filter(|(item, inputs)| {
+            item.contains("name: \"twice")
+                && inputs.iter().any(|input| input != "the facades registered")
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert!(changed.is_empty(), "{changed:#?}");
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, saved);
+}
+
 /// A runner's start keeps what a save reuses (#2698): its compile keeps
 /// each unit's resolution in the runner's cache, and the save thread's
 /// first compile reuses them, and the crate modules the start made on
