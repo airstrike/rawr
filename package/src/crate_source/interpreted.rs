@@ -202,6 +202,41 @@ pub(crate) fn of_uses(
     decided
 }
 
+/// The crates' index a resolution asks of a path no facade holds an item
+/// at (D1186.2): whether it names a crate's generic function, which then
+/// runs from its source whatever declared it. The index is read the first
+/// time a resolution asks it.
+pub(crate) struct Index {
+    program: Program,
+    configuration: std::cell::OnceCell<Option<Configuration>>,
+}
+
+impl Index {
+    /// The index of the program `graph` loaded, when it is a Cargo
+    /// package's.
+    pub(crate) fn of(graph: &crate::Graph) -> Option<Self> {
+        Some(Self {
+            program: Program::of(graph)?,
+            configuration: std::cell::OnceCell::new(),
+        })
+    }
+
+    /// Whether `path`, from the program's root, names a crate's function
+    /// that runs from source: a generic one, of no impl.
+    pub(crate) fn source_function(&self, path: &[ImmutableString]) -> bool {
+        let path = path.iter().map(ToString::to_string).collect::<Vec<_>>();
+        self.configuration
+            .get_or_init(|| self.program.configuration(indexes()))
+            .as_ref()
+            .and_then(|configuration| configuration.item(&path, Namespace::Value))
+            .is_some_and(|item| {
+                item.from_source
+                    && item.impl_.is_none()
+                    && item.kind == super::index::package::Kind::Fn
+            })
+    }
+}
+
 /// The store of the crates' indexes the owner's checks keep, which the
 /// owner names as it spawns the runner. With none, a runner reads them
 /// from the crates' sources.

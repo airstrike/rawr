@@ -264,6 +264,10 @@ struct Resolver<'a> {
     /// (`Graph::native_instances`, D869).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     natives: Vec<rawr_import_model::record::Instance>,
+    /// The crates' index, which an import no facade holds an item at
+    /// asks whether it names a crate's generic function (D1186.2).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    index: Option<crate::crate_source::interpreted::Index>,
     /// The unit failures the pass goes on past, and where it keeps them
     /// ([`resolve_tolerating`]).
     tolerated: Option<Tolerated<'a>>,
@@ -471,6 +475,8 @@ impl<'a> Resolver<'a> {
         // by (D1123.1), which the registry's lookups go through.
         #[cfg(feature = "rust-import")]
         host.respell(graph.crate_source_spellings());
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let index = crate::crate_source::interpreted::Index::of(&graph);
         let (packages, sources, parsed, entry_package, entry_source) = graph.into_parts();
         let package: ImmutableString = packages[entry_package.index()].name().into();
         // The facades of the program's own crate and its binary's, which
@@ -617,6 +623,8 @@ impl<'a> Resolver<'a> {
             own,
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             natives,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            index,
             tolerated: None,
             recording: declared::Recording::off(),
         };
@@ -1557,7 +1565,19 @@ impl<'a> Resolver<'a> {
                 .reused(
                     context.source,
                     kept::Unit::resolved,
-                    |kept| kept.entering == entering && kept.sites == sites,
+                    // A crate function the crates' index named, which no
+                    // program module declared, is bound again: a module
+                    // may declare it now (D1186.2).
+                    |kept| {
+                        kept.entering == entering
+                            && kept.sites == sites
+                            && !kept.shells.iter().any(|shell| {
+                                matches!(&shell.kind, item::Kind::Use(used)
+                                if used.bindings.iter().any(|binding| {
+                                    binding.target == item::Import::CrateSource
+                                }))
+                            })
+                    },
                     |found| {
                         let parsed_items = items.take()?;
                         let rebound = self.rebound(&context, &parsed_items, &slots, found);
@@ -1763,6 +1783,30 @@ impl<'a> Resolver<'a> {
             kept.borrow_mut().keep(&mut self.tables);
         }
         assembled
+    }
+
+    /// Whether `path`, of the unit `context`, names a crate's generic function the crates' index
+    /// holds, which no facade holds an item at and no program module of
+    /// its crate module declares (D1186.2). Asking reads the program
+    /// module's declarations, so a kept resolution that bound it so is
+    /// read again once one declares it.
+    fn crate_source_function(&self, context: &Context, path: &[ImmutableString]) -> bool {
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        {
+            self.crate_source_path(context, path).is_none()
+                && path.len() > 1
+                && self.tables.reaches(&path[0])
+                && self.host.entry(&path.join("::")).is_none()
+                && self
+                    .index
+                    .as_ref()
+                    .is_some_and(|index| index.source_function(path))
+        }
+        #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+        {
+            let _ = (context, path);
+            false
+        }
     }
 
     /// The first failure of a unit or an item the pass went on past
@@ -2994,12 +3038,24 @@ impl<'a> Resolver<'a> {
                             .then_some(item::Import::CrateMacro)
                     }
                 });
+                let mut variant = variant;
                 let target = match variant {
                     Some(_) => Target::Module,
                     None => {
                         let mut active = BTreeSet::new();
                         match self.resolve_any_path(context, &path, name.span, &mut active) {
                             Ok(target) => target,
+                            // A crate's generic function no facade holds,
+                            // which the crates' index names, is that
+                            // function: it runs from its source whatever
+                            // declared it (D1186.2).
+                            Err(failure)
+                                if matches!(failure.error, Error::UnknownImport { .. })
+                                    && self.crate_source_function(context, spelled) =>
+                            {
+                                variant = Some(item::Import::CrateSource);
+                                Target::Module
+                            }
                             // A module opened for its prepared items alone
                             // binds only what its bindings name (D1120.5): an
                             // import that resolves to nothing the program

@@ -738,7 +738,8 @@ impl Models {
                     | item::Import::Item { .. }
                     | item::Import::Alias
                     | item::Import::Derive
-                    | item::Import::CrateMacro => {}
+                    | item::Import::CrateMacro
+                    | item::Import::CrateSource => {}
                 }
             }
         }
@@ -2147,6 +2148,20 @@ impl Models {
             .take_while(|((context, name), _)| *context == self.context && name.starts_with(prefix))
             .map(|((_, name), _)| name)
             .next()
+    }
+
+    /// Each crate function this source imports that the crates' index
+    /// named and no facade holds (`Import::CrateSource`), in source order.
+    pub(super) fn crate_source_imports(&self) -> Vec<&rawr_resolve::item::Binding> {
+        let mut imports = self
+            .imports
+            .range((self.context, ImmutableString::new())..)
+            .take_while(|((source, _), _)| *source == self.context)
+            .map(|(_, binding)| binding)
+            .filter(|binding| binding.target == item::Import::CrateSource)
+            .collect::<Vec<_>>();
+        imports.sort_by_key(|binding| binding.name.span.start());
+        imports
     }
 
     pub(super) fn import(&self, name: &str) -> Option<&rawr_resolve::item::Binding> {

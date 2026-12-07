@@ -2477,6 +2477,24 @@ impl<'a> Parser<'a> {
                 return self.parse_std_trait_call("cmp", member, name_span.start());
             }
             if let Some(binding) = self.models.import(&name).cloned() {
+                // A crate's generic function no facade holds, which the
+                // crates' index names: no declaration of it joined this
+                // compile, so its source must, with every other such
+                // function the source imports (D1186.2).
+                if binding.target == item::Import::CrateSource {
+                    let unknown = |binding: &item::Binding| Error::UnknownImport {
+                        path: binding.qualified.clone(),
+                        reference: binding.name.span,
+                        missing: rawr_resolve::Unresolved::Path,
+                    };
+                    let imports = self.models.crate_source_imports();
+                    return Err(match imports.as_slice() {
+                        [_, _, ..] => Error::UnknownImports {
+                            imports: imports.into_iter().map(unknown).collect(),
+                        },
+                        _ => unknown(&binding),
+                    });
+                }
                 if let item::Import::Item {
                     definitions: items,
                     owner,

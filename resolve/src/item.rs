@@ -122,6 +122,10 @@ pub enum Import {
     /// at, as `use rust_decimal_macros::dec;` binds a proc macro: a call by
     /// the name is rustc's to expand (#2149).
     CrateMacro,
+    /// A crate's generic function the crates' facades hold no item at,
+    /// which the crates' index names (D1186.2): no build holds native code
+    /// for it, so every call of it runs from its source.
+    CrateSource,
 }
 
 /// The Rust namespace a name is bound in. A module, a type or a trait is
@@ -202,7 +206,7 @@ impl Import {
             | Self::Type { .. }
             | Self::Alias
             | Self::Derive => Namespace::Type,
-            Self::ScriptItem { .. } | Self::Item { .. } => Namespace::Value,
+            Self::ScriptItem { .. } | Self::Item { .. } | Self::CrateSource => Namespace::Value,
             Self::ModuleItem { .. }
             | Self::Variant { .. }
             | Self::OrderingVariant
