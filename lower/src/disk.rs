@@ -170,7 +170,7 @@ impl Disk {
 
     /// Return once each write handed off so far is done.
     #[cfg(test)]
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         let (done, settled) = std::sync::mpsc::channel();
         self.hand_off(Box::new(move || {
             let _ = done.send(());

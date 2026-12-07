@@ -87,12 +87,15 @@ impl<V: Clone + serde::Serialize + serde::de::DeserializeOwned> Memo<V> {
     }
 
     /// The compile succeeded: `disk` holds what it kept, when it made
-    /// something.
-    pub(super) fn succeeded(&mut self, engine: &Engine, disk: Option<&mut Disk>) {
+    /// something, written by the disk's thread off the save (#2698).
+    pub(super) fn succeeded(&mut self, engine: &Engine, disk: Option<&mut Disk>)
+    where
+        V: Send + 'static,
+    {
         if let Some(disk) = disk
             && std::mem::take(&mut self.made)
         {
-            disk.write(engine, self.entry(), &self.kept);
+            disk.write_later(engine, self.entry(), self.kept.clone());
         }
     }
 
@@ -102,9 +105,10 @@ impl<V: Clone + serde::Serialize + serde::de::DeserializeOwned> Memo<V> {
         &self.kept
     }
 
-    /// What `disk` holds of them.
+    /// What `disk` holds of them, once each write handed off is done.
     #[cfg(test)]
     pub(super) fn stored(&self, engine: &Engine, disk: &mut Disk) -> Option<BTreeMap<[u8; 32], V>> {
+        disk.settle();
         disk.read(engine, self.entry())
     }
 
@@ -114,5 +118,41 @@ impl<V: Clone + serde::Serialize + serde::de::DeserializeOwned> Memo<V> {
             kind: self.kind,
             key: &KEY,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Disk, Memo};
+    use rawr_runtime::Engine;
+
+    /// What a compile kept is on disk once its write, handed off to the
+    /// disk's thread, is done, and of two compiles' writes the later is
+    /// the file: a respawned runner reads what the last compile kept
+    /// (#2698).
+    #[test]
+    fn a_memos_file_written_later_holds_what_the_last_compile_kept() {
+        let engine = Engine::new();
+        let directory =
+            std::env::temp_dir().join(format!("rawr-memo-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut disk = Disk::new(directory.clone(), "a build");
+        let mut memo = Memo::<u32>::new(super::disk::Kind::Digests);
+        for (key, value) in [([1; 32], 1), ([2; 32], 2)] {
+            memo.begin();
+            memo.get_or_make(&engine, Some(&mut disk), &key, || Some(value));
+            memo.succeeded(&engine, Some(&mut disk));
+        }
+        assert_eq!(
+            memo.stored(&engine, &mut disk).as_ref(),
+            Some(memo.kept()),
+            "the file holds the last compile's"
+        );
+        let mut respawned = Memo::<u32>::new(super::disk::Kind::Digests);
+        assert_eq!(
+            respawned.get_or_make(&engine, Some(&mut disk), &[2; 32], || None),
+            Some(2)
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }
