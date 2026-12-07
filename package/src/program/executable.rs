@@ -278,6 +278,7 @@ impl Executable {
             allocation,
             kept.as_deref_mut(),
         )?;
+        rawr_resolve::steps::next("lower › taking the reveal");
         let owner = allocation.support_owner();
         let program = revealed.program();
         // The model the reveal built for the compile's own generation

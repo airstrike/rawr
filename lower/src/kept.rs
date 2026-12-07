@@ -1098,6 +1098,11 @@ impl<'e> Readings<'e> {
         {
             scanned.found.rebase(&rebase);
             scanned.origins.rebase(&rebase);
+            // It reads each declaration as the pass's other readings of its
+            // place do: it shares their list, so its source's readings file
+            // holds the list once however many compiles kept its readings,
+            // rather than once per compile that read one (#2698).
+            scanned.reached = Arc::clone(&reached);
             misses.reused();
             scanned.outside.charge(allocation)?;
             scanned.outside.name(&mut self.lowerings.named);

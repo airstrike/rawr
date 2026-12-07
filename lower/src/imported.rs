@@ -507,6 +507,7 @@ impl Revealed {
             allocation,
             kept,
         )?;
+        rawr_resolve::steps::next("reveal › extending with the last instances");
         models.extend(engine, &program, &instances);
         Ok(Self {
             program,
@@ -815,9 +816,13 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         models.reveal(engine, program, instances, &members);
         pending = waiting;
     }
+    // What the reveal keeps of its readings, on disk among it, which the
+    // last round's own step would otherwise be billed for.
+    rawr_resolve::steps::next("reveal › keeping readings");
     if let Some(readings) = &mut readings {
         readings.succeeded();
     }
+    drop(readings);
     Ok(())
 }
 
