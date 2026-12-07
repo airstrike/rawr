@@ -330,14 +330,13 @@ pub(crate) fn laid_out(expansions: &[Expansion]) -> Option<Span> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "rust-import"))]
 mod tests {
     use super::*;
 
     /// The text the call `call` of `rules` lays out after `text`, a file's
     /// with `expansions` laid out already, and the file's text and
     /// expansions after it.
-    #[cfg(feature = "rust-import")]
     fn lay_out_after(
         rules: &Rules,
         call: &str,
@@ -356,7 +355,6 @@ mod tests {
 
     /// Each expansion laid out after a file's renames its locals apart
     /// from every other's, a later parse's (`resume`) too (#2201).
-    #[cfg(feature = "rust-import")]
     #[test]
     fn each_laid_out_expansion_keeps_its_locals_apart() {
         let rules = Rules::parse("macro_rules! m { () => { fn f() { let x = 1; } }; }").unwrap();

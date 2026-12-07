@@ -8,7 +8,7 @@
 
 use super::code::{
     Assign, Call, Case, Chain, Code, Fields, First, For, Loans, Method, Narrow, Next, Op, Operator,
-    Part, Root, Scalar, Unwind,
+    Part, Root, Scalar, Tag, Unwind,
 };
 use crate::ast::{
     ASTFlags, BinaryExpr, Expr, FlowControl, FnCallExpr, ScriptFuncDef, Stmt, StmtBlock,
@@ -106,7 +106,7 @@ impl Lower {
         if self.barrier < self.here() {
             match self.ops.last_mut() {
                 Some(Op::Const(value)) if !value.is_shared() => return,
-                Some(Op::MoveLocal(..) | Op::MoveThis(..) | Op::Narrow(..)) => return,
+                Some(Op::MoveLocal(..) | Op::MoveThis(..) | Op::Narrow(..) | Op::Tag(..)) => return,
                 Some(
                     Op::Local { flatten, .. }
                     | Op::This { flatten, .. }
@@ -835,6 +835,22 @@ impl Lower {
             self.emit(Op::Narrow(Box::new(Narrow { code, message, pos })));
             return Ok(());
         }
+        // A value passed to a generic parameter is tagged where it is:
+        // a plain shape's keeps its value, an unsigned or `f32` one's
+        // takes its tag.
+        if call.op_token.is_none()
+            && let Some(rest) = name.strip_prefix(crate::naming::TAG_SHAPED)
+            && let Some(shape) = rest.split('.').next()
+            && (shape == "p" || Tag::of(shape).is_some())
+            && let [value] = args
+        {
+            self.expr(value)?;
+            self.flatten();
+            if let Some(tag) = Tag::of(shape) {
+                self.emit(Op::Tag(tag));
+            }
+            return Ok(());
+        }
         if call.op_token.is_none() {
             match (name, args) {
                 (KEYWORD_MOVE, [arg]) => return self.moved(arg),
@@ -1077,6 +1093,9 @@ impl Lower {
         }
         let mut evaluated = 0;
         let layout = match (rhs, expr) {
+            // A getter or setter takes no operand, as a method call with
+            // no arguments takes none.
+            (Expr::Property(..), Expr::Dot(..)) => Vec::new(),
             (Expr::Property(x, ..), _) => return Err(format!("the property `{}`", x.2)),
             (_, Expr::Index(..)) if literal(rhs).is_some() => {
                 self.constant(literal(rhs).expect("checked"));
@@ -1135,16 +1154,14 @@ impl Lower {
                 }
                 Ok(ids)
             }
-            Expr::Property(x, ..) if dotting => Err(format!("the property `{}`", x.2)),
+            Expr::Property(..) if dotting => Ok(Vec::new()),
             Expr::Index(x, ..) | Expr::Dot(x, ..)
                 if !parent.options().intersects(ASTFlags::BREAK) =>
             {
                 let BinaryExpr { lhs, rhs } = &**x;
                 let mut first = Vec::new();
                 match lhs {
-                    Expr::Property(x, ..) if dotting => {
-                        return Err(format!("the property `{}`", x.2))
-                    }
+                    Expr::Property(..) if dotting => {}
                     Expr::MethodCall(m, ..) if dotting => {
                         for arg in &m.args {
                             self.call_arg(arg)?;

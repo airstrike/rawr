@@ -51,6 +51,11 @@ pub const GLUE: &str = "__rawr_drop_glue";
 /// The name a lowering calls `narrow` by.
 pub(crate) const NARROW: &str = "\0rawr.number.narrow";
 
+/// What the names begin with that a lowering calls by to tag a value it
+/// passes to a generic parameter as unsigned or `f32`, the shape and the
+/// flags following: `\0rawr.number.unsigned.shaped.u.0`.
+pub(crate) const TAG_SHAPED: &str = "\0rawr.number.unsigned.shaped.";
+
 /// The module at the root of a crate's canonical copy that names each
 /// module's generated child of forwarders by the module's path
 /// (`canonical`). The importer's walks and the check's names never list

@@ -85,27 +85,38 @@ fn a_plain_body_runs_in_the_slot_engine() {
     }
 }
 
-/// A body that reads a property, `str::len`'s `bytes`, stays whole in the
-/// tree-walker.
+/// A body that reads a property, `str::len`'s `bytes`, runs in the slot
+/// engine: on a parameter, on a field of `self`, and at a chain's end
+/// after a call.
 #[test]
-fn a_property_keeps_its_body_in_the_tree_walker() {
+fn a_property_runs_in_the_slot_engine() {
     let (value, chosen) = engines(
         r#"
+        pub struct Text { pub content: String }
+        impl Text {
+            fn width(&self) -> usize {
+                self.content.len()
+            }
+        }
         fn measure(content: &str) -> usize {
-            content.len()
+            content.len() + content.trim().len() * 10
         }
         pub fn run() -> i64 {
-            measure("seven!!") as i64
+            let text = Text { content: String::from("four") };
+            (measure(" seven ") + text.width() * 100) as i64
         }
         "#,
     );
-    assert_eq!(value, 7);
-    assert!(
-        chosen
-            .iter()
-            .any(|(name, choice)| name.ends_with("measure") && choice == "Choice(tree-walker)"),
-        "{chosen:?}"
-    );
+    assert_eq!(value, 7 + 50 + 400);
+    let walk_forced =
+        std::env::var_os("RAWR_TREE_WALK").is_some_and(|value| !value.is_empty() && value != "0");
+    for name in ["measure", "width"] {
+        assert!(
+            chosen.iter().any(|(ran, choice)| ran.ends_with(name)
+                && (walk_forced || choice == "Choice(slot engine)")),
+            "{name}: {chosen:?}"
+        );
+    }
 }
 
 /// A slot body's call of a script function its site resolved enters it
@@ -155,6 +166,34 @@ fn a_resolved_script_call_is_entered_directly() {
         assert!(text.contains("too far"), "{text}");
         assert!(text.contains("fail"), "{text}");
     }
+}
+
+/// A `u64` and an `f32` passed to a generic parameter keep their kinds
+/// there, as their `Debug` text shows: the slot engine tags each where
+/// it is passed.
+#[test]
+fn a_value_passed_to_a_generic_parameter_keeps_its_kind() {
+    let engine = Engine::new();
+    let ast = Compiler::new(&engine)
+        .compile(
+            r#"
+            fn show<T: std::fmt::Debug>(value: T) -> String {
+                format!("{value:?}")
+            }
+            pub fn run() -> String {
+                let big = u64::MAX;
+                let tenth = 0.1f32;
+                format!("{} {} {}", show(big), show(tenth), show((tenth, big)))
+            }
+            "#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+    let text = engine
+        .call_fn::<rawr_runtime::ImmutableString>(&mut Scope::new(), &ast, "run", ())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let tenth = 0.1f32;
+    let expected = format!("{:?} {tenth:?} {:?}", u64::MAX, (tenth, u64::MAX));
+    assert_eq!(text.as_str(), expected);
 }
 
 /// Integer and float operators, and the narrowing that wraps a narrow

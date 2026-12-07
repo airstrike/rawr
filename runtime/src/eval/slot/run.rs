@@ -8,7 +8,7 @@
 
 use super::code::{
     Call, Case, Chain, Code, Fields, First, For, Loans, Method, Next, Op, Operator, Part, Root,
-    Scalar, Unwind,
+    Scalar, Tag, Unwind,
 };
 use crate::eval::{Caches, GlobalRuntimeState, Target};
 use crate::func::get_builtin_binary_op_fn;
@@ -346,6 +346,18 @@ impl Engine {
                     let top = frame.values.last_mut().expect("a value the lowering left");
                     *top = crate::std_value::narrow::narrow(top, narrow.code, &narrow.message)
                         .map_err(|error| error.fill_position(narrow.pos))?;
+                }
+                Op::Tag(tag) => {
+                    let top = frame.values.last_mut().expect("a value the lowering left");
+                    match tag {
+                        Tag::Unsigned if top.is_int() => {
+                            top.set_tag(crate::types::dynamic::UNSIGNED_TAG);
+                        }
+                        Tag::Single if top.is_float() => {
+                            top.set_tag(crate::types::dynamic::SINGLE_TAG);
+                        }
+                        Tag::Unsigned | Tag::Single => {}
+                    }
                 }
                 Op::Not(operator) => {
                     let value = self.not(global, caches, frame, operator)?;

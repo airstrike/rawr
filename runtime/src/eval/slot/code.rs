@@ -91,6 +91,10 @@ pub(super) enum Op {
     /// which `f32` arithmetic and integer arithmetic of a narrow kind wrap
     /// their result in (`lower_nominal::narrow`).
     Narrow(Box<Narrow>),
+    /// `\0rawr.number.unsigned.shaped.{u,f}.flags(value)` of the value on
+    /// top: an integer tagged unsigned, or a float tagged `f32`, as a
+    /// value passed to a generic parameter is (`compare::tag_unsigned`).
+    Tag(Tag),
     /// A call, its arguments on top.
     Call(Box<Call>),
     /// Go on at `by_ref` when `this` is a plain value, so a call takes it
@@ -210,6 +214,28 @@ pub(super) struct Narrow {
     pub(super) code: crate::INT,
     pub(super) message: ImmutableString,
     pub(super) pos: Position,
+}
+
+/// The tag [`Op::Tag`] gives the value of its kind.
+#[derive(Clone, Copy)]
+pub(super) enum Tag {
+    /// An integer's, as an unsigned one's.
+    Unsigned,
+    /// A float's, as an `f32`'s.
+    Single,
+}
+
+impl Tag {
+    /// The tag of the shape `shape` that a tagging call's name gives, as
+    /// the lowering writes it: `u` or `f`. `None` for any other shape,
+    /// which the call tags itself.
+    pub(super) fn of(shape: &str) -> Option<Self> {
+        match shape {
+            "u" => Some(Self::Unsigned),
+            "f" => Some(Self::Single),
+            _ => None,
+        }
+    }
 }
 
 /// A call's site and how its first argument is passed.
