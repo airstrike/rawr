@@ -95,6 +95,10 @@ document-features = { version = "0.2.0", optional = true }
 
 [dev-dependencies]
 rmp-serde = "1.1.1"
+# tests/it/serde.rs derives serde's traits and reads a `Decimal` back, now
+# that the runtime owns both crates.
+serde = { version = "1.0.136", default-features = false, features = ["derive", "alloc"] }
+rust_decimal = { version = "1.24.0", default-features = false, features = ["maths"] }
 rawr_runtime = { package = "rawr-runtime", path = "runtime", default-features = false, features = ["test-fixtures"] }
 rawr_resolve = { package = "rawr-resolve", path = "resolve", features = ["test-fixtures"] }
 rawr_lower = { package = "rawr-lower", path = "lower", features = ["test-fixtures"] }
