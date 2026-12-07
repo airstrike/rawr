@@ -2505,10 +2505,23 @@ pub(super) fn interface(
     let kept = lowerings
         .base
         .take()
-        .filter(|(at, _)| *at == stamp && !super::models::rebuilding());
+        .filter(|_| !super::models::rebuilding());
     let base = match kept {
-        Some((_, base)) => Some(base),
-        None => Base::new(
+        Some((at, base)) if at == stamp => Some(base),
+        // A round that revealed outputs since, and changed nothing else
+        // the base reads, digests again only what holds those (#2698).
+        Some((at, base)) => at.revealing(&stamp, models).and_then(|revealed| {
+            base.revealed(
+                (engine, lowerings.disk.as_mut()),
+                (program, &models.instances),
+                &mut lowerings.remembered,
+                revealed,
+            )
+        }),
+        None => None,
+    };
+    let base = base.or_else(|| {
+        Base::new(
             engine,
             program,
             models,
@@ -2516,8 +2529,8 @@ pub(super) fn interface(
             lowerings.disk.as_mut(),
             &native,
             lowerings.carrier,
-        ),
-    };
+        )
+    });
     lowerings.native = Some((registered, native));
     let base = base?;
     let interface = base.finish(program, &models.instances);
@@ -2541,6 +2554,22 @@ struct Stamp {
 }
 
 impl Stamp {
+    /// The members whose outputs `models` revealed since this stamp, when
+    /// `now` differs from it by those alone.
+    fn revealing<'m>(
+        &self,
+        now: &Self,
+        models: &'m Models,
+    ) -> Option<&'m [rawr_resolve::instantiation::Member]> {
+        let same = Self {
+            revealed: now.revealed,
+            ..*self
+        };
+        (same == *now && self.revealed < now.revealed)
+            .then(|| models.revealed_members.get(self.revealed..now.revealed))
+            .flatten()
+    }
+
     fn of(program: &Program, models: &Models, registered: usize) -> Self {
         let natives = if program.natives().is_empty() {
             0

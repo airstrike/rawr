@@ -457,9 +457,38 @@ pub(super) struct Base {
     /// Each declaration each source's lowering reaches (`Interface::
     /// reached`).
     reads: rawr_runtime::Shared<Reads>,
+    /// What a later round that reveals outputs updates, rather than
+    /// reading the program again (`Base::revealed`).
+    digested: Kept,
+}
+
+/// Each declaration's digest and kind of input as a `Base` read them, with
+/// what reads them besides the walks: what a round that reveals outputs
+/// writes again of the declarations whose outputs it reveals alone
+/// (`Base::revealed`, #2698).
+#[derive(Clone)]
+struct Kept {
+    digests: Vec<Digest>,
+    kinds: Vec<Input>,
+    /// How many items, functions of inherent impls and holdings of no item
+    /// there were, and where the latter two's declarations start.
+    items: usize,
+    members: usize,
+    functions: usize,
+    unheld: usize,
+    unheld_at: usize,
+    /// The declarations no name reaches, and the digest of what the
+    /// program holds of no item and no name (`Declarations::everywhere`).
+    unnamed: Vec<usize>,
+    residual: [u8; 32],
+    /// The declarations of each program type's name (`types_of`).
+    types: BTreeMap<Box<str>, Box<[usize]>>,
+    /// The sources' outlines.
+    outlines: rawr_runtime::Shared<Outlines>,
 }
 
 /// What one source reads of the declarations (`Base::sources`).
+#[derive(Clone)]
 struct Read {
     /// What its macro lookups read of the macro table: the limit, and the
     /// modules it walks up through (`macros::Table::write_lookup`).
@@ -555,7 +584,9 @@ impl Base {
             *walks += 1;
             Some(declarations.walked((&outlines, &scoped), &scopes, &namespaces, drops))
         })?;
-        let types = declarations.types(program, &opened);
+        let digests = declarations.digests();
+        let type_declarations = declarations.type_declarations(program, &opened);
+        let types = types_of(&type_declarations, &digests);
         let scripts = program
             .scripts()
             .iter()
@@ -575,7 +606,7 @@ impl Base {
                 Some(_) => Input::ProgramDeclarations,
             })
             .collect::<Vec<_>>();
-        let sums = Sums::of(remembered.sums.take(), &walked, &declarations, &kinds);
+        let sums = Sums::of(remembered.sums.take(), &walked, &digests, &kinds);
         let mut sources = Vec::with_capacity(outlines.sources.len());
         for (index, outline) in outlines.sources.iter().enumerate() {
             let source = source::Id::from_index(index);
@@ -667,15 +698,201 @@ impl Base {
             places,
         });
         remembered.sums = Some(sums);
+        let everywhere = declarations.everywhere;
+        let Declarations {
+            unnamed,
+            residual,
+            items: item_count,
+            members,
+            unheld,
+            functions,
+            unheld_at,
+            ..
+        } = declarations;
+        drop(scopes);
+        let digested = Kept {
+            digests,
+            kinds,
+            items: item_count,
+            members,
+            functions,
+            unheld,
+            unheld_at,
+            unnamed,
+            residual,
+            types: type_declarations,
+            outlines: rawr_runtime::Shared::new(outlines),
+        };
         Some(Self {
             compiler,
             unowned: *own.get(&None).unwrap_or(&[0; 32]),
-            everywhere: declarations.everywhere,
+            everywhere,
             sources,
             items,
             opened,
             types,
             reads,
+            digested,
+        })
+    }
+
+    /// This base of `program` after a round that revealed the outputs of
+    /// `revealed` and changed nothing else it reads: the declarations that
+    /// hold those members are digested again, and the walks that reach
+    /// them read again, and the rest is as it was, rather than reading
+    /// the whole program again (#2698). `None` when the program holds
+    /// otherwise than it did beside them.
+    pub(super) fn revealed(
+        &self,
+        (engine, disk): (&Engine, Option<&mut Disk>),
+        (program, tables): (&Program, &instances::Instances),
+        remembered: &mut Remembered,
+        revealed: &[rawr_resolve::instantiation::Member],
+    ) -> Option<Self> {
+        use rawr_resolve::instantiation::Member;
+        let kept = &self.digested;
+        let holding = Holding::of((program, tables));
+        if holding.items.len() != kept.items || holding.members.len() != kept.members {
+            return None;
+        }
+        let (unheld, unnamed_held) = named_holdings(holding.unheld, tables);
+        if unheld.len() != kept.unheld {
+            return None;
+        }
+        let ids = holding
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, shell)| (shell.id, index))
+            .collect::<HashMap<_, _>>();
+        // Each declaration that holds a revealed member, by its place among
+        // the holdings: an item's, or a function's of an inherent impl.
+        let mut changed = BTreeSet::new();
+        let mut holdings = false;
+        for member in revealed {
+            match *member {
+                Member::Function(index) => {
+                    // An instance is no declaration (`declarations`).
+                    if let Some(at) = ids.get(&program.items().get(index)?.id) {
+                        changed.insert(*at);
+                    }
+                }
+                Member::Method(id) => {
+                    let at = holding.held.iter().position(|held| {
+                        held.iter().any(|held| {
+                            matches!(held, Held::Method(definition) if definition.id() == id)
+                        })
+                    });
+                    match at {
+                        Some(at) => {
+                            changed.insert(at);
+                        }
+                        None => holdings = true,
+                    }
+                }
+            }
+        }
+        let mut digests = kept.digests.clone();
+        let mut digesting = Digesting {
+            engine,
+            digests: &mut remembered.digests,
+            disk,
+        };
+        for at in changed {
+            let held = &holding.held[at];
+            let (shell, member) = match at.checked_sub(kept.items) {
+                None => (holding.items[at], None),
+                Some(offset) => {
+                    let (index, span, function) = holding.members[offset];
+                    (holding.items[index], Some((offset, span, function)))
+                }
+            };
+            let outline = kept.outlines.sources.get(shell.source.index());
+            match member {
+                None => {
+                    digests[at] =
+                        item_digest(&mut digesting, (program, tables), outline, shell, held)?;
+                }
+                Some((offset, span, function)) => {
+                    digests[kept.functions + offset] = member_digest(
+                        &mut digesting,
+                        (program, tables),
+                        outline,
+                        (shell, span, function),
+                        held,
+                    )?;
+                }
+            }
+        }
+        let mut residual = kept.residual;
+        if holdings {
+            for (offset, (_, held)) in unheld.iter().enumerate() {
+                digests[kept.unheld_at + offset] =
+                    holding_digest(std::slice::from_ref(held), tables)?;
+            }
+            residual = digest(None, |written| write_held(&unnamed_held, tables, written))?;
+        }
+        let mut everywhere = Sha256::new();
+        for at in &kept.unnamed {
+            everywhere.update(digests[*at].lowering);
+        }
+        everywhere.update(residual);
+        let walked = &self.reads.walked;
+        let sums = Sums::of(remembered.sums.take(), walked, &digests, &kept.kinds);
+        let sources = self
+            .sources
+            .iter()
+            .zip(sums.sources.iter())
+            .map(|(read, (lowering, reveal))| Read {
+                lowering: lowering.clone(),
+                reveal: reveal.clone(),
+                ..read.clone()
+            })
+            .collect();
+        let items = self
+            .items
+            .iter()
+            .zip(sums.items.iter())
+            .map(|((read, outline), (lowering, reveal))| {
+                let read = Read {
+                    lowering: lowering.clone(),
+                    reveal: reveal.clone(),
+                    ..read.clone()
+                };
+                (read, *outline)
+            })
+            .collect();
+        remembered.sums = Some(sums);
+        let reads = rawr_runtime::Shared::new(Reads {
+            declarations: self
+                .reads
+                .declarations
+                .iter()
+                .zip(&digests)
+                .map(|(read, digest)| Readable {
+                    lowering: digest.lowering,
+                    lowered: digest.lowered,
+                    outside: digest.outside,
+                    label: read.label.clone(),
+                })
+                .collect(),
+            walked: walked.clone(),
+            places: self.reads.places.clone(),
+        });
+        Some(Self {
+            compiler: self.compiler.clone(),
+            unowned: self.unowned,
+            everywhere: everywhere.finalize().into(),
+            sources,
+            items,
+            opened: self.opened.clone(),
+            types: types_of(&kept.types, &digests),
+            reads,
+            digested: Kept {
+                digests,
+                residual,
+                ..kept.clone()
+            },
         })
     }
 
@@ -1315,6 +1532,18 @@ struct Declarations<'p> {
     /// What every source reads of them: the impls of a type parameter, and
     /// what the program holds of no item.
     everywhere: [u8; 32],
+    /// The declarations no name reaches, whose digests `everywhere` reads
+    /// in order, and the digest of what the program holds of no item and
+    /// no name, which it reads last (`Everywhere`).
+    unnamed: Vec<usize>,
+    residual: [u8; 32],
+    /// How many items, functions of inherent impls and holdings of no
+    /// item it declares, and where the latter two's declarations start.
+    items: usize,
+    members: usize,
+    unheld: usize,
+    functions: usize,
+    unheld_at: usize,
 }
 
 /// A declaration's digests: as a source's lowering and reveal's reading of
@@ -1461,172 +1690,14 @@ impl<'p> Declarations<'p> {
         native: &'p Native,
         digesting: Digesting<'_, '_>,
     ) -> Option<Self> {
-        let Digesting {
-            engine,
-            digests,
-            mut disk,
-        } = digesting;
-        let items = declarations(program, tables).collect::<Vec<_>>();
-        // Each function of an inherent impl is a declaration of its own,
-        // after the others, which its name reaches: a call names the
-        // function it calls, as no operator or loop calls an inherent
-        // one, so a round that adds a method to `impl Container` keeps
-        // what reaches only the others (#2698). So is each of a
-        // crate-source module's inherent methods of a crate type, which
-        // its module holds as an impl of a trait of their own and that
-        // trait (`naming::is_inherent`). A trait impl's functions stay its
-        // own, which code calls without their names.
-        let members = items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, shell)| Some((index, named_functions(&shell.kind)?)))
-            .flat_map(|(index, (functions, _))| {
-                functions
-                    .iter()
-                    .map(move |function| (index, whole(function), function))
-            })
-            .collect::<Vec<_>>();
-        let mut members_of = HashMap::<usize, Vec<(Span, usize)>>::new();
-        for (member, (index, span, _)) in members.iter().enumerate() {
-            members_of
-                .entry(*index)
-                .or_default()
-                .push((*span, items.len() + member));
-        }
-        // What the program holds of each item beside its shell, and of
-        // each function of an inherent impl after them: its type, the
-        // methods its impl or trait declares, its instances.
-        let mut held = vec![Vec::<Held<'p>>::new(); items.len() + members.len()];
-        let mut unheld = Vec::<Held<'p>>::new();
-        let by_id = items
-            .iter()
-            .enumerate()
-            .map(|(index, shell)| (shell.id, index))
-            .collect::<HashMap<_, _>>();
-        for definition in program.types().iter() {
-            match by_id.get(&definition.item()) {
-                Some(index) => held[*index].push(Held::Type(definition)),
-                None => unheld.push(Held::Type(definition)),
-            }
-        }
-        let within = Within::new(&items);
-        let mut by_key = items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, shell)| Some((shell.key.as_ref()?, index)))
-            .collect::<HashMap<_, _>>();
-        // A trait's provided function an impl takes as it is, whose text is
-        // the trait's, std's for a std trait: the impl's, found by its
-        // module, its trait and its type's name, so a program that gains
-        // `impl Iterator for Added` holds `Iterator`'s provided functions
-        // at `Added`'s impl rather than where no name reaches (#2698).
-        let impls = items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, shell)| {
-                let item::Kind::Impl(implementation) = &shell.kind else {
-                    return None;
-                };
-                let (Some(item::TraitImpl::User { name, .. })
-                | Some(item::TraitImpl::Native { name, .. })) = &implementation.trait_
-                else {
-                    return None;
-                };
-                let mut types = Vec::new();
-                type_names(&implementation.owner, &mut types);
-                let (owner, _) = types.first()?;
-                let modules = scopes.namespace(shell.source)?.modules();
-                Some(((modules, last(&name.text), *owner), index))
-            })
-            .collect::<HashMap<_, _>>();
-        for definition in program.methods().iter().chain(program.builtin_methods()) {
-            // A trait's provided function whose text is another's, a
-            // facade trait's or std's, is at a place of that text, never
-            // of its source's: the item of its source a place there falls
-            // within is any, and another once a round adds items before
-            // it, so it is its impl's alone (#2698).
-            let foreign = definition.body_text().is_some();
-            let found = (!foreign)
-                .then(|| within.item(definition.source(), definition.name_span().start()))
-                .flatten()
-                .or_else(|| {
-                    let trait_name = definition.trait_name()?;
-                    impls
-                        .get(&(
-                            definition.key().modules(),
-                            last(trait_name),
-                            last(definition.owner_name()),
-                        ))
-                        .copied()
-                });
-            // An inherent impl's function's, its own.
-            let found = found.map(|index| {
-                if foreign {
-                    return index;
-                }
-                let at = definition.name_span().start();
-                members_of
-                    .get(&index)
-                    .and_then(|members| {
-                        members
-                            .iter()
-                            .find(|(span, _)| span.start() <= at && at < span.end())
-                    })
-                    .map_or(index, |(_, member)| *member)
-            });
-            match found {
-                Some(index) => {
-                    by_key.entry(definition.key()).or_insert(index);
-                    held[index].push(Held::Method(definition));
-                }
-                None => unheld.push(Held::Method(definition)),
-            }
-        }
-        for (index, instances) in &tables.impls {
-            match held.get_mut(*index) {
-                Some(held) => held.push(Held::Impl(instances)),
-                None => unheld.push(Held::Impl(instances)),
-            }
-        }
-        // A template's instances, which reveal found its sources' calls
-        // take: the template's, as a source that names it reads them.
-        for (key, instances) in &tables.templates {
-            match by_key.get(key) {
-                Some(index) => held[*index].push(Held::Template(key, instances)),
-                None => unheld.push(Held::Template(key, instances)),
-            }
-        }
-        for (key, types) in &tables.types {
-            match by_key.get(key) {
-                Some(index) => held[*index].push(Held::Instance(key, types)),
-                None => unheld.push(Held::Instance(key, types)),
-            }
-        }
-        // An instance native code calls a template at, the template's, by
-        // the path native code's call names it by (#1725).
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let by_path = by_key
-                .iter()
-                .filter_map(|(key, index)| Some((key.island_path()?.1, *index)))
-                .collect::<HashMap<_, _>>();
-            // One at an instance is held by the instance's declaration,
-            // which no name reaches (`declarations`).
-            let instanced = tables
-                .types
-                .keys()
-                .filter_map(|key| Some(key.island_path()?.1))
-                .collect::<HashSet<_>>();
-            for native in program.natives() {
-                if instanced.contains(native.path.as_str()) {
-                    continue;
-                }
-                match by_path.get(native.path.as_str()) {
-                    Some(index) => held[*index].push(Held::Native(native)),
-                    None => unheld.push(Held::Native(native)),
-                }
-            }
-        }
+        let mut digesting = digesting;
+        let Holding {
+            items,
+            members,
+            members_of,
+            held,
+            unheld,
+        } = Holding::of((program, tables));
 
         let mut names = HashMap::<&str, usize>::new();
         let mut declaring = Vec::<Vec<(usize, Declared)>>::new();
@@ -1720,13 +1791,7 @@ impl<'p> Declarations<'p> {
         // each source that names none of them reads, rather than what
         // every source reads (#2698). One known by no name, an impl's
         // instances held by no item, is what every source reads.
-        let unheld = unheld
-            .into_iter()
-            .filter(|held| !held.instanced(tables))
-            .map(|held| (held.names(), held))
-            .collect::<Vec<_>>();
-        let (unheld, unnamed_held): (Vec<_>, Vec<_>) =
-            unheld.into_iter().partition(|(names, _)| !names.is_empty());
+        let (unheld, unnamed_held) = named_holdings(unheld, tables);
         let unheld_at = functions + members.len();
         for (offset, (named, _)) in unheld.iter().enumerate() {
             for name in named {
@@ -1766,51 +1831,12 @@ impl<'p> Declarations<'p> {
             declaring[number].push((bindings_at + offset, Declared::In(items[*index].source)));
         }
         let declares = scopes.declares(&names);
+        let mut unnamed_at = Vec::new();
         let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
             let outline = outlines.sources.get(shell.source.index());
             let identity = program.source().identity_at(shell.source);
-            let item = Item {
-                outline: outline.map(|outline| outline.key),
-                identity,
-                shell,
-                held,
-            };
-            let make = || {
-                let places = outline
-                    .map(|outline| outline.places.between(shell.span.start(), shell.span.end()));
-                let lowering = digest(places.as_ref(), |written| {
-                    let kind = header(&shell.kind);
-                    // An inherent impl's text is its header's, its
-                    // functions' their own.
-                    let span = match &shell.kind {
-                        item::Kind::Use(_) => Span::new(shell.span.start(), shell.span.start()),
-                        kind => named_functions(kind).map_or(shell.span, |(_, span)| span),
-                    };
-                    write!(
-                        written,
-                        "{identity}|{:?}|{span:?}|{:?}|{kind:?}|",
-                        shell.key, shell.facades,
-                    )?;
-                    write_held(held, tables, written)
-                })?;
-                let (outside, lowered) = match outline {
-                    Some(outline) => (
-                        outside(item, outline, places.as_ref(), tables)?,
-                        lowered(item, outline, places.as_ref(), tables)?,
-                    ),
-                    None => (None, None),
-                };
-                Some(Digest {
-                    lowering,
-                    outside,
-                    lowered,
-                })
-            };
-            let found = match item.key(tables) {
-                Some(key) => digests.get_or_make(engine, disk.as_deref_mut(), &key, make),
-                None => make(),
-            }?;
+            let found = item_digest(&mut digesting, (program, tables), outline, shell, held)?;
             // An inherent impl's functions write their own names.
             let own = members_of
                 .get(&index)
@@ -1832,6 +1858,7 @@ impl<'p> Declarations<'p> {
             };
             if unnamed[index] {
                 everywhere.0.update(found.lowering);
+                unnamed_at.push(index);
             }
             let named = shell
                 .key
@@ -1946,45 +1973,13 @@ impl<'p> Declarations<'p> {
             let held = &held[items.len() + offset];
             let outline = outlines.sources.get(shell.source.index());
             let identity = program.source().identity_at(shell.source);
-            let impl_kind = header(&shell.kind);
-            let function = outlined_function(function);
-            // As an item's: its own places, its impl's header and what the
-            // program holds of it.
-            let make = || {
-                let places =
-                    outline.map(|outline| outline.places.between(span.start(), span.end()));
-                digest(places.as_ref(), |written| {
-                    write!(
-                        written,
-                        "{identity}|{:?}|{impl_kind:?}|{function:?}|",
-                        shell.key
-                    )?;
-                    write_held(held, tables, written)
-                })
-                .map(Digest::plain)
-            };
-            let key = outline.and_then(|outline| {
-                let mut written = Written(Sha256::new());
-                written.0.update(b"rawr.lowering.member/v2");
-                framed(&mut written.0, identity);
-                written.0.update(outline.key);
-                let held = held
-                    .iter()
-                    .map(|held| (held, held.instanced(tables)))
-                    .collect::<Vec<_>>();
-                rawr_runtime::stored::digesting(|| {
-                    rmp_serde::encode::write(
-                        &mut written,
-                        &(&shell.key, span, &impl_kind, &function, &held),
-                    )
-                })
-                .ok()?;
-                Some(<[u8; 32]>::from(written.0.finalize()))
-            });
-            let found = match key {
-                Some(key) => digests.get_or_make(engine, disk.as_deref_mut(), &key, make),
-                None => make(),
-            }?;
+            let found = member_digest(
+                &mut digesting,
+                (program, tables),
+                outline,
+                (shell, *span, function),
+                held,
+            )?;
             let writes = scopes.writes(
                 shell.source,
                 outline
@@ -2003,7 +1998,7 @@ impl<'p> Declarations<'p> {
         for (named, held) in &unheld {
             let held = std::slice::from_ref(held);
             declarations.push(Declaration {
-                digest: Digest::plain(digest(None, |written| write_held(held, tables, written))?),
+                digest: holding_digest(held, tables)?,
                 label: format!("what the program holds of no item, `{}`", named[0]).into(),
                 source: match held {
                     [Held::Method(definition)] => Some(definition.source()),
@@ -2060,19 +2055,21 @@ impl<'p> Declarations<'p> {
                 writes,
             });
         }
-        let unnamed_held = unnamed_held
-            .into_iter()
-            .map(|(_, held)| held)
-            .collect::<Vec<_>>();
-        everywhere.0.update(digest(None, |written| {
-            write_held(&unnamed_held, tables, written)
-        })?);
+        let residual = digest(None, |written| write_held(&unnamed_held, tables, written))?;
+        everywhere.0.update(residual);
         Some(Self {
             names,
             declaring,
             declares,
             declarations,
             everywhere: everywhere.0.finalize().into(),
+            unnamed: unnamed_at,
+            residual,
+            items: items.len(),
+            members: members.len(),
+            unheld: unheld.len(),
+            functions,
+            unheld_at,
         })
     }
 
@@ -2258,14 +2255,53 @@ impl<'p> Declarations<'p> {
         Reached(found.into())
     }
 
-    /// What `reached`, a walk's, reads of the declarations as they are
-    /// now, by the kind of input `kind` says each declaration's source is
-    /// (`None` for a facade's entry or a mirror): for each, how many, and
-    /// their digests summed lane by lane, which no order of the walk
-    /// changes. A struct the walk's source doesn't see the
-    /// private items of reads as `Digest::outside` or, for
-    /// `Reader::Lowering`, `Digest::lowered`.
-    fn read(&self, reached: &Reached, reader: Reader, kinds: &[Input]) -> Parts {
+    /// Each declaration's digests, in order.
+    fn digests(&self) -> Vec<Digest> {
+        self.declarations
+            .iter()
+            .map(|declaration| declaration.digest)
+            .collect()
+    }
+
+    /// Each name a struct or an enum of a source outside `opened` has,
+    /// with the declarations that declare it: the type's, its impls', and
+    /// any other of that name (`types_of`).
+    fn type_declarations(
+        &self,
+        program: &Program,
+        opened: &HashSet<source::Id>,
+    ) -> BTreeMap<Box<str>, Box<[usize]>> {
+        let mut types = BTreeMap::new();
+        for shell in program.items().iter() {
+            let name = match &shell.kind {
+                item::Kind::Struct(declaration) => &declaration.name.text,
+                item::Kind::Enum(declaration) => &declaration.name.text,
+                _ => continue,
+            };
+            if opened.contains(&shell.source) || types.contains_key(name.as_str()) {
+                continue;
+            }
+            let Some(number) = self.names.get(name.as_str()) else {
+                continue;
+            };
+            let declaring = self.declaring[*number]
+                .iter()
+                .map(|(index, _)| *index)
+                .collect();
+            types.insert(Box::from(name.as_str()), declaring);
+        }
+        types
+    }
+}
+
+/// What `reached`, a walk's, reads of the declarations as they are now,
+/// whose digests are `digests`, by the kind of input `kinds` says each
+/// declaration's source is: for each, how many, and their digests summed
+/// lane by lane, which no order of the walk changes. A struct the walk's
+/// source doesn't see the private items of reads as `Digest::outside` or,
+/// for `Reader::Lowering`, `Digest::lowered`.
+fn read_walk(digests: &[Digest], reached: &Reached, reader: Reader, kinds: &[Input]) -> Parts {
+    {
         const KINDS: [Input; 4] = [
             Input::ProgramDeclarations,
             Input::CrateSourceDeclarations,
@@ -2276,13 +2312,12 @@ impl<'p> Declarations<'p> {
         let mut counts = [0_u64; 4];
         for &entry in reached.0.iter() {
             let (index, unseen) = Reached::split(entry);
-            let declaration = &self.declarations[index];
             let input = kinds[index];
             let Some(at) = KINDS.iter().position(|kind| *kind == input) else {
                 continue;
             };
             counts[at] += 1;
-            let found = declaration.digest;
+            let found = digests[index];
             let read = match reader {
                 Reader::Lowering => found.lowered.filter(|_| unseen).unwrap_or(found.lowering),
                 Reader::Reveal => found.outside.filter(|_| unseen).unwrap_or(found.lowering),
@@ -2304,37 +2339,24 @@ impl<'p> Declarations<'p> {
             },
         )
     }
+}
 
-    /// Each name a struct or an enum of a source outside `opened` has,
-    /// with what reveal reads of the declarations that declare it: the
-    /// type's, its impls', and any other of that name.
-    fn types(
-        &self,
-        program: &Program,
-        opened: &HashSet<source::Id>,
-    ) -> BTreeMap<Box<str>, [u8; 32]> {
-        let mut types = BTreeMap::new();
-        for shell in program.items().iter() {
-            let name = match &shell.kind {
-                item::Kind::Struct(declaration) => &declaration.name.text,
-                item::Kind::Enum(declaration) => &declaration.name.text,
-                _ => continue,
-            };
-            if opened.contains(&shell.source) || types.contains_key(name.as_str()) {
-                continue;
-            }
-            let Some(number) = self.names.get(name.as_str()) else {
-                continue;
-            };
+/// What reveal reads of the declarations of each program type's name in
+/// `types`, whose declarations' digests are `digests`.
+fn types_of(
+    types: &BTreeMap<Box<str>, Box<[usize]>>,
+    digests: &[Digest],
+) -> BTreeMap<Box<str>, [u8; 32]> {
+    types
+        .iter()
+        .map(|(name, declaring)| {
             let mut digest = Sha256::new();
-            for (index, _) in &self.declaring[*number] {
-                let found = self.declarations[*index].digest;
-                digest.update(found.lowering);
+            for index in declaring {
+                digest.update(digests[*index].lowering);
             }
-            types.insert(Box::from(name.as_str()), digest.finalize().into());
-        }
-        types
-    }
+            (name.clone(), digest.finalize().into())
+        })
+        .collect()
 }
 
 /// A text a walk starts from (`Declarations::reached`): the source that
@@ -2396,20 +2418,15 @@ pub(super) struct Sums {
 }
 
 impl Sums {
-    /// What `declarations` of `kinds` read of `walked`'s walks, reusing
+    /// What the declarations whose digests are `digests` and whose kinds
+    /// are `kinds` read of `walked`'s walks, reusing
     /// what `earlier` read of a walk whose declarations each read as they
     /// did.
-    fn of(
-        earlier: Option<Self>,
-        walked: &Walked,
-        declarations: &Declarations<'_>,
-        kinds: &[Input],
-    ) -> Self {
-        let now = declarations
-            .declarations
+    fn of(earlier: Option<Self>, walked: &Walked, digests: &[Digest], kinds: &[Input]) -> Self {
+        let now = digests
             .iter()
             .zip(kinds)
-            .map(|(declaration, kind)| (declaration.digest, *kind))
+            .map(|(digest, kind)| (*digest, *kind))
             .collect::<Box<[_]>>();
         let earlier = earlier.filter(|earlier| {
             rawr_runtime::Shared::ptr_eq(&earlier.walked, walked)
@@ -2438,8 +2455,8 @@ impl Sums {
                 kept.clone()
             }
             _ => (
-                declarations.read(lowering, Reader::Lowering, kinds),
-                declarations.read(reveal, Reader::Reveal, kinds),
+                read_walk(digests, lowering, Reader::Lowering, kinds),
+                read_walk(digests, reveal, Reader::Reveal, kinds),
             ),
         };
         let (kept_sources, kept_items) = earlier
@@ -2813,6 +2830,339 @@ impl Item<'_> {
         })
         .ok()?;
         Some(written.0.finalize().into())
+    }
+}
+
+/// What the program holds of each item and each function of an inherent
+/// impl beside its text (`Declarations::new`), and what it holds of no
+/// item.
+struct Holding<'p> {
+    items: Vec<&'p item::Shell>,
+    members: Vec<(usize, Span, &'p item::Function)>,
+    members_of: HashMap<usize, Vec<(Span, usize)>>,
+    held: Vec<Vec<Held<'p>>>,
+    unheld: Vec<Held<'p>>,
+}
+
+impl<'p> Holding<'p> {
+    /// What `program` with `tables` holds of each of its declarations.
+    fn of((program, tables): (&'p Program, &'p instances::Instances)) -> Self {
+        let namespaces = program
+            .scripts()
+            .iter()
+            .map(|script| (script.source(), script.namespace()))
+            .collect::<HashMap<_, _>>();
+        Self::new((program, tables), |source| namespaces.get(&source).copied())
+    }
+
+    /// What `program` with `tables` holds of each of its declarations,
+    /// each source's module `namespace` gives.
+    fn new(
+        (program, tables): (&'p Program, &'p instances::Instances),
+        namespace: impl Fn(source::Id) -> Option<&'p rawr_resolve::Namespace>,
+    ) -> Self {
+        let items = declarations(program, tables).collect::<Vec<_>>();
+        // Each function of an inherent impl is a declaration of its own,
+        // after the others, which its name reaches: a call names the
+        // function it calls, as no operator or loop calls an inherent
+        // one, so a round that adds a method to `impl Container` keeps
+        // what reaches only the others (#2698). So is each of a
+        // crate-source module's inherent methods of a crate type, which
+        // its module holds as an impl of a trait of their own and that
+        // trait (`naming::is_inherent`). A trait impl's functions stay its
+        // own, which code calls without their names.
+        let members = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shell)| Some((index, named_functions(&shell.kind)?)))
+            .flat_map(|(index, (functions, _))| {
+                functions
+                    .iter()
+                    .map(move |function| (index, whole(function), function))
+            })
+            .collect::<Vec<_>>();
+        let mut members_of = HashMap::<usize, Vec<(Span, usize)>>::new();
+        for (member, (index, span, _)) in members.iter().enumerate() {
+            members_of
+                .entry(*index)
+                .or_default()
+                .push((*span, items.len() + member));
+        }
+        // What the program holds of each item beside its shell, and of
+        // each function of an inherent impl after them: its type, the
+        // methods its impl or trait declares, its instances.
+        let mut held = vec![Vec::<Held<'p>>::new(); items.len() + members.len()];
+        let mut unheld = Vec::<Held<'p>>::new();
+        let by_id = items
+            .iter()
+            .enumerate()
+            .map(|(index, shell)| (shell.id, index))
+            .collect::<HashMap<_, _>>();
+        for definition in program.types().iter() {
+            match by_id.get(&definition.item()) {
+                Some(index) => held[*index].push(Held::Type(definition)),
+                None => unheld.push(Held::Type(definition)),
+            }
+        }
+        let within = Within::new(&items);
+        let mut by_key = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shell)| Some((shell.key.as_ref()?, index)))
+            .collect::<HashMap<_, _>>();
+        // A trait's provided function an impl takes as it is, whose text is
+        // the trait's, std's for a std trait: the impl's, found by its
+        // module, its trait and its type's name, so a program that gains
+        // `impl Iterator for Added` holds `Iterator`'s provided functions
+        // at `Added`'s impl rather than where no name reaches (#2698).
+        let impls = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shell)| {
+                let item::Kind::Impl(implementation) = &shell.kind else {
+                    return None;
+                };
+                let (Some(item::TraitImpl::User { name, .. })
+                | Some(item::TraitImpl::Native { name, .. })) = &implementation.trait_
+                else {
+                    return None;
+                };
+                let mut types = Vec::new();
+                type_names(&implementation.owner, &mut types);
+                let (owner, _) = types.first()?;
+                let modules = namespace(shell.source)?.modules();
+                Some(((modules, last(&name.text), *owner), index))
+            })
+            .collect::<HashMap<_, _>>();
+        for definition in program.methods().iter().chain(program.builtin_methods()) {
+            // A trait's provided function whose text is another's, a
+            // facade trait's or std's, is at a place of that text, never
+            // of its source's: the item of its source a place there falls
+            // within is any, and another once a round adds items before
+            // it, so it is its impl's alone (#2698).
+            let foreign = definition.body_text().is_some();
+            let found = (!foreign)
+                .then(|| within.item(definition.source(), definition.name_span().start()))
+                .flatten()
+                .or_else(|| {
+                    let trait_name = definition.trait_name()?;
+                    impls
+                        .get(&(
+                            definition.key().modules(),
+                            last(trait_name),
+                            last(definition.owner_name()),
+                        ))
+                        .copied()
+                });
+            // An inherent impl's function's, its own.
+            let found = found.map(|index| {
+                if foreign {
+                    return index;
+                }
+                let at = definition.name_span().start();
+                members_of
+                    .get(&index)
+                    .and_then(|members| {
+                        members
+                            .iter()
+                            .find(|(span, _)| span.start() <= at && at < span.end())
+                    })
+                    .map_or(index, |(_, member)| *member)
+            });
+            match found {
+                Some(index) => {
+                    by_key.entry(definition.key()).or_insert(index);
+                    held[index].push(Held::Method(definition));
+                }
+                None => unheld.push(Held::Method(definition)),
+            }
+        }
+        for (index, instances) in &tables.impls {
+            match held.get_mut(*index) {
+                Some(held) => held.push(Held::Impl(instances)),
+                None => unheld.push(Held::Impl(instances)),
+            }
+        }
+        // A template's instances, which reveal found its sources' calls
+        // take: the template's, as a source that names it reads them.
+        for (key, instances) in &tables.templates {
+            match by_key.get(key) {
+                Some(index) => held[*index].push(Held::Template(key, instances)),
+                None => unheld.push(Held::Template(key, instances)),
+            }
+        }
+        for (key, types) in &tables.types {
+            match by_key.get(key) {
+                Some(index) => held[*index].push(Held::Instance(key, types)),
+                None => unheld.push(Held::Instance(key, types)),
+            }
+        }
+        // An instance native code calls a template at, the template's, by
+        // the path native code's call names it by (#1725).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let by_path = by_key
+                .iter()
+                .filter_map(|(key, index)| Some((key.island_path()?.1, *index)))
+                .collect::<HashMap<_, _>>();
+            // One at an instance is held by the instance's declaration,
+            // which no name reaches (`declarations`).
+            let instanced = tables
+                .types
+                .keys()
+                .filter_map(|key| Some(key.island_path()?.1))
+                .collect::<HashSet<_>>();
+            for native in program.natives() {
+                if instanced.contains(native.path.as_str()) {
+                    continue;
+                }
+                match by_path.get(native.path.as_str()) {
+                    Some(index) => held[*index].push(Held::Native(native)),
+                    None => unheld.push(Held::Native(native)),
+                }
+            }
+        }
+
+        Self {
+            items,
+            members,
+            members_of,
+            held,
+            unheld,
+        }
+    }
+}
+
+/// What `unheld`, which no item holds, writes, but for what reveal reads
+/// as instances: each known by a name with its names
+/// (`Declarations::new`), and those known by none.
+fn named_holdings<'p>(
+    unheld: Vec<Held<'p>>,
+    tables: &instances::Instances,
+) -> (Vec<(Vec<&'p str>, Held<'p>)>, Vec<Held<'p>>) {
+    let (named, unnamed): (Vec<_>, Vec<_>) = unheld
+        .into_iter()
+        .filter(|held| !held.instanced(tables))
+        .map(|held| (held.names(), held))
+        .partition(|(names, _)| !names.is_empty());
+    (named, unnamed.into_iter().map(|(_, held)| held).collect())
+}
+
+/// The digest of `held`, what the program holds of no item.
+fn holding_digest(held: &[Held<'_>], tables: &instances::Instances) -> Option<Digest> {
+    digest(None, |written| write_held(held, tables, written)).map(Digest::plain)
+}
+
+/// The digest of the item `shell`, `outline`'s, which the program holds
+/// `held` of: `digesting`'s where it holds one as it is now.
+fn item_digest(
+    digesting: &mut Digesting<'_, '_>,
+    (program, tables): (&Program, &instances::Instances),
+    outline: Option<&Outline>,
+    shell: &item::Shell,
+    held: &[Held<'_>],
+) -> Option<Digest> {
+    let identity = program.source().identity_at(shell.source);
+    let item = Item {
+        outline: outline.map(|outline| outline.key),
+        identity,
+        shell,
+        held,
+    };
+    let make = || {
+        let places =
+            outline.map(|outline| outline.places.between(shell.span.start(), shell.span.end()));
+        let lowering = digest(places.as_ref(), |written| {
+            let kind = header(&shell.kind);
+            // An inherent impl's text is its header's, its
+            // functions' their own.
+            let span = match &shell.kind {
+                item::Kind::Use(_) => Span::new(shell.span.start(), shell.span.start()),
+                kind => named_functions(kind).map_or(shell.span, |(_, span)| span),
+            };
+            write!(
+                written,
+                "{identity}|{:?}|{span:?}|{:?}|{kind:?}|",
+                shell.key, shell.facades,
+            )?;
+            write_held(held, tables, written)
+        })?;
+        let (outside, lowered) = match outline {
+            Some(outline) => (
+                outside(item, outline, places.as_ref(), tables)?,
+                lowered(item, outline, places.as_ref(), tables)?,
+            ),
+            None => (None, None),
+        };
+        Some(Digest {
+            lowering,
+            outside,
+            lowered,
+        })
+    };
+    match item.key(tables) {
+        Some(key) => digesting.digests.get_or_make(
+            digesting.engine,
+            digesting.disk.as_deref_mut(),
+            &key,
+            make,
+        ),
+        None => make(),
+    }
+}
+
+/// The digest of the function `function` at `span` of the inherent impl
+/// `shell`, `outline`'s, which the program holds `held` of.
+fn member_digest(
+    digesting: &mut Digesting<'_, '_>,
+    (program, tables): (&Program, &instances::Instances),
+    outline: Option<&Outline>,
+    (shell, span, function): (&item::Shell, Span, &item::Function),
+    held: &[Held<'_>],
+) -> Option<Digest> {
+    let identity = program.source().identity_at(shell.source);
+    let impl_kind = header(&shell.kind);
+    let function = outlined_function(function);
+    // As an item's: its own places, its impl's header and what the
+    // program holds of it.
+    let make = || {
+        let places = outline.map(|outline| outline.places.between(span.start(), span.end()));
+        digest(places.as_ref(), |written| {
+            write!(
+                written,
+                "{identity}|{:?}|{impl_kind:?}|{function:?}|",
+                shell.key
+            )?;
+            write_held(held, tables, written)
+        })
+        .map(Digest::plain)
+    };
+    let key = outline.and_then(|outline| {
+        let mut written = Written(Sha256::new());
+        written.0.update(b"rawr.lowering.member/v2");
+        framed(&mut written.0, identity);
+        written.0.update(outline.key);
+        let held = held
+            .iter()
+            .map(|held| (held, held.instanced(tables)))
+            .collect::<Vec<_>>();
+        rawr_runtime::stored::digesting(|| {
+            rmp_serde::encode::write(
+                &mut written,
+                &(&shell.key, span, &impl_kind, &function, &held),
+            )
+        })
+        .ok()?;
+        Some(<[u8; 32]>::from(written.0.finalize()))
+    });
+    match key {
+        Some(key) => digesting.digests.get_or_make(
+            digesting.engine,
+            digesting.disk.as_deref_mut(),
+            &key,
+            make,
+        ),
+        None => make(),
     }
 }
 
@@ -4551,6 +4901,98 @@ mod tests {
             .filter(|lookup| !now.contains(lookup))
             .collect::<Vec<_>>();
         assert_eq!(kept, Vec::<&super::Lookup>::new(), "{before:#?}\n{now:#?}");
+    }
+
+    /// A round that reveals an output updates the base it kept to the one
+    /// a base read anew of the program with that output is: it digests
+    /// again the declaration that holds the member and reads again the
+    /// walks that reach it (#2698).
+    #[test]
+    fn a_base_updated_for_a_revealed_output_is_the_one_read_anew() {
+        use rawr_resolve::instantiation::Member;
+        let mut engine = Engine::new();
+        // `dep::Shown`, a crate's trait, which a program's `impl` output
+        // names as rustc's opaque type.
+        let mut facade = rawr_runtime::host::facade::Builder::new(
+            "dep",
+            rawr_runtime::host::facade::Abi::new(1).unwrap(),
+        )
+        .unwrap();
+        facade.module("Shown").unwrap();
+        engine
+            .register_host_facade(facade.finish().unwrap())
+            .unwrap();
+        let text = "struct State { title: String }\n\
+            fn shown() -> impl dep::Shown { 1i64 }\n\
+            fn other() -> i64 { 2 }\n\
+            fn main() { let state = State { title: String::new() }; \
+            let _ = (state.title, shown(), other()); }\n";
+        let mut program = program(&engine, text);
+        let models = |program: &Program| {
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
+            Models::new(
+                program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            )
+        };
+        let mut remembered = Remembered::new();
+        let mut kept = models(&program);
+        let native = Native::new(&program, &kept.host);
+        let base = super::Base::new(
+            &engine,
+            &program,
+            &kept,
+            &mut remembered,
+            None,
+            &native,
+            None,
+        )
+        .unwrap();
+        let index = program
+            .items()
+            .iter()
+            .position(|shell| shell.key.as_ref().is_some_and(|key| key.name() == "shown"))
+            .unwrap();
+        let hidden = rawr_runtime::resolved::Type::Path(rawr_runtime::resolved::Path {
+            name: "i64".into(),
+            target: rawr_runtime::resolved::Target::Builtin,
+            arguments: Box::new([]),
+            span: rawr_runtime::Span::default(),
+        });
+        let revealed = [Member::Function(index)];
+        program.reveal_output(revealed[0], hidden);
+        kept.reveal(&engine, &program, &kept.instances.clone(), &revealed);
+        let updated = base
+            .revealed(
+                (&engine, None),
+                (&program, &kept.instances),
+                &mut remembered,
+                &revealed,
+            )
+            .expect("only an output changed");
+        let fresh = models(&program);
+        let anew = super::Base::new(
+            &engine,
+            &program,
+            &fresh,
+            &mut Remembered::new(),
+            None,
+            &Native::new(&program, &fresh.host),
+            None,
+        )
+        .unwrap();
+        let finished =
+            |base: &super::Base, models: &Models| base.finish(&program, &models.instances).unwrap();
+        assert_ne!(
+            finished(&base, &kept),
+            finished(&anew, &fresh),
+            "the output is read"
+        );
+        assert_eq!(finished(&updated, &kept), finished(&anew, &fresh));
     }
 
     /// What the root's lowering reads of `text`'s program, what an earlier

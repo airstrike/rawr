@@ -249,6 +249,10 @@ pub(super) struct Tables {
     /// stamped with (`kept::Stamp`).
     #[cfg(feature = "rust-import")]
     pub(super) revealed: usize,
+    /// Those outputs' members, in the order they were named, which an
+    /// interface kept across rounds reads again alone (`Base::revealed`).
+    #[cfg(feature = "rust-import")]
+    pub(super) revealed_members: Vec<rawr_resolve::instantiation::Member>,
 }
 
 /// The crate traits each source's `use`s put in scope, each with the block
@@ -1266,6 +1270,8 @@ impl Models {
             read: rawr_resolve::model::Extent::of(program),
             #[cfg(feature = "rust-import")]
             revealed: 0,
+            #[cfg(feature = "rust-import")]
+            revealed_members: Vec::new(),
             script_impls: program
                 .items()
                 .iter()
@@ -1411,6 +1417,7 @@ impl Models {
             .expect("no parser holds a compile's models between its rounds");
         tables.reveal(program, revealed);
         tables.revealed += revealed.len();
+        tables.revealed_members.extend_from_slice(revealed);
     }
 
     pub(super) fn get(&self, name: &str) -> Option<&Nominal> {
