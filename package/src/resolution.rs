@@ -1373,6 +1373,11 @@ impl<'a> Resolver<'a> {
         );
 
         self.resolve_aliases()?;
+        // The tables are whole: a kept resolution read after holds their
+        // stamps.
+        if let Some(kept) = self.kept {
+            kept.borrow_mut().stamp(&mut self.tables);
+        }
         // After the aliases, whose targets a qualified path to one reads.
         let qualified_calls = self.resolve_qualified_calls()?;
         let trait_names = self.source_trait_names();
@@ -1614,7 +1619,7 @@ impl<'a> Resolver<'a> {
             went_past,
             keep: &mut keep,
         };
-        Program::assemble(parts, passes).map_err(|unfinished| match unfinished {
+        let assembled = Program::assemble(parts, passes).map_err(|unfinished| match unfinished {
             rawr_resolve::assembly::Unfinished::Definitions(error) => self
                 .passed()
                 .unwrap_or_else(|| Failure::from_located(error)),
@@ -1625,7 +1630,15 @@ impl<'a> Resolver<'a> {
                 .passed()
                 .expect("a pass that went past a unit or an item keeps its failure"),
             rawr_resolve::assembly::Unfinished::Invalid(error) => Failure::from_located(error),
-        })
+        });
+        // What the tables held is what the next compile's stamps start
+        // from, once this one resolved.
+        if assembled.is_ok()
+            && let Some(kept) = self.kept
+        {
+            kept.borrow_mut().keep(&mut self.tables);
+        }
+        assembled
     }
 
     /// The first failure of a unit or an item the pass went on past
@@ -2317,28 +2330,24 @@ impl<'a> Resolver<'a> {
     fn module_names(&self, context: &Context, modules: &[ImmutableString]) -> Vec<ImmutableString> {
         let inside = context.namespace.modules().starts_with(modules);
         let package = context.namespace.package();
-        let declared = self
+        let mut names = self
             .tables
-            .declared_in(package, modules)
-            .filter(|(_, declaration)| self.reaches(&declaration.reach, context))
-            .map(|(address, _)| address);
-        let exported = self
-            .tables
-            .exported_in(package, modules)
-            .map(|(address, _)| address);
-        let imported = self
-            .tables
-            .aliased_in(package, modules)
-            .chain(self.tables.globbed_in(package, modules))
-            .filter(|_| inside)
-            .map(|(address, _)| address);
-        declared
-            .chain(exported)
-            .chain(imported)
-            .map(|address| address.name.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
+            .declared_names(package, modules)
+            .filter(|(_, reach)| self.reaches(reach, context))
+            .map(|(name, _)| name)
+            .chain(self.tables.exported_names(package, modules))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        // A glob from outside the module never asks its private imports.
+        if inside {
+            names.extend(
+                self.tables
+                    .aliased_names(package, modules)
+                    .chain(self.tables.globbed_names(package, modules))
+                    .cloned(),
+            );
+        }
+        names.into_iter().collect()
     }
 
     /// Where a path of this crate's names its item: through each `use` or

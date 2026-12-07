@@ -18,8 +18,15 @@
 //!
 //! A glob import's names are kept the same way, by its unit and prefix:
 //! binding the globs reads again only those whose names could change,
-//! a host module's children among them. So is each re-export a compile
-//! found valid, by its address.
+//! a host module's children among them. A glob reads the names a module
+//! binds, never what they bind, and a private import's names only from
+//! inside the module (D1167.2). So is each re-export a compile found
+//! valid, by its address.
+//!
+//! A kept resolution holds the change stamp of each module of a table it
+//! read. While each keeps its stamp, it reads the same of the tables
+//! without reading them again: only what it read besides them is read
+//! again (#2698).
 //!
 //! Under `RAWR_VERBOSE`, a compile says which unit resolutions it reused,
 //! and for each that missed, the first input that differed: a field of
@@ -30,7 +37,7 @@
 
 use std::collections::BTreeMap;
 
-use super::tables::{Changed, Reads};
+use super::tables::{Changed, History, Reads, Stamped, Tables};
 use super::{
     Address, BlockItems, Context, Export, Failure, PatternOwners, ResolvedQualifiedCalls, Resolver,
 };
@@ -59,6 +66,9 @@ pub(crate) struct Resolutions {
     fresh: BTreeMap<source::Id, &'static str>,
     /// What this compile reused and missed (D1167.1).
     misses: std::cell::RefCell<Misses>,
+    /// What the tables held when a compile last resolved, and their
+    /// stamps.
+    history: History,
 }
 
 /// A glob import of a unit, by its prefix, read where misses against
@@ -143,6 +153,9 @@ pub(super) struct Memo<T> {
 /// What one resolution read and did besides its output.
 struct Trace {
     reads: Reads,
+    /// The stamp of each part of the tables it read, when it read them
+    /// once the tables were whole.
+    stamped: Option<Stamped>,
     written: Vec<std_trait::Written>,
     /// The native roots it asked whether the manifest declares, with what
     /// it found.
@@ -182,7 +195,20 @@ impl Resolutions {
             valid: BTreeMap::new(),
             fresh: BTreeMap::new(),
             misses: std::cell::RefCell::new(Misses::new(Family::Resolution)),
+            history: History::new(),
         }
+    }
+
+    /// Stamp each module of `tables`, now whole, against what the last
+    /// compile that resolved left.
+    pub(super) fn stamp(&mut self, tables: &mut Tables) {
+        tables.stamp(&mut self.history);
+    }
+
+    /// Keep what `tables` hold and their stamps, as a compile that
+    /// resolved leaves them.
+    pub(super) fn keep(&mut self, tables: &mut Tables) {
+        tables.keep(&mut self.history);
     }
 
     /// Say what this compile reused and missed, under `RAWR_VERBOSE`.
@@ -461,6 +487,7 @@ impl Resolver<'_> {
         #[cfg(not(feature = "rust-import"))]
         let ((output, reads), written) = std_trait::writing(|| self.tables.recorded(resolve));
         let trace = Trace {
+            stamped: self.tables.stamped(&reads),
             reads,
             written,
             #[cfg(feature = "rust-import")]
@@ -478,7 +505,9 @@ impl Resolver<'_> {
     /// Whether `trace` reads as it did; it does again what it did then.
     /// Else the first read that finds otherwise.
     fn replayed<'t>(&self, trace: &'t Trace) -> Result<(), Differs<'t>> {
-        self.tables.hold(&trace.reads).map_err(Differs::Table)?;
+        self.tables
+            .hold(&trace.reads, trace.stamped.as_ref())
+            .map_err(Differs::Table)?;
         #[cfg(feature = "rust-import")]
         if let Some(capture) = self.native.as_deref() {
             capture.holds(&trace.roots).map_err(Differs::Root)?;
@@ -701,6 +730,63 @@ pub fn outline(circle: &Circle) -> f64 {
                 .map(ImmutableString::as_str),
             Some("serde"),
             "a manifest without serde answers it otherwise"
+        );
+    }
+
+    /// `MAIN`, `SHAPES` and `PAINT`, each unit with an alias its
+    /// resolution binds, so `mark` marks each.
+    fn each_aliased() -> (String, String, String) {
+        let main = MAIN.replace("fn main()", "type Size = f64;\n\nfn main()");
+        let paint = PAINT.replace("pub enum Shade", "pub type Tone = u8;\n\npub enum Shade");
+        (main, aliased(), paint)
+    }
+
+    /// A save that changes nothing reuses every unit's resolution, which
+    /// is the fresh one (#2698).
+    #[test]
+    fn an_unchanged_save_keeps_every_unit_resolution() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (main, shapes, paint) = each_aliased();
+        let files = (main.as_str(), shapes.as_str(), paint.as_str());
+        for save in 0..2 {
+            let (reused, fresh) = resolved(&engine, &mut kept, files);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+        let marked = mark(&mut kept);
+        assert_eq!(marked, 3, "each unit's resolution binds an alias");
+        let (reused, _) = resolved(&engine, &mut kept, files);
+        assert_eq!(
+            reused.matches(MARK).count(),
+            marked,
+            "every unit's resolution is reused"
+        );
+    }
+
+    /// A `use` a module adds, which a glob of the module from outside it
+    /// never asks, keeps the resolution of the unit that globs it; each
+    /// resolution is the fresh one (D1167.2, #2698).
+    #[test]
+    fn a_use_edit_keeps_each_unit_whose_asked_names_answer_the_same() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (main, shapes, paint) = each_aliased();
+        // Private `use`s of the module the root globs, which the glob
+        // never binds there, after its items, whose places stay.
+        let used = format!("{paint}\nuse super::shapes::Named;\n");
+        let more = format!("{used}use super::shapes::area;\n");
+        for (save, paint) in [&paint, &used, &more].into_iter().enumerate() {
+            let files = (main.as_str(), shapes.as_str(), paint.as_str());
+            let (reused, fresh) = resolved(&engine, &mut kept, files);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+        let marked = mark(&mut kept);
+        let files = (main.as_str(), shapes.as_str(), used.as_str());
+        let (reused, _) = resolved(&engine, &mut kept, files);
+        assert_eq!(
+            reused.matches(MARK).count(),
+            marked - 1,
+            "only the edited module's resolution misses"
         );
     }
 

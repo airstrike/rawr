@@ -5,6 +5,12 @@
 //! found, for each resolution under way that is kept (`recorded`). A kept
 //! resolution is reused only while each of its reads finds the same
 //! (`hold`): its output is then what resolving it again gives.
+//!
+//! Each table's module has a change stamp, which moves when what the
+//! module holds in that table changes from one compile to the next
+//! (`stamp`). A kept resolution whose read modules all keep their stamps
+//! reads the same of them without reading them again (#2698). A glob reads
+//! only the names a module binds, never what they bind (D1167.2).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -41,7 +47,52 @@ pub(super) struct Tables {
     prelude: Option<Prelude>,
     /// The reads of each kept resolution under way, innermost last.
     readers: RefCell<Vec<Reads>>,
+    /// Each module's change stamp in each table, once the tables are
+    /// whole ([`Tables::stamp`]).
+    stamps: Option<BTreeMap<Part, u64>>,
 }
+
+/// What the tables held when a compile last resolved, with each module's
+/// change stamp in each table: what the next compile's stamps start from.
+pub(super) struct History {
+    contents: Option<Contents>,
+    stamps: BTreeMap<Part, u64>,
+    /// The last stamp a part was given.
+    last: u64,
+}
+
+/// The tables a stamp marks the modules of.
+struct Contents {
+    declarations: BTreeMap<Address, Declaration>,
+    exports: BTreeMap<Address, Export>,
+    aliases: BTreeMap<Address, Export>,
+    other_aliases: BTreeMap<Address, Export>,
+    globs: BTreeMap<Address, Export>,
+    beside_globs: BTreeMap<Address, Export>,
+}
+
+/// One table.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Table {
+    Declarations,
+    Exports,
+    Aliases,
+    OtherAliases,
+    Globs,
+    BesideGlobs,
+}
+
+/// One module of a package in one table: what a change stamp marks.
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct Part {
+    table: Table,
+    package: ImmutableString,
+    modules: Box<[ImmutableString]>,
+}
+
+/// The stamp of each part a kept resolution read, as it was when it read
+/// them; a part that held nothing has stamp 0.
+pub(super) struct Stamped(Box<[(Part, u64)]>);
 
 /// What a kept resolution read, each with what it found.
 #[derive(Clone, Default)]
@@ -58,8 +109,12 @@ enum Read {
     BesideGlob(Address),
     /// The declarations of one module of a package.
     Declared(ImmutableString, Box<[ImmutableString]>),
-    /// The names one kind of import binds in one module of a package.
-    Bound(Imports, ImmutableString, Box<[ImmutableString]>),
+    /// The names one module of a package declares, each with how far it
+    /// reaches: what a glob reads of its declarations.
+    DeclaredNames(ImmutableString, Box<[ImmutableString]>),
+    /// The names one kind of import binds in one module of a package:
+    /// what a glob reads of its imports.
+    BoundNames(Imports, ImmutableString, Box<[ImmutableString]>),
     Variants(type_def::Id),
     /// How many imports there are: a walk through them that meets a cycle
     /// ends after as many steps (`Resolver::origin`).
@@ -121,14 +176,15 @@ impl std::fmt::Display for Changed<'_> {
                 "the declarations of the module {}",
                 module(package, modules)
             ),
-            Read::Bound(imports, package, modules) => write!(
+            Read::DeclaredNames(package, modules) => write!(
                 formatter,
-                "the {} of the module {}",
-                match imports {
-                    Imports::Exports => "re-exports",
-                    Imports::Aliases => "uses",
-                    Imports::Globs => "glob bindings",
-                },
+                "the names the module {} declares",
+                module(package, modules)
+            ),
+            Read::BoundNames(imports, package, modules) => write!(
+                formatter,
+                "the names the {} of the module {} bind",
+                imports.plural(),
                 module(package, modules)
             ),
             Read::Variants(definition) => write!(formatter, "the variants of {definition:?}"),
@@ -150,13 +206,83 @@ impl std::fmt::Display for Changed<'_> {
     }
 }
 
+impl Imports {
+    /// What the imports of this kind are called.
+    const fn plural(self) -> &'static str {
+        match self {
+            Self::Exports => "re-exports",
+            Self::Aliases => "uses",
+            Self::Globs => "glob bindings",
+        }
+    }
+
+    const fn table(self) -> Table {
+        match self {
+            Self::Exports => Table::Exports,
+            Self::Aliases => Table::Aliases,
+            Self::Globs => Table::Globs,
+        }
+    }
+}
+
+impl Read {
+    /// The part of the tables the read reads, when it reads one module of
+    /// a table.
+    fn part(&self) -> Option<Part> {
+        let at = |table, address: &Address| Part {
+            table,
+            package: address.package.clone(),
+            modules: address.modules.clone(),
+        };
+        let of = |table, package: &ImmutableString, modules: &[ImmutableString]| Part {
+            table,
+            package: package.clone(),
+            modules: modules.into(),
+        };
+        Some(match self {
+            Self::Declaration(address) => at(Table::Declarations, address),
+            Self::Export(address) => at(Table::Exports, address),
+            Self::Alias(address) => at(Table::Aliases, address),
+            Self::OtherAlias(address) => at(Table::OtherAliases, address),
+            Self::Glob(address) => at(Table::Globs, address),
+            Self::BesideGlob(address) => at(Table::BesideGlobs, address),
+            Self::Declared(package, modules) | Self::DeclaredNames(package, modules) => {
+                of(Table::Declarations, package, modules)
+            }
+            Self::BoundNames(imports, package, modules) => of(imports.table(), package, modules),
+            Self::Variants(_)
+            | Self::Walk
+            | Self::Native(..)
+            | Self::NamesNative(..)
+            | Self::Crate(_)
+            | Self::Name(_)
+            | Self::Reach(_) => return None,
+        })
+    }
+
+    /// Whether the read reads one module of a table ([`Read::part`]).
+    const fn in_part(&self) -> bool {
+        !matches!(
+            self,
+            Self::Variants(_)
+                | Self::Walk
+                | Self::Native(..)
+                | Self::NamesNative(..)
+                | Self::Crate(_)
+                | Self::Name(_)
+                | Self::Reach(_)
+        )
+    }
+}
+
 /// What a [`Read`] found.
 #[derive(Clone, PartialEq)]
 enum Answer {
     Declaration(Option<Declared>),
     Export(Option<Export>),
     Declarations(Vec<(Address, Declared)>),
-    Exports(Vec<(Address, Export)>),
+    Reaches(Vec<(ImmutableString, rawr_resolve::Reach)>),
+    Names(Vec<ImmutableString>),
     Variants(Option<Box<[ImmutableString]>>),
     Count(usize),
     Holds(bool),
@@ -224,7 +350,94 @@ impl Tables {
             packages,
             prelude,
             readers: RefCell::new(Vec::new()),
+            stamps: None,
         }
+    }
+
+    /// Stamp each module of each table, now that the tables are whole: a
+    /// module that holds what it held when `history`'s compile resolved
+    /// keeps its stamp, and any other takes a new one.
+    pub(super) fn stamp(&mut self, history: &mut History) {
+        let earlier = history.contents.as_ref();
+        let mut stamps = BTreeMap::new();
+        let mut stamping = Stamping {
+            history: &history.stamps,
+            last: &mut history.last,
+            stamps: &mut stamps,
+        };
+        stamping.table(
+            Table::Declarations,
+            &self.declarations,
+            earlier.map(|earlier| &earlier.declarations),
+            |now, was| now.reach == was.reach && now.target == was.target,
+        );
+        let tables = [
+            (
+                Table::Exports,
+                &self.exports,
+                earlier.map(|earlier| &earlier.exports),
+            ),
+            (
+                Table::Aliases,
+                &self.aliases,
+                earlier.map(|earlier| &earlier.aliases),
+            ),
+            (
+                Table::OtherAliases,
+                &self.other_aliases,
+                earlier.map(|earlier| &earlier.other_aliases),
+            ),
+            (
+                Table::Globs,
+                &self.globs,
+                earlier.map(|earlier| &earlier.globs),
+            ),
+            (
+                Table::BesideGlobs,
+                &self.beside_globs,
+                earlier.map(|earlier| &earlier.beside_globs),
+            ),
+        ];
+        for (table, now, was) in tables {
+            stamping.table(table, now, was, |now, was| now == was);
+        }
+        self.stamps = Some(stamps);
+    }
+
+    /// Keep what the tables hold and their stamps in `history`, for the
+    /// next compile's stamps: what a compile that resolved leaves.
+    pub(super) fn keep(&mut self, history: &mut History) {
+        let Some(stamps) = self.stamps.take() else {
+            return;
+        };
+        history.stamps = stamps;
+        history.contents = Some(Contents {
+            declarations: std::mem::take(&mut self.declarations),
+            exports: std::mem::take(&mut self.exports),
+            aliases: std::mem::take(&mut self.aliases),
+            other_aliases: std::mem::take(&mut self.other_aliases),
+            globs: std::mem::take(&mut self.globs),
+            beside_globs: std::mem::take(&mut self.beside_globs),
+        });
+    }
+
+    /// The stamp of each part `reads` reads, once the tables are stamped.
+    pub(super) fn stamped(&self, reads: &Reads) -> Option<Stamped> {
+        let stamps = self.stamps.as_ref()?;
+        let parts = reads
+            .0
+            .keys()
+            .filter_map(Read::part)
+            .collect::<std::collections::BTreeSet<_>>();
+        Some(Stamped(
+            parts
+                .into_iter()
+                .map(|part| {
+                    let stamp = stamps.get(&part).copied().unwrap_or(0);
+                    (part, stamp)
+                })
+                .collect(),
+        ))
     }
 
     /// What `read` gives, with what it read of the tables.
@@ -252,13 +465,29 @@ impl Tables {
     }
 
     /// Whether each of `reads` finds what it found: the resolution that
-    /// read them gives what it gave. A resolution under way that reuses it
-    /// reads them too. Else the first read that finds otherwise
-    /// (D1167.1).
-    pub(super) fn hold<'r>(&self, reads: &'r Reads) -> Result<(), Changed<'r>> {
+    /// read them gives what it gave. A read of a part whose stamp is as
+    /// `stamped` holds it finds it without reading it again. A resolution
+    /// under way that reuses it reads them too. Else the first read that
+    /// finds otherwise (D1167.1).
+    pub(super) fn hold<'r>(
+        &self,
+        reads: &'r Reads,
+        stamped: Option<&Stamped>,
+    ) -> Result<(), Changed<'r>> {
+        let unchanged = self
+            .stamps
+            .as_ref()
+            .zip(stamped)
+            .is_some_and(|(stamps, stamped)| {
+                stamped
+                    .0
+                    .iter()
+                    .all(|(part, stamp)| stamps.get(part).copied().unwrap_or(0) == *stamp)
+            });
         if let Some((read, _)) = reads
             .0
             .iter()
+            .filter(|(read, _)| !unchanged || !read.in_part())
             .find(|(read, answer)| !self.finds(read, answer))
         {
             return Err(Changed(read));
@@ -289,14 +518,18 @@ impl Tables {
         }
     }
 
-    /// Whether `read` finds `answer` now, which it reads where the tables
-    /// hold it.
-    fn finds(&self, read: &Read, answer: &Answer) -> bool {
-        let imports = |imports: &Imports| match imports {
+    /// The table of one kind of import.
+    const fn imports_of(&self, imports: Imports) -> &BTreeMap<Address, Export> {
+        match imports {
             Imports::Exports => &self.exports,
             Imports::Aliases => &self.aliases,
             Imports::Globs => &self.globs,
-        };
+        }
+    }
+
+    /// Whether `read` finds `answer` now, which it reads where the tables
+    /// hold it.
+    fn finds(&self, read: &Read, answer: &Answer) -> bool {
         match (read, answer) {
             (Read::Declaration(address), Answer::Declaration(found)) => {
                 match (self.declarations.get(address), found) {
@@ -327,9 +560,15 @@ impl Tables {
                         .is_some_and(|(at, declaration)| at == address && found.is(declaration))
                 }) && declared.next().is_none()
             }
-            (Read::Bound(kind, package, modules), Answer::Exports(found)) => {
-                in_module(imports(kind), package, modules)
-                    .eq(found.iter().map(|(address, export)| (address, export)))
+            (Read::DeclaredNames(package, modules), Answer::Reaches(found)) => {
+                in_module(&self.declarations, package, modules)
+                    .map(|(address, declaration)| (&address.name, &declaration.reach))
+                    .eq(found.iter().map(|(name, reach)| (name, reach)))
+            }
+            (Read::BoundNames(kind, package, modules), Answer::Names(found)) => {
+                in_module(self.imports_of(*kind), package, modules)
+                    .map(|(address, _)| &address.name)
+                    .eq(found.iter())
             }
             (Read::Variants(definition), Answer::Variants(found)) => {
                 self.enum_variants.get(definition) == found.as_ref()
@@ -354,18 +593,16 @@ impl Tables {
                     .map(|(address, declaration)| (address.clone(), Declared::of(declaration)))
                     .collect(),
             ),
-            Read::Bound(imports, package, modules) => {
-                let map = match imports {
-                    Imports::Exports => &self.exports,
-                    Imports::Aliases => &self.aliases,
-                    Imports::Globs => &self.globs,
-                };
-                Answer::Exports(
-                    in_module(map, package, modules)
-                        .map(|(address, export)| (address.clone(), export.clone()))
-                        .collect(),
-                )
-            }
+            Read::DeclaredNames(package, modules) => Answer::Reaches(
+                in_module(&self.declarations, package, modules)
+                    .map(|(address, declaration)| (address.name.clone(), declaration.reach.clone()))
+                    .collect(),
+            ),
+            Read::BoundNames(imports, package, modules) => Answer::Names(
+                in_module(self.imports_of(*imports), package, modules)
+                    .map(|(address, _)| address.name.clone())
+                    .collect(),
+            ),
             Read::Variants(definition) => {
                 Answer::Variants(self.enum_variants.get(definition).cloned())
             }
@@ -428,35 +665,57 @@ impl Tables {
         in_module(&self.declarations, package, modules)
     }
 
-    /// The re-exports of the module `modules` of `package`.
-    pub(super) fn exported_in<'t>(
+    /// The names the module `modules` of `package` declares, each with how
+    /// far it reaches, in their order: what a glob of the module reads of
+    /// its declarations (D1167.2).
+    pub(super) fn declared_names<'t>(
         &'t self,
         package: &'t ImmutableString,
         modules: &'t [ImmutableString],
-    ) -> impl Iterator<Item = (&'t Address, &'t Export)> + 't {
-        self.note(|| Read::Bound(Imports::Exports, package.clone(), modules.into()));
-        in_module(&self.exports, package, modules)
+    ) -> impl Iterator<Item = (&'t ImmutableString, &'t rawr_resolve::Reach)> + 't {
+        self.note(|| Read::DeclaredNames(package.clone(), modules.into()));
+        in_module(&self.declarations, package, modules)
+            .map(|(address, declaration)| (&address.name, &declaration.reach))
     }
 
-    /// The private `use`s of the module `modules` of `package`.
-    pub(super) fn aliased_in<'t>(
+    /// The names the re-exports of the module `modules` of `package` bind:
+    /// what a glob of the module reads of them.
+    pub(super) fn exported_names<'t>(
         &'t self,
         package: &'t ImmutableString,
         modules: &'t [ImmutableString],
-    ) -> impl Iterator<Item = (&'t Address, &'t Export)> + 't {
-        self.note(|| Read::Bound(Imports::Aliases, package.clone(), modules.into()));
-        in_module(&self.aliases, package, modules)
+    ) -> impl Iterator<Item = &'t ImmutableString> + 't {
+        self.bound_names(Imports::Exports, package, modules)
+    }
+
+    /// The names the private `use`s of the module `modules` of `package`
+    /// bind: what a glob from inside the module reads of them.
+    pub(super) fn aliased_names<'t>(
+        &'t self,
+        package: &'t ImmutableString,
+        modules: &'t [ImmutableString],
+    ) -> impl Iterator<Item = &'t ImmutableString> + 't {
+        self.bound_names(Imports::Aliases, package, modules)
     }
 
     /// The names the private globs of the module `modules` of `package`
-    /// bind.
-    pub(super) fn globbed_in<'t>(
+    /// bind: what a glob from inside the module reads of them.
+    pub(super) fn globbed_names<'t>(
         &'t self,
         package: &'t ImmutableString,
         modules: &'t [ImmutableString],
-    ) -> impl Iterator<Item = (&'t Address, &'t Export)> + 't {
-        self.note(|| Read::Bound(Imports::Globs, package.clone(), modules.into()));
-        in_module(&self.globs, package, modules)
+    ) -> impl Iterator<Item = &'t ImmutableString> + 't {
+        self.bound_names(Imports::Globs, package, modules)
+    }
+
+    fn bound_names<'t>(
+        &'t self,
+        imports: Imports,
+        package: &'t ImmutableString,
+        modules: &'t [ImmutableString],
+    ) -> impl Iterator<Item = &'t ImmutableString> + 't {
+        self.note(|| Read::BoundNames(imports, package.clone(), modules.into()));
+        in_module(self.imports_of(imports), package, modules).map(|(address, _)| &address.name)
     }
 
     /// The variants of the crate enum `definition`, when it is one.
@@ -718,4 +977,68 @@ fn in_module<'m, V>(
     };
     map.range(from..)
         .take_while(move |(address, _)| address.package == *package && *address.modules == *modules)
+}
+
+impl History {
+    /// No compile resolved yet.
+    pub(super) const fn new() -> Self {
+        Self {
+            contents: None,
+            stamps: BTreeMap::new(),
+            last: 0,
+        }
+    }
+}
+
+/// The stamps of one compile's tables, as they are given.
+struct Stamping<'h> {
+    /// The stamps of the compile `history` keeps the contents of.
+    history: &'h BTreeMap<Part, u64>,
+    last: &'h mut u64,
+    stamps: &'h mut BTreeMap<Part, u64>,
+}
+
+impl Stamping<'_> {
+    /// Stamp each module of `table`, which holds `now` and held `was`
+    /// when the history's compile resolved: a module whose entries are
+    /// each `same` as they were keeps its stamp.
+    fn table<V>(
+        &mut self,
+        table: Table,
+        now: &BTreeMap<Address, V>,
+        was: Option<&BTreeMap<Address, V>>,
+        same: impl Fn(&V, &V) -> bool,
+    ) {
+        let mut modules = Vec::<(&ImmutableString, &[ImmutableString])>::new();
+        for address in now.keys() {
+            if modules.last().is_none_or(|(package, at)| {
+                *package != &address.package || **at != *address.modules
+            }) {
+                modules.push((&address.package, &address.modules));
+            }
+        }
+        for (package, modules) in modules {
+            let part = Part {
+                table,
+                package: package.clone(),
+                modules: modules.into(),
+            };
+            let kept = was.is_some_and(|was| {
+                let mut earlier = in_module(was, package, modules);
+                in_module(now, package, modules).all(|(address, value)| {
+                    earlier
+                        .next()
+                        .is_some_and(|(at, held)| at == address && same(value, held))
+                }) && earlier.next().is_none()
+            });
+            let stamp = match self.history.get(&part) {
+                Some(stamp) if kept => *stamp,
+                _ => {
+                    *self.last += 1;
+                    *self.last
+                }
+            };
+            self.stamps.insert(part, stamp);
+        }
+    }
 }
