@@ -439,6 +439,12 @@ struct Scanned {
     /// read, which a reuse rewrites to the current compile's (D1167.4).
     #[serde(default)]
     origins: Origins,
+    /// Each declaration the names of its body's source reached, with its
+    /// digest as it read it: it is reused only while they reach each as
+    /// it was, and no other, which its key leaves out (D1167.2). None for
+    /// a demand read, which its stamp names what it reads of.
+    #[serde(default)]
+    reached: Box<[Lookup]>,
     /// Whether this reveal read or reused it: one it didn't is gone once
     /// it succeeds.
     #[serde(skip)]
@@ -701,6 +707,9 @@ struct Pass {
     /// Each source's inputs so far as a demand read reads it: its text and
     /// what its bodies read of the program, not where it is in it.
     texts: BTreeMap<source::Id, Parts>,
+    /// Each declaration the names of each source's bodies reach now, as a
+    /// reading reads them, once asked (`Pass::reached`).
+    reached: BTreeMap<source::Id, Box<[Lookup]>>,
 }
 
 /// What a reveal's pass reads its bodies for.
@@ -787,6 +796,7 @@ impl<'e> Readings<'e> {
                 instances,
                 sources: BTreeMap::new(),
                 texts: BTreeMap::new(),
+                reached: BTreeMap::new(),
             });
     }
 
@@ -812,6 +822,7 @@ impl<'e> Readings<'e> {
         };
         let (key, parts) = pass.key(body);
         let stamped = pass.stamp(body);
+        let reached = pass.reached(body);
         let stamp = if stamped == Parts::new() {
             [0; 32]
         } else {
@@ -850,6 +861,7 @@ impl<'e> Readings<'e> {
                         .iter()
                         .all(|(template, instances)| pass.instances.of(template) == *instances)
                     && pass.instances.holds(&scanned.looked)
+                    && Lookup::changed(&scanned.reached, &reached).is_none()
             })
             .and_then(|scanned| {
                 let rebase = scanned.origins.onto(identities, Some(body.program))?;
@@ -897,6 +909,8 @@ impl<'e> Readings<'e> {
                         "the instances of a template its calls bind".to_owned()
                     } else if !pass.instances.holds(&scanned.looked) {
                         "an instance it looked up".to_owned()
+                    } else if let Some(changed) = Lookup::changed(&scanned.reached, &reached) {
+                        changed
                     } else if scanned
                         .origins
                         .onto(identities, Some(body.program))
@@ -959,6 +973,7 @@ impl<'e> Readings<'e> {
             looked: pass.instances.looked(&found.bound),
             stamp,
             origins,
+            reached,
             used: true,
         };
         let kept = self.kept.entry(key).or_default();
@@ -1078,7 +1093,20 @@ impl Pass {
             Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
             None => parts,
         };
-        (parts.key(b"rawr.reveal.source/v7"), parts)
+        (parts.key(b"rawr.reveal.source/v8"), parts)
+    }
+
+    /// Each declaration the names of `body`'s source reach now, as its
+    /// reading reads them (D1167.2); none for a demand read.
+    fn reached(&mut self, body: Reading<'_>) -> Box<[Lookup]> {
+        if let Purpose::Demand(_) = body.purpose {
+            return Box::default();
+        }
+        let interface = &self.interface;
+        self.reached
+            .entry(body.source)
+            .or_insert_with(|| interface.revealed_reached(body.source))
+            .clone()
     }
 
     /// What `body`'s reading reads of the program beyond its key and the
@@ -1140,7 +1168,7 @@ pub(super) fn reading_inputs(
         .written(Input::Text, |digest| {
             framed(digest, program.source().text_at(source));
         })
-        .and(interface.revealed(source))
+        .and(&interface.revealing(source))
 }
 
 /// What a demand read of a template of `source` reads of it and of the
@@ -1704,6 +1732,11 @@ pub(super) struct Checked {
     /// reuse rewrites to the current compile's (D1167.4).
     #[serde(default)]
     origins: Origins,
+    /// Each declaration its source's names reached, with its digest as its
+    /// lowering read it: it is reused only while they reach each as it
+    /// was, and no other, which its key leaves out (D1167.2).
+    #[serde(default)]
+    reached: Box<[Lookup]>,
 }
 
 /// One check's use of its compiler's kept checks: a source is lowered
@@ -1785,8 +1818,8 @@ impl<'e> Checks<'e> {
                 framed(digest, program.source().text_at(source));
             })
             .with(Input::Bodies, written.0.finalize().into())
-            .and(self.interface.of(source));
-        let key = parts.key(b"rawr.check.source/v6");
+            .and(&self.interface.lowering(source));
+        let key = parts.key(b"rawr.check.source/v7");
         self.parts.borrow_mut().insert(name.into(), parts);
         key
     }
@@ -1804,6 +1837,7 @@ impl<'e> Checks<'e> {
     ) -> Option<&Checked> {
         let identity = program.source().identity_at(source);
         let name = Box::<str>::from(self.identities.identity(source));
+        let reached = self.interface.reached(source);
         let parts = self.parts.borrow();
         let now = parts.get(&name);
         let earlier = self.earlier.remove(&name);
@@ -1814,6 +1848,7 @@ impl<'e> Checks<'e> {
                 None if !self.instances.holds(&earlier.looked) => {
                     "an instance its bodies' calls look up".to_owned()
                 }
+                None if let Some(changed) = Lookup::changed(&earlier.reached, &reached) => changed,
                 None if earlier.origins.onto(&self.identities, None).is_none() => {
                     "the source a use it found names".to_owned()
                 }
@@ -1837,6 +1872,7 @@ impl<'e> Checks<'e> {
             .filter(|earlier| {
                 earlier.key == key
                     && self.instances.holds(&earlier.looked)
+                    && Lookup::changed(&earlier.reached, &reached).is_none()
                     && earlier.outside.holds(models)
             })
             .and_then(|mut earlier| {
@@ -1877,6 +1913,7 @@ impl<'e> Checks<'e> {
             outside,
             looked: looked.map_or_else(Box::default, |looked| self.instances.looked(looked)),
             origins,
+            reached: self.interface.reached(source),
         };
         if let Some(disk) = self.lowerings.checks_disk.as_mut() {
             let entry = disk::Entry {
@@ -2568,6 +2605,7 @@ mod tests {
                 outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
                 looked: Box::default(),
                 origins: super::Origins::default(),
+                reached: Box::default(),
             },
         );
         assert!(checks.reuse((&program, source), key, &models).is_some());

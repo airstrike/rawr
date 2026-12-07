@@ -816,3 +816,23 @@ fn interfaced_package(model: &str, view: Option<&str>) -> crate::snapshot::Snaps
     )
     .unwrap()
 }
+
+/// A public field the screen's `State` gains, then loses: a reading is
+/// valid by the declarations its source's names reach, each as it read
+/// it, so the reveals that reuse what the ones before read find what fresh
+/// ones do (D1167.2, D1167.7, #2698).
+#[test]
+fn a_reveal_across_an_interface_edit_finds_what_a_fresh_one_does() {
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    let public = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, pub held: u32 }")
+        .replace("ticks: 0 }", "ticks: 0, held: 0 }");
+    for screen in [SCREEN, &public, SCREEN] {
+        let snapshot = snapshot(screen);
+        assert_eq!(
+            revealed(&engine, Some(&mut kept), &snapshot),
+            revealed(&compiler(), None, &snapshot)
+        );
+    }
+}

@@ -123,8 +123,11 @@ struct Reads {
 struct Readable {
     /// Its digest as a lowering in its module or below reads it.
     lowering: [u8; 32],
-    /// As one outside its module reads it, when that is another.
+    /// As a lowering outside its module reads it, when that is another.
     lowered: Option<[u8; 32]>,
+    /// As reveal's reading of a body outside its module reads it, when
+    /// that is another.
+    outside: Option<[u8; 32]>,
     /// What a miss calls it (`Lookup`).
     label: Box<str>,
 }
@@ -191,23 +194,54 @@ impl Interface {
     /// Each declaration `source`'s lowering reaches by name, as it reads
     /// it, in the order of their digests (D1167.2).
     pub(super) fn reached(&self, source: source::Id) -> Box<[Lookup]> {
-        let Some((lowering, _)) = self.reads.walked.get(source.index()) else {
+        self.lookups(source, Reader::Lowering)
+    }
+
+    /// Each declaration the names of `source`'s bodies reach, as reveal's
+    /// reading of a body reads them, in the order of their digests
+    /// (D1167.2).
+    pub(super) fn revealed_reached(&self, source: source::Id) -> Box<[Lookup]> {
+        self.lookups(source, Reader::Reveal)
+    }
+
+    /// Each declaration `source`'s walk for `reader` reached, as `reader`
+    /// reads it (`Declarations::read`), in the order of their digests.
+    fn lookups(&self, source: source::Id, reader: Reader) -> Box<[Lookup]> {
+        let Some((lowering, reveal)) = self.reads.walked.get(source.index()) else {
             return Box::default();
         };
-        let mut reached = lowering
+        let walk = match reader {
+            Reader::Lowering => lowering,
+            Reader::Reveal => reveal,
+        };
+        let mut reached = walk
             .0
             .iter()
             .map(|entry| {
                 let (index, unseen) = Reached::split(*entry);
                 let read = &self.reads.declarations[index];
+                let other = match reader {
+                    Reader::Lowering => read.lowered,
+                    Reader::Reveal => read.outside,
+                };
                 Lookup {
-                    digest: read.lowered.filter(|_| unseen).unwrap_or(read.lowering),
+                    digest: other.filter(|_| unseen).unwrap_or(read.lowering),
                     label: read.label.clone(),
                 }
             })
             .collect::<Vec<_>>();
         reached.sort_by_key(|reach| reach.digest);
         reached.into()
+    }
+
+    /// What reveal's reading of a body of `source` reads of the program
+    /// beside the declarations its names reach, which it reads one by one
+    /// (`revealed_reached`, D1167.2), and the instances its calls take.
+    pub(super) fn revealing(&self, source: source::Id) -> Parts {
+        self.revealed(source)
+            .without(Input::ProgramDeclarations)
+            .without(Input::CrateSourceDeclarations)
+            .without(Input::NativeDeclarations)
     }
 
     /// What reveal's reading of a body of `source` reads of the program,
@@ -446,6 +480,7 @@ impl Base {
                 .map(|declaration| Readable {
                     lowering: declaration.digest.lowering,
                     lowered: declaration.digest.lowered,
+                    outside: declaration.digest.outside,
                     label: declaration.label.clone(),
                 })
                 .collect(),

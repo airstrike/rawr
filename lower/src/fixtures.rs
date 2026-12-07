@@ -462,10 +462,16 @@ pub fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
 /// identity: its lowering's, its bodies' readings' and its templates'
 /// demand reads' inputs, but for each body's own (`kept::part_inputs`,
 /// `kept::reading_inputs`, `kept::demand_inputs`), and the lookups its
-/// lowering's names made (`interface::Lookup`).
+/// lowering's and its readings' names made (`interface::Lookup`).
 #[cfg(feature = "rust-import")]
-pub struct Keys(
-    std::collections::BTreeMap<String, ([super::parts::Parts; 3], Box<[super::interface::Lookup]>)>,
+pub struct Keys(std::collections::BTreeMap<String, Read>);
+
+/// What one source's kept results read (`Keys`): their inputs, and the
+/// lookups its lowering's and its readings' names made.
+#[cfg(feature = "rust-import")]
+type Read = (
+    [super::parts::Parts; 3],
+    [Box<[super::interface::Lookup]>; 2],
 );
 
 #[cfg(feature = "rust-import")]
@@ -509,7 +515,13 @@ impl Keys {
                     ];
                     (
                         program.source().identity_at(source).to_owned(),
-                        (inputs, interface.reached(source)),
+                        (
+                            inputs,
+                            [
+                                interface.reached(source),
+                                interface.revealed_reached(source),
+                            ],
+                        ),
                     )
                 })
                 .collect(),
@@ -528,7 +540,9 @@ impl Keys {
                     .zip(after)
                     .filter_map(|(before, after)| before.first_difference(after))
                     .map(|input| input.to_string())
-                    .chain(super::interface::Lookup::changed(looked, looks))
+                    .chain(looked.iter().zip(looks).filter_map(|(looked, looks)| {
+                        super::interface::Lookup::changed(looked, looks)
+                    }))
                     .collect::<Vec<_>>();
                 (!differ.is_empty()).then(|| (identity.clone(), differ))
             })
