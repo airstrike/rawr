@@ -435,6 +435,11 @@ impl Extent {
         }
     }
 
+    /// How many items it holds.
+    pub fn items(&self) -> usize {
+        self.items
+    }
+
     /// What `program` appended past this extent: its function items, its
     /// methods and its builtin methods.
     ///

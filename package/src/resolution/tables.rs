@@ -51,12 +51,16 @@ pub(super) struct Tables {
     /// Each module's change stamp in each table, once the tables are
     /// whole ([`Tables::stamp`]).
     stamps: Option<BTreeMap<Part, u64>>,
+    /// What [`Tables::keep`] took of them for the next compile, which a
+    /// piece the compile's reveal appends resolves against
+    /// ([`Tables::restore`], D1187.2).
+    kept: Option<std::sync::Arc<Contents>>,
 }
 
 /// What the tables held when a compile last resolved, with each module's
 /// change stamp in each table: what the next compile's stamps start from.
 pub(super) struct History {
-    contents: Option<Contents>,
+    contents: Option<std::sync::Arc<Contents>>,
     /// The sources of the compile whose ids `contents` hold.
     sources: Option<Sources>,
     stamps: BTreeMap<Part, u64>,
@@ -65,6 +69,7 @@ pub(super) struct History {
 }
 
 /// The tables a stamp marks the modules of.
+#[derive(Clone)]
 struct Contents {
     declarations: BTreeMap<Address, Declaration>,
     exports: BTreeMap<Address, Export>,
@@ -438,6 +443,7 @@ impl Tables {
             prelude,
             readers: RefCell::new(Vec::new()),
             stamps: None,
+            kept: None,
         }
     }
 
@@ -446,7 +452,7 @@ impl Tables {
     /// keeps its stamp, and any other takes a new one. What it held is
     /// read with the ids of `identities`, the current compile's (D1167.4).
     pub(super) fn stamp(&mut self, history: &mut History, identities: &Identities) {
-        let earlier = history.contents.as_ref();
+        let earlier = history.contents.as_deref();
         let rebase = history
             .sources
             .as_ref()
@@ -507,16 +513,33 @@ impl Tables {
         };
         history.stamps = stamps;
         history.sources = Some(sources);
-        // A copy: the compile's scope resolves the pieces its reveal
-        // appends against these tables after (D1187.2).
-        history.contents = Some(Contents {
-            declarations: self.declarations.clone(),
-            exports: self.exports.clone(),
-            aliases: self.aliases.clone(),
-            other_aliases: self.other_aliases.clone(),
-            globs: self.globs.clone(),
-            beside_globs: self.beside_globs.clone(),
+        let contents = std::sync::Arc::new(Contents {
+            declarations: std::mem::take(&mut self.declarations),
+            exports: std::mem::take(&mut self.exports),
+            aliases: std::mem::take(&mut self.aliases),
+            other_aliases: std::mem::take(&mut self.other_aliases),
+            globs: std::mem::take(&mut self.globs),
+            beside_globs: std::mem::take(&mut self.beside_globs),
         });
+        history.contents = Some(std::sync::Arc::clone(&contents));
+        self.kept = Some(contents);
+    }
+
+    /// The tables as [`Self::keep`] took them, for a piece the compile's
+    /// reveal appends (D1187.2): copied back only when the compile resolves
+    /// one, so a compile that appends none copies nothing.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn restore(&mut self) {
+        let Some(contents) = self.kept.take() else {
+            return;
+        };
+        let contents = std::sync::Arc::unwrap_or_clone(contents);
+        self.declarations = contents.declarations;
+        self.exports = contents.exports;
+        self.aliases = contents.aliases;
+        self.other_aliases = contents.other_aliases;
+        self.globs = contents.globs;
+        self.beside_globs = contents.beside_globs;
     }
 
     /// The stamp of each part `reads` reads, once the tables are stamped.

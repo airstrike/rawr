@@ -246,6 +246,11 @@ pub(super) struct Tables {
     /// appends instances adds what it appended (`Models::extend`).
     #[cfg(feature = "rust-import")]
     read: rawr_resolve::model::Extent,
+    /// How many of the program's sources these tables read: a round that
+    /// appends a piece of a crate module adds its source
+    /// (`Tables::add_sources`, D1187.3).
+    #[cfg(feature = "rust-import")]
+    sources_read: usize,
     /// How many outputs a reveal named in these tables
     /// (`Models::reveal`), which an interface kept across rounds is
     /// stamped with (`kept::Stamp`).
@@ -1290,6 +1295,8 @@ impl Models {
             #[cfg(feature = "rust-import")]
             read: rawr_resolve::model::Extent::of(program),
             #[cfg(feature = "rust-import")]
+            sources_read: program.source().len(),
+            #[cfg(feature = "rust-import")]
             revealed: 0,
             #[cfg(feature = "rust-import")]
             revealed_members: Vec::new(),
@@ -1390,25 +1397,41 @@ impl Models {
     /// Panics if a parser still holds these models.
     #[cfg(feature = "rust-import")]
     pub(super) fn extend(&mut self, engine: &Engine, program: &Program, instances: &Instances) {
-        #[cfg(any(test, feature = "test-fixtures"))]
-        if REBUILT.get() {
+        let rebuild = |models: &mut Self| {
             let runtime = rawr_resolve::model::mirroring(
-                rawr_resolve::model::new(self.runtime.generation(), program),
+                rawr_resolve::model::new(models.runtime.generation(), program),
                 program,
-                &self.host,
+                &models.host,
             );
-            *self = Self::new(
+            *models = Self::new(
                 program,
                 instances,
                 runtime,
-                Shared::clone(&self.host),
+                Shared::clone(&models.host),
                 engine,
             );
+        };
+        #[cfg(any(test, feature = "test-fixtures"))]
+        if REBUILT.get() {
+            rebuild(self);
             return;
         }
         let tables = Shared::get_mut(&mut self.tables)
             .expect("no parser holds a compile's models between its rounds");
+        // A piece whose sources hold what the tables can't take by key is
+        // read with the program again.
+        if !tables.takes_sources(program) {
+            if rawr_resolve::miss::verbose() {
+                eprintln!(
+                    "rawr: an appended piece holds what the models can't take by key: they \
+                     read the program again"
+                );
+            }
+            rebuild(self);
+            return;
+        }
         tables.add(engine, program, instances);
+        tables.add_sources(program);
         tables.instanced(instances);
     }
 
@@ -2415,6 +2438,181 @@ impl Nominal {
 /// its `use` is in.
 #[cfg(feature = "rust-import")]
 impl Tables {
+    /// Whether these tables can take the sources `program` appended since
+    /// they read it (`Program::append_piece`, D1187.3) by key, as
+    /// [`Self::add_sources`] does: each `use` of theirs binds at module
+    /// level a crate's path, a module or a crate source's function, and
+    /// their aliases name no program type.
+    fn takes_sources(&self, program: &Program) -> bool {
+        let appended = self.sources_read..program.source().len();
+        if appended.is_empty() {
+            return true;
+        }
+        let added = |source: &rawr_runtime::program::source::Id| appended.contains(&source.index());
+        let uses = program.items()[self.read.items()..]
+            .iter()
+            .filter(|shell| added(&shell.source))
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Use(used) => Some(used),
+                _ => None,
+            });
+        let bindings = uses.clone().all(|used| {
+            used.header.scope.is_none()
+                && used.bindings.iter().all(|binding| {
+                    matches!(
+                        binding.target,
+                        item::Import::Module
+                            | item::Import::ModuleItem { .. }
+                            | item::Import::Type { .. }
+                            | item::Import::Item { .. }
+                            | item::Import::Alias
+                            | item::Import::Derive
+                            | item::Import::CrateMacro
+                            | item::Import::CrateSource
+                    )
+                })
+        });
+        let aliases = program
+            .aliases()
+            .iter()
+            .filter(|((source, _), _)| added(source))
+            .all(|(_, alias)| {
+                !alias.target.as_deref().is_some_and(|target| {
+                    matches!(target, resolved::Type::Path(path)
+                        if matches!(path.target, resolved::Target::Script { .. }))
+                })
+            });
+        bindings && aliases
+    }
+
+    /// Add what the sources `program` appended since these tables read it
+    /// hold beside their functions, each where [`Models::new`] would: their
+    /// module-level imports, their `use`s, places and traits in scope,
+    /// their aliases, the module each is, and the paths their bodies name
+    /// through a module. [`Self::takes_sources`] holds of them.
+    fn add_sources(&mut self, program: &Program) {
+        let appended = self.sources_read..program.source().len();
+        if appended.is_empty() {
+            return;
+        }
+        let added = |source: &rawr_runtime::program::source::Id| appended.contains(&source.index());
+        let shells = program
+            .items()
+            .iter()
+            .filter(|shell| added(&shell.source))
+            .collect::<Vec<_>>();
+        for shell in &shells {
+            let item::Kind::Use(used) = &shell.kind else {
+                continue;
+            };
+            for binding in &used.bindings {
+                let key = (shell.source, binding.name.text.clone());
+                let declared = self.functions.contains_key(&key) || self.by_name.contains_key(&key);
+                if binding.target.namespace() == item::Namespace::Macro
+                    && (declared
+                        || self.imports.get(&key).is_some_and(|bound| {
+                            bound.target.namespace() != item::Namespace::Macro
+                        }))
+                {
+                    self.macro_imports.insert(key, binding.clone());
+                    continue;
+                }
+                let previous = match self.imports.remove(&key) {
+                    Some(previous)
+                        if previous.target.namespace() == item::Namespace::Macro
+                            && binding.target.namespace() != item::Namespace::Macro =>
+                    {
+                        self.macro_imports.insert(key.clone(), previous);
+                        None
+                    }
+                    previous => previous,
+                };
+                let joined = match previous {
+                    Some(previous) if previous.target.namespace() != binding.target.namespace() => {
+                        item::Binding::join(previous, binding.clone())
+                    }
+                    _ => binding.clone(),
+                };
+                self.imports.insert(key, joined);
+            }
+        }
+        let owned = shells
+            .iter()
+            .map(|shell| (*shell).clone())
+            .collect::<Vec<_>>();
+        self.trait_imports.extend(trait_imports(&owned));
+        for index in appended.clone() {
+            let source = rawr_runtime::program::source::Id::from_index(index);
+            if let Some(lexical) = program.lexical().get(&source) {
+                self.lexical.insert(source, lexical.clone());
+            }
+            if let Some(placement) = program.placements().get(&source) {
+                self.placements.insert(source, *placement);
+            }
+        }
+        self.aliases.extend(
+            program
+                .aliases()
+                .iter()
+                .filter(|((source, _), _)| added(source))
+                .map(|(key, alias)| (key.clone(), alias.clone())),
+        );
+        for script in program
+            .scripts()
+            .iter()
+            .filter(|script| added(&script.source()))
+        {
+            self.namespaces
+                .insert(script.source(), script.namespace().clone());
+            self.files.insert(
+                script.source(),
+                program.source().identity_at(script.source()).into(),
+            );
+        }
+        fn appended_paths<V: Clone>(
+            to: &mut BTreeMap<(rawr_runtime::program::source::Id, Span), V>,
+            from: &BTreeMap<(rawr_runtime::program::source::Id, Span), V>,
+            start: usize,
+        ) {
+            to.extend(
+                from.iter()
+                    .filter(|((source, _), _)| source.index() >= start)
+                    .map(|(at, value)| (*at, value.clone())),
+            );
+        }
+        let start = appended.start;
+        appended_paths(
+            &mut self.qualified_functions,
+            program.qualified_functions(),
+            start,
+        );
+        appended_paths(
+            &mut self.qualified_owners,
+            program.qualified_owners(),
+            start,
+        );
+        appended_paths(
+            &mut self.qualified_aliases,
+            program.qualified_aliases(),
+            start,
+        );
+        appended_paths(
+            &mut self.qualified_pattern_owners,
+            program.qualified_pattern_owners(),
+            start,
+        );
+        appended_paths(&mut self.qualified_rust, program.qualified_rust(), start);
+        appended_paths(
+            &mut self.qualified_traits,
+            program.qualified_traits(),
+            start,
+        );
+        self.editions = program.editions().into();
+        self.sources = program.source().table().clone();
+        self.glob_names = super::trimmed::glob_names(program);
+        self.sources_read = program.source().len();
+    }
+
     /// Add what `program` appended since these tables read it: its
     /// instances (`Program::instantiate`), each a function item or a method
     /// named `{template}#{suffix}`, which no `use` and no other item binds.

@@ -516,6 +516,7 @@ impl<'a> Resolver<'a> {
         source: source::Id,
         piece: PieceText,
     ) -> Option<rawr_resolve::append::Piece> {
+        self.tables.restore();
         let evidence =
             rawr_runtime::diagnostic::Source::new(piece.identity, piece.text.clone()).ok()?;
         let parsed = engine.parse_unit(&piece.text).ok()?;

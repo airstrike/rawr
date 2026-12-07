@@ -1857,4 +1857,9 @@ fn a_first_use_of_an_unheld_crate_generic_completes_in_one_compile() {
     }
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
+    // The models a round extends with its pieces, by key, are those a build
+    // of the program it appended to reads.
+    let (rebuilt, _) =
+        rawr_lower::fixtures::rebuilt(|| grown(&owner(), &mut Cache::new(), &growing));
+    assert_eq!(rebuilt, program);
 }

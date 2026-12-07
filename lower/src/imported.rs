@@ -586,7 +586,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         (program, instances),
         models,
         allocation,
-        readings.as_mut(),
+        (readings.as_mut(), Candidates::Program),
     )?;
     // A program that runs crate code from source reads its bodies' crate
     // uses in the instance rounds, which decide each by the verdict, as
@@ -1481,6 +1481,45 @@ pub(super) fn instance_templates(program: &Program, instances: &mut Instances) -
     !instances.templates.is_empty()
 }
 
+/// Which of a program's generic members [`body_templates`] reads.
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Copy)]
+pub(super) enum Candidates<'a> {
+    /// Each of the program's.
+    Program,
+    /// The function items a round's pieces appended, by their indices
+    /// (`Program::append_piece`, D1187.3): no other member changed.
+    Appended(&'a [usize]),
+}
+
+#[cfg(feature = "rust-import")]
+impl Candidates<'_> {
+    fn holds(self, member: Member) -> bool {
+        match (self, member) {
+            (Self::Program, _) => true,
+            (Self::Appended(items), Member::Function(index)) => items.contains(&index),
+            (Self::Appended(_), Member::Method(_)) => false,
+        }
+    }
+}
+
+/// Each function of `appended`, the items a round's pieces appended
+/// (`Program::append_piece`), that is compiled per instance, as
+/// [`instance_templates`] finds of the program's: a piece holds no impl,
+/// so no other template changed.
+#[cfg(feature = "rust-import")]
+fn appended_templates(program: &Program, instances: &mut Instances, appended: &[usize]) {
+    for &index in appended {
+        if let Some(shell) = program.items().get(index)
+            && let item::Kind::Function(definition) = &shell.kind
+            && instanced(definition)
+            && let Some(key) = &shell.key
+        {
+            instances.templates.entry(key.clone()).or_default();
+        }
+    }
+}
+
 /// The generic functions and methods whose signatures name no crate type
 /// but whose bodies pass a generic parameter of theirs to a crate's item, or
 /// to a generic compiled per instantiation: they touch a crate's types only
@@ -1493,7 +1532,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
     (program, instances): (&Program, &mut Instances),
     models: &mut Models,
     allocation: &mut A,
-    mut readings: Option<&mut kept::Readings<'_>>,
+    (mut readings, read): (Option<&mut kept::Readings<'_>>, Candidates<'_>),
 ) -> Result<bool, rawr_resolve::ImportedFailure> {
     // A method of an impl of the program's own trait is one too, as the
     // blanket `impl<'a, T, Message> IntoView<'a, Message> for T` whose
@@ -1549,7 +1588,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                 })
                 .map(|definition| (definition.key().clone(), Member::Method(definition.id()))),
         )
-        .filter(|(key, _)| !instances.templates.contains_key(key))
+        .filter(|(key, member)| !instances.templates.contains_key(key) && read.holds(*member))
         .collect::<Vec<_>>();
     // One native code calls at the types its check recorded is compiled per
     // instantiation whatever its body reaches, as `Sidebar::into_element`
@@ -2902,19 +2941,21 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // rawr-resolve, and the next round reads what it declares
         // (D1187.3, D1187.4).
         if let (Some(deciding), Some(sourcing)) = (deciding, sourcing) {
+            let mut appended = Vec::new();
             for need in &deciding.needs {
                 let Some(piece) = sourcing.piece(need, program) else {
                     continue;
                 };
-                if program.append_piece(piece).is_ok() {
-                    instances.appended = true;
+                if let Ok(items) = program.append_piece(piece) {
+                    appended.extend(items);
                 }
             }
-            if instances.appended {
-                instance_templates(program, instances);
-                let host = Shared::clone(&models.host);
-                let generation = models.runtime.generation();
-                *models = Models::build(engine, program, instances, &host, generation);
+            if !appended.is_empty() {
+                instances.appended = true;
+                appended_templates(program, instances, &appended);
+                // The tables take the appended items and sources by key, as
+                // a round's instances join them (`Models::extend`).
+                models.extend(engine, program, instances);
                 // An appended generic whose body calls a crate's generic at
                 // its parameters is compiled per instance, as the reveal's
                 // first reading finds of the program's (D629).
@@ -2923,7 +2964,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     (program, instances),
                     models,
                     allocation,
-                    readings.as_deref_mut(),
+                    (readings.as_deref_mut(), Candidates::Appended(&appended)),
                 )?;
             }
         }
