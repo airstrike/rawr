@@ -478,12 +478,10 @@ pub(super) struct Base {
 struct Kept {
     digests: Vec<Digest>,
     kinds: Vec<Input>,
-    /// How many items, functions of inherent impls and holdings of no item
-    /// there were, and where the latter two's declarations start.
+    /// How many items there were, and where the declarations of the
+    /// functions of inherent impls and of the holdings of no item start.
     items: usize,
-    members: usize,
     functions: usize,
-    unheld: usize,
     unheld_at: usize,
     /// The declarations no name reaches, and the digest of what the
     /// program holds of no item and no name (`Declarations::everywhere`).
@@ -493,6 +491,8 @@ struct Kept {
     types: BTreeMap<Box<str>, Box<[usize]>>,
     /// The sources' outlines.
     outlines: rawr_runtime::Shared<Outlines>,
+    /// Where each holding is in the program, and which holds each method.
+    holders: rawr_runtime::Shared<Holders>,
 }
 
 /// What one source reads of the declarations (`Base::sources`).
@@ -860,10 +860,9 @@ impl Base {
             unnamed,
             residual,
             items: item_count,
-            members,
-            unheld,
             functions,
             unheld_at,
+            holders,
             ..
         } = declarations;
         drop(scopes);
@@ -871,14 +870,13 @@ impl Base {
             digests,
             kinds,
             items: item_count,
-            members,
             functions,
-            unheld,
             unheld_at,
             unnamed,
             residual,
             types: type_declarations,
             outlines: rawr_runtime::Shared::new(outlines),
+            holders: rawr_runtime::Shared::new(holders),
         };
         Some(Self {
             compiler,
@@ -898,9 +896,29 @@ impl Base {
     /// `revealed` and changed nothing else it reads: the declarations that
     /// hold those members are digested again, and the walks that reach
     /// them read again, and the rest is as it was, rather than reading
-    /// the whole program again (#2698). `None` when the program holds
-    /// otherwise than it did beside them.
+    /// the whole program again (#2698). Each holding is found where the
+    /// base found it, so what this costs is what those members touch.
+    /// `None` when the program no longer holds what the base read there.
     pub(super) fn revealed(
+        &self,
+        (engine, disk): (&Engine, Option<&mut Disk>),
+        (program, tables): (&Program, &instances::Instances),
+        remembered: &mut Remembered,
+        revealed: &[rawr_resolve::instantiation::Member],
+    ) -> Option<Self> {
+        // Its digests are written as `Self::new` writes them: each source
+        // id by its source's name, each facade's proof as its root.
+        let names = super::naming::source_names(program).into();
+        rawr_runtime::program::source::named(names, || {
+            rawr_runtime::host::facade::Fingerprint::rooted(|| {
+                self.revealed_rooted((engine, disk), (program, tables), remembered, revealed)
+            })
+        })
+    }
+
+    /// [`Self::revealed`], each source id written by its name and each
+    /// facade's proof as its root.
+    fn revealed_rooted(
         &self,
         (engine, disk): (&Engine, Option<&mut Disk>),
         (program, tables): (&Program, &instances::Instances),
@@ -909,47 +927,35 @@ impl Base {
     ) -> Option<Self> {
         use rawr_resolve::instantiation::Member;
         let kept = &self.digested;
-        let holding = Holding::of((program, tables));
-        if holding.items.len() != kept.items || holding.members.len() != kept.members {
-            return None;
-        }
-        let (unheld, unnamed_held) = named_holdings(holding.unheld, tables);
-        if unheld.len() != kept.unheld {
-            return None;
-        }
-        let ids = holding
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, shell)| (shell.id, index))
-            .collect::<HashMap<_, _>>();
-        // Each declaration that holds a revealed member, by its place among
-        // the holdings: an item's, or a function's of an inherent impl.
+        let holders = &*kept.holders;
+        // Each holding that holds a revealed member: an item's or a
+        // function's of an inherent impl, by its place among them, what
+        // the program holds of no item, by its place among those, or what
+        // it holds of no item and no name. An instance is no declaration
+        // (`declarations`), and reveal reads an instance method as an
+        // instance (`write_held`).
         let mut changed = BTreeSet::new();
-        let mut holdings = false;
+        let mut unheld = BTreeSet::new();
+        let mut residual_read = false;
         for member in revealed {
-            match *member {
+            let holder = match *member {
                 Member::Function(index) => {
-                    // An instance is no declaration (`declarations`).
-                    if let Some(at) = ids.get(&program.items().get(index)?.id) {
-                        changed.insert(*at);
-                    }
+                    holders.places.get(&index).copied().map(Holder::Declaration)
                 }
-                Member::Method(id) => {
-                    let at = holding.held.iter().position(|held| {
-                        held.iter().any(|held| {
-                            matches!(held, Held::Method(definition) if definition.id() == id)
-                        })
-                    });
-                    match at {
-                        Some(at) => {
-                            changed.insert(at);
-                        }
-                        None => holdings = true,
-                    }
+                Member::Method(id) => holders.methods.get(&id).copied(),
+            };
+            match holder {
+                Some(Holder::Declaration(at)) => {
+                    changed.insert(at);
                 }
+                Some(Holder::Unheld(offset)) => {
+                    unheld.insert(offset);
+                }
+                Some(Holder::Residual) => residual_read = true,
+                None => {}
             }
         }
+        let shell = |at: usize| program.items().get(*holders.items.get(at)?);
         let mut digests = kept.digests.clone();
         let mut digesting = Digesting {
             engine,
@@ -957,39 +963,41 @@ impl Base {
             disk,
         };
         for at in changed {
-            let held = &holding.held[at];
-            let (shell, member) = match at.checked_sub(kept.items) {
-                None => (holding.items[at], None),
-                Some(offset) => {
-                    let (index, span, function) = holding.members[offset];
-                    (holding.items[index], Some((offset, span, function)))
-                }
-            };
-            let outline = kept.outlines.sources.get(shell.source.index());
-            match member {
+            let held = HeldIn::all(holders.held.get(at)?, (program, tables))?;
+            match at.checked_sub(kept.items) {
                 None => {
-                    digests[at] =
-                        item_digest(&mut digesting, (program, tables), outline, shell, held)?;
+                    let shell = shell(at)?;
+                    let outline = kept.outlines.sources.get(shell.source.index());
+                    *digests.get_mut(at)? =
+                        item_digest(&mut digesting, (program, tables), outline, shell, &held)?;
                 }
-                Some((offset, span, function)) => {
-                    digests[kept.functions + offset] = member_digest(
+                Some(offset) => {
+                    let (index, span) = *holders.members.get(offset)?;
+                    let shell = shell(index)?;
+                    let (functions, _) = named_functions(&shell.kind)?;
+                    let function = functions.iter().find(|function| whole(function) == span)?;
+                    let outline = kept.outlines.sources.get(shell.source.index());
+                    *digests.get_mut(kept.functions + offset)? = member_digest(
                         &mut digesting,
                         (program, tables),
                         outline,
                         (shell, span, function),
-                        held,
+                        &held,
                     )?;
                 }
             }
         }
-        let mut residual = kept.residual;
-        if holdings {
-            for (offset, (_, held)) in unheld.iter().enumerate() {
-                digests[kept.unheld_at + offset] =
-                    holding_digest(std::slice::from_ref(held), tables)?;
-            }
-            residual = digest(None, |written| write_held(&unnamed_held, tables, written))?;
+        for offset in unheld {
+            let held = holders.unheld.get(offset)?.held((program, tables))?;
+            *digests.get_mut(kept.unheld_at + offset)? =
+                holding_digest(std::slice::from_ref(&held), tables)?;
         }
+        let residual = if residual_read {
+            let unnamed = HeldIn::all(&holders.unnamed, (program, tables))?;
+            digest(None, |written| write_held(&unnamed, tables, written))?
+        } else {
+            kept.residual
+        };
         let mut everywhere = Sha256::new();
         for at in &kept.unnamed {
             everywhere.update(digests[*at].lowering);
@@ -1695,13 +1703,13 @@ struct Declarations<'p> {
     /// no name, which it reads last (`Everywhere`).
     unnamed: Vec<usize>,
     residual: [u8; 32],
-    /// How many items, functions of inherent impls and holdings of no
-    /// item it declares, and where the latter two's declarations start.
+    /// How many items it declares, and where the declarations of the
+    /// functions of inherent impls and of the holdings of no item start.
     items: usize,
-    members: usize,
-    unheld: usize,
     functions: usize,
     unheld_at: usize,
+    /// Where each holding is in the program (`Base::revealed`).
+    holders: Holders,
 }
 
 /// A declaration's digests: as a source's lowering and reveal's reading of
@@ -1853,10 +1861,10 @@ impl<'p> Declarations<'p> {
         let mut digesting = digesting;
         let Holding {
             items,
+            indices,
             members,
             members_of,
-            held,
-            unheld,
+            held: Holds { held, at, unheld },
         } = Holding::of((program, tables));
 
         let mut names = HashMap::<&str, usize>::new();
@@ -1952,8 +1960,13 @@ impl<'p> Declarations<'p> {
         // every source reads (#2698). One known by no name, an impl's
         // instances held by no item, is what every source reads.
         let (unheld, unnamed_held) = named_holdings(unheld, tables);
+        let holders = Holders::new(&indices, &members, (&held, at), (&unheld, &unnamed_held));
+        let unnamed_held = unnamed_held
+            .into_iter()
+            .map(|(_, held)| held)
+            .collect::<Vec<_>>();
         let unheld_at = functions + members.len();
-        for (offset, (named, _)) in unheld.iter().enumerate() {
+        for (offset, (named, ..)) in unheld.iter().enumerate() {
             for name in named {
                 let number = *names.entry(name).or_insert_with(|| {
                     declaring.push(Vec::new());
@@ -2167,7 +2180,7 @@ impl<'p> Declarations<'p> {
                 category: Category::Member,
             });
         }
-        for (named, held) in &unheld {
+        for (named, _, held) in &unheld {
             let held = std::slice::from_ref(held);
             declarations.push(Declaration {
                 digest: holding_digest(held, tables)?,
@@ -2240,10 +2253,9 @@ impl<'p> Declarations<'p> {
             unnamed: unnamed_at,
             residual,
             items: items.len(),
-            members: members.len(),
-            unheld: unheld.len(),
             functions,
             unheld_at,
+            holders,
         })
     }
 
@@ -3465,15 +3477,185 @@ impl Item<'_> {
     }
 }
 
+/// Where a `Base` read each holding in its program, and which holds each
+/// method: a round that reveals outputs of the same models reads again
+/// the holdings that hold those members alone, rather than the whole
+/// program (`Base::revealed`, #2698).
+struct Holders {
+    /// Each item declaration's place among the program's items.
+    items: Box<[usize]>,
+    /// The declaration each item of the program that is one is, by its
+    /// place among the program's items.
+    places: HashMap<usize, usize>,
+    /// Each function of an inherent impl: its impl's declaration and its
+    /// span.
+    members: Box<[(usize, Span)]>,
+    /// What each item and each function of an inherent impl holds.
+    held: Box<[Box<[HeldIn]>]>,
+    /// What the program holds of no item that a name reaches, each a
+    /// declaration of its own, and what no name reaches.
+    unheld: Box<[HeldIn]>,
+    unnamed: Box<[HeldIn]>,
+    /// The holding that holds each method reveal reads as a lowering does.
+    methods: HashMap<rawr_resolve::method::Id, Holder>,
+}
+
+/// Which holding holds a method (`Holders::methods`).
+#[derive(Clone, Copy)]
+enum Holder {
+    /// An item or a function of an inherent impl, by its place among them.
+    Declaration(usize),
+    /// What the program holds of no item, by its place among them.
+    Unheld(usize),
+    /// What the program holds of no item and no name.
+    Residual,
+}
+
+impl Holders {
+    /// The holdings of the items at `indices` among the program's items,
+    /// their inherent impls' `members`, what each holds, `held` at `at`,
+    /// and what no item holds, `unheld` and `unnamed`.
+    fn new(
+        indices: &[usize],
+        members: &[(usize, Span, &item::Function)],
+        (held, at): (&[Vec<Held<'_>>], Vec<Vec<HeldIn>>),
+        (unheld, unnamed): (&[NamedHeld<'_>], &[PlacedHeld<'_>]),
+    ) -> Self {
+        let mut methods = HashMap::new();
+        let mut hold = |held: &Held<'_>, holder| {
+            if let Held::Method(definition) = held {
+                methods.entry(definition.id()).or_insert(holder);
+            }
+        };
+        for (place, held) in held.iter().enumerate() {
+            for held in held {
+                hold(held, Holder::Declaration(place));
+            }
+        }
+        for (offset, (_, _, held)) in unheld.iter().enumerate() {
+            hold(held, Holder::Unheld(offset));
+        }
+        for (_, held) in unnamed {
+            hold(held, Holder::Residual);
+        }
+        Self {
+            items: indices.into(),
+            places: indices
+                .iter()
+                .enumerate()
+                .map(|(place, index)| (*index, place))
+                .collect(),
+            members: members
+                .iter()
+                .map(|(index, span, _)| (*index, *span))
+                .collect(),
+            held: at.into_iter().map(Vec::into_boxed_slice).collect(),
+            unheld: unheld.iter().map(|(_, at, _)| at.clone()).collect(),
+            unnamed: unnamed.iter().map(|(at, _)| at.clone()).collect(),
+            methods,
+        }
+    }
+}
+
 /// What the program holds of each item and each function of an inherent
 /// impl beside its text (`Declarations::new`), and what it holds of no
 /// item.
 struct Holding<'p> {
     items: Vec<&'p item::Shell>,
+    /// Each item's place among the program's items.
+    indices: Vec<usize>,
     members: Vec<(usize, Span, &'p item::Function)>,
     members_of: HashMap<usize, Vec<(Span, usize)>>,
+    held: Holds<'p>,
+}
+
+/// What the program holds of each declaration, each where it is
+/// (`HeldIn`), and what it holds of no item.
+struct Holds<'p> {
     held: Vec<Vec<Held<'p>>>,
-    unheld: Vec<Held<'p>>,
+    at: Vec<Vec<HeldIn>>,
+    unheld: Vec<PlacedHeld<'p>>,
+}
+
+impl<'p> Holds<'p> {
+    /// The declaration at `index` holds `held`, at `at`: what no item
+    /// holds when there is none.
+    fn put(&mut self, index: Option<usize>, at: HeldIn, held: Held<'p>) {
+        match index.and_then(|index| self.held.get_mut(index).zip(self.at.get_mut(index))) {
+            Some((holding, places)) => {
+                holding.push(held);
+                places.push(at);
+            }
+            None => self.unheld.push((at, held)),
+        }
+    }
+}
+
+/// What the program holds of no item, where it holds it.
+type PlacedHeld<'p> = (HeldIn, Held<'p>);
+
+/// What the program holds of no item, with the names it is known by
+/// (`named_holdings`) and where it holds it.
+type NamedHeld<'p> = (Vec<&'p str>, HeldIn, Held<'p>);
+
+/// Where a program and its tables hold what one declaration holds
+/// (`Held`): what a later round of the same models reads it at again
+/// (`Base::revealed`), as its program's items, types and methods and its
+/// tables' entries are only ever added to (#2698).
+#[derive(Clone)]
+enum HeldIn {
+    Type(usize),
+    /// A method, by its place among the program's methods, or among its
+    /// builtin methods.
+    Method {
+        builtin: bool,
+        index: usize,
+    },
+    Impl(usize),
+    Template(rawr_runtime::item::Key),
+    Instance(rawr_runtime::item::Key),
+    #[cfg(not(target_arch = "wasm32"))]
+    Native(usize),
+}
+
+impl HeldIn {
+    /// What `program` with `tables` holds here; `None` when it holds
+    /// nothing here.
+    fn held<'p>(
+        &self,
+        (program, tables): (&'p Program, &'p instances::Instances),
+    ) -> Option<Held<'p>> {
+        Some(match self {
+            Self::Type(index) => Held::Type(program.types().get(*index)?),
+            Self::Method { builtin, index } => {
+                let methods = if *builtin {
+                    program.builtin_methods()
+                } else {
+                    program.methods()
+                };
+                Held::Method(methods.get(*index)?)
+            }
+            Self::Impl(index) => Held::Impl(tables.impls.get(index)?),
+            Self::Template(key) => {
+                let (key, instances) = tables.templates.get_key_value(key)?;
+                Held::Template(key, instances)
+            }
+            Self::Instance(key) => {
+                let (key, types) = tables.types.get_key_value(key)?;
+                Held::Instance(key, types)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Native(index) => Held::Native(program.natives().get(*index)?),
+        })
+    }
+
+    /// What `program` with `tables` holds at each of `places`.
+    fn all<'p>(
+        places: &[Self],
+        program: (&'p Program, &'p instances::Instances),
+    ) -> Option<Vec<Held<'p>>> {
+        places.iter().map(|at| at.held(program)).collect()
+    }
 }
 
 impl<'p> Holding<'p> {
@@ -3493,7 +3675,7 @@ impl<'p> Holding<'p> {
         (program, tables): (&'p Program, &'p instances::Instances),
         namespace: impl Fn(source::Id) -> Option<&'p rawr_resolve::Namespace>,
     ) -> Self {
-        let items = declarations(program, tables).collect::<Vec<_>>();
+        let (indices, items): (Vec<_>, Vec<_>) = declarations(program, tables).unzip();
         // Each function of an inherent impl is a declaration of its own,
         // after the others, which its name reaches: a call names the
         // function it calls, as no operator or loop calls an inherent
@@ -3523,18 +3705,19 @@ impl<'p> Holding<'p> {
         // What the program holds of each item beside its shell, and of
         // each function of an inherent impl after them: its type, the
         // methods its impl or trait declares, its instances.
-        let mut held = vec![Vec::<Held<'p>>::new(); items.len() + members.len()];
-        let mut unheld = Vec::<Held<'p>>::new();
+        let mut held = Holds {
+            held: vec![Vec::new(); items.len() + members.len()],
+            at: vec![Vec::new(); items.len() + members.len()],
+            unheld: Vec::new(),
+        };
         let by_id = items
             .iter()
             .enumerate()
             .map(|(index, shell)| (shell.id, index))
             .collect::<HashMap<_, _>>();
-        for definition in program.types().iter() {
-            match by_id.get(&definition.item()) {
-                Some(index) => held[*index].push(Held::Type(definition)),
-                None => unheld.push(Held::Type(definition)),
-            }
+        for (at, definition) in program.types().iter().enumerate() {
+            let index = by_id.get(&definition.item()).copied();
+            held.put(index, HeldIn::Type(at), Held::Type(definition));
         }
         let within = Within::new(&items);
         let mut by_key = items
@@ -3566,7 +3749,17 @@ impl<'p> Holding<'p> {
                 Some(((modules, last(&name.text), *owner), index))
             })
             .collect::<HashMap<_, _>>();
-        for definition in program.methods().iter().chain(program.builtin_methods()) {
+        let methods = program
+            .methods()
+            .iter()
+            .enumerate()
+            .map(|(index, definition)| (false, index, definition));
+        let builtin = program
+            .builtin_methods()
+            .iter()
+            .enumerate()
+            .map(|(index, definition)| (true, index, definition));
+        for (builtin, at, definition) in methods.chain(builtin) {
             // A trait's provided function whose text is another's, a
             // facade trait's or std's, is at a place of that text, never
             // of its source's: the item of its source a place there falls
@@ -3601,33 +3794,29 @@ impl<'p> Holding<'p> {
                     })
                     .map_or(index, |(_, member)| *member)
             });
-            match found {
-                Some(index) => {
-                    by_key.entry(definition.key()).or_insert(index);
-                    held[index].push(Held::Method(definition));
-                }
-                None => unheld.push(Held::Method(definition)),
+            if let Some(index) = found {
+                by_key.entry(definition.key()).or_insert(index);
             }
+            let at = HeldIn::Method { builtin, index: at };
+            held.put(found, at, Held::Method(definition));
         }
         for (index, instances) in &tables.impls {
-            match held.get_mut(*index) {
-                Some(held) => held.push(Held::Impl(instances)),
-                None => unheld.push(Held::Impl(instances)),
-            }
+            held.put(Some(*index), HeldIn::Impl(*index), Held::Impl(instances));
         }
         // A template's instances, which reveal found its sources' calls
         // take: the template's, as a source that names it reads them.
         for (key, instances) in &tables.templates {
-            match by_key.get(key) {
-                Some(index) => held[*index].push(Held::Template(key, instances)),
-                None => unheld.push(Held::Template(key, instances)),
-            }
+            let index = by_key.get(key).copied();
+            let at = HeldIn::Template(key.clone());
+            held.put(index, at, Held::Template(key, instances));
         }
         for (key, types) in &tables.types {
-            match by_key.get(key) {
-                Some(index) => held[*index].push(Held::Instance(key, types)),
-                None => unheld.push(Held::Instance(key, types)),
-            }
+            let index = by_key.get(key).copied();
+            held.put(
+                index,
+                HeldIn::Instance(key.clone()),
+                Held::Instance(key, types),
+            );
         }
         // An instance native code calls a template at, the template's, by
         // the path native code's call names it by (#1725).
@@ -3644,23 +3833,21 @@ impl<'p> Holding<'p> {
                 .keys()
                 .filter_map(|key| Some(key.island_path()?.1))
                 .collect::<HashSet<_>>();
-            for native in program.natives() {
+            for (at, native) in program.natives().iter().enumerate() {
                 if instanced.contains(native.path.as_str()) {
                     continue;
                 }
-                match by_path.get(native.path.as_str()) {
-                    Some(index) => held[*index].push(Held::Native(native)),
-                    None => unheld.push(Held::Native(native)),
-                }
+                let index = by_path.get(native.path.as_str()).copied();
+                held.put(index, HeldIn::Native(at), Held::Native(native));
             }
         }
 
         Self {
             items,
+            indices,
             members,
             members_of,
             held,
-            unheld,
         }
     }
 }
@@ -3669,15 +3856,19 @@ impl<'p> Holding<'p> {
 /// as instances: each known by a name with its names
 /// (`Declarations::new`), and those known by none.
 fn named_holdings<'p>(
-    unheld: Vec<Held<'p>>,
+    unheld: Vec<PlacedHeld<'p>>,
     tables: &instances::Instances,
-) -> (Vec<(Vec<&'p str>, Held<'p>)>, Vec<Held<'p>>) {
+) -> (Vec<NamedHeld<'p>>, Vec<PlacedHeld<'p>>) {
     let (named, unnamed): (Vec<_>, Vec<_>) = unheld
         .into_iter()
-        .filter(|held| !held.instanced(tables))
-        .map(|held| (held.names(), held))
-        .partition(|(names, _)| !names.is_empty());
-    (named, unnamed.into_iter().map(|(_, held)| held).collect())
+        .filter(|(_, held)| !held.instanced(tables))
+        .map(|(at, held)| (held.names(), at, held))
+        .partition(|(names, ..)| !names.is_empty());
+    let unnamed = unnamed
+        .into_iter()
+        .map(|(_, at, held)| (at, held))
+        .collect();
+    (named, unnamed)
 }
 
 /// The digest of `held`, what the program holds of no item.
@@ -3855,8 +4046,8 @@ impl<'t> Lines<'t> {
 fn declarations<'p>(
     program: &'p Program,
     tables: &'p instances::Instances,
-) -> impl Iterator<Item = &'p item::Shell> {
-    program.items().iter().filter(|shell| {
+) -> impl Iterator<Item = (usize, &'p item::Shell)> {
+    program.items().iter().enumerate().filter(|(_, shell)| {
         !shell
             .key
             .as_ref()
@@ -4310,7 +4501,7 @@ impl<'p> Scopes<'p> {
         native: &Native,
     ) -> Self {
         let mut declared = vec![HashSet::new(); outlines.sources.len()];
-        for shell in declarations(program, tables) {
+        for (_, shell) in declarations(program, tables) {
             let name = match &shell.kind {
                 item::Kind::Struct(declaration) => &declaration.name,
                 item::Kind::Enum(declaration) => &declaration.name,
@@ -5549,10 +5740,12 @@ mod tests {
         assert_eq!(kept, Vec::<&super::Lookup>::new(), "{before:#?}\n{now:#?}");
     }
 
-    /// A round that reveals an output updates the base it kept to the one
-    /// a base read anew of the program with that output is: it digests
-    /// again the declaration that holds the member and reads again the
-    /// walks that reach it (#2698).
+    /// Each round that reveals outputs updates the base it kept to the one
+    /// a base read anew of the program with those outputs is: it digests
+    /// again the holdings of the members, a function's, an inherent impl's
+    /// function's or what the program holds of no item, a crate trait's
+    /// provided function no impl is found for, and reads again the walks
+    /// that reach them, round after round (#2698).
     #[test]
     fn a_base_updated_for_a_revealed_output_is_the_one_read_anew() {
         use rawr_resolve::instantiation::Member;
@@ -5565,14 +5758,27 @@ mod tests {
         )
         .unwrap();
         facade.module("Shown").unwrap();
+        // `dep::Paint`, a crate's trait whose provided function an impl for
+        // a tuple takes, which no item holds.
+        struct Painted;
+        facade
+            .implementable_trait::<Painted>(
+                "Paint",
+                &[],
+                "pub trait Paint { fn painted(&self) -> impl ::dep::Shown { 1i64 } }",
+            )
+            .unwrap();
         engine
             .register_host_facade(facade.finish().unwrap())
             .unwrap();
         let text = "struct State { title: String }\n\
+            struct Panel;\n\
+            impl Panel { fn drawn(&self) -> impl dep::Shown { 3i64 } }\n\
             fn shown() -> impl dep::Shown { 1i64 }\n\
-            fn other() -> i64 { 2 }\n\
+            fn other() -> impl dep::Shown { 2i64 }\n\
+            impl dep::Paint for (i64, i64) {}\n\
             fn main() { let state = State { title: String::new() }; \
-            let _ = (state.title, shown(), other()); }\n";
+            let _ = (state.title, shown(), other(), Panel.drawn(), (1i64, 2i64).painted()); }\n";
         let mut program = program(&engine, text);
         let models = |program: &Program| {
             let runtime =
@@ -5588,7 +5794,7 @@ mod tests {
         let mut remembered = Remembered::new();
         let mut kept = models(&program);
         let native = Native::new(&program, &kept.host);
-        let base = super::Base::new(
+        let mut base = super::Base::new(
             &engine,
             &program,
             &kept,
@@ -5598,47 +5804,83 @@ mod tests {
             None,
         )
         .unwrap();
-        let index = program
-            .items()
-            .iter()
-            .position(|shell| shell.key.as_ref().is_some_and(|key| key.name() == "shown"))
-            .unwrap();
+        let function = |name: &str| {
+            let index = program
+                .items()
+                .iter()
+                .position(|shell| shell.key.as_ref().is_some_and(|key| key.name() == name))
+                .unwrap();
+            Member::Function(index)
+        };
+        let method = |name: &str| {
+            program
+                .methods()
+                .iter()
+                .chain(program.builtin_methods())
+                .find(|definition| definition.name() == name)
+                .unwrap()
+                .id()
+        };
+        let (drawn, painted) = (method("drawn"), method("painted"));
+        // One method is its inherent impl's function's, a declaration of
+        // its own, and the other held by no item.
+        let holders = &base.digested.holders;
+        assert!(matches!(
+            holders.methods.get(&drawn),
+            Some(super::Holder::Declaration(at)) if *at >= base.digested.items
+        ));
+        assert!(matches!(
+            holders.methods.get(&painted),
+            Some(super::Holder::Unheld(_))
+        ));
         let hidden = rawr_runtime::resolved::Type::Path(rawr_runtime::resolved::Path {
             name: "i64".into(),
             target: rawr_runtime::resolved::Target::Builtin,
             arguments: Box::new([]),
             span: rawr_runtime::Span::default(),
         });
-        let revealed = [Member::Function(index)];
-        program.reveal_output(revealed[0], hidden);
-        kept.reveal(&engine, &program, &kept.instances.clone(), &revealed);
-        let updated = base
-            .revealed(
-                (&engine, None),
-                (&program, &kept.instances),
-                &mut remembered,
-                &revealed,
+        let rounds = [
+            vec![function("shown")],
+            vec![Member::Method(drawn), function("other")],
+            vec![Member::Method(painted)],
+        ];
+        for revealed in rounds {
+            for member in &revealed {
+                program.reveal_output(*member, hidden.clone());
+            }
+            kept.reveal(&engine, &program, &kept.instances.clone(), &revealed);
+            let updated = base
+                .revealed(
+                    (&engine, None),
+                    (&program, &kept.instances),
+                    &mut remembered,
+                    &revealed,
+                )
+                .expect("only outputs changed");
+            let fresh = models(&program);
+            let anew = super::Base::new(
+                &engine,
+                &program,
+                &fresh,
+                &mut Remembered::new(),
+                None,
+                &Native::new(&program, &fresh.host),
+                None,
             )
-            .expect("only an output changed");
-        let fresh = models(&program);
-        let anew = super::Base::new(
-            &engine,
-            &program,
-            &fresh,
-            &mut Remembered::new(),
-            None,
-            &Native::new(&program, &fresh.host),
-            None,
-        )
-        .unwrap();
-        let finished =
-            |base: &super::Base, models: &Models| base.finish(&program, &models.instances).unwrap();
-        assert_ne!(
-            finished(&base, &kept),
-            finished(&anew, &fresh),
-            "the output is read"
-        );
-        assert_eq!(finished(&updated, &kept), finished(&anew, &fresh));
+            .unwrap();
+            let finished = |base: &super::Base, models: &Models| {
+                base.finish(&program, &models.instances).unwrap()
+            };
+            assert_ne!(
+                finished(&base, &kept),
+                finished(&anew, &fresh),
+                "the outputs are read"
+            );
+            assert_eq!(finished(&updated, &kept), finished(&anew, &fresh));
+            assert_eq!(updated.digested.digests, anew.digested.digests);
+            assert_eq!(updated.digested.residual, anew.digested.residual);
+            base = updated;
+        }
     }
 
     /// What the root's lowering reads of `text`'s program, what an earlier
