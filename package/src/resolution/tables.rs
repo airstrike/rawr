@@ -316,6 +316,43 @@ impl Declared {
     }
 }
 
+impl Export {
+    /// Whether it is `other`, wherever each `use` is written: where an
+    /// import is reaches only the errors a resolution reports, and one
+    /// that fails is never kept, and a type alias it names holds its places
+    /// as they lie from where it is named (`resolved::Alias`). So a line
+    /// written above a `use` keeps the resolutions that read it (D1167.2).
+    pub(super) fn is(&self, other: &Self) -> bool {
+        let Self {
+            source,
+            context,
+            path,
+            span,
+            written,
+            reach,
+            glob,
+        } = self;
+        let origin = span.start();
+        let other_origin = other.span.start();
+        *source == other.source
+            && *context == other.context
+            && *path == other.path
+            && span.relative_to(origin) == other.span.relative_to(other_origin)
+            && written.relative_to(origin) == other.written.relative_to(other_origin)
+            && *reach == other.reach
+            && *glob == other.glob
+    }
+
+    /// Whether `now` and `found` are both absent, or the same import
+    /// ([`Self::is`]).
+    fn alike(now: Option<&Self>, found: Option<&Self>) -> bool {
+        match (now, found) {
+            (Some(now), Some(found)) => now.is(found),
+            (now, found) => now.is_none() && found.is_none(),
+        }
+    }
+}
+
 #[cfg(test)]
 impl Reads {
     /// Whether one of these reads the name `name` of the entry package's
@@ -424,8 +461,8 @@ impl Tables {
         ];
         for (table, now, was) in tables {
             stamping.table(table, now, was, |now, was| match &rebase {
-                None => now == was,
-                Some(rebase) => was.clone().rebased(rebase).as_ref() == Some(now),
+                None => now.is(was),
+                Some(rebase) => was.clone().rebased(rebase).is_some_and(|was| now.is(&was)),
             });
         }
         self.stamps = Some(stamps);
@@ -566,19 +603,19 @@ impl Tables {
                 }
             }
             (Read::Export(address), Answer::Export(found)) => {
-                self.exports.get(address) == found.as_ref()
+                Export::alike(self.exports.get(address), found.as_ref())
             }
             (Read::Alias(address), Answer::Export(found)) => {
-                self.aliases.get(address) == found.as_ref()
+                Export::alike(self.aliases.get(address), found.as_ref())
             }
             (Read::OtherAlias(address), Answer::Export(found)) => {
-                self.other_aliases.get(address) == found.as_ref()
+                Export::alike(self.other_aliases.get(address), found.as_ref())
             }
             (Read::Glob(address), Answer::Export(found)) => {
-                self.globs.get(address) == found.as_ref()
+                Export::alike(self.globs.get(address), found.as_ref())
             }
             (Read::BesideGlob(address), Answer::Export(found)) => {
-                self.beside_globs.get(address) == found.as_ref()
+                Export::alike(self.beside_globs.get(address), found.as_ref())
             }
             (Read::Declared(package, modules), Answer::Declarations(found)) => {
                 let mut declared = in_module(&self.declarations, package, modules);

@@ -109,6 +109,13 @@ impl Opaque {
 
 /// A type alias's parameters and its target, resolved once in the module
 /// that declares it. The target is `None` until it resolves.
+///
+/// Its target and defaults hold their places as they lie from where the
+/// alias is declared, or for a facade's or a builtin's, from where it is
+/// named ([`Self::relative_to`]), so a line added above leaves what reads
+/// it the same (D1167.2). A use expands it at its own place
+/// ([`Self::expand`]), and an error in a script alias's target is reported
+/// while it resolves, at its place in its source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Alias {
@@ -124,6 +131,7 @@ impl Alias {
     /// A facade's alias of the builtin `name`, as iced's `markdown::Uri` is
     /// `String` (`host::Entry::Builtin`).
     pub fn builtin(name: &str, span: Span) -> Self {
+        let span = span.relative_to(span.start());
         Self {
             params: Box::default(),
             target: Some(Box::new(Type::Path(Path {
@@ -139,6 +147,7 @@ impl Alias {
     /// rawr's builtin `name` of one type parameter, as `use std::rc::Weak`
     /// names `Weak<T>`.
     pub fn generic_builtin(name: &str, span: Span) -> Self {
+        let span = span.relative_to(span.start());
         let parameter = Type::Path(Path {
             name: "T".into(),
             target: Target::Parameter,
@@ -154,6 +163,24 @@ impl Alias {
                 span,
             }))),
             defaults: Box::default(),
+        }
+    }
+
+    /// The alias with each place of its target and defaults as it lies
+    /// from `origin`, where the alias is declared or named
+    /// ([`Type::relative_to`]).
+    #[must_use]
+    pub fn relative_to(self, origin: crate::Position) -> Self {
+        Self {
+            target: self
+                .target
+                .map(|target| Box::new(target.relative_to(origin))),
+            defaults: self
+                .defaults
+                .into_iter()
+                .map(|default| default.map(|default| default.relative_to(origin)))
+                .collect(),
+            ..self
         }
     }
 
@@ -277,6 +304,51 @@ impl Type {
         match self {
             Self::Unit(span) | Self::Tuple { span, .. } | Self::Reference { span, .. } => *span,
             Self::Path(path) => path.span,
+        }
+    }
+
+    /// The type with each place it holds as it lies from `origin`, the
+    /// start of the item that writes it ([`Span::relative_to`]).
+    #[must_use]
+    pub fn relative_to(mut self, origin: crate::Position) -> Self {
+        self.relate(origin);
+        self
+    }
+
+    /// Write each place of the type as it lies from `origin`.
+    fn relate(&mut self, origin: crate::Position) {
+        match self {
+            Self::Unit(span) => *span = span.relative_to(origin),
+            Self::Tuple { members, span } => {
+                *span = span.relative_to(origin);
+                for member in members.iter_mut() {
+                    member.relate(origin);
+                }
+            }
+            Self::Reference {
+                lifetime,
+                target,
+                span,
+                ..
+            } => {
+                *span = span.relative_to(origin);
+                if let Some(lifetime) = lifetime {
+                    *lifetime = lifetime.relative_to(origin);
+                }
+                target.relate(origin);
+            }
+            Self::Path(path) => {
+                path.span = path.span.relative_to(origin);
+                if let Target::Projection(base, _) = &mut path.target {
+                    base.relate(origin);
+                }
+                for argument in path.arguments.iter_mut() {
+                    match argument {
+                        Argument::Type(ty) => ty.relate(origin),
+                        Argument::Lifetime(span) => *span = span.relative_to(origin),
+                    }
+                }
+            }
         }
     }
 

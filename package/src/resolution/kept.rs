@@ -539,7 +539,7 @@ impl Resolver<'_> {
                 .valid
                 .remove(address)
                 .and_then(|valid| valid.rebased(kept.identities()))
-                && valid.output == *export
+                && valid.output.is(export)
                 && self.replayed(&valid.trace).is_ok()
             {
                 kept.exports.insert(address.clone(), valid);
@@ -957,9 +957,9 @@ pub fn outline(circle: &Circle) -> f64 {
         let mut kept = Resolutions::new();
         let (main, shapes, paint) = each_aliased();
         // Private `use`s of the module the root globs, which the glob
-        // never binds there, after its items, whose places stay.
-        let used = format!("{paint}\nuse super::shapes::Named;\n");
-        let more = format!("{used}use super::shapes::area;\n");
+        // never binds there, above its items, which move down (D1167.2).
+        let used = paint.replacen("// rawr\n", "// rawr\nuse super::shapes::Named;\n", 1);
+        let more = used.replacen("// rawr\n", "// rawr\nuse super::shapes::area;\n", 1);
         for (save, paint) in [&paint, &used, &more].into_iter().enumerate() {
             let files = (main.as_str(), shapes.as_str(), paint.as_str());
             let (reused, fresh) = resolved(&engine, &mut kept, files);
@@ -972,6 +972,90 @@ pub fn outline(circle: &Circle) -> f64 {
             reused.matches(MARK).count(),
             marked - 1,
             "only the edited module's resolution misses"
+        );
+    }
+
+    /// A `use` added above an alias moves it down, and keeps the
+    /// resolution of the root, which reads the alias through its glob;
+    /// each resolution is the fresh one (D1167.2, #2698).
+    #[test]
+    fn a_use_above_an_alias_keeps_the_units_that_read_it() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (main, shapes, paint) = each_aliased();
+        let moved = paint.replace(
+            "pub type Tone",
+            "use super::shapes::Named;\n\npub type Tone",
+        );
+        for (save, paint) in [&paint, &moved, &paint].into_iter().enumerate() {
+            let files = (main.as_str(), shapes.as_str(), paint.as_str());
+            let (reused, fresh) = resolved(&engine, &mut kept, files);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+        let root = kept
+            .units
+            .values()
+            .find(|unit| unit.context.namespace.modules().is_empty())
+            .and_then(|unit| unit.resolved.as_ref())
+            .expect("the root's resolution is kept");
+        assert!(
+            root.trace.reads.names(&["paint"], "Tone"),
+            "the root reads `Tone` through its glob of `paint`"
+        );
+        let marked = mark(&mut kept);
+        let files = (main.as_str(), shapes.as_str(), moved.as_str());
+        let (reused, _) = resolved(&engine, &mut kept, files);
+        assert_eq!(
+            reused.matches(MARK).count(),
+            marked - 1,
+            "only the edited module's resolution misses"
+        );
+    }
+
+    /// An alias holds its target's places as they lie from the alias, and
+    /// an error in its target still points at the target's line and
+    /// column in its source (D1167.2).
+    #[test]
+    fn an_error_in_an_alias_target_points_at_its_place() {
+        let engine = Engine::new();
+        let (main, shapes, paint) = each_aliased();
+        let paint = paint.replace(
+            "pub type Tone = u8;",
+            "use super::shapes::Named;\n\npub type Tone = Missing;",
+        );
+        let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = [
+            ("/shapes/Cargo.toml", manifest),
+            ("/shapes/src/main.rs", main.as_str()),
+            ("/shapes/src/shapes.rs", shapes.as_str()),
+            ("/shapes/src/paint.rs", paint.as_str()),
+        ]
+        .into_iter()
+        .map(|(path, text)| (path.into(), text.into()))
+        .collect();
+        let snapshot = crate::snapshot::Snapshot::new("/shapes/src/main.rs".into(), files).unwrap();
+        let graph = crate::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let Err(failure) = resolution::resolve(graph, engine.host_registry()) else {
+            panic!("`Missing` names no type");
+        };
+        let (line, text) = paint
+            .lines()
+            .enumerate()
+            .find(|(_, text)| text.contains("Missing"))
+            .expect("the alias names `Missing`");
+        let start = failure.error.primary_span().start();
+        assert_eq!(
+            (start.line(), start.position()),
+            (
+                Some(line + 1),
+                text.find("Missing").map(|column| column + 1)
+            ),
+            "the error points at `Missing` where paint.rs writes it"
         );
     }
 

@@ -114,6 +114,23 @@ impl Position {
             self
         }
     }
+    /// This position as it lies from `origin`, the start of the item that
+    /// holds it: `origin`'s line is line 1, and on that line `origin`'s
+    /// column is column 1. A line added above the item leaves it the same
+    /// (D1167.2).
+    #[must_use]
+    pub const fn relative_to(self, origin: Self) -> Self {
+        if self.is_none() || origin.is_none() {
+            return self;
+        }
+        let line = self.line.saturating_sub(origin.line.saturating_sub(1));
+        let pos = if self.line == origin.line {
+            self.pos.saturating_sub(origin.pos.saturating_sub(1))
+        } else {
+            self.pos
+        };
+        Self { line, pos }
+    }
 }
 
 impl std::hash::Hash for Position {
@@ -309,6 +326,12 @@ impl Span {
     #[must_use]
     pub const fn is_none(self) -> bool {
         self.start.is_none() && self.end.is_none()
+    }
+    /// This span as it lies from `origin`, the start of the item that
+    /// holds it ([`Position::relative_to`]).
+    #[must_use]
+    pub const fn relative_to(self, origin: Position) -> Self {
+        Self::new(self.start.relative_to(origin), self.end.relative_to(origin))
     }
     /// Get the [`Span`]'s starting [position][Position].
     #[inline(always)]

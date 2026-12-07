@@ -1843,10 +1843,16 @@ pub fn resolve_aliases<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
             .and_then(|target| Ok((target, defaults?)))
             {
                 Ok((target, defaults)) => {
+                    // Its places as they lie from the alias, which every
+                    // use expands at its own (D1167.2).
                     if let Some(resolved::Target::Alias(declared)) = types.get_mut(&alias.name.text)
                     {
-                        declared.target = Some(Box::new(target));
-                        declared.defaults = defaults;
+                        *declared = resolved::Alias {
+                            params: std::mem::take(&mut declared.params),
+                            target: Some(Box::new(target)),
+                            defaults,
+                        }
+                        .relative_to(alias.span.start());
                     }
                 }
                 Err(error) => {

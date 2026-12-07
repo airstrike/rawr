@@ -36,7 +36,7 @@ pub fn host_alias(
     let named = |ty: &host::type_ref::Type| {
         host_type(ty, params, &parameters, owner.as_ref(), None, host, span)
     };
-    Some(Alias {
+    let alias = Alias {
         params: params.into(),
         target: Some(Box::new(named(alias.target())?)),
         defaults: alias
@@ -47,7 +47,8 @@ pub fn host_alias(
                 None => Some(None),
             })
             .collect::<Option<_>>()?,
-    })
+    };
+    Some(alias.relative_to(span.start()))
 }
 
 pub fn resolve(
