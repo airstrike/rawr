@@ -1532,7 +1532,7 @@ impl Native {
 /// reads (`every`); `None` when it can't write.
 fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v17");
+    written.0.update(b"rawr.lowering.interface/v18");
     write(&mut written).ok()?;
     Some(written.0.finalize().into())
 }
@@ -1561,7 +1561,7 @@ fn unowned(own: [u8; 32], calls: Option<&[u8; 32]>) -> Option<[u8; 32]> {
 }
 
 /// What every source's lowering reads: the compiler, what the program holds
-/// for all its sources, and the impls of a type parameter, each section by
+/// for all its sources, and the declarations no name reaches, each section by
 /// what it is (D1167.1), up to what calls of no program body read
 /// (`unowned`).
 fn every(
@@ -1695,8 +1695,8 @@ struct Declarations<'p> {
     /// `Declared::Native` entry of that name may be the native side of.
     declares: HashSet<(source::Id, usize)>,
     declarations: Vec<Declaration>,
-    /// What every source reads of them: the impls of a type parameter, and
-    /// what the program holds of no item.
+    /// What every source reads of them: the declarations no name reaches,
+    /// and what the program holds of no item and no name.
     everywhere: [u8; 32],
     /// The declarations no name reaches, whose digests `everywhere` reads
     /// in order, and the digest of what the program holds of no item and
@@ -2372,7 +2372,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v11");
+        written.0.update(b"rawr.lowering.walks/v12");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -4085,10 +4085,10 @@ impl Within {
 
 /// The names `kind`, an item of `source` in the module `namespace`,
 /// declares, which a text that writes one reaches it by, each with which
-/// texts' names reach it: none for an impl of a type parameter, which
-/// every text reaches. An impl of its own module's type is that module's,
-/// as the type is; any other impl is any text's that names its type or
-/// its trait.
+/// texts' names reach it. An impl of its own module's type is that
+/// module's, as the type is; any other impl is any text's that names its
+/// type or its trait, and an impl of a type parameter any text's that
+/// names its trait or what the impl declares (`blanket_names`).
 /// A function or a method of a crate-source module, whose kept results
 /// read its own item's text and what its own names reach rather than its
 /// module's whole (`Site::Item`): a growth round that makes the module
@@ -4340,7 +4340,7 @@ fn declared_names<'k>(
             let mut types = Vec::new();
             type_names(&implementation.owner, &mut types);
             if types.is_empty() {
-                return Vec::new();
+                return blanket_names(implementation);
             }
             let mut names = types
                 .into_iter()
@@ -4368,6 +4368,37 @@ fn declared_names<'k>(
             names
         }
     }
+}
+
+/// The names an impl whose type names none, an impl of a type parameter
+/// (`impl<T: Clone> Shown for T`), declares: its trait's and what it
+/// declares, its functions' and its associated types', any text's. A
+/// text reaches it by the trait it bounds by, calls through or names, or
+/// by a method it calls, as a source of the program's own reaches a
+/// crate's blanket impl of `Widget`; it is not what every source reads,
+/// so a growth round that changes it keeps what each source that reaches
+/// none of it read (#2698). None for an impl of no trait.
+fn blanket_names(implementation: &item::Impl) -> Vec<(&str, Declared)> {
+    let Some(item::TraitImpl::User { name, .. } | item::TraitImpl::Native { name, .. }) =
+        &implementation.trait_
+    else {
+        return Vec::new();
+    };
+    std::iter::once(last(&name.text))
+        .chain(
+            implementation
+                .functions
+                .iter()
+                .map(|function| function.name.text.as_str()),
+        )
+        .chain(
+            implementation
+                .associated
+                .iter()
+                .map(|(name, _)| name.text.as_str()),
+        )
+        .map(|name| (name, Declared::Any))
+        .collect()
 }
 
 /// The names of the types `ty` writes, a type parameter's aside, each with

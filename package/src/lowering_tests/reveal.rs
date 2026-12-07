@@ -629,6 +629,35 @@ fn a_module_naming_another_std_trait_keeps_what_each_other_source_reads() {
     }
 }
 
+/// A module opened before the others whose impl is of a type parameter,
+/// as a growth round's crate module's blanket impl of `Widget` is, keeps
+/// what each other source reads: such an impl is reached by its trait's
+/// name and what it declares, not by every source (#2698). A runner that
+/// keeps its readings across it finds what a fresh one does.
+#[test]
+fn a_module_with_an_impl_of_a_type_parameter_keeps_what_each_other_source_reads() {
+    let added = "// rawr\npub trait Tinted { fn tinted(&self) -> i64 { 1 } }\n\
+        impl<T: Clone> Tinted for T {}\n";
+    let changed = keys(&snapshot(SCREEN)).changed(&keys(&package(SCREEN, Some(added))));
+    let changed = changed
+        .into_iter()
+        .filter(|(identity, _)| !identity.ends_with("main.rs"))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert!(changed.is_empty(), "{changed:#?}");
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    for snapshot in [
+        snapshot(SCREEN),
+        package(SCREEN, Some(added)),
+        snapshot(SCREEN),
+    ] {
+        assert_eq!(
+            revealed(&engine, Some(&mut kept), &snapshot),
+            revealed(&compiler(), None, &snapshot)
+        );
+    }
+}
+
 /// A module opened before the others that implements std traits rawr's
 /// runtime runs, `Default` and `Iterator`, which no other source names,
 /// keeps what each other source's keys read: whether the runtime runs a
