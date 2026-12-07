@@ -394,19 +394,22 @@ struct Import {
 /// name, in the program whose manifest is `manifest`. `None` when Cargo
 /// can't describe the graph offline or the path names no module.
 pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Arc<Located>> {
-    let graph = Graph::current(manifest)?;
-    if let Some(found) = graph.located.borrow().get(path) {
-        return found.clone();
-    }
-    let found = graph.locate(path).map(Arc::new);
-    graph
-        .located
-        .borrow_mut()
-        .insert(path.to_vec(), found.clone());
-    found
+    Graph::current(manifest)?.located(path)
 }
 
 impl Graph {
+    /// [`locate`] in this graph: the crate module at `path`, found once.
+    pub(crate) fn located(&self, path: &[ImmutableString]) -> Option<Arc<Located>> {
+        if let Some(found) = self.located.borrow().get(path) {
+            return found.clone();
+        }
+        let found = self.locate(path).map(Arc::new);
+        self.located
+            .borrow_mut()
+            .insert(path.to_vec(), found.clone());
+        found
+    }
+
     /// [`locate`] of the module at `path`, before it is remembered.
     fn locate(&self, path: &[ImmutableString]) -> Option<Located> {
         let named = self
@@ -750,6 +753,67 @@ pub(crate) fn hidden_name(name: &str) -> ImmutableString {
 }
 
 impl Located {
+    /// The program's path to the program module that holds the items of
+    /// this module, which `path`, the program's path to it from a crate's
+    /// name, locates: the one path a load that opens it, a piece of it and
+    /// the running build's registry all name it by (D1186.2). A module
+    /// globbed into its parent is its parent's ([`Located::mount`]); one of
+    /// a crate the program reaches only through others is under the
+    /// program's hidden dependency on that crate, as
+    /// `__rawr_source_iced_core::widget::tree` for
+    /// `iced_core::widget::tree` behind `iced`; any other is `path`.
+    pub(crate) fn program_path(&self, path: &[ImmutableString]) -> Box<[ImmutableString]> {
+        let Some((first, _)) = path.split_first() else {
+            return Box::default();
+        };
+        if let Some(mount) = self.mounted(first) {
+            return mount;
+        }
+        match self.hidden_path() {
+            Some(hidden) => hidden,
+            None => path.into(),
+        }
+    }
+
+    /// The name the program's build links the crate `first`, a path's
+    /// first segment, by: `first` when the program names the crate by it,
+    /// else the program's own dependency on the crate, else its hidden one.
+    pub(crate) fn linked(&self, first: &ImmutableString) -> ImmutableString {
+        if self.named || Graph::hidden_library(first).is_some() {
+            first.clone()
+        } else if let Some(direct) = &self.direct {
+            direct.clone()
+        } else {
+            hidden_name(first)
+        }
+    }
+
+    /// The program's path to the module whose items a module globbed into
+    /// its parent are ([`Located::mount`]), from `first`, the first segment
+    /// of the program's path to it, as the program's build links it.
+    pub(crate) fn mounted(&self, first: &ImmutableString) -> Option<Box<[ImmutableString]>> {
+        let mount = self.mount.as_deref()?;
+        Some(
+            std::iter::once(self.linked(first))
+                .chain(mount.iter().skip(1).cloned())
+                .collect(),
+        )
+    }
+
+    /// The program's path to the module under its crate's linked name, when
+    /// the program names the crate by no dependency of its own.
+    pub(crate) fn hidden_path(&self) -> Option<Box<[ImmutableString]>> {
+        if self.named {
+            return None;
+        }
+        let alias = self.alias()?;
+        Some(
+            std::iter::once(alias)
+                .chain(self.module.iter().cloned())
+                .collect(),
+        )
+    }
+
     /// The name of the program's dependency on the defining crate, which
     /// the module's `crate::` names: `__rawr_source_iced_widget`.
     /// A crate the program depends on itself is named by that dependency.
@@ -759,11 +823,6 @@ impl Located {
         }
         let library = self.package.library.as_ref()?;
         Some(hidden_name(&library.name))
-    }
-
-    /// The name the program's own dependency on the defining crate binds.
-    pub(crate) fn direct(&self) -> Option<&ImmutableString> {
-        self.direct.as_ref()
     }
 
     /// The program's dependency on the defining crate, by [`Located::alias`]:
@@ -1286,9 +1345,12 @@ impl Graph {
     fn module(&self, path: &[ImmutableString]) -> Option<Module> {
         let (first, rest) = path.split_first()?;
         let root = self.index(&self.root)?;
+        // A path from the program's hidden dependency on a crate starts at
+        // that crate's library, as the build binds it there.
         let mut module = self.root_module(
             self.dependency(root, first)
-                .or_else(|| self.reached(first))?,
+                .or_else(|| self.reached(first))
+                .or_else(|| self.library_named(Self::hidden_library(first)?))?,
         )?;
         for segment in rest {
             module = self.child(&module, segment, HOPS)?;

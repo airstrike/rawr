@@ -2305,3 +2305,212 @@ fn a_held_transitive_resident_type_stays_native() {
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
 }
+
+/// A resident generic type whose inherent impls are in two of its crate's
+/// files (D1187.5, #2698): `boxes.rs` defines `Boxed<T>` and its `new`,
+/// and `access.rs` gives it `get`. A carrier that holds `get` at an
+/// instance holds a value of `Boxed`, so `make`'s first use keeps it the
+/// build's; one that holds neither opens it, as no value of it can be
+/// native.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_resident_type_held_through_another_file_s_impl_stays_native() {
+    let growing = Growing::new(
+        "split-members",
+        "// rawr\nuse parts::shapes::make;\nfn main() { let _ = make(1i32); }\n",
+    );
+    for (path, text) in [
+        (
+            "parts/src/lib.rs",
+            "pub mod access;\npub mod boxes;\npub mod shapes;\n",
+        ),
+        (
+            "parts/src/boxes.rs",
+            "pub struct Boxed<T> { pub(crate) value: T }\n\
+             impl<T> Boxed<T> {\n    pub fn new(value: T) -> Self { Self { value } }\n}\n",
+        ),
+        (
+            "parts/src/access.rs",
+            "impl<T> crate::boxes::Boxed<T> {\n    pub fn get(self) -> T { self.value }\n}\n",
+        ),
+    ] {
+        std::fs::write(growing.root.join(path), text).unwrap();
+    }
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!(
+            "{twice}use crate::boxes::Boxed;\n\
+             pub fn make<T>(value: T) -> Boxed<T> {{ Boxed::new(value) }}\n"
+        ),
+    )
+    .unwrap();
+    let engine = Growing::engine_boxing();
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        &growing.snapshot(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let crates = crate::crate_source::interpreted::Program::of(&graph).unwrap();
+    let called = [vec![
+        "parts".to_owned(),
+        "shapes".to_owned(),
+        "make".to_owned(),
+    ]];
+    let first = |carrier| {
+        crate::crate_source::interpreted::first_used_types(
+            &crates,
+            &called,
+            engine.host_registry(),
+            Some(carrier),
+            || None,
+        )
+    };
+    let get = rawr_identity::Selector::Method {
+        item: rawr_identity::Definition::authenticated([0x67; 32]),
+        receiver: rawr_identity::ownership::Receiver::Owned,
+    };
+    let holding = holding_at_i32("parts::boxes::Boxed::get", &get);
+    let held = first(&holding);
+    assert!(held.is_empty(), "`get` holds `Boxed`'s values: {held:?}");
+    let none = account::fixtures::carrier();
+    let unheld = first(&none);
+    assert!(
+        unheld
+            .iter()
+            .any(|(seed, _)| seed.ends_with("|boxes|Boxed")),
+        "no value of `Boxed` can be native: {unheld:?}"
+    );
+}
+
+/// A Growing workspace whose `parts` depends on `deep`, a crate the
+/// program reaches only through `parts`, or names by a dependency of its
+/// own `renamed` when `renamed` is set. `deep::cells` defines the resident
+/// `Tree` with the generic inherent `adopt` and `of`, which the build holds
+/// no native code for, and `parts::shapes::relay`, which no facade holds,
+/// calls both, as a from-source `Container::diff` calls iced_core's
+/// `Tree::diff_children`.
+#[cfg(not(target_arch = "wasm32"))]
+fn transitive_tree(name: &str, renamed: bool) -> Growing {
+    let growing = Growing::new(
+        name,
+        "// rawr\nuse parts::shapes::relay;\nfn main() { let _ = relay(3u8); }\n",
+    );
+    let app = if renamed {
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [dependencies]\nparts = { path = \"parts\" }\nmore = { path = \"more\" }\n\
+         renamed = { package = \"deep\", path = \"deep\" }\n\n[workspace]\n"
+    } else {
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [dependencies]\nparts = { path = \"parts\" }\nmore = { path = \"more\" }\n\n\
+         [workspace]\n"
+    };
+    for (path, text) in [
+        ("Cargo.toml", app),
+        (
+            "parts/Cargo.toml",
+            "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\nmore = { path = \"../more\" }\ndeep = { path = \"../deep\" }\n",
+        ),
+        (
+            "parts/src/shapes.rs",
+            "use deep::cells::Tree;\n\
+             pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n\
+             pub fn relay<T>(value: T) -> T {\n    let mut tree = deep::cells::tree();\n    \
+             let value = Tree::of(value);\n    tree.adopt(value)\n}\n",
+        ),
+        (
+            "deep/Cargo.toml",
+            "[package]\nname = \"deep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("deep/src/lib.rs", "pub mod cells;\n"),
+        (
+            "deep/src/cells.rs",
+            "pub struct Tree;\n\
+             impl Tree {\n    pub fn adopt<T>(&mut self, value: T) -> T { value }\n    \
+             pub fn of<T>(value: T) -> T { value }\n}\n\
+             pub fn tree() -> Tree { Tree }\n",
+        ),
+    ] {
+        let file = growing.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    growing
+}
+
+/// [`Growing::engine`] with a facade of `deep` named `facade`, the name the
+/// build links it by, holding the resident `cells::Tree`, which declares
+/// `adopt` and `of` inherently with no native code for either, and its
+/// maker `cells::tree`.
+#[cfg(not(target_arch = "wasm32"))]
+fn engine_tree(facade: &str) -> rawr_runtime::Engine {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
+    let mut engine = Growing::engine();
+    let mut deep = facade::Builder::new(facade, facade::Abi::new(1).unwrap()).unwrap();
+    deep.module(rawr_runtime::naming::REGISTRY).unwrap();
+    deep.module("cells").unwrap();
+    deep.module(format!("{}::cells", rawr_runtime::naming::REGISTRY))
+        .unwrap();
+    struct Tree;
+    deep.type_::<Tree>("cells::Tree", &[], &[]).unwrap();
+    deep.inherent("cells::Tree", &["adopt", "of"]);
+    let mut make = signature::Builder::new();
+    make.output(type_ref::Type::registered("cells::Tree").unwrap());
+    deep.item(item::Definition::function("cells::tree", make.finish()).unwrap())
+        .unwrap();
+    engine.register_host_facade(deep.finish().unwrap()).unwrap();
+    engine
+}
+
+/// A from-source body's calls of generic inherent members of a resident
+/// type of a crate the program reaches only through another, which the
+/// build holds no native code for (D1186.2, D1187.3, #2698): `relay`'s
+/// `tree.adopt(value)` and `Tree::of(value)`. Each is kept for the reveal
+/// by the type the build binds and the member, so the reveal appends a
+/// piece of `deep::cells`'s program module, named as a load that opens it
+/// names it, under the program's hidden dependency on `deep`, and each
+/// call lowers to the function over `Tree` the piece declares. No round
+/// grows, and the save compiles the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_transitive_resident_type_s_unheld_members_join_as_pieces_in_one_compile() {
+    for (name, renamed, facade, module) in [
+        (
+            "tree-hidden",
+            false,
+            "__rawr_source_deep",
+            "__rawr_crate____rawr_source_deep__cells",
+        ),
+        (
+            "tree-renamed",
+            true,
+            "renamed",
+            "__rawr_crate__renamed__cells",
+        ),
+    ] {
+        let growing = transitive_tree(name, renamed);
+        let owner = || {
+            Owner::new(
+                engine_tree(facade),
+                account::Native::transform(account::fixtures::carrier()),
+            )
+        };
+        let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+        assert_eq!(records, "", "{name}: no round grew (D1187.3)");
+        for member in ["__rawr_member__Tree__adopt", "__rawr_member__Tree__of"] {
+            assert!(
+                program.contains(&format!("{module}::{member}")),
+                "{name}: `{member}` joins `{module}`: {program}"
+            );
+        }
+        let (fresh, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+        assert_eq!(
+            fresh_records, records,
+            "{name}: a fresh compile grows nothing"
+        );
+        assert_eq!(fresh, program, "{name}");
+    }
+}

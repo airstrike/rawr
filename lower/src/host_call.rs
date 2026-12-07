@@ -1312,6 +1312,12 @@ impl<'a> Parser<'a> {
             Err(receiver) => receiver,
         };
         #[cfg(feature = "rust-import")]
+        let receiver =
+            match self.crate_source_method_call(receiver, &definition, &member, member_span)? {
+                Ok(call) => return Ok(call),
+                Err(receiver) => receiver,
+            };
+        #[cfg(feature = "rust-import")]
         if let Some(error) = self.unread_inherent(&definition, &member, member_span) {
             return Err(self.native_miss(true, error));
         }
@@ -2839,6 +2845,49 @@ impl<'a> Parser<'a> {
             let _ = (ty, member);
             None
         }
+    }
+
+    /// `receiver.member(..)`, a call of a method a crate type declares
+    /// inherently that the running build holds no native code for, as a
+    /// from-source `Container::diff` calls iced_core's generic
+    /// `Tree::diff_children`: it runs from source at every instance, so it
+    /// lowers to the function over its owner the reveal's piece declares
+    /// (D1186.2, D1187.3). While no piece declares it, the call is kept for
+    /// the reveal by the type's path and the member, which find its source
+    /// whatever path the body wrote the type by, and the receiver comes
+    /// back for the miss.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn crate_source_method_call(
+        &mut self,
+        receiver: ParsedExpr,
+        definition: &rawr_runtime::host::type_def::Definition,
+        member: &str,
+        member_span: Span,
+    ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
+        let calls = self.pending_arguments.is_some()
+            || matches!(self.peek(), Token::LeftParen | Token::Unit);
+        if !calls
+            || !definition.inherent(rawr_runtime::tokenizer::unraw(member))
+            || self
+                .models
+                .host_items(&format!("{}::{member}", definition.path()))
+                .is_some()
+        {
+            return Ok(Err(receiver));
+        }
+        let at = member_span.start();
+        let Some(function) = self.sourced_member(at) else {
+            self.crate_sources
+                .push((at, format!("{}::{member}", definition.path()).into()));
+            return Ok(Err(receiver));
+        };
+        let (arguments, end) = match self.pending_arguments.take() {
+            Some(pending) => pending,
+            None if matches!(self.peek(), Token::Unit) => (Vec::new(), self.next().1),
+            None => self.parse_call_arguments("method arguments")?,
+        };
+        self.member_call(receiver, function, (arguments, end), member_span)
+            .map(Ok)
     }
 
     /// The miss of `definition::member` when `member` names a public

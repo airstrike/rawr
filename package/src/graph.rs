@@ -655,25 +655,9 @@ impl Package {
             return false;
         };
         // As a load names the module it opens (`located_module`).
-        let first = if located.named {
-            first.clone()
-        } else if let Some(direct) = located.direct() {
-            direct.clone()
-        } else {
-            super::crate_source::located::hidden_name(first)
-        };
-        let mount: Option<Box<[ImmutableString]>> = located.mount.as_deref().map(|mount| {
-            std::iter::once(first.clone())
-                .chain(mount.iter().skip(1).cloned())
-                .collect()
-        });
-        let hidden: Option<Box<[ImmutableString]>> = (!located.named).then(|| {
-            std::iter::once(alias.clone())
-                .chain(located.module.iter().cloned())
-                .collect()
-        });
-        let named =
-            rawr_runtime::naming::name(mount.as_deref().or(hidden.as_deref()).unwrap_or(path));
+        let first = located.linked(first);
+        let mounted = located.mount.is_some();
+        let named = rawr_runtime::naming::name(&located.program_path(path));
         if named != *module {
             return false;
         }
@@ -682,7 +666,7 @@ impl Package {
             module: named,
             root: Box::new([alias]),
             path: located.module.clone(),
-            mounted: mount.is_some(),
+            mounted,
             spelled: Some(std::iter::once(first).chain(rest.iter().cloned()).collect()),
             prepared: false,
             kept: path.into(),
@@ -2943,30 +2927,19 @@ impl<'a> Builder<'a> {
         let manifest = self.packages[package.0].cargo.as_ref()?.path.clone();
         let located = super::crate_source::located::locate(&manifest, path)?;
         let alias = located.alias()?;
-        let hidden = (!located.named).then(|| {
-            std::iter::once(alias.clone())
-                .chain(located.module.iter().cloned())
-                .collect()
-        });
+        let hidden = located.hidden_path();
         // As the crate `path` starts at names it, which is the program's
         // dependency on it, or its hidden one.
         let (first, rest) = path.split_first()?;
-        let first = if located.named {
-            first.clone()
-        } else if let Some(direct) = located.direct() {
-            direct.clone()
-        } else {
-            super::crate_source::located::hidden_name(first)
-        };
         // A module mounted at its parent's path is named as `path` is, as
         // `__rawr_source_iced_widget` for `iced_widget::helpers` where the
         // program has no dependency of its own on `iced_widget`.
-        let mount = located.mount.as_deref().map(|mount| {
-            std::iter::once(first.clone())
-                .chain(mount.iter().skip(1).cloned())
-                .collect()
-        });
-        let spelled = Some(std::iter::once(first).chain(rest.iter().cloned()).collect());
+        let mount = located.mounted(first);
+        let spelled = Some(
+            std::iter::once(located.linked(first))
+                .chain(rest.iter().cloned())
+                .collect(),
+        );
         let (externs, extern_dependencies) =
             super::crate_source::located::externs(&manifest, &located.package.id);
         Some(CrateModule {

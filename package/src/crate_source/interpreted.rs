@@ -332,12 +332,30 @@ impl<'a> Boundary<'a> {
             .as_ref()
     }
 
-    /// The crate function `path` names, from the program's root, when it
-    /// runs from source and a piece may declare it: a generic one of no
-    /// impl.
-    fn source_function(&self, path: &[String], namespace: Namespace) -> Option<Rc<Fetched>> {
-        self.source_item(path, namespace)
-            .filter(|item| item.impl_.is_none())
+    /// Where the program declares `item`, the crate function or member of
+    /// an inherent impl the program's `path` names, by its program module
+    /// ([`super::fetch::ProgramModule`]), whatever path names it: a
+    /// member is the method of its owner's inherent trait the module gives
+    /// it, or the function over its owner a piece declares (D1187.1,
+    /// D1187.3).
+    fn declaration(&self, item: &Fetched, path: &[String]) -> Option<rawr_lower::Declared> {
+        let program = self.configuration()?.program_module(item, path);
+        Some(match item.impl_ {
+            Some(_) => {
+                let (name, owner) = path.split_last()?;
+                let (owner, _) = owner.split_last()?;
+                rawr_lower::Declared::Method {
+                    owner: rawr_runtime::host::path::public(&program.item(owner))
+                        .as_ref()
+                        .into(),
+                    name: name.as_str().into(),
+                }
+            }
+            None => rawr_lower::Declared::Function {
+                module: program.name(),
+                name: item.canonical.name.as_str().into(),
+            },
+        })
     }
 
     /// The crate function or member of an inherent impl `path` names, from
@@ -379,36 +397,13 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         if !matches!(verdict, verdict::Verdict::Source(_)) {
             return None;
         }
-        // A member of a crate type's inherent impl is the method of the
-        // type's inherent trait its module gives it (D1187.1).
-        Some(match item.impl_ {
-            Some(_) => {
-                let (name, owner) = path.split_last()?;
-                rawr_lower::Declared::Method {
-                    owner: rawr_runtime::host::path::public(&owner.join("::"))
-                        .as_ref()
-                        .into(),
-                    name: name.as_str().into(),
-                }
-            }
-            None => {
-                let configuration = self.configuration.get()?.as_ref()?;
-                rawr_lower::Declared::Function {
-                    module: rawr_runtime::naming::name(&configuration.module_path(&item, &path)),
-                    name: item.canonical.name.as_str().into(),
-                }
-            }
-        })
+        self.declaration(&item, &path)
     }
 
     fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
         let path = path.split("::").map(String::from).collect::<Vec<_>>();
-        let item = self.source_function(&path, Namespace::Value)?;
-        let configuration = self.configuration()?;
-        Some(rawr_lower::Declared::Function {
-            module: rawr_runtime::naming::name(&configuration.module_path(&item, &path)),
-            name: item.canonical.name.as_str().into(),
-        })
+        let item = self.source_item(&path, Namespace::Value)?;
+        self.declaration(&item, &path)
     }
 
     fn appends(&self) -> bool {
@@ -432,6 +427,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         let configuration = self.configuration()?;
         let text = configuration.text(&item)?;
         let module = configuration.module_path(&item, &path);
+        let program_module = configuration.program_module(&item, &path);
         // A member of a crate type's inherent impl is a function over its
         // owner (`member`, D1187.3), which the piece holds after the
         // module's text.
@@ -449,16 +445,17 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // A type of the module the running build doesn't hold is the
         // program's once the compile's load opened it, as a first use found
         // from its signatures opens it (`first_used_types`, D1187.5).
+        let declaring = program_module.name();
         let closure = Closure::of(&text, root, |sibling| {
-            let at = format!("{}::{}", module.join("::"), sibling.name);
+            let at = program_module.item(sibling.name);
             match sibling.kind {
                 Sibling::Function => {
-                    bound(&at, |at| holds_value(at, self.registry)).is_none()
-                        && !declares_function(program, &module, sibling.name)
+                    !holds_value(&at, self.registry)
+                        && !declares_function(program, &declaring, sibling.name)
                 }
                 Sibling::Type => {
-                    bound(&at, |at| resident_type(at, self.registry)).is_none()
-                        && !declares_type(program, &module, sibling.name)
+                    !resident_type(&at, self.registry)
+                        && !declares_type(program, &declaring, sibling.name)
                 }
             }
         });
@@ -472,7 +469,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             }
             return None;
         }
-        let mut piece = piece(&text, &module, &closure.functions);
+        let mut piece = piece(&text, program_module.path(), &closure.functions);
         if let Some(member) = member {
             piece.push('\n');
             piece.push_str(&member.function);
@@ -481,7 +478,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         pieces(
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
-                module: rawr_runtime::naming::name(&module),
+                module: declaring,
                 path: module
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -498,7 +495,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
 /// `use` items and its macros at their places, and the glob of the crate
 /// module after them, as a module opened for those items alone holds them
 /// in a runner, which binds no concrete item.
-fn piece(text: &str, module: &[String], declares: &BTreeSet<&str>) -> String {
+fn piece(text: &str, module: &[ImmutableString], declares: &BTreeSet<&str>) -> String {
     super::generic::text(
         text,
         Some(module),
@@ -711,25 +708,6 @@ fn type_paths(
     paths.into_iter().collect()
 }
 
-/// The path the running build holds the crate item the crates' index
-/// spells `at` by, when `holds` finds it at one: `at` itself, or, when
-/// `at` starts at a crate's library name, the same path under the
-/// program's hidden dependency on that crate, at which the build binds a
-/// crate the program names by no dependency of its own, as
-/// `iced_widget::container::Container` is
-/// `__rawr_source_iced_widget::container::Container` (D1156.1).
-fn bound(at: &str, holds: impl Fn(&str) -> bool) -> Option<String> {
-    if holds(at) {
-        return Some(at.to_owned());
-    }
-    let (first, rest) = at.split_once("::")?;
-    if super::located::Graph::hidden_library(first).is_some() {
-        return None;
-    }
-    let hidden = format!("{}::{rest}", super::located::hidden_name(first));
-    holds(&hidden).then_some(hidden)
-}
-
 /// Whether `registry`, the build's, holds a value at `path`, a function a
 /// facade declares: a crate macro of the same name is no such value.
 fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
@@ -740,18 +718,17 @@ fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
     )
 }
 
-/// Whether `program` declares the function `name` in the program module of
-/// the crate module at `module`, as an opened module or an earlier piece
-/// does.
-fn declares_function(program: &rawr_resolve::Program, module: &[String], name: &str) -> bool {
+/// Whether `program` declares the function `name` in the program module
+/// `module`, as an opened module or an earlier piece does.
+fn declares_function(program: &rawr_resolve::Program, module: &str, name: &str) -> bool {
     declares(program, module, name, |kind| {
         matches!(kind, rawr_resolve::item::Kind::Function(_))
     })
 }
 
-/// Whether `program` declares the type `name` in the program module of the
-/// crate module at `module`, as a module its load opened does.
-fn declares_type(program: &rawr_resolve::Program, module: &[String], name: &str) -> bool {
+/// Whether `program` declares the type `name` in the program module
+/// `module`, as a module its load opened does.
+fn declares_type(program: &rawr_resolve::Program, module: &str, name: &str) -> bool {
     declares(program, module, name, |kind| {
         matches!(
             kind,
@@ -761,18 +738,17 @@ fn declares_type(program: &rawr_resolve::Program, module: &[String], name: &str)
 }
 
 /// Whether `program` declares an item `name` of a kind `of` takes in the
-/// program module of the crate module at `module`.
+/// program module `module`.
 fn declares(
     program: &rawr_resolve::Program,
-    module: &[String],
+    module: &str,
     name: &str,
     of: impl Fn(&rawr_resolve::item::Kind) -> bool,
 ) -> bool {
-    let module = rawr_runtime::naming::name(module);
     program.items().iter().any(|shell| {
         of(&shell.kind)
             && shell.key.as_ref().is_some_and(|key| {
-                key.name() == name && matches!(key.modules(), [declared] if *declared == *module)
+                key.name() == name && matches!(key.modules(), [declared] if **declared == *module)
             })
     })
 }
@@ -835,8 +811,9 @@ pub(crate) fn first_used_types(
             continue;
         };
         let module = configuration.module_path(&item, path);
-        let held = |at: &str| bound(at, |at| holds_value(at, registry)).is_some();
-        let own = format!("{}::{}", module.join("::"), item.canonical.name);
+        let program = configuration.program_module(&item, path);
+        let held = |at: &str| holds_value(at, registry);
+        let own = program.item(&item.canonical.name);
         let runs_from_source =
             item.impl_.is_none() && item.from_source && !held(&path.join("::")) && !held(&own);
         let written =
@@ -845,9 +822,7 @@ pub(crate) fn first_used_types(
                     let closure =
                         Closure::of(&text, Root::Function(&item.canonical.name), |sibling| {
                             match sibling.kind {
-                                Sibling::Function => {
-                                    !held(&format!("{}::{}", module.join("::"), sibling.name))
-                                }
+                                Sibling::Function => !held(&program.item(sibling.name)),
                                 Sibling::Type => false,
                             }
                         });
@@ -987,13 +962,16 @@ impl Build<'_> {
             .cloned()
             .collect::<Vec<_>>();
         let module = self.configuration.module_path(ty, &spelled);
-        let written = format!("{}::{}", module.join("::"), ty.canonical.name);
-        let (at, why) = match bound(&written, |at| resident_type(at, self.registry)) {
-            None => (written, "the running build holds no native type for it"),
-            Some(at) if self.held_nowhere(ty, &at) => {
-                (at, "the runner holds its members at no instance")
-            }
-            Some(_) => return None,
+        let at = self
+            .configuration
+            .program_module(ty, &spelled)
+            .item(&ty.canonical.name);
+        let why = if !resident_type(&at, self.registry) {
+            "the running build holds no native type for it"
+        } else if self.held_nowhere(ty, &at) {
+            "the runner holds its members at no instance"
+        } else {
+            return None;
         };
         if self.verbose {
             eprintln!(
@@ -1018,7 +996,7 @@ impl Build<'_> {
             return false;
         };
         let mut asked = false;
-        for (name, _) in self.configuration.members_of(ty) {
+        for name in self.configuration.member_names_of(ty) {
             let Some(selector) = self
                 .registry
                 .item(&format!("{at}::{name}"))

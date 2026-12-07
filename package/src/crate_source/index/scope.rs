@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use super::package::{Kind, Namespace, Package, Visibility};
 use crate::crate_source::located;
+use rawr_runtime::ImmutableString;
 
 /// A module of a package of the graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -468,6 +469,40 @@ impl Crates {
                 .chain(own.path.iter().cloned())
                 .collect(),
         )
+    }
+
+    /// The path the program's build links `module` by when it is a module
+    /// file of its own ([`Self::own_file_path`]): its crate's linked name,
+    /// then its path in the crate. The linked name comes from the defining
+    /// package, never from its library's name: the program's own
+    /// dependency on the package by the name it gives it, as a renamed
+    /// dependency's alias, else the program's hidden dependency on it
+    /// (`located::hidden_name`), as `located::Located::alias` gives it.
+    pub(crate) fn linked_path(&self, module: ModuleId) -> Option<Vec<ImmutableString>> {
+        let own = self.own_file_path(module)?;
+        let direct = self
+            .graph
+            .dependencies_of(self.root)
+            .find(|(_, package)| *package == module.package)
+            .map(|(name, _)| ImmutableString::from(name));
+        let linked = match direct {
+            Some(name) => name,
+            None => located::hidden_name(self.graph.library(module.package)?.0),
+        };
+        Some(
+            std::iter::once(linked)
+                .chain(own.into_iter().skip(1).map(ImmutableString::from))
+                .collect(),
+        )
+    }
+
+    /// The crate module at `path`, the program's path to it from a crate's
+    /// name, as Cargo's package graph locates it.
+    pub(crate) fn located(
+        &self,
+        path: &[ImmutableString],
+    ) -> Option<std::sync::Arc<located::Located>> {
+        self.graph.located(path)
     }
 
     /// The module that declares `module`.

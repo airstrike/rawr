@@ -1472,6 +1472,23 @@ pub(super) fn parse_postfix_steps<'a>(
                         .then(|| parser.host_inherent_rank(&receiver, &member))
                         .flatten()
                 });
+            // A crate type's inherent method the build holds no native
+            // code for runs from source (D1186.2, D1187.3).
+            #[cfg(feature = "rust-import")]
+            if inherent.is_none()
+                && !spliced
+                && let Ty::Host { proof, .. } = &receiver
+                && !parser.source_inherent(&receiver, &member)
+            {
+                let definition = proof.definition.clone();
+                match parser.crate_source_method_call(value, &definition, &member, member_span)? {
+                    Ok(called) => {
+                        value = called;
+                        continue;
+                    }
+                    Err(kept) => value = kept,
+                }
+            }
             // A crate type's inherent name no level read an item of is a
             // miss, never a trait's method of the name (D1127.2).
             #[cfg(feature = "rust-import")]

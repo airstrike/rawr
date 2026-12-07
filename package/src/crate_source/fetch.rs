@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 use super::index::package::{Kind, Namespace};
 use super::index::scope::{Canonical, Crates, ImplId, ItemId, ModuleId, Resolved};
+use rawr_runtime::ImmutableString;
 
 /// A crate item the check met.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +35,38 @@ pub(crate) struct Fetched {
     /// features select its items.
     pub(crate) file: PathBuf,
     pub(crate) bytes: Range<usize>,
+}
+
+/// The program's path to the program module that holds a crate module's
+/// items, the one path a load that opens the module, a piece of it, the
+/// verdict's declarations and the running build's registry name it by
+/// (`located::Located::program_path`, D1186.2): `__rawr_source_iced_core::
+/// widget::tree` for iced_core's `widget::tree` behind `iced`, never the
+/// crate's bare library name, which the program has no dependency on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProgramModule(Box<[ImmutableString]>);
+
+impl ProgramModule {
+    /// The program module's name (`naming::name`).
+    pub(crate) fn name(&self) -> ImmutableString {
+        rawr_runtime::naming::name(&self.0)
+    }
+
+    /// The path the running build binds the item `name` of the module at.
+    pub(crate) fn item(&self, name: &str) -> String {
+        let mut path = String::new();
+        for segment in &self.0 {
+            path.push_str(segment);
+            path.push_str("::");
+        }
+        path.push_str(name);
+        path
+    }
+
+    /// The program's path to the module.
+    pub(crate) fn path(&self) -> &[ImmutableString] {
+        &self.0
+    }
 }
 
 /// What each path a check met names, by the path and its namespace.
@@ -105,6 +138,24 @@ impl Configuration {
         path[..path.len().saturating_sub(own)].to_vec()
     }
 
+    /// The program module that holds the items of the module that defines
+    /// `fetched`, from `path`, the program's path to it ([`ProgramModule`]).
+    pub(crate) fn program_module(&self, fetched: &Fetched, path: &[String]) -> ProgramModule {
+        let module = match self.crates.linked_path(fetched.module) {
+            Some(linked) => linked,
+            None => self
+                .module_path(fetched, path)
+                .into_iter()
+                .map(ImmutableString::from)
+                .collect::<Vec<_>>(),
+        };
+        let program = match self.crates.located(&module) {
+            Some(located) => located.program_path(&module),
+            None => module.into_boxed_slice(),
+        };
+        ProgramModule(program)
+    }
+
     /// The crate type `path`, written in the module that defines `from`,
     /// names, or whose member it names: `Container` and `Container::new`
     /// in iced_widget's `helpers`, through its `use`s (D1187.5). `None`
@@ -159,6 +210,39 @@ impl Configuration {
                     .iter()
                     .filter(|member| member.kind == Kind::Fn)
                     .map(|member| (member.name.clone(), member.bytes.start..member.signature))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// The name of each function member of an impl of the type `ty`,
+    /// inherent or of a trait, in whichever of its crate's files the impl
+    /// is: every member a call of the type reaches, as `access.rs`'s impl
+    /// of a type `cells.rs` defines gives it members too.
+    pub(crate) fn member_names_of(&self, ty: &Fetched) -> Vec<String> {
+        let package = self.crates.package(ty.module.package);
+        let declared = &package.modules[ty.module.module];
+        let Some(item) = declared
+            .items
+            .iter()
+            .position(|item| item.name == ty.canonical.name && item.bytes == ty.bytes)
+        else {
+            return Vec::new();
+        };
+        let owner = ItemId {
+            module: ty.module,
+            item,
+        };
+        self.crates
+            .headers(ty.module.package)
+            .iter()
+            .filter(|header| header.self_type == Some(owner))
+            .flat_map(|header| {
+                package.modules[header.id.module.module].impls[header.id.impl_]
+                    .members
+                    .iter()
+                    .filter(|member| member.kind == Kind::Fn)
+                    .map(|member| member.name.clone())
                     .collect::<Vec<_>>()
             })
             .collect()

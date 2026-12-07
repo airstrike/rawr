@@ -863,6 +863,24 @@ impl<'a> Parser<'a> {
                 let name = function.definition.name.text.clone();
                 return self.parse_script_call(name, Some(function), member_span);
             }
+            // `Tree::new(widget)` of a crate type that declares `new`
+            // inherently with no native code for it runs from source at
+            // every instance: the call is kept for the reveal, which
+            // appends the piece that declares it (D1186.2, D1187.3).
+            #[cfg(feature = "rust-import")]
+            if let item::Import::Type { definition, .. } = &binding.target
+                && matches!(self.peek(), Token::LeftParen | Token::Unit)
+                && definition.inherent(rawr_runtime::tokenizer::unraw(&member))
+                && self
+                    .models
+                    .host_items(&format!("{}::{member}", definition.path()))
+                    .is_none()
+            {
+                self.crate_sources.push((
+                    owner_span.start(),
+                    format!("{}::{member}", definition.path()).into(),
+                ));
+            }
             // `Tree::new(widget)` of a crate type an opened module's
             // inherent impl gives the generic `new`: that function from
             // source at the call's types, as `Self::new` there is, where
