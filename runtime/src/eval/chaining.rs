@@ -636,9 +636,8 @@ impl Engine {
     /// `idx_values`, in the order `eval_dot_index_chain_arguments` leaves
     /// them. A chain whose start is an expression, not a local or `this`,
     /// starts at `start` when it is given, evaluated after the operands,
-    /// as here; the slot engine gives it (`eval::slot`). A chain whose
-    /// start is a local the slot engine knows the place of starts at
-    /// `local`, its index in `scope`, which no search finds again.
+    /// as here; the slot engine gives it (`eval::slot`), and `slot`, what
+    /// it knows of the chain.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn walk_chain(
         &self,
@@ -650,8 +649,9 @@ impl Engine {
         idx_values: &mut FnArgsVec<Dynamic>,
         new_val: Option<(Dynamic, &OpAssignment)>,
         start: Option<Dynamic>,
-        local: Option<usize>,
+        slot: Option<Slotted>,
     ) -> RawrResult {
+        let local = slot.and_then(|slot| slot.local);
         let BinaryExpr { lhs, rhs } = match expr {
             Expr::Index(x, ..) => &**x,
             Expr::Dot(x, ..) => &**x,
@@ -668,7 +668,7 @@ impl Engine {
                 expr,
                 rhs,
                 idx_values,
-                local,
+                slot,
             )?
         {
             return Ok(result);
@@ -793,8 +793,9 @@ impl Engine {
         parent: &Expr,
         rhs: &Expr,
         idx_values: &mut FnArgsVec<Dynamic>,
-        local: Option<usize>,
+        slot: Option<Slotted>,
     ) -> RawrResultOf<Option<Dynamic>> {
+        let local = slot.and_then(|slot| slot.local);
         // The index steps down to the method call: `[i]`, then `[j]`, ..
         let mut steps = 0;
         let call = match parent {
@@ -820,7 +821,7 @@ impl Engine {
         let Expr::Dot(dot, ..) = call else {
             return Ok(None);
         };
-        let Expr::MethodCall(method, ..) = &dot.rhs else {
+        let Expr::MethodCall(method, method_pos) = &dot.rhs else {
             return Ok(None);
         };
         if idx_values.len() < steps {
@@ -866,6 +867,20 @@ impl Engine {
         idx_values.truncate(idx_values.len() - steps);
         let lent = ChainLent::default();
         let result = Target::try_from(&mut cell).and_then(|mut target| {
+            // A slot body enters the script method its site resolved on the
+            // lent part directly, as its own method calls on a local do.
+            if slot.is_some()
+                && let Some(value) = self.enter_resolved_method(
+                    global,
+                    caches,
+                    method,
+                    *method_pos,
+                    &mut target,
+                    idx_values,
+                )?
+            {
+                return Ok((value, false));
+            }
             self.eval_dot_index_chain_raw(
                 lent,
                 global,
@@ -895,6 +910,46 @@ impl Engine {
             part.unshare_if_unique();
         }
         result.map(|(value, _)| Some(value))
+    }
+
+    /// `call`, a method call on `target` whose arguments are the last of
+    /// `idx_values`, entered directly when its site resolved it to a
+    /// script method for `target`'s type, as `make_method_call` enters it:
+    /// one level deeper, its arguments checked for a data race first.
+    /// `None`, and `idx_values` as they were, for any other call.
+    fn enter_resolved_method(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        call: &crate::ast::FnCallExpr,
+        pos: Position,
+        target: &mut Target,
+        idx_values: &mut FnArgsVec<Dynamic>,
+    ) -> RawrResultOf<Option<Dynamic>> {
+        if call.hashes.is_native_only()
+            || call.name == crate::engine::KEYWORD_FN_PTR_CALL
+            || target.as_ref().is_map()
+        {
+            return Ok(None);
+        }
+        let receiver = target.as_mut().type_id();
+        let Some(entry) = self.resolved_script(global, &call.site, Some(receiver)) else {
+            return Ok(None);
+        };
+        let offset = idx_values.len() - call.args.len();
+        let is_ref_mut = target.is_ref();
+        let mut taken: FnArgsVec<&mut Dynamic> = std::iter::once(target.as_mut())
+            .chain(idx_values[offset..].iter_mut())
+            .collect();
+        crate::func::call::ensure_no_data_race(&call.name, &taken, is_ref_mut)?;
+        let (this, args) = taken.split_first_mut().expect("the receiver");
+        let level = global.level;
+        global.level += 1;
+        let result = self.enter_script(global, caches, None, &entry, Some(&mut **this), args, pos);
+        global.level = level;
+        drop(taken);
+        idx_values.truncate(offset);
+        result.map(Some)
     }
 
     /// Whether `call`, a method call on `receiver`, calls one of the
@@ -1830,4 +1885,12 @@ impl Engine {
             }
         }
     }
+}
+
+/// What the slot engine knows of a chain it walks (`Engine::walk_chain`).
+#[derive(Clone, Copy)]
+pub(crate) struct Slotted {
+    /// The index in the scope of the local the chain starts at, which no
+    /// search finds again.
+    pub(crate) local: Option<usize>,
 }

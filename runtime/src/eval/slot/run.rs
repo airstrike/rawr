@@ -992,7 +992,9 @@ impl Engine {
             }
         };
         let assigned = new_val.is_some();
-        let local = chain.local.map(|slot| frame.base + slot);
+        let slotted = crate::eval::chaining::Slotted {
+            local: chain.local.map(|slot| frame.base + slot),
+        };
         let result = self.walk_chain(
             global,
             caches,
@@ -1002,7 +1004,7 @@ impl Engine {
             &mut idx_values,
             new_val,
             start,
-            local,
+            Some(slotted),
         );
         if let crate::ast::Expr::Index(x, ..) | crate::ast::Expr::Dot(x, ..) = expr {
             let mut this = frame.this.as_deref_mut();

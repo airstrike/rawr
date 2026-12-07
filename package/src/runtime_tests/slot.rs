@@ -168,6 +168,56 @@ fn a_resolved_script_call_is_entered_directly() {
     }
 }
 
+/// A trait method called round after round on each element of a field's
+/// `&mut` slice, beside another field's borrow, changes the element
+/// where it is and leaves the other parts as Rust's disjoint borrows do
+/// (D591.3, D1113), its call site's later calls as its first.
+#[test]
+fn a_method_on_a_lent_element_changes_it_where_it_is() {
+    let (value, chosen) = engines(
+        r#"
+        pub trait Grow { fn grow(&mut self, by: i64) -> i64; }
+        pub struct Counter { pub count: i64 }
+        impl Grow for Counter {
+            fn grow(&mut self, by: i64) -> i64 { self.count += by; self.count }
+        }
+        pub struct Holder { pub counters: Vec<Counter>, pub rounds: i64 }
+        fn grow_all<W: Grow>(items: &mut [W], rounds: &mut i64) -> i64 {
+            *rounds += 1;
+            let mut total = 0;
+            for (i, item) in items.iter_mut().enumerate() {
+                total += item.grow(i as i64 + 1);
+            }
+            total
+        }
+        impl Holder {
+            fn grow(&mut self) -> i64 { grow_all(&mut self.counters, &mut self.rounds) }
+        }
+        pub fn run() -> i64 {
+            let mut holder = Holder {
+                counters: vec![Counter { count: 0 }, Counter { count: 10 }],
+                rounds: 0,
+            };
+            let mut last = 0;
+            for _ in 0..3 {
+                last = holder.grow();
+            }
+            last + holder.counters[0].count * 1000 + holder.counters[1].count * 100_000
+                + holder.rounds * 10_000_000
+        }
+        "#,
+    );
+    // After three rounds the counters are 3 and 16.
+    assert_eq!(value, (3 + 16) + 3 * 1000 + 16 * 100_000 + 3 * 10_000_000);
+    let walk_forced =
+        std::env::var_os("RAWR_TREE_WALK").is_some_and(|value| !value.is_empty() && value != "0");
+    assert!(
+        chosen.iter().any(|(ran, choice)| ran.contains("grow_all")
+            && (walk_forced || choice == "Choice(slot engine)")),
+        "{chosen:?}"
+    );
+}
+
 /// A `u64` and an `f32` passed to a generic parameter keep their kinds
 /// there, as their `Debug` text shows: the slot engine tags each where
 /// it is passed.
