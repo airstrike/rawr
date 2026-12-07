@@ -114,6 +114,19 @@ impl Bootstrap {
         admission
     }
 
+    /// Admit this generation, which runs natively crate instances the
+    /// running one runs from source, as
+    /// [`rawr_runtime::island::admit_flipping`] does: it waits while a
+    /// value of theirs lives (D1148.3).
+    #[cfg(feature = "rust-import")]
+    pub fn admit_flipping(&self) -> rawr_runtime::island::Admission {
+        let admission = rawr_runtime::island::admit_flipping(self.program());
+        if let rawr_runtime::island::Admission::Admitted(_) = admission {
+            self.locate_panics();
+        }
+        admission
+    }
+
     /// The bound program, as the runtime's islands hold it.
     #[cfg(feature = "rust-import")]
     fn program(&self) -> Shared<dyn program::Bound> {

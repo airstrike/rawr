@@ -6524,6 +6524,10 @@ mod __rawr_profile {
         /// The program the owner thread admitted last, kept while it runs.
         static ADMITTED: std::cell::RefCell<Option<super::Program>> =
             const { std::cell::RefCell::new(None) };
+        /// The surface whose adapters the running generation's calls
+        /// reach: the runner's own, or the last grown piece's (D1149).
+        static RUNNING: std::cell::Cell<Option<&'static super::Surface>> =
+            const { std::cell::Cell::new(None) };
     }
 
     fn bind(program: &mut super::Program) -> Result<__rawr_package::reload::installation::Bootstrap, String> {
@@ -6555,6 +6559,11 @@ mod __rawr_profile {
                 runtime
             }
         };
+        // The start's generation runs against the surface it compiled
+        // against.
+        if RUNNING.get().is_none() {
+            RUNNING.set(Some(program.surface));
+        }
         candidate.bind(program.owner.engine(), runtime).map_err(|error| error.to_string())
     }
 
@@ -6579,10 +6588,24 @@ mod __rawr_profile {
         program: super::Program,
         bootstrap: __rawr_package::reload::installation::Bootstrap,
     ) {
-        match bootstrap.admit() {
+        // A generation compiled against another surface than the running
+        // one's, a grown piece's, runs natively what ran from source, and
+        // flips once no value of it lives (D1148.3).
+        let flips = RUNNING.get().is_some_and(|running| !std::ptr::eq(running, program.surface));
+        let admission = if flips { bootstrap.admit_flipping() } else { bootstrap.admit() };
+        match admission {
             __rawr_runtime::island::Admission::Admitted(report) => {
                 if let Some(report) = report {
                     eprintln!("rawr: {report}");
+                }
+                // A generation compiled against a grown piece's surface
+                // moves the program's calls to the piece's native code
+                // (D1148.3).
+                let before = RUNNING.replace(Some(program.surface));
+                if before.is_some_and(|before| !std::ptr::eq(before, program.surface))
+                    && std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0")
+                {
+                    eprintln!("rawr runner: the program's calls moved to the native code of a grown piece");
                 }
                 ADMITTED.set(Some(program));
                 super::admitted();
@@ -6887,6 +6910,9 @@ fn grow(key: &[u8; 32], path: &[u8]) -> (u8, Vec<u8>) {
         match loaded {
             Ok(piece) => {
                 let surface = piece.surface();
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
+                    eprintln!("rawr runner: the piece {} loaded into the running program", piece.path().display());
+                }
                 if let Ok(mut grown) = GROWN.lock() {
                     grown.push(surface);
                 }

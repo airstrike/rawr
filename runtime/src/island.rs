@@ -1991,6 +1991,40 @@ fn crate_frame_changed(
     })
 }
 
+/// The path of `identity` when a generation of `form` waits for it: a
+/// flip's next generation runs natively the crate type run from source
+/// that `identity` is, which it no longer has (`missing`), while a value
+/// of it lives or a held callable can make one (`held`). A program type,
+/// or a crate type the next generation still runs from source, never
+/// waits: the census and migration answer for it (D1148.3).
+fn flip_waits(
+    form: Form,
+    identity: &type_def::Identity,
+    missing: bool,
+    held: bool,
+) -> Option<String> {
+    (form == Form::Flips && missing && held)
+        .then(|| from_crate(identity))
+        .flatten()
+}
+
+/// The path of `identity` when it is a crate type run from source, whose
+/// module is a crate module's (D1165.3).
+fn from_crate(identity: &type_def::Identity) -> Option<String> {
+    let type_def::Identity::Script(key) = identity else {
+        return None;
+    };
+    let module = key.modules().first()?;
+    crate::naming::is_name(module).then(|| {
+        key.modules()
+            .iter()
+            .map(ImmutableString::as_str)
+            .chain([key.name()])
+            .collect::<Vec<_>>()
+            .join("::")
+    })
+}
+
 /// What still depends on a script type a save removed or changed the
 /// fields of (#1746).
 enum Hold {
@@ -2135,6 +2169,29 @@ enum Blocked {
 /// future that suspended since the compile is checked too: it can't
 /// resume in a body that changed (#2117).
 pub fn admit(program: crate::Shared<dyn program::Bound>) -> Admission {
+    admit_as(program, Form::Kept)
+}
+
+/// [`admit`] `program`, a generation that runs crate instances natively
+/// that the running one runs from source, from a piece grown since
+/// (D1148.3, D1149): one representation for each, changed only here, for
+/// the whole set at once. It waits while a value of a crate type the set
+/// runs from source lives, or a held callable can make one, or a frame of
+/// one runs: frames in flight finish in their form, and the set flips once
+/// its census is zero. Program types never flip.
+pub fn admit_flipping(program: crate::Shared<dyn program::Bound>) -> Admission {
+    admit_as(program, Form::Flips)
+}
+
+/// Whether a generation keeps the running one's representation of each
+/// crate instance, or flips a set of them from source to native.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Kept,
+    Flips,
+}
+
+fn admit_as(program: crate::Shared<dyn program::Bound>, form: Form) -> Admission {
     let next = Current::new(program);
     let mut migrated = None;
     if let Some(running) = CURRENT.with(|slot| slot.borrow().clone()) {
@@ -2142,7 +2199,7 @@ pub fn admit(program: crate::Shared<dyn program::Bound>) -> Admission {
         // value holds no type, and drops once `next` is admitted (#2519).
         let admitted = crate::place::statics::apart(
             || next.program.kept_statics(),
-            || match admission(&running, &next) {
+            || match admission(&running, &next, form) {
                 Ok(report) => (Ok(report), crate::place::statics::After::Release),
                 Err(reason) => (Err(reason), crate::place::statics::After::Restore),
             },
@@ -2163,9 +2220,12 @@ pub fn admit(program: crate::Shared<dyn program::Bound>) -> Admission {
 /// Whether `next` may replace `running`: `Ok` with what the migration of
 /// the live values of a type whose fields changed did, or `Err` with why
 /// it can't replace it, now or in this process.
-fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocked> {
+fn admission(running: &Current, next: &Current, form: Form) -> Result<Option<String>, Blocked> {
     let kept = crate::future::kept();
     let mut changed = Vec::new();
+    // The first crate type a flip runs natively that something still
+    // holds in its from-source form: the flip waits for it (D1148.3).
+    let mut flipping = None;
     let old = running.program.schemas();
     let reason = departure(old, next.program.schemas(), |identity, schema| {
         let makes = kept.iter().any(|(function, program)| {
@@ -2174,7 +2234,12 @@ fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocke
                     schema.is_none_or(|schema| !made.same_representation(schema))
                 })
         });
-        if !crate::types::nominal::census::holds(identity) {
+        let holds = crate::types::nominal::census::holds(identity);
+        if let Some(path) = flip_waits(form, identity, schema.is_none(), holds || makes) {
+            flipping.get_or_insert(path);
+            return None;
+        }
+        if !holds {
             return makes.then_some(Hold::Code);
         }
         // Old code could make the old shape again after a rewrite.
@@ -2187,6 +2252,12 @@ fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocke
     if let Some(reason) = reason {
         return Err(Blocked::Refuses(reason));
     }
+    if let Some(path) = flipping {
+        return Err(Blocked::Waits(format!(
+            "`{path}`, which the program's calls move to native code, still has a value \
+             run from source"
+        )));
+    }
     let program = &next.program;
     if let Some(reason) = suspension(
         |key| program.machine_body(key),
@@ -2197,6 +2268,10 @@ fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocke
     let [from, _] = running.program.libraries();
     let [to, _] = program.libraries();
     if let Some(reason) = crate_frame_changed(&crate::future::crate_frames(), from, to) {
+        // A frame in flight finishes in its form before a flip (D1148.3).
+        if form == Form::Flips {
+            return Err(Blocked::Waits(reason));
+        }
         return Err(Blocked::Refuses(reason));
     }
     // A crate frame on another thread that outlived the last save is a
@@ -3384,6 +3459,38 @@ mod tests {
         );
         assert!(super::same_closures(Some(&base), Some(&resigned)));
         assert!(!super::same_closures(Some(&base), Some(&grown)));
+    }
+
+    /// A flip waits while a crate type it moves to native code still has
+    /// a value run from source; a program type, a generation that keeps
+    /// each representation, a type the next generation still has and one
+    /// nothing holds never wait (D1148.3).
+    #[test]
+    fn a_flip_waits_for_its_crate_types_census() {
+        use super::{flip_waits, Form};
+        let key = |modules: &[&str], name: &str| {
+            crate::type_def::Identity::Script(crate::type_def::Key::new(
+                "app".into(),
+                modules.iter().map(|&module| module.into()).collect(),
+                name.into(),
+            ))
+        };
+        let container = key(
+            &[&crate::naming::name(&["iced_widget", "container"])],
+            "Container",
+        );
+        let program = key(&["view"], "Card");
+        assert_eq!(
+            flip_waits(Form::Flips, &container, true, true),
+            Some(format!(
+                "{}::Container",
+                crate::naming::name(&["iced_widget", "container"])
+            ))
+        );
+        assert_eq!(flip_waits(Form::Kept, &container, true, true), None);
+        assert_eq!(flip_waits(Form::Flips, &container, false, true), None);
+        assert_eq!(flip_waits(Form::Flips, &container, true, false), None);
+        assert_eq!(flip_waits(Form::Flips, &program, true, true), None);
     }
 
     #[test]
