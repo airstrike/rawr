@@ -1648,10 +1648,21 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                     ..kept::Found::default()
                 })
             };
+            let body = match *candidate {
+                Member::Function(index) => {
+                    let shell = &program.items()[index];
+                    match &shell.kind {
+                        item::Kind::Function(definition) => Some(Body::Function(shell, definition)),
+                        _ => None,
+                    }
+                }
+                Member::Method(id) => Some(Body::Method(program.method(id))),
+            };
             let reading = kept::Reading {
                 program,
                 source,
                 key,
+                body,
                 purpose: kept::Purpose::Erased,
             };
             let read = match readings.as_deref_mut() {
@@ -1754,6 +1765,10 @@ fn select_templates(
             program,
             source,
             key,
+            body: Some(match template {
+                Selected::Function(shell, definition) => Body::Function(shell, definition),
+                Selected::Method(definition) => Body::Method(definition),
+            }),
             purpose: kept::Purpose::Selection,
         };
         let read = match readings.as_deref_mut() {
@@ -2226,6 +2241,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 program,
                 source: shell.source,
                 key: &key,
+                body: Some(Body::Function(shell, definition)),
                 purpose: kept::Purpose::Calls,
             };
             let read = match readings.as_deref_mut() {
@@ -2300,6 +2316,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 program,
                 source: definition.source(),
                 key: definition.key(),
+                body: Some(Body::Method(definition)),
                 purpose: kept::Purpose::Calls,
             };
             let read = match readings.as_deref_mut() {

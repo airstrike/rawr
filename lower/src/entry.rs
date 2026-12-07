@@ -150,7 +150,7 @@ impl<'a> Body<'a> {
     /// Where the body's text is in its source; `None` for a script's,
     /// which is its source's whole text.
     #[cfg(feature = "rust-import")]
-    fn span(&self) -> Option<Span> {
+    pub(super) fn span(&self) -> Option<Span> {
         match self {
             Self::Function(_, definition) | Self::Instance(_, definition, ..) => {
                 Some(definition.body.span)
@@ -741,8 +741,15 @@ fn lower_part(
 /// the bodies after it, whose places their keys write.
 #[cfg(feature = "rust-import")]
 fn outline(source: &str, bodies: &[Body<'_>]) -> [u8; 32] {
+    outline_of(source, bodies.iter().filter_map(Body::span).collect())
+}
+
+/// [`outline`] of `source` but for the texts at `spans`, the places of a
+/// part's bodies: what a reveal's reading of one of them reads of its
+/// source beside its own text (`kept::reading_inputs`).
+#[cfg(feature = "rust-import")]
+pub(super) fn outline_of(source: &str, mut spans: Vec<Span>) -> [u8; 32] {
     use sha2::Digest as _;
-    let mut spans = bodies.iter().filter_map(Body::span).collect::<Vec<_>>();
     spans.sort_by_key(|span| span.start());
     let mut digest = sha2::Sha256::new();
     digest.update(b"rawr.lowering.outline/v1");

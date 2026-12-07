@@ -144,6 +144,7 @@ pub(super) fn read(
             program,
             source: template.source(),
             key: &key,
+            body: None,
             purpose: kept::Purpose::Demand(&node),
         };
         let found = match readings.as_deref_mut() {

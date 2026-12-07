@@ -501,6 +501,7 @@ impl Keys {
             None,
         )
         .unwrap();
+        let spans = super::kept::body_spans(program);
         Self(
             (0..program.source().texts().count())
                 .map(rawr_runtime::program::source::Id::from_index)
@@ -513,7 +514,12 @@ impl Keys {
                             rawr_runtime::OptimizationLevel::default(),
                             super::kept::Part::Bodies,
                         ),
-                        super::kept::reading_inputs(program, source, &interface),
+                        super::kept::reading_inputs(
+                            program,
+                            source,
+                            spans.get(&source).map_or(&[], Vec::as_slice),
+                            &interface,
+                        ),
                         super::kept::demand_inputs(program, source, &interface),
                     ];
                     (

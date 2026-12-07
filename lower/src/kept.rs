@@ -518,10 +518,60 @@ struct Scanned {
     /// a demand read, which its stamp names what it reads of.
     #[serde(default)]
     reached: Box<[Lookup]>,
+    /// The body's lines when it was read, from its name's to its body's
+    /// last (`Body::lines`): a body a save moves by whole lines is read
+    /// where it now is (`Scanned::moved`). `None` for a demand read's.
+    #[serde(default)]
+    lines: Option<(u16, u16)>,
     /// Whether this reveal read or reused it: one it didn't is gone once
     /// it succeeds.
     #[serde(skip)]
     used: bool,
+}
+
+impl Scanned {
+    /// This reading where its body now is, on `lines`, read against
+    /// `engine` for a compile against `carrier`: each place it holds of
+    /// the body moved by as many lines as the body (D1167.2). `Err` says
+    /// what keeps it where it was: a place its found code writes, or a
+    /// place outside the body, which the save may have moved otherwise.
+    fn moved(
+        &self,
+        (engine, carrier): (&Engine, Option<[u8; 32]>),
+        lines: Option<(u16, u16)>,
+    ) -> Result<Self, &'static str> {
+        let (Some(was), Some(lines)) = (self.lines, lines) else {
+            return Err("where it is");
+        };
+        if self
+            .outside
+            .reads
+            .iter()
+            .any(|read| matches!(read, Read::Place))
+        {
+            return Err("where its text is, which its code writes");
+        }
+        if self.origins.writes_places() {
+            return Err("an opaque output's place its code writes");
+        }
+        let by = i32::from(lines.0) - i32::from(was.0);
+        let (moved, outside) = Disk::in_memory(engine, carrier, || {
+            let bytes = rmp_serde::to_vec(self).ok()?;
+            Some(rawr_runtime::types::position::shifted(
+                was.0..=was.1,
+                by,
+                || rmp_serde::from_slice::<Self>(&bytes).ok(),
+            ))
+        })
+        .ok_or("where it is")?;
+        let mut moved = moved.ok_or("where it is")?;
+        if outside {
+            return Err("a place outside it it holds");
+        }
+        moved.lines = Some(lines);
+        moved.used = self.used;
+        Ok(moved)
+    }
 }
 
 /// What a compiler keeps of its lowerings from one compile of a program to
@@ -777,6 +827,9 @@ struct Pass {
     instances: Instances,
     /// Each source's inputs so far: what its bodies' readings read of it.
     sources: BTreeMap<source::Id, Parts>,
+    /// Where each source's function and method bodies are, which its
+    /// outline leaves out (`reading_inputs`), once asked.
+    spans: Option<BTreeMap<source::Id, Vec<Span>>>,
     /// Each source's inputs so far as a demand read reads it: its text and
     /// what its bodies read of the program, not where it is in it.
     texts: BTreeMap<source::Id, Parts>,
@@ -868,6 +921,7 @@ impl<'e> Readings<'e> {
                 calls,
                 instances,
                 sources: BTreeMap::new(),
+                spans: None,
                 texts: BTreeMap::new(),
                 reached: BTreeMap::new(),
             });
@@ -893,7 +947,7 @@ impl<'e> Readings<'e> {
             name(&reads, &mut self.lowerings.named);
             return found;
         };
-        let (key, parts) = pass.key(body);
+        let (key, parts, lines) = pass.key(body);
         let stamped = pass.stamp(body);
         let reached = pass.reached(body);
         let stamp = if stamped == Parts::new() {
@@ -922,6 +976,7 @@ impl<'e> Readings<'e> {
         if let Some(earlier) = self.earlier.remove(&key) {
             self.kept.entry(key).or_insert(earlier);
         }
+        let place = (self.engine, self.lowerings.carrier);
         let found = self
             .kept
             .get_mut(&key)
@@ -935,6 +990,13 @@ impl<'e> Readings<'e> {
                         .all(|(template, instances)| pass.instances.of(template) == *instances)
                     && pass.instances.holds(&scanned.looked)
                     && Lookup::changed(&scanned.reached, &reached).is_none()
+            })
+            // A body a save moved by whole lines is read where it now is.
+            .and_then(|scanned| {
+                if scanned.lines != lines {
+                    *scanned = scanned.moved(place, lines).ok()?;
+                }
+                Some(scanned)
             })
             .and_then(|scanned| {
                 let rebase = scanned.origins.onto(identities, Some(body.program))?;
@@ -1047,6 +1109,7 @@ impl<'e> Readings<'e> {
             stamp,
             origins,
             reached,
+            lines,
             used: true,
         };
         let kept = self.kept.entry(key).or_default();
@@ -1120,6 +1183,10 @@ pub(super) struct Reading<'a> {
     pub(super) source: source::Id,
     /// The function's or the method's key.
     pub(super) key: &'a rawr_runtime::item::Key,
+    /// The body it reads, whose own text at places counted from its first
+    /// line keys it (D1167.2); `None` for a demand read, which its node
+    /// names, and a reading keyed by its source's whole text.
+    pub(super) body: Option<Body<'a>>,
     pub(super) purpose: Purpose<'a>,
 }
 
@@ -1128,11 +1195,12 @@ impl Pass {
     /// of the program, of its source, and the instances its own calls
     /// take, so a round that gives another body's calls their instances
     /// keeps it (#1755).
-    fn key(&mut self, body: Reading<'_>) -> ([u8; 32], Parts) {
+    fn key(&mut self, body: Reading<'_>) -> ([u8; 32], Parts, Option<(u16, u16)>) {
         let Reading {
             program,
             source,
             key,
+            body: read,
             purpose,
         } = body;
         // A demand read is named by what it reads, never by where its
@@ -1142,15 +1210,37 @@ impl Pass {
             written.0.update(b"rawr.reveal.demand/v3");
             written.0.update(node.types());
             let _ = write!(written, "{key:?}");
-            return (written.0.finalize().into(), Parts::new());
+            return (written.0.finalize().into(), Parts::new(), None);
         }
         let interface = &self.interface;
-        let of_source = self
-            .sources
-            .entry(source)
-            .or_insert_with(|| reading_inputs(program, source, interface));
-        let parts = of_source
-            .clone()
+        let spans = self.spans.get_or_insert_with(|| body_spans(program));
+        let of_source = self.sources.entry(source).or_insert_with(|| {
+            reading_inputs(
+                program,
+                source,
+                spans.get(&source).map_or(&[], Vec::as_slice),
+                interface,
+            )
+        });
+        let lines = read.and_then(|read| read.lines());
+        // Its body's own text at places counted from its first line, so a
+        // body a save moves by whole lines keeps its key; one with no body
+        // reads its source's whole text (D1167.2).
+        let parts = match read {
+            Some(read) => of_source.clone().written(Input::Body, |digest| {
+                let mut written = Written(Sha256::new());
+                match lines {
+                    Some((first, _)) => read.write_moved_key(&mut written, first),
+                    None => read.write_key(&mut written),
+                }
+                digest.update(written.0.finalize());
+                framed(digest, read.text(program).trim_start_matches('\n'));
+            }),
+            None => of_source.clone().written(Input::Text, |digest| {
+                framed(digest, program.source().text_at(source));
+            }),
+        };
+        let parts = parts
             .with(Input::BodyCalls, self.calls.of(key))
             .written(Input::Purpose, |digest| {
                 digest.update([match purpose {
@@ -1166,7 +1256,7 @@ impl Pass {
             Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
             None => parts,
         };
-        (parts.key(b"rawr.reveal.source/v8"), parts)
+        (parts.key(b"rawr.reveal.source/v9"), parts, lines)
     }
 
     /// Each declaration the names of `body`'s source reach now, as its
@@ -1229,19 +1319,46 @@ fn own(program: &Program, source: source::Id, bodies: &[Body<'_>]) -> Parts {
 
 /// What a reading of a body of `source` reads of it and of the program,
 /// but for the body's own inputs (`Pass::key`).
+///
+/// Of its source's text it reads what is outside the bodies at `spans`,
+/// its functions' and methods' (`entry::outline_of`): each reading reads
+/// its own body's text itself (`Pass::key`), so an edit inside one body
+/// keeps the other bodies' readings (D1167.2).
 pub(super) fn reading_inputs(
     program: &Program,
     source: source::Id,
+    spans: &[Span],
     interface: &Interface,
 ) -> Parts {
     Parts::new()
         .written(Input::Identity, |digest| {
             framed(digest, program.source().identity_at(source));
         })
-        .written(Input::Text, |digest| {
-            framed(digest, program.source().text_at(source));
-        })
+        .with(
+            Input::Outline,
+            super::entry::outline_of(program.source().text_at(source), spans.to_vec()),
+        )
         .and(&interface.revealing(source))
+}
+
+/// Where each source's function and method bodies are, by the source.
+pub(super) fn body_spans(program: &Program) -> BTreeMap<source::Id, Vec<Span>> {
+    let mut spans = BTreeMap::<source::Id, Vec<Span>>::new();
+    for shell in program.items().iter() {
+        if let rawr_resolve::item::Kind::Function(definition) = &shell.kind {
+            spans
+                .entry(shell.source)
+                .or_default()
+                .push(definition.body.span);
+        }
+    }
+    for definition in program.methods().iter() {
+        spans
+            .entry(definition.source())
+            .or_default()
+            .push(definition.body());
+    }
+    spans
 }
 
 /// What a demand read of a template of `source` reads of it and of the
@@ -2617,6 +2734,7 @@ mod tests {
                 program: &program,
                 source: program.source().entry(),
                 key: &key,
+                body: None,
                 purpose: super::Purpose::Demand(&node),
             };
             let found = readings
@@ -2684,6 +2802,7 @@ mod tests {
                 program: &program,
                 source: program.source().entry(),
                 key: &key,
+                body: None,
                 purpose: super::Purpose::Selection,
             };
             let found = readings
@@ -2717,6 +2836,92 @@ mod tests {
             reveal(edited, "third"),
             ["third"],
             "its source's text changed"
+        );
+    }
+
+    /// A reading is keyed by its body's own text at places counted from
+    /// its first line, and by its source's text outside its bodies
+    /// (D1167.2, #2698): an edit inside another item's body keeps it, read
+    /// where a body that grew by a line moved it, and an edit to its own
+    /// body reads it again.
+    #[test]
+    fn an_edit_to_one_item_keeps_the_other_items_readings_where_they_now_are() {
+        use rawr_runtime::Position;
+        let engine = rawr_runtime::Engine::new();
+        let mut lowerings = super::Lowerings::new();
+        // What a reveal of `text` selects in `g`, and where, given a fresh
+        // selection finds `fresh` at the line `g`'s body is on.
+        let mut reveal = |text: &str, fresh: &str| {
+            let program =
+                rawr_resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
+                    .unwrap();
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+            let models = super::Models::new(
+                &program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
+            let (shell, definition) = program
+                .items()
+                .iter()
+                .find_map(|shell| match (&shell.key, &shell.kind) {
+                    (Some(key), rawr_resolve::item::Kind::Function(definition))
+                        if key.name() == "g" =>
+                    {
+                        Some((shell, definition))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let line = definition.body.span.start().line().unwrap();
+            let line = u16::try_from(line).unwrap();
+            let mut readings = super::Readings::open(&engine, &mut lowerings);
+            readings.begin(&program, &models);
+            let reading = super::Reading {
+                program: &program,
+                source: program.source().entry(),
+                key: shell.key.as_ref().unwrap(),
+                body: Some(crate::entry::Body::Function(shell, definition)),
+                purpose: super::Purpose::Selection,
+            };
+            let found = readings
+                .read(
+                    reading,
+                    &models,
+                    &mut host::TestImportAllocation::default(),
+                    |_, _| {
+                        Ok(super::Found {
+                            selections: Some(Box::new([(Position::new(line, 40), fresh.into())])),
+                            ..super::Found::default()
+                        })
+                    },
+                )
+                .unwrap();
+            readings.succeeded();
+            found
+                .selections
+                .unwrap_or_default()
+                .iter()
+                .map(|(at, selected)| (at.line().unwrap_or_default(), selected.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let g = "fn g<T: Clone>(value: T) -> T {\n    value.clone()\n}\nfn main() {}\n";
+        let text = format!("fn f() {{}}\n{g}");
+        assert_eq!(reveal(&text, "first"), [(2, "first".to_owned())]);
+        let grown = format!("fn f() {{\n    let _ = 1;\n}}\n{g}");
+        assert_eq!(
+            reveal(&grown, "second"),
+            [(4, "first".to_owned())],
+            "an edit inside another body keeps it, where it now is"
+        );
+        let edited = grown.replace("value.clone()", "let _ = 1;\n    value.clone()");
+        assert_eq!(
+            reveal(&edited, "third"),
+            [(4, "third".to_owned())],
+            "its own body changed"
         );
     }
 

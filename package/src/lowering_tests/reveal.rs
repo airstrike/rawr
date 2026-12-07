@@ -112,6 +112,28 @@ fn a_reveal_that_reuses_unchanged_bodies_finds_what_a_fresh_one_does() {
     );
 }
 
+/// A save that edits one body of the screen, growing it by a line, keeps
+/// the readings of the screen's other bodies, read where they now are: the
+/// keeping compiler's reveal finds what a fresh compiler's finds (D1167.2,
+/// Phase 15, #2698).
+#[test]
+fn a_reveal_after_an_edit_to_one_item_finds_what_a_fresh_one_does() {
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(SCREEN)),
+        revealed(&compiler(), None, &snapshot(SCREEN))
+    );
+    let saved = SCREEN.replace(
+        "pub fn new() -> Self { Self { count: 0, ticks: 0 } }",
+        "pub fn new() -> Self {\n    let ticks = 0;\n    Self { count: 0, ticks }\n}",
+    );
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(&saved)),
+        revealed(&compiler(), None, &snapshot(&saved))
+    );
+}
+
 /// What the lowering of the source whose path ends with `file` and its
 /// bodies' reveal read of `snapshot`'s program.
 fn reads(snapshot: &crate::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 32]) {
