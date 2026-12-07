@@ -115,7 +115,7 @@ impl super::Evaluation {
             // extracted again (D742), is extracted under a build of its own:
             // the carried probe reads the artifacts the table was refused
             // for, and grows no table that has no entry (D1153.1).
-            Err(Unreplayed::Changed | Unreplayed::Missing(_)) => return None,
+            Err(Unreplayed::Changed(_) | Unreplayed::Missing(_)) => return None,
             Err(Unreplayed::Unanswered) => {}
         }
         let rawr = self.cached.context.rawr();

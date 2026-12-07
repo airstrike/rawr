@@ -77,9 +77,10 @@ pub(crate) struct SharedDocument {
 /// Why shared bindings gave no document for a plan's demand.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Unreplayed {
-    /// A selected crate's recorded inputs no longer hold: the demand is of
-    /// another build, which its own harness probes (#1794).
-    Changed,
+    /// The recorded inputs of these selected crates, by crate name, no
+    /// longer hold: the demand is of another build, which its own
+    /// harness probes (#1794).
+    Changed(Box<[Box<str>]>),
     /// The inputs hold, but a crate has no entry, or its table lacks a unit
     /// the demand reaches or could not be read: a probe run again over the
     /// same artifacts may grow it.
@@ -88,6 +89,21 @@ pub(crate) enum Unreplayed {
     /// unit correlation, have none: a probe of them alone makes theirs
     /// (D1153.1).
     Missing(Box<[Box<str>]>),
+}
+
+/// Why the tables gave no document, as a verbose run says it.
+impl std::fmt::Display for Unreplayed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Changed(changed) => {
+                write!(formatter, "the inputs of {} changed", changed.join(", "))
+            }
+            Self::Unanswered => {
+                formatter.write_str("no crate has a table, or a table doesn't replay this demand")
+            }
+            Self::Missing(missing) => write!(formatter, "{} crates have no table", missing.len()),
+        }
+    }
 }
 
 /// A selected crate's shared entry, checked against the current inputs.
@@ -697,11 +713,14 @@ impl Plan {
             |observed, entry| Ok::<_, ()>(self.check_shared(entry, current, observed)),
         );
         let checked = checked.map_err(|()| Unreplayed::Unanswered)?;
-        if checked
+        let changed = checked
             .iter()
-            .any(|checked| matches!(checked, Checked::Changed))
-        {
-            return Err(Unreplayed::Changed);
+            .zip(&self.entries)
+            .filter(|(checked, _)| matches!(checked, Checked::Changed))
+            .map(|(_, entry)| entry.crate_name.clone())
+            .collect::<Box<[_]>>();
+        if !changed.is_empty() {
+            return Err(Unreplayed::Changed(changed));
         }
         let mut held = Vec::with_capacity(checked.len());
         let mut missing = Vec::new();
@@ -739,6 +758,18 @@ impl Plan {
             }
         }
         if replayed.iter().any(|(replay, _)| replay.is_none()) {
+            if crate::progress::verbose() {
+                let unanswered = held
+                    .iter()
+                    .zip(&replayed)
+                    .filter(|(_, (replay, _))| replay.is_none())
+                    .map(|((index, _), _)| &*self.entries[*index].crate_name)
+                    .collect::<Vec<_>>();
+                crate::progress::say(&format!(
+                    "rawr-import: the tables of {} don't replay this demand",
+                    unanswered.join(", ")
+                ));
+            }
             return Err(Unreplayed::Unanswered);
         }
         tables.retain(&self.shared_keys());

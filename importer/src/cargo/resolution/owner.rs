@@ -1270,7 +1270,15 @@ impl Evaluation {
                 {
                     narrowed = Some(missing);
                 }
-                Err(_) => {}
+                // A probe of every crate, and why, for a verbose run.
+                Err(unreplayed) => {
+                    if crate::progress::verbose() {
+                        crate::progress::say(&format!(
+                            "rawr-import: the shared tables don't answer, so every crate is \
+                             probed: {unreplayed}"
+                        ));
+                    }
+                }
             }
         }
         // The whole plan, which a narrowed probe's tables are read under.
@@ -1362,18 +1370,9 @@ impl Evaluation {
                 .shared_parts(&carrying.basis(&plan), &mut tables)
                 .map_err(|unreplayed| {
                     if crate::progress::verbose() {
-                        let why = match unreplayed {
-                            Unreplayed::Changed => "a crate's inputs changed".to_owned(),
-                            Unreplayed::Unanswered => {
-                                "a table doesn't replay this demand".to_owned()
-                            }
-                            Unreplayed::Missing(missing) => {
-                                format!("{} crates still have no table", missing.len())
-                            }
-                        };
                         eprintln!(
                             "rawr-import: the narrowed probe's tables don't answer, so the \
-                             preparation starts again: {why}"
+                             preparation starts again: {unreplayed}"
                         );
                     }
                     unanswered()
