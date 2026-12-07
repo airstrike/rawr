@@ -5,6 +5,12 @@
 //! registry, after a growth installs more facades, keeps the result while
 //! each query answers the same there.
 //!
+//! An answer is digested with each facade it names written by its root
+//! alone (`facade::Fingerprint::rooted`): what a reader read of a facade
+//! is the entries its queries found, so a growth that loads more of a
+//! crate keeps a result whose queries answer the same. A query of the
+//! fingerprints themselves digests them whole (`digest_whole`).
+//!
 //! Recording is per thread. A recording nested in another adds its reads to
 //! the outer one, and so does a kept result that is read again inside one,
 //! so an outer result holds what its nested results read.
@@ -64,8 +70,17 @@ fn answered(query: &Query, registry: &Registry) -> [u8; 32] {
     query(registry)
 }
 
-/// The digest of `answer`, as `Debug` writes it.
+/// The digest of `answer`, as `Debug` writes it with each facade's
+/// fingerprint written as its root alone.
 pub(super) fn digest(answer: &impl std::fmt::Debug) -> [u8; 32] {
+    #[cfg(feature = "rust-import")]
+    return super::facade::Fingerprint::rooted(|| digest_whole(answer));
+    #[cfg(not(feature = "rust-import"))]
+    digest_whole(answer)
+}
+
+/// The digest of `answer`, as `Debug` writes it, fingerprints whole.
+pub(super) fn digest_whole(answer: &impl std::fmt::Debug) -> [u8; 32] {
     /// Writes into a digest.
     struct Writing(Sha256);
 

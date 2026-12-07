@@ -1481,6 +1481,31 @@ pub fn instances_bound() -> usize {
     CELLS.with_borrow(|cells| cells.made)
 }
 
+/// Write `mark` after the path of each use of each cell this thread's
+/// compiles keep, so a later compile's uses show which cells it reused:
+/// how many cells it marked.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn mark_kept_cells(mark: &str) -> usize {
+    CELLS.with_borrow_mut(|cells| {
+        for kept in cells.by.values_mut() {
+            let uses = kept
+                .cell
+                .uses
+                .iter()
+                .map(|binding| Binding {
+                    path: format!("{}{mark}", binding.path).into(),
+                    ..binding.clone()
+                })
+                .collect();
+            kept.cell = std::sync::Arc::new(Cell {
+                uses,
+                inherent: kept.cell.inherent.clone(),
+            });
+        }
+        cells.by.len()
+    })
+}
+
 /// An impl header at an instance (`exact_instance`).
 struct Exact {
     self_type: Ty,

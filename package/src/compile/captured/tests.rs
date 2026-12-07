@@ -248,6 +248,15 @@ struct Boxed;
 /// u32` names no `M`, so only a call through the trait fixes it, and whose
 /// `visit(&self, visitor: &mut dyn Visit)` takes an object.
 fn shapes_facade() -> host::facade::Definition {
+    shapes_loaded(false)
+}
+
+#[derive(Clone)]
+struct Hexagon;
+
+/// The `shapes` crate's facade, with its type `Hexagon` too when `more`, as
+/// a growth that loads more of the crate installs it.
+fn shapes_loaded(more: bool) -> host::facade::Definition {
     use rawr_import_vocabulary::classify::representability::signature::{
         argument_impl_name, object_input_name,
     };
@@ -257,6 +266,9 @@ fn shapes_facade() -> host::facade::Definition {
         host::facade::Builder::new("shapes", host::facade::Abi::new(1).unwrap()).unwrap();
     let mut allocation = host::TestImportAllocation::default();
     builder.type_::<Square>("Square", &[], &[]).unwrap();
+    if more {
+        builder.type_::<Hexagon>("Hexagon", &[], &[]).unwrap();
+    }
     builder
         .imported_type(
             "Disc",
@@ -645,10 +657,7 @@ pub fn main() { let _ = shown(); }
 
 /// The native uses a compile of `CELL_SOURCE` against `engine` binds,
 /// lent `cache`, sorted.
-fn cell_uses(
-    engine: &Engine,
-    cache: Option<&mut crate::import::resident::Cache>,
-) -> Vec<(String, Box<[Type]>)> {
+fn cell_uses(engine: &Engine, cache: Option<&mut crate::import::resident::Cache>) -> Uses {
     let output = Output::transform_plain(
         crate::Compiler::new(engine),
         &snapshot(CELL_SOURCE),
@@ -667,43 +676,87 @@ fn cell_uses(
 }
 
 /// What a compile of `CELL_SOURCE` binds on a thread that has kept no
-/// cell, against `shapes` and the facades `grown` gives.
-fn fresh_cell_uses(grown: fn() -> Vec<host::facade::Definition>) -> Vec<(String, Box<[Type]>)> {
+/// cell, against the facades `facades` gives.
+fn fresh_cell_uses(facades: fn() -> Vec<host::facade::Definition>) -> Uses {
+    std::thread::spawn(move || cell_uses(&engine_of(facades()), None))
+        .join()
+        .unwrap()
+}
+
+/// An engine with `facades` installed.
+fn engine_of(facades: Vec<host::facade::Definition>) -> Engine {
+    let mut engine = Engine::new();
+    for facade in facades {
+        engine.register_host_facade(facade).unwrap();
+    }
+    engine
+}
+
+/// The native uses a compile binds, each by its path and its types.
+type Uses = Vec<(String, Box<[Type]>)>;
+
+/// What each kept cell's uses are written with after `mark_kept_cells`,
+/// so a compile's uses show which cells it reused.
+const KEPT: &str = "#kept";
+
+/// `uses` with `KEPT` taken out of each path, and whether any held it.
+fn unmarked(uses: Uses) -> (Uses, bool) {
+    let marked = uses.iter().any(|(path, _)| path.ends_with(KEPT));
+    let mut uses = uses
+        .into_iter()
+        .map(|(path, types)| (path.trim_end_matches(KEPT).to_owned(), types))
+        .collect::<Vec<_>>();
+    uses.sort();
+    (uses, marked)
+}
+
+/// A compile of `CELL_SOURCE` against `before`, then, with each cell it
+/// keeps marked, one against `after` lent the same cache: whether the
+/// second reused a kept cell, and what it bound, which is what a fresh
+/// compile against `after` binds.
+fn grown(
+    before: fn() -> Vec<host::facade::Definition>,
+    after: fn() -> Vec<host::facade::Definition>,
+) -> (bool, Uses) {
     std::thread::spawn(move || {
-        let mut engine = Engine::new();
-        engine.register_host_facade(shapes_facade()).unwrap();
-        for facade in grown() {
-            engine.register_host_facade(facade).unwrap();
-        }
-        cell_uses(&engine, None)
+        let mut cache = crate::import::resident::Cache::new();
+        cell_uses(&engine_of(before()), Some(&mut cache));
+        assert!(
+            rawr_lower::fixtures::mark_kept_cells(KEPT) > 0,
+            "the start keeps the cell of Shape<Message>"
+        );
+        let (uses, reused) = unmarked(cell_uses(&engine_of(after()), Some(&mut cache)));
+        assert_eq!(
+            uses,
+            fresh_cell_uses(after),
+            "a fresh compile binds the same"
+        );
+        (reused, uses)
     })
     .join()
     .unwrap()
 }
 
 /// A growth that installs a facade with nothing a trait cell read keeps
-/// the cell: the compile after it binds no instance again, and binds what
-/// a fresh compile against the grown registry does (D1167.2, D1166).
+/// the cell, which binds what a fresh compile against the grown registry
+/// does (D1167.2, D1166).
 #[test]
 fn a_growth_that_installs_an_unrelated_facade_keeps_each_trait_cell() {
-    let mut engine = Engine::new();
-    engine.register_host_facade(shapes_facade()).unwrap();
-    let mut cache = crate::import::resident::Cache::new();
-    let before = cache.instances_bound();
-    cell_uses(&engine, Some(&mut cache));
-    let bound = cache.instances_bound() - before;
-    assert!(bound > 0, "the start binds Shape<Message>");
-    engine.register_host_facade(extra_facade(false)).unwrap();
-    assert_eq!(
-        cell_uses(&engine, Some(&mut cache)),
-        fresh_cell_uses(|| vec![extra_facade(false)]),
-        "the kept cell binds what a fresh compile does"
+    let (reused, _) = grown(
+        || vec![shapes_facade()],
+        || vec![shapes_facade(), extra_facade(false)],
     );
-    assert_eq!(
-        cache.instances_bound() - before,
-        bound,
-        "the growth binds no instance again"
-    );
+    assert!(reused, "the growth keeps the cell");
+}
+
+/// A growth that loads more of a crate a trait cell read, without
+/// changing what its queries answered, keeps the cell: what it read of the
+/// facade is the entries its queries found, not the facade's fingerprint
+/// (D1167.2, #2698).
+#[test]
+fn a_growth_that_loads_more_of_a_crate_a_trait_cell_read_keeps_it() {
+    let (reused, _) = grown(|| vec![shapes_facade()], || vec![shapes_loaded(true)]);
+    assert!(reused, "loading more of shapes keeps the cell");
 }
 
 /// A growth that installs a facade with an impl a trait cell selects reads
@@ -711,25 +764,16 @@ fn a_growth_that_installs_an_unrelated_facade_keeps_each_trait_cell() {
 /// fresh compile against the grown registry does (D1167.2, D1166).
 #[test]
 fn a_growth_that_adds_an_impl_a_trait_cell_selects_binds_it_again() {
-    let mut engine = Engine::new();
-    engine.register_host_facade(shapes_facade()).unwrap();
-    let mut cache = crate::import::resident::Cache::new();
-    let started = cell_uses(&engine, Some(&mut cache));
-    assert!(
-        !started
-            .iter()
-            .any(|(path, _)| path == "extra::Triangle::boxed"),
-        "nothing installs Triangle yet: {started:?}"
+    let (reused, uses) = grown(
+        || vec![shapes_facade()],
+        || vec![shapes_facade(), extra_facade(true)],
     );
-    engine.register_host_facade(extra_facade(true)).unwrap();
-    let grown = cell_uses(&engine, Some(&mut cache));
+    assert!(!reused, "the cell is bound again");
     assert!(
-        grown
-            .iter()
+        uses.iter()
             .any(|(path, _)| path == "extra::Triangle::boxed"),
-        "the cell binds the impl the growth adds: {grown:?}"
+        "the cell binds the impl the growth adds: {uses:?}"
     );
-    assert_eq!(grown, fresh_cell_uses(|| vec![extra_facade(true)]));
 }
 
 /// A compile's models, built once and extended by its rounds, name the

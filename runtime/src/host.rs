@@ -417,7 +417,10 @@ impl Registry {
     /// The facades installed, sorted by root.
     #[cfg(feature = "rust-import")]
     pub fn facades(&self) -> &[facade::Dependency] {
-        self.ask(|| (), |registry, ()| reads::digest(&registry.facades()));
+        self.ask(
+            || (),
+            |registry, ()| reads::digest_whole(&registry.facades()),
+        );
         &self.facades
     }
 
@@ -1604,7 +1607,7 @@ impl Registry {
     pub fn facade_fingerprint(&self, root: &str) -> Option<&facade::Fingerprint> {
         self.ask(
             || root.to_owned(),
-            |registry, root| reads::digest(&registry.facade_fingerprint(root)),
+            |registry, root| reads::digest_whole(&registry.facade_fingerprint(root)),
         );
         let root = path::Path::parse(root).ok()?;
         self.facades
