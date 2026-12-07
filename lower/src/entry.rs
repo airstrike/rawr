@@ -14,8 +14,8 @@ use super::location::{resolve_locations, retain_locations, Location};
 use super::models::Models;
 use super::naming::{
     body_numbering, function_name, method_name, part_numbering, pattern_name, private_method_name,
-    trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER, NATIVE_ONLY,
-    SENTINEL,
+    source_names, trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER,
+    NATIVE_ONLY, SENTINEL,
 };
 use super::op::{register, witness_code, ExecutableOp, PreludeOp};
 use super::ty::Ty;
@@ -1324,7 +1324,8 @@ pub(super) fn lower_with_context(
     checks.sort_by_key(|definition| Body::Method(definition).written_at());
     let mut checks = checks.into_iter().peekable();
     // A source's bodies are lowered together, their ops and patterns
-    // numbered after the source.
+    // numbered after the source's name.
+    let names = source_names(program);
     rawr_resolve::steps::next("lower › sources");
     for group in bodies.chunk_by(|body, next| body.source() == next.source()) {
         let lowerable = group
@@ -1349,7 +1350,7 @@ pub(super) fn lower_with_context(
                 models: &models,
                 scope,
                 source,
-                numbering: part_numbering(program.source().identity_at(source), '_'),
+                numbering: part_numbering(&names[source.index()], '_'),
             },
             &mut assembly,
             &lowerable,
@@ -1414,7 +1415,7 @@ pub(super) fn lower_with_context(
             models: &models,
             scope,
             source: script.source(),
-            numbering: part_numbering(program.source().identity_at(script.source()), 's'),
+            numbering: part_numbering(&names[script.source().index()], 's'),
         },
         &mut assembly,
         &[Body::Script(script)],

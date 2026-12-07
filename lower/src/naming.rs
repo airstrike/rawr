@@ -102,8 +102,37 @@ pub(super) fn body_numbering(part: &str, key: &rawr_runtime::item::Key) -> Immut
     format!("{}_", stable(part, &format!("{key:?}"))).into()
 }
 
+/// The name of each of `program`'s sources, at its id's index: its path
+/// and the module it holds, so the inline modules of one file are each
+/// their own, and never its place in the program (D1167.4).
+pub(super) fn source_names(program: &rawr_resolve::Program) -> Box<[Box<str>]> {
+    let source = program.source();
+    let mut names = (0..source.texts().count())
+        .map(|index| {
+            Box::from(source.identity_at(rawr_runtime::program::source::Id::from_index(index)))
+        })
+        .collect::<Box<[Box<str>]>>();
+    for script in program.scripts() {
+        if let Some(name) = names.get_mut(script.source().index()) {
+            let namespace = script.namespace();
+            *name = format!(
+                "{name}#{}::{}",
+                namespace.package(),
+                namespace
+                    .modules()
+                    .iter()
+                    .map(ImmutableString::as_str)
+                    .collect::<Vec<_>>()
+                    .join("::")
+            )
+            .into();
+        }
+    }
+    names
+}
+
 /// What the names of the ops, patterns and closures of a part of the
-/// source `identity` say first: the digest of the source's identity, then
+/// source named `identity` (`source_names`) say first: the digest of the source's identity, then
 /// `role`, the part's, never the source's place in the program, so a
 /// module opened before it keeps its names and its kept lowering
 /// (D1167.4, #2698).

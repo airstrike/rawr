@@ -73,6 +73,7 @@ use super::interface::{
 use super::models::{Models, Nominal};
 use super::op::ExecutableOp;
 use super::parts::{Input, Parts};
+use super::rebase::{Identities, Origins, Rebased as _};
 use super::splice::Parsed;
 use super::ty::Ty;
 use super::Parser;
@@ -282,6 +283,10 @@ pub(super) struct Kept {
     /// which its key leaves out (D1167.2).
     #[serde(default)]
     looked: Box<[Looked]>,
+    /// Which source each id it holds named when it was kept, which a
+    /// reuse rewrites to the current compile's (D1167.4).
+    #[serde(default)]
+    origins: Origins,
     /// What the compile parsed of the part's text (#1877). A runner's
     /// file holds none: its first compile parses the text again.
     #[serde(skip)]
@@ -417,6 +422,10 @@ struct Scanned {
     /// (`Pass::stamp`): it is reused only while that is the same.
     #[serde(default)]
     stamp: [u8; 32],
+    /// Which source and impl each id `found` holds named when it was
+    /// read, which a reuse rewrites to the current compile's (D1167.4).
+    #[serde(default)]
+    origins: Origins,
     /// Whether this reveal read or reused it: one it didn't is gone once
     /// it succeeds.
     #[serde(skip)]
@@ -427,7 +436,9 @@ struct Scanned {
 /// the next: a runner's, in its compile cache (`resident::Cache`), or an
 /// owner's check's (`import::Kept`). Its owner lends it to each compile.
 pub struct Lowerings {
-    kept: BTreeMap<(source::Id, Part), Kept>,
+    /// Each part's lowering, by its source's identity, never its place in
+    /// the program (D1167.4).
+    kept: BTreeMap<(Box<str>, Part), Kept>,
     /// Reveal's readings, by their keys.
     scanned: BTreeMap<[u8; 32], Vec<Scanned>>,
     /// What the last interfaces made: the outlines of the sources' texts,
@@ -627,6 +638,9 @@ pub(super) struct Readings<'e> {
     lowerings: &'e mut Lowerings,
     /// The pass over the program under way; `None` when nothing is kept.
     pass: Option<Pass>,
+    /// The sources of the program of the pass under way by their
+    /// identities, which a kept reading's ids are rebased to.
+    identities: Option<Identities>,
     /// The readings under each key, one for each set of instances the
     /// templates its calls bind had when it was read: a later round, or a
     /// later save's same round, finds the one it reads again.
@@ -693,6 +707,7 @@ impl<'e> Readings<'e> {
             engine,
             lowerings,
             pass: None,
+            identities: None,
             first: earlier.is_empty(),
             earlier,
             kept: BTreeMap::new(),
@@ -720,6 +735,7 @@ impl<'e> Readings<'e> {
     /// Begin a pass over `program` as it is now, whose bodies' readings
     /// read `models`.
     pub(super) fn begin(&mut self, program: &Program, models: &Models) {
+        self.identities = Some(Identities::new(program));
         let lowerings = &mut *self.lowerings;
         let instances = Instances::new(
             self.engine,
@@ -753,7 +769,7 @@ impl<'e> Readings<'e> {
             &mut Vec<Read>,
         ) -> Result<Found, rawr_import_vocabulary::Error>,
     ) -> Result<Found, rawr_import_vocabulary::Error> {
-        let Some(pass) = &mut self.pass else {
+        let (Some(pass), Some(identities)) = (&mut self.pass, &self.identities) else {
             let mut reads = Vec::new();
             let found = read(allocation, &mut reads);
             name(&reads, &mut self.lowerings.named);
@@ -764,7 +780,7 @@ impl<'e> Readings<'e> {
         let stamp = if stamped == Parts::new() {
             [0; 32]
         } else {
-            stamped.key(b"rawr.reveal.demand.stamp/v2")
+            stamped.key(b"rawr.reveal.demand.stamp/v3")
         };
         if self.first && self.loaded.insert(body.source) {
             let entry = disk::Entry {
@@ -797,12 +813,19 @@ impl<'e> Readings<'e> {
                         .iter()
                         .all(|(template, instances)| pass.instances.of(template) == *instances)
                     && pass.instances.holds(&scanned.looked)
+            })
+            .and_then(|scanned| {
+                let rebase = scanned.origins.onto(identities, Some(body.program))?;
+                Some((scanned, rebase))
             });
         let misses = match body.purpose {
             Purpose::Demand(_) => &mut self.demand_misses,
             Purpose::Calls | Purpose::Erased => &mut self.misses,
         };
-        if let Some(scanned) = found.filter(|scanned| scanned.outside.holds(models)) {
+        if let Some((scanned, rebase)) = found.filter(|(scanned, _)| scanned.outside.holds(models))
+        {
+            scanned.found.rebase(&rebase);
+            scanned.origins.rebase(&rebase);
             misses.reused();
             scanned.outside.charge(allocation)?;
             scanned.outside.name(&mut self.lowerings.named);
@@ -832,6 +855,12 @@ impl<'e> Readings<'e> {
                         "the instances of a template its calls bind".to_owned()
                     } else if !pass.instances.holds(&scanned.looked) {
                         "an instance it looked up".to_owned()
+                    } else if scanned
+                        .origins
+                        .onto(identities, Some(body.program))
+                        .is_none()
+                    {
+                        "a source or an impl it names".to_owned()
                     } else {
                         scanned.outside.changed(models).to_owned()
                     }
@@ -867,12 +896,23 @@ impl<'e> Readings<'e> {
             .iter()
             .map(|template| (template.clone(), pass.instances.of(template)))
             .collect();
+        let uses = found.demand.iter().flat_map(|demand| demand.uses());
+        let origins = Origins::new(identities, uses, super::rebase::found_placed(&found))
+            .with_impls(
+                (body.program, identities),
+                found.impl_uses.iter().map(|(index, ..)| *index),
+            );
+        // A reading that names an impl no name finds again is not kept.
+        let Some(origins) = origins else {
+            return Ok(found);
+        };
         let scanned = Scanned {
             found: found.clone(),
             outside: Outside::new(recording.charges, reads),
             instances,
             looked: pass.instances.looked(&found.bound),
             stamp,
+            origins,
             used: true,
         };
         let kept = self.kept.entry(key).or_default();
@@ -964,7 +1004,7 @@ impl Pass {
         // template is in the program (D1166.3).
         if let Purpose::Demand(node) = purpose {
             let mut written = Written(Sha256::new());
-            written.0.update(b"rawr.reveal.demand/v2");
+            written.0.update(b"rawr.reveal.demand/v3");
             written.0.update(node.types());
             let _ = write!(written, "{key:?}");
             return (written.0.finalize().into(), Parts::new());
@@ -990,7 +1030,7 @@ impl Pass {
             Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
             None => parts,
         };
-        (parts.key(b"rawr.reveal.source/v6"), parts)
+        (parts.key(b"rawr.reveal.source/v7"), parts)
     }
 
     /// What `body`'s reading reads of the program beyond its key and the
@@ -1052,7 +1092,6 @@ pub(super) fn reading_inputs(
         .written(Input::Text, |digest| {
             framed(digest, program.source().text_at(source));
         })
-        .with(Input::Index, index(source))
         .and(interface.revealed(source))
 }
 
@@ -1083,13 +1122,7 @@ pub(super) fn part_inputs(
         .written(Input::Part, |digest| {
             digest.update([u8::from(part == Part::Script)]);
         })
-        .with(Input::Index, index(source))
         .and(interface.of(source))
-}
-
-/// The digest of `source`'s place in the program.
-fn index(source: source::Id) -> [u8; 32] {
-    Sha256::digest(source.index().to_le_bytes()).into()
 }
 
 /// One compile's use of its compiler's kept lowerings. What it keeps goes
@@ -1107,8 +1140,11 @@ pub(super) struct Session<'e> {
     calls: Option<Calls>,
     /// The level the compile optimizes the text it lowers at.
     level: rawr_runtime::OptimizationLevel,
-    earlier: BTreeMap<(source::Id, Part), Kept>,
-    kept: BTreeMap<(source::Id, Part), Kept>,
+    earlier: BTreeMap<(Box<str>, Part), Kept>,
+    kept: BTreeMap<(Box<str>, Part), Kept>,
+    /// The program's sources by their identities, which a kept part's
+    /// ids are rebased to.
+    identities: Identities,
     lowered: BTreeSet<source::Id>,
     /// Whether this is the compiler's first compile, which reads what an
     /// earlier runner kept on disk (#1638).
@@ -1204,6 +1240,7 @@ impl<'e> Session<'e> {
             first: earlier.is_empty(),
             earlier,
             kept: BTreeMap::new(),
+            identities: Identities::new(program),
             lowered: BTreeSet::new(),
             earlier_bodies,
             bodies: BTreeMap::new(),
@@ -1228,7 +1265,7 @@ impl<'e> Session<'e> {
     ) -> Option<Key<'p>> {
         let (interface, _) = self.interface.as_ref()?;
         let parts = part_inputs((program, interface), source, bodies, self.level, part);
-        let digest = parts.key(b"rawr.lowering.source/v8");
+        let digest = parts.key(b"rawr.lowering.source/v9");
         self.parts.borrow_mut().insert((source, part), parts);
         Some(Key {
             part,
@@ -1243,7 +1280,10 @@ impl<'e> Session<'e> {
     /// admitted each adapter it calls (#1734). A compiler's first compile
     /// finds it in the part's file.
     pub(super) fn reuse(&mut self, key: Key<'_>, models: &Models) -> Option<&Kept> {
-        let place = (key.source, key.part);
+        let place = (
+            Box::<str>::from(self.identities.identity(key.source)),
+            key.part,
+        );
         let earlier = match self.earlier.remove(&place) {
             Some(kept) => Some(kept),
             None if self.first => self
@@ -1254,11 +1294,14 @@ impl<'e> Session<'e> {
             None => None,
         };
         let parts = self.parts.borrow();
+        let rebase = earlier
+            .as_ref()
+            .and_then(|kept| kept.origins.onto(&self.identities, None));
         let input = match &earlier {
-            None => Some("nothing kept at its place".to_owned()),
+            None => Some("nothing kept of it".to_owned()),
             Some(kept) if kept.key != key.digest => Some(
                 parts
-                    .get(&place)
+                    .get(&(key.source, key.part))
                     .and_then(|now| kept.parts.first_difference(now))
                     .map_or_else(|| "its key".to_owned(), |input| input.to_string()),
             ),
@@ -1271,6 +1314,7 @@ impl<'e> Session<'e> {
             Some(kept) if !kept.admitted(&models.host) => {
                 Some("an adapter or application the runner lacks".to_owned())
             }
+            Some(_) if rebase.is_none() => Some("the place of a source its code writes".to_owned()),
             Some(_) => None,
         };
         drop(parts);
@@ -1279,7 +1323,11 @@ impl<'e> Session<'e> {
             return None;
         }
         self.misses.reused();
-        let kept = earlier?;
+        let mut kept = earlier?;
+        if let Some(rebase) = &rebase {
+            kept.uses.rebase(rebase);
+            kept.origins.rebase(rebase);
+        }
         kept.outside.name(&mut self.lowerings.named);
         self.reused.insert(key.identity.into());
         Some(self.kept.entry(place).or_insert(kept))
@@ -1320,6 +1368,7 @@ impl<'e> Session<'e> {
         let Some(key) = key else {
             return;
         };
+        let origins = Origins::new(&self.identities, uses, super::rebase::placed(lowered));
         let kept = Kept {
             key: key.digest,
             parts: self
@@ -1335,24 +1384,28 @@ impl<'e> Session<'e> {
             applications: applications(lowered),
             outside,
             looked: self.looked(lowered),
+            origins,
             parsed: None,
         };
         if let Some(disk) = self.lowerings.disk.as_mut() {
             disk.write(self.engine, key.entry(), &kept);
         }
-        self.kept.insert((source, key.part), kept);
+        let place = (self.identities.identity(source).into(), key.part);
+        self.kept.insert(place, kept);
     }
 
     /// What a compile parsed of the text of `part` of `source`, which this
     /// compile reused or kept (#1877).
     pub(super) fn parsed(&self, source: source::Id, part: Part) -> Option<&Parsed> {
-        self.kept.get(&(source, part))?.parsed.as_ref()
+        let identity = self.identities.identity(source);
+        self.kept.get(&(identity.into(), part))?.parsed.as_ref()
     }
 
     /// Keep `parsed`, this compile's parse of the text of `part` of
     /// `source`, with the part, when this compile reused or kept it.
     pub(super) fn keep_parsed(&mut self, source: source::Id, part: Part, parsed: Parsed) {
-        if let Some(kept) = self.kept.get_mut(&(source, part)) {
+        let identity = self.identities.identity(source);
+        if let Some(kept) = self.kept.get_mut(&(identity.into(), part)) {
             kept.parsed = Some(parsed);
         }
     }
@@ -1398,8 +1451,7 @@ impl<'e> Session<'e> {
             })
             .written(Input::Part, |digest| {
                 digest.update([u8::from(part_key.part == Part::Script)]);
-            })
-            .with(Input::Index, index(part_key.source));
+            });
         let read = interface.of(part_key.source);
         let parts = match (item, &self.calls) {
             (Some(item), Some(calls)) => parts
@@ -1408,7 +1460,7 @@ impl<'e> Session<'e> {
             _ => parts.and(read),
         };
         Some(BodyKey {
-            digest: parts.key(b"rawr.lowering.body/v5"),
+            digest: parts.key(b"rawr.lowering.body/v6"),
             identity: format!("{item:?} in {}", part_key.identity).into(),
             source: part_key.identity.into(),
             parts,
@@ -1446,6 +1498,9 @@ impl<'e> Session<'e> {
             .earlier_bodies
             .remove(&key.digest)
             .map(|(_, kept)| kept);
+        let rebase = earlier
+            .as_ref()
+            .and_then(|kept| kept.origins.onto(&self.identities, None));
         let input = match &earlier {
             None => self
                 .lowerings
@@ -1461,16 +1516,21 @@ impl<'e> Session<'e> {
             Some(kept) if !kept.admitted(&models.host) => {
                 "an adapter or application the runner lacks".to_owned()
             }
+            Some(_) if rebase.is_none() => "the place of a source its code writes".to_owned(),
             Some(_) => String::new(),
         };
         if rawr_resolve::miss::verbose() {
             self.body_parts
                 .insert(key.identity.clone(), key.parts.clone());
         }
-        let Some(kept) = earlier.filter(|_| input.is_empty()) else {
+        let Some(mut kept) = earlier.filter(|_| input.is_empty()) else {
             self.body_misses.missed(&input, &key.identity);
             return None;
         };
+        if let Some(rebase) = &rebase {
+            kept.uses.rebase(rebase);
+            kept.origins.rebase(rebase);
+        }
         self.body_misses.reused();
         kept.outside.name(&mut self.lowerings.named);
         let (_, kept) = self
@@ -1495,6 +1555,7 @@ impl<'e> Session<'e> {
         };
         let lowered = std::slice::from_ref(lowered);
         let looked = self.looked(lowered);
+        let origins = Origins::new(&self.identities, uses, super::rebase::placed(lowered));
         let kept = Kept {
             key: key.digest,
             parts: Parts::new(),
@@ -1505,6 +1566,7 @@ impl<'e> Session<'e> {
             applications: applications(lowered),
             outside,
             looked,
+            origins,
             parsed: None,
         };
         self.bodies.insert(key.digest, (key.source, kept));
@@ -1553,6 +1615,10 @@ pub(super) struct Checked {
     /// read it: it is reused only while each is the same (D1167.2).
     #[serde(default)]
     looked: Box<[Looked]>,
+    /// Which source each id its uses hold named when it was kept, which a
+    /// reuse rewrites to the current compile's (D1167.4).
+    #[serde(default)]
+    origins: Origins,
 }
 
 /// One check's use of its compiler's kept checks: a source is lowered
@@ -1570,6 +1636,9 @@ pub(super) struct Checks<'e> {
     instances: Instances,
     earlier: BTreeMap<Box<str>, Checked>,
     kept: BTreeMap<Box<str>, Checked>,
+    /// The program's sources by their identities, which a kept check's
+    /// ids are rebased to.
+    identities: Identities,
     /// The named inputs of each source's key this check made, by the
     /// source's identity (D1167.1).
     parts: std::cell::RefCell<BTreeMap<Box<str>, Parts>>,
@@ -1601,6 +1670,7 @@ impl<'e> Checks<'e> {
             instances,
             earlier,
             kept: BTreeMap::new(),
+            identities: Identities::new(program),
             parts: std::cell::RefCell::new(BTreeMap::new()),
             misses: Misses::new(Family::Check),
         })
@@ -1630,7 +1700,7 @@ impl<'e> Checks<'e> {
             })
             .with(Input::Bodies, written.0.finalize().into())
             .and(self.interface.of(source));
-        let key = parts.key(b"rawr.check.source/v5");
+        let key = parts.key(b"rawr.check.source/v6");
         self.parts.borrow_mut().insert(identity.into(), parts);
         key
     }
@@ -1653,6 +1723,9 @@ impl<'e> Checks<'e> {
                 None if !self.instances.holds(&earlier.looked) => {
                     "an instance its bodies' calls look up".to_owned()
                 }
+                None if earlier.origins.onto(&self.identities, None).is_none() => {
+                    "the source a use it found names".to_owned()
+                }
                 None => earlier.outside.changed(models).to_owned(),
             }
         });
@@ -1674,6 +1747,12 @@ impl<'e> Checks<'e> {
                 earlier.key == key
                     && self.instances.holds(&earlier.looked)
                     && earlier.outside.holds(models)
+            })
+            .and_then(|mut earlier| {
+                let rebase = earlier.origins.onto(&self.identities, None)?;
+                earlier.uses.rebase(&rebase);
+                earlier.origins.rebase(&rebase);
+                Some(earlier)
             });
         let Some(earlier) = earlier else {
             let input = input.unwrap_or_else(|| "nothing kept of it".to_owned());
@@ -1696,6 +1775,7 @@ impl<'e> Checks<'e> {
         outside: Outside,
         looked: Option<&super::demand::BoundInstances>,
     ) {
+        let origins = Origins::new(&self.identities, &uses, []);
         let checked = Checked {
             key,
             parts: self
@@ -1708,6 +1788,7 @@ impl<'e> Checks<'e> {
             dependencies,
             outside,
             looked: looked.map_or_else(Box::default, |looked| self.instances.looked(looked)),
+            origins,
         };
         if let Some(disk) = self.lowerings.checks_disk.as_mut() {
             let entry = disk::Entry {
@@ -2179,6 +2260,7 @@ mod tests {
             dependencies: BTreeSet::new(),
             outside: Outside::new(Vec::new(), Vec::new()),
             looked: Box::default(),
+            origins: super::Origins::default(),
             parsed: None,
         }
     }
@@ -2327,6 +2409,7 @@ mod tests {
                 dependencies: BTreeSet::new(),
                 outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
                 looked: Box::default(),
+                origins: super::Origins::default(),
             },
         );
         assert!(checks.reuse(identity, key, &models).is_some());

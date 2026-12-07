@@ -5,9 +5,46 @@ use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A dense source identity local to one resolved program.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Id(usize);
+
+std::thread_local! {
+    /// The name of each source at its id's index while this thread writes
+    /// ids `named`.
+    static NAMES: std::cell::RefCell<Option<std::rc::Rc<[Box<str>]>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `write` with each source id's `Debug` writing `names`' entry at
+/// its index, its source's name, in place of the index: what a digest
+/// writes then reads the same however the program orders its sources,
+/// as a kept result's key does (D1167.4, #2698).
+#[cfg(feature = "rust-import")]
+pub fn named<T>(names: std::rc::Rc<[Box<str>]>, write: impl FnOnce() -> T) -> T {
+    /// Puts back how ids were written before, as `write` ends or unwinds.
+    struct Restore(Option<std::rc::Rc<[Box<str>]>>);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NAMES.set(self.0.take());
+        }
+    }
+
+    let _restore = Restore(NAMES.replace(Some(names)));
+    write()
+}
+
+impl fmt::Debug for Id {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        NAMES.with_borrow(
+            |names| match names.as_deref().and_then(|names| names.get(self.0)) {
+                Some(name) => formatter.debug_tuple("Id").field(name).finish(),
+                None => formatter.debug_tuple("Id").field(&self.0).finish(),
+            },
+        )
+    }
+}
 
 /// An opaque source key bound to exactly one compiled source table.
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]

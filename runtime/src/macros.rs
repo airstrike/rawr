@@ -314,16 +314,40 @@ impl Table {
         (definition.exported && source == root).then_some((usize::MAX, Position::NONE))
     }
 
-    /// Write what every lookup reads of the table (`lookup`): the limit,
-    /// and which module each module source is a child of. Each definition
-    /// is written on its own (`write_definition`), as a declaration a
-    /// source reaches by its name, so a declaration a save adds before a
-    /// definition writes nothing new here (#1730).
+    /// Write what a lookup from `source` reads of the table (`lookup`):
+    /// the limit, and the modules it walks up through, `source` and each
+    /// ancestor, by `name`, never their places in the program, with which
+    /// of the definitions in scope in each ancestor are in scope where its
+    /// child is declared. Each definition is written on its own
+    /// (`write_definition`), as a declaration a source reaches by its
+    /// name, so a declaration a save adds before a definition, or a module
+    /// a save opens elsewhere, writes nothing new here (#1730, D1167.3).
     #[cfg(feature = "rust-import")]
-    pub fn write_interface(&self, out: &mut impl std::fmt::Write) -> std::fmt::Result {
-        write!(out, "{}|", self.limit)?;
-        for (child, (parent, _)) in &self.parents {
-            write!(out, "{child:?}<{parent:?}|")?;
+    pub fn write_lookup<'n>(
+        &self,
+        source: source::Id,
+        name: impl Fn(source::Id) -> &'n str,
+        out: &mut impl std::fmt::Write,
+    ) -> std::fmt::Result {
+        write!(out, "{}|{}", self.limit, name(source))?;
+        let mut current = source;
+        while let Some((parent, declared)) = self.parents.get(&current) {
+            // Which of the definitions in scope in the parent from where
+            // they start are in scope where the module is declared, by
+            // where each starts, never where the `mod` item is.
+            let mut from = self
+                .definitions
+                .iter()
+                .flat_map(|definition| &definition.frames)
+                .filter(|(frame, _)| frame == parent)
+                .map(|(_, from)| *from)
+                .collect::<Vec<_>>();
+            from.sort_unstable();
+            write!(out, "<{}:", name(*parent))?;
+            for from in from {
+                out.write_char(if declared.start() >= from { '1' } else { '0' })?;
+            }
+            current = *parent;
         }
         Ok(())
     }
@@ -332,32 +356,40 @@ impl Table {
     /// its name, where it is written, whether it is exported, its crate's
     /// root, and, for each frame, the frame's source and, in place of
     /// where the frame starts, which of the modules that source declares
-    /// come after it. A declaration a save adds before a definition or a
-    /// `mod` item moves them, and changes no lookup, nor what this writes
-    /// when the definition's positions are written by its own places
-    /// (#1726, #1730).
+    /// come after it, each source by `name`. A declaration a save adds
+    /// before a definition or a `mod` item moves them, and changes no
+    /// lookup, nor what this writes when the definition's positions are
+    /// written by its own places (#1726, #1730), and a module opened
+    /// elsewhere moves no source's name (D1167.4).
     #[cfg(feature = "rust-import")]
-    pub fn write_definition(
+    pub fn write_definition<'n>(
         &self,
         definition: &Definition,
+        name: impl Fn(source::Id) -> &'n str,
         out: &mut impl std::fmt::Write,
     ) -> std::fmt::Result {
         write!(
             out,
-            "{:?}|{}|{:?}|{:?}|{}|{:?}|",
-            definition.source,
+            "{}|{}|{:?}|{:?}|{}|{}|",
+            name(definition.source),
             definition.name,
             definition.name_span,
             definition.span,
             definition.exported,
-            self.root_of(definition.source),
+            name(self.root_of(definition.source)),
         )?;
         for (frame, from) in &definition.frames {
-            write!(out, "{frame:?}:")?;
-            for (parent, declared) in self.parents.values() {
-                if parent == frame {
-                    out.write_char(if declared.start() >= *from { '1' } else { '0' })?;
-                }
+            write!(out, "{}:", name(*frame))?;
+            // By where each is declared, never by its child's place.
+            let mut declared = self
+                .parents
+                .values()
+                .filter(|(parent, _)| parent == frame)
+                .map(|(_, declared)| declared.start())
+                .collect::<Vec<_>>();
+            declared.sort_unstable();
+            for declared in declared {
+                out.write_char(if declared >= *from { '1' } else { '0' })?;
             }
             out.write_char('|')?;
         }

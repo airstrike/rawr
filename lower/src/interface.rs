@@ -198,6 +198,12 @@ pub(super) struct Base {
 
 /// What one source reads of the declarations (`Base::sources`).
 struct Read {
+    /// What its macro lookups read of the macro table: the limit, and the
+    /// modules it walks up through (`macros::Table::write_lookup`).
+    macros: [u8; 32],
+    /// Its own statements outside its items and the module it is
+    /// (`script`): its own alone, never another source's (D1167.3).
+    script: [u8; 32],
     /// What its lowering reaches of them.
     lowering: Parts,
     /// What its bodies' reveal reaches of them.
@@ -219,8 +225,13 @@ impl Base {
         native: &Native,
         carrier: Option<[u8; 32]>,
     ) -> Option<Self> {
-        rawr_runtime::host::facade::Fingerprint::rooted(|| {
-            Self::rooted(engine, program, models, remembered, disk, native, carrier)
+        // Each source id it writes is written by its source's name, never
+        // its place in the program (D1167.4).
+        let names = super::naming::source_names(program).into();
+        rawr_runtime::program::source::named(names, || {
+            rawr_runtime::host::facade::Fingerprint::rooted(|| {
+                Self::rooted(engine, program, models, remembered, disk, native, carrier)
+            })
         })
     }
 
@@ -258,7 +269,7 @@ impl Base {
         // which the facades below write whole, so another engine's
         // registration keeps every source's key (#1850).
         let registered = carrier.is_some().then(Engine::registered_facades);
-        let compiler = every(program, registered, models, &outlines, native)?;
+        let compiler = every(program, registered, models, native)?;
         // A program with an `impl Drop` writes each drop's glue by its
         // value's fields, private ones too: each source's lowering reads
         // every struct whole (#1885).
@@ -281,6 +292,13 @@ impl Base {
             .map(|script| script.source())
             .collect::<HashSet<_>>();
         let types = declarations.types(program, &opened);
+        let scripts = program
+            .scripts()
+            .iter()
+            .zip(&outlines.scripts)
+            .map(|(script, outline)| Some((script.source(), self::script(script, outline)?)))
+            .collect::<Option<BTreeMap<_, _>>>()?;
+        let names = super::naming::source_names(program);
         let mut sources = Vec::with_capacity(outlines.sources.len());
         for (index, outline) in outlines.sources.iter().enumerate() {
             let source = source::Id::from_index(index);
@@ -310,7 +328,14 @@ impl Base {
                 Some(declared) if opened.contains(&declared) => Input::CrateSourceDeclarations,
                 Some(_) => Input::ProgramDeclarations,
             };
+            let macros = section(|written| {
+                program
+                    .macros()
+                    .write_lookup(source, |source| &names[source.index()], written)
+            })?;
             sources.push(Read {
+                macros,
+                script: scripts.get(&source).copied().unwrap_or_default(),
                 lowering: declarations.read(lowering_walk, Reader::Lowering, kind),
                 reveal: declarations.read(reveal_walk, Reader::Reveal, kind),
                 resolved: written.0.finalize().into(),
@@ -354,6 +379,8 @@ impl Base {
             let source = source::Id::from_index(index);
             let lowering = every
                 .clone()
+                .with(Input::Scripts, read.script)
+                .with(Input::MacroLookup, read.macros)
                 .and(&read.lowering)
                 .with(Input::Resolved, read.resolved)
                 .with(Input::Calls, *calls.get(&Some(source)).unwrap_or(&[0; 32]));
@@ -370,6 +397,8 @@ impl Base {
                 source,
                 every_revealed
                     .clone()
+                    .with(Input::Scripts, read.script)
+                    .with(Input::MacroLookup, read.macros)
                     .and(&read.reveal)
                     .with(Input::Resolved, read.resolved),
             );
@@ -379,6 +408,8 @@ impl Base {
                     source,
                     every_revealed
                         .clone()
+                        .with(Input::Scripts, read.script)
+                        .with(Input::MacroLookup, read.macros)
                         .and(&crate_source)
                         .with(Input::Resolved, read.resolved),
                 );
@@ -749,9 +780,21 @@ impl Native {
 /// reads (`every`); `None` when it can't write.
 fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v14");
+    written.0.update(b"rawr.lowering.interface/v15");
     write(&mut written).ok()?;
     Some(written.0.finalize().into())
+}
+
+/// The digest of `script`'s statements outside its items, its items
+/// blank, and the module it is: by its tokens, `outline`'s, as a body's
+/// length changes how many blanks it is, and a comment is none. `None`
+/// when it can't be written.
+fn script(script: &rawr_resolve::Script, outline: &Outline) -> Option<[u8; 32]> {
+    section(|written| {
+        write!(written, "{:?}|", script.namespace())?;
+        written.0.update(outline.tokens);
+        Ok(())
+    })
 }
 
 /// What a call whose body isn't one of the program's resolved, `own`, and
@@ -773,7 +816,6 @@ fn every(
     program: &Program,
     registered: Option<usize>,
     models: &Models,
-    outlines: &Outlines,
     native: &Native,
 ) -> Option<Parts> {
     // The compiler: the facades its host registry holds, and its options.
@@ -809,16 +851,6 @@ fn every(
         }
         Ok(())
     })?;
-    // Which source each index is.
-    let identities = section(|written| {
-        for index in 0..outlines.sources.len() {
-            framed(
-                &mut written.0,
-                program.source().identity_at(source::Id::from_index(index)),
-            );
-        }
-        Ok(())
-    })?;
     let crates = section(|written| {
         write!(
             written,
@@ -829,19 +861,8 @@ fn every(
             program.crates(),
         )
     })?;
-    // Each source's statements outside its items, its items blank: by its
-    // tokens, as a body's length changes how many blanks it is, and a
-    // comment is none.
-    let scripts = section(|written| {
-        for (script, outline) in program.scripts().iter().zip(&outlines.scripts) {
-            write!(written, "{:?}|{:?}|", script.source(), script.namespace())?;
-            written.0.update(outline.tokens);
-        }
-        Ok(())
-    })?;
-    // What every macro lookup reads (#1730), and the `IndexMut` bodies,
-    // which a body's lowering reads with their places: at those places.
-    let macros = section(|written| program.macros().write_interface(written))?;
+    // The `IndexMut` bodies, which a body's lowering reads with their
+    // places: at those places.
     let index_mut = section(|written| write!(written, "{:?}", models.index_mut))?;
     Some(
         Parts::new()
@@ -849,10 +870,7 @@ fn every(
             .with(Input::Options, options)
             .with(Input::RegistryFacades, facades)
             .with(Input::NativeOutline, outline)
-            .with(Input::SourceIdentities, identities)
             .with(Input::Crates, crates)
-            .with(Input::Scripts, scripts)
-            .with(Input::MacroLookup, macros)
             .with(Input::IndexMut, index_mut),
     )
 }
@@ -1249,6 +1267,7 @@ impl<'p> Declarations<'p> {
                 writes: Vec::new(),
             });
         }
+        let sources = super::naming::source_names(program);
         for definition in program.macros().definitions() {
             let span = definition.span();
             let outline = outlines.sources.get(definition.source().index());
@@ -1264,7 +1283,11 @@ impl<'p> Declarations<'p> {
                     "{}|",
                     program.source().identity_at(definition.source())
                 )?;
-                program.macros().write_definition(definition, written)?;
+                program.macros().write_definition(
+                    definition,
+                    |source| &sources[source.index()],
+                    written,
+                )?;
                 write!(written, "{}|{text}", text.len())
             })?;
             // A call expands it in its own module: what it writes may name

@@ -23,8 +23,6 @@ pub(super) enum Input {
     Level,
     /// Which part of its source the result is.
     Part,
-    /// The source's place in the program.
-    Index,
     /// The function or method a reading reads.
     Item,
     /// What a reading reads the body for.
@@ -39,11 +37,10 @@ pub(super) enum Input {
     RegistryFacades,
     /// What no name reaches of the native surface's outline.
     NativeOutline,
-    /// Which source each index of the program is.
-    SourceIdentities,
     /// The program's package, std traits, entry crate and crates.
     Crates,
-    /// Each source's statements outside its items.
+    /// The source's own statements outside its items, and the module it
+    /// is.
     Scripts,
     /// What every macro lookup reads: the recursion limit and each
     /// module's parent.
@@ -91,7 +88,6 @@ impl fmt::Display for Input {
             Self::Outline => "its part's text outside its bodies",
             Self::Level => "the optimization level",
             Self::Part => "which part it is",
-            Self::Index => "its source's place in the program",
             Self::Item => "its item",
             Self::Purpose => "what it is read for",
             Self::BodyCalls => "the instances its calls take",
@@ -99,9 +95,8 @@ impl fmt::Display for Input {
             Self::Options => "the compiler's options",
             Self::RegistryFacades => "the registry crates' facades",
             Self::NativeOutline => "the native outline no name reaches",
-            Self::SourceIdentities => "which source each index is",
             Self::Crates => "the program's package and crates",
-            Self::Scripts => "the sources' statements outside items",
+            Self::Scripts => "its statements outside items or its module",
             Self::MacroLookup => "what macro lookups read",
             Self::IndexMut => "the IndexMut bodies",
             Self::UnownedCalls => "the calls of no program body",

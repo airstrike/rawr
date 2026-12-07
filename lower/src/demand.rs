@@ -346,6 +346,26 @@ pub(super) struct Read {
     next: Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)>,
 }
 
+impl Read {
+    /// Its settled native uses, whose sources a kept read's reuse rewrites
+    /// (`rebase::Rebased`).
+    pub(super) fn uses_mut(&mut self) -> &mut Vec<ImportedUse> {
+        &mut self.uses
+    }
+
+    /// Its settled native uses.
+    pub(super) fn uses(&self) -> &[ImportedUse] {
+        &self.uses
+    }
+
+    /// The types it settles the templates it reaches at.
+    pub(super) fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.next
+            .iter()
+            .flat_map(|(_, fixed)| fixed.iter().map(|(_, ty)| ty))
+    }
+}
+
 /// Each template `calls` and the script impls `impl_uses` reach, at the
 /// types they settle: a script impl by its functions' keys, never its
 /// place in the program.

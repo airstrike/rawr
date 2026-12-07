@@ -12,6 +12,13 @@ use rawr_runtime::{host, Engine};
 /// (`validate_parameters`), and which it clones, formats, passes to native
 /// code and binds in a pattern, each of which holds the schema too.
 fn snapshot(screen: &str) -> crate::snapshot::Snapshot {
+    package(screen, None)
+}
+
+/// The package of `snapshot`, with one more module, `added`, declared
+/// first in the root when there is one, which the loader places before
+/// the others.
+fn package(screen: &str, added: Option<&str>) -> crate::snapshot::Snapshot {
     let root = std::path::Path::new("/reveal-fixture");
     let entry = root.join("src/main.rs");
     let widget = "// rawr\npub struct State { pub count: i64 }\n\
@@ -26,9 +33,16 @@ fn snapshot(screen: &str) -> crate::snapshot::Snapshot {
     let main = "// rawr\nmod reader;\nmod screen;\nmod widget;\n\
         pub fn main() { let mut state = screen::State::new(); state.tick(); \
         reader::read(&state); widget::count(&widget::State { count: 1 }); }\n";
+    let main = match added {
+        Some(_) => main.replacen("mod reader;", "mod added;\nmod reader;", 1),
+        None => main.to_owned(),
+    };
+    let added = added.map(|text| (root.join("src/added.rs"), text.into()));
     crate::snapshot::Snapshot::new(
         entry.clone(),
-        vec![
+        added
+            .into_iter()
+            .chain([
             (
                 root.join("Cargo.toml"),
                 "[package]\nname = \"reveal\"\n[dependencies]\nnative = { path = \"native\" }\n"
@@ -38,7 +52,8 @@ fn snapshot(screen: &str) -> crate::snapshot::Snapshot {
             (root.join("src/screen.rs"), screen.into()),
             (root.join("src/widget.rs"), widget.into()),
             (root.join("src/reader.rs"), reader.into()),
-        ],
+            ])
+            .collect(),
     )
     .unwrap()
 }
@@ -530,4 +545,156 @@ fn an_interface_finished_from_what_the_rounds_kept_equals_a_fresh_one() {
         ),
         rebuilt
     );
+}
+
+/// What each source's kept results read of `snapshot`'s program.
+fn keys(snapshot: &crate::snapshot::Snapshot) -> rawr_lower::fixtures::Keys {
+    let engine = compiler();
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    rawr_lower::fixtures::Keys::of(&engine, &program)
+}
+
+/// A module opened before the others moves each one's place in the
+/// program, not what any reads: each source but the root, whose text
+/// declares the module, keeps what its lowering, its bodies' readings
+/// and its templates' demand reads read (D1167.3, D1167.4, #2698).
+#[test]
+fn a_module_opened_before_the_others_keeps_what_each_other_source_reads() {
+    let added = "// rawr\npub fn helper() -> i64 { 3 }\n";
+    let changed = keys(&snapshot(SCREEN)).changed(&keys(&package(SCREEN, Some(added))));
+    let changed = changed
+        .into_iter()
+        .filter(|(identity, _)| !identity.ends_with("main.rs"))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// A body edit changes what only its own source's results read: each
+/// other source keeps its lowering's, its readings' and its demand reads'
+/// keys (D1167.2, #2698).
+#[test]
+fn a_body_edit_keeps_what_each_other_source_reads() {
+    let saved = SCREEN.replace("self.ticks + 1", "self.ticks + 2");
+    let changed = keys(&snapshot(SCREEN)).changed(&keys(&snapshot(&saved)));
+    assert_eq!(
+        changed.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["/reveal-fixture/src/screen.rs"],
+        "{changed:#?}"
+    );
+}
+
+/// A reveal that reuses what the one before read, across a module opened
+/// before the others and closed again, finds what a fresh one does: its
+/// readings' ids are rebased to the sources' new places (D1167.4,
+/// D1167.7).
+#[test]
+fn a_reveal_across_an_opened_module_finds_what_a_fresh_one_does() {
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    let added = "// rawr\npub fn helper() -> i64 { 3 }\n";
+    for snapshot in [
+        snapshot(SCREEN),
+        package(SCREEN, Some(added)),
+        snapshot(SCREEN),
+    ] {
+        assert_eq!(
+            revealed(&engine, Some(&mut kept), &snapshot),
+            revealed(&compiler(), None, &snapshot)
+        );
+    }
+}
+
+/// A runner's owner, as a runner's compiles have.
+fn resident() -> crate::import::resident::Owner {
+    use crate::import::runner::account;
+    crate::import::resident::Owner::new(
+        compiler(),
+        account::Native::transform(account::fixtures::carrier()),
+    )
+}
+
+/// A three-source package, its entry `main` and its modules `model` and
+/// `view`, with `added` too, declared first, when there is one.
+fn opened_package(model: &str, added: Option<&str>) -> crate::snapshot::Snapshot {
+    let root = std::path::Path::new("/opened");
+    let entry = root.join("src/main.rs");
+    let main = format!(
+        "// rawr\n{}mod model;\nmod view;\n\
+         fn main() {{\n    println!(\"{{}}\", view::shown(model::value()));\n}}\n",
+        if added.is_some() { "mod added;\n" } else { "" }
+    );
+    let view = "// rawr\npub fn shown(value: i64) -> String { format!(\"{value} \") }\n";
+    let added = added.map(|text| (root.join("src/added.rs"), text.into()));
+    crate::snapshot::Snapshot::new(
+        entry.clone(),
+        added
+            .into_iter()
+            .chain([
+                (
+                    root.join("Cargo.toml"),
+                    "[package]\nname = \"opened\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+                        .into(),
+                ),
+                (entry, main.into()),
+                (root.join("src/model.rs"), model.into()),
+                (root.join("src/view.rs"), view.into()),
+            ])
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// The program `owner`'s compile of `snapshot` lent `cache` makes, written
+/// out.
+fn compiled(
+    owner: &crate::import::resident::Owner,
+    cache: &mut crate::import::resident::Cache,
+    snapshot: &crate::snapshot::Snapshot,
+) -> String {
+    let crate::import::resident::Outcome::Compiled(compiled) = owner
+        .compile_resident(snapshot, cache)
+        .unwrap_or_else(|error| panic!("the program compiles: {error}"))
+    else {
+        panic!("a program with no native requirement needs no preparation");
+    };
+    let (candidate, ..) = compiled.into_parts();
+    let (_, ast) = candidate.with_top_level();
+    format!("{ast:?}")
+}
+
+/// A module opened before the others, then a body edit, then the module
+/// closed again: each compile that reuses what the one before kept, its
+/// lowerings' native uses rebased to the sources' new places, makes the
+/// program a fresh compile makes (D1167.4, D1167.7, #2698).
+#[test]
+fn a_compile_that_reuses_lowerings_across_an_opened_module_equals_a_fresh_one() {
+    let owner = resident();
+    let mut cache = crate::import::resident::Cache::new();
+    let model = "// rawr\npub fn value() -> i64 { 41 }\n";
+    let added = "// rawr\npub fn helper() -> i64 { 3 }\n";
+    let edited = "// rawr\npub fn value() -> i64 { 41 + 1 }\n";
+    for snapshot in [
+        opened_package(model, None),
+        opened_package(model, Some(added)),
+        opened_package(edited, Some(added)),
+        opened_package(edited, None),
+    ] {
+        assert_eq!(
+            compiled(&owner, &mut cache, &snapshot),
+            compiled(
+                &resident(),
+                &mut crate::import::resident::Cache::new(),
+                &snapshot
+            )
+        );
+    }
 }

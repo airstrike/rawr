@@ -126,6 +126,8 @@ mod proof;
 #[cfg(feature = "rust-import")]
 mod provided;
 mod range;
+#[cfg(feature = "rust-import")]
+mod rebase;
 mod relocate;
 mod scope;
 mod sequence;
