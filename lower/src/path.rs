@@ -2357,11 +2357,8 @@ impl<'a> Parser<'a> {
         // its own (`parse_number_method`).
         // A trait function an impl the program sees gives the type
         // (`u8::hash_slice` of std's `Hash` impl) is that impl's.
-        let impl_function = owner_id(&builtin).is_some_and(|owner| {
-            self.models
-                .trait_methods
-                .contains_key(&(owner, member.clone()))
-        });
+        let impl_function = owner_id(&builtin)
+            .is_some_and(|owner| self.models.trait_functions(owner, &member).is_some());
         if (!matches!(builtin, Ty::Int(_) | Ty::Float(_))
             || !matches!(self.peek(), Token::LeftParen | Token::Unit)
             || std_method::inherent(&builtin, &member).is_none())
@@ -2719,7 +2716,7 @@ impl<'a> Parser<'a> {
         // A crate trait's function without `self` for this type: its own
         // impl's, else a blanket impl's whose where-clauses hold for it.
         let implemented = owner
-            .and_then(|id| self.models.trait_methods.get(&(id, member.clone())))
+            .and_then(|id| self.models.trait_functions(id, &member))
             .and_then(|definitions| definitions.first())
             .cloned();
         let definition = match implemented {

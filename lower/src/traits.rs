@@ -717,16 +717,15 @@ impl<'a> Parser<'a> {
     ) -> Option<method::Definition> {
         if let Some((default_owner, trait_name)) = &self.default_trait
             && *default_owner == owner
-            && let Some(definition) = self
-                .models
-                .trait_methods
-                .get(&(owner, member.into()))
-                .and_then(|definitions| {
-                    definitions.iter().find(|definition| {
-                        definition.trait_name() == Some(trait_name)
-                            && instance_text(definition.trait_arguments()) == self.impl_instance
+            && let Some(definition) =
+                self.models
+                    .trait_functions(owner, member)
+                    .and_then(|definitions| {
+                        definitions.iter().find(|definition| {
+                            definition.trait_name() == Some(trait_name)
+                                && instance_text(definition.trait_arguments()) == self.impl_instance
+                        })
                     })
-                })
         {
             return Some(definition.clone());
         }
@@ -734,7 +733,7 @@ impl<'a> Parser<'a> {
         // an inherent function of the owner.
         if let Some((default_owner, trait_name)) = &self.default_trait
             && *default_owner == owner
-            && let Some(definitions) = self.models.trait_methods.get(&(owner, member.into()))
+            && let Some(definitions) = self.models.trait_functions(owner, member)
             && let Some(definition) =
                 supertraits(&self.models, trait_name)
                     .iter()
@@ -781,8 +780,7 @@ impl<'a> Parser<'a> {
     ) -> Option<&method::Definition> {
         let mut scoped = self
             .models
-            .trait_methods
-            .get(&(owner, member.into()))?
+            .trait_functions(owner, member)?
             .iter()
             .filter(|definition| self.trait_in_scope(definition));
         let definition = scoped.next()?;
@@ -811,8 +809,7 @@ impl<'a> Parser<'a> {
         };
         let scoped = self
             .models
-            .trait_methods
-            .get(&(owner, member.into()))?
+            .trait_functions(owner, member)?
             .iter()
             .filter(|definition| self.trait_in_scope(definition))
             .filter(|definition| {
@@ -881,8 +878,7 @@ impl<'a> Parser<'a> {
             return found;
         };
         self.models
-            .trait_methods
-            .get(&(owner, member.into()))
+            .trait_functions(owner, member)
             .and_then(|definitions| {
                 definitions
                     .iter()
@@ -908,11 +904,7 @@ impl<'a> Parser<'a> {
         member: &str,
         self_ty: &Ty,
     ) -> Option<method::Definition> {
-        let definitions = self
-            .models
-            .trait_methods
-            .get(&(owner, member.into()))?
-            .clone();
+        let definitions = self.models.trait_functions(owner, member)?.to_vec();
         let selves = definitions
             .iter()
             .map(|definition| impl_self_ty(definition, &BTreeMap::new()).name(&self.models))
@@ -937,11 +929,7 @@ impl<'a> Parser<'a> {
         member: &str,
         receiver: &Ty,
     ) -> Option<method::Definition> {
-        let definitions = self
-            .models
-            .trait_methods
-            .get(&(owner, member.into()))?
-            .clone();
+        let definitions = self.models.trait_functions(owner, member)?.to_vec();
         if !for_references(&definitions) {
             return None;
         }
@@ -1132,9 +1120,7 @@ impl<'a> Parser<'a> {
         }
         let definitions = self
             .models
-            .trait_methods
-            .iter()
-            .filter(|((id, _), _)| *id == owner)
+            .trait_functions_of(owner)
             .flat_map(|(_, definitions)| definitions)
             .filter(|definition| {
                 definition
@@ -1230,7 +1216,7 @@ impl<'a> Parser<'a> {
         {
             return None;
         }
-        let definitions = self.models.trait_methods.get(&(owner, member.into()))?;
+        let definitions = self.models.trait_functions(owner, member)?;
         if definitions
             .iter()
             .any(|definition| self.trait_in_scope(definition))
@@ -1384,7 +1370,7 @@ impl<'a> Parser<'a> {
         owner: type_def::Id,
         member: &str,
     ) -> Option<(ImmutableString, item::Function)> {
-        let definitions = self.models.trait_methods.get(&(owner, member.into()))?;
+        let definitions = self.models.trait_functions(owner, member)?;
         let trait_name = definitions.first()?.trait_name()?;
         if definitions.len() < 2
             || definitions
@@ -1446,9 +1432,8 @@ impl<'a> Parser<'a> {
         let owner = type_def::Id::builtin(rawr_resolve::BLANKET_OWNER);
         let Some(definitions) = self
             .models
-            .trait_methods
-            .get(&(owner, member.into()))
-            .cloned()
+            .trait_functions(owner, member)
+            .map(<[_]>::to_vec)
         else {
             return Vec::new();
         };
@@ -1472,9 +1457,7 @@ impl<'a> Parser<'a> {
         }
         let definitions = self
             .models
-            .trait_methods
-            .iter()
-            .filter(|((id, _), _)| *id == owner)
+            .trait_functions_of(owner)
             .flat_map(|(_, definitions)| definitions)
             .filter(|definition| {
                 definition
@@ -2546,10 +2529,7 @@ impl<'a> Parser<'a> {
         }
         owner_id(&receiver).is_some_and(|id| {
             self.models.method(id, member).is_some()
-                || self
-                    .models
-                    .trait_methods
-                    .contains_key(&(id, member.clone()))
+                || self.models.trait_functions(id, member).is_some()
         })
     }
 }

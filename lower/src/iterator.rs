@@ -807,15 +807,13 @@ impl Parser<'_> {
     fn next_method(&mut self) -> (String, Vec<origin::Fragment>) {
         let implemented = self
             .models
-            .trait_methods
-            .iter()
-            .any(|((_, name), definitions)| {
-                name.as_str() == "next"
-                    && definitions.iter().any(|definition| {
-                        definition
-                            .trait_name()
-                            .is_some_and(|name| name == "Iterator")
-                    })
+            .trait_functions_named("next")
+            .any(|(_, definitions)| {
+                definitions.iter().any(|definition| {
+                    definition
+                        .trait_name()
+                        .is_some_and(|name| name == "Iterator")
+                })
             });
         if implemented {
             return (trait_dispatcher_name("Iterator", "next"), Vec::new());

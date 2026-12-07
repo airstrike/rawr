@@ -815,9 +815,8 @@ impl Parser<'_> {
             let referent_impl = matches!(ty, Ty::Reference { .. })
                 && super::owner_id(&self.unreferenced(ty)).is_some_and(|owner| {
                     self.models
-                        .trait_methods
-                        .get(&(owner, name.as_str().into()))
-                        .is_some_and(|definitions| super::traits::for_references(definitions))
+                        .trait_functions(owner, name.as_str())
+                        .is_some_and(super::traits::for_references)
                 });
             let Some(declaring) = self.declaring_bound(generic, name, text) else {
                 continue;

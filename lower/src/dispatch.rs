@@ -175,26 +175,22 @@ pub(super) fn write_trait_dispatchers(
                 continue;
             }
             let mut blanket = None;
-            for ((owner, _), definitions) in models
-                .trait_methods
-                .iter()
-                .filter(|((_, name), _)| *name == function.name.text)
-            {
+            for (owner, definitions) in models.trait_functions_named(&function.name.text) {
                 let implemented = definitions
                     .iter()
                     .filter(|definition| definition.trait_name() == Some(trait_name))
                     .collect::<Vec<_>>();
                 let owner_arms = arms
                     .iter()
-                    .filter(|arm| arm.of(trait_name, &function.name.text, None, &owner_key(*owner)))
+                    .filter(|arm| arm.of(trait_name, &function.name.text, None, &owner_key(owner)))
                     .collect::<Vec<_>>();
                 if !owner_arms.is_empty() {
-                    write_keyed(&mut text, *owner, &object_key, &owner_arms, &passed);
+                    write_keyed(&mut text, owner, &object_key, &owner_arms, &passed);
                 }
                 if self_types(models, implemented.iter().copied()) > 1
                     && owner.builtin_code() != Some(rawr_resolve::BLANKET_OWNER)
                 {
-                    write_untold(&mut text, *owner, trait_name, &function.name.text);
+                    write_untold(&mut text, owner, trait_name, &function.name.text);
                     continue;
                 }
                 for definition in implemented {
@@ -205,7 +201,7 @@ pub(super) fn write_trait_dispatchers(
                     let _ = writeln!(
                         text,
                         "if __rawr_type == {} {{ return self.{}({}); }}",
-                        owner_key(*owner),
+                        owner_key(owner),
                         method_name(definition),
                         unknown_witnesses(&passed, definition, models)
                     );
@@ -380,14 +376,15 @@ fn unreached(
         && function.receiver.is_some()
         && declared.generics.is_empty()
         && !builtin
-        && !models.trait_methods.iter().any(|((_, name), definitions)| {
-            *name == function.name.text
-                && definitions.iter().any(|definition| {
+        && !models
+            .trait_functions_named(&function.name.text)
+            .any(|(_, definitions)| {
+                definitions.iter().any(|definition| {
                     definition
                         .trait_name()
                         .is_some_and(|name| name == trait_name)
                 })
-        })
+            })
 }
 
 /// What a dispatcher gives for a std trait method that only borrows its
@@ -438,14 +435,12 @@ pub(super) fn write_instance_dispatchers(
         .cloned()
         .unwrap_or_default();
     let definitions = models
-        .trait_methods
-        .iter()
-        .filter(|((_, name), _)| *name == function.name.text)
-        .flat_map(|((owner, _), definitions)| {
+        .trait_functions_named(&function.name.text)
+        .flat_map(|(owner, definitions)| {
             definitions
                 .iter()
                 .filter(|definition| definition.trait_name() == Some(trait_name))
-                .map(move |definition| (*owner, definition))
+                .map(move |definition| (owner, definition))
         })
         .collect::<Vec<_>>();
     let instance_texts = instances
@@ -812,9 +807,7 @@ pub(super) fn write_static_dispatcher(
         // before the arms by runtime type.
         if declared.generics.is_empty() {
             for definition in models
-                .trait_methods
-                .iter()
-                .filter(|((_, name), _)| *name == function.name.text)
+                .trait_functions_named(&function.name.text)
                 .flat_map(|(_, definitions)| definitions)
                 .filter(|definition| definition.trait_name() == Some(trait_name))
             {
@@ -837,11 +830,7 @@ pub(super) fn write_static_dispatcher(
         // The fallback first tries each impl whose arguments the call's
         // arguments' runtime types name, then each impl by witness alone.
         if fallback {
-            for ((owner, _), definitions) in models
-                .trait_methods
-                .iter()
-                .filter(|((_, name), _)| *name == function.name.text)
-            {
+            for (owner, definitions) in models.trait_functions_named(&function.name.text) {
                 for definition in definitions
                     .iter()
                     .filter(|definition| definition.trait_name() == Some(trait_name))
@@ -866,7 +855,7 @@ pub(super) fn write_static_dispatcher(
                         let _ = writeln!(
                             text,
                             "if __rawr_witness == {}{conditions} {{ return {}({parameters}); }}",
-                            owner_key(*owner),
+                            owner_key(owner),
                             method_name(definition)
                         );
                     }
@@ -889,11 +878,7 @@ pub(super) fn write_static_dispatcher(
                 );
             }
         }
-        for ((owner, _), definitions) in models
-            .trait_methods
-            .iter()
-            .filter(|((_, name), _)| *name == function.name.text)
-        {
+        for (owner, definitions) in models.trait_functions_named(&function.name.text) {
             for definition in definitions
                 .iter()
                 .filter(|definition| definition.trait_name() == Some(trait_name))
@@ -908,7 +893,7 @@ pub(super) fn write_static_dispatcher(
                 let _ = writeln!(
                     text,
                     "if __rawr_witness == {} {{ return {}({parameters}); }}",
-                    owner_key(*owner),
+                    owner_key(owner),
                     method_name(definition)
                 );
             }

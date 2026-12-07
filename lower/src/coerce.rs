@@ -1442,8 +1442,7 @@ impl<'a> Parser<'a> {
             for function in declared.functions.iter() {
                 let Some(method) = self
                     .models
-                    .trait_methods
-                    .get(&(*id, function.name.text.clone()))
+                    .trait_functions(*id, &function.name.text)
                     .and_then(|methods| {
                         methods
                             .iter()
@@ -1522,8 +1521,7 @@ impl<'a> Parser<'a> {
                     .enumerate()
                     .filter(|(_, function)| {
                         self.models
-                            .trait_methods
-                            .get(&(*id, function.name.text.clone()))
+                            .trait_functions(*id, &function.name.text)
                             .is_some_and(|methods| {
                                 methods.iter().any(|method| {
                                     method.trait_name() == Some(&trait_name)

@@ -361,8 +361,7 @@ impl Parser<'_> {
     ) -> Vec<method::Definition> {
         let definitions = self
             .models
-            .trait_methods
-            .get(&(owner, reached.function.clone()))
+            .trait_functions(owner, &reached.function)
             .into_iter()
             .flatten()
             .filter(|definition| definition.trait_name() == Some(&reached.trait_name))
@@ -540,10 +539,7 @@ impl Parser<'_> {
         names: impl Fn(&str) -> bool,
     ) -> BTreeMap<ImmutableString, Vec<method::Definition>> {
         let mut by_name = BTreeMap::<ImmutableString, Vec<method::Definition>>::new();
-        for ((of, function), definitions) in &self.models.trait_methods {
-            if *of != owner {
-                continue;
-            }
+        for (function, definitions) in self.models.trait_functions_of(owner) {
             for definition in definitions {
                 if definition
                     .trait_name()

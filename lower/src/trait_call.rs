@@ -182,8 +182,7 @@ impl<'a> Parser<'a> {
         let owner = owner_id(&resolved)?;
         let definitions = self
             .models
-            .trait_methods
-            .get(&(owner, function.name.text.clone()))?
+            .trait_functions(owner, &function.name.text)?
             .iter()
             .filter(|definition| definition.trait_name() == Some(trait_name))
             .cloned()
@@ -1197,8 +1196,7 @@ impl<'a> Parser<'a> {
                 let trait_name = trait_path.rsplit("::").next().unwrap_or(trait_path);
                 let definition = self
                     .models
-                    .trait_methods
-                    .get(&(*id, member.clone()))?
+                    .trait_functions(*id, member)?
                     .iter()
                     .find(|method| {
                         method.receiver().is_none()
@@ -2035,8 +2033,7 @@ impl<'a> Parser<'a> {
             .and_then(|owner| {
                 let definitions = self
                     .models
-                    .trait_methods
-                    .get(&(owner, function.name.text.clone()))?
+                    .trait_functions(owner, &function.name.text)?
                     .iter()
                     .filter(|definition| definition.trait_name() == Some(trait_name))
                     .cloned()

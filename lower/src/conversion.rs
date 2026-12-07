@@ -117,9 +117,7 @@ impl<'a> Parser<'a> {
     pub(super) fn program_try_froms(&mut self) -> Vec<(method::Definition, Ty, Ty)> {
         let definitions = self
             .models
-            .trait_methods
-            .iter()
-            .filter(|((_, member), _)| member.as_str() == "try_from")
+            .trait_functions_named("try_from")
             .flat_map(|(_, definitions)| definitions.iter())
             .filter(|definition| {
                 definition

@@ -168,8 +168,10 @@ pub(super) struct Tables {
     /// Each type's `impl From<T>` functions, by the type converted to.
     pub(super) conversions: BTreeMap<type_def::Id, Vec<method::Definition>>,
     /// Functions of `impl Trait for Owner` blocks (and the trait defaults
-    /// each such impl receives), by owner and function name.
-    pub(super) trait_methods: BTreeMap<(type_def::Id, ImmutableString), Vec<method::Definition>>,
+    /// each such impl receives), by owner and function name, which a
+    /// lowering looks up through `trait_functions` and its kin, each a
+    /// read of the kept result being made (#2698).
+    trait_methods: BTreeMap<(type_def::Id, ImmutableString), Vec<method::Definition>>,
     /// The crate's trait declarations by name, with their sources.
     pub(super) traits: BTreeMap<ImmutableString, (rawr_runtime::program::source::Id, item::Trait)>,
     /// The std type names the program reads through glob imports, which
@@ -1610,10 +1612,173 @@ impl Models {
         {
             return Some(inherent);
         }
-        match self.trait_methods.get(&(owner, name.into()))?.as_slice() {
+        match self.trait_functions(owner, name)? {
             [single] => Some(single),
             _ => None,
         }
+    }
+
+    /// The functions `name` of `owner`'s trait impls, and the trait
+    /// defaults each receives, in the order of their ids: a read of the
+    /// kept result being made (`kept::Read::TraitFunctions`), as an
+    /// operator, a loop or native code calls one without writing its name.
+    pub(super) fn trait_functions(
+        &self,
+        owner: type_def::Id,
+        name: &str,
+    ) -> Option<&[method::Definition]> {
+        #[cfg(feature = "rust-import")]
+        super::kept::Asking::trait_functions(
+            || super::kept::TraitFunctions::Of {
+                owner,
+                name: name.into(),
+            },
+            |asked| self.trait_functions_found(asked),
+        );
+        self.trait_methods
+            .get(&(owner, name.into()))
+            .map(Vec::as_slice)
+    }
+
+    /// Each type's trait impls' functions `name`, by the type: a read of
+    /// the kept result being made, as `trait_functions` is.
+    pub(super) fn trait_functions_named<'m>(
+        &'m self,
+        name: &'m str,
+    ) -> impl Iterator<Item = (type_def::Id, &'m [method::Definition])> + 'm {
+        #[cfg(feature = "rust-import")]
+        super::kept::Asking::trait_functions(
+            || super::kept::TraitFunctions::Named { name: name.into() },
+            |asked| self.trait_functions_found(asked),
+        );
+        self.named_trait_functions(name)
+    }
+
+    /// The trait impl's function keyed `key`: a read of the kept result
+    /// being made, as `trait_functions` is.
+    pub(super) fn trait_function_keyed(
+        &self,
+        key: &rawr_runtime::item::Key,
+    ) -> Option<&method::Definition> {
+        #[cfg(feature = "rust-import")]
+        super::kept::Asking::trait_functions(
+            || super::kept::TraitFunctions::Keyed { key: key.clone() },
+            |asked| self.trait_functions_found(asked),
+        );
+        self.keyed_trait_function(key)
+    }
+
+    /// Each function of `owner`'s trait impls, by its name: the set of
+    /// them, which a dispatcher of a trait object or a lookup by the type
+    /// alone reads, a read of the kept result being made, as
+    /// `trait_functions` is.
+    pub(super) fn trait_functions_of(
+        &self,
+        owner: type_def::Id,
+    ) -> impl Iterator<Item = (&ImmutableString, &[method::Definition])> {
+        #[cfg(feature = "rust-import")]
+        super::kept::Asking::trait_functions(
+            || super::kept::TraitFunctions::Owned { owner },
+            |asked| self.trait_functions_found(asked),
+        );
+        self.owned_trait_functions(owner)
+    }
+
+    fn owned_trait_functions(
+        &self,
+        owner: type_def::Id,
+    ) -> impl Iterator<Item = (&ImmutableString, &[method::Definition])> {
+        let from = (owner, ImmutableString::new());
+        self.trait_methods
+            .range(from..)
+            .take_while(move |((of, _), _)| *of == owner)
+            .map(|((_, name), definitions)| (name, definitions.as_slice()))
+    }
+
+    fn named_trait_functions<'m>(
+        &'m self,
+        name: &'m str,
+    ) -> impl Iterator<Item = (type_def::Id, &'m [method::Definition])> + 'm {
+        self.trait_methods
+            .iter()
+            .filter(move |((_, named), _)| named.as_str() == name)
+            .map(|((owner, _), definitions)| (*owner, definitions.as_slice()))
+    }
+
+    fn keyed_trait_function(&self, key: &rawr_runtime::item::Key) -> Option<&method::Definition> {
+        self.trait_methods
+            .values()
+            .flatten()
+            .find(|definition| definition.key() == key)
+    }
+
+    /// The digest of the trait impls' functions `asked` names as they are
+    /// now, what a kept result that looked them up read; `None` when there
+    /// are none. An instance is none of them: a kept result reads the
+    /// instances it looked up apart (`Instances::looked`, D1166.3). Each is
+    /// written by its owner, its key, its trait and its signature, whose
+    /// places are its item's (Phase 12), never its body.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn trait_functions_found(
+        &self,
+        asked: &super::kept::TraitFunctions,
+    ) -> Option<[u8; 32]> {
+        use super::kept::TraitFunctions;
+        use sha2::Digest as _;
+        let found: Vec<(type_def::Id, &method::Definition)> = match asked {
+            TraitFunctions::Of { owner, name } => self
+                .trait_methods
+                .get(&(*owner, name.clone()))
+                .into_iter()
+                .flatten()
+                .map(|definition| (*owner, definition))
+                .collect(),
+            TraitFunctions::Owned { owner } => self
+                .owned_trait_functions(*owner)
+                .flat_map(|(_, definitions)| {
+                    definitions
+                        .iter()
+                        .map(move |definition| (*owner, definition))
+                })
+                .collect(),
+            TraitFunctions::Named { name } => self
+                .named_trait_functions(name)
+                .flat_map(|(owner, definitions)| {
+                    definitions
+                        .iter()
+                        .map(move |definition| (owner, definition))
+                })
+                .collect(),
+            TraitFunctions::Keyed { key } => self
+                .keyed_trait_function(key)
+                .map(|definition| (definition.owner(), definition))
+                .into_iter()
+                .collect(),
+        };
+        let mut digest = sha2::Sha256::new();
+        let mut any = false;
+        for (owner, definition) in found {
+            if self.instances.types.contains_key(definition.key()) {
+                continue;
+            }
+            any = true;
+            let written = rawr_runtime::item::unnumbered(|| {
+                format!(
+                    "{owner:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|",
+                    definition.key(),
+                    definition.trait_name(),
+                    definition.trait_default(),
+                    definition.trait_arguments(),
+                    definition.receiver(),
+                    definition.generics(),
+                    definition.parameters(),
+                    definition.output(),
+                )
+            });
+            digest.update((written.len() as u64).to_le_bytes());
+            digest.update(written.as_bytes());
+        }
+        any.then(|| digest.finalize().into())
     }
 
     /// The program's `From<S> for target` impls, which `s.into()` into
@@ -1719,7 +1884,7 @@ impl Models {
     pub(super) fn runs(&self, name: &str) -> bool {
         let runs = self.std_traits.contains(name);
         #[cfg(feature = "rust-import")]
-        super::kept::StdTraits::asked(name, runs);
+        super::kept::Asking::std_trait(name, runs);
         runs
     }
 
@@ -1745,7 +1910,7 @@ impl Models {
     ) -> impl Iterator<Item = &'m method::Definition> + use<'m, 't> {
         let comparison = rawr_runtime::capability::Kind::from_derive(trait_name).is_some();
         self.runs(trait_name)
-            .then(|| self.trait_methods.get(&(owner, name.into())))
+            .then(|| self.trait_functions(owner, name))
             .flatten()
             .into_iter()
             .flatten()
@@ -1766,8 +1931,7 @@ impl Models {
         trait_name: &'t str,
         name: &str,
     ) -> impl Iterator<Item = &'m method::Definition> + use<'m, 't> {
-        self.trait_methods
-            .get(&(owner, name.into()))
+        self.trait_functions(owner, name)
             .into_iter()
             .flatten()
             .filter(move |definition| {

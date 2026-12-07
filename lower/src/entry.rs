@@ -609,7 +609,7 @@ fn lower_part(
         // What this part reads outside the program is kept with it, what it
         // asks of the std traits the runtime runs among it.
         let mut reads = Vec::new();
-        let asking = kept::StdTraits::begin();
+        let asking = kept::Asking::begin();
         // The part's text but its bodies', which each body's key writes
         // with its own text (D1152.2).
         // A script's part is its one body, its source's whole text, which
@@ -675,7 +675,7 @@ fn lower_part(
             let mut own_uses = Vec::new();
             let mut own_dependencies = BTreeSet::new();
             let mut own_reads = Vec::new();
-            let body_asking = kept::StdTraits::begin();
+            let body_asking = kept::Asking::begin();
             let lowered = lower_body(
                 unit,
                 *body,

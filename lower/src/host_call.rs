@@ -2625,8 +2625,7 @@ impl<'a> Parser<'a> {
     pub(super) fn source_inherent(&self, ty: &Ty, member: &str) -> bool {
         owner_id(ty).is_some_and(|owner| {
             self.models
-                .trait_methods
-                .get(&(owner, member.into()))
+                .trait_functions(owner, member)
                 .is_some_and(|definitions| {
                     definitions.iter().any(|definition| {
                         definition
@@ -2670,8 +2669,7 @@ impl<'a> Parser<'a> {
         member: &str,
     ) -> Option<method::Definition> {
         self.models
-            .trait_methods
-            .get(&(owner, member.into()))?
+            .trait_functions(owner, member)?
             .iter()
             .find(|definition| {
                 definition

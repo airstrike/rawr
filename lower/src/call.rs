@@ -1090,8 +1090,9 @@ impl<'a> Parser<'a> {
             .models
             .methods
             .values()
-            .chain(self.models.trait_methods.values().flatten())
-            .find(|definition| definition.receiver().is_none() && definition.key() == &*key)
+            .find(|definition| definition.key() == &*key)
+            .or_else(|| self.models.trait_function_keyed(&key))
+            .filter(|definition| definition.receiver().is_none())
             .cloned()
         {
             // So does an associated one, as a hand-written `Default`'s

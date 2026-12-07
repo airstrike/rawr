@@ -1089,8 +1089,7 @@ impl Parser<'_> {
             }
             let call = self
                 .models
-                .trait_methods
-                .get(&(*id, ImmutableString::from(function)))?
+                .trait_functions(*id, function)?
                 .iter()
                 .find(|definition| {
                     definition
@@ -1632,10 +1631,7 @@ impl Parser<'_> {
     /// reads the fields is reused only while it finds the same (#1885).
     pub(super) fn own_member(&mut self, id: type_def::Id, member: &str) -> bool {
         self.models.method(id, member).is_some()
-            || self
-                .models
-                .trait_methods
-                .contains_key(&(id, ImmutableString::from(member)))
+            || self.models.trait_functions(id, member).is_some()
             || match self.models.definition(id) {
                 Nominal::Struct { definition, item } => {
                     let found = item.fields.iter().any(|field| field.name.text == member);

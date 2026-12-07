@@ -1001,12 +1001,8 @@ pub(super) fn parse_postfix_steps<'a>(
             && matches!(binding.kind, BindingKind::Local | BindingKind::Invocation)
             && std_method::inherent(&builtin, &member)
                 .is_some_and(|found| found.mode == receiver::Mode::Mutable)
-            && !owner_id(&builtin).is_some_and(|owner| {
-                parser
-                    .models
-                    .trait_methods
-                    .contains_key(&(owner, member.clone()))
-            })
+            && !owner_id(&builtin)
+                .is_some_and(|owner| parser.models.trait_functions(owner, &member).is_some())
         {
             return Err(Error::immutable_borrow(
                 name,
@@ -1029,12 +1025,8 @@ pub(super) fn parse_postfix_steps<'a>(
             )
             && std_method::inherent(&builtin, &member)
                 .is_some_and(|found| found.mode == receiver::Mode::Owned && found.owner != "slice")
-            && !owner_id(&builtin).is_some_and(|owner| {
-                parser
-                    .models
-                    .trait_methods
-                    .contains_key(&(owner, member.clone()))
-            })
+            && !owner_id(&builtin)
+                .is_some_and(|owner| parser.models.trait_functions(owner, &member).is_some())
         {
             parser.move_local(&mut value.clone())?;
         }
@@ -1089,10 +1081,7 @@ pub(super) fn parse_postfix_steps<'a>(
             }
             let own = owner_id(&receiver).is_some_and(|id| {
                 parser.models.method(id, &member).is_some()
-                    || parser
-                        .models
-                        .trait_methods
-                        .contains_key(&(id, member.clone()))
+                    || parser.models.trait_functions(id, &member).is_some()
             });
             if !own && (matches!(receiver, Ty::Float(_)) || parser.ord_type(&receiver).is_some()) {
                 value = parser.parse_ord_method(value, member, member_span)?;
@@ -1108,10 +1097,7 @@ pub(super) fn parse_postfix_steps<'a>(
             let receiver = without_references(&builtin).clone();
             let own = owner_id(&receiver).is_some_and(|id| {
                 parser.models.method(id, &member).is_some()
-                    || parser
-                        .models
-                        .trait_methods
-                        .contains_key(&(id, member.clone()))
+                    || parser.models.trait_functions(id, &member).is_some()
             });
             if !own
                 && !matches!(receiver, Ty::Host { .. })
@@ -1504,8 +1490,7 @@ pub(super) fn parse_postfix_steps<'a>(
                 !matches!(builtin, Ty::Reference { .. })
                     && this
                         .models
-                        .trait_methods
-                        .get(&(owner, member.clone()))
+                        .trait_functions(owner, &member)
                         .and_then(|definitions| {
                             definitions
                                 .iter()
@@ -1520,8 +1505,7 @@ pub(super) fn parse_postfix_steps<'a>(
                 && (inherent.is_none() || by_value_first(parser, owner))
                 && parser
                     .models
-                    .trait_methods
-                    .contains_key(&(owner, member.clone()))
+                    .trait_functions(owner, &member).is_some()
                 && let unscoped = parser.unscoped_method(owner, &member, &builtin, member_span)
                 // std's own method of the name, where the crate trait's
                 // is out of scope.
@@ -2016,8 +2000,8 @@ pub(super) fn parse_postfix_steps<'a>(
         #[cfg(feature = "rust-import")]
         if !parser
             .models
-            .trait_methods
-            .contains_key(&(definition_id, member.clone()))
+            .trait_functions(definition_id, &member)
+            .is_some()
             && (parser.models.method(definition_id, &member).is_none()
                 || parser.spliced_traits.contains_key(&member_span.start()))
         {
@@ -2063,8 +2047,8 @@ pub(super) fn parse_postfix_steps<'a>(
             && parser.models.method(definition_id, &member).is_none()
             && !parser
                 .models
-                .trait_methods
-                .contains_key(&(definition_id, member.clone()))
+                .trait_functions(definition_id, &member)
+                .is_some()
             && let Some(erased) = parser.erasure_with(&resolved, &member)
         {
             parser.coerce_expr(&erased, &mut value)?;
@@ -2361,20 +2345,13 @@ pub(super) fn blanket_receiver(
     member_span: Span,
 ) -> Result<Option<method::Definition>, Error> {
     let owner = type_def::Id::builtin(rawr_resolve::BLANKET_OWNER);
-    if !parser
-        .models
-        .trait_methods
-        .contains_key(&(owner, member.clone()))
-    {
+    if !parser.models.trait_functions(owner, member).is_some() {
         return Ok(None);
     }
     let bare = without_references(receiver).clone();
     let own = owner_id(&bare).is_some_and(|id| {
         parser.models.method(id, member).is_some()
-            || parser
-                .models
-                .trait_methods
-                .contains_key(&(id, member.clone()))
+            || parser.models.trait_functions(id, member).is_some()
     });
     let iterator = matches!(bare, Ty::Iter(..)) && std_method::iterator(member, |_| true).is_some();
     if own || iterator || std_method::inherent(&bare, member).is_some() {
@@ -2870,11 +2847,7 @@ fn index_derefs(parser: &mut Parser<'_>, mut value: ParsedExpr) -> Result<Parsed
         let Ty::Script(id, _) = owner else {
             return Ok(value);
         };
-        if parser
-            .models
-            .trait_methods
-            .contains_key(&(id, "index".into()))
-        {
+        if parser.models.trait_functions(id, "index").is_some() {
             return Ok(value);
         }
         let Some((_, std_impl::DerefCall::Program(_))) = parser.deref_target(&owner, false) else {
@@ -3340,9 +3313,7 @@ pub(super) fn slice_impl_step(
     else {
         return None;
     };
-    let has = |ty: &Ty| {
-        owner_id(ty).and_then(|owner| parser.models.trait_methods.get(&(owner, member.clone())))
-    };
+    let has = |ty: &Ty| owner_id(ty).and_then(|owner| parser.models.trait_functions(owner, member));
     if has(receiver).is_some() {
         return None;
     }

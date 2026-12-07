@@ -353,11 +353,7 @@ pub(super) fn write_glue(
         "__rawr_private fn {GLUE}(__rawr_value, __rawr_shape) {{\nlet __rawr_type = \
          {type_index}(__rawr_value);\n"
     );
-    for ((owner, _), definitions) in models
-        .trait_methods
-        .iter()
-        .filter(|((_, name), _)| name.as_str() == "drop")
-    {
+    for (owner, definitions) in models.trait_functions_named("drop") {
         for definition in definitions
             .iter()
             .filter(|definition| definition.trait_name().is_some_and(|name| name == "Drop"))
@@ -365,7 +361,7 @@ pub(super) fn write_glue(
             let _ = writeln!(
                 text,
                 "if __rawr_type == {} {{ __rawr_value.{}(); }}",
-                owner_key(*owner),
+                owner_key(owner),
                 method_name(definition)
             );
         }

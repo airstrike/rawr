@@ -1101,8 +1101,7 @@ impl<'a> Parser<'a> {
         }
         let implemented = |owner: type_def::Id| {
             self.models
-                .trait_methods
-                .get(&(owner, (*member).into()))
+                .trait_functions(owner, member)
                 .is_some_and(|definitions| {
                     definitions.iter().any(|definition| {
                         definition
@@ -1142,8 +1141,7 @@ impl<'a> Parser<'a> {
         };
         let candidates = self
             .models
-            .trait_methods
-            .get(&(owner, (*member).into()))
+            .trait_functions(owner, member)
             .map(|definitions| {
                 definitions
                     .iter()
@@ -1436,7 +1434,7 @@ impl<'a> Parser<'a> {
         let Ty::Script(owner, _) = owner_ty else {
             return Ok(None);
         };
-        let Some(definitions) = self.models.trait_methods.get(&(owner, "index".into())) else {
+        let Some(definitions) = self.models.trait_functions(owner, "index") else {
             return Ok(None);
         };
         let candidates = definitions

@@ -199,8 +199,7 @@ impl<'a> Parser<'a> {
     pub(super) fn program_from_str(&self, id: type_def::Id) -> Option<(method::Definition, Ty)> {
         let definition = self
             .models
-            .trait_methods
-            .get(&(id, "from_str".into()))?
+            .trait_functions(id, "from_str")?
             .iter()
             .find(|definition| {
                 definition

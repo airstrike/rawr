@@ -109,8 +109,7 @@ impl Parser<'_> {
         let trait_path = self.spliced_traits.get(&member_span.start())?;
         let name = trait_path.rsplit("::").next()?;
         self.models
-            .trait_methods
-            .get(&(owner, member.into()))?
+            .trait_functions(owner, member)?
             .iter()
             .find(|definition| {
                 definition

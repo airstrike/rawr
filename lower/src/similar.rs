@@ -35,9 +35,7 @@ impl Parser<'_> {
             .map(|(_, definition)| definition);
         let traits = self
             .models
-            .trait_methods
-            .iter()
-            .filter(|((id, _), _)| *id == owner)
+            .trait_functions_of(owner)
             .flat_map(|(_, definitions)| definitions.iter());
         let mut candidates: Vec<&method::Definition> = inherent
             .chain(traits)

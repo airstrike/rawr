@@ -159,50 +159,97 @@ pub(super) enum Read {
     /// a growth round whose crate module implements another such trait
     /// keeps every result that never asked of it (#2698).
     StdTrait { name: ImmutableString, runs: bool },
+    /// What the functions of trait impls a lookup named were
+    /// (`TraitFunctions`), by their digest (`Models::trait_functions`):
+    /// a growth round or a save that adds a function to a trait impl keeps
+    /// every result that never looked it up, nor named it (#2698).
+    TraitFunctions {
+        asked: TraitFunctions,
+        found: Option<[u8; 32]>,
+    },
 }
 
 thread_local! {
-    /// What each kept result being made asked of the std traits rawr's
-    /// runtime runs (`Read::StdTrait`), the innermost last.
-    static STD_TRAITS: std::cell::RefCell<Vec<BTreeMap<ImmutableString, bool>>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    /// What each kept result being made asked of the program beside its
+    /// key (`Asking`), the innermost last.
+    static ASKING: std::cell::RefCell<Vec<Frame>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The asking of the std traits rawr's runtime runs while one kept result
-/// is made (`Read::StdTrait`): what it asks, the results made within it
+/// What one kept result being made asked so far (`Asking`).
+#[derive(Default)]
+struct Frame {
+    /// Whether rawr's runtime runs each std trait it asked of.
+    std_traits: BTreeMap<ImmutableString, bool>,
+    /// The digest of the trait impls' functions each lookup found.
+    trait_functions: BTreeMap<TraitFunctions, Option<[u8; 32]>>,
+}
+
+/// The asking of what a kept result reads of the program beside its key
+/// while it is made: whether rawr's runtime runs a std trait
+/// (`Read::StdTrait`), and the functions of trait impls it looked up
+/// (`Read::TraitFunctions`). What it asks, the results made within it
 /// asked too, and what it asks its enclosing result asks.
-pub(super) struct StdTraits {
+pub(super) struct Asking {
     ended: bool,
 }
 
-impl StdTraits {
+impl Asking {
     /// Begin a kept result's asking.
     pub(super) fn begin() -> Self {
-        STD_TRAITS.with_borrow_mut(|frames| frames.push(BTreeMap::new()));
+        ASKING.with_borrow_mut(|frames| frames.push(Frame::default()));
         Self { ended: false }
     }
 
     /// What the result asked since it began, as its reads.
     pub(super) fn end(mut self) -> Vec<Read> {
         self.ended = true;
-        end_asking()
+        let Frame {
+            std_traits,
+            trait_functions,
+        } = end_asking();
+        std_traits
             .into_iter()
             .map(|(name, runs)| Read::StdTrait { name, runs })
+            .chain(
+                trait_functions
+                    .into_iter()
+                    .map(|(asked, found)| Read::TraitFunctions { asked, found }),
+            )
             .collect()
     }
 
     /// Note that a lowering asked whether rawr's runtime runs the std trait
     /// `name`, which it `runs`.
-    pub(super) fn asked(name: &str, runs: bool) {
-        STD_TRAITS.with_borrow_mut(|frames| {
+    pub(super) fn std_trait(name: &str, runs: bool) {
+        ASKING.with_borrow_mut(|frames| {
             if let Some(frame) = frames.last_mut() {
-                frame.entry(name.into()).or_insert(runs);
+                frame.std_traits.entry(name.into()).or_insert(runs);
+            }
+        });
+    }
+
+    /// Note that a kept result looked up the functions of trait impls
+    /// `asked` names, which `found` digests (`Models::trait_functions`):
+    /// `found` runs only for a result being made that hasn't asked it yet.
+    pub(super) fn trait_functions(
+        asked: impl FnOnce() -> TraitFunctions,
+        found: impl FnOnce(&TraitFunctions) -> Option<[u8; 32]>,
+    ) {
+        ASKING.with_borrow_mut(|frames| {
+            let Some(frame) = frames.last_mut() else {
+                return;
+            };
+            if let std::collections::btree_map::Entry::Vacant(vacant) =
+                frame.trait_functions.entry(asked())
+            {
+                let found = found(vacant.key());
+                vacant.insert(found);
             }
         });
     }
 }
 
-impl Drop for StdTraits {
+impl Drop for Asking {
     fn drop(&mut self) {
         if !self.ended {
             end_asking();
@@ -211,16 +258,43 @@ impl Drop for StdTraits {
 }
 
 /// The innermost result's asking, which its enclosing result's joins.
-fn end_asking() -> BTreeMap<ImmutableString, bool> {
-    STD_TRAITS.with_borrow_mut(|frames| {
+fn end_asking() -> Frame {
+    ASKING.with_borrow_mut(|frames| {
         let asked = frames.pop().unwrap_or_default();
         if let Some(enclosing) = frames.last_mut() {
-            for (name, runs) in &asked {
-                enclosing.entry(name.clone()).or_insert(*runs);
+            for (name, runs) in &asked.std_traits {
+                enclosing.std_traits.entry(name.clone()).or_insert(*runs);
+            }
+            for (functions, found) in &asked.trait_functions {
+                enclosing
+                    .trait_functions
+                    .entry(functions.clone())
+                    .or_insert(*found);
             }
         }
         asked
     })
+}
+
+/// Which functions of trait impls a kept result looked up
+/// (`Read::TraitFunctions`): a trait impl's functions are each a
+/// declaration a text reaches by its name (`interface::named_functions`),
+/// and an operator, a loop, a drop, a dispatcher or native code calls one
+/// without writing it, so what the lowering looked up is a read of its
+/// own (#2698).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
+pub(super) enum TraitFunctions {
+    /// The trait impls' functions `name` of the type `owner`.
+    Of {
+        owner: rawr_runtime::type_def::Id,
+        name: ImmutableString,
+    },
+    /// Every function of the type `owner`'s trait impls, the set of them.
+    Owned { owner: rawr_runtime::type_def::Id },
+    /// Every type's trait impls' functions `name`.
+    Named { name: ImmutableString },
+    /// The trait impl's function keyed `key`.
+    Keyed { key: rawr_runtime::item::Key },
 }
 
 impl Read {
@@ -309,6 +383,7 @@ impl Read {
                 .is_some_and(|(applied, _)| application_digest(applied) == *item),
             Self::Place => true,
             Self::StdTrait { name, runs } => models.std_traits.contains(name) == *runs,
+            Self::TraitFunctions { asked, found } => models.trait_functions_found(asked) == *found,
         }
     }
 }
@@ -514,6 +589,7 @@ impl Outside {
             Some(Read::Application { .. }) => "an application the registry admits",
             Some(Read::Place) => "where its text is",
             Some(Read::StdTrait { .. }) => "whether the runtime runs a std trait it asked of",
+            Some(Read::TraitFunctions { .. }) => "the functions of a trait impl it looked up",
             None => "nothing it read outside the program",
         }
     }
@@ -1310,7 +1386,7 @@ impl<'e> Readings<'e> {
             charges: Vec::new(),
         };
         let mut reads = Vec::new();
-        let asking = StdTraits::begin();
+        let asking = Asking::begin();
         let found = read(&mut recording, &mut reads);
         reads.extend(asking.end());
         name(&reads, &mut self.lowerings.named);
@@ -1637,11 +1713,23 @@ pub(super) fn reading_inputs(
 pub(super) fn body_spans(program: &Program) -> BTreeMap<source::Id, Vec<Span>> {
     let mut spans = BTreeMap::<source::Id, Vec<Span>>::new();
     for shell in program.items().iter() {
-        if let rawr_resolve::item::Kind::Function(definition) = &shell.kind {
-            spans
+        match &shell.kind {
+            rawr_resolve::item::Kind::Function(definition) => spans
                 .entry(shell.source)
                 .or_default()
-                .push(definition.body.span);
+                .push(definition.body.span),
+            // A trait's provided bodies, whether or not an impl receives
+            // one, whose method's body it is (#2698).
+            rawr_resolve::item::Kind::Trait(declaration) => {
+                spans.entry(shell.source).or_default().extend(
+                    declaration
+                        .functions
+                        .iter()
+                        .map(|function| function.body.span)
+                        .filter(|span| !span.is_none()),
+                )
+            }
+            _ => {}
         }
     }
     for definition in program.methods().iter() {
@@ -3598,6 +3686,69 @@ mod tests {
             "the reading, the demand read and the selection are the earlier runner's"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A lookup of a trait impl's functions while a kept result is made is
+    /// a read of the result (`Read::TraitFunctions`, #2698): it reads the
+    /// same while the impl's functions of that name are as they were, and
+    /// otherwise once the impl overrides the trait's provided function,
+    /// which an operator, a loop or native code would call without its
+    /// name. A lookup of another name reads the same across it.
+    #[test]
+    fn a_lookup_of_a_trait_impls_functions_is_a_read_of_the_result_that_made_it() {
+        let engine = rawr_runtime::Engine::new();
+        let models = |text: &str| {
+            let program =
+                rawr_resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
+                    .unwrap();
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+            let owner = program.types()[0].id();
+            let models = super::Models::new(
+                &program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
+            (models, owner)
+        };
+        let shape = "struct S;\ntrait Shape {\n    fn area(&self) -> i64;\n    \
+            fn double(&self) -> i64 { self.area() * 2 }\n}\n";
+        let main = "fn main() {}\n";
+        let (before, owner) = models(&format!(
+            "{shape}impl Shape for S {{\n    fn area(&self) -> i64 {{ 1 }}\n}}\n{main}"
+        ));
+        let (after, moved) = models(&format!(
+            "{shape}impl Shape for S {{\n    fn area(&self) -> i64 {{ 1 }}\n    \
+             fn double(&self) -> i64 {{ 4 }}\n}}\n{main}"
+        ));
+        assert_eq!(owner, moved, "a type's id is its key's");
+        let asking = super::Asking::begin();
+        assert!(before.trait_functions(owner, "double").is_some());
+        assert!(before.trait_functions(owner, "area").is_some());
+        let reads = asking.end();
+        let read = |name: &str| {
+            reads
+                .iter()
+                .find(|read| {
+                    matches!(read, super::Read::TraitFunctions {
+                        asked: super::TraitFunctions::Of { name: asked, .. },
+                        ..
+                    } if asked.as_str() == name)
+                })
+                .unwrap_or_else(|| panic!("the lookup of `{name}` is a read"))
+        };
+        assert!(read("double").holds(&before));
+        assert!(
+            !read("double").holds(&after),
+            "the impl overrides the trait's provided `double`"
+        );
+        assert!(read("area").holds(&after), "`area` is as it was");
+        assert!(
+            super::Asking::begin().end().is_empty(),
+            "a lookup outside a result being made is no read"
+        );
     }
 
     /// A check keeps what it found of a source in rawr's home, where

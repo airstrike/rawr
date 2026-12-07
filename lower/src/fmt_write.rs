@@ -157,9 +157,7 @@ impl Parser<'_> {
                     self.type_implements(&ty, rawr_resolve::std_trait::known(definition))
                 })
                 || super::op::owner_id(&ty).is_some_and(|owner| {
-                    self.models
-                        .trait_methods
-                        .contains_key(&(owner, "write_fmt".into()))
+                    self.models.trait_functions(owner, "write_fmt").is_some()
                 }));
         if !writes {
             return Ok(None);

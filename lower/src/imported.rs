@@ -124,7 +124,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
                 inner: &mut *allocation,
                 charges: Vec::new(),
             };
-            let asking = kept::StdTraits::begin();
+            let asking = kept::Asking::begin();
             let lowered = checked.lower(
                 (engine, program),
                 &models,

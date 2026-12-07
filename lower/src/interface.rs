@@ -479,7 +479,7 @@ struct Kept {
     digests: Vec<Digest>,
     kinds: Vec<Input>,
     /// How many items there were, and where the declarations of the
-    /// functions of inherent impls and of the holdings of no item start.
+    /// functions of impls and of the holdings of no item start.
     items: usize,
     functions: usize,
     unheld_at: usize,
@@ -1532,7 +1532,7 @@ impl Native {
 /// reads (`every`); `None` when it can't write.
 fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v18");
+    written.0.update(b"rawr.lowering.interface/v19");
     write(&mut written).ok()?;
     Some(written.0.finalize().into())
 }
@@ -1704,7 +1704,7 @@ struct Declarations<'p> {
     unnamed: Vec<usize>,
     residual: [u8; 32],
     /// How many items it declares, and where the declarations of the
-    /// functions of inherent impls and of the holdings of no item start.
+    /// functions of impls and of the holdings of no item start.
     items: usize,
     functions: usize,
     unheld_at: usize,
@@ -1942,7 +1942,7 @@ impl<'p> Declarations<'p> {
                 declaring[number].push((std_traits + offset, Declared::Any));
             }
         }
-        // Each function of an inherent impl, after them: by its name, which
+        // Each function of an impl, after them: by its name, which
         // a call writes in any module.
         let functions = std_traits + program.std_traits().len();
         for (offset, (_, _, function)) in members.iter().enumerate() {
@@ -2013,7 +2013,7 @@ impl<'p> Declarations<'p> {
             let found = reusing.digest((shell.source, Category::Item), held_key, || {
                 item_digest(&mut digesting, (program, tables), outline, shell, held)
             })?;
-            // An inherent impl's functions write their own names.
+            // An impl's functions write their own names.
             let own = members_of
                 .get(&index)
                 .map_or(&[][..], Vec::as_slice)
@@ -2372,7 +2372,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v12");
+        written.0.update(b"rawr.lowering.walks/v13");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -2976,7 +2976,7 @@ type HeldAt = (Span, [u8; 32]);
 
 /// What an interface reuses of the declarations the last one digested
 /// (#2698): of each source whose resolution stamp and text are as they
-/// were, by its index, each item's and each inherent impl's function's
+/// were, by its index, each item's and each impl's function's
 /// digest while what the program holds of it is as it was; and what this
 /// one digests of each source, which the next reuses.
 struct Reusing<'k> {
@@ -2985,7 +2985,7 @@ struct Reusing<'k> {
 }
 
 impl Reusing<'_> {
-    /// The digest of the next item, or inherent impl's function, of its
+    /// The digest of the next item, or impl's function, of its
     /// source, as `category` says, which is where `held` says and which
     /// the program holds `held` of: the one kept while both are as they
     /// were, else what `make` makes.
@@ -3256,6 +3256,11 @@ impl<'p> Held<'p> {
     fn names(self) -> Vec<&'p str> {
         let mut names = match self {
             Self::Type(definition) => vec![definition.name()],
+            // A trait's provided function an impl receives, by its own name
+            // alone, as an impl's own function is.
+            Self::Method(definition) if definition.trait_default().is_some() => {
+                vec![definition.name()]
+            }
             Self::Method(definition) => std::iter::once(definition.name())
                 .chain(Some(last(definition.owner_name())))
                 .chain(definition.trait_name().map(|name| last(name)))
@@ -3456,7 +3461,7 @@ impl Item<'_> {
     fn key(self, instances: &instances::Instances) -> Option<[u8; 32]> {
         let outline = self.outline?;
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.item/v6");
+        written.0.update(b"rawr.lowering.item/v7");
         framed(&mut written.0, self.identity);
         written.0.update(outline);
         let shell = self.shell;
@@ -3487,10 +3492,10 @@ struct Holders {
     /// The declaration each item of the program that is one is, by its
     /// place among the program's items.
     places: HashMap<usize, usize>,
-    /// Each function of an inherent impl: its impl's declaration and its
+    /// Each function of an impl: its impl's declaration and its
     /// span.
     members: Box<[(usize, Span)]>,
-    /// What each item and each function of an inherent impl holds.
+    /// What each item and each function of an impl holds.
     held: Box<[Box<[HeldIn]>]>,
     /// What the program holds of no item that a name reaches, each a
     /// declaration of its own, and what no name reaches.
@@ -3503,7 +3508,7 @@ struct Holders {
 /// Which holding holds a method (`Holders::methods`).
 #[derive(Clone, Copy)]
 enum Holder {
-    /// An item or a function of an inherent impl, by its place among them.
+    /// An item or a function of an impl, by its place among them.
     Declaration(usize),
     /// What the program holds of no item, by its place among them.
     Unheld(usize),
@@ -3676,15 +3681,19 @@ impl<'p> Holding<'p> {
         namespace: impl Fn(source::Id) -> Option<&'p rawr_resolve::Namespace>,
     ) -> Self {
         let (indices, items): (Vec<_>, Vec<_>) = declarations(program, tables).unzip();
-        // Each function of an inherent impl is a declaration of its own,
-        // after the others, which its name reaches: a call names the
-        // function it calls, as no operator or loop calls an inherent
-        // one, so a round that adds a method to `impl Container` keeps
-        // what reaches only the others (#2698). So is each of a
-        // crate-source module's inherent methods of a crate type, which
-        // its module holds as an impl of a trait of their own and that
-        // trait (`naming::is_inherent`). A trait impl's functions stay its
-        // own, which code calls without their names.
+        // Each function of an impl is a declaration of its own, after the
+        // others, which its name reaches: a call names the function it
+        // calls, so a round that adds a method to `impl Container` keeps
+        // what reaches only the others (#2698). A trait impl's are too,
+        // which an operator, a loop, a drop, a dispatcher or native code
+        // calls without its name: each such lookup is a read of the kept
+        // result that makes it (`Models::trait_functions`,
+        // `kept::Read::TraitFunctions`), so a growth round that adds
+        // `draw` to `impl Widget for Container` keeps each result that
+        // neither names nor looks up `draw`. So is each of a crate-source
+        // module's inherent methods of a crate type, which its module
+        // holds as an impl of a trait of their own and that trait
+        // (`naming::is_inherent`).
         let members = items
             .iter()
             .enumerate()
@@ -3703,7 +3712,7 @@ impl<'p> Holding<'p> {
                 .push((*span, items.len() + member));
         }
         // What the program holds of each item beside its shell, and of
-        // each function of an inherent impl after them: its type, the
+        // each function of an impl after them: its type, the
         // methods its impl or trait declares, its instances.
         let mut held = Holds {
             held: vec![Vec::new(); items.len() + members.len()],
@@ -3766,11 +3775,18 @@ impl<'p> Holding<'p> {
             // within is any, and another once a round adds items before
             // it, so it is its impl's alone (#2698).
             let foreign = definition.body_text().is_some();
-            let found = (!foreign)
+            // A trait's provided function an impl receives, whose text is
+            // the trait's, is a declaration of its own, which its name
+            // reaches, as an impl's own function is (`Held::names`): an
+            // impl that overrides it, as a growth round's crate module's
+            // may, keeps what reaches the trait and the impl's other
+            // functions (#2698).
+            let received = definition.trait_default().is_some();
+            let found = (!foreign && !received)
                 .then(|| within.item(definition.source(), definition.name_span().start()))
                 .flatten()
                 .or_else(|| {
-                    let trait_name = definition.trait_name()?;
+                    let trait_name = definition.trait_name().filter(|_| !received)?;
                     impls
                         .get(&(
                             definition.key().modules(),
@@ -3779,7 +3795,7 @@ impl<'p> Holding<'p> {
                         ))
                         .copied()
                 });
-            // An inherent impl's function's, its own.
+            // An impl's function's, its own.
             let found = found.map(|index| {
                 if foreign {
                     return index;
@@ -3962,7 +3978,7 @@ fn member_digest(
     };
     let key = outline.and_then(|outline| {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.member/v2");
+        written.0.update(b"rawr.lowering.member/v3");
         framed(&mut written.0, identity);
         written.0.update(outline.key);
         let held = held
@@ -4738,10 +4754,9 @@ fn digest(
 /// attributes (`rawr_runtime::item::inert`). A body's spans and its text when
 /// Rawr wrote it stay. A trait's provided bodies stay, as each impl that
 /// doesn't override one receives it.
-/// [`outlined`] of `kind`, an inherent impl's without its functions,
-/// which are each a declaration of their own (`Declarations::new`), as a
-/// crate-source module's inherent trait's and its impl's
-/// (`named_functions`).
+/// [`outlined`] of `kind`, an impl's without its functions, which are each
+/// a declaration of their own (`Declarations::new`), as a crate-source
+/// module's inherent trait's (`named_functions`).
 fn header(kind: &item::Kind) -> item::Kind {
     let named = named_functions(kind).is_some();
     let mut kind = outlined(kind);
@@ -4800,20 +4815,16 @@ fn unkeyed(kind: &item::Kind) -> String {
 
 /// The functions of `kind` a call reaches by their names, each a
 /// declaration of its own, with its header's span, which its own
-/// declaration's text is: an inherent impl's, and those of the trait that
-/// holds a crate type's inherent methods a crate-source module gives it
-/// and of its impl (`naming::is_inherent`), whose functions a call names
-/// as an inherent one's. `None` for any other item.
+/// declaration's text is: an impl's, and those of the trait that holds a
+/// crate type's inherent methods a crate-source module gives it
+/// (`naming::is_inherent`), whose functions a call names as an inherent
+/// one's. A trait impl's function code calls without its name is a read
+/// of what looked it up (`Models::trait_functions`). `None` for any other
+/// item.
 fn named_functions(kind: &item::Kind) -> Option<(&[item::Function], Span)> {
     match kind {
         item::Kind::Impl(implementation) => {
-            let inherent = match &implementation.trait_ {
-                None => true,
-                Some(item::TraitImpl::User { name, .. } | item::TraitImpl::Native { name, .. }) => {
-                    rawr_runtime::naming::is_inherent(last(&name.text))
-                }
-            };
-            inherent.then_some((&implementation.functions[..], implementation.header.span))
+            Some((&implementation.functions[..], implementation.header.span))
         }
         item::Kind::Trait(declaration)
             if rawr_runtime::naming::is_inherent(&declaration.name.text) =>
@@ -5376,14 +5387,24 @@ fn outlines(
 ) -> Outlines {
     let mut bodies = BTreeMap::<source::Id, Vec<Span>>::new();
     for shell in program.items().iter() {
-        if let item::Kind::Function(function) = &shell.kind
-            && !function.body.constant
-            && function.body.text.is_none()
-        {
-            bodies
-                .entry(shell.source)
-                .or_default()
-                .push(function.body.span);
+        // A trait's provided bodies are left out whether or not an impl
+        // receives one, whose method's body it is: an impl that overrides
+        // the last that received one keeps the trait's outline (#2698).
+        let functions = match &shell.kind {
+            item::Kind::Function(function) => std::slice::from_ref(function),
+            item::Kind::Trait(declaration) => &declaration.functions[..],
+            _ => &[],
+        };
+        for function in functions {
+            if !function.body.constant
+                && function.body.text.is_none()
+                && !function.body.span.is_none()
+            {
+                bodies
+                    .entry(shell.source)
+                    .or_default()
+                    .push(function.body.span);
+            }
         }
     }
     for definition in program.methods().iter().chain(program.builtin_methods()) {
