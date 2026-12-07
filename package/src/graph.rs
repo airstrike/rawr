@@ -3,6 +3,7 @@
 #[cfg(feature = "rust-import")]
 mod item_macro;
 mod made;
+mod roots;
 #[cfg(test)]
 mod tests;
 
@@ -80,7 +81,7 @@ pub struct Package {
     /// program's path to the root module of the crate that defines it and
     /// the module's path from that root, which its `crate::` and
     /// `super::` go through.
-    crate_source_roots: Vec<CrateSourceRoot>,
+    crate_source_roots: roots::Roots,
     /// The program's paths to the generic items its linked crates' generic
     /// bodies reach (`crate_source::Prepared::paths`), which the crates'
     /// API is resolved for from the first start (D1120.5).
@@ -122,6 +123,9 @@ pub struct Package {
     /// Each other path the program names a prepared module by, with the
     /// path its items are bound at (`crate_source::Prepared::spellings`).
     crate_source_spellings: Vec<(Box<str>, Box<str>)>,
+    /// The same, by the other path: the first of each, as a lookup reads
+    /// it (#2698).
+    crate_source_respellings: BTreeMap<Box<str>, Box<str>>,
     /// Each program path to a crate item through another module's
     /// re-export, with the path it is bound at in the module that declares
     /// it (`crate_source::Prepared::routes`).
@@ -482,7 +486,7 @@ impl Package {
                 let at = self
                     .crate_sources
                     .iter()
-                    .zip(&self.crate_source_roots)
+                    .zip(self.crate_source_roots.iter())
                     .position(|((file, _), root)| {
                         file == source.path() && source.modules().contains(&root.module)
                     })?;
@@ -510,7 +514,7 @@ impl Package {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_unincluded(&self) -> super::crate_source::Unincluded {
         let mut seeds = BTreeMap::new();
-        for root in &self.crate_source_roots {
+        for root in self.crate_source_roots.iter() {
             let module = (root.kept.clone(), String::new());
             for ((_, name), seed) in self
                 .crate_source_unincluded
@@ -593,10 +597,7 @@ impl Package {
         supers: usize,
         rest: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
-        let found = self
-            .crate_source_roots
-            .iter()
-            .find(|root| root.module.as_str() == module)?;
+        let found = self.crate_source_roots.module(module)?;
         let kept = if supers == 0 {
             0
         } else {
@@ -674,10 +675,7 @@ impl Package {
     /// program module is `module` names `name` by a dependency of its own
     /// (`crate_source::located::externs`).
     pub(crate) fn crate_source_extern(&self, module: &str, name: &str) -> Option<&ImmutableString> {
-        let found = self
-            .crate_source_roots
-            .iter()
-            .find(|root| root.module.as_str() == module)?;
+        let found = self.crate_source_roots.module(module)?;
         let at = found
             .externs
             .binary_search_by(|(written, _)| written.as_str().cmp(name))
@@ -699,10 +697,7 @@ impl Package {
         name: &str,
         rest: &[ImmutableString],
     ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
-        let found = self
-            .crate_source_roots
-            .iter()
-            .find(|root| root.module.as_str() == module)?;
+        let found = self.crate_source_roots.module(module)?;
         let at = found
             .children
             .binary_search_by(|(child, _)| child.as_str().cmp(name))
@@ -732,10 +727,7 @@ impl Package {
         module: &str,
         rest: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
-        let found = self
-            .crate_source_roots
-            .iter()
-            .find(|root| root.module.as_str() == module)?;
+        let found = self.crate_source_roots.module(module)?;
         Some(
             found
                 .root
@@ -753,11 +745,7 @@ impl Package {
     /// the crate's root starts with the second's, as rustc lets a module
     /// see its ancestors' private items.
     pub(crate) fn crate_source_descends(&self, module: &str, ancestor: &str) -> bool {
-        let found = |name: &str| {
-            self.crate_source_roots
-                .iter()
-                .find(|root| root.module.as_str() == name)
-        };
+        let found = |name: &str| self.crate_source_roots.module(name);
         match (found(module), found(ancestor)) {
             (Some(module), Some(ancestor)) => {
                 module.root == ancestor.root && module.path.starts_with(&ancestor.path)
@@ -770,8 +758,8 @@ impl Package {
     /// module is globbed into, whose other items stay native.
     pub(crate) fn crate_source_mounted(&self, module: &str) -> bool {
         self.crate_source_roots
-            .iter()
-            .any(|root| root.module.as_str() == module && root.mounted)
+            .module(module)
+            .is_some_and(|root| root.mounted)
     }
 
     /// Each source of a program module of a crate module that binds
@@ -792,10 +780,7 @@ impl Package {
                 let [module] = source.modules() else {
                     return None;
                 };
-                let root = self
-                    .crate_source_roots
-                    .iter()
-                    .find(|root| root.module == *module)?;
+                let root = self.crate_source_roots.module(module)?;
                 if !root.binds {
                     unbound.push(index);
                 }
@@ -824,8 +809,8 @@ impl Package {
     /// so no program path into its crate module goes through it.
     pub(crate) fn crate_source_prepared(&self, module: &str) -> bool {
         self.crate_source_roots
-            .iter()
-            .any(|root| root.module.as_str() == module && root.prepared)
+            .module(module)
+            .is_some_and(|root| root.prepared)
     }
 
     /// The path from the package's root through the program module of a
@@ -848,7 +833,7 @@ impl Package {
             if let Some(found) = self.crate_source_module_spelled(&spelled) {
                 return Some(found);
             }
-            spelled = std::borrow::Cow::Owned(respelled(&self.crate_source_spellings, &spelled)?);
+            spelled = std::borrow::Cow::Owned(respelled(&self.crate_source_respellings, &spelled)?);
         }
         None
     }
@@ -881,21 +866,7 @@ impl Package {
         spelled: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         // By the crate's own path to it, or the one its opener names it by.
-        let (found, taken) = self
-            .crate_source_roots
-            .iter()
-            .filter(|root| !root.prepared)
-            .filter_map(|root| {
-                let own = spelled.len() >= root.root.len() + root.path.len()
-                    && spelled.starts_with(&root.root)
-                    && spelled[root.root.len()..].starts_with(&root.path);
-                if own {
-                    return Some((root, root.root.len() + root.path.len()));
-                }
-                let named = root.spelled.as_deref()?;
-                spelled.starts_with(named).then_some((root, named.len()))
-            })
-            .max_by_key(|(root, _)| root.path.len())?;
+        let (found, taken) = self.crate_source_roots.through(spelled)?;
         let rest = &spelled[taken..];
         Some(
             [ImmutableString::from("crate"), found.module.clone()]
@@ -1950,7 +1921,7 @@ impl<'a> Builder<'a> {
             marked_uses: false,
             below: super::island::Below::new(),
             crate_sources: Vec::new(),
-            crate_source_roots: Vec::new(),
+            crate_source_roots: roots::Roots::default(),
             crate_source_demand: Vec::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_called: Vec::new(),
@@ -1966,6 +1937,7 @@ impl<'a> Builder<'a> {
             crate_source_refusals: None,
             crate_source_refused: None,
             crate_source_spellings: Vec::new(),
+            crate_source_respellings: BTreeMap::new(),
             crate_source_routes: BTreeMap::new(),
         });
 
@@ -2257,6 +2229,13 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|(spelled, bound)| (Box::from(spelled.as_str()), Box::from(bound.as_str())))
             .collect();
+        let respellings = &mut self.packages[package.0].crate_source_respellings;
+        respellings.clear();
+        for (spelled, bound) in &prepared.spellings {
+            respellings
+                .entry(Box::from(spelled.as_str()))
+                .or_insert_with(|| Box::from(bound.as_str()));
+        }
         self.packages[package.0].crate_source_routes = prepared
             .routes
             .iter()
@@ -4370,12 +4349,12 @@ impl Direction<'_> {
 /// of a crate module is bound at, by `spellings` (`Prepared::spellings`),
 /// when one is.
 fn respelled(
-    spellings: &[(Box<str>, Box<str>)],
+    spellings: &BTreeMap<Box<str>, Box<str>>,
     spelled: &[ImmutableString],
 ) -> Option<Vec<ImmutableString>> {
     (1..=spelled.len()).rev().find_map(|split| {
         let prefix = spelled[..split].join("::");
-        let (_, bound) = spellings.iter().find(|(other, _)| **other == *prefix)?;
+        let bound = spellings.get(prefix.as_str())?;
         Some(
             bound
                 .split("::")

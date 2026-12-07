@@ -1394,6 +1394,16 @@ impl<'a> Resolver<'a> {
         // the names the blocks around it bind there, which the expansion
         // sees as its item does (#1631).
         let derives = self.derive_sites();
+        // Each derive of each unit's items, by the unit's source: what a
+        // unit reads of them, found by an index rather than a walk over
+        // every derive per unit.
+        let mut derived = BTreeMap::<source::Id, Vec<(source::Id, Span)>>::new();
+        for (expansion, (item, derive)) in &derives {
+            derived
+                .entry(*item)
+                .or_default()
+                .push((*expansion, *derive));
+        }
         rawr_resolve::steps::next("resolve › units");
         let mut around = BTreeMap::<source::Id, BTreeMap<ImmutableString, resolved::Target>>::new();
         // The crate root's names, which a recorded instance's types are
@@ -1447,11 +1457,7 @@ impl<'a> Resolver<'a> {
             }
 
             let entering = around.remove(&context.source).unwrap_or_default();
-            let sites = derives
-                .iter()
-                .filter(|(_, (item, _))| *item == context.source)
-                .map(|(expansion, (_, derive))| (*expansion, *derive))
-                .collect::<Vec<_>>();
+            let sites = derived.remove(&context.source).unwrap_or_default();
             let resolved = self
                 .reused(
                     context.source,
@@ -2642,15 +2648,20 @@ impl<'a> Resolver<'a> {
     /// Each derive's expansion with the source of its item and the span of
     /// the derive there.
     fn derive_sites(&self) -> BTreeMap<source::Id, (source::Id, Span)> {
+        // Each source no derive expands, by its identity: the first of
+        // each, read by an index rather than a walk per expansion.
+        let mut items = BTreeMap::new();
+        for (index, evidence) in self.evidence.iter().enumerate() {
+            if evidence.origin().is_none() {
+                items.entry(evidence.identity()).or_insert(index);
+            }
+        }
         self.evidence
             .iter()
             .enumerate()
             .filter_map(|(index, evidence)| {
                 let origin = evidence.origin()?;
-                let item = self.evidence.iter().position(|candidate| {
-                    candidate.origin().is_none()
-                        && candidate.identity() == origin.source().identity()
-                })?;
+                let item = *items.get(origin.source().identity())?;
                 Some((
                     source::Id::from_index(index),
                     (source::Id::from_index(item), origin.span()),

@@ -276,10 +276,11 @@ fn a_laid_out_block_call_keeps_the_file_s_own_text() {
 /// (D1123.1): iced_widget's `core::layout::positioned` is iced_core's.
 #[test]
 fn a_spelled_path_goes_through_its_longest_spelled_prefix() {
-    let spellings: Vec<(Box<str>, Box<str>)> = vec![
+    let spellings: std::collections::BTreeMap<Box<str>, Box<str>> = [
         ("w::core".into(), "c".into()),
         ("w::core::layout".into(), "c::layout_bound".into()),
-    ];
+    ]
+    .into();
     let path = |text: &str| {
         text.split("::")
             .map(rawr_runtime::ImmutableString::from)
