@@ -855,7 +855,9 @@ impl<'a> Parser<'a> {
             }
             // `Tree::new(widget)` of a crate type an opened module's
             // inherent impl gives the generic `new`: that function from
-            // source at the call's types, as `Self::new` there is.
+            // source at the call's types, as `Self::new` there is, where
+            // the build holds no native `new` or the verdict runs the call
+            // from source; every other call stays native (D1187.1).
             #[cfg(feature = "rust-import")]
             if let item::Import::Type { definition, owner } = &binding.target
                 && let Some(function) = self.source_inherent_member(
@@ -866,6 +868,7 @@ impl<'a> Parser<'a> {
                     &member,
                 )
                 && function.receiver().is_none()
+                && self.runs_from_source(&function, owner_span.start())
             {
                 let ty = impl_self_ty(&function, &BTreeMap::new());
                 return self.parse_owner_function(ty, function, owner_span, member, member_span);

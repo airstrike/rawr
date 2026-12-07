@@ -878,6 +878,27 @@ impl Growing {
                         .imported(marker_marked()),
                     )
                     .unwrap();
+                let mut associated = signature::Builder::new();
+                associated.type_parameter("T", &[]).unwrap();
+                associated.parameter(type_ref::Type::parameter("T").unwrap());
+                associated.parameter(type_ref::Type::option(
+                    type_ref::Type::applied(
+                        "inner::Mark",
+                        [type_ref::Type::parameter("T").unwrap()],
+                    )
+                    .unwrap(),
+                ));
+                associated.output(type_ref::Type::parameter("T").unwrap());
+                facade
+                    .item(
+                        item::Definition::associated_function(
+                            "inner::Marker::make",
+                            associated.finish(),
+                        )
+                        .unwrap()
+                        .imported(marker_make()),
+                    )
+                    .unwrap();
                 let mut make = signature::Builder::new();
                 make.output(type_ref::Type::registered("inner::Marker").unwrap());
                 facade
@@ -926,6 +947,14 @@ enum Resident {
 /// The identity of the fixture's `more::inner::marked`.
 #[cfg(not(target_arch = "wasm32"))]
 const MARKED: [u8; 32] = [0x4d; 32];
+
+/// The selector of the fixture's `more::inner::Marker::make`.
+#[cfg(not(target_arch = "wasm32"))]
+fn marker_make() -> rawr_identity::Selector {
+    rawr_identity::Selector::AssociatedFunction {
+        item: rawr_identity::Definition::authenticated([0x6e; 32]),
+    }
+}
 
 /// The selector of the fixture's `more::inner::Marker::marked`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1684,6 +1713,54 @@ fn a_held_method_instance_stays_native_once_its_method_runs_from_source() {
             .count(),
         2,
         "`marker.marked(3u8, None)` calls the declaration's instance: {grown_program}"
+    );
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    assert_eq!(fresh_program, grown_program);
+}
+
+/// A generic associated function of a resident type held natively at one
+/// instance and not another (D1187.1, #2698): `Marker::make<T>`, whose
+/// signature names `T` inside `Mark<T>`, is held at `i32` alone. Once a
+/// round runs it from source for `3u8`, `Marker::make(2i32, None)` stays
+/// the native call and only the `u8` call lowers to the declaration's
+/// instance. The rounds end at the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_held_associated_function_instance_stays_native_once_it_runs_from_source() {
+    let growing = Growing::new(
+        "associated",
+        "// rawr\nuse more::inner::Marker;\nfn main() {\n    \
+         let _ = Marker::make(2i32, None);\n    let _ = Marker::make(3u8, None);\n}\n",
+    );
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        "pub fn once<T>(value: T) -> T { value }\n\
+         pub struct Mark<T>(pub T);\n\
+         pub struct Marker;\n\
+         impl Marker {\n    \
+         pub fn make<T>(value: T, _mark: Option<Mark<T>>) -> T { value }\n}\n\
+         pub fn marker() -> Marker { Marker }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_marking(),
+            account::Native::transform(holding_at_i32("more::inner::Marker::make", &marker_make())),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert!(records.contains("|inner|impl#0::make"), "{records}");
+    assert!(
+        grown_program.contains("rawr.intrinsic.more::inner::Marker::make."),
+        "`Marker::make(2i32, None)` calls the native function: {grown_program}"
+    );
+    assert_eq!(
+        grown_program
+            .matches("::__rawr_inherent__Marker::make#")
+            .count(),
+        2,
+        "`Marker::make(3u8, None)` calls the declaration's instance: {grown_program}"
     );
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");

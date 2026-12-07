@@ -1398,6 +1398,7 @@ impl<'a> Parser<'a> {
         if name.as_str() == "Self"
             && matches!(self.peek(), Token::DoubleColon)
             && let Some((owner, definition)) = self.source_inherent_function()
+            && self.runs_from_source(&definition, name_span.start())
         {
             self.next();
             let (member, member_span) = self.expect_member_name()?;

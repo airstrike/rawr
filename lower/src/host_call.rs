@@ -2740,6 +2740,27 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Whether `definition`, an associated function of a crate type's
+    /// inherent trait an opened module gives it, runs a call of it that
+    /// starts at `at` from source (D1187.1): the build holds no native
+    /// function of its name on the type, or the verdict runs the call from
+    /// source. Every other call stays the native function's.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn runs_from_source(
+        &self,
+        definition: &method::Definition,
+        at: rawr_runtime::Position,
+    ) -> bool {
+        self.models
+            .host_items(&format!(
+                "{}::{}",
+                definition.owner_name(),
+                definition.name()
+            ))
+            .is_none()
+            || self.sourced_method(at).as_ref() == Some(definition)
+    }
+
     /// In a method of an opened module's inherent impl, the impl's `Self`
     /// and its function the next path segment names, when the impl's
     /// trait (`crate_source::inherent`) holds it, as `Self::new` in iced's
