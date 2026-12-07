@@ -435,20 +435,24 @@ impl Job {
         let pieces = pieces(&self.root)?;
         let mut kept = crate::Kept::default();
         let mut cargo = rawr_import::cargo::Lane::new();
-        let prepared = rawr_package::records::setting_aside(&self.seeds, || {
-            let target = rawr_resolve::project::Target::discover(&self.target, kept.cargo())
-                .map_err(|error| text(&error))?;
-            let scope = rawr_import::supervisor::snapshot::attempt::Scope::begin();
-            self.profile
-                .prepare(
-                    &target,
-                    None,
-                    self.revision,
-                    &scope,
-                    &mut cargo,
-                    Some(&mut kept),
-                )
-                .map_err(|error| text(&error))
+        // Each of the preparation's phases ends it once a newer save
+        // supersedes it.
+        let prepared = crate::superseded::within(&self.superseded, || {
+            rawr_package::records::setting_aside(&self.seeds, || {
+                let target = rawr_resolve::project::Target::discover(&self.target, kept.cargo())
+                    .map_err(|error| text(&error))?;
+                let scope = rawr_import::supervisor::snapshot::attempt::Scope::begin();
+                self.profile
+                    .prepare(
+                        &target,
+                        None,
+                        self.revision,
+                        &scope,
+                        &mut cargo,
+                        Some(&mut kept),
+                    )
+                    .map_err(|error| text(&error))
+            })
         })?;
         superseded()?;
         let demand = prepared.demand().to_vec();

@@ -459,6 +459,85 @@ pub fn again_while_stale<T, E: Stale>(mut attempt: impl FnMut() -> Result<T, E>)
     }
 }
 
+/// A preparation a newer save may supersede: a native build's thread runs
+/// its preparation [`superseded::within`] its flag, and each of the
+/// preparation's phases ([`superseded::phase`]) ends it once the flag is
+/// set (D1148.3). Any other thread's preparation is never superseded
+/// this way.
+pub(crate) mod superseded {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    std::thread_local! {
+        static FLAG: std::cell::RefCell<Option<Arc<AtomicBool>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Why a superseded preparation ended.
+    pub(crate) const REASON: &str = "a newer save superseded it";
+
+    /// Run `work` with this thread's preparations ending at their next
+    /// phase once `flag` is set.
+    pub(crate) fn within<R>(flag: &Arc<AtomicBool>, work: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Arc<AtomicBool>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                FLAG.set(self.0.take());
+            }
+        }
+        let _restore = Restore(FLAG.replace(Some(Arc::clone(flag))));
+        work()
+    }
+
+    /// Whether this thread's preparation was superseded.
+    pub(crate) fn is_set() -> bool {
+        FLAG.with_borrow(|flag| {
+            flag.as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        })
+    }
+
+    /// Begin the preparation's phase `name`, or end the preparation when a
+    /// newer save superseded it.
+    pub(crate) fn phase(name: &'static str) -> Result<(), super::Error> {
+        if is_set() {
+            return Err(super::Error::other(REASON));
+        }
+        rawr_import::progress::phase(name);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod superseded_tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// A preparation's phase ends it once its build is superseded, on the
+    /// build's thread only, and the flag goes with the build (D1148.3).
+    #[test]
+    fn a_superseded_preparation_ends_at_its_next_phase() {
+        let flag = Arc::new(AtomicBool::new(false));
+        super::superseded::within(&flag, || {
+            assert!(super::superseded::phase("loading your program").is_ok());
+            flag.store(true, Ordering::Relaxed);
+            let other = std::thread::spawn(|| super::superseded::phase("checking").is_ok());
+            assert!(
+                other.join().unwrap(),
+                "another thread's preparation goes on"
+            );
+            let Err(super::Error::Other(reason)) = super::superseded::phase("checking") else {
+                panic!("a superseded preparation ends");
+            };
+            assert_eq!(reason, super::superseded::REASON);
+        });
+        assert!(
+            super::superseded::phase("checking").is_ok(),
+            "the flag goes with the build"
+        );
+    }
+}
+
 /// The restarts left to one preparation for entries that went stale.
 #[derive(Default)]
 pub(crate) struct Restarts(usize);

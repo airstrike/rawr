@@ -835,7 +835,7 @@ fn prepare_round(
     // A round begins where it loads the program, so the load's time is
     // this round's, named as it is.
     rawr_import::progress::begin_round();
-    rawr_import::progress::phase("loading your program");
+    crate::superseded::phase("loading your program")?;
     // The program's parses, read from its cells and remembered: each round's
     // check loads the program again, and a demand changes none of its
     // sources, so no round parses one the check read already (#1618). An
@@ -889,7 +889,7 @@ fn prepare_round(
         }
         return Ok(Round::Again(resolve));
     }
-    rawr_import::progress::phase("reading what your program demands");
+    crate::superseded::phase("reading what your program demands")?;
     let limits = graph.rust_limits();
     let source = rawr_package::reload::source::Graph::from_package(&graph);
     // Each round's check takes a clone, which shares the files.
@@ -985,7 +985,7 @@ fn prepare_round(
         if !std::mem::take(&mut first) {
             rawr_import::progress::begin_round();
         }
-        rawr_import::progress::phase("building the import request");
+        crate::superseded::phase("building the import request")?;
         let mut request_demand = crate_demand.clone();
         request_demand.extend(seed.iter().cloned());
         if let Some(last) = &last {
@@ -1115,7 +1115,7 @@ fn prepare_round(
             }
             Err(error) => return Err(Error::import(error)),
         };
-        rawr_import::progress::phase("reading the resolution's records");
+        crate::superseded::phase("reading the resolution's records")?;
         if let Some(kept) = kept.as_deref_mut() {
             prepared.keep_tables(kept.api());
         }
@@ -1206,7 +1206,7 @@ fn prepare_round(
                 return Ok(Round::Again(Resolve::Last));
             }
         }
-        rawr_import::progress::phase("reading API");
+        crate::superseded::phase("reading API")?;
         let api = prepared.retain_api(&limits).map_err(Error::import)?;
         let input = api.input_identity();
         keyed = applied.is_file().then_some(input);
@@ -1287,7 +1287,7 @@ fn prepare_round(
                     &limits,
                     |contract, _profile, facade| {
                         loop {
-                            rawr_import::progress::phase("checking");
+                            crate::superseded::phase("checking")?;
                             let snapshot = snapshot.clone();
                             // Async code compiles against the core's future
                             // (D513.3), whose facade the runner installs
@@ -1346,7 +1346,7 @@ fn prepare_round(
                     // needs: the others are removed (#2152). A check the
                     // cache replayed read none, so it removes none.
                     Ok(completed) if passed => {
-                        rawr_import::progress::phase("pruning the kept expansions");
+                        crate::superseded::phase("pruning the kept expansions")?;
                         rawr_import_vocabulary::expand::kept::prune(&project, checked.named())
                             .map_err(Error::other)?;
                         completed
@@ -1530,7 +1530,7 @@ fn prepare_round(
                         return Err(Error::cache(error));
                     }
                 };
-                rawr_import::progress::phase("sealing the runner's request");
+                crate::superseded::phase("sealing the runner's request")?;
                 let rawr_import::composition::Completed {
                     contract,
                     profile: profile_contract,
