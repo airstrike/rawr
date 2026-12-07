@@ -658,9 +658,27 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
 ) -> Result<(), rawr_resolve::ImportedFailure> {
     rawr_resolve::steps::next("reveal › instance templates");
     instance_templates(program, instances);
+    // A program that runs crate code from source reads its bodies' crate
+    // uses in the instance rounds, which decide each by the verdict, as
+    // where a template's calls are read (D1186.2).
+    let sourcing = sourcing.filter(|sourcing| sourcing.appends() || from_source(program));
     // A reveal lent a compiler's lowerings reads again only the bodies
-    // whose reading reads something that changed (#1646).
+    // whose reading reads something that changed (#1646), and replays the
+    // last reveal while the program differs from that one's only inside
+    // bodies whose readings find what they found (#2698).
     let mut readings = kept.map(|kept| kept::Readings::open(engine, kept));
+    if let Some(readings) = readings.as_mut() {
+        readings.start(
+            (program, models),
+            kept::How {
+                purpose: match instances.purpose {
+                    Purpose::Plan => 0,
+                    Purpose::Executable => 1,
+                },
+                sourcing: sourcing.map(Sourcing::appends),
+            },
+        );
+    }
     let instancing = body_templates(
         engine,
         (program, instances),
@@ -668,10 +686,6 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         allocation,
         (readings.as_mut(), Candidates::Program),
     )?;
-    // A program that runs crate code from source reads its bodies' crate
-    // uses in the instance rounds, which decide each by the verdict, as
-    // where a template's calls are read (D1186.2).
-    let sourcing = sourcing.filter(|sourcing| sourcing.appends() || from_source(program));
     let instancing = instancing || sourcing.is_some();
     let opaque = |output: Option<&resolved::Type>| output.is_some_and(resolved::Type::has_opaque);
     let mut pending = program
@@ -896,6 +910,11 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
                     }
                 }
             }
+        }
+        // What the rounds after it read of the program, which a replay
+        // holds while it is what the last reveal's stage revealed.
+        if let Some(readings) = readings.as_mut() {
+            readings.revealed(&revealed, &waiting);
         }
         // A round that reveals nothing and adds no instance has no other
         // reveal to wait for.

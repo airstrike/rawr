@@ -243,7 +243,7 @@ pub use inference::{inference_metrics, reset_inference_metrics};
 use inference::{Checkpoint, Inference, Patch};
 use iterator::{collect_try, COLLECT_OPTION, COLLECT_RESULT};
 #[cfg(feature = "rust-import")]
-pub use kept::Lowerings;
+pub use kept::{Lowerings, Revealing};
 use keyed::keyed_query;
 use known_panic::{Known, KnownIndex};
 use location::retain_locations;

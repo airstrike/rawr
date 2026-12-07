@@ -65,6 +65,11 @@
 
 use std::sync::Arc;
 
+mod replay;
+
+pub(crate) use replay::How;
+pub use replay::Revealing;
+
 use super::constant::{included, Place};
 use super::disk::{self, Disk};
 use super::entry::{Body, Lowered};
@@ -956,6 +961,12 @@ pub struct Lowerings {
     /// The crate operations the last compile registered, carried once that
     /// compile succeeds.
     registered: Option<BTreeMap<ImmutableString, ExecutableOp>>,
+    /// What the last successful reveal asked for, in order, which the next
+    /// one replays while the program differs only inside bodies whose
+    /// readings find what they found (`replay`, #2698).
+    transcript: Option<replay::Transcript>,
+    /// How the last reveal found what it found.
+    revealing: Option<Revealing>,
     /// What each function of a crate-source module read in the last
     /// reveal's last pass (`item_keys`).
     #[cfg(any(test, feature = "test-fixtures"))]
@@ -989,6 +1000,8 @@ impl Lowerings {
             added: None,
             carried_ops: BTreeMap::new(),
             registered: None,
+            transcript: None,
+            revealing: None,
             #[cfg(any(test, feature = "test-fixtures"))]
             item_keys: None,
         }
@@ -999,6 +1012,12 @@ impl Lowerings {
     #[cfg(any(test, feature = "test-fixtures"))]
     pub fn item_keys(&self) -> Option<&super::fixtures::Keys> {
         self.item_keys.as_ref()
+    }
+
+    /// How the last successful reveal lent these found what it found: by
+    /// replaying the one before, or by reading its bodies (#2698).
+    pub fn revealing(&self) -> Option<&Revealing> {
+        self.revealing.as_ref()
     }
 
     /// The instances this compiler's earlier successful compiles added
@@ -1234,6 +1253,8 @@ pub(super) struct Readings<'e> {
     /// added, by its place among the carried ones: a later round, whose
     /// program lists it, doesn't look at it again.
     listed: BTreeSet<usize>,
+    /// What it replays of the last reveal, and what it keeps for the next.
+    replay: replay::Replay,
 }
 
 /// A source's file of readings or of bodies' lowerings holds each one's
@@ -1281,6 +1302,7 @@ impl<'e> Readings<'e> {
     pub(super) fn open(engine: &'e Engine, lowerings: &'e mut Lowerings) -> Self {
         lowerings.remembered.begin();
         let earlier = std::mem::take(&mut lowerings.scanned);
+        let replay = replay::Replay::new(lowerings.transcript.take());
         Self {
             engine,
             lowerings,
@@ -1296,7 +1318,26 @@ impl<'e> Readings<'e> {
             selection_misses: Misses::new(Family::Selection),
             added: Vec::new(),
             listed: BTreeSet::new(),
+            replay,
         }
+    }
+
+    /// Start the reveal of `program`, which `models` model, before its
+    /// first round, for `how`: it replays the last reveal while what it
+    /// reads differs from that one's only inside bodies whose readings
+    /// find what they found then (`replay`, #2698).
+    pub(super) fn start(&mut self, (program, models): (&Program, &Models), how: replay::How) {
+        self.replay.start((program, models), how, self.lowerings);
+    }
+
+    /// A stage revealed opaque outputs, `revealed`, while `waiting` wait:
+    /// what the rounds after it read of the program.
+    pub(super) fn revealed(
+        &mut self,
+        revealed: &dyn std::fmt::Debug,
+        waiting: &dyn std::fmt::Debug,
+    ) {
+        self.replay.outputs(replay::outputs(revealed, waiting));
     }
 
     /// The instances the compiler's earlier successful compiles added,
@@ -1324,6 +1365,11 @@ impl<'e> Readings<'e> {
     /// Begin a pass over `program` as it is now, whose bodies' readings
     /// read `models`.
     pub(super) fn begin(&mut self, program: &Program, models: &Models) {
+        // A replay reads no pass: each body's reading is the last
+        // reveal's, or read again.
+        if self.replay.replaying() {
+            return;
+        }
         self.identities = Some(Identities::new(program));
         let lowerings = &mut *self.lowerings;
         let instances = Instances::new(
@@ -1383,10 +1429,62 @@ impl<'e> Readings<'e> {
             &mut Vec<Read>,
         ) -> Result<Found, rawr_import_vocabulary::Error>,
     ) -> Result<Found, rawr_import_vocabulary::Error> {
+        let asked = replay::Replay::asking(body, sourced);
+        if self.replay.replaying() {
+            match self.replay.step(&asked.0, asked.1) {
+                // A body as it was reads what it read: the rounds before
+                // saw what they saw then.
+                Some(replay::Replayed::Same(step)) => match step.found() {
+                    Some((found, outside)) if outside.holds(models) => {
+                        let found = found.clone();
+                        if let Err(error) = outside.charge(allocation) {
+                            self.replay.leave("an allocation");
+                            self.replay.unkept();
+                            return Err(error);
+                        }
+                        outside.name(&mut self.lowerings.named);
+                        self.replay.again(step);
+                        return Ok(found);
+                    }
+                    _ => self.replay.leave("a read outside the program"),
+                },
+                // An edited body is read again: the replay holds while it
+                // finds what it found.
+                Some(replay::Replayed::Edited(step)) => {
+                    let fresh = replay::read_again(self.lowerings, allocation, read);
+                    self.read.insert(body.source);
+                    let found = match fresh {
+                        Ok((found, outside)) => {
+                            if !step
+                                .found()
+                                .is_some_and(|(was, _)| replay::same(was, &found))
+                            {
+                                self.replay.leave("an edited body's reading");
+                            }
+                            self.replay.keep(asked, &found, outside);
+                            Ok(found)
+                        }
+                        Err(error) => {
+                            self.replay.leave("an edited body's reading");
+                            self.replay.unkept();
+                            Err(error)
+                        }
+                    };
+                    if !self.replay.replaying() {
+                        self.begin(body.program, models);
+                    }
+                    return found;
+                }
+                None => {}
+            }
+            // The rest of the reveal reads as a full one, from this pass.
+            self.begin(body.program, models);
+        }
         let (Some(pass), Some(identities)) = (&mut self.pass, &self.identities) else {
             let mut reads = Vec::new();
             let found = read(allocation, &mut reads);
             name(&reads, &mut self.lowerings.named);
+            self.replay.unkept();
             return found;
         };
         let (key, parts, lines) = pass.key(body, sourced);
@@ -1461,9 +1559,14 @@ impl<'e> Readings<'e> {
             // rather than once per compile that read one (#2698).
             scanned.reached = Arc::clone(&reached);
             misses.reused();
-            scanned.outside.charge(allocation)?;
+            if let Err(error) = scanned.outside.charge(allocation) {
+                self.replay.unkept();
+                return Err(error);
+            }
             scanned.outside.name(&mut self.lowerings.named);
             scanned.used = true;
+            self.replay
+                .keep(asked, &scanned.found, scanned.outside.clone());
             return Ok(scanned.found.clone());
         }
         if miss::verbose() {
@@ -1547,8 +1650,16 @@ impl<'e> Readings<'e> {
         let found = read(&mut recording, &mut reads);
         reads.extend(asking.end());
         name(&reads, &mut self.lowerings.named);
-        let found = found?;
+        let found = match found {
+            Ok(found) => found,
+            Err(error) => {
+                self.replay.unkept();
+                return Err(error);
+            }
+        };
         self.read.insert(body.source);
+        let outside = Outside::new(recording.charges, reads);
+        self.replay.keep(asked, &found, outside.clone());
         let instances = found
             .templates
             .iter()
@@ -1570,7 +1681,7 @@ impl<'e> Readings<'e> {
         };
         let scanned = Scanned {
             found: found.clone(),
-            outside: Outside::new(recording.charges, reads),
+            outside,
             instances,
             looked: pass.instances.looked(&found.bound),
             stamp,
@@ -1607,9 +1718,18 @@ impl<'e> Readings<'e> {
     /// read a body under again keeps its readings on disk, in its own
     /// file.
     pub(super) fn succeeded(&mut self) {
+        // What a replay read of the last reveal is the readings that one
+        // kept, which it left where they were.
+        let began = self.replay.began();
+        let replayed = self.replay.succeeded(self.lowerings);
+        if began {
+            for (key, earlier) in std::mem::take(&mut self.earlier) {
+                self.kept.entry(key).or_insert(earlier);
+            }
+        }
         self.earlier.clear();
         self.lowerings.added = Some(std::mem::take(&mut self.added));
-        for kept in self.kept.values_mut() {
+        for kept in self.kept.values_mut().filter(|_| !replayed) {
             kept.retain_mut(|scanned| {
                 scanned.unused = match std::mem::take(&mut scanned.used) {
                     true => 0,
@@ -1644,6 +1764,10 @@ impl<'e> Readings<'e> {
 
 impl Drop for Readings<'_> {
     fn drop(&mut self) {
+        // A reveal that failed leaves the last one's transcript.
+        if let Some(earlier) = self.replay.earlier().take() {
+            self.lowerings.transcript.get_or_insert(earlier);
+        }
         let mut kept = std::mem::take(&mut self.earlier);
         kept.append(&mut self.kept);
         self.lowerings.scanned = kept;

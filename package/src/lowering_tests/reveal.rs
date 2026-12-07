@@ -134,6 +134,73 @@ fn a_reveal_after_an_edit_to_one_item_finds_what_a_fresh_one_does() {
     );
 }
 
+/// The screen of `SCREEN`, whose `show` passes `value` to the widget's
+/// generic `shown`, compiled per instance.
+fn showing(value: &str) -> String {
+    SCREEN.replace(
+        "pub fn ticks(&self)",
+        &format!(
+            "pub fn show(&self) -> i64 {{ crate::widget::shown({value}); 0 }}\npub fn ticks(&self)"
+        ),
+    )
+}
+
+/// A save that changes only a literal in one body replays the last
+/// reveal: the body's reading finds the calls, the instances and the
+/// native uses it found, so no other body is read (#2698). It finds what
+/// a fresh compiler's reveal finds, and a save back replays too.
+#[test]
+fn a_save_that_changes_a_literal_in_one_body_replays_the_last_reveal() {
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(SCREEN)),
+        revealed(&compiler(), None, &snapshot(SCREEN))
+    );
+    assert_eq!(
+        kept.revealing(),
+        Some(&rawr_lower::Revealing::Read {
+            first: "nothing kept of an earlier reveal"
+        })
+    );
+    let saved = SCREEN.replace("self.ticks + 1", "self.ticks + 2");
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(&saved)),
+        revealed(&compiler(), None, &snapshot(&saved))
+    );
+    assert_eq!(kept.revealing(), Some(&rawr_lower::Revealing::Replayed));
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &snapshot(SCREEN)),
+        revealed(&compiler(), None, &snapshot(SCREEN))
+    );
+    assert_eq!(kept.revealing(), Some(&rawr_lower::Revealing::Replayed));
+}
+
+/// A save whose edit to one body changes the type a call gives a generic
+/// compiled per instance reads its bodies again, from that reading: it
+/// finds what a fresh compiler's reveal finds, the new instance with it
+/// (#2698).
+#[test]
+fn a_save_that_changes_a_calls_type_argument_reveals_again() {
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    let first = snapshot(&showing("1i64"));
+    assert_eq!(
+        revealed(&engine, Some(&mut kept), &first),
+        revealed(&compiler(), None, &first)
+    );
+    let saved = snapshot(&showing("1u32"));
+    let fresh = revealed(&compiler(), None, &saved);
+    assert!(fresh.contains("u32"), "{fresh}");
+    assert_eq!(revealed(&engine, Some(&mut kept), &saved), fresh);
+    assert_eq!(
+        kept.revealing(),
+        Some(&rawr_lower::Revealing::Read {
+            first: "an edited body's reading"
+        })
+    );
+}
+
 /// What the lowering of the source whose path ends with `file` and its
 /// bodies' reveal read of `snapshot`'s program.
 fn reads(snapshot: &crate::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 32]) {
