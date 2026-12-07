@@ -247,7 +247,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         using: &ImportedUse,
         impls: &[rawr_lower::NativeImpl],
         program: &str,
-    ) -> Option<(ImmutableString, ImmutableString)> {
+    ) -> Option<rawr_lower::Declared> {
         let crossing =
             |using: &ImportedUse| crate::import::crossing_impls(&using.types, impls, program);
         let resident = |using: &ImportedUse| resident(using, self.registry);
@@ -262,18 +262,30 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
             item.as_ref().is_some_and(|item| item.from_source)
         });
-        // A member of an impl runs from source through its owner, never
-        // as a function of its module.
-        let item = item.filter(|item| item.impl_.is_none())?;
+        let item = item?;
         if !matches!(verdict, verdict::Verdict::Source(_)) {
             return None;
         }
-        let configuration = self.configuration.get()?.as_ref()?;
-        let module = configuration.module_path(&item, &path);
-        Some((
-            rawr_runtime::naming::name(&module),
-            item.canonical.name.as_str().into(),
-        ))
+        // A member of a crate type's inherent impl is the method of the
+        // type's inherent trait its module gives it (D1187.1).
+        Some(match item.impl_ {
+            Some(_) => {
+                let (name, owner) = path.split_last()?;
+                rawr_lower::Declared::Method {
+                    owner: rawr_runtime::host::path::public(&owner.join("::"))
+                        .as_ref()
+                        .into(),
+                    name: name.as_str().into(),
+                }
+            }
+            None => {
+                let configuration = self.configuration.get()?.as_ref()?;
+                rawr_lower::Declared::Function {
+                    module: rawr_runtime::naming::name(&configuration.module_path(&item, &path)),
+                    name: item.canonical.name.as_str().into(),
+                }
+            }
+        })
     }
 }
 

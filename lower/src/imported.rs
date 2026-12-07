@@ -2174,17 +2174,86 @@ impl Adding {
 /// share, against the build each compiles for.
 #[cfg(feature = "rust-import")]
 pub trait Sourcing {
-    /// The program module of the crate module whose declaration `using`
-    /// lowers to, with the declared item's name, when the verdict runs it
-    /// from source: `impls` are the program's impls of crate traits, and
-    /// `program` the program the use's source is in. `None` when it stays
-    /// native.
-    fn source(
-        &self,
-        using: &ImportedUse,
-        impls: &[NativeImpl],
-        program: &str,
-    ) -> Option<(ImmutableString, ImmutableString)>;
+    /// Where the program declares the crate item `using` lowers to when
+    /// the verdict runs it from source: `impls` are the program's impls of
+    /// crate traits, and `program` the program the use's source is in.
+    /// `None` when it stays native.
+    fn source(&self, using: &ImportedUse, impls: &[NativeImpl], program: &str) -> Option<Declared>;
+}
+
+/// Where the program declares a crate item a use runs from source
+/// (`Sourcing::source`).
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Declared {
+    /// A function of the program module of its crate module.
+    Function {
+        module: ImmutableString,
+        name: ImmutableString,
+    },
+    /// A method of a crate type's inherent impl, which a program module of
+    /// its crate module gives the type as its inherent trait's
+    /// (`crate_source::inherent`): the type by its path from its crate's
+    /// root (`host::path::public`), and the method's name.
+    Method {
+        owner: ImmutableString,
+        name: ImmutableString,
+    },
+}
+
+#[cfg(feature = "rust-import")]
+impl Declared {
+    /// Each function a program module of a crate module declares, and
+    /// each method of a crate type's inherent impl one gives it, by where
+    /// it is declared.
+    fn all(program: &Program) -> BTreeMap<Self, rawr_runtime::item::Key> {
+        let functions = program.items().iter().filter_map(|shell| {
+            if !matches!(&shell.kind, item::Kind::Function(_)) || !crate_source_key(shell) {
+                return None;
+            }
+            let key = shell.key.clone()?;
+            let function = Self::Function {
+                module: key.modules().first()?.clone(),
+                name: key.name().into(),
+            };
+            Some((function, key))
+        });
+        let methods = program
+            .methods()
+            .iter()
+            .chain(program.builtin_methods())
+            .filter(|definition| {
+                definition
+                    .trait_name()
+                    .is_some_and(|name| rawr_runtime::naming::is_inherent(name))
+            })
+            .map(|definition| {
+                let method = Self::Method {
+                    owner: rawr_runtime::host::path::public(definition.owner_name())
+                        .as_ref()
+                        .into(),
+                    name: definition.name().into(),
+                };
+                (method, definition.key().clone())
+            });
+        functions.chain(methods).collect()
+    }
+}
+
+/// Where a crate use that starts at `start` and ends at `end` is kept
+/// among a body's calls the verdict runs from source (`Instances::sourced`):
+/// a function's call by where it starts, and a method's by where it ends,
+/// since a method call starts at its receiver, which may be another call.
+#[cfg(feature = "rust-import")]
+pub(super) fn sourced_at(
+    selector: &rawr_identity::Selector,
+    start: rawr_runtime::Position,
+    end: rawr_runtime::Position,
+) -> rawr_runtime::Position {
+    match selector {
+        rawr_identity::Selector::Method { .. } => end,
+        _ => start,
+    }
 }
 
 /// The calls the verdict runs from source of one body
@@ -2204,13 +2273,11 @@ type BodyReading<'r> = dyn Fn(
     + 'r;
 
 /// Whether `program` runs crate code from source: it declares a function
-/// in a program module of a crate module.
+/// in a program module of a crate module, or a method of a crate type's
+/// inherent impl one gives it.
 #[cfg(feature = "rust-import")]
 fn from_source(program: &Program) -> bool {
-    program
-        .items()
-        .iter()
-        .any(|shell| matches!(&shell.kind, item::Kind::Function(_)) && crate_source_key(shell))
+    !Declared::all(program).is_empty()
 }
 
 /// Whether `shell`'s key is one of a program module of a crate module.
@@ -2238,9 +2305,10 @@ struct Deciding<'s> {
     sourcing: &'s dyn Sourcing,
     programs: Option<Programs>,
     impls: Option<Vec<NativeImpl>>,
-    /// Each function a program module of a crate module declares, by the
-    /// module and its name.
-    declared: Option<BTreeMap<(ImmutableString, ImmutableString), rawr_runtime::item::Key>>,
+    /// Each function a program module of a crate module declares, and
+    /// each method of a crate type's inherent impl one gives it, by where
+    /// it is declared.
+    declared: Option<BTreeMap<Declared, rawr_runtime::item::Key>>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -2265,7 +2333,7 @@ impl<'s> Deciding<'s> {
     ) -> bool {
         let mut added = false;
         for using in natives {
-            let at = using.span.start();
+            let at = sourced_at(&using.selector, using.span.start(), using.span.end());
             if sourced.contains_key(&at) {
                 continue;
             }
@@ -2280,20 +2348,7 @@ impl<'s> Deciding<'s> {
             else {
                 continue;
             };
-            let declared = self.declared.get_or_insert_with(|| {
-                program
-                    .items()
-                    .iter()
-                    .filter(|shell| {
-                        matches!(&shell.kind, item::Kind::Function(_)) && crate_source_key(shell)
-                    })
-                    .filter_map(|shell| {
-                        let key = shell.key.clone()?;
-                        let module = key.modules().first()?.clone();
-                        Some(((module, ImmutableString::from(key.name())), key))
-                    })
-                    .collect()
-            });
+            let declared = self.declared.get_or_insert_with(|| Declared::all(program));
             // A use whose item no round declared yet stays native: the
             // lowering finds it, and the round grows it.
             if let Some(key) = declared.get(&place) {

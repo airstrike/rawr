@@ -1465,11 +1465,12 @@ pub(super) fn parse_postfix_steps<'a>(
                 .flatten()
                 .map(|found| found.rank)
                 .or_else(|| {
-                    (!spliced
-                        && matches!(receiver, Ty::Host { .. })
-                        && !parser.source_inherent(&receiver, &member))
-                    .then(|| parser.host_inherent_rank(&receiver, &member))
-                    .flatten()
+                    // A crate type's own method is the native one, which
+                    // the verdict lowers to a declaration where it runs
+                    // the call from source (D1187.1).
+                    (!spliced && matches!(receiver, Ty::Host { .. }))
+                        .then(|| parser.host_inherent_rank(&receiver, &member))
+                        .flatten()
                 });
             // A crate type's inherent name no level read an item of is a
             // miss, never a trait's method of the name (D1127.2).
@@ -2464,8 +2465,12 @@ pub(super) fn call_owner_method(
     // A crate trait's method the call names, or the bound of the
     // `impl Trait` value it is on (`opaque_bound`), is that trait's
     // impl's.
+    // A crate type's method call the verdict runs from source is the
+    // program's declaration of the method (D1187.1).
     #[cfg(feature = "rust-import")]
-    let spliced = parser.spliced_impl_method(owner, &member, member_span);
+    let spliced = parser
+        .sourced_method(end)
+        .or_else(|| parser.spliced_impl_method(owner, &member, member_span));
     #[cfg(not(feature = "rust-import"))]
     let spliced = None;
     let found = match (spliced, self_typed) {

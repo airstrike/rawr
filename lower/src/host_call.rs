@@ -754,11 +754,31 @@ impl<'a> Parser<'a> {
     /// in the instance tables (`Instances::sourced`).
     #[cfg(feature = "rust-import")]
     fn sourced_call(&self, at: rawr_runtime::Position) -> Option<super::models::ScriptFunction> {
-        let declaration = self.sourced.get(&at).or_else(|| {
+        let declaration = self.sourced_declaration(at)?;
+        self.models.function_by_key(declaration).cloned()
+    }
+
+    /// The program's declaration of a crate type's inherent method the
+    /// method call that ends at `end` lowers to, when the verdict runs the
+    /// call from source (D1187.1): the method of the type's inherent impl
+    /// a program module of its crate module gives it, which method lookup
+    /// never finds in the native method's place. `None` when the call
+    /// stays native.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn sourced_method(&self, end: rawr_runtime::Position) -> Option<method::Definition> {
+        let declaration = self.sourced_declaration(end)?;
+        self.models.trait_function_keyed(declaration).cloned()
+    }
+
+    /// The declaration the call kept at `at` lowers to (`sourced_at`): the
+    /// reveal's reading's own (`Parser::sourced`), else the lowered body's
+    /// in the instance tables (`Instances::sourced`).
+    #[cfg(feature = "rust-import")]
+    fn sourced_declaration(&self, at: rawr_runtime::Position) -> Option<&rawr_runtime::item::Key> {
+        self.sourced.get(&at).or_else(|| {
             let caller = self.callable.as_ref()?;
             self.models.instances.sourced.get(caller)?.get(&at)
-        })?;
-        self.models.function_by_key(declaration).cloned()
+        })
     }
 
     /// The crate function a bare call of `function` names, when
@@ -1522,6 +1542,37 @@ impl<'a> Parser<'a> {
                 self.parse_call_arguments("host method arguments")?
             }
         };
+        // A call the verdict runs from source lowers to the program's
+        // declaration of the method; every other call of it stays native
+        // (D1187.1).
+        #[cfg(feature = "rust-import")]
+        if !field && self.sourced_method(end).is_some() {
+            let owned = match self.inference.resolve(&receiver.ty) {
+                Ty::Reference { target, .. } => self.inference.resolve(&target),
+                ty => ty,
+            };
+            if let Some(owner) = owner_id(&owned) {
+                self.pending_turbofish = turbofish;
+                let owner_name = owned.name(&self.models);
+                return match super::postfix::call_owner_method(
+                    self,
+                    receiver,
+                    owner,
+                    owner_name.clone(),
+                    &member,
+                    member_span,
+                    arguments,
+                    end,
+                )? {
+                    Ok(called) => Ok(called),
+                    Err(_) => Err(Error::UnknownMember {
+                        owner: owner_name,
+                        member,
+                        reference: member_span,
+                    }),
+                };
+            }
+        }
         let call = span(receiver.span.start(), end);
         let choice = arguments.iter().position(|argument| {
             matches!(self.inference.resolve(&argument.ty), Ty::FnChoice { .. })
@@ -2674,6 +2725,7 @@ impl<'a> Parser<'a> {
     /// module runs from source as the type's inherent method
     /// (`rawr_runtime::naming::is_inherent`): the crate's own item of the name is
     /// that same method.
+    #[cfg(feature = "rust-import")]
     pub(super) fn source_inherent(&self, ty: &Ty, member: &str) -> bool {
         owner_id(ty).is_some_and(|owner| {
             self.models

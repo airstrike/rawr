@@ -234,7 +234,7 @@ pub use imported::CarriedInstance;
 #[cfg(feature = "rust-import")]
 use imported::UseArguments;
 #[cfg(feature = "rust-import")]
-pub use imported::{Dropped, ImportedOutput, NativeImpl, Revealed, Sourcing};
+pub use imported::{Declared, Dropped, ImportedOutput, NativeImpl, Revealed, Sourcing};
 use imported::{ImplArguments, ImplUse};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use inference::{inference_metrics, reset_inference_metrics};
