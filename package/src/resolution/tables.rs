@@ -263,6 +263,12 @@ impl Read {
         })
     }
 
+    /// Whether the read lists the names a module binds: what a glob reads
+    /// of the module (D1167.2).
+    const fn lists(&self) -> bool {
+        matches!(self, Self::DeclaredNames(..) | Self::BoundNames(..))
+    }
+
     /// Whether the read reads one module of a table ([`Read::part`]).
     const fn in_part(&self) -> bool {
         !matches!(
@@ -390,6 +396,15 @@ impl Reads {
                 .eq(modules.iter().copied()),
             _ => false,
         })
+    }
+}
+
+impl Reads {
+    /// These reads and `other`'s, each read `other` holds with what it
+    /// found there.
+    pub(super) fn merged(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
     }
 }
 
@@ -555,6 +570,42 @@ impl Tables {
         reads: &'r Reads,
         stamped: Option<&Stamped>,
     ) -> Result<(), Changed<'r>> {
+        if let Some(read) = self.stale(reads, stamped).next() {
+            return Err(Changed(read));
+        }
+        self.reread(reads);
+        Ok(())
+    }
+
+    /// Whether each of `reads` that finds otherwise than it found is a
+    /// read of the names a module binds, as a glob reads them, or one
+    /// `rest` doesn't hold: `Ok(true)` when one finds otherwise, `Ok(false)`
+    /// when none does. Else the first other read that finds otherwise
+    /// (D1167.1). It notes nothing for a resolution under way.
+    pub(super) fn listing<'r>(
+        &self,
+        reads: &'r Reads,
+        stamped: Option<&Stamped>,
+        rest: &Reads,
+    ) -> Result<bool, Changed<'r>> {
+        let mut listed = false;
+        for read in self.stale(reads, stamped) {
+            if !read.lists() && rest.0.contains_key(read) {
+                return Err(Changed(read));
+            }
+            listed = true;
+        }
+        Ok(listed)
+    }
+
+    /// Each of `reads` that finds otherwise than it found. A read of a
+    /// part whose stamp is as `stamped` holds it finds it without reading
+    /// it again.
+    fn stale<'r>(
+        &self,
+        reads: &'r Reads,
+        stamped: Option<&Stamped>,
+    ) -> impl Iterator<Item = &'r Read> {
         let unchanged = self
             .stamps
             .as_ref()
@@ -565,14 +616,17 @@ impl Tables {
                     .iter()
                     .all(|(part, stamp)| stamps.get(part).copied().unwrap_or(0) == *stamp)
             });
-        if let Some((read, _)) = reads
+        reads
             .0
             .iter()
-            .filter(|(read, _)| !unchanged || !read.in_part())
-            .find(|(read, answer)| !self.finds(read, answer))
-        {
-            return Err(Changed(read));
-        }
+            .filter(move |(read, _)| !unchanged || !read.in_part())
+            .filter(|(read, answer)| !self.finds(read, answer))
+            .map(|(read, _)| read)
+    }
+
+    /// Note `reads`, with what each found, for each resolution under way
+    /// that is kept, which reuses what read them.
+    fn reread(&self, reads: &Reads) {
         for reader in self.readers.borrow_mut().iter_mut() {
             for (read, answer) in &reads.0 {
                 if !reader.0.contains_key(read) {
@@ -580,7 +634,6 @@ impl Tables {
                 }
             }
         }
-        Ok(())
     }
 
     /// Note `read` for each resolution under way that is kept.

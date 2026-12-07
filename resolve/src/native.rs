@@ -24,6 +24,16 @@ pub struct Capture {
 #[derive(Clone, Default)]
 pub struct Roots(BTreeMap<ImmutableString, bool>);
 
+impl Roots {
+    /// These roots and `other`'s, each root `other` asked with what it
+    /// found there.
+    #[must_use]
+    pub fn merged(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
+    }
+}
+
 /// The misses recorded so far: how many, and the last.
 #[derive(Clone, Copy, Default)]
 struct Terminal {

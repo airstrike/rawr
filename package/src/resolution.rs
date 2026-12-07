@@ -1207,6 +1207,7 @@ impl<'a> Resolver<'a> {
                 unit.context.source,
                 kept::Unit::calls,
                 |_| true,
+                |_| None,
                 || self.unit_qualified_calls(unit),
             );
             let found = match found {
@@ -1373,6 +1374,7 @@ impl<'a> Resolver<'a> {
                 unit.context.source,
                 kept::Unit::owners,
                 |_| true,
+                |_| None,
                 || self.unit_pattern_owners(unit),
             )?;
             resolved.extend(found);
@@ -1544,15 +1546,26 @@ impl<'a> Resolver<'a> {
 
             let entering = around.remove(&context.source).unwrap_or_default();
             let sites = derived.remove(&context.source).unwrap_or_default();
+            // The unit's items, which binding its `use`s again borrows and
+            // resolving it takes.
+            let items = std::cell::Cell::new(Some(parsed_items));
             let resolved = self
                 .reused(
                     context.source,
                     kept::Unit::resolved,
                     |kept| kept.entering == entering && kept.sites == sites,
+                    |found| {
+                        let parsed_items = items.take()?;
+                        let rebound = self.rebound(&context, &parsed_items, &slots, found);
+                        items.set(Some(parsed_items));
+                        rebound
+                    },
                     || {
                         self.resolve_unit(
                             &context,
-                            parsed_items,
+                            items
+                                .take()
+                                .expect("binding a unit's uses again gives its items back"),
                             (&slots, &blocks),
                             entering.clone(),
                             &sites,
@@ -1770,181 +1783,195 @@ impl<'a> Resolver<'a> {
     ) -> Result<kept::Resolved, Failure> {
         let (mut uses, mut types, _occupied) =
             self.resolve_unit_bindings(context, &parsed_items)?;
-        // An expansion's blocks see what its item's blocks bind, as its
-        // module does: serde's `__Visitor` of a body's `struct Entry`,
-        // declared in the expansion's `const _` block, names `Entry`
-        // (#1938).
-        for (name, target) in &entering {
-            if self.tables.declaration(&context.address(name)).is_none() {
-                types.insert(name.clone(), target.clone());
+        let rest = || {
+            // An expansion's blocks see what its item's blocks bind, as its
+            // module does: serde's `__Visitor` of a body's `struct Entry`,
+            // declared in the expansion's `const _` block, names `Entry`
+            // (#1938).
+            for (name, target) in &entering {
+                if self.tables.declaration(&context.address(name)).is_none() {
+                    types.insert(name.clone(), target.clone());
+                }
             }
-        }
-        let block_types =
-            self.resolve_block_bindings(context, &parsed_items, blocks, &types, &mut uses)?;
-        let mut around = Vec::new();
-        for (expansion, derive) in sites {
-            let Some(block) = rawr_resolve::block::innermost(&block_types, *derive) else {
-                continue;
-            };
-            let names = block
+            let block_types =
+                self.resolve_block_bindings(context, &parsed_items, blocks, &types, &mut uses)?;
+            let mut around = Vec::new();
+            for (expansion, derive) in sites {
+                let Some(block) = rawr_resolve::block::innermost(&block_types, *derive) else {
+                    continue;
+                };
+                let names = block
+                    .iter()
+                    .filter(|(name, target)| types.get(*name) != Some(*target))
+                    .map(|(name, target)| (name.clone(), target.clone()))
+                    .collect();
+                around.push((*expansion, names));
+            }
+            let root = (context.source == self.entry_source).then(|| types.clone());
+            // The host modules this unit's `use`s bind, by name: an imported
+            // trait is one (`use freya::prelude::IntoElement;`). A crate
+            // trait it imports is known by its name, never a host path.
+            let modules = uses
                 .iter()
-                .filter(|(name, target)| types.get(*name) != Some(*target))
-                .map(|(name, target)| (name.clone(), target.clone()))
-                .collect();
-            around.push((*expansion, names));
-        }
-        let root = (context.source == self.entry_source).then(|| types.clone());
-        // The host modules this unit's `use`s bind, by name: an imported
-        // trait is one (`use freya::prelude::IntoElement;`). A crate
-        // trait it imports is known by its name, never a host path.
-        let modules = uses
-            .iter()
-            .flatten()
-            .flat_map(|used| used.bindings.iter())
-            .filter(|binding| {
-                matches!(
-                    binding.target,
-                    item::Import::Module | item::Import::ModuleItem { .. }
-                ) && !matches!(
-                    self.resolve_path(
-                        context,
-                        &["self".into(), binding.name.text.clone()],
-                        binding.name.span,
-                        &mut BTreeSet::new(),
-                    ),
-                    Ok(Target::Trait(_))
-                )
-            })
-            .map(|binding| (binding.name.text.clone(), std_module(&binding.qualified)))
-            .collect::<BTreeMap<_, _>>();
-        let aliases = rawr_resolve::source_aliases(
-            program::source::Id::from_index(context.source.index()),
-            &types,
-        );
-        let mut shells = Vec::new();
-        for (index, parsed) in parsed_items.into_vec().into_iter().enumerate() {
-            let Some(slot) = &slots[index] else {
-                continue;
-            };
-            let types = parsed
-                .scope()
-                .and_then(|block| rawr_resolve::block::innermost(&block_types, block))
-                .unwrap_or(&types);
-            // A block's items see the traits the blocks around them declare
-            // or import, which the module's scope doesn't hold.
-            let around = scope::Around {
-                blocks,
-                uses: &uses,
-                scope: parsed.scope(),
-            };
-            let parsed = {
-                let mut parsed = parsed;
-                qualify_opaque_bounds(&mut parsed, &modules);
-                write_renamed_modules(&mut parsed, &modules);
-                self.write_native_trait_objects(context, &mut parsed, &modules);
-                self.write_outside_paths(context, &mut parsed);
-                self.write_trait_names(context, &mut parsed, &around)
-                    .map_err(|error| Failure {
-                        primary: context.source,
-                        secondary: None,
-                        error,
-                    })?;
-                parsed
-            };
-            // A function that binds a crate-source module's concrete item
-            // binds nothing when rawr can't take the item's signature, as
-            // when it can't lower its body (D1120.4): nothing calls it, and
-            // interpreted code that reaches the item fails at its use. A
-            // miss is asked for, as any signature's is.
-            #[cfg(feature = "rust-import")]
-            let unbound = binding_of(slot, &parsed).map(unbound);
-            #[cfg(feature = "rust-import")]
-            let shadowed = |root: &str| _occupied.contains_key(root);
-            let resolve = |parsed| {
-                rawr_resolve::resolve_item(
-                    slot.id,
-                    program::source::Id::from_index(context.source.index()),
-                    slot.key.clone(),
-                    uses[index].clone(),
-                    parsed,
-                    types,
-                    self.host,
+                .flatten()
+                .flat_map(|used| used.bindings.iter())
+                .filter(|binding| {
+                    matches!(
+                        binding.target,
+                        item::Import::Module | item::Import::ModuleItem { .. }
+                    ) && !matches!(
+                        self.resolve_path(
+                            context,
+                            &["self".into(), binding.name.text.clone()],
+                            binding.name.span,
+                            &mut BTreeSet::new(),
+                        ),
+                        Ok(Target::Trait(_))
+                    )
+                })
+                .map(|binding| (binding.name.text.clone(), std_module(&binding.qualified)))
+                .collect::<BTreeMap<_, _>>();
+            let aliases = rawr_resolve::source_aliases(
+                program::source::Id::from_index(context.source.index()),
+                &types,
+            );
+            let mut shells = Vec::new();
+            for (index, parsed) in parsed_items.into_vec().into_iter().enumerate() {
+                let Some(slot) = &slots[index] else {
+                    continue;
+                };
+                let types = parsed
+                    .scope()
+                    .and_then(|block| rawr_resolve::block::innermost(&block_types, block))
+                    .unwrap_or(&types);
+                // A block's items see the traits the blocks around them declare
+                // or import, which the module's scope doesn't hold.
+                let around = scope::Around {
+                    blocks,
+                    uses: &uses,
+                    scope: parsed.scope(),
+                };
+                let parsed = {
+                    let mut parsed = parsed;
+                    qualify_opaque_bounds(&mut parsed, &modules);
+                    write_renamed_modules(&mut parsed, &modules);
+                    self.write_native_trait_objects(context, &mut parsed, &modules);
+                    self.write_outside_paths(context, &mut parsed);
+                    self.write_trait_names(context, &mut parsed, &around)
+                        .map_err(|error| Failure {
+                            primary: context.source,
+                            secondary: None,
+                            error,
+                        })?;
+                    parsed
+                };
+                // A function that binds a crate-source module's concrete item
+                // binds nothing when rawr can't take the item's signature, as
+                // when it can't lower its body (D1120.4): nothing calls it, and
+                // interpreted code that reaches the item fails at its use. A
+                // miss is asked for, as any signature's is.
+                #[cfg(feature = "rust-import")]
+                let unbound = binding_of(slot, &parsed).map(unbound);
+                #[cfg(feature = "rust-import")]
+                let shadowed = |root: &str| _occupied.contains_key(root);
+                let resolve = |parsed| {
+                    rawr_resolve::resolve_item(
+                        slot.id,
+                        program::source::Id::from_index(context.source.index()),
+                        slot.key.clone(),
+                        uses[index].clone(),
+                        parsed,
+                        types,
+                        self.host,
+                        #[cfg(feature = "rust-import")]
+                        self.native.as_deref().map(|capture| {
+                            capture
+                                .at(program::source::Id::from_index(context.source.index()))
+                                .with_shadowed(&shadowed)
+                        }),
+                    )
+                };
+                let resolved = resolve(parsed);
+                #[cfg(feature = "rust-import")]
+                let resolved = match (resolved, unbound) {
+                    (Err(error), Some(unbound))
+                        if !self.native.as_deref().is_some_and(|capture| {
+                            capture.matches(
+                                program::source::Id::from_index(context.source.index()),
+                                &error,
+                            )
+                        }) =>
+                    {
+                        resolve(unbound)
+                    }
+                    // A miss in a binding's signature is asked for, and a pass
+                    // that goes on past bindings (`resolve_tolerating`) goes on
+                    // past this one too, as unbound: the unit's every binding
+                    // that misses is asked for in one round (D1127.3).
+                    (Err(error), Some(unbound)) => {
+                        let restated = self.unresolved_type(context, &modules, error.clone());
+                        let failure = Failure {
+                            primary: context.source,
+                            secondary: None,
+                            error: restated,
+                        };
+                        match self.tolerated {
+                            Some((tolerated, others))
+                                if tolerated(failure.primary, &failure.error, Passing::Unit) =>
+                            {
+                                if let Some(capture) = self.native.as_deref() {
+                                    capture.restate(
+                                        program::source::Id::from_index(context.source.index()),
+                                        &error,
+                                        &failure.error,
+                                    );
+                                }
+                                others.borrow_mut().push(failure);
+                                resolve(unbound)
+                            }
+                            _ => Err(error),
+                        }
+                    }
+                    (resolved, _) => resolved,
+                };
+                let shell = resolved.map_err(|error| {
+                    let restated = self.unresolved_type(context, &modules, error.clone());
                     #[cfg(feature = "rust-import")]
-                    self.native.as_deref().map(|capture| {
-                        capture
-                            .at(program::source::Id::from_index(context.source.index()))
-                            .with_shadowed(&shadowed)
-                    }),
-                )
-            };
-            let resolved = resolve(parsed);
-            #[cfg(feature = "rust-import")]
-            let resolved = match (resolved, unbound) {
-                (Err(error), Some(unbound))
-                    if !self.native.as_deref().is_some_and(|capture| {
-                        capture.matches(
+                    if let Some(capture) = self.native.as_deref() {
+                        capture.restate(
                             program::source::Id::from_index(context.source.index()),
                             &error,
-                        )
-                    }) =>
-                {
-                    resolve(unbound)
-                }
-                // A miss in a binding's signature is asked for, and a pass
-                // that goes on past bindings (`resolve_tolerating`) goes on
-                // past this one too, as unbound: the unit's every binding
-                // that misses is asked for in one round (D1127.3).
-                (Err(error), Some(unbound)) => {
-                    let restated = self.unresolved_type(context, &modules, error.clone());
-                    let failure = Failure {
+                            &restated,
+                        );
+                    }
+                    Failure {
                         primary: context.source,
                         secondary: None,
                         error: restated,
-                    };
-                    match self.tolerated {
-                        Some((tolerated, others))
-                            if tolerated(failure.primary, &failure.error, Passing::Unit) =>
-                        {
-                            if let Some(capture) = self.native.as_deref() {
-                                capture.restate(
-                                    program::source::Id::from_index(context.source.index()),
-                                    &error,
-                                    &failure.error,
-                                );
-                            }
-                            others.borrow_mut().push(failure);
-                            resolve(unbound)
-                        }
-                        _ => Err(error),
                     }
-                }
-                (resolved, _) => resolved,
-            };
-            let shell = resolved.map_err(|error| {
-                let restated = self.unresolved_type(context, &modules, error.clone());
-                #[cfg(feature = "rust-import")]
-                if let Some(capture) = self.native.as_deref() {
-                    capture.restate(
-                        program::source::Id::from_index(context.source.index()),
-                        &error,
-                        &restated,
-                    );
-                }
-                Failure {
-                    primary: context.source,
-                    secondary: None,
-                    error: restated,
-                }
-            })?;
-            shells.push(shell);
-        }
-        Ok(kept::Resolved {
-            entering,
-            sites: sites.to_vec(),
-            shells,
-            aliases,
-            around,
-            root,
+                })?;
+                shells.push(shell);
+            }
+            Ok(kept::Resolved {
+                entering,
+                sites: sites.to_vec(),
+                shells,
+                aliases,
+                around,
+                root,
+                rest: std::sync::Arc::new(tables::Reads::default()),
+            })
+        };
+        // What a kept unit's resolution reads besides binding its module's
+        // `use`s: one whose other reads alone find otherwise binds them
+        // again (`Resolver::rebound`, D1167.2).
+        let (resolved, rest) = match self.kept {
+            Some(_) => self.tables.recorded(rest),
+            None => (rest(), tables::Reads::default()),
+        };
+        resolved.map(|resolved| kept::Resolved {
+            rest: std::sync::Arc::new(rest),
+            ..resolved
         })
     }
 

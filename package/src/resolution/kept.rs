@@ -23,6 +23,12 @@
 //! inside the module (D1167.2). So is each re-export a compile found
 //! valid, by its address.
 //!
+//! A unit's resolution is read per name its glob binds (D1167.2): one
+//! whose only reads that find otherwise list a globbed module's names, or
+//! were made binding its `use`s alone, binds its module's `use`s again,
+//! and keeps the rest of what it gave while each name whose binding moved
+//! is one its text never writes, and no trait or alias.
+//!
 //! A kept resolution holds the change stamp of each module of a table it
 //! read. While each keeps its stamp, it reads the same of the tables
 //! without reading them again: only what it read besides them is read
@@ -157,6 +163,9 @@ pub(super) struct Resolved {
         allow(dead_code)
     )]
     pub(super) root: Option<BTreeMap<ImmutableString, resolved::Target>>,
+    /// What the resolution read besides binding its module's `use`s, which
+    /// binding them again never reads again (`Resolver::rebound`).
+    pub(super) rest: std::sync::Arc<Reads>,
 }
 
 /// One resolution's output, and what it read and did, with the sources
@@ -479,20 +488,24 @@ impl Unit {
 
 impl Resolver<'_> {
     /// What `resolve` gives for the unit `source`: what it gave when the
-    /// unit's kept resolution in `memo` reads as it did and `fits` it, else
-    /// what it gives now, which the unit keeps.
+    /// unit's kept resolution in `memo` reads as it did and `fits` it, or
+    /// what `rebind` makes of one that reads otherwise and that it can
+    /// bind again; else what it gives now, which the unit keeps.
     pub(super) fn reused<T: Clone + Rebased>(
         &self,
         source: source::Id,
         memo: fn(&mut Unit) -> &mut Option<Memo<T>>,
         fits: impl FnOnce(&T) -> bool,
+        rebind: impl FnOnce(&Memo<T>) -> Option<Memo<T>>,
         resolve: impl FnOnce() -> Result<T, Failure>,
     ) -> Result<T, Failure> {
         let Some(kept) = self.kept else {
             return resolve();
         };
         let identity;
-        {
+        let module;
+        let mut stale = None;
+        let input = {
             let mut kept = kept.borrow_mut();
             let Resolutions {
                 identities,
@@ -506,27 +519,28 @@ impl Resolver<'_> {
                 .expect("refresh names the compile's sources before any resolution is kept");
             identity = identities.identity(source);
             let unit = units.get_mut(&identity);
-            let module = unit.as_ref().map(|unit| unit.module());
-            let input = match unit.map(memo) {
+            module = unit.as_ref().map(|unit| unit.module()).unwrap_or_default();
+            match unit.map(memo) {
                 Some(slot) if slot.is_some() => {
                     match slot.take().and_then(|found| found.rebased(identities)) {
                         None => "a source it read is gone".to_owned(),
-                        Some(found) => {
-                            let input = if fits(&found.output) {
-                                self.replayed(&found.trace)
-                                    .err()
-                                    .map(|changed| changed.to_string())
-                            } else {
-                                Some("the names the blocks around it bind".to_owned())
-                            };
-                            let output = input.is_none().then(|| found.output.clone());
+                        Some(found) if !fits(&found.output) => {
                             *slot = Some(found);
-                            if let Some(output) = output {
+                            "the names the blocks around it bind".to_owned()
+                        }
+                        Some(found) => match self.replayed(&found.trace) {
+                            Ok(()) => {
+                                let output = found.output.clone();
+                                *slot = Some(found);
                                 misses.borrow_mut().reused();
                                 return Ok(output);
                             }
-                            input.unwrap_or_default()
-                        }
+                            Err(changed) => {
+                                let input = changed.to_string();
+                                stale = Some(found);
+                                input
+                            }
+                        },
                     }
                 }
                 _ => fresh
@@ -534,11 +548,24 @@ impl Resolver<'_> {
                     .copied()
                     .unwrap_or("no resolution kept")
                     .to_owned(),
-            };
-            misses
-                .borrow_mut()
-                .missed(&input, &module.unwrap_or_default());
+            }
+        };
+        // One whose reads find otherwise, which `rebind` binds again.
+        if let Some(rebound) = stale.as_ref().and_then(rebind)
+            && self.replayed(&rebound.trace).is_ok()
+        {
+            let output = rebound.output.clone();
+            let mut kept = kept.borrow_mut();
+            if let Some(unit) = kept.units.get_mut(&identity) {
+                *memo(unit) = Some(rebound);
+            }
+            kept.misses.borrow_mut().reused();
+            return Ok(output);
         }
+        kept.borrow_mut()
+            .misses
+            .borrow_mut()
+            .missed(&input, &module);
         let (resolved, trace) = self.traced(resolve);
         let output = resolved?;
         let mut kept = kept.borrow_mut();
@@ -551,6 +578,127 @@ impl Resolver<'_> {
             });
         }
         Ok(output)
+    }
+
+    /// `found`, the kept resolution of the unit `context`, whose items are
+    /// `parsed_items` at `slots`, with its module's `use`s bound again
+    /// (D1167.2): what resolving it again gives, when the only reads of it
+    /// that find otherwise list the names a module its globs read binds,
+    /// or are reads binding its `use`s alone made, and each name whose
+    /// binding that moves is one its text never writes, and no trait or
+    /// alias. A name a glob binds that the unit never asks so keeps its
+    /// resolution. `None` when it isn't so: the unit is resolved again.
+    pub(super) fn rebound(
+        &self,
+        context: &Context,
+        parsed_items: &[rawr_runtime::item::Parsed],
+        slots: &[Option<super::Slot>],
+        found: &Memo<Resolved>,
+    ) -> Option<Memo<Resolved>> {
+        let trace = &found.trace;
+        let rest = &found.output.rest;
+        if !self
+            .tables
+            .listing(&trace.reads, trace.stamped.as_ref(), rest)
+            .ok()?
+        {
+            return None;
+        }
+        #[cfg(feature = "rust-import")]
+        if let Some(capture) = self.native.as_deref()
+            && capture.holds(&trace.roots).is_err()
+        {
+            return None;
+        }
+        // A glob in a block binds in the blocks' pass, which this doesn't
+        // run again.
+        let in_block = parsed_items.iter().any(|parsed| {
+            matches!(parsed, rawr_runtime::item::Parsed::Use(used)
+                if used.header.scope.is_some()
+                    && matches!(used.tree, rawr_runtime::item::UseTree::Glob { .. }))
+        });
+        if in_block {
+            return None;
+        }
+        let (bound, again) = self.traced(|| {
+            self.resolve_unit_bindings(context, parsed_items)
+                .map(|(uses, mut types, _)| {
+                    for (name, target) in &found.output.entering {
+                        if self.tables.declaration(&context.address(name)).is_none() {
+                            types.insert(name.clone(), target.clone());
+                        }
+                    }
+                    (uses, types)
+                })
+        });
+        let (uses, types) = bound.ok()?;
+        #[cfg(feature = "rust-import")]
+        if again.miss.is_some() {
+            return None;
+        }
+        // A type alias a `use` binds holds its target, which its binding
+        // doesn't: one whose target moved is resolved again.
+        let source = program::source::Id::from_index(context.source.index());
+        let moved_alias = rawr_resolve::source_aliases(source, &types)
+            .iter()
+            .any(|(key, alias)| found.output.aliases.get(key) != Some(alias));
+        if moved_alias {
+            return None;
+        }
+        let text = self.evidence.get(context.source.index())?.text();
+        let mut output = found.output.clone();
+        let mut shells = output.shells.iter_mut();
+        for (index, parsed) in parsed_items.iter().enumerate() {
+            if slots.get(index)?.is_none() {
+                continue;
+            }
+            let shell = shells.next()?;
+            let (rawr_runtime::item::Parsed::Use(parsed), Some(now)) = (parsed, &uses[index])
+            else {
+                continue;
+            };
+            if parsed.header.scope.is_some() {
+                continue;
+            }
+            let item::Kind::Use(was) = &mut shell.kind else {
+                return None;
+            };
+            if *was == *now {
+                continue;
+            }
+            if was.traits != now.traits || was.header != now.header || was.span != now.span {
+                return None;
+            }
+            let held = moved(&was.bindings, &now.bindings)
+                .iter()
+                .all(|(name, bindings)| {
+                    !writes(text, name) && bindings.iter().all(|binding| inert(name, binding))
+                });
+            if !held {
+                return None;
+            }
+            *was = now.clone();
+        }
+        if output.root.is_some() {
+            output.root = Some(types);
+        }
+        // What it read besides binding its `use`s, and what binding them
+        // again read, each as it finds now.
+        let reads = Reads::clone(rest).merged(again.reads);
+        self.tables.hold(&reads, None).ok()?;
+        Some(Memo {
+            trace: Trace {
+                stamped: self.tables.stamped(&reads),
+                reads,
+                written: trace.written.iter().cloned().chain(again.written).collect(),
+                #[cfg(feature = "rust-import")]
+                roots: trace.roots.clone().merged(again.roots),
+                #[cfg(feature = "rust-import")]
+                miss: trace.miss,
+            },
+            output,
+            sources: found.sources.clone(),
+        })
     }
 
     /// Every name a glob import of `segments` reaches from `context`
@@ -725,6 +873,54 @@ impl Resolver<'_> {
     }
 }
 
+/// Each name whose bindings `was` and `now` hold otherwise, with each of
+/// its bindings in either.
+fn moved<'b>(
+    was: &'b [item::Binding],
+    now: &'b [item::Binding],
+) -> BTreeMap<&'b ImmutableString, Vec<&'b item::Binding>> {
+    let by_name = |bindings: &'b [item::Binding]| {
+        let mut by = BTreeMap::<&ImmutableString, Vec<&item::Binding>>::new();
+        for binding in bindings {
+            by.entry(&binding.name.text).or_default().push(binding);
+        }
+        by
+    };
+    let (was, now) = (by_name(was), by_name(now));
+    let mut moved = BTreeMap::<&ImmutableString, Vec<&item::Binding>>::new();
+    for name in was.keys().chain(now.keys()) {
+        if was.get(name) != now.get(name) {
+            let bindings = was.get(name).into_iter().chain(now.get(name)).flatten();
+            moved.entry(name).or_default().extend(bindings.copied());
+        }
+    }
+    moved
+}
+
+/// Whether `text` writes `name` as an identifier, in code, a string or a
+/// comment alike: what a unit's items, its bodies and the macros they call
+/// may ask of its scope.
+fn writes(text: &str, name: &str) -> bool {
+    let identifier = |character: char| character == '_' || character.is_alphanumeric();
+    text.match_indices(name).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(identifier)
+            && !text[at + name.len()..]
+                .chars()
+                .next()
+                .is_some_and(identifier)
+    })
+}
+
+/// Whether `binding`, which binds `name`, binds no type alias, as a module's
+/// aliases list each (`rawr_resolve::source_aliases`).
+fn inert(name: &str, binding: &item::Binding) -> bool {
+    match &binding.target {
+        item::Import::Alias => false,
+        item::Import::Module => rawr_resolve::renamed_std_type(&binding.qualified, name).is_none(),
+        _ => true,
+    }
+}
+
 impl<T: Rebased> Memo<T> {
     /// The memo with the current compile's ids, when each source it holds
     /// is one the current compile has (D1167.4).
@@ -782,6 +978,7 @@ impl Rebased for Resolved {
                 .into_iter()
                 .map(|(source, names)| Some((rebase.source(source)?, names)))
                 .collect::<Option<_>>()?,
+            rest: std::sync::Arc::new(std::sync::Arc::unwrap_or_clone(self.rest).rebased(rebase)?),
             ..self
         })
     }
@@ -1173,6 +1370,124 @@ pub fn outline(circle: &Circle) -> f64 {
             marked - 1,
             "only the edited module's resolution misses"
         );
+    }
+
+    /// `MAIN`, `SHAPES` and `PAINT` with a module `canvas` that globs
+    /// `paint` too and writes only `outline` of it, each unit with an
+    /// alias its resolution binds (`each_aliased`), and `paint` as `paint`
+    /// gives it.
+    fn with_canvas(paint: &str) -> Vec<(&'static str, String)> {
+        let (main, shapes, _) = each_aliased();
+        let main = main.replace("mod paint;", "mod canvas;\nmod paint;");
+        let canvas = "// rawr\nuse super::paint::*;\nuse super::shapes::Circle;\n\n\
+                      pub type Hue = u8;\n\n\
+                      pub fn fill(circle: &Circle) -> f64 {\n    outline(circle)\n}\n";
+        vec![
+            ("main.rs", main),
+            ("shapes.rs", shapes),
+            ("paint.rs", paint.to_owned()),
+            ("canvas.rs", canvas.to_owned()),
+        ]
+    }
+
+    /// The modules whose kept resolution binds `MARK`: those reused since
+    /// `mark`.
+    fn marked_modules(kept: &Resolutions) -> Vec<String> {
+        kept.units
+            .values()
+            .filter(|unit| {
+                unit.resolved
+                    .as_ref()
+                    .is_some_and(|memo| memo.output.aliases.keys().any(|(_, name)| name == MARK))
+            })
+            .map(super::Unit::module)
+            .collect()
+    }
+
+    /// The program of `files` resolved with what `kept` holds, and afresh.
+    fn saved(
+        engine: &Engine,
+        kept: &mut Resolutions,
+        files: &[(&str, String)],
+    ) -> (String, String) {
+        let files = files
+            .iter()
+            .map(|(name, text)| (*name, text.as_str()))
+            .collect::<Vec<_>>();
+        resolved_files(engine, kept, &files)
+    }
+
+    /// [`saved`] for each of `saves` in turn, each the same.
+    fn saved_each(engine: &Engine, kept: &mut Resolutions, saves: &[&Vec<(&str, String)>]) {
+        for (save, files) in saves.iter().enumerate() {
+            let (reused, fresh) = saved(engine, kept, files);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+    }
+
+    /// A name a module adds, which each unit that globs the module binds
+    /// and none writes, keeps each such unit's resolution: its glob is
+    /// bound again and binds the new name, as resolving it afresh does
+    /// (D1167.2, #2698).
+    #[test]
+    fn a_name_a_glob_binds_that_no_unit_writes_keeps_each_unit_that_globs_it() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (_, _, paint) = each_aliased();
+        let tinted = paint.replace(
+            "pub fn outline",
+            "pub fn tint() -> u8 {\n    1\n}\n\npub fn outline",
+        );
+        let (base, added) = (with_canvas(&paint), with_canvas(&tinted));
+        saved_each(&engine, &mut kept, &[&base, &added, &base]);
+        mark(&mut kept);
+        saved(&engine, &mut kept, &added);
+        assert_eq!(
+            marked_modules(&kept),
+            ["shapes::canvas", "shapes", "shapes::shapes"],
+            "only the edited module's resolution misses"
+        );
+    }
+
+    /// A name whose binding a module changes misses the resolution of each
+    /// unit that globs the module and writes the name, and keeps each that
+    /// globs it and doesn't; each resolution is the fresh one (D1167.2,
+    /// #2698).
+    #[test]
+    fn a_globbed_names_new_binding_misses_only_the_units_that_write_it() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (_, _, paint) = each_aliased();
+        // `shade` names `shapes::area` now.
+        let reexported = paint.replace(
+            "pub fn shade(shade: Shade) -> Shade {\n    shade\n}",
+            "pub use super::shapes::area as shade;",
+        );
+        assert_ne!(reexported, paint);
+        let (base, changed) = (with_canvas(&paint), with_canvas(&reexported));
+        saved_each(&engine, &mut kept, &[&base, &changed, &base]);
+        mark(&mut kept);
+        saved(&engine, &mut kept, &changed);
+        assert_eq!(
+            marked_modules(&kept),
+            ["shapes::canvas", "shapes::shapes"],
+            "the root, which calls `shade`, and the edited module miss"
+        );
+    }
+
+    /// A type alias a module's items declare holds its target, which each
+    /// unit that globs the module binds whether it writes the alias or
+    /// not: a new target is the one each such unit's resolution holds, as
+    /// resolving it afresh does (D1167.2, #2698).
+    #[test]
+    fn a_globbed_aliass_new_target_is_each_globbing_units() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (_, _, paint) = each_aliased();
+        let wider = paint.replace("pub type Tone = u8;", "pub type Tone = u16;");
+        assert_ne!(wider, paint);
+        let (base, changed) = (with_canvas(&paint), with_canvas(&wider));
+        saved_each(&engine, &mut kept, &[&base, &changed, &base]);
     }
 
     /// An alias holds its target's places as they lie from the alias, and
