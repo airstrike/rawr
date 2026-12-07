@@ -121,14 +121,18 @@ pub fn is_name(module: &str) -> bool {
 }
 
 /// The crate whose module the program module `module` holds the generic
-/// items of ([`name`]): `events` of `__rawr_crate__events__tinted`.
+/// items of ([`name`]): `events` of `__rawr_crate__events__tinted`, and
+/// `__rawr_source_iced_core` of
+/// `__rawr_crate____rawr_source_iced_core__layout`, a crate whose name
+/// itself starts with `__` (the program's hidden dependency on a crate run
+/// from source).
 pub fn crate_of(module: &str) -> Option<&str> {
-    module
-        .strip_prefix(PREFIX)?
-        .strip_prefix("__")?
-        .split("__")
-        .next()
-        .filter(|krate| !krate.is_empty())
+    let rest = module.strip_prefix(PREFIX)?.strip_prefix("__")?;
+    let leading = rest.len() - rest.trim_start_matches('_').len();
+    let end = rest[leading..]
+        .find("__")
+        .map_or(rest.len(), |at| leading + at);
+    Some(&rest[..end]).filter(|krate| krate.len() > leading)
 }
 
 /// The program module that holds the generic items of the crate module at

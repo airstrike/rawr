@@ -1205,6 +1205,15 @@ mod name_tests {
         let module = rawr_runtime::naming::name(&["events", "widgets"]);
         assert_eq!(rawr_runtime::naming::crate_of(&module), Some("events"));
         assert_eq!(rawr_runtime::naming::crate_of("widgets"), None);
+        // A crate the program reaches through its hidden source dependency
+        // has a name that starts with `__`: its modules' paths at that
+        // crate stay its own, never another crate's (#2698).
+        let hidden = rawr_runtime::naming::name(&["__rawr_source_iced_core", "layout"]);
+        assert_eq!(
+            rawr_runtime::naming::crate_of(&hidden),
+            Some("__rawr_source_iced_core")
+        );
+        assert_eq!(rawr_runtime::naming::crate_of("__rawr_crate______"), None);
     }
 }
 
