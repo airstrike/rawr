@@ -1546,8 +1546,14 @@ impl<'a> Parser<'a> {
             }
         };
         // A call the verdict runs from source lowers to the program's
-        // declaration of the method; every other call of it stays native
-        // (D1187.1).
+        // declaration of the method, or to the function over its owner a
+        // piece declares for it (D1187.3); every other call of it stays
+        // native (D1187.1).
+        #[cfg(feature = "rust-import")]
+        if !field && let Some(function) = self.sourced_member(end) {
+            self.pending_turbofish = turbofish;
+            return self.member_call(receiver, function, (arguments, end), member_span);
+        }
         #[cfg(feature = "rust-import")]
         if !field && self.sourced_method(end).is_some() {
             let owned = match self.inference.resolve(&receiver.ty) {

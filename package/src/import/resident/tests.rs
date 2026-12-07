@@ -1716,11 +1716,13 @@ fn a_bare_call_of_a_modules_own_held_generic_stays_native() {
 /// A generic inherent method of a resident type held natively at one
 /// instance and not another (D1187.1, #2698): `Marker::marked<T>`, whose
 /// signature names `T` inside the crate type `Mark<T>`, is compiled per
-/// instance (D629), and the build holds it at `i32` alone. Once a round
-/// runs it from source for `3u8`, method lookup still finds the native
-/// method, so `marker.marked(2i32, None)` stays the native call, and the
-/// verdict lowers only the `u8` call to the declaration's instance. The
-/// rounds end at the program a fresh runner compiles.
+/// instance (D629), and the build holds it at `i32` alone. The verdict
+/// runs the `3u8` call from source, so the reveal appends a piece that
+/// declares the method as a function over `Marker` (D1187.3), and only
+/// the `u8` call lowers to that function's instance: method lookup still
+/// finds the native method, so `marker.marked(2i32, None)` stays the
+/// native call. No round grows, and the save compiles the program a fresh
+/// runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_held_method_instance_stays_native_once_its_method_runs_from_source() {
@@ -1749,7 +1751,7 @@ fn a_held_method_instance_stays_native_once_its_method_runs_from_source() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert!(records.contains("|inner|impl#0::marked"), "{records}");
+    assert_eq!(records, "", "no round grew (D1187.3)");
     assert!(
         grown_program.contains("rawr.intrinsic.more::inner::Marker::marked."),
         "`marker.marked(2i32, None)` calls the native method: {grown_program}"
@@ -1758,10 +1760,10 @@ fn a_held_method_instance_stays_native_once_its_method_runs_from_source() {
     // has no instance.
     assert_eq!(
         grown_program
-            .matches("::__rawr_inherent__Marker::marked#")
+            .matches("::__rawr_member__Marker__marked#")
             .count(),
         2,
-        "`marker.marked(3u8, None)` calls the declaration's instance: {grown_program}"
+        "`marker.marked(3u8, None)` calls the piece's function's instance: {grown_program}"
     );
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
@@ -1770,10 +1772,12 @@ fn a_held_method_instance_stays_native_once_its_method_runs_from_source() {
 
 /// A generic associated function of a resident type held natively at one
 /// instance and not another (D1187.1, #2698): `Marker::make<T>`, whose
-/// signature names `T` inside `Mark<T>`, is held at `i32` alone. Once a
-/// round runs it from source for `3u8`, `Marker::make(2i32, None)` stays
-/// the native call and only the `u8` call lowers to the declaration's
-/// instance. The rounds end at the program a fresh runner compiles.
+/// signature names `T` inside `Mark<T>`, is held at `i32` alone. The
+/// reveal appends a piece that declares it as a function for the `3u8`
+/// call the verdict runs from source (D1187.3), and only that call lowers
+/// to the function's instance, while `Marker::make(2i32, None)` stays the
+/// native call. No round grows, and the save compiles the program a fresh
+/// runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_held_associated_function_instance_stays_native_once_it_runs_from_source() {
@@ -1799,17 +1803,17 @@ fn a_held_associated_function_instance_stays_native_once_it_runs_from_source() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert!(records.contains("|inner|impl#0::make"), "{records}");
+    assert_eq!(records, "", "no round grew (D1187.3)");
     assert!(
         grown_program.contains("rawr.intrinsic.more::inner::Marker::make."),
         "`Marker::make(2i32, None)` calls the native function: {grown_program}"
     );
     assert_eq!(
         grown_program
-            .matches("::__rawr_inherent__Marker::make#")
+            .matches("::__rawr_member__Marker__make#")
             .count(),
         2,
-        "`Marker::make(3u8, None)` calls the declaration's instance: {grown_program}"
+        "`Marker::make(3u8, None)` calls the piece's function's instance: {grown_program}"
     );
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");

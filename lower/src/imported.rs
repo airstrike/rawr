@@ -2276,19 +2276,35 @@ pub enum Declared {
 #[cfg(feature = "rust-import")]
 impl Declared {
     /// Each function a program module of a crate module declares, and
-    /// each method of a crate type's inherent impl one gives it, by where
-    /// it is declared.
+    /// each method of a crate type's inherent impl one gives it, or a
+    /// piece declares as a function over its owner, by where it is
+    /// declared.
     fn all(program: &Program) -> BTreeMap<Self, rawr_runtime::item::Key> {
         let functions = program.items().iter().filter_map(|shell| {
             if !matches!(&shell.kind, item::Kind::Function(_)) || !crate_source_key(shell) {
                 return None;
             }
             let key = shell.key.clone()?;
-            let function = Self::Function {
-                module: key.modules().first()?.clone(),
-                name: key.name().into(),
+            let module = key.modules().first()?.clone();
+            // A member of a crate type's inherent impl a piece declares
+            // over its owner (`naming::member`, D1187.3) is the method's.
+            let declared = match rawr_runtime::naming::member_of(key.name()) {
+                Some((owner, name)) => {
+                    let mut path = rawr_runtime::naming::path_of(&module)?;
+                    path.push(owner);
+                    Self::Method {
+                        owner: rawr_runtime::host::path::public(&path.join("::"))
+                            .as_ref()
+                            .into(),
+                        name: name.into(),
+                    }
+                }
+                None => Self::Function {
+                    module,
+                    name: key.name().into(),
+                },
             };
-            Some((function, key))
+            Some((declared, key))
         });
         let methods = program
             .methods()

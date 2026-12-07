@@ -189,6 +189,37 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The function a piece declares for the member of a crate type's
+    /// inherent impl (`rawr_runtime::naming::member`, D1187.3) that the
+    /// call kept at `at` lowers to, as the verdict runs it from source
+    /// (`sourced_at`).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn sourced_member(&self, at: rawr_runtime::Position) -> Option<ScriptFunction> {
+        self.sourced_call(at).filter(|function| {
+            rawr_runtime::naming::member_of(&function.definition.name.text).is_some()
+        })
+    }
+
+    /// `receiver.member(arguments)`, a call of `function`, the function a
+    /// piece declares for a crate type's inherent method (D1187.3): the
+    /// receiver its first argument, as its method's receiver takes it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn member_call(
+        &mut self,
+        mut receiver: ParsedExpr,
+        function: ScriptFunction,
+        (arguments, end): (Vec<ParsedExpr>, Position),
+        member_span: Span,
+    ) -> Result<ParsedExpr, Error> {
+        self.provided_receiver(&mut receiver, &function)?;
+        let mut inputs = Vec::with_capacity(arguments.len() + 1);
+        inputs.push(receiver);
+        inputs.extend(arguments);
+        self.pending_arguments = Some((inputs, end));
+        let name = function.definition.name.text.clone();
+        self.parse_script_call(name, Some(function), member_span)
+    }
+
     /// `value` as the first argument of the provided method `function`:
     /// borrowed for a `&self` or `&mut self` receiver, as a method call
     /// autorefs it, and taken for a `self` one, as a move or copy does.

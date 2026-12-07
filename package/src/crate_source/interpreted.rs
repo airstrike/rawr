@@ -300,9 +300,16 @@ impl<'a> Boundary<'a> {
     /// runs from source and a piece may declare it: a generic one of no
     /// impl.
     fn source_function(&self, path: &[String], namespace: Namespace) -> Option<Rc<Fetched>> {
-        self.configuration()?.item(path, namespace).filter(|item| {
-            item.from_source && item.impl_.is_none() && item.kind == super::index::package::Kind::Fn
-        })
+        self.source_item(path, namespace)
+            .filter(|item| item.impl_.is_none())
+    }
+
+    /// The crate function or member of an inherent impl `path` names, from
+    /// the program's root, when it runs from source: what a piece declares.
+    fn source_item(&self, path: &[String], namespace: Namespace) -> Option<Rc<Fetched>> {
+        self.configuration()?
+            .item(path, namespace)
+            .filter(|item| item.from_source && item.kind == super::index::package::Kind::Fn)
     }
 }
 
@@ -385,11 +392,25 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 Namespace::Value,
             ),
         };
-        let item = self.source_function(&path, namespace)?;
+        let item = self.source_item(&path, namespace)?;
         let configuration = self.configuration()?;
         let text = configuration.text(&item)?;
         let module = configuration.module_path(&item, &path);
-        let declares = Closure::of(&text, &item.canonical.name, |sibling| {
+        // A member of a crate type's inherent impl is a function over its
+        // owner (`member`, D1187.3), which the piece holds after the
+        // module's text.
+        let member = match item.impl_ {
+            Some(_) => {
+                let (name, owner) = path.split_last()?;
+                Some(super::member::Member::of(&text, owner.last()?, name)?)
+            }
+            None => None,
+        };
+        let root = match &member {
+            Some(member) => Root::Member(member.bytes.clone()),
+            None => Root::Function(&item.canonical.name),
+        };
+        let declares = Closure::of(&text, root, |sibling| {
             let at = format!("{}::{}", module.join("::"), sibling.name);
             match sibling.kind {
                 Sibling::Function => {
@@ -412,7 +433,12 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 return None;
             }
         };
-        let piece = piece(&text, &module, &declares);
+        let mut piece = piece(&text, &module, &declares);
+        if let Some(member) = member {
+            piece.push('\n');
+            piece.push_str(&member.function);
+            piece.push('\n');
+        }
         pieces(
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
@@ -468,25 +494,39 @@ enum Sibling {
     Type,
 }
 
+/// Where a piece's [`Closure`] starts: a function of its module, which it
+/// declares, or a member of an inherent impl by its bytes in the module's
+/// file, which the piece holds as a function over its owner.
+enum Root<'t> {
+    Function(&'t str),
+    Member(std::ops::Range<usize>),
+}
+
 impl<'t> Closure<'t> {
-    /// The closure of the function `name` of the crate module whose file
-    /// is `text`, following each sibling `needs` says the piece must hold.
-    /// A word that names a sibling is followed wherever it is written, so
-    /// the closure errs toward holding more, never less.
-    fn of(text: &'t str, name: &'t str, needs: impl Fn(Named<'t>) -> bool) -> Self {
+    /// The closure of `root`, of the crate module whose file is `text`,
+    /// following each sibling `needs` says the piece must hold. A word that
+    /// names a sibling is followed wherever it is written, so the closure
+    /// errs toward holding more, never less.
+    fn of(text: &'t str, root: Root<'t>, needs: impl Fn(Named<'t>) -> bool) -> Self {
         use rawr_resolve::project::polyglot::{module_items, placed, Token};
         let tokens = placed(text);
         let items = module_items(text, &tokens);
-        let mut declares = BTreeSet::from([name]);
-        let mut pending = vec![name];
-        while let Some(caller) = pending.pop() {
-            let Some(body) = items
+        let function = |name: &str| {
+            items
                 .iter()
-                .find(|item| item.keyword == "fn" && item.name == Some(caller))
+                .find(|item| item.keyword == "fn" && item.name == Some(name))
                 .map(|item| item.bytes.clone())
-            else {
-                continue;
-            };
+        };
+        let mut declares = BTreeSet::new();
+        let mut pending = Vec::new();
+        match root {
+            Root::Function(name) => {
+                declares.insert(name);
+                pending.extend(function(name));
+            }
+            Root::Member(bytes) => pending.push(bytes),
+        }
+        while let Some(body) = pending.pop() {
             let words = tokens.iter().filter_map(|(token, at)| match token {
                 Token::Ident(word, _) if body.contains(at) => Some(*word),
                 _ => None,
@@ -512,7 +552,7 @@ impl<'t> Closure<'t> {
                 match kind {
                     Sibling::Function => {
                         declares.insert(word);
-                        pending.push(word);
+                        pending.extend(function(word));
                     }
                     Sibling::Type => return Self::Type(word),
                 }

@@ -61,6 +61,8 @@ pub(crate) mod linked;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod located;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) mod member;
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod prepared;
 pub(crate) mod private;
 pub(crate) mod provided;

@@ -120,24 +120,29 @@ fn template(
     let close = tokens.get(method.end)?.1;
     let inputs = split(&text[header[inputs_at].1 + 1..header[inputs_close].1]);
     let (&receiver, rest) = inputs.split_first()?;
-    let receiver = written_receiver(receiver)?;
+    let receiver = written_receiver(receiver, SELF_TYPE)?;
     let rest_start = header[inputs_close].1 + 1;
     let where_at = header[inputs_close..]
         .iter()
         .find(|(token, _)| matches!(token, Token::Ident("where", _)))
         .map(|(_, at)| *at);
-    let output = rewritten(text, tokens, rest_start..where_at.unwrap_or(open));
+    let output = rewritten(
+        text,
+        tokens,
+        rest_start..where_at.unwrap_or(open),
+        SELF_TYPE,
+    );
     let own_where = where_at.map_or_else(String::new, |at| {
-        rewritten(text, tokens, at + "where".len()..open)
+        rewritten(text, tokens, at + "where".len()..open, SELF_TYPE)
     });
     let rest = rest
         .iter()
         .map(|input| {
             let start = offset_in(text, input);
-            rewritten(text, tokens, start..start + input.len())
+            rewritten(text, tokens, start..start + input.len(), SELF_TYPE)
         })
         .collect::<Vec<_>>();
-    let body = rewritten(text, tokens, open..close + 1);
+    let body = rewritten(text, tokens, open..close + 1, SELF_TYPE);
     let own = split(own);
     let (lifetimes, types): (Vec<&str>, Vec<&str>) = parameters
         .iter()
@@ -173,11 +178,11 @@ fn template(
 }
 
 /// The receiver `self`, `mut self`, `&self`, `&'a mut self` or `self: T`
-/// as the template's first parameter, of the type parameter in place of
-/// `Self`: `None` when `receiver` is no receiver.
-fn written_receiver(receiver: &str) -> Option<String> {
+/// as the template's first parameter, of `self_type` in place of `Self`:
+/// `None` when `receiver` is no receiver.
+pub(super) fn written_receiver(receiver: &str, self_type: &str) -> Option<String> {
     let receiver = receiver.trim();
-    let words = |text: &str| replaced_words(text);
+    let words = |text: &str| replaced_words(text, self_type);
     if let Some(ty) = receiver
         .strip_prefix("self")
         .and_then(|rest| rest.trim_start().strip_prefix(':'))
@@ -185,28 +190,33 @@ fn written_receiver(receiver: &str) -> Option<String> {
         return Some(format!("{RECEIVER}: {}", words(ty).trim()));
     }
     if let Some(ty) = receiver.strip_prefix("mut ") {
-        return (ty.trim() == "self").then(|| format!("mut {RECEIVER}: {SELF_TYPE}"));
+        return (ty.trim() == "self").then(|| format!("mut {RECEIVER}: {self_type}"));
     }
     if receiver == "self" {
-        return Some(format!("{RECEIVER}: {SELF_TYPE}"));
+        return Some(format!("{RECEIVER}: {self_type}"));
     }
     let borrowed = receiver.strip_suffix("self")?;
     borrowed
         .starts_with('&')
-        .then(|| format!("{RECEIVER}: {borrowed}{SELF_TYPE}"))
+        .then(|| format!("{RECEIVER}: {borrowed}{self_type}"))
 }
 
 /// `text` with each word `self` and `Self` replaced, as [`rewritten`]
 /// does, for a text with no tokens of its own.
-fn replaced_words(text: &str) -> String {
+fn replaced_words(text: &str, self_type: &str) -> String {
     let tokens = rawr_resolve::project::polyglot::placed(text);
-    rewritten(text, &tokens, 0..text.len())
+    rewritten(text, &tokens, 0..text.len(), self_type)
 }
 
 /// The bytes `range` of `text` with each `self` that is no path's first
-/// segment written as the receiver parameter and each `Self` as the type
-/// parameter, by the tokens `tokens` that start in the range.
-fn rewritten(text: &str, tokens: &[(Token<'_>, usize)], range: std::ops::Range<usize>) -> String {
+/// segment written as the receiver parameter and each `Self` as
+/// `self_type`, by the tokens `tokens` that start in the range.
+pub(super) fn rewritten(
+    text: &str,
+    tokens: &[(Token<'_>, usize)],
+    range: std::ops::Range<usize>,
+    self_type: &str,
+) -> String {
     let mut written = String::with_capacity(range.len());
     let mut from = range.start;
     for (index, (token, at)) in tokens.iter().enumerate() {
@@ -219,7 +229,7 @@ fn rewritten(text: &str, tokens: &[(Token<'_>, usize)], range: std::ops::Range<u
         );
         let replacement = match token {
             Token::Ident("self", _) if !path => RECEIVER,
-            Token::Ident("Self", _) => SELF_TYPE,
+            Token::Ident("Self", _) => self_type,
             _ => continue,
         };
         written.push_str(&text[from..*at]);
@@ -232,7 +242,7 @@ fn rewritten(text: &str, tokens: &[(Token<'_>, usize)], range: std::ops::Range<u
 
 /// The index of the `>` or `)` that closes the `<` or `(` at `open` of
 /// `tokens`.
-fn closing(tokens: &[(Token<'_>, usize)], open: usize) -> Option<usize> {
+pub(super) fn closing(tokens: &[(Token<'_>, usize)], open: usize) -> Option<usize> {
     let mut depth = 0_usize;
     for (index, (token, _)) in tokens.iter().enumerate().skip(open) {
         match token {
@@ -252,7 +262,7 @@ fn closing(tokens: &[(Token<'_>, usize)], open: usize) -> Option<usize> {
 
 /// The parameters or inputs of the list `text`, split at its commas
 /// outside brackets, each trimmed: none for an empty list.
-fn split(text: &str) -> Vec<&str> {
+pub(super) fn split(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0_usize;
     let mut start = 0;
@@ -300,7 +310,7 @@ fn parameter_name(parameter: &str) -> &str {
 }
 
 /// Where `part`, a slice of `text`, starts in it.
-fn offset_in(text: &str, part: &str) -> usize {
+pub(super) fn offset_in(text: &str, part: &str) -> usize {
     part.as_ptr() as usize - text.as_ptr() as usize
 }
 

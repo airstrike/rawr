@@ -100,6 +100,23 @@ pub fn is_provided(name: &str) -> bool {
     name.starts_with(PROVIDED)
 }
 
+/// The prefix of the function that holds a member of a crate type's
+/// inherent impl over its owner (`member`).
+const MEMBER: &str = "__rawr_member__";
+
+/// The name of the function that holds the member `member` of the crate
+/// type `owner`'s inherent impl, over its owner: a method's receiver is
+/// its first input.
+pub fn member(owner: &str, member: &str) -> String {
+    format!("{MEMBER}{owner}__{member}")
+}
+
+/// The owner and the member the function `name` holds (`member`), when it
+/// holds one.
+pub fn member_of(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix(MEMBER)?.split_once("__")
+}
+
 /// Whether the function `name` of the program module at `modules` binds a
 /// crate-source module's concrete item (`bound`).
 #[cfg(feature = "rust-import")]

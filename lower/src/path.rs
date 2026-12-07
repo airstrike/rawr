@@ -853,6 +853,16 @@ impl<'a> Parser<'a> {
                     member_span,
                 );
             }
+            // `Marker::make(..)` of a resident crate type whose associated
+            // function the verdict runs from source: the function over its
+            // owner a piece declares for it (D1187.3).
+            #[cfg(feature = "rust-import")]
+            if matches!(binding.target, item::Import::Type { .. })
+                && let Some(function) = self.sourced_member(owner_span.start())
+            {
+                let name = function.definition.name.text.clone();
+                return self.parse_script_call(name, Some(function), member_span);
+            }
             // `Tree::new(widget)` of a crate type an opened module's
             // inherent impl gives the generic `new`: that function from
             // source at the call's types, as `Self::new` there is, where
