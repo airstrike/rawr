@@ -563,16 +563,23 @@ impl Base {
             .map(|(script, outline)| Some((script.source(), self::script(script, outline)?)))
             .collect::<Option<BTreeMap<_, _>>>()?;
         let names = super::naming::source_names(program);
-        let kind = |declaration: &Declaration| match declaration.source {
-            _ if declaration.std_trait => Input::StdTraitDeclarations,
-            None => Input::NativeDeclarations,
-            Some(declared) if opened.contains(&declared) => Input::CrateSourceDeclarations,
-            Some(_) => Input::ProgramDeclarations,
-        };
+        // Each declaration's kind of input, once, rather than once per walk
+        // that reaches it.
+        let kinds = declarations
+            .declarations
+            .iter()
+            .map(|declaration| match declaration.source {
+                _ if declaration.std_trait => Input::StdTraitDeclarations,
+                None => Input::NativeDeclarations,
+                Some(declared) if opened.contains(&declared) => Input::CrateSourceDeclarations,
+                Some(_) => Input::ProgramDeclarations,
+            })
+            .collect::<Vec<_>>();
+        let sums = Sums::of(remembered.sums.take(), &walked, &declarations, &kinds);
         let mut sources = Vec::with_capacity(outlines.sources.len());
         for (index, outline) in outlines.sources.iter().enumerate() {
             let source = source::Id::from_index(index);
-            let (lowering_walk, reveal_walk) = walked.sources.get(index)?;
+            let (lowering, reveal) = sums.sources.get(index)?.clone();
             let macros = section(|written| {
                 program
                     .macros()
@@ -581,8 +588,8 @@ impl Base {
             sources.push(Read {
                 macros,
                 script: scripts.get(&source).copied().unwrap_or_default(),
-                lowering: declarations.read(lowering_walk, Reader::Lowering, kind),
-                reveal: declarations.read(reveal_walk, Reader::Reveal, kind),
+                lowering,
+                reveal,
                 resolved: resolved(
                     program,
                     (source, &outline.places),
@@ -597,24 +604,34 @@ impl Base {
         // growth round adds to (#2698).
         let mut items = Vec::with_capacity(scoped.len());
         let mut places = BTreeMap::new();
+        // What each crate-source module's functions read of the module it
+        // is and its globs, and where each of its lines starts, once per
+        // module.
+        let mut modules = HashMap::new();
         for (index, item) in scoped.iter().enumerate() {
             let source = item.source;
             let outline = outlines.sources.get(source.index())?;
-            let (lowering_walk, reveal_walk) = walked.items.get(index)?;
+            let (lowering, reveal) = sums.items.get(index)?.clone();
             let named = item
                 .mentioned
                 .iter()
                 .map(|(name, _)| name.as_ref())
                 .collect::<HashSet<_>>();
-            let script = section(|written| {
-                write!(
-                    written,
-                    "{:?}|{:?}|",
-                    namespaces.get(&source),
-                    outline.globs
-                )
-            })?;
-            let text = program.source().text_at(source);
+            let (script, lines) = match modules.entry(source) {
+                std::collections::hash_map::Entry::Occupied(module) => module.into_mut(),
+                std::collections::hash_map::Entry::Vacant(module) => {
+                    let script = section(|written| {
+                        write!(
+                            written,
+                            "{:?}|{:?}|",
+                            namespaces.get(&source),
+                            outline.globs
+                        )
+                    })?;
+                    module.insert((script, Lines::of(program.source().text_at(source))))
+                }
+            };
+            let script = *script;
             let mut elided = item.others.clone();
             elided.push(item.body);
             // Its positions by its own item's places, so a save or a round
@@ -625,13 +642,13 @@ impl Base {
                 Read {
                     macros: sources.get(source.index())?.macros,
                     script,
-                    lowering: declarations.read(lowering_walk, Reader::Lowering, kind),
-                    reveal: declarations.read(reveal_walk, Reader::Reveal, kind),
+                    lowering,
+                    reveal,
                     resolved: resolved(program, (source, &local), own, |name| {
                         named.contains(name)
                     })?,
                 },
-                within(text, item.item, elided),
+                within(lines, item.item, elided),
             ));
             places.insert((source, item.body), index);
         }
@@ -649,6 +666,7 @@ impl Base {
             walked: walked.clone(),
             places,
         });
+        remembered.sums = Some(sums);
         Some(Self {
             compiler,
             unowned: *own.get(&None).unwrap_or(&[0; 32]),
@@ -1273,8 +1291,8 @@ struct Declarations<'p> {
 /// A declaration's digests: as a source's lowering and reveal's reading of
 /// a body read it, its instances aside (`write_held`), and as each reads a
 /// struct with a private field in another module (#1755).
-#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
-#[cfg_attr(test, derive(Debug, PartialEq))]
+#[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(test, derive(Debug))]
 struct Digest {
     lowering: [u8; 32],
     /// As reveal reads a struct with a private field in another module,
@@ -1988,7 +2006,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v6");
+        written.0.update(b"rawr.lowering.walks/v7");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -2033,8 +2051,11 @@ impl<'p> Declarations<'p> {
         written.0.update(scoped.len().to_le_bytes());
         for item in scoped {
             written.0.update(item.source.index().to_le_bytes());
-            // A name's and a head's `Debug` can't fail to write.
-            let _ = write!(written, "{:?}|", item.mentioned);
+            written.0.update(item.mentioned.len().to_le_bytes());
+            for (name, head) in &item.mentioned {
+                framed(&mut written.0, name);
+                head.write(&mut written.0);
+            }
         }
         written.0.finalize().into()
     }
@@ -2094,12 +2115,7 @@ impl<'p> Declarations<'p> {
     /// changes. A struct the walk's source doesn't see the
     /// private items of reads as `Digest::outside` or, for
     /// `Reader::Lowering`, `Digest::lowered`.
-    fn read(
-        &self,
-        reached: &Reached,
-        reader: Reader,
-        kind: impl Fn(&Declaration) -> Input,
-    ) -> Parts {
+    fn read(&self, reached: &Reached, reader: Reader, kinds: &[Input]) -> Parts {
         const KINDS: [Input; 4] = [
             Input::ProgramDeclarations,
             Input::CrateSourceDeclarations,
@@ -2111,7 +2127,7 @@ impl<'p> Declarations<'p> {
         for &entry in reached.0.iter() {
             let (index, unseen) = Reached::split(entry);
             let declaration = &self.declarations[index];
-            let input = kind(declaration);
+            let input = kinds[index];
             let Some(at) = KINDS.iter().position(|kind| *kind == input) else {
                 continue;
             };
@@ -2197,6 +2213,107 @@ impl Reached {
     const fn split(entry: u64) -> (usize, bool) {
         ((entry >> 1) as usize, entry & 1 == 1)
     }
+
+    /// Whether it reached a declaration `changed` marks, whose indices,
+    /// in order, are `indices`.
+    fn reaches(&self, (changed, indices): (&[bool], &[usize])) -> bool {
+        if indices.len().saturating_mul(16) < self.0.len() {
+            // Its entries are in order: each changed one is found by halves.
+            indices.iter().any(|index| {
+                let seen = Self::entry(*index, false);
+                let at = self.0.partition_point(|entry| *entry < seen);
+                self.0.get(at).is_some_and(|entry| *entry >> 1 == seen >> 1)
+            })
+        } else {
+            self.0.iter().any(|entry| changed[Self::split(*entry).0])
+        }
+    }
+}
+
+/// What the last interface read of each of its walks (`Declarations::
+/// read`), with the walks and each declaration's digest and kind as it
+/// read them: a later interface of the same walks reads again only the
+/// walks that reach a declaration whose digest or kind changed, so a save
+/// whose declarations keep their names reads its sites as they were
+/// (#2698).
+pub(super) struct Sums {
+    walked: Walked,
+    declarations: Box<[(Digest, Input)]>,
+    /// As each source's lowering and reveal read their walks, by its index.
+    sources: Box<[(Parts, Parts)]>,
+    /// As each function's of a crate-source module, by its number.
+    items: Box<[(Parts, Parts)]>,
+}
+
+impl Sums {
+    /// What `declarations` of `kinds` read of `walked`'s walks, reusing
+    /// what `earlier` read of a walk whose declarations each read as they
+    /// did.
+    fn of(
+        earlier: Option<Self>,
+        walked: &Walked,
+        declarations: &Declarations<'_>,
+        kinds: &[Input],
+    ) -> Self {
+        let now = declarations
+            .declarations
+            .iter()
+            .zip(kinds)
+            .map(|(declaration, kind)| (declaration.digest, *kind))
+            .collect::<Box<[_]>>();
+        let earlier = earlier.filter(|earlier| {
+            rawr_runtime::Shared::ptr_eq(&earlier.walked, walked)
+                && earlier.declarations.len() == now.len()
+        });
+        let changed = earlier.as_ref().map(|earlier| {
+            let changed = earlier
+                .declarations
+                .iter()
+                .zip(&now)
+                .map(|(was, is)| was != is)
+                .collect::<Vec<_>>();
+            let indices = changed
+                .iter()
+                .enumerate()
+                .filter_map(|(index, changed)| changed.then_some(index))
+                .collect::<Vec<_>>();
+            (changed, indices)
+        });
+        let read = |(lowering, reveal): &(Reached, Reached), kept: Option<&(Parts, Parts)>| match (
+            kept, &changed,
+        ) {
+            (Some(kept), Some((changed, indices)))
+                if !lowering.reaches((changed, indices)) && !reveal.reaches((changed, indices)) =>
+            {
+                kept.clone()
+            }
+            _ => (
+                declarations.read(lowering, Reader::Lowering, kinds),
+                declarations.read(reveal, Reader::Reveal, kinds),
+            ),
+        };
+        let (kept_sources, kept_items) = earlier
+            .map(|earlier| (earlier.sources, earlier.items))
+            .unwrap_or_default();
+        let sources = walked
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(index, walks)| read(walks, kept_sources.get(index)))
+            .collect();
+        let items = walked
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, walks)| read(walks, kept_items.get(index)))
+            .collect();
+        Self {
+            walked: walked.clone(),
+            declarations: now,
+            sources,
+            items,
+        }
+    }
 }
 
 /// One interface's walks, each source's by its index: as its lowering and
@@ -2222,6 +2339,8 @@ pub(super) struct Remembered {
     digests: Memo<Digest>,
     instanced: Memo<[u8; 32]>,
     walks: Memo<Walked>,
+    /// What the last interface read of its walks.
+    sums: Option<Sums>,
     /// How many times its interfaces walked the declarations rather than
     /// reusing an earlier interface's walks.
     walks_made: usize,
@@ -2235,6 +2354,7 @@ impl Remembered {
             digests: Memo::new(disk::Kind::Digests),
             instanced: Memo::new(disk::Kind::Instances),
             walks: Memo::new(disk::Kind::Walks),
+            sums: None,
             walks_made: 0,
         }
     }
@@ -2538,6 +2658,41 @@ struct Digesting<'d, 'e> {
 /// is within.
 struct Within(BTreeMap<source::Id, Vec<(Position, Position, usize)>>);
 
+/// A text by its lines, each with where it starts, so an item's lines are
+/// found without reading the text before them (`within`).
+struct Lines<'t> {
+    text: &'t str,
+    /// Where each line starts, the first at 0: none for an empty text.
+    starts: Vec<usize>,
+}
+
+impl<'t> Lines<'t> {
+    fn of(text: &'t str) -> Self {
+        let starts = std::iter::once(0)
+            .filter(|_| !text.is_empty())
+            .chain(
+                text.match_indices('\n')
+                    .map(|(at, _)| at + 1)
+                    .filter(|at| *at < text.len()),
+            )
+            .collect();
+        Self { text, starts }
+    }
+
+    /// Each line from `first` through `last`, counted from 1, with its
+    /// number and its text, its `\n` among it, as `str::split_inclusive`
+    /// splits the text.
+    fn between(&self, first: usize, last: usize) -> impl Iterator<Item = (usize, &'t str)> + '_ {
+        let from = first.max(1);
+        let to = last.min(self.starts.len());
+        (from..=to).map(move |line| {
+            let start = self.starts[line - 1];
+            let end = self.starts.get(line).copied().unwrap_or(self.text.len());
+            (line, &self.text[start..end])
+        })
+    }
+}
+
 /// The items of `program` that are declarations: each but the instances a
 /// reveal's rounds add (`Program::instantiate`), whose names,
 /// `{template}#{suffix}`, no text writes, so no name reaches them, and
@@ -2641,12 +2796,17 @@ fn scoped(program: &Program, opened: &HashSet<source::Id>, outlines: &Outlines) 
                     .collect()
             };
             let inside = |at: Position, span: &Span| span.start() <= at && at < span.end();
-            let mut mentioned = outline
+            // The names are in order: the item's are found by halves.
+            let from = outline
                 .named
+                .partition_point(|(_, at, _)| *at < shell.span.start());
+            let to = outline
+                .named
+                .partition_point(|(_, at, _)| *at < shell.span.end())
+                .max(from);
+            let mut mentioned = outline.named[from..to]
                 .iter()
-                .filter(|(_, at, _)| {
-                    inside(*at, &shell.span) && !others.iter().any(|other| inside(*at, other))
-                })
+                .filter(|(_, at, _)| !others.iter().any(|other| inside(*at, other)))
                 .map(|(name, _, head)| (name.clone(), head.clone()))
                 .collect::<Vec<_>>();
             mentioned.sort_unstable();
@@ -2678,7 +2838,7 @@ fn whole(function: &item::Function) -> Span {
 /// The digest of `text` within `item` but for the texts at `elided`,
 /// written as it is, not where: what a function of a crate-source module
 /// reads of its module's text beside its own body (`Scoped`).
-fn within(text: &str, item: Span, elided: Vec<Span>) -> [u8; 32] {
+fn within(lines: &Lines<'_>, item: Span, elided: Vec<Span>) -> [u8; 32] {
     let mut elided = elided;
     elided.sort_by_key(|span| span.start());
     let mut digest = Sha256::new();
@@ -2688,15 +2848,8 @@ fn within(text: &str, item: Span, elided: Vec<Span>) -> [u8; 32] {
     let first = item.start().line().unwrap_or(1);
     let last = item.end().line().unwrap_or(usize::MAX);
     // Lines counted from 1 and columns from the line's first character,
-    // as `entry::outline_of` counts them.
-    for (line, text) in text.split_inclusive('\n').enumerate() {
-        let line = line + 1;
-        if line < first {
-            continue;
-        }
-        if line > last {
-            break;
-        }
+    // as `entry::outline_of` counts them: the item's alone.
+    for (line, text) in lines.between(first, last) {
         let mut column = 0_u16;
         let line = u16::try_from(line).unwrap_or(u16::MAX);
         for character in text.chars() {
@@ -3425,6 +3578,20 @@ enum Head {
     Unknown,
 }
 
+impl Head {
+    /// Write it into `digest` (`Declarations::key`).
+    fn write(&self, digest: &mut Sha256) {
+        match self {
+            Self::Bare => digest.update([0]),
+            Self::Path(start) => {
+                digest.update([1]);
+                framed(digest, start);
+            }
+            Self::Unknown => digest.update([2]),
+        }
+    }
+}
+
 impl Outline {
     /// The outline of `text`, whose function and method bodies are
     /// `bodies`, in order, which `key` digests.
@@ -3890,6 +4057,83 @@ mod tests {
             before.of(root).first_difference(after.of(root)),
             Some(super::Input::ProgramDeclarations)
         );
+    }
+
+    /// An interface whose walks an earlier one made reads each walk's
+    /// declarations as an interface made anew reads them: a declaration
+    /// whose digest changed is read again by the walks that reach it, and
+    /// each other walk's reads are reused (#2698).
+    #[test]
+    fn reused_reads_of_the_walks_are_those_read_anew() {
+        let engine = Engine::new();
+        let text = |limit: u32| {
+            format!(
+                "const LIMIT: u32 = {limit};\n\
+                 struct State {{ title: String }}\n\
+                 fn main() {{ let state = State {{ title: String::new() }}; \
+                 let _ = (state.title, LIMIT); }}\n"
+            )
+        };
+        let mut remembered = Remembered::new();
+        let before = interface(&engine, &text(3), &mut remembered, None);
+        let walks = remembered.walks_made();
+        let after = interface(&engine, &text(4), &mut remembered, None);
+        assert_eq!(remembered.walks_made(), walks, "the walks are reused");
+        assert_ne!(after, before, "the constant's digest is read");
+        assert_eq!(
+            after,
+            interface(&engine, &text(4), &mut Remembered::new(), None)
+        );
+        let again = interface(&engine, &text(4), &mut remembered, None);
+        assert_eq!(again, after);
+    }
+
+    /// An item's lines are those `split_inclusive` finds, read from where
+    /// the item starts, and a walk reaches a changed declaration whether
+    /// it finds it by halves or by marks.
+    #[test]
+    fn an_items_lines_and_a_walks_changed_declarations_are_found_directly() {
+        for text in ["", "a", "a\n", "a\nbc\n\nd", "a\nbc\n\nd\n"] {
+            let lines = super::Lines::of(text);
+            let split = text
+                .split_inclusive('\n')
+                .enumerate()
+                .map(|(line, text)| (line + 1, text))
+                .collect::<Vec<_>>();
+            for (first, last) in [(1, usize::MAX), (2, 3), (3, 2), (4, 9), (0, 1)] {
+                let expected = split
+                    .iter()
+                    .filter(|(line, _)| (first..=last).contains(line))
+                    .copied()
+                    .collect::<Vec<_>>();
+                assert_eq!(lines.between(first, last).collect::<Vec<_>>(), expected);
+            }
+        }
+        let entries = (0..64)
+            .map(|index| super::Reached::entry(index * 2, index % 3 == 0))
+            .collect();
+        let walk = super::Reached(entries);
+        let marks = |indices: &[usize]| {
+            let mut changed = vec![false; 160];
+            for index in indices {
+                changed[*index] = true;
+            }
+            changed
+        };
+        for (indices, reached) in [
+            (&[5][..], false),
+            (&[6][..], true),
+            (&[0][..], true),
+            (&[127][..], false),
+            (&(1..=99).step_by(2).collect::<Vec<_>>()[..], false),
+            (&(1..=99).collect::<Vec<_>>()[..], true),
+        ] {
+            assert_eq!(
+                walk.reaches((&marks(indices), indices)),
+                reached,
+                "{indices:?}"
+            );
+        }
     }
 
     /// What the root's lowering reads of `text`'s program, what an earlier
