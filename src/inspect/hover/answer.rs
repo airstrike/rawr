@@ -301,7 +301,7 @@ fn owned(symbol: &str) -> Option<(String, &'static str)> {
     Some((owner.to_owned(), method))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "rust-import"))]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};

@@ -624,7 +624,7 @@ impl Written {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "rust-import"))]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
@@ -649,7 +649,6 @@ mod tests {
     ) -> (Vec<Value>, String) {
         evaluated_on(
             rawr_runtime::Engine::new(),
-            #[cfg(feature = "rust-import")]
             None,
             program,
             (line, frame),
@@ -662,16 +661,13 @@ mod tests {
     /// compiles it on that engine.
     fn evaluated_on(
         mut engine: rawr_runtime::Engine,
-        #[cfg(feature = "rust-import")] native: Option<
-            rawr_package::import::runner::account::Native,
-        >,
+        native: Option<rawr_package::import::runner::account::Native>,
         program: &str,
         at: (usize, usize),
         codes: &[&str],
     ) -> (Vec<Value>, String) {
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
         let probe = Probe::register(&mut engine, at, codes);
-        #[cfg(feature = "rust-import")]
         let (engine, owner) = match native {
             Some(native) => {
                 let owner = rawr_package::import::resident::Owner::new(engine, native);
@@ -679,10 +675,7 @@ mod tests {
             }
             None => (rawr_runtime::Shared::new(engine), None),
         };
-        #[cfg(not(feature = "rust-import"))]
-        let engine = rawr_runtime::Shared::new(engine);
         let compiler = rawr_package::Compiler::new(&engine);
-        #[cfg(feature = "rust-import")]
         let compiler = owner.as_ref().map_or(compiler, |owner| owner.compiler());
         let (ast, positions) = compiler
             .compile_package_snapshot_with_positions(&snapshot, None)
@@ -1097,7 +1090,6 @@ fn main() {
     /// instance, as it reveals an opaque return type: code evaluated in it
     /// checks as the run checked it, so the crate's call takes the type
     /// the instance gives it (#2292).
-    #[cfg(feature = "rust-import")]
     #[test]
     fn code_checks_in_a_program_whose_crate_call_takes_an_instance_type() {
         let program = "// rawr
@@ -1120,7 +1112,6 @@ fn main() {
     }
 
     /// The selector of the `native` crate's `echo`.
-    #[cfg(feature = "rust-import")]
     fn echo() -> rawr_identity::Selector {
         use rawr_identity::{Definition, Selector};
         Selector::Function {
@@ -1130,7 +1121,6 @@ fn main() {
 
     /// A runner's native account whose build was compiled with one use of
     /// a crate, `native::echo::<i64>`: its carrier covers that use alone.
-    #[cfg(feature = "rust-import")]
     fn echo_native() -> rawr_package::import::runner::account::Native {
         use rawr_import_model::runner::manifest;
         use rawr_import_model::runner::manifest::coverage;
@@ -1155,7 +1145,6 @@ fn main() {
     /// owns [`echo_native`], and the program runs bound to a runtime
     /// whose one adapter is `echo::<i64>`'s, as the runner's build was
     /// compiled.
-    #[cfg(feature = "rust-import")]
     fn evaluated_in_runner(
         mut engine: rawr_runtime::Engine,
         program: &str,
@@ -1206,7 +1195,6 @@ fn main() {
 
     /// A runner's program that echoes a count and prints it, paused at
     /// line 4, before it prints.
-    #[cfg(feature = "rust-import")]
     const ECHOED: &str = "// rawr
 fn main() {
     let mut count: i64 = native::echo(3);
@@ -1217,7 +1205,6 @@ fn main() {
     /// Code evaluated in a generation bound to a runner's native runtime
     /// calls a crate's item through the adapters that generation's calls
     /// reach (#2264).
-    #[cfg(feature = "rust-import")]
     #[test]
     fn code_calls_a_crates_item_through_the_runners_bindings() {
         let (answers, printed) = evaluated_in_runner(
@@ -1232,7 +1219,6 @@ fn main() {
 
     /// The error of code refused before it ran, which names the use the
     /// running build lacks, and what the program printed after it.
-    #[cfg(feature = "rust-import")]
     fn refused(answers: &[Value], printed: &str, named: &str) {
         let [answer] = answers else {
             panic!("one code answers once: {answers:?}");
@@ -1257,7 +1243,6 @@ fn main() {
     /// A field the program never reads has no adapter in the running
     /// build: code that reads it is refused before it runs, naming the
     /// read, not as a read rawr can't make (#2406).
-    #[cfg(feature = "rust-import")]
     #[test]
     fn code_reading_a_field_the_program_never_reads_is_refused_before_it_runs() {
         let mut engine = rawr_package::compile::captured::fixtures::compiler();
@@ -1274,7 +1259,6 @@ fn main() {
     /// A named field read through a local is refused naming the whole
     /// read, though a field's name carries the span of its first
     /// character (#2406).
-    #[cfg(feature = "rust-import")]
     #[test]
     fn a_refused_field_read_names_the_whole_read() {
         let mut engine = rawr_package::compile::captured::fixtures::compiler();
@@ -1298,7 +1282,6 @@ fn main() {
     /// A crate's generic function at a type the running build has no
     /// instance of is refused before any of the code runs, not when the
     /// call is reached (#2406).
-    #[cfg(feature = "rust-import")]
     #[test]
     fn code_calling_a_generic_at_a_type_the_build_lacks_is_refused_before_it_runs() {
         let (answers, printed) = evaluated_in_runner(

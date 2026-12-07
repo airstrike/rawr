@@ -3546,6 +3546,7 @@ mod tests {
 
     /// A program with a `&mut` parameter and a receiver, written to a file
     /// of its own so a breakpoint can be set on its lines.
+    #[cfg(feature = "rust-import")]
     const STEPPED: &str = "struct Counter { value: u64, history: Vec<u64> }\n\
         fn tick(counter: &mut Counter, step: u64) {\n\
         \x20   counter.value += step;\n\
@@ -3570,14 +3571,14 @@ mod tests {
 
     /// Where [`STEPPED`]'s `run` pauses: at a breakpoint on `line`, then
     /// after each step of `steps`.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "rust-import"))]
     fn stepped(name: &str, line: usize, steps: &[&str]) -> Vec<serde_json::Value> {
         stepped_in(STEPPED, name, line, steps)
     }
 
     /// Where `source`'s `run`, which gives 3, pauses: at a breakpoint on
     /// `line`, then after each step of `steps`.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "rust-import"))]
     fn stepped_in(source: &str, name: &str, line: usize, steps: &[&str]) -> Vec<serde_json::Value> {
         use serde_json::json;
         let directory = std::env::temp_dir().join(format!("rawr-{name}-{}", std::process::id()));
@@ -3627,7 +3628,7 @@ mod tests {
 
     /// A compile that moves a breakpoint's line keeps the breakpoint's id,
     /// so a shell tells it moved, not cleared and set again (#2299).
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "rust-import"))]
     #[test]
     fn a_breakpoint_a_compile_moves_keeps_its_id() {
         use serde_json::{json, Value};
@@ -3666,7 +3667,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "rust-import"))]
     #[test]
     fn a_step_into_a_function_with_a_mut_parameter_pauses_at_its_first_line() {
         let seen = stepped("step-into-mut", 18, &["into"]);
@@ -3675,7 +3676,7 @@ mod tests {
         assert_eq!(seen[1]["reason"], "step", "{seen:?}");
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "rust-import"))]
     #[test]
     fn a_step_over_a_breakpoint_line_pauses_at_the_next_line() {
         let seen = stepped("step-over-break", 9, &["over", "over"]);
@@ -3693,6 +3694,7 @@ mod tests {
     /// Parameters the lowering binds again where the body starts: a `mut`
     /// binding of a `&mut`, a pattern that only one variant matches and a
     /// closure's pattern. A `&mut` of a local is stored back after a call.
+    #[cfg(feature = "rust-import")]
     const REBOUND: &str = "struct Counter { value: u64 }\n\
         enum Wrapped { Only(u64) }\n\
         fn bump(counter: &mut Counter, mut by: &mut u64) {\n\
@@ -3713,7 +3715,7 @@ mod tests {
         \x20   c.value + f((0, 0))\n\
         }\n";
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "rust-import"))]
     #[test]
     fn a_step_into_a_function_that_binds_a_parameter_again_pauses_at_its_first_line() {
         let steps = ["into", "over", "into", "over", "over", "into"];
@@ -3735,12 +3737,14 @@ mod tests {
     /// A host whose program runs on a thread of the test's: a wait blocks
     /// that thread until a wake, as a page's suspends `main`'s stack until
     /// its next request. `waits` says whether the step can wait at all.
+    #[cfg(feature = "rust-import")]
     struct Suspending {
         waits: bool,
         woken: Mutex<bool>,
         changed: std::sync::Condvar,
     }
 
+    #[cfg(feature = "rust-import")]
     impl Suspending {
         fn new(waits: bool) -> Arc<Self> {
             Arc::new(Self {
@@ -3751,6 +3755,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "rust-import")]
     impl super::Host for Arc<Suspending> {
         fn can_wait(&self) -> bool {
             self.waits
@@ -3771,6 +3776,7 @@ mod tests {
 
     /// A program whose `run` loops while `going()` says so, each turn two
     /// calls deep in `inner`.
+    #[cfg(feature = "rust-import")]
     const LOOPING: &str = "fn inner(depth: i64) -> i64 {\n\
         \x20   let deep = depth * 2;\n\
         \x20   deep\n\
@@ -3790,6 +3796,7 @@ mod tests {
 
     /// [`LOOPING`] compiled on an engine a hosted inspector answers for,
     /// through `host`; what it tells goes to the receiver.
+    #[cfg(feature = "rust-import")]
     fn hosted(
         host: impl super::Host + 'static,
         going: &Arc<AtomicBool>,
@@ -3824,8 +3831,10 @@ mod tests {
 
     /// Ends a [`LOOPING`] run once its test is done, a failed one too: its
     /// loop stops, and a pause it was left in goes on.
+    #[cfg(feature = "rust-import")]
     struct Ending<'a>(&'a super::Inspector, &'a AtomicBool);
 
+    #[cfg(feature = "rust-import")]
     impl Drop for Ending<'_> {
         fn drop(&mut self) {
             self.1.store(false, Ordering::Release);
@@ -3836,6 +3845,7 @@ mod tests {
 
     /// Ask `inspector` `request`: `ask` hands the answer over later, so the
     /// receiver waits for it.
+    #[cfg(feature = "rust-import")]
     fn asked(
         inspector: &super::Inspector,
         request: &serde_json::Value,
@@ -3850,6 +3860,7 @@ mod tests {
     /// A hosted pause waits through its host, two calls deep in a loop that
     /// runs on, and answers each request by its callback: a read, a step
     /// and a continue, each handed over without waiting (D1057.2).
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_hosted_pause_waits_through_its_host_and_answers_by_callback() {
         use serde_json::json;
@@ -3920,11 +3931,13 @@ mod tests {
     /// A host whose wait the test holds: while it is held, a wake doesn't
     /// end the wait, so requests queue behind a pause the program hasn't
     /// woken to.
+    #[cfg(feature = "rust-import")]
     struct Gated {
         gate: Mutex<Gate>,
         changed: std::sync::Condvar,
     }
 
+    #[cfg(feature = "rust-import")]
     #[derive(Default)]
     struct Gate {
         held: bool,
@@ -3933,6 +3946,7 @@ mod tests {
         waiting: bool,
     }
 
+    #[cfg(feature = "rust-import")]
     impl Gated {
         fn new() -> Arc<Self> {
             Arc::new(Self {
@@ -3957,6 +3971,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "rust-import")]
     impl super::Host for Arc<Gated> {
         fn can_wait(&self) -> bool {
             true
@@ -3983,8 +3998,10 @@ mod tests {
 
     /// Opens a [`Gated`] host once its test is done, a failed one too, so
     /// the program's pause goes on.
+    #[cfg(feature = "rust-import")]
     struct Opened<'a>(&'a Gated);
 
+    #[cfg(feature = "rust-import")]
     impl Drop for Opened<'_> {
         fn drop(&mut self) {
             self.0.open();
@@ -3992,6 +4009,7 @@ mod tests {
     }
 
     /// The program's next `paused` event.
+    #[cfg(feature = "rust-import")]
     fn next_pause(events: &std::sync::mpsc::Receiver<serde_json::Value>) -> serde_json::Value {
         events
             .iter()
@@ -4003,6 +4021,7 @@ mod tests {
     /// paused program woke are answered as resumed at once, never at the
     /// next pause; a continue first leaves nothing to evaluate in. The host
     /// holds the paused program's wake, so each order is forced (D1100.3).
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_request_a_continue_overtakes_is_answered_as_resumed_in_either_order() {
         use serde_json::json;
@@ -4070,6 +4089,7 @@ mod tests {
 
     /// A program each of whose `once` calls reaches `twice` once, telling
     /// `arrive` first.
+    #[cfg(feature = "rust-import")]
     const ONCE: &str = "fn twice(n: i64) -> i64 {\n\
         \x20   n * 2\n\
         }\n\
@@ -4080,6 +4100,7 @@ mod tests {
 
     /// [`ONCE`] compiled on an engine `inspector` answers for, with a
     /// breakpoint on `twice`: each `arrive` goes to the receiver.
+    #[cfg(feature = "rust-import")]
     fn once(
         inspector: &super::Inspector,
     ) -> (
@@ -4117,6 +4138,7 @@ mod tests {
 
     /// An inspector whose pauses wait on its `Condvar`, as a socket's do,
     /// telling its events to the receiver.
+    #[cfg(feature = "rust-import")]
     fn threaded() -> (
         super::Inspector,
         std::sync::mpsc::Receiver<serde_json::Value>,
@@ -4143,6 +4165,7 @@ mod tests {
     /// waits while the first is paused, and pauses once it resumes, in
     /// either order of the two. Each pause carries its own count, and the
     /// events never show two pauses at once.
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_second_thread_at_a_breakpoint_pauses_once_the_first_resumes_in_either_order() {
         use serde_json::json;
@@ -4188,6 +4211,7 @@ mod tests {
 
     /// On a hosted page a second stack that reaches a breakpoint while the
     /// first is paused runs on, as it can't wait (D1057.7).
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_hosted_second_call_at_a_breakpoint_runs_on_while_the_first_is_paused() {
         use serde_json::json;
@@ -4226,6 +4250,7 @@ mod tests {
     /// input held before the pause is taken by it, and names it even after
     /// a continue; one sent in the pause is answered `paused` at once. A
     /// step's answer names the pause its event tells, by the same count.
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_pause_racing_a_read_and_an_input_names_the_pause_in_either_order() {
         use serde_json::json;
@@ -4290,11 +4315,13 @@ mod tests {
     /// A host whose wake ends only a wait under way, as a page's does, and
     /// whose wait the test holds once woken: a request can then arrive
     /// between the wake and the program's next wait.
+    #[cfg(feature = "rust-import")]
     struct Turned {
         turn: Mutex<Turn>,
         changed: std::sync::Condvar,
     }
 
+    #[cfg(feature = "rust-import")]
     #[derive(Default)]
     struct Turn {
         waiting: bool,
@@ -4305,6 +4332,7 @@ mod tests {
         held: bool,
     }
 
+    #[cfg(feature = "rust-import")]
     impl Turned {
         fn new() -> Arc<Self> {
             Arc::new(Self {
@@ -4325,6 +4353,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "rust-import")]
     impl super::Host for Arc<Turned> {
         fn can_wait(&self) -> bool {
             true
@@ -4356,6 +4385,7 @@ mod tests {
     /// A request that arrives between a hosted pause's wake and its next
     /// wait finds no wait to end, and is answered by the pass the wake
     /// began; one that arrives once the pause waits again wakes it.
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_hosted_request_between_the_wake_and_the_wait_is_answered() {
         use serde_json::json;
@@ -4395,6 +4425,7 @@ mod tests {
     /// A step a hosted inspector can't wait at goes on without pausing, and
     /// a read is still answered there, as the page's call into a program
     /// whose `main` doesn't wait answers one (D1057.4).
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_hosted_step_that_cant_wait_runs_on_and_still_answers_reads() {
         use serde_json::json;
@@ -4427,6 +4458,7 @@ mod tests {
 
     /// A hosted inspector serves no window: input, screenshots and menus are
     /// answered at once with an error.
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_hosted_inspector_answers_window_requests_with_an_error() {
         use serde_json::json;
@@ -4449,6 +4481,7 @@ mod tests {
 
     /// Bodies whose last statement is a tail expression: a closure's whose
     /// body is only that, and a function's.
+    #[cfg(feature = "rust-import")]
     const TAILED: &str = "fn twice(n: u64) -> u64 {\n\
         \x20   n * 2\n\
         }\n\
@@ -4462,7 +4495,7 @@ mod tests {
 
     /// A tail expression is a statement a step stops at, as rustc's
     /// debuggers stop at it (#2300).
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "rust-import"))]
     #[test]
     fn a_step_pauses_at_a_tail_expression() {
         let seen = stepped_in(TAILED, "step-tail", 8, &["into", "over", "into"]);
