@@ -629,6 +629,37 @@ fn a_module_naming_another_std_trait_keeps_what_each_other_source_reads() {
     }
 }
 
+/// A module opened before the others that implements std traits rawr's
+/// runtime runs, `Default` and `Iterator`, which no other source names,
+/// keeps what each other source's keys read: whether the runtime runs a
+/// std trait is a read of the results that ask it (`Read::StdTrait`),
+/// not the compiler's options. A runner that keeps its lowerings across
+/// it lowers what a fresh one does (#2698).
+#[test]
+fn a_module_implementing_a_runtime_std_trait_keeps_what_each_other_source_reads() {
+    let added = "// rawr\npub struct Added { pub count: i64 }\n\
+        impl Default for Added { fn default() -> Self { Self { count: 1 } } }\n\
+        impl Iterator for Added { type Item = i64; fn next(&mut self) -> Option<i64> { None } }\n";
+    let changed = keys(&snapshot(SCREEN)).changed(&keys(&package(SCREEN, Some(added))));
+    let changed = changed
+        .into_iter()
+        .filter(|(identity, _)| !identity.ends_with("main.rs"))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert!(changed.is_empty(), "{changed:#?}");
+    let engine = compiler();
+    let mut cache = crate::import::resident::Cache::new();
+    for snapshot in [
+        snapshot(SCREEN),
+        package(SCREEN, Some(added)),
+        snapshot(SCREEN),
+    ] {
+        assert_eq!(
+            lowered(&engine, Some(&mut cache), &snapshot),
+            lowered(&compiler(), None, &snapshot)
+        );
+    }
+}
+
 /// A body edit changes what only its own source's results read: each
 /// other source keeps its lowering's, its readings' and its demand reads'
 /// keys (D1167.2, #2698).

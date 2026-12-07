@@ -606,8 +606,10 @@ fn lower_part(
         let mut uses = Vec::new();
         let mut dependencies = BTreeSet::new();
         let mut lowerings = Vec::new();
-        // What this part reads outside the program is kept with it.
+        // What this part reads outside the program is kept with it, what it
+        // asks of the std traits the runtime runs among it.
         let mut reads = Vec::new();
+        let asking = kept::StdTraits::begin();
         // The part's text but its bodies', which each body's key writes
         // with its own text (D1152.2).
         // A script's part is its one body, its source's whole text, which
@@ -673,6 +675,7 @@ fn lower_part(
             let mut own_uses = Vec::new();
             let mut own_dependencies = BTreeSet::new();
             let mut own_reads = Vec::new();
+            let body_asking = kept::StdTraits::begin();
             let lowered = lower_body(
                 unit,
                 *body,
@@ -687,6 +690,7 @@ fn lower_part(
                     reads: &mut own_reads,
                 }),
             )?;
+            own_reads.extend(body_asking.end());
             let own_charges = recording.charges;
             if let (Some((session, _)), Some(_)) = (session.as_mut(), &outline) {
                 session.keep_body(
@@ -706,6 +710,7 @@ fn lower_part(
             }
             assembly.place(unit, &mut closures, *body, lowered);
         }
+        reads.extend(asking.end());
         if let Some((session, _)) = session {
             session.keep(
                 unit.source,

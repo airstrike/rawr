@@ -214,7 +214,7 @@ impl<'a> Parser<'a> {
             .traits
             .get(name)
             .is_some_and(|(_, declared)| declared.name.span != Span::NONE)
-            && !self.models.std_traits.contains(name)
+            && !self.models.runs(name)
     }
 
     /// A function's turbofish ahead, `::<A, B>`, as its tokens, taken from

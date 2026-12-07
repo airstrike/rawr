@@ -1728,7 +1728,7 @@ impl<'a> Parser<'a> {
                         chain: rawr_resolve::Chain::default(),
                     });
                 }
-                if self.models.std_traits.contains("PartialEq") {
+                if self.models.runs("PartialEq") {
                     Self::std_dispatch("PartialEq", "eq", lhs, &[rhs])
                 } else {
                     self.prelude_op(PreludeOp::GenericEqual, [lhs, rhs])

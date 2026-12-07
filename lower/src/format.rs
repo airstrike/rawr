@@ -2936,7 +2936,7 @@ impl<'a> Parser<'a> {
                         chain: rawr_resolve::Chain::default(),
                     });
                 }
-                if self.models.std_traits.contains("Debug") {
+                if self.models.runs("Debug") {
                     Self::std_dispatch("Debug", "fmt", value, &["\"\"".into()])
                 } else {
                     self.prelude_op(PreludeOp::GenericDebug, [value])

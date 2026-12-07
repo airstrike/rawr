@@ -482,7 +482,7 @@ impl Parser<'_> {
     /// Whether the crate has `impl Drop`: only then does the lowering
     /// write drops.
     pub(super) fn drops(&self) -> bool {
-        self.models.std_traits.contains("Drop")
+        self.models.runs("Drop")
     }
 
     /// Whether the lowering keeps its locals' drop scopes: for the glue of

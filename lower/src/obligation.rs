@@ -434,7 +434,7 @@ impl Parser<'_> {
                         && !self.models.implements(&name.text, blanket)
                         && (name.text == "Display"
                             || self.models.traits.contains_key(&name.text)
-                                && !self.models.std_traits.contains(&name.text))
+                                && !self.models.runs(&name.text))
                 })
                 .map(|name| (Obligation::Trait(name.text.clone()), name.span));
             for (obligation, bound) in kinds.chain(traits).collect::<Vec<_>>() {

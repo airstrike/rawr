@@ -153,6 +153,74 @@ pub(super) enum Read {
     /// the text stays where it is, and a kept body's lowering that wrote
     /// it never moves with its body (`Session::reuse_body`).
     Place,
+    /// Whether rawr's runtime runs the std trait `name`'s methods for its
+    /// own values in the program (`Models::runs`), which a lowering asks
+    /// of `Debug` where it formats `{:?}`, of `Clone` where it clones:
+    /// a growth round whose crate module implements another such trait
+    /// keeps every result that never asked of it (#2698).
+    StdTrait { name: ImmutableString, runs: bool },
+}
+
+thread_local! {
+    /// What each kept result being made asked of the std traits rawr's
+    /// runtime runs (`Read::StdTrait`), the innermost last.
+    static STD_TRAITS: std::cell::RefCell<Vec<BTreeMap<ImmutableString, bool>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The asking of the std traits rawr's runtime runs while one kept result
+/// is made (`Read::StdTrait`): what it asks, the results made within it
+/// asked too, and what it asks its enclosing result asks.
+pub(super) struct StdTraits {
+    ended: bool,
+}
+
+impl StdTraits {
+    /// Begin a kept result's asking.
+    pub(super) fn begin() -> Self {
+        STD_TRAITS.with_borrow_mut(|frames| frames.push(BTreeMap::new()));
+        Self { ended: false }
+    }
+
+    /// What the result asked since it began, as its reads.
+    pub(super) fn end(mut self) -> Vec<Read> {
+        self.ended = true;
+        end_asking()
+            .into_iter()
+            .map(|(name, runs)| Read::StdTrait { name, runs })
+            .collect()
+    }
+
+    /// Note that a lowering asked whether rawr's runtime runs the std trait
+    /// `name`, which it `runs`.
+    pub(super) fn asked(name: &str, runs: bool) {
+        STD_TRAITS.with_borrow_mut(|frames| {
+            if let Some(frame) = frames.last_mut() {
+                frame.entry(name.into()).or_insert(runs);
+            }
+        });
+    }
+}
+
+impl Drop for StdTraits {
+    fn drop(&mut self) {
+        if !self.ended {
+            end_asking();
+        }
+    }
+}
+
+/// The innermost result's asking, which its enclosing result's joins.
+fn end_asking() -> BTreeMap<ImmutableString, bool> {
+    STD_TRAITS.with_borrow_mut(|frames| {
+        let asked = frames.pop().unwrap_or_default();
+        if let Some(enclosing) = frames.last_mut() {
+            for (name, runs) in &asked {
+                enclosing.entry(name.clone()).or_insert(*runs);
+            }
+        }
+        asked
+    })
 }
 
 impl Read {
@@ -240,6 +308,7 @@ impl Read {
                 .applied(key)
                 .is_some_and(|(applied, _)| application_digest(applied) == *item),
             Self::Place => true,
+            Self::StdTrait { name, runs } => models.std_traits.contains(name) == *runs,
         }
     }
 }
@@ -424,6 +493,7 @@ impl Outside {
             Some(Read::Field { .. }) => "whether a struct has a field",
             Some(Read::Application { .. }) => "an application the registry admits",
             Some(Read::Place) => "where its text is",
+            Some(Read::StdTrait { .. }) => "whether the runtime runs a std trait it asked of",
             None => "nothing it read outside the program",
         }
     }
@@ -1170,7 +1240,9 @@ impl<'e> Readings<'e> {
             charges: Vec::new(),
         };
         let mut reads = Vec::new();
+        let asking = StdTraits::begin();
         let found = read(&mut recording, &mut reads);
+        reads.extend(asking.end());
         name(&reads, &mut self.lowerings.named);
         let found = found?;
         self.read.insert(body.source);

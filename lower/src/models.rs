@@ -1705,6 +1705,17 @@ impl Models {
         self.impls.contains(&(trait_name.into(), owner))
     }
 
+    /// Whether rawr's runtime runs the std trait `name`'s methods for its
+    /// own values in this program, which the program implements by hand or
+    /// bounds by: a kept result made now reads it (`kept::Read::StdTrait`),
+    /// as no key does (#2698).
+    pub(super) fn runs(&self, name: &str) -> bool {
+        let runs = self.std_traits.contains(name);
+        #[cfg(feature = "rust-import")]
+        super::kept::StdTraits::asked(name, runs);
+        runs
+    }
+
     /// The hand-written function `name` of the std trait `trait_name` for
     /// `owner`: `impl fmt::Display for Owner`'s `fmt`, for example.
     pub(super) fn std_impl(
@@ -1726,8 +1737,7 @@ impl Models {
         name: &str,
     ) -> impl Iterator<Item = &'m method::Definition> + use<'m, 't> {
         let comparison = rawr_runtime::capability::Kind::from_derive(trait_name).is_some();
-        self.std_traits
-            .contains(trait_name)
+        self.runs(trait_name)
             .then(|| self.trait_methods.get(&(owner, name.into())))
             .flatten()
             .into_iter()

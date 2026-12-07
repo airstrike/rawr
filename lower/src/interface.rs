@@ -1174,13 +1174,8 @@ fn every(
         Some(registered) => write!(written, "{registered}"),
         None => Ok(()),
     })?;
-    let options = section(|written| {
-        write!(
-            written,
-            "|{:?}|{:?}|{:?}",
-            models.access, models.features, models.std_traits,
-        )
-    })?;
+    let options =
+        section(|written| write!(written, "|{:?}|{:?}", models.access, models.features,))?;
     // The native surface: each registry crate's facade whole, by its
     // proof, and what no name reaches of the others (#1725, #1735).
     let facades = section(|written| {
@@ -1446,8 +1441,44 @@ impl<'p> Declarations<'p> {
             .enumerate()
             .filter_map(|(index, shell)| Some((shell.key.as_ref()?, index)))
             .collect::<HashMap<_, _>>();
+        // A trait's provided function an impl takes as it is, whose text is
+        // the trait's, std's for a std trait: the impl's, found by its
+        // module, its trait and its type's name, so a program that gains
+        // `impl Iterator for Added` holds `Iterator`'s provided functions
+        // at `Added`'s impl rather than where no name reaches (#2698).
+        let impls = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shell)| {
+                let item::Kind::Impl(implementation) = &shell.kind else {
+                    return None;
+                };
+                let (Some(item::TraitImpl::User { name, .. })
+                | Some(item::TraitImpl::Native { name, .. })) = &implementation.trait_
+                else {
+                    return None;
+                };
+                let mut types = Vec::new();
+                type_names(&implementation.owner, &mut types);
+                let (owner, _) = types.first()?;
+                let modules = scopes.namespace(shell.source)?.modules();
+                Some(((modules, last(&name.text), *owner), index))
+            })
+            .collect::<HashMap<_, _>>();
         for definition in program.methods().iter().chain(program.builtin_methods()) {
-            match within.item(definition.source(), definition.name_span().start()) {
+            let found = within
+                .item(definition.source(), definition.name_span().start())
+                .or_else(|| {
+                    let trait_name = definition.trait_name()?;
+                    impls
+                        .get(&(
+                            definition.key().modules(),
+                            last(trait_name),
+                            last(definition.owner_name()),
+                        ))
+                        .copied()
+                });
+            match found {
                 Some(index) => {
                     by_key.entry(definition.key()).or_insert(index);
                     held[index].push(Held::Method(definition));

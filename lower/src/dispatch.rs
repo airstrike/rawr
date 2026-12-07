@@ -114,7 +114,7 @@ pub(super) fn write_trait_dispatchers(
     ops.push(ExecutableOp::Prelude(PreludeOp::ObjectKey));
     for (trait_name, (source, declared)) in &models.traits {
         // `Drop` is run by the drop glue where Rust drops a value.
-        if trait_name == "Drop" && models.std_traits.contains(trait_name) {
+        if trait_name == "Drop" && models.runs(trait_name) {
             drops::write_glue(
                 output,
                 models,
@@ -127,7 +127,7 @@ pub(super) fn write_trait_dispatchers(
         }
         for function in &declared.functions {
             if function.receiver.is_none() {
-                if !models.std_traits.contains(trait_name) {
+                if !models.runs(trait_name) {
                     write_static_dispatcher(
                         output,
                         models,
@@ -213,7 +213,7 @@ pub(super) fn write_trait_dispatchers(
             }
             // A std trait's dispatcher falls back to what Rawr does for a
             // type without a hand-written impl: a derive, or a builtin.
-            let fallback = match (models.std_traits.contains(trait_name), trait_name.as_str()) {
+            let fallback = match (models.runs(trait_name), trait_name.as_str()) {
                 _ if let Some(blanket) = blanket => {
                     format!(
                         "return self.{}({});",
@@ -376,7 +376,7 @@ fn unreached(
         trait_name,
         "Clone" | "Display" | "Debug" | "PartialEq" | "PartialOrd" | "Ord" | "Drop" | "Into"
     ) || native_borrow(declared, function).is_some();
-    models.std_traits.contains(trait_name)
+    models.runs(trait_name)
         && function.receiver.is_some()
         && declared.generics.is_empty()
         && !builtin
@@ -539,8 +539,7 @@ pub(super) fn write_instance_dispatchers(
         }
         // Rust's own operator impls on builtins: the runtime's operator.
         if let Some((symbol, ..)) = models
-            .std_traits
-            .contains(trait_name)
+            .runs(trait_name)
             .then(|| {
                 rawr_resolve::OPERATOR_TRAITS
                     .iter()
@@ -574,9 +573,7 @@ pub(super) fn write_instance_dispatchers(
         }
         // `T: PartialOrd` at its `Rhs = Self`: a builtin or derived value
         // compares as the non-generic dispatcher's do.
-        if models.std_traits.contains(trait_name)
-            && matches!(trait_name.as_str(), "PartialEq" | "PartialOrd")
-        {
+        if models.runs(trait_name) && matches!(trait_name.as_str(), "PartialEq" | "PartialOrd") {
             let _ = writeln!(text, "{}", comparison_fallback(trait_name, ops));
         }
         let _ = write!(

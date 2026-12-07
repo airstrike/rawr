@@ -1403,7 +1403,7 @@ pub(super) fn parse_postfix_steps<'a>(
                 });
             }
             // A hand-written `Clone` runs for the value's type.
-            let source = if parser.models.std_traits.contains("Clone") {
+            let source = if parser.models.runs("Clone") {
                 Parser::std_dispatch("Clone", "clone", value.rendered_source(), &[])
             } else {
                 parser.prelude_op(PreludeOp::ValueClone, [value.rendered_source()])

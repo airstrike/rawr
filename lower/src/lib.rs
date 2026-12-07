@@ -1548,8 +1548,7 @@ impl<'a> Parser<'a> {
         let formatter = definition
             .trait_name()
             .filter(|trait_name| {
-                matches!(trait_name.as_str(), "Debug" | "Display")
-                    && parser.models.std_traits.contains(*trait_name)
+                matches!(trait_name.as_str(), "Debug" | "Display") && parser.models.runs(trait_name)
             })
             .and_then(|_| definition.parameters().first())
             .map(|parameter| parameter.name.text.clone())

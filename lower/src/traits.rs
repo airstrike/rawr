@@ -849,7 +849,7 @@ impl<'a> Parser<'a> {
     /// Whether `trait_in_scope` counts the trait `name` in scope
     /// everywhere, as it does std's.
     fn scoped_everywhere(&self, name: &str) -> bool {
-        self.models.std_traits.contains(name)
+        self.models.runs(name)
             || self
                 .models
                 .traits
@@ -1194,7 +1194,7 @@ impl<'a> Parser<'a> {
             return self.models.import(trait_name).is_some()
                 || self.impl_trait.as_ref() == Some(trait_name);
         };
-        if self.models.std_traits.contains(trait_name.as_str()) || declared.std.is_some() {
+        if self.models.runs(trait_name.as_str()) || declared.std.is_some() {
             return true;
         }
         // A facade trait (iced's `canvas::Program`) is declared at the root
@@ -1656,14 +1656,14 @@ impl<'a> Parser<'a> {
             | Ty::Char
             | Ty::Bool
             | Ty::ParseError(_)
-                if trait_name == "Display" && self.models.std_traits.contains(trait_name) =>
+                if trait_name == "Display" && self.models.runs(trait_name) =>
             {
                 true
             }
             // std's other `Display` impls, from the std table: `Rc<T>`,
             // `Box<T>`, `&T` and `Cow<'_, B>` where what they hold is.
             ty if trait_name == "Display"
-                && self.models.std_traits.contains(trait_name)
+                && self.models.runs(trait_name)
                 && self.std_declared(ty) =>
             {
                 std_impl::holds(
@@ -1702,14 +1702,10 @@ impl<'a> Parser<'a> {
             }
             // Rust's own operator impls on numbers (`i64: Add`, `f64: Neg`),
             // `bool: Not`, and `String: Add<&str>` / `AddAssign<&str>`.
-            ty if self.models.std_traits.contains(trait_name)
-                && builtin_operator(ty, trait_name) =>
-            {
-                true
-            }
+            ty if self.models.runs(trait_name) && builtin_operator(ty, trait_name) => true,
             // Rust's own `PartialOrd` and `Ord` impls.
             ty if matches!(trait_name, "PartialOrd" | "Ord")
-                && self.models.std_traits.contains(trait_name)
+                && self.models.runs(trait_name)
                 && self.std_ordered(ty, trait_name == "PartialOrd") =>
             {
                 true
@@ -1823,7 +1819,7 @@ impl<'a> Parser<'a> {
         // and `String: Add<&str>`.
         let resolved = self.inference.resolve(ty);
         if let [argument] = arguments
-            && self.models.std_traits.contains(trait_name)
+            && self.models.runs(trait_name)
             && builtin_operator(&resolved, trait_name)
         {
             let argument = self.inference.resolve(argument);
