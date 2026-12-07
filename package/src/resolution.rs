@@ -415,9 +415,9 @@ impl<'a> Resolver<'a> {
         kept: Option<&'a RefCell<Resolutions>>,
     ) -> Result<Self, Failure> {
         #[cfg(feature = "rust-import")]
-        let roots = native.as_ref().map(|capture| capture.roots().into());
+        let records_misses = native.is_some();
         #[cfg(not(feature = "rust-import"))]
-        let roots = None;
+        let records_misses = false;
         let expanded = graph.expanded();
         let hosted = graph.hosted();
         #[cfg(feature = "rust-import")]
@@ -584,7 +584,8 @@ impl<'a> Resolver<'a> {
         resolver.trait_names = resolver.shared_trait_names();
         resolver.trait_spellings = resolver.trait_spellings();
         if let Some(kept) = kept {
-            kept.borrow_mut().refresh(&resolver, host.declared(), roots);
+            kept.borrow_mut()
+                .refresh(&resolver, host.declared(), records_misses);
         }
         resolver.predeclare_globs();
         #[cfg(feature = "rust-import")]

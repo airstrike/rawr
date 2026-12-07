@@ -2,17 +2,27 @@
 
 use super::Error;
 use rawr_runtime::{host, program, ImmutableString, Span};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::mem::{discriminant, size_of, Discriminant};
 use std::rc::Rc;
 
 /// One compilation's exact declared Rust roots and at most one failed lookup.
-/// This is diagnostic provenance, never executable or reuse authority. Its
-/// compile makes it and reads it on the one thread it runs on.
+/// This is diagnostic provenance, never executable authority. Its compile
+/// makes it and reads it on the one thread it runs on.
 pub struct Capture {
     aliases: Box<[ImmutableString]>,
     terminal: Cell<Terminal>,
+    /// The roots each kept resolution under way asked of `aliases`,
+    /// innermost last ([`Capture::asking`]).
+    askers: RefCell<Vec<Roots>>,
 }
+
+/// The roots a resolution asked whether the manifest declares, each with
+/// what it found: what a kept resolution reads of the roots, rather than
+/// the whole set (D1167.2, #2698).
+#[derive(Clone, Default)]
+pub struct Roots(BTreeMap<ImmutableString, bool>);
 
 /// The misses recorded so far: how many, and the last.
 #[derive(Clone, Copy, Default)]
@@ -68,6 +78,7 @@ impl Capture {
         Ok(Rc::new(Self {
             aliases: kept.into_boxed_slice(),
             terminal: Cell::new(Terminal::default()),
+            askers: RefCell::new(Vec::new()),
         }))
     }
 
@@ -112,9 +123,69 @@ impl Capture {
         }
     }
 
-    /// The crates the entry package's manifest names.
-    pub fn roots(&self) -> &[ImmutableString] {
-        &self.aliases
+    /// What `ask` gives, with each root it asked whether the manifest
+    /// declares and what it found (D1167.2).
+    pub fn asking<T>(&self, ask: impl FnOnce() -> T) -> (T, Roots) {
+        /// Takes the asker back off, as `ask` ends or unwinds.
+        struct Asker<'c>(&'c RefCell<Vec<Roots>>);
+
+        impl Drop for Asker<'_> {
+            fn drop(&mut self) {
+                self.0.borrow_mut().pop();
+            }
+        }
+
+        self.askers.borrow_mut().push(Roots::default());
+        let asker = Asker(&self.askers);
+        let value = ask();
+        let roots = self
+            .askers
+            .borrow_mut()
+            .last_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        drop(asker);
+        (value, roots)
+    }
+
+    /// Whether each of `roots` is declared as it was when it was asked: a
+    /// resolution under way that reuses the one that asked them asks them
+    /// too. Else the first root whose answer differs.
+    pub fn holds<'r>(&self, roots: &'r Roots) -> Result<(), &'r ImmutableString> {
+        if let Some((root, _)) = roots
+            .0
+            .iter()
+            .find(|(root, declared)| self.declares(root) != **declared)
+        {
+            return Err(root);
+        }
+        for asker in self.askers.borrow_mut().iter_mut() {
+            for (root, declared) in &roots.0 {
+                asker.0.entry(root.clone()).or_insert(*declared);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the manifest declares `root`, which each resolution under
+    /// way that is kept notes ([`Capture::asking`]).
+    fn asked(&self, root: &str) -> bool {
+        let declared = self.declares(root);
+        let mut askers = self.askers.borrow_mut();
+        if let Some((innermost, outer)) = askers.split_last_mut()
+            && !innermost.0.contains_key(root)
+        {
+            let root = ImmutableString::from(root);
+            for asker in outer {
+                asker.0.entry(root.clone()).or_insert(declared);
+            }
+            innermost.0.insert(root, declared);
+        }
+        declared
+    }
+
+    fn declares(&self, root: &str) -> bool {
+        self.aliases.iter().any(|alias| alias == root)
     }
 
     /// How many misses were recorded so far.
@@ -160,8 +231,7 @@ impl<'a> Site<'a> {
     }
 
     pub fn declared_root(&self, root: &str) -> bool {
-        !self.shadowed.is_some_and(|shadowed| shadowed(root))
-            && self.capture.aliases.iter().any(|alias| alias == root)
+        !self.shadowed.is_some_and(|shadowed| shadowed(root)) && self.capture.asked(root)
     }
 
     /// The input is a resolver-produced canonical binding, not source text or

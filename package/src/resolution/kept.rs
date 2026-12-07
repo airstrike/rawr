@@ -5,10 +5,12 @@
 //! its module, the item keys and block items it declares) and each read
 //! it made of the crate's names ([`Tables`]) finds the same. Each one
 //! reads too what every unit's does: what the registry declares, the
-//! program's package and entry, the native roots, and the names of the
-//! traits two modules declare (`Every`). An adapter or an application
-//! the registry admits declares no name, so it keeps each unit's
-//! resolution (#2698). A reused
+//! program's package and entry, whether misses against native code are
+//! recorded, and the names of the traits two modules declare (`Every`).
+//! Of the native roots it reads each it asked, with what it found
+//! (D1167.2), so a root no unit asked keeps every unit's resolution. An
+//! adapter or an application the registry admits declares no name, so it
+//! keeps each unit's resolution (#2698). A reused
 //! resolution does again what the resolution did besides its output: the
 //! std traits it named by a path, the miss against native code it
 //! recorded. What it gives is what resolving the unit again gives; a
@@ -71,8 +73,8 @@ struct Every {
     package: ImmutableString,
     entry: source::Id,
     hosted: bool,
-    /// The crates a miss against native code is recorded for.
-    roots: Option<Box<[ImmutableString]>>,
+    /// Whether misses against native code are recorded.
+    native: bool,
     trait_names: BTreeMap<Address, ImmutableString>,
 }
 
@@ -85,7 +87,10 @@ impl Every {
             (self.package == now.package, "the program's package"),
             (self.entry == now.entry, "the entry source"),
             (self.hosted == now.hosted, "whether the program is hosted"),
-            (self.roots == now.roots, "the native roots"),
+            (
+                self.native == now.native,
+                "whether misses against native code are recorded",
+            ),
             (
                 self.trait_names == now.trait_names,
                 "the names of the traits two modules declare",
@@ -139,8 +144,30 @@ pub(super) struct Memo<T> {
 struct Trace {
     reads: Reads,
     written: Vec<std_trait::Written>,
+    /// The native roots it asked whether the manifest declares, with what
+    /// it found.
+    #[cfg(feature = "rust-import")]
+    roots: rawr_resolve::native::Roots,
     #[cfg(feature = "rust-import")]
     miss: Option<rawr_resolve::native::Miss>,
+}
+
+/// The first of what a kept resolution read that finds otherwise now
+/// (D1167.1).
+enum Differs<'t> {
+    Table(Changed<'t>),
+    #[cfg(feature = "rust-import")]
+    Root(&'t ImmutableString),
+}
+
+impl std::fmt::Display for Differs<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Table(changed) => changed.fmt(formatter),
+            #[cfg(feature = "rust-import")]
+            Self::Root(root) => write!(formatter, "the native root {root}"),
+        }
+    }
 }
 
 impl Resolutions {
@@ -171,21 +198,17 @@ impl Resolutions {
     }
 
     /// Keep what `resolver` resolves: what every resolution reads, what
-    /// the registry declares, `registry`, and the native roots `roots`,
-    /// and each unit. A unit that isn't as it was, and every unit
-    /// when what every resolution reads isn't, is resolved again.
-    pub(super) fn refresh(
-        &mut self,
-        resolver: &Resolver<'_>,
-        registry: [u8; 32],
-        roots: Option<Box<[ImmutableString]>>,
-    ) {
+    /// the registry declares, `registry`, and whether misses against
+    /// native code are recorded, `native`, and each unit. A unit that isn't
+    /// as it was, and every unit when what every resolution reads isn't, is
+    /// resolved again.
+    pub(super) fn refresh(&mut self, resolver: &Resolver<'_>, registry: [u8; 32], native: bool) {
         let every = Every {
             registry,
             package: resolver.package.clone(),
             entry: resolver.entry_source,
             hosted: resolver.hosted,
-            roots,
+            native,
             trait_names: resolver.trait_names.clone(),
         };
         self.earlier = std::mem::take(&mut self.globs);
@@ -427,10 +450,21 @@ impl Resolver<'_> {
             .native
             .as_deref()
             .map(rawr_resolve::native::Capture::recorded);
+        #[cfg(feature = "rust-import")]
+        let (((output, reads), roots), written) = std_trait::writing(|| {
+            let recorded = || self.tables.recorded(resolve);
+            match self.native.as_deref() {
+                Some(capture) => capture.asking(recorded),
+                None => (recorded(), rawr_resolve::native::Roots::default()),
+            }
+        });
+        #[cfg(not(feature = "rust-import"))]
         let ((output, reads), written) = std_trait::writing(|| self.tables.recorded(resolve));
         let trace = Trace {
             reads,
             written,
+            #[cfg(feature = "rust-import")]
+            roots,
             #[cfg(feature = "rust-import")]
             miss: self
                 .native
@@ -443,8 +477,12 @@ impl Resolver<'_> {
 
     /// Whether `trace` reads as it did; it does again what it did then.
     /// Else the first read that finds otherwise.
-    fn replayed<'t>(&self, trace: &'t Trace) -> Result<(), Changed<'t>> {
-        self.tables.hold(&trace.reads)?;
+    fn replayed<'t>(&self, trace: &'t Trace) -> Result<(), Differs<'t>> {
+        self.tables.hold(&trace.reads).map_err(Differs::Table)?;
+        #[cfg(feature = "rust-import")]
+        if let Some(capture) = self.native.as_deref() {
+            capture.holds(&trace.roots).map_err(Differs::Root)?;
+        }
         for (name, definition) in &trace.written {
             std_trait::written(name, definition);
         }
@@ -560,6 +598,112 @@ pub fn outline(circle: &Circle) -> f64 {
         (Program::written(&reused), Program::written(&fresh))
     }
 
+    /// `SHAPES` with an alias, which a unit's resolution binds.
+    fn aliased() -> String {
+        SHAPES.replace(
+            "pub struct Circle",
+            "pub type Radius = f64;\n\npub struct Circle",
+        )
+    }
+
+    /// The program `MAIN` beside `shapes` and `PAINT`, whose manifest names
+    /// the native roots `roots`, resolved with what `kept` holds, and
+    /// resolved afresh.
+    fn resolved_natively(
+        engine: &Engine,
+        kept: &mut Resolutions,
+        shapes: &str,
+        roots: &[&str],
+    ) -> (String, String) {
+        let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/shapes/Cargo.toml".into(), manifest.into()),
+            ("/shapes/src/main.rs".into(), MAIN.into()),
+            ("/shapes/src/shapes.rs".into(), shapes.into()),
+            ("/shapes/src/paint.rs".into(), PAINT.into()),
+        ];
+        let snapshot = crate::snapshot::Snapshot::new("/shapes/src/main.rs".into(), files).unwrap();
+        let load = || {
+            crate::Graph::load_snapshot(
+                engine,
+                &snapshot,
+                &mut rawr_resolve::project::cargo::Answers::new(),
+            )
+            .unwrap()
+        };
+        let roots = roots
+            .iter()
+            .map(|root| rawr_runtime::ImmutableString::from(*root))
+            .collect::<Vec<_>>();
+        let capture = || {
+            rawr_resolve::native::Capture::new(
+                roots.iter(),
+                &mut rawr_runtime::host::TestImportAllocation::default(),
+            )
+            .unwrap()
+        };
+        let fresh = resolution::resolve_captured(load(), engine.host_registry(), capture())
+            .unwrap_or_else(|failure| panic!("fresh resolution: {:?}", failure.error));
+        let reused =
+            resolution::resolve_kept(load(), engine.host_registry(), Some(capture()), kept)
+                .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
+        (Program::written(&reused), Program::written(&fresh))
+    }
+
+    /// A native root the manifest adds that no unit asked about keeps
+    /// every unit's resolution, which is the fresh one (D1167.2, #2698).
+    #[test]
+    fn a_native_root_no_unit_asks_keeps_every_unit_resolution() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let shapes = aliased();
+        let (reused, fresh) = resolved_natively(&engine, &mut kept, &shapes, &["first"]);
+        assert_eq!(reused, fresh, "the first compile");
+        let (reused, fresh) = resolved_natively(&engine, &mut kept, &shapes, &["first", "unasked"]);
+        assert_eq!(reused, fresh, "a compile with a root no unit asks");
+        let marked = mark(&mut kept);
+        let (reused, _) =
+            resolved_natively(&engine, &mut kept, &shapes, &["first", "other", "unasked"]);
+        assert_eq!(
+            reused.matches(MARK).count(),
+            marked,
+            "every unit's resolution is reused"
+        );
+    }
+
+    /// A resolution that asked a root misses once the manifest answers it
+    /// otherwise, and holds while it answers the same (D1167.2).
+    #[test]
+    fn an_asked_native_root_holds_while_its_answer_does() {
+        use rawr_resolve::native::Capture;
+        use rawr_runtime::ImmutableString;
+
+        let capture = |roots: &[&str]| {
+            let roots = roots
+                .iter()
+                .map(|root| ImmutableString::from(*root))
+                .collect::<Vec<_>>();
+            Capture::new(
+                roots.iter(),
+                &mut rawr_runtime::host::TestImportAllocation::default(),
+            )
+            .unwrap()
+        };
+        let source = rawr_runtime::program::source::Id::from_index(0);
+        let first = capture(&["serde"]);
+        let (declared, roots) = first.asking(|| first.at(source).declared_root("serde"));
+        assert!(declared, "the manifest names serde");
+        assert!(capture(&["serde", "other"]).holds(&roots).is_ok());
+        assert_eq!(
+            capture(&["other"])
+                .holds(&roots)
+                .err()
+                .map(ImmutableString::as_str),
+            Some("serde"),
+            "a manifest without serde answers it otherwise"
+        );
+    }
+
     #[test]
     fn a_reused_resolution_is_the_fresh_one_after_each_edit() {
         let engine = Engine::new();
@@ -600,9 +744,10 @@ pub fn outline(circle: &Circle) -> f64 {
     /// program resolved after shows which resolutions were reused.
     const MARK: &str = "KeptMark";
 
-    /// Bind `MARK` in each kept resolution of a unit, as an alias it binds.
-    fn mark(kept: &mut Resolutions) {
-        let mut marked = false;
+    /// Bind `MARK` in each kept resolution of a unit, as an alias it binds:
+    /// how many it marked.
+    fn mark(kept: &mut Resolutions) -> usize {
+        let mut marked = 0;
         for unit in kept.units.values_mut() {
             let Some(memo) = unit.resolved.as_mut() else {
                 continue;
@@ -615,10 +760,11 @@ pub fn outline(circle: &Circle) -> f64 {
                 .map(|((source, _), alias)| (*source, alias.clone()));
             if let Some((source, alias)) = found {
                 memo.output.aliases.insert((source, MARK.into()), alias);
-                marked = true;
+                marked += 1;
             }
         }
-        assert!(marked, "some unit's resolution binds an alias");
+        assert!(marked > 0, "some unit's resolution binds an alias");
+        marked
     }
 
     /// A crate-source module's path from `crate` names its own crate's
@@ -746,10 +892,7 @@ pub fn outline(circle: &Circle) -> f64 {
         let mut engine = Engine::new();
         engine.register_host_facade(structure).unwrap();
         let mut kept = Resolutions::new();
-        let shapes = SHAPES.replace(
-            "pub struct Circle",
-            "pub type Radius = f64;\n\npub struct Circle",
-        );
+        let shapes = aliased();
         let files = (MAIN, shapes.as_str(), PAINT);
         resolved(&engine, &mut kept, files);
         // An adapter the registry admits declares no name a unit reads.
