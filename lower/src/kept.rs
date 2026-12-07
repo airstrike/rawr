@@ -868,8 +868,8 @@ pub struct Lowerings {
     /// walks over the items.
     remembered: Remembered,
     /// What the last interface read of the native surface, by how many
-    /// facades were registered when it was read: a runner's image doesn't
-    /// change while it runs (#1725).
+    /// facades the compiling engine held when it was read: a runner's
+    /// image doesn't change while it runs (#1725).
     native: Option<(usize, rawr_runtime::Shared<Native>)>,
     /// What the last interface read that a compile's rounds keep, by what
     /// it read that they may change (#2698).
@@ -2868,7 +2868,7 @@ pub(super) fn interface(
     program: &Program,
     models: &Models,
 ) -> Option<Interface> {
-    let registered = Engine::registered_facades();
+    let registered = models.host.facades().len();
     let kept = lowerings
         .native
         .take()
@@ -2923,7 +2923,7 @@ pub(super) fn interface(
 /// What an interface's `Base` reads that a compile's rounds and passes may
 /// change: the compile, by its models' generation, the templates and the
 /// impls instanced per use, the outputs a reveal named, the calls native
-/// code makes of the instances, and the facades registered. A round that
+/// code makes of the instances, and the facades the engine holds. A round that
 /// adds only instances keeps it (`Base`, #2698).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp {

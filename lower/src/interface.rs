@@ -592,11 +592,13 @@ impl Base {
                 &mut reusing,
             ),
         )?;
-        // A runner's compiler reads the facades registered in the process
-        // as its image holds them; a check reads its own registry's alone,
-        // which the facades below write whole, so another engine's
-        // registration keeps every source's key (#1850).
-        let registered = carrier.is_some().then(Engine::registered_facades);
+        // A runner's compiler reads the facades its own registry holds as
+        // its image holds them; a check reads its registry's facades alone,
+        // which the facades below write whole. Neither reads another
+        // engine's, which a test or a runner's replacement compile
+        // registers in the same process: what one runner keeps on disk
+        // keys as another's does (#1850, #2698).
+        let registered = carrier.is_some().then(|| models.host.facades().len());
         let compiler = every(program, registered, models, native)?;
         // A program with an `impl Drop` writes each drop's glue by its
         // value's fields, private ones too: each source's lowering reads

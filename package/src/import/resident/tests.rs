@@ -976,15 +976,10 @@ fn a_growth_that_adds_an_item_to_an_opened_module_keeps_what_its_other_items_rea
     .unwrap();
     let (saved, records) = grown(&runner, &mut cache, &growing);
     assert!(records.contains("|shapes|thrice"), "{records}");
-    // A runner's keys read the facades registered in the process, which
-    // another test registering its own moves.
     let changed = before
         .changed(&item_keys(&cache))
         .into_iter()
-        .filter(|(item, inputs)| {
-            item.contains("name: \"twice")
-                && inputs.iter().any(|input| input != "the facades registered")
-        })
+        .filter(|(item, _)| item.contains("name: \"twice"))
         .collect::<std::collections::BTreeMap<_, _>>();
     assert!(changed.is_empty(), "{changed:#?}");
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);

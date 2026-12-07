@@ -29,7 +29,7 @@ pub(super) enum Input {
     Purpose,
     /// The instance each of the body's calls takes.
     BodyCalls,
-    /// How many facades the process registered (`Interface::every`).
+    /// How many facades the compiling engine holds (`Interface::every`).
     Registrations,
     /// The compiler's options: access, features and std traits.
     Options,
@@ -93,7 +93,7 @@ impl fmt::Display for Input {
             Self::Item => "its item",
             Self::Purpose => "what it is read for",
             Self::BodyCalls => "the instances its calls take",
-            Self::Registrations => "the facades registered",
+            Self::Registrations => "the facades the engine holds",
             Self::Options => "the compiler's options",
             Self::RegistryFacades => "the registry crates' facades",
             Self::NativeOutline => "the native outline no name reaches",
