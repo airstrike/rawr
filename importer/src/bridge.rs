@@ -3,6 +3,7 @@
 //! computes both and generates the runner.
 
 mod generation;
+pub use generation::RenderedAhead;
 mod generator;
 mod key;
 

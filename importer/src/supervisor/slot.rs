@@ -295,6 +295,42 @@ impl<B> Slot<B> {
         result
     }
 
+    /// What a piece that grows the current runner builds from
+    /// ([`crate::process::runner::PieceBase`]).
+    pub fn piece_base(
+        &self,
+    ) -> Result<crate::process::runner::PieceBase, crate::process::RunnerError> {
+        self.current
+            .as_ref()
+            .ok_or(crate::process::RunnerError::NoCurrent)?
+            .piece_base()
+    }
+
+    /// Grow the current runner to `next` with `piece`, built from `base`
+    /// on any thread, as [`Self::grow`] grows it with one it builds.
+    pub fn grow_by(
+        &mut self,
+        next: &Manifest<Generated, B>,
+        base: &crate::process::runner::PieceBase,
+        piece: std::path::PathBuf,
+    ) -> Result<(), crate::process::RunnerError> {
+        let result = self
+            .current
+            .as_mut()
+            .ok_or(crate::process::RunnerError::NoCurrent)?
+            .grow_by(next, base, piece);
+        if result
+            .as_ref()
+            .is_err_and(crate::process::RunnerError::is_owner_lost)
+        {
+            drop(self.current.take());
+        }
+        if result.is_ok() {
+            self.newest_miss = None;
+        }
+        result
+    }
+
     /// Compile a save against the build [`Self::grow`] grew the current
     /// runner to. A compile that fails gives the build back.
     pub fn prepare_grown_compile(

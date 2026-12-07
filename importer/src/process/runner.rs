@@ -1205,39 +1205,43 @@ impl<B> Candidate<Admitted, B> {
         next: &Manifest<Generated, B>,
         directory: &std::path::Path,
     ) -> Result<(), Error> {
-        let carrier = next
-            .generated
-            .carrier()
-            .map_err(|error| Error::PieceRefused(error.to_string().into()))?;
+        let base = self.piece_base()?;
+        let piece = base.build(next, directory)?;
+        self.grow_by(next, &base, piece)
+    }
+
+    /// What a piece that grows the running runner is built from: its
+    /// executable and the build its floor holds. It is read here, on the
+    /// owner's thread, and a piece may build from it on another
+    /// ([`PieceBase::build`]) while the owner goes on.
+    pub fn piece_base(&self) -> Result<PieceBase, Error> {
+        let inner = self.inner.as_ref().ok_or(Error::Consumed)?;
+        Ok(PieceBase {
+            executable: inner.manifest().artifact().executable().to_path_buf(),
+            running: inner
+                .floor
+                .clone()
+                .unwrap_or_else(|| inner.manifest().files.clone()),
+        })
+    }
+
+    /// Grow the running runner to `next` with `piece`, built from `base`
+    /// ([`PieceBase::build`]): offer it, and check that its surface is
+    /// `next`'s. A runner that changed since `base` was read, as a new one
+    /// a restart started, refuses it.
+    pub fn grow_by(
+        &mut self,
+        next: &Manifest<Generated, B>,
+        base: &PieceBase,
+        piece: PathBuf,
+    ) -> Result<(), Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
-        let executable = inner.manifest().artifact().executable().to_path_buf();
-        // The floor's units stay in the shared build directory, where a
-        // later build may have rewritten one (D1153.3).
-        if let Some(unit) = executable
-            .parent()
-            .and_then(crate::runner::floor::changed_unit)
-        {
+        let floor_files = inner.floor.as_deref().unwrap_or(&inner.manifest().files);
+        if !base.is_of(inner.manifest().artifact().executable(), floor_files) {
             return Err(Error::PieceRefused(
-                format!(
-                    "the floor's unit {} changed since the runner was built",
-                    unit.display()
-                )
-                .into(),
+                "the runner changed while the piece built".into(),
             ));
         }
-        let piece = match &inner.floor {
-            Some(floor) => {
-                crate::runner::piece::grow(&executable, floor, &next.files, &carrier, directory)
-            }
-            None => crate::runner::piece::grow(
-                &executable,
-                &inner.manifest().files,
-                &next.files,
-                &carrier,
-                directory,
-            ),
-        }
-        .map_err(|error| Error::PieceRefused(error.to_string().into()))?;
         // From the first piece on, the runner's manifest is a grown build's,
         // and each piece grows the floor's own.
         if inner.floor.is_none() {
@@ -2410,3 +2414,92 @@ mod tests {
 
 #[cfg(all(test, unix))]
 mod hot_outcome_tests;
+
+/// What a piece that grows a running runner is built from
+/// ([`Runner::piece_base`]): the runner's executable, beside which its
+/// build sealed the floor's digest and units, and the build its floor
+/// holds. It holds no handle on the runner, so a piece builds from it on
+/// any thread.
+pub struct PieceBase {
+    executable: PathBuf,
+    running: Box<[rawr_import_model::runner::manifest::File]>,
+}
+
+/// What a piece of a generated build is built from: the build's files
+/// and its carrier, taken on the manifest's thread ([`PieceBase::next`]).
+pub struct PieceNext {
+    files: Box<[rawr_import_model::runner::manifest::File]>,
+    carrier: Box<[u8]>,
+}
+
+impl PieceBase {
+    /// Build the piece that grows the runner from this base to `next`,
+    /// under `directory` (D1149): its path, named by what it holds. A
+    /// build that differs from this one in more than a piece holds, a
+    /// floor unit a later build rewrote, or a piece rustc doesn't build
+    /// says why.
+    pub fn build<B>(
+        &self,
+        next: &Manifest<Generated, B>,
+        directory: &Path,
+    ) -> Result<PathBuf, Error> {
+        let next = Self::next(next)?;
+        self.build_next(&next, directory)
+    }
+
+    /// What a piece of `next` builds from, which a thread other than the
+    /// manifest's builds it with ([`Self::build_next`]).
+    pub fn next<B>(next: &Manifest<Generated, B>) -> Result<PieceNext, Error> {
+        Ok(PieceNext {
+            files: next.files.clone(),
+            carrier: next
+                .generated
+                .carrier()
+                .map_err(|error| Error::PieceRefused(error.to_string().into()))?,
+        })
+    }
+
+    /// [`Self::build`] from what [`Self::next`] took of the manifest.
+    pub fn build_next(&self, next: &PieceNext, directory: &Path) -> Result<PathBuf, Error> {
+        let carrier = &next.carrier;
+        // The floor's units stay in the shared build directory, where a
+        // later build may have rewritten one (D1153.3).
+        if let Some(unit) = self
+            .executable
+            .parent()
+            .and_then(crate::runner::floor::changed_unit)
+        {
+            return Err(Error::PieceRefused(
+                format!(
+                    "the floor's unit {} changed since the runner was built",
+                    unit.display()
+                )
+                .into(),
+            ));
+        }
+        crate::runner::piece::grow(
+            &self.executable,
+            &self.running,
+            &next.files,
+            carrier,
+            directory,
+        )
+        .map_err(|error| Error::PieceRefused(error.to_string().into()))
+    }
+
+    /// Whether this is the base of the runner whose executable is
+    /// `executable` and whose floor holds `running`.
+    fn is_of(
+        &self,
+        executable: &Path,
+        running: &[rawr_import_model::runner::manifest::File],
+    ) -> bool {
+        self.executable == executable
+            && self.running.len() == running.len()
+            && self
+                .running
+                .iter()
+                .zip(running)
+                .all(|(base, file)| base.path() == file.path() && base.digest() == file.digest())
+    }
+}

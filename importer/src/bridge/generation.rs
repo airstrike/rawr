@@ -33,6 +33,47 @@ impl<B: rawr_import_model::surface::Runner> super::GenerationRequestKey<B> {
         self,
         generator: super::Generator<B>,
     ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
+        self.generate_with(Sources::new(generator, None))
+    }
+
+    /// Render this request's runner sources with `generator` without
+    /// sealing a manifest, on any thread: what [`Self::generate_rendered`]
+    /// seals, where the request's own thread renders nothing, as a native
+    /// build's thread renders for its owner (D1148.3).
+    ///
+    /// # Errors
+    ///
+    /// The request's sources can't be rendered.
+    pub fn render(&self, generator: super::Generator<B>) -> Result<RenderedAhead, request::Error> {
+        let rows = table(self, generator)?;
+        let product = rendered(self, generator, &rows)?;
+        Ok(RenderedAhead {
+            key: self.rendering_key(),
+            rows,
+            product,
+        })
+    }
+
+    /// [`Self::generate`], whose rendering is `rendered` where it was
+    /// rendered for this request's rendering key, as an overlay kept for it
+    /// would be: none is rendered again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::generate`].
+    pub fn generate_rendered(
+        self,
+        generator: super::Generator<B>,
+        rendered: RenderedAhead,
+    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
+        self.generate_with(Sources::new(generator, Some(rendered)))
+    }
+
+    fn generate_with(
+        self,
+        sources: Sources<B>,
+    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
+        let generator = sources.generator;
         assert_eq!(
             self.generator(),
             generator.version(),
@@ -71,12 +112,12 @@ impl<B: rawr_import_model::surface::Runner> super::GenerationRequestKey<B> {
             ));
         }
         let generated = if matches!(&self.profile, super::profile::Profile::Historical(_)) {
-            historical(self, generator)
+            historical(self, &sources)
         } else if self.profile.node_chain().is_some() {
-            cached(self, generator)
+            cached(self, &sources)
         } else {
             crate::metrics::executed(crate::metrics::NodeKind::Overlay, || {
-                uncached(self, generator)
+                uncached(self, &sources)
             })
         };
         crate::progress::runner_generated(
@@ -93,11 +134,87 @@ impl<B: rawr_import_model::surface::Runner> super::GenerationRequestKey<B> {
 /// with no overlay.
 fn uncached<B: rawr_import_model::surface::Runner>(
     key: super::GenerationRequestKey<B>,
-    generator: super::Generator<B>,
+    sources: &Sources<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-    let rows = table(&key, generator)?;
-    let product = rendered(&key, generator, &rows)?;
+    let rows = sources.rows(&key)?;
+    let product = sources.rendered(&key, &rows)?;
     assemble(key, &product, rows, None)
+}
+
+/// A request's runner sources rendered ahead, on another thread than the
+/// request's ([`super::GenerationRequestKey::render`]), by its rendering
+/// key.
+pub struct RenderedAhead {
+    key: [u8; 32],
+    rows: Box<[manifest::Entry]>,
+    product: overlay::Product,
+}
+
+/// Where a generation's rows and rendering come from: `generator`, or what
+/// was rendered ahead for the same rendering key, which one rendering
+/// takes.
+struct Sources<B: rawr_import_model::surface::Runner> {
+    generator: super::Generator<B>,
+    ahead: std::cell::RefCell<Option<RenderedAhead>>,
+}
+
+impl<B: rawr_import_model::surface::Runner> Sources<B> {
+    fn new(generator: super::Generator<B>, ahead: Option<RenderedAhead>) -> Self {
+        Self {
+            generator,
+            ahead: std::cell::RefCell::new(ahead),
+        }
+    }
+
+    /// Whether what was rendered ahead is `key`'s rendering.
+    fn ahead_for(&self, key: &super::GenerationRequestKey<B>) -> bool {
+        self.ahead
+            .borrow()
+            .as_ref()
+            .is_some_and(|ahead| ahead.key == key.rendering_key())
+    }
+
+    fn rows(
+        &self,
+        key: &super::GenerationRequestKey<B>,
+    ) -> Result<Box<[manifest::Entry]>, request::Error> {
+        if self.ahead_for(key)
+            && let Some(ahead) = self.ahead.borrow().as_ref()
+        {
+            return Ok(ahead.rows.clone());
+        }
+        table(key, self.generator)
+    }
+
+    /// What was rendered ahead for `key`, taken.
+    fn take(&self, key: &super::GenerationRequestKey<B>) -> Option<overlay::Product> {
+        if !self.ahead_for(key) {
+            return None;
+        }
+        self.ahead.borrow_mut().take().map(|ahead| ahead.product)
+    }
+
+    fn rendered(
+        &self,
+        key: &super::GenerationRequestKey<B>,
+        rows: &[manifest::Entry],
+    ) -> Result<overlay::Product, request::Error> {
+        match self.take(key) {
+            Some(product) => Ok(product),
+            None => rendered(key, self.generator, rows),
+        }
+    }
+
+    fn render(
+        &self,
+        key: &super::GenerationRequestKey<B>,
+        rows: &[manifest::Entry],
+    ) -> Result<overlay::Product, node::Error> {
+        match self.take(key) {
+            Some(product) => Ok(product),
+            None => render(key, self.generator, rows),
+        }
+    }
 }
 
 /// The runner table's rows `generator` gives `key`, whose first carry its
@@ -170,7 +287,7 @@ fn assemble<B: rawr_import_model::surface::Runner>(
 /// or else `generator`'s rendering, which the node keeps.
 fn cached<B: rawr_import_model::surface::Runner>(
     key: super::GenerationRequestKey<B>,
-    generator: super::Generator<B>,
+    sources: &Sources<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
     let chain = key.profile.node_chain().cloned().ok_or_else(|| {
         request::Error::Node(Box::new(node::Error::State(
@@ -178,13 +295,13 @@ fn cached<B: rawr_import_model::surface::Runner>(
         )))
     })?;
     let authority = authority(&key)?;
-    let rows = table(&key, generator)?;
+    let rows = sources.rows(&key)?;
     let retained = key.request.owns_runner() && chain.retention().is_some();
     let (product, overlay) = if retained {
-        overlay::evaluate_retained(&chain, &authority, || render(&key, generator, &rows))
+        overlay::evaluate_retained(&chain, &authority, || sources.render(&key, &rows))
             .map_err(|error| request::Error::Node(Box::new(error)))?
     } else {
-        let product = overlay::evaluate(&chain, &authority, || render(&key, generator, &rows))?;
+        let product = overlay::evaluate(&chain, &authority, || sources.render(&key, &rows))?;
         let overlay = if let Some(initial) = chain.retention() {
             let retention = initial
                 .extend_current(&product)
@@ -206,11 +323,11 @@ fn cached<B: rawr_import_model::surface::Runner>(
 /// Carry owned profile generation to the fresh harness-render consumer.
 fn historical<B: rawr_import_model::surface::Runner>(
     key: super::GenerationRequestKey<B>,
-    generator: super::Generator<B>,
+    sources: &Sources<B>,
 ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
     use node::staging::{Outcome, Owned, Recipe};
     let super::profile::Profile::Historical(pair) = &key.profile else {
-        return cached(key, generator);
+        return cached(key, sources);
     };
     let context = pair.context.clone();
     let initial = pair.retention.try_clone().map_err(node_error)?;
@@ -220,7 +337,7 @@ fn historical<B: rawr_import_model::surface::Runner>(
         &authority(&key)?,
     )
     .map_err(node_error)?;
-    let rows = table(&key, generator)?;
+    let rows = sources.rows(&key)?;
     let store = context.open_store().map_err(node_error)?;
     let evaluator = node::Evaluator::new(&store, &crate::metrics::Current);
     let outcome = recipe.lookup_owned(&evaluator).map_err(node_error)?;
@@ -237,7 +354,7 @@ fn historical<B: rawr_import_model::surface::Runner>(
                         .promote_profile(true, &store)?;
                     // Promotion is after ownership/winner waits, immediately before
                     // the harness read. It replaces the separate parent refresh.
-                    let rendered = render(&key, generator, &rows);
+                    let rendered = sources.render(&key, &rows);
                     consumed = Some(key);
                     rendered
                 })?),
@@ -468,5 +585,90 @@ mod tests {
             warm_elapsed.as_millis(),
             cold_elapsed.saturating_sub(warm_elapsed).as_millis(),
         );
+    }
+
+    /// A project's overlay-runner fixture: its chain, under a Cargo home
+    /// of its own, with a resolved harness.
+    fn fixture_chain(
+        project: &crate::store::TestProject,
+        limits: &crate::cargo::Limits,
+    ) -> crate::node::Chain {
+        let root = project.path();
+        let cargo_home = root.join("cargo-home");
+        fs::create_dir(&cargo_home).expect("the fixture's Cargo home creates");
+        let harness = crate::bridge::fixture_runner_harness(root)
+            .expect("the fixture's harness manifest writes");
+        fs::write(
+            harness.with_file_name("Cargo.lock"),
+            b"version = 4\n\n[[package]]\nname = \"rawr-resolution-harness\"\nversion = \"0.0.0\"\n",
+        )
+        .expect("the fixture's harness lock writes");
+        let context = crate::context::Context::capture(
+            root,
+            crate::cargo::config::Environment::capture()
+                .and_then(|environment| {
+                    environment.setting(
+                        "CARGO_HOME",
+                        cargo_home
+                            .to_str()
+                            .expect("the fixture's Cargo home is Unicode"),
+                    )
+                })
+                .expect("the fixture's environment seals"),
+            "aarch64-apple-darwin",
+            limits,
+        )
+        .expect("the fixture's context seals");
+        crate::node::Chain::fixture(context).expect("the fixture's parent validates")
+    }
+
+    /// A request rendered on another thread, as a native build's thread
+    /// renders it for its owner (D1148.3), seals the manifest the request's
+    /// own rendering seals: the same files, byte for byte.
+    #[test]
+    fn a_request_rendered_on_another_thread_seals_its_own_manifest() {
+        let limits = crate::cargo::Limits::standard();
+        let snapshot = rawr_import_model::surface::Snapshot::from_rawr_digest([0x5a; 32]);
+        let generator = crate::bridge::fixture_generator(GENERATOR);
+        let request_in = |project: &crate::store::TestProject| {
+            let chain = fixture_chain(project, &limits);
+            let mut supervisor = rawr_import_model::supervisor::Owner::new();
+            crate::bridge::fixture_generation(
+                chain,
+                project.path(),
+                snapshot,
+                supervisor.revision().expect("the revision seals"),
+                &limits,
+                GENERATOR,
+            )
+            .expect("the request seals")
+        };
+        let ahead = crate::store::TestProject::new("rawr-overlay-rendered-ahead");
+        let request = request_in(&ahead);
+        let (request, rendered) = std::thread::scope(|scope| {
+            scope
+                .spawn(move || {
+                    let rendered = request.render(generator);
+                    (request, rendered)
+                })
+                .join()
+                .expect("the rendering thread ends")
+        });
+        let sealed = request
+            .generate_rendered(generator, rendered.expect("the request renders"))
+            .expect("the rendering seals");
+        let own = crate::store::TestProject::new("rawr-overlay-rendered-here");
+        let generated = request_in(&own)
+            .generate(generator)
+            .expect("the request generates");
+        let files = |manifest: &crate::runner::Manifest<crate::runner::Generated, ()>| {
+            manifest
+                .files
+                .iter()
+                .map(|file| (file.path().to_owned(), *file.digest()))
+                .collect::<Vec<_>>()
+        };
+        assert!(!files(&sealed).is_empty());
+        assert_eq!(files(&sealed), files(&generated));
     }
 }
