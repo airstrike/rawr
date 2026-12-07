@@ -235,7 +235,7 @@ pub use imported::CarriedInstance;
 use imported::UseArguments;
 #[cfg(feature = "rust-import")]
 pub use imported::{
-    Declared, Dropped, ImportedOutput, NativeImpl, Need, Purpose, Revealed, Sourcing,
+    Declared, Dropped, Erased, ImportedOutput, NativeImpl, Need, Purpose, Revealed, Sourcing,
 };
 use imported::{ImplArguments, ImplUse};
 #[cfg(any(test, feature = "test-fixtures"))]

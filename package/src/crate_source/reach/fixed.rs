@@ -196,7 +196,7 @@ pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
 
 /// The entries of `list`, apart at its top-level commas, each trimmed: a
 /// comma inside `<..>`, `(..)` or `[..]` is an entry's own.
-fn top_level(list: &str) -> Vec<String> {
+pub(crate) fn top_level(list: &str) -> Vec<String> {
     let mut entries = Vec::new();
     let mut depth = 0_usize;
     let mut start = 0;

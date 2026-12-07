@@ -2514,3 +2514,6 @@ fn a_transitive_resident_type_s_unheld_members_join_as_pieces_in_one_compile() {
         assert_eq!(fresh, program, "{name}");
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod templates;

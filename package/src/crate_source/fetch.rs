@@ -156,6 +156,23 @@ impl Configuration {
         ProgramModule(program)
     }
 
+    /// The program module that holds the items of the crate module
+    /// `module`, when the program's build links its crate
+    /// ([`ProgramModule`]): what a kept fact's canonical identity names
+    /// at a save (D1188.1).
+    pub(crate) fn program_module_of(&self, module: ModuleId) -> Option<ProgramModule> {
+        let linked = self.crates.linked_path(module)?;
+        Some(ProgramModule(match self.crates.located(&linked) {
+            Some(located) => located.program_path(&linked),
+            None => linked.into_boxed_slice(),
+        }))
+    }
+
+    /// The index the items are found in.
+    pub(crate) fn crates(&self) -> &Crates {
+        &self.crates
+    }
+
     /// The crate type `path`, written in the module that defines `from`,
     /// names, or whose member it names: `Container` and `Container::new`
     /// in iced_widget's `helpers`, through its `use`s (D1187.5). `None`

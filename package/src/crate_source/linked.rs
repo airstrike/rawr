@@ -85,6 +85,21 @@ pub(crate) fn linked_in(
     found
 }
 
+/// The crates the project whose Rawr directory is `rawr` last found
+/// linked, as [`linked_in`] kept them, read without walking or writing
+/// anything: none when it kept none.
+pub(crate) fn recorded(rawr: &Path) -> Linked {
+    let text = std::fs::read_to_string(rawr.join(LINKED)).unwrap_or_default();
+    let mut found = Linked::default();
+    for line in text.lines().skip(1) {
+        match line.strip_prefix(TREE) {
+            Some(id) => found.trees.push(id.to_owned()),
+            None => found.path.push(ImmutableString::from(line)),
+        }
+    }
+    found
+}
+
 /// The lines of [`LINKED`] for the packages the configuration's walk
 /// reaches a from-source item of: each direct path dependency among
 /// `path_dependencies` by its name, and each registry or git package by

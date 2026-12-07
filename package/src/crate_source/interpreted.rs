@@ -297,6 +297,8 @@ pub(crate) struct Boundary<'a> {
     coverage: verdict::Coverage<'a>,
     registry: &'a rawr_runtime::host::Registry,
     configuration: std::cell::OnceCell<Option<Configuration>>,
+    /// What the compile reads of its crates' template rows (D1188.1).
+    templates: super::template::save::Save,
 }
 
 impl<'a> Boundary<'a> {
@@ -313,6 +315,7 @@ impl<'a> Boundary<'a> {
             coverage,
             registry,
             configuration: std::cell::OnceCell::new(),
+            templates: super::template::save::Save::default(),
         }
     }
 
@@ -328,7 +331,21 @@ impl<'a> Boundary<'a> {
     /// The configuration of the program's crates, read once.
     fn configuration(&self) -> Option<&Configuration> {
         self.configuration
-            .get_or_init(|| self.program.configuration((self.store)()))
+            .get_or_init(|| {
+                let configuration = self.program.configuration((self.store)())?;
+                // The linked crates' template rows fill off the save's path
+                // (D1188.1).
+                super::template::fill_in_background(
+                    self.program.manifest(),
+                    self.program
+                        .modules()
+                        .into_iter()
+                        .map(|(path, file, text)| (path, file, text.to_owned()))
+                        .collect(),
+                    super::template::linked(configuration.crates(), self.program.manifest()),
+                );
+                Some(configuration)
+            })
             .as_ref()
     }
 
@@ -410,6 +427,39 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         self.pieces.is_some()
     }
 
+    fn erased(
+        &self,
+        key: &rawr_runtime::item::Key,
+        program: &rawr_resolve::Program,
+    ) -> Option<rawr_lower::Erased> {
+        let erased = self.templates.erased(
+            self.configuration()?,
+            self.program.manifest(),
+            (self.registry, program),
+            key,
+        );
+        if super::template::save::audits() {
+            self.templates.audit(key, erased);
+            return None;
+        }
+        #[cfg(test)]
+        if super::template::tests::audits() {
+            super::template::tests::derived(key, erased);
+            return None;
+        }
+        #[cfg(test)]
+        if erased.is_some() {
+            super::template::tests::decide();
+        }
+        erased
+    }
+
+    fn read_erased(&self, key: &rawr_runtime::item::Key, reaches: bool) {
+        self.templates.compare(key, reaches);
+        #[cfg(test)]
+        super::template::tests::parsed(key, reaches);
+    }
+
     fn piece(
         &self,
         need: &rawr_lower::Need,
@@ -446,19 +496,62 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // program's once the compile's load opened it, as a first use found
         // from its signatures opens it (`first_used_types`, D1187.5).
         let declaring = program_module.name();
-        let closure = Closure::of(&text, root, |sibling| {
-            let at = program_module.item(sibling.name);
-            match sibling.kind {
+        let needs = |name: &str, kind: Sibling| {
+            let at = program_module.item(name);
+            match kind {
                 Sibling::Function => {
                     !holds_value(&at, self.registry)
-                        && !declares_function(program, &declaring, sibling.name)
+                        && !declares_function(program, &declaring, name)
                 }
                 Sibling::Type => {
-                    !resident_type(&at, self.registry)
-                        && !declares_type(program, &declaring, sibling.name)
+                    !resident_type(&at, self.registry) && !declares_type(program, &declaring, name)
                 }
             }
-        });
+        };
+        // A function's closure reads its module's template rows where they
+        // are (D1188.1), else its module's text.
+        let rows = match root {
+            Root::Function(_) => self.templates.closure(
+                configuration,
+                self.program.manifest(),
+                &item,
+                |name, kind| {
+                    needs(
+                        name,
+                        match kind {
+                            super::template::SiblingKind::Function => Sibling::Function,
+                            super::template::SiblingKind::Type => Sibling::Type,
+                        },
+                    )
+                },
+            ),
+            Root::Member(_) => None,
+        };
+        let closure = match rows {
+            Some(rows) => rows,
+            None => {
+                let closure = Closure::of(&text, root, |sibling| needs(sibling.name, sibling.kind));
+                super::template::save::Closed {
+                    functions: closure
+                        .functions
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect(),
+                    types: closure
+                        .types
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect(),
+                }
+            }
+        };
+        if member.is_none() {
+            self.templates.pieced(
+                &declaring,
+                &item,
+                closure.functions.iter().map(String::as_str),
+            );
+        }
         if let Some(name) = closure.types.first() {
             if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                 eprintln!(
@@ -469,7 +562,8 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             }
             return None;
         }
-        let mut piece = piece(&text, program_module.path(), &closure.functions);
+        let functions = closure.functions.iter().map(String::as_str).collect();
+        let mut piece = piece(&text, program_module.path(), &functions);
         if let Some(member) = member {
             piece.push('\n');
             piece.push_str(&member.function);
@@ -710,7 +804,7 @@ fn type_paths(
 
 /// Whether `registry`, the build's, holds a value at `path`, a function a
 /// facade declares: a crate macro of the same name is no such value.
-fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
+pub(crate) fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
     matches!(
         registry.entry(path),
         Some(rawr_runtime::host::Entry::Item(items) | rawr_runtime::host::Entry::ModuleItem(items))
@@ -720,7 +814,7 @@ fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
 
 /// Whether `program` declares the function `name` in the program module
 /// `module`, as an opened module or an earlier piece does.
-fn declares_function(program: &rawr_resolve::Program, module: &str, name: &str) -> bool {
+pub(crate) fn declares_function(program: &rawr_resolve::Program, module: &str, name: &str) -> bool {
     declares(program, module, name, |kind| {
         matches!(kind, rawr_resolve::item::Kind::Function(_))
     })

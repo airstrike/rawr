@@ -1587,17 +1587,28 @@ pub(super) enum Candidates<'a> {
     /// Each of the program's.
     Program,
     /// The function items a round's pieces appended, by their indices
-    /// (`Program::append_piece`, D1187.3): no other member changed.
-    Appended(&'a [usize]),
+    /// (`Program::append_piece`, D1187.3): no other member changed. What
+    /// appended them may hold their crate's template facts
+    /// (`Sourcing::erased`, D1188.1).
+    Appended(&'a [usize], &'a dyn Sourcing),
 }
 
 #[cfg(feature = "rust-import")]
-impl Candidates<'_> {
+impl<'a> Candidates<'a> {
     fn holds(self, member: Member) -> bool {
         match (self, member) {
             (Self::Program, _) => true,
-            (Self::Appended(items), Member::Function(index)) => items.contains(&index),
-            (Self::Appended(_), Member::Method(_)) => false,
+            (Self::Appended(items, _), Member::Function(index)) => items.contains(&index),
+            (Self::Appended(..), Member::Method(_)) => false,
+        }
+    }
+
+    /// What decides these candidates' erased reads from their crate's
+    /// template facts, when anything does.
+    fn sourcing(self) -> Option<&'a dyn Sourcing> {
+        match self {
+            Self::Program => None,
+            Self::Appended(_, sourcing) => Some(sourcing),
         }
     }
 }
@@ -1689,6 +1700,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         )
         .filter(|(key, member)| !instances.templates.contains_key(key) && read.holds(*member))
         .collect::<Vec<_>>();
+    let sourcing = read.sourcing();
     // One native code calls at the types its check recorded is compiled per
     // instantiation whatever its body reaches, as `Sidebar::into_element`
     // boxing a crate's widget into an `Element<'a, Message>`: its erased
@@ -1737,6 +1749,14 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         }
         let mut promoted = Vec::new();
         for (key, candidate) in &candidates {
+            // A crate function's kept template facts decide its read where
+            // they can, against this build (D1188.1).
+            if let Some(erased) = sourcing.and_then(|sourcing| sourcing.erased(key, program)) {
+                if erased.reaches(key, instances) {
+                    promoted.push(key.clone());
+                }
+                continue;
+            }
             let source = match *candidate {
                 Member::Function(index) => program.items()[index].source,
                 Member::Method(id) => program.method(id).source(),
@@ -1843,12 +1863,15 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                 body,
                 purpose: kept::Purpose::Erased,
             };
-            let read = match readings.as_deref_mut() {
+            let found = match readings.as_deref_mut() {
                 Some(readings) => readings.read(reading, models, allocation, read),
                 None => read(allocation, &mut Vec::new()),
             }
             .map_err(rawr_resolve::ImportedFailure::Surface)?;
-            if read.reaches {
+            if let Some(sourcing) = sourcing {
+                sourcing.read_erased(key, found.reaches);
+            }
+            if found.reaches {
                 promoted.push(key.clone());
             }
         }
@@ -2341,6 +2364,49 @@ pub trait Sourcing {
     fn piece(&self, need: &Need, program: &Program) -> Option<rawr_resolve::append::Piece> {
         let _ = (need, program);
         None
+    }
+
+    /// What the erased read of the function `key`, which a piece appended,
+    /// finds, from its crate's kept template facts against this build
+    /// (D1188.1), in `program`. `None` when no fact decides it: the parser
+    /// reads it.
+    fn erased(&self, key: &rawr_runtime::item::Key, program: &Program) -> Option<Erased> {
+        let _ = (key, program);
+        None
+    }
+
+    /// What the parser's erased read of the function `key`, which a piece
+    /// appended, found: whether it reaches.
+    fn read_erased(&self, key: &rawr_runtime::item::Key, reaches: bool) {
+        let _ = (key, reaches);
+    }
+}
+
+/// What an appended crate function's erased read finds, from its crate's
+/// key-pure template facts evaluated against the build (D1188.1,
+/// `Sourcing::erased`).
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Erased {
+    /// Whether a call the build decides reaches: a native item at the
+    /// body's parameters, or a crate function no facade holds.
+    pub reaches: bool,
+    /// Each function of its own program module it calls at its
+    /// parameters, by name: such a call reaches once its callee is
+    /// compiled per instance, as an instance call does.
+    pub siblings: Vec<ImmutableString>,
+}
+
+#[cfg(feature = "rust-import")]
+impl Erased {
+    /// Whether the body of `key` reaches, its module's functions that are
+    /// compiled per instance being `instances`'.
+    fn reaches(&self, key: &rawr_runtime::item::Key, instances: &Instances) -> bool {
+        self.reaches
+            || self
+                .siblings
+                .iter()
+                .any(|name| instances.templates.contains_key(&key.renamed(name.clone())))
     }
 }
 
@@ -3089,7 +3155,10 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     (program, instances),
                     models,
                     allocation,
-                    (readings.as_deref_mut(), Candidates::Appended(&appended)),
+                    (
+                        readings.as_deref_mut(),
+                        Candidates::Appended(&appended, sourcing),
+                    ),
                 )?;
             }
         }

@@ -165,7 +165,7 @@ pub(crate) fn calls_store() -> std::path::PathBuf {
 /// Each linked package of `graph`, whose program's package is `root`, by
 /// its index, and the program's path to its root: the name the program
 /// writes it by, else its library's.
-fn linked_roots(
+pub(super) fn linked_roots(
     graph: &super::located::Graph,
     root: usize,
     linked: &Linked,
