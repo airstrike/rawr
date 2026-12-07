@@ -648,6 +648,13 @@ pub(crate) struct Growing {
 #[cfg(not(target_arch = "wasm32"))]
 impl Growing {
     pub(crate) fn new(name: &str, main: &str) -> Self {
+        Self::with_twice(name, main, "(value.clone(), value)")
+    }
+
+    /// [`Self::new`], `twice`'s body returning `body`, which may call
+    /// `more::inner::once`.
+    pub(crate) fn with_twice(name: &str, main: &str, body: &str) -> Self {
+        let twice = format!("pub fn twice<T: Clone>(value: T) -> (T, T) {{ {body} }}\n");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("rawr-package is a member of rawr's workspace")
@@ -664,13 +671,11 @@ impl Growing {
             ("src/main.rs", main),
             (
                 "parts/Cargo.toml",
-                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+                 [dependencies]\nmore = { path = \"../more\" }\n",
             ),
             ("parts/src/lib.rs", "pub mod shapes;\n"),
-            (
-                "parts/src/shapes.rs",
-                "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n",
-            ),
+            ("parts/src/shapes.rs", twice.as_str()),
             (
                 "more/Cargo.toml",
                 "[package]\nname = \"more\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -796,6 +801,34 @@ fn a_use_that_needs_two_growths_ends_as_a_fresh_compile_of_the_final_records() {
         "two",
         "// rawr\nuse parts::shapes::twice;\n\
          fn main() { let _ = twice(1i64); let _ = more::inner::once(2i64); }\n",
+    );
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    for seed in ["|shapes|twice", "|inner|once"] {
+        assert!(records.contains(seed), "{seed} runs from source: {records}");
+    }
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    assert_eq!(fresh_program, grown_program);
+}
+
+/// A body a round runs from source calls another crate's function the
+/// build holds at no instance (#2698): the next round runs the callee
+/// from source, kept by the caller's module, and the caller's call
+/// reaches that from-source callee, never the native path again. The
+/// rounds end as a fresh compile of the records they kept.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_from_source_bodys_call_of_another_crate_reaches_its_grown_callee() {
+    let growing = Growing::with_twice(
+        "cross",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+        "(more::inner::once(value.clone()), value)",
     );
     let owner = || {
         Owner::new(

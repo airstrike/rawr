@@ -3865,20 +3865,29 @@ impl<'a> Resolver<'a> {
     /// module's glob re-exports from the crate, and `events::tinted::shade`
     /// the program module's own `shade`. A crate's own code never names
     /// itself through the extern prelude, so in such a program module the
-    /// crate's name is the native crate's, which its glob names.
+    /// crate's name is the native crate's, which its glob names. Another
+    /// crate's name there goes through that crate's modules the program
+    /// runs from source, as the program's own path does: a body a round
+    /// runs from source calls the callee a later round runs from source
+    /// too (#2698).
     fn crate_source_path(
         &self,
         context: &Context,
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         let first = path.first()?;
-        let in_crate_source = context
+        let crate_source = context
             .namespace
             .modules()
             .first()
-            .is_some_and(|module| rawr_runtime::naming::is_name(module));
-        if in_crate_source {
-            return self.crate_source_sibling(context, path);
+            .filter(|module| rawr_runtime::naming::is_name(module));
+        if let Some(module) = crate_source {
+            if let Some(sibling) = self.crate_source_sibling(context, path) {
+                return Some(sibling);
+            }
+            if rawr_runtime::naming::crate_of(module) == Some(first.as_str()) {
+                return None;
+            }
         }
         if path.len() < 2
             || self.tables.declaration(&context.address(first)).is_some()
