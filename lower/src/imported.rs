@@ -99,7 +99,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         }
         if !lowered_sources.contains_key(&source)
             && let (Some(checks), Some(key)) = (checks.as_mut(), keys.get(&source))
-            && let Some(kept) = checks.reuse(program.source().identity_at(source), *key, &models)
+            && let Some(kept) = checks.reuse((program, source), *key, &models)
         {
             kept.outside
                 .charge(allocation)
@@ -218,7 +218,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         for (source, (found, lowered)) in lowered_sources {
             if let (true, Some(key)) = (lowered, keys.get(&source)) {
                 checks.keep(
-                    program.source().identity_at(source),
+                    (program, source),
                     *key,
                     found.uses,
                     found.dependencies,
@@ -816,7 +816,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         pending = waiting;
     }
     if let Some(readings) = &mut readings {
-        readings.succeeded(program);
+        readings.succeeded();
     }
     Ok(())
 }

@@ -698,3 +698,44 @@ fn a_compile_that_reuses_lowerings_across_an_opened_module_equals_a_fresh_one() 
         );
     }
 }
+
+/// A check keeps what it found of each inline module of one file under
+/// the module's own name, never the file's path the modules share: the
+/// next check reuses each (#2698).
+#[test]
+fn a_check_keeps_each_inline_module_of_a_file_apart() {
+    let root = std::path::Path::new("/inline-fixture");
+    let entry = root.join("src/main.rs");
+    let main = "// rawr\nmod inner {\n    pub fn one() -> i64 { 1 }\n}\n\
+        mod outer {\n    pub fn two() -> i64 { super::inner::one() + 1 }\n}\n\
+        fn main() {\n    let _ = outer::two();\n}\n";
+    let snapshot = crate::snapshot::Snapshot::new(
+        entry.clone(),
+        vec![
+            (
+                root.join("Cargo.toml"),
+                "[package]\nname = \"inline\"\nversion = \"0.1.0\"\nedition = \"2024\"\n".into(),
+            ),
+            (entry, main.into()),
+        ],
+    )
+    .unwrap();
+    let engine = compiler();
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        &snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    let kept = rawr_lower::fixtures::checks_kept(&engine, &program);
+    assert_eq!(
+        kept.len(),
+        3,
+        "the file and its two inline modules: {kept:?}"
+    );
+    assert!(kept.iter().all(|(_, reused)| *reused), "{kept:?}");
+}

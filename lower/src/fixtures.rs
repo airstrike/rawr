@@ -528,3 +528,53 @@ impl Keys {
             .collect()
     }
 }
+
+/// Whether a check of `program` that keeps what it found of each source
+/// lets the next check reuse each, by the source's identity (`kept::
+/// Checks`): the inline modules of one file are each their own.
+#[cfg(feature = "rust-import")]
+pub fn checks_kept(engine: &Engine, program: &rawr_resolve::Program) -> Vec<(String, bool)> {
+    let runtime = rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
+    let models = super::models::Models::new(
+        program,
+        &Default::default(),
+        runtime,
+        engine.host_registry().share(),
+        engine,
+    );
+    let sources = (0..program.source().texts().count())
+        .map(rawr_runtime::program::source::Id::from_index)
+        .collect::<Vec<_>>();
+    let mut lowerings = super::Lowerings::new();
+    let mut checks = super::kept::Checks::open(engine, &mut lowerings, program, &models).unwrap();
+    let keys = sources
+        .iter()
+        .map(|source| checks.key(*source, program, std::iter::empty()))
+        .collect::<Vec<_>>();
+    for (source, key) in sources.iter().zip(&keys) {
+        checks.keep(
+            (program, *source),
+            *key,
+            Vec::new(),
+            Default::default(),
+            super::kept::Outside::new(Vec::new(), Vec::new()),
+            None,
+        );
+    }
+    drop(checks);
+    let mut checks = super::kept::Checks::open(engine, &mut lowerings, program, &models).unwrap();
+    for source in &sources {
+        checks.key(*source, program, std::iter::empty());
+    }
+    sources
+        .iter()
+        .zip(keys)
+        .map(|(source, key)| {
+            let reused = checks.reuse((program, *source), key, &models).is_some();
+            (
+                super::naming::source_names(program)[source.index()].to_string(),
+                reused,
+            )
+        })
+        .collect()
+}

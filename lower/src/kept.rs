@@ -797,8 +797,10 @@ impl<'e> Readings<'e> {
             stamped.key(b"rawr.reveal.demand.stamp/v3")
         };
         if self.first && self.loaded.insert(body.source) {
+            // By the source's name: the inline modules of one file are
+            // each their own.
             let entry = disk::Entry {
-                identity: body.program.source().identity_at(body.source),
+                identity: identities.identity(body.source),
                 kind: disk::Kind::Readings,
                 key: &READINGS,
             };
@@ -955,10 +957,10 @@ impl<'e> Readings<'e> {
         name(reads, &mut self.lowerings.named);
     }
 
-    /// The reveal of `program` succeeded: what the earlier one kept and
+    /// The reveal succeeded: what the earlier one kept and
     /// this one didn't reuse is gone. Each source it read a body of again
     /// keeps its readings on disk.
-    pub(super) fn succeeded(&mut self, program: &Program) {
+    pub(super) fn succeeded(&mut self) {
         self.earlier.clear();
         self.lowerings.added = Some(std::mem::take(&mut self.added));
         for kept in self.kept.values_mut() {
@@ -967,7 +969,8 @@ impl<'e> Readings<'e> {
                 scanned.used = false;
             }
         }
-        let Some(disk) = self.lowerings.disk.as_mut() else {
+        let (Some(disk), Some(identities)) = (self.lowerings.disk.as_mut(), &self.identities)
+        else {
             return;
         };
         for source in &self.read {
@@ -979,7 +982,7 @@ impl<'e> Readings<'e> {
                     .map(move |scanned| (key, scanned))
             });
             let entry = disk::Entry {
-                identity: program.source().identity_at(*source),
+                identity: identities.identity(*source),
                 kind: disk::Kind::Readings,
                 key: &READINGS,
             };
@@ -1717,6 +1720,7 @@ impl<'e> Checks<'e> {
             body.write_key(&mut written);
         }
         let identity = program.source().identity_at(source);
+        let name = self.identities.identity(source);
         let parts = Parts::new()
             .written(Input::Identity, |digest| framed(digest, identity))
             .written(Input::Text, |digest| {
@@ -1725,21 +1729,26 @@ impl<'e> Checks<'e> {
             .with(Input::Bodies, written.0.finalize().into())
             .and(self.interface.of(source));
         let key = parts.key(b"rawr.check.source/v6");
-        self.parts.borrow_mut().insert(identity.into(), parts);
+        self.parts.borrow_mut().insert(name.into(), parts);
         key
     }
 
-    /// What the earlier check found of the source `identity` under `key`,
-    /// when each of its reads outside the program reads the same.
+    /// What the earlier check found of `program`'s `source` under `key`,
+    /// when each of its reads outside the program reads the same: kept in
+    /// memory by the source's name, as the inline modules of one file are
+    /// each their own, and on disk by its path and its key, which a check
+    /// of another project shares.
     pub(super) fn reuse(
         &mut self,
-        identity: &str,
+        (program, source): (&Program, source::Id),
         key: [u8; 32],
         models: &Models,
     ) -> Option<&Checked> {
+        let identity = program.source().identity_at(source);
+        let name = Box::<str>::from(self.identities.identity(source));
         let parts = self.parts.borrow();
-        let now = parts.get(identity);
-        let earlier = self.earlier.remove(identity);
+        let now = parts.get(&name);
+        let earlier = self.earlier.remove(&name);
         let input = earlier.as_ref().map(|earlier| {
             match now.and_then(|now| earlier.parts.first_difference(now)) {
                 Some(input) => input.to_string(),
@@ -1780,34 +1789,31 @@ impl<'e> Checks<'e> {
             });
         let Some(earlier) = earlier else {
             let input = input.unwrap_or_else(|| "nothing kept of it".to_owned());
-            self.misses.missed(&input, &identity);
+            self.misses.missed(&input, &name);
             return None;
         };
         self.misses.reused();
         earlier.outside.name(&mut self.lowerings.named);
-        Some(self.kept.entry(identity.into()).or_insert(earlier))
+        Some(self.kept.entry(name).or_insert(earlier))
     }
 
-    /// Keep what the check of the source `identity` found under `key`,
-    /// whose bodies' calls looked up the instances `looked`.
+    /// Keep what the check of `program`'s `source` found under `key`,
+    /// whose bodies' calls looked up the instances `looked` (`reuse`).
     pub(super) fn keep(
         &mut self,
-        identity: &str,
+        (program, source): (&Program, source::Id),
         key: [u8; 32],
         uses: Vec<ImportedUse>,
         dependencies: BTreeSet<host::facade::Dependency>,
         outside: Outside,
         looked: Option<&super::demand::BoundInstances>,
     ) {
+        let identity = program.source().identity_at(source);
+        let name = Box::<str>::from(self.identities.identity(source));
         let origins = Origins::new(&self.identities, &uses, []);
         let checked = Checked {
             key,
-            parts: self
-                .parts
-                .borrow()
-                .get(identity)
-                .cloned()
-                .unwrap_or_default(),
+            parts: self.parts.borrow().get(&name).cloned().unwrap_or_default(),
             uses: uses.into_boxed_slice(),
             dependencies,
             outside,
@@ -1822,7 +1828,7 @@ impl<'e> Checks<'e> {
             };
             disk.write(self.engine, entry, &checked);
         }
-        self.kept.insert(identity.into(), checked);
+        self.kept.insert(name, checked);
     }
 
     /// The check succeeded: what the earlier one kept and this one didn't
@@ -2373,7 +2379,7 @@ mod tests {
                     },
                 )
                 .unwrap();
-            readings.succeeded(&program);
+            readings.succeeded();
             found
                 .templates
                 .into_iter()
@@ -2493,9 +2499,8 @@ mod tests {
         // reuses what it found and lowers nothing.
         let mut checks = super::Checks::open(&engine, &mut lowerings, &program, &models).unwrap();
         let key = checks.key(source, &program, std::iter::empty());
-        let identity = program.source().identity_at(source);
         checks.earlier.insert(
-            identity.into(),
+            checks.identities.identity(source).into(),
             super::Checked {
                 key,
                 parts: super::Parts::new(),
@@ -2506,7 +2511,7 @@ mod tests {
                 origins: super::Origins::default(),
             },
         );
-        assert!(checks.reuse(identity, key, &models).is_some());
+        assert!(checks.reuse((&program, source), key, &models).is_some());
         drop(checks);
         rawr_import_vocabulary::expand::kept::prune(&project, lowerings.named()).unwrap();
         assert!(read.is_file(), "the reused lowering's source stays");
@@ -2535,13 +2540,12 @@ mod tests {
             &engine,
         );
         let source = program.source().entry();
-        let identity = program.source().identity_at(source);
         let mut first = super::Lowerings::new();
         first.store_checks(super::Disk::new(home.clone(), "a build"));
         let mut checks = super::Checks::open(&engine, &mut first, &program, &models).unwrap();
         let key = checks.key(source, &program, std::iter::empty());
         checks.keep(
-            identity,
+            (&program, source),
             key,
             Vec::new(),
             BTreeSet::new(),
@@ -2552,7 +2556,7 @@ mod tests {
         let mut second = super::Lowerings::new();
         second.store_checks(super::Disk::new(home.clone(), "a build"));
         let mut checks = super::Checks::open(&engine, &mut second, &program, &models).unwrap();
-        assert!(checks.reuse(identity, key, &models).is_some());
+        assert!(checks.reuse((&program, source), key, &models).is_some());
         let _ = std::fs::remove_dir_all(&home);
     }
 }
