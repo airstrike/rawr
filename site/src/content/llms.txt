@@ -1,6 +1,6 @@
 # rawr
 
-rawr interprets Rust files marked `// rawr` in a Cargo crate. Unmarked program modules compile with Cargo. Dependencies provide native code and source that rawr can interpret. A running app can use supported crate code first reached by a save without rebuilding its runner. Cargo compiles the same source for release. rawr supports a subset of Rust. The `rawr` crate also provides an embedding API for running scripts inside a host application.
+> rawr interprets Rust files marked `// rawr` in a Cargo crate. Unmarked program modules compile with Cargo. Dependencies provide native code and source that rawr can interpret. A running app can use supported crate code first reached by a save without rebuilding its runner. Cargo compiles the same source for release. rawr supports a subset of Rust. The `rawr` crate also provides an embedding API for running scripts inside a host application.
 
 Every docs page is available as Markdown at its address plus `.md`. For example, https://rawr.airstrike.fyi/docs/run.md is the Markdown version of the Run guide. Each HTML page links its Markdown copy with `<link rel="alternate" type="text/markdown">`.
 
