@@ -67,7 +67,7 @@ enum Source {
     },
     #[cfg(feature = "rustc-driver")]
     Shared {
-        parent: std::rc::Rc<node::Validated<crate::cargo::toolchain::Attestation>>,
+        parent: std::sync::Arc<node::Validated<crate::cargo::toolchain::Attestation>>,
         proof: crate::input::proof::Proof,
     },
 }
@@ -123,7 +123,7 @@ impl Continuation {
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn capture_shared(
         context: &crate::context::Context,
-        parent: std::rc::Rc<node::Validated<crate::cargo::toolchain::Attestation>>,
+        parent: std::sync::Arc<node::Validated<crate::cargo::toolchain::Attestation>>,
         proof: crate::input::proof::Proof,
         product: node::staging::Owned<super::cached::Product>,
         retention: node::read_set::Retention,

@@ -121,7 +121,7 @@ impl Edge for Parent {
 pub struct Chain {
     context: crate::context::Context,
     parent: Parent,
-    retention: Option<std::rc::Rc<super::read_set::Retention>>,
+    retention: Option<std::sync::Arc<super::read_set::Retention>>,
 }
 
 impl Parent {
@@ -193,7 +193,7 @@ impl Chain {
         Ok(Self {
             context,
             parent,
-            retention: Some(std::rc::Rc::new(retention)),
+            retention: Some(std::sync::Arc::new(retention)),
         })
     }
 

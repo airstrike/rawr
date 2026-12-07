@@ -1,14 +1,15 @@
 //! Typed scratch accounts whose lifetime belongs to one graph evaluation.
 //!
-//! The registry lives on the thread that owns the graph. A plan or capture
-//! that crosses to another thread carries only whether the graph owns its
-//! artifacts, so the cells are `RefCell`s.
+//! The registry lives with the graph, which may move to another thread
+//! whole, as a native build's preparation does (D1148.3). A plan or
+//! capture that crosses to another thread while the graph stays carries
+//! only whether the graph owns its artifacts. Each cell is used by one
+//! thread at a time: a use from inside its own use is refused.
 
 use std::any::Any;
-use std::cell::RefCell;
 use std::marker::PhantomData;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use super::{Error, GraphBudget};
 
@@ -23,7 +24,7 @@ pub(crate) struct Key<T> {
 
 #[derive(Default)]
 pub(super) struct Registry {
-    cells: RefCell<Vec<Entry>>,
+    cells: Mutex<Vec<Entry>>,
 }
 
 struct Cell<T> {
@@ -33,10 +34,10 @@ struct Cell<T> {
 
 struct Entry {
     id: u64,
-    value: Rc<dyn Any>,
+    value: Arc<dyn Any + Send + Sync>,
 }
 
-impl<T: 'static> Key<T> {
+impl<T: Send + 'static> Key<T> {
     pub(crate) fn new() -> Result<Self, Error> {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         if id == u64::MAX {
@@ -70,9 +71,13 @@ impl<T: 'static> Key<T> {
         )?;
         // The cell's borrow spans `use_account`, so an account used again
         // from inside its own use is refused, never aliased.
-        let mut account = cell
-            .try_borrow_mut()
-            .map_err(|_| Error::State("graph account is already in use"))?;
+        let mut account = match cell.try_lock() {
+            Ok(account) => account,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Err(Error::State("graph account is already in use"));
+            }
+        };
         if account.refused {
             return Err(Error::State(
                 "graph account initialization previously refused",
@@ -96,12 +101,12 @@ impl<T: 'static> Key<T> {
 }
 
 impl Registry {
-    fn insert<T: 'static>(&self, id: u64, value: T) -> Result<(), Error> {
-        let value = Rc::new(RefCell::new(Cell {
+    fn insert<T: Send + 'static>(&self, id: u64, value: T) -> Result<(), Error> {
+        let value = Arc::new(Mutex::new(Cell {
             value: Some(value),
             refused: false,
         }));
-        let mut cells = self.cells.borrow_mut();
+        let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
         if cells.iter().any(|entry| entry.id == id) {
             return Err(Error::State("graph account is already seeded"));
         }
@@ -110,27 +115,27 @@ impl Registry {
         Ok(())
     }
 
-    fn get_or_insert<T: 'static>(
+    fn get_or_insert<T: Send + 'static>(
         &self,
         id: u64,
         value: Cell<T>,
-    ) -> Result<Rc<RefCell<Cell<T>>>, Error> {
-        let mut cells = self.cells.borrow_mut();
+    ) -> Result<Arc<Mutex<Cell<T>>>, Error> {
+        let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = cells.iter().find(|entry| entry.id == id) {
-            return Rc::clone(&entry.value)
-                .downcast::<RefCell<Cell<T>>>()
+            return Arc::clone(&entry.value)
+                .downcast::<Mutex<Cell<T>>>()
                 .map_err(|_| Error::State("graph account type differs"));
         }
         Self::push(&mut cells, id, value)
     }
 
-    fn push<T: 'static>(
+    fn push<T: Send + 'static>(
         cells: &mut Vec<Entry>,
         id: u64,
         value: Cell<T>,
-    ) -> Result<Rc<RefCell<Cell<T>>>, Error> {
+    ) -> Result<Arc<Mutex<Cell<T>>>, Error> {
         cells.try_reserve_exact(1).map_err(|_| Error::Allocation)?;
-        let value = Rc::new(RefCell::new(value));
+        let value = Arc::new(Mutex::new(value));
         cells.push(Entry {
             id,
             value: value.clone(),

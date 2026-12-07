@@ -1146,7 +1146,7 @@ fn discoverable_and_final_union_validation_share_exact_work_caps_and_reuse_uncha
         .discover::<Artifact>(b"discovered-union-budget")
         .unwrap();
     let validate: super::read_set::Validator<Artifact> =
-        std::rc::Rc::new(|value, _| value.encode());
+        std::sync::Arc::new(|value, _| value.encode());
     let counts = Counts::default();
     let evaluator = Evaluator::new(&store, &counts);
     let value = evaluator
@@ -1262,7 +1262,7 @@ fn discoverable_and_final_validation_precharge_metadata_before_corrupt_payload_h
         let fresh = fixture_context(&root).open_store().unwrap();
         let proof = if final_union {
             let validate: super::read_set::Validator<Artifact> =
-                std::rc::Rc::new(|value, _| value.encode());
+                std::sync::Arc::new(|value, _| value.encode());
             let counts = Counts::default();
             let evaluator = Evaluator::new(&fresh, &counts);
             let value = evaluator
@@ -1498,7 +1498,7 @@ fn bundled_discoverable_and_final_replay_charge_controls_and_every_repeated_walk
         .unwrap();
     let bundle_store = store.root().to_path_buf();
     let validate: super::read_set::Validator<BundleValue> =
-        std::rc::Rc::new(move |value, budget| {
+        std::sync::Arc::new(move |value, budget| {
             let canonical = value.encode()?;
             crate::store::bundle::validate_complete(
                 &bundle_store,
@@ -1512,7 +1512,7 @@ fn bundled_discoverable_and_final_replay_charge_controls_and_every_repeated_walk
             )?;
             Ok(canonical)
         });
-    let callback = std::rc::Rc::clone(&validate);
+    let callback = std::sync::Arc::clone(&validate);
     let counts = Counts::default();
     let evaluator = Evaluator::new(&store, &counts);
     let value = evaluator
@@ -2548,7 +2548,7 @@ fn discoverable_oversized_historical_files_miss_while_exact_reads_refuse() {
             .set_len(length)
             .unwrap();
         let fresh = fixture_context(&root).open_store().unwrap();
-        let validate: super::read_set::Validator<Derived> = std::rc::Rc::new(|_, _| {
+        let validate: super::read_set::Validator<Derived> = std::sync::Arc::new(|_, _| {
             panic!("oversized historical files cannot reach semantic replay")
         });
         let counts = Counts::default();
@@ -5043,7 +5043,7 @@ fn replay_tells_ordinary_input_changes_from_damaged_entries() {
     let evaluator = Evaluator::new(&fresh, &counts);
     // An input change rejects the candidate quietly: no damage variant.
     let changed: super::read_set::ScopedValidator<Artifact> =
-        std::rc::Rc::new(|_, _, _| Err(Error::Codec("fixture input changed")));
+        std::sync::Arc::new(|_, _, _| Err(Error::Codec("fixture input changed")));
     assert!(matches!(
         evaluator.replay_discovered(&recipe, &changed, action),
         Err(Error::Codec("fixture input changed"))
@@ -5055,7 +5055,7 @@ fn replay_tells_ordinary_input_changes_from_damaged_entries() {
     )
     .unwrap();
     let current: super::read_set::ScopedValidator<Artifact> =
-        std::rc::Rc::new(|value, _, _| value.encode());
+        std::sync::Arc::new(|value, _, _| value.encode());
     assert!(matches!(
         evaluator.replay_discovered(&recipe, &current, action),
         Err(Error::Corrupt { .. })

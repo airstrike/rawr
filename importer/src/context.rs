@@ -1,9 +1,8 @@
 //! One sealed import context captured before shared-store or process work.
 
-use std::cell::OnceCell;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 use sha2::{Digest as _, Sha256};
 
@@ -34,7 +33,7 @@ pub struct Context {
     limits: cargo::Limits,
     digest: [u8; 32],
     graph_budget: crate::node::GraphBudget,
-    toolchain: Rc<OnceCell<Rc<crate::node::Validated<cargo::toolchain::Attestation>>>>,
+    toolchain: Arc<OnceLock<Arc<crate::node::Validated<cargo::toolchain::Attestation>>>>,
 }
 
 impl Context {
@@ -93,7 +92,7 @@ impl Context {
             limits: *limits,
             digest,
             graph_budget: graph_budget.clone(),
-            toolchain: Rc::new(OnceCell::new()),
+            toolchain: Arc::new(OnceLock::new()),
         })
     }
 
@@ -236,15 +235,15 @@ impl Context {
 
     pub(crate) fn cached_toolchain(
         &self,
-    ) -> Option<Rc<crate::node::Validated<cargo::toolchain::Attestation>>> {
+    ) -> Option<Arc<crate::node::Validated<cargo::toolchain::Attestation>>> {
         self.toolchain.get().cloned()
     }
 
     pub(crate) fn retain_toolchain(
         &self,
-        toolchain: Rc<crate::node::Validated<cargo::toolchain::Attestation>>,
-    ) -> Rc<crate::node::Validated<cargo::toolchain::Attestation>> {
-        match self.toolchain.set(Rc::clone(&toolchain)) {
+        toolchain: Arc<crate::node::Validated<cargo::toolchain::Attestation>>,
+    ) -> Arc<crate::node::Validated<cargo::toolchain::Attestation>> {
+        match self.toolchain.set(Arc::clone(&toolchain)) {
             Ok(()) => toolchain,
             Err(_) => self.toolchain.get().cloned().unwrap_or(toolchain),
         }
@@ -263,7 +262,7 @@ impl Context {
             limits: self.limits,
             digest: self.digest,
             graph_budget: self.graph_budget.clone(),
-            toolchain: Rc::new(OnceCell::new()),
+            toolchain: Arc::new(OnceLock::new()),
         }
     }
 }

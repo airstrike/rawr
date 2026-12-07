@@ -1,7 +1,6 @@
 //! Typed content-addressed importer transformations.
 
 use std::marker::PhantomData;
-use std::rc::Rc;
 
 use sha2::{Digest as _, Sha256};
 
@@ -434,17 +433,17 @@ const MAX_DEEP_VALIDATIONS_PER_LOOKUP: usize = 2;
 /// carries only whether the graph owns its artifacts.
 #[derive(Clone)]
 pub(crate) struct GraphBudget {
-    accounts: Rc<account::Registry>,
+    accounts: std::sync::Arc<account::Registry>,
 }
 
 impl GraphBudget {
     pub(crate) fn shares_with(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.accounts, &other.accounts)
+        std::sync::Arc::ptr_eq(&self.accounts, &other.accounts)
     }
 
     pub(crate) fn new() -> Self {
         Self {
-            accounts: Rc::new(account::Registry::default()),
+            accounts: std::sync::Arc::new(account::Registry::default()),
         }
     }
 }
@@ -731,7 +730,7 @@ impl<'store> Evaluator<'store> {
     pub fn discover<K>(
         &self,
         recipe: &Discoverable<K>,
-        validate: impl Fn(&K) -> Result<Box<[u8]>, Error> + 'static,
+        validate: impl Fn(&K) -> Result<Box<[u8]>, Error> + Send + Sync + 'static,
         execute: impl FnOnce() -> Result<K, Error>,
     ) -> Result<Validated<K>, Error>
     where
@@ -743,14 +742,14 @@ impl<'store> Evaluator<'store> {
     pub(crate) fn discover_budgeted<K>(
         &self,
         recipe: &Discoverable<K>,
-        validate: impl Fn(&K, &GraphBudget) -> Result<Box<[u8]>, Error> + 'static,
+        validate: impl Fn(&K, &GraphBudget) -> Result<Box<[u8]>, Error> + Send + Sync + 'static,
         execute: impl FnOnce() -> Result<K, Error>,
     ) -> Result<Validated<K>, Error>
     where
         K: Value + Send + Sync + 'static,
     {
         let validate: read_set::ScopedValidator<K> =
-            Rc::new(move |value, budget, _| validate(value, budget));
+            std::sync::Arc::new(move |value, budget, _| validate(value, budget));
         let budget = self.store.graph_budget();
         // Candidates found stale stay stale for this evaluation: the rechecks
         // under the leases look only for a concurrently published one.
@@ -858,7 +857,7 @@ impl<'store> Evaluator<'store> {
     pub(crate) fn discover_bundled<K>(
         &self,
         recipe: &Discoverable<K>,
-        validate: impl Fn(&K) -> Result<Box<[u8]>, Error> + 'static,
+        validate: impl Fn(&K) -> Result<Box<[u8]>, Error> + Send + Sync + 'static,
         execute: impl FnOnce(crate::store::bundle::Attempt) -> Result<Bundled<K>, Error>,
     ) -> Result<Validated<K>, Error>
     where
@@ -870,7 +869,7 @@ impl<'store> Evaluator<'store> {
     pub(crate) fn discover_bundled_budgeted<K>(
         &self,
         recipe: &Discoverable<K>,
-        validate: impl Fn(&K, &GraphBudget) -> Result<Box<[u8]>, Error> + 'static,
+        validate: impl Fn(&K, &GraphBudget) -> Result<Box<[u8]>, Error> + Send + Sync + 'static,
         execute: impl FnOnce(crate::store::bundle::Attempt) -> Result<Bundled<K>, Error>,
     ) -> Result<Validated<K>, Error>
     where
@@ -891,7 +890,7 @@ impl<'store> Evaluator<'store> {
         &self,
         recipe: &Discoverable<K>,
         retention: &read_set::Retention,
-        validate: impl Fn(&K, &GraphBudget) -> Result<Box<[u8]>, Error> + 'static,
+        validate: impl Fn(&K, &GraphBudget) -> Result<Box<[u8]>, Error> + Send + Sync + 'static,
         execute: impl FnOnce(crate::store::bundle::Attempt) -> Result<Bundled<K>, Error>,
     ) -> Result<Validated<K>, Error>
     where
@@ -910,13 +909,16 @@ impl<'store> Evaluator<'store> {
         &self,
         recipe: &Discoverable<K>,
         retention: Option<&read_set::Retention>,
-        validate: impl Fn(&K, &GraphBudget, read_set::Scope) -> Result<Box<[u8]>, Error> + 'static,
+        validate: impl Fn(&K, &GraphBudget, read_set::Scope) -> Result<Box<[u8]>, Error>
+            + Send
+            + Sync
+            + 'static,
         execute: impl FnOnce(crate::store::bundle::Attempt) -> Result<Bundled<K>, Error>,
     ) -> Result<Validated<K>, Error>
     where
         K: Value + Send + Sync + 'static,
     {
-        let validate: read_set::ScopedValidator<K> = Rc::new(validate);
+        let validate: read_set::ScopedValidator<K> = std::sync::Arc::new(validate);
         // Candidates found stale stay stale for this evaluation: the rechecks
         // under the leases look only for a concurrently published one.
         let mut stale = Vec::new();
@@ -1046,9 +1048,9 @@ impl<'store> Evaluator<'store> {
     where
         K: Value + Send + Sync + 'static,
     {
-        let validate = Rc::clone(validate);
+        let validate = std::sync::Arc::clone(validate);
         let scoped: read_set::ScopedValidator<K> =
-            Rc::new(move |value, budget, _| validate(value, budget));
+            std::sync::Arc::new(move |value, budget, _| validate(value, budget));
         self.lookup_discoverable_scoped(recipe, &scoped, &mut Vec::new())
     }
 
@@ -1146,9 +1148,9 @@ impl<'store> Evaluator<'store> {
     where
         K: Value + Send + Sync + 'static,
     {
-        let validate = Rc::clone(validate);
+        let validate = std::sync::Arc::clone(validate);
         let scoped: read_set::ScopedValidator<K> =
-            Rc::new(move |value, budget, _| validate(value, budget));
+            std::sync::Arc::new(move |value, budget, _| validate(value, budget));
         self.replay_discovered_scoped_exact(recipe, &scoped, action)
     }
 
@@ -1204,7 +1206,7 @@ impl<'store> Evaluator<'store> {
         let witness = read_set::Witness::discovered_scoped(
             recipe,
             inspected.value_arc(),
-            Rc::clone(validate),
+            std::sync::Arc::clone(validate),
             &complete,
             content,
             inspected.bundled(),

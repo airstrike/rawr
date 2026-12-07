@@ -44,9 +44,7 @@ impl node::Value for Product {
     }
 }
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::watched::Recorded;
@@ -68,7 +66,7 @@ pub(in crate::cargo) use memos::Replays;
 pub(crate) struct Ready {
     node: node::Validated<Product>,
     replay: replay::Replay,
-    evaluation: Rc<Evaluation>,
+    evaluation: std::sync::Arc<Evaluation>,
     /// The shared tables its cold extraction left.
     settled: Vec<crate::bindings::Settled>,
     /// The registry and git packages of that extraction's resolution whose
@@ -401,12 +399,12 @@ struct Evaluation {
     /// build (`cargo::semantic_request_identity`).
     semantic: cargo::Digest,
     accounts: node::account::Key<Accounts>,
-    captured: RefCell<Captured>,
+    captured: std::sync::Mutex<Captured>,
     /// The request's authority as shared bindings check it, captured once
     /// for every replay of this evaluation.
     current: Option<input::bindings::Current>,
     /// What the owner's replays staged, compared and recorded.
-    replays: Rc<RefCell<Replays>>,
+    replays: std::sync::Arc<std::sync::Mutex<Replays>>,
     /// What the owner's API reads kept, lent to this evaluation's
     /// canonicalizations.
     reading: Option<crate::extract::Reading>,
@@ -658,7 +656,7 @@ pub(in crate::cargo) fn evaluate_scripted(
 
 fn evaluate(
     preflight: Preflight,
-    attestation: Rc<node::Validated<cargo::toolchain::Attestation>>,
+    attestation: std::sync::Arc<node::Validated<cargo::toolchain::Attestation>>,
     limits: &Limits,
     sink: &dyn metrics::Sink,
     lane: &mut cargo::Lane,
@@ -707,7 +705,7 @@ fn evaluate(
         &request.config,
         limits,
     );
-    let state = Rc::new(Evaluation {
+    let state = std::sync::Arc::new(Evaluation {
         request,
         cached,
         limits: *limits,
@@ -717,14 +715,14 @@ fn evaluate(
         accounts,
         #[cfg(test)]
         script,
-        captured: RefCell::new(Captured {
+        captured: std::sync::Mutex::new(Captured {
             enabled: true,
             replay: None,
             current: None,
             built: None,
         }),
         current,
-        replays: Rc::clone(&memos.replays),
+        replays: std::sync::Arc::clone(&memos.replays),
         reading: memos.reading(),
     });
     // A shared resolution whose request, toolchain, files and entries are
@@ -752,7 +750,7 @@ fn evaluate(
         })));
     }
     crate::progress::phase("looking up the stored resolution");
-    let validator = Rc::clone(&state);
+    let validator = std::sync::Arc::clone(&state);
     let mut left = Left::default();
     let node = match node::Evaluator::new(&store, sink).discover_bundled_budgeted(
         &recipe,
@@ -775,7 +773,10 @@ fn evaluate(
             };
         }
     };
-    let mut captured = state.captured.borrow_mut();
+    let mut captured = state
+        .captured
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let answer = if captured.built.is_some() {
         Answer::Probed
     } else {
@@ -806,7 +807,11 @@ fn evaluate(
 }
 
 /// The shared resolution `parts` gave, remembered for the next run (`memo`).
-fn remembered(state: Rc<Evaluation>, parts: Shared, attestation: &[u8; 32]) -> Resolved {
+fn remembered(
+    state: std::sync::Arc<Evaluation>,
+    parts: Shared,
+    attestation: &[u8; 32],
+) -> Resolved {
     memo::remember(
         state.cached.context.rawr(),
         &memo::Resolution {
@@ -883,7 +888,10 @@ impl Evaluation {
         graph: &node::GraphBudget,
     ) -> Result<Box<[u8]>, node::Error> {
         let built = {
-            let mut captured = self.captured.borrow_mut();
+            let mut captured = self
+                .captured
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !captured.enabled
                 && captured.current.as_ref().is_some_and(|current| {
                     current.wire == value.wire() && current.watched.unchanged()
@@ -960,7 +968,10 @@ impl Evaluation {
                 || Recorded::of(replay.decoded.entries(), bundle),
             );
         }
-        let mut captured = self.captured.borrow_mut();
+        let mut captured = self
+            .captured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         captured.current = Some(Current {
             wire: value.wire(),
             watched: std::mem::take(&mut replay.watched),
@@ -1410,7 +1421,10 @@ impl Evaluation {
             bundle: stored.encode(),
             complete,
         };
-        self.captured.borrow_mut().built = Some(Built {
+        self.captured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .built = Some(Built {
             wire: product.wire(),
             root,
             decoded,
@@ -1732,7 +1746,7 @@ impl Evaluation {
 
 /// Shared bindings ready for the API (`Resolved::Shared`).
 pub(crate) struct SharedReady {
-    evaluation: Rc<Evaluation>,
+    evaluation: std::sync::Arc<Evaluation>,
     parts: Parts,
 }
 
@@ -1751,7 +1765,7 @@ enum Parts {
 /// It outlives the resolution's API.
 #[derive(Clone)]
 pub struct Expander {
-    evaluation: Rc<Evaluation>,
+    evaluation: std::sync::Arc<Evaluation>,
 }
 
 /// Where an [`Expander`] builds, in the project's Rawr directory.
@@ -1843,7 +1857,7 @@ impl SharedReady {
     /// it ([`Expander`]).
     pub(crate) fn expander(&self) -> Expander {
         Expander {
-            evaluation: Rc::clone(&self.evaluation),
+            evaluation: std::sync::Arc::clone(&self.evaluation),
         }
     }
 
@@ -1932,7 +1946,7 @@ impl SharedReady {
         crate::extract::retain_shared(
             &evaluation.cached.context,
             &request,
-            Rc::clone(&evaluation.cached.attestation),
+            std::sync::Arc::clone(&evaluation.cached.attestation),
             proof,
             &evaluation.request.policy,
             limits,

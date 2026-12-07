@@ -1,6 +1,5 @@
 //! Complete retained-record interpretation without execution or publication.
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -113,7 +112,7 @@ impl Request {
         context: universe::ContextProof,
         receipt: Option<universe::Receipt>,
         staged: Option<Arc<Decoded>>,
-        replays: &RefCell<Replays>,
+        replays: &std::sync::Mutex<Replays>,
         limits: &Limits,
         cargo_limits: &Limits,
         cargo_allocation: &mut unit::Allocation,
@@ -269,7 +268,7 @@ impl Request {
         view: View,
         request: cargo::Digest,
         inventory: super::bundle::Inventory<'_>,
-        replays: &RefCell<Replays>,
+        replays: &std::sync::Mutex<Replays>,
         limits: &Limits,
         budget: &mut stored::Budget<'_>,
     ) -> stored::Result<Replay> {
@@ -429,7 +428,7 @@ pub(in crate::cargo) struct Compared(Option<Kept>);
 impl Compared {
     /// The kept comparison made `against` the same, while its stamps hold.
     /// The stamps are taken with the lock released.
-    fn current(replays: &RefCell<Replays>, against: &Against) -> Option<Kept> {
+    fn current(replays: &std::sync::Mutex<Replays>, against: &Against) -> Option<Kept> {
         let found = Replays::borrow(replays)
             .compared
             .0
@@ -438,7 +437,7 @@ impl Compared {
     }
 
     /// Keep `kept` in place of the comparison kept before.
-    fn keep(replays: &RefCell<Replays>, kept: Kept) {
+    fn keep(replays: &std::sync::Mutex<Replays>, kept: Kept) {
         Replays::borrow(replays).compared.0 = Some(kept);
     }
 }

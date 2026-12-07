@@ -28,7 +28,7 @@ struct FileEvidence {
 pub fn cached(
     context: &Context,
     sink: &dyn metrics::Sink,
-) -> Result<std::rc::Rc<node::Validated<Attestation>>, node::Error> {
+) -> Result<std::sync::Arc<node::Validated<Attestation>>, node::Error> {
     if let Some(toolchain) = context.cached_toolchain() {
         return Ok(toolchain);
     }
@@ -42,7 +42,7 @@ pub fn cached(
         move |candidate, budget| candidate.revalidate(&selected, budget),
         || Attestation::discover(context, &limits),
     )?;
-    Ok(context.retain_toolchain(std::rc::Rc::new(toolchain)))
+    Ok(context.retain_toolchain(std::sync::Arc::new(toolchain)))
 }
 
 impl Attestation {
@@ -63,7 +63,7 @@ impl Attestation {
                 },
             )
             .expect("fixture toolchain revalidates in its new graph without a child");
-        context.retain_toolchain(std::rc::Rc::new(validated));
+        context.retain_toolchain(std::sync::Arc::new(validated));
     }
 
     #[cfg(test)]
@@ -78,7 +78,7 @@ impl Attestation {
                 || Ok(attestation),
             )
             .expect("the fixture toolchain validates without a child");
-        context.retain_toolchain(std::rc::Rc::new(validated));
+        context.retain_toolchain(std::sync::Arc::new(validated));
     }
 
     fn discover(context: &Context, limits: &crate::cargo::Limits) -> Result<Self, node::Error> {
@@ -777,7 +777,7 @@ mod tests {
                 || Ok(attestation),
             )
             .expect("the fixture toolchain node publishes");
-        let retained = context.retain_toolchain(std::rc::Rc::new(validated));
+        let retained = context.retain_toolchain(std::sync::Arc::new(validated));
         let before = (
             counts.hit.load(Ordering::Relaxed),
             counts.miss.load(Ordering::Relaxed),
@@ -786,7 +786,7 @@ mod tests {
             counts.processes.load(Ordering::Relaxed),
         );
         let repeated = cached(&context, &counts).expect("the launch-local toolchain is reused");
-        assert!(std::rc::Rc::ptr_eq(&retained, &repeated));
+        assert!(std::sync::Arc::ptr_eq(&retained, &repeated));
         assert_eq!(
             (
                 counts.hit.load(Ordering::Relaxed),

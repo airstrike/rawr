@@ -10,7 +10,6 @@
 //! hint: it only ever refuses a candidate, never admits one, so a lost,
 //! stale or damaged record costs a replay or a build, never a wrong hit.
 
-use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,7 +35,11 @@ const DIRECTORY: &str = "recorded";
 
 /// The record of the owner whose wire is `wire`, held in `replays` or
 /// kept. A kept record is read once the borrow of `replays` has ended.
-pub(super) fn find(replays: &RefCell<Replays>, rawr: &Path, wire: &[u8]) -> Option<Arc<Recorded>> {
+pub(super) fn find(
+    replays: &std::sync::Mutex<Replays>,
+    rawr: &Path,
+    wire: &[u8],
+) -> Option<Arc<Recorded>> {
     let key = key(wire);
     if let Some(held) = Replays::borrow(replays).recorded.get(&key) {
         return Some(held);
@@ -50,7 +53,7 @@ pub(super) fn find(replays: &RefCell<Replays>, rawr: &Path, wire: &[u8]) -> Opti
 /// wire is `wire`, unless one is held already. The record is written once
 /// the borrow of `replays` has ended.
 pub(super) fn keep(
-    replays: &RefCell<Replays>,
+    replays: &std::sync::Mutex<Replays>,
     rawr: &Path,
     wire: &[u8],
     of: impl FnOnce() -> Recorded,

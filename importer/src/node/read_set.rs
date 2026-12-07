@@ -1,5 +1,4 @@
 use super::content::Edge;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
@@ -10,7 +9,8 @@ use super::{ActionKey, ContentRef, Digest, Direct, Discoverable, Error, Kind, Va
 
 const MAX_ENTRIES: usize = 65_536;
 
-pub(crate) type Validator<K> = Rc<dyn Fn(&K, &super::GraphBudget) -> Result<Box<[u8]>, Error>>;
+pub(crate) type Validator<K> =
+    Arc<dyn Fn(&K, &super::GraphBudget) -> Result<Box<[u8]>, Error> + Send + Sync>;
 
 /// The physical obligation at this exact validation boundary. Both scopes
 /// always validate current behavior-affecting inputs.
@@ -21,7 +21,7 @@ pub(crate) enum Scope {
 }
 
 pub(crate) type ScopedValidator<K> =
-    Rc<dyn Fn(&K, &super::GraphBudget, Scope) -> Result<Box<[u8]>, Error>>;
+    Arc<dyn Fn(&K, &super::GraphBudget, Scope) -> Result<Box<[u8]>, Error> + Send + Sync>;
 
 /// Launch-local exact union of current node and transitive parent recipes.
 #[derive(Clone)]
@@ -486,10 +486,10 @@ pub(crate) struct Entry {
 #[derive(Clone)]
 pub(crate) struct Witness {
     expected: Entry,
-    current: Rc<dyn Current>,
+    current: Arc<dyn Current>,
 }
 
-trait Current {
+trait Current: Send + Sync {
     fn revalidate(&self, budget: &super::GraphBudget, scope: Scope) -> Result<Entry, Error>;
 }
 
@@ -514,7 +514,7 @@ impl Witness {
         let expected = entry::<K>(recipe, content, bundled);
         Self {
             expected,
-            current: Rc::new(Static { entry: expected }),
+            current: Arc::new(Static { entry: expected }),
         }
     }
 
@@ -533,7 +533,7 @@ impl Witness {
         Self::discovered_scoped(
             recipe,
             value,
-            Rc::new(move |value, budget, _| validate(value, budget)),
+            Arc::new(move |value, budget, _| validate(value, budget)),
             current,
             content,
             bundled,
@@ -553,7 +553,7 @@ impl Witness {
     {
         Self {
             expected: entry::<K>(current, content, bundled),
-            current: Rc::new(Discovered {
+            current: Arc::new(Discovered {
                 recipe: recipe.clone(),
                 value,
                 validate,
@@ -1344,7 +1344,7 @@ mod tests {
             false,
             Witness {
                 expected: entry,
-                current: Rc::new(NeverCurrent),
+                current: Arc::new(NeverCurrent),
             },
             context,
             graph,
@@ -1406,7 +1406,7 @@ mod tests {
                     entry,
                     Witness {
                         expected: entry,
-                        current: Rc::new(NeverCurrent),
+                        current: Arc::new(NeverCurrent),
                     },
                 )
             })

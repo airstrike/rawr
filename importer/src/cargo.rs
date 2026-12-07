@@ -711,7 +711,7 @@ struct Retained {
 
 struct CachedToolchain {
     context: crate::context::Context,
-    attestation: std::rc::Rc<crate::node::Validated<toolchain::Attestation>>,
+    attestation: std::sync::Arc<crate::node::Validated<toolchain::Attestation>>,
 }
 
 #[cfg(feature = "rustc-driver")]
