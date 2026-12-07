@@ -1867,3 +1867,96 @@ fn a_first_use_of_an_unheld_crate_generic_completes_in_one_compile() {
         rawr_lower::fixtures::rebuilt(|| grown(&owner(), &mut Cache::new(), &growing));
     assert_eq!(rebuilt, program);
 }
+
+/// The fixture's `inner` module for a reveal's purposes (#2698): the
+/// program builds `Shown<u8>`, which the build doesn't hold, so a round
+/// opens the module. `Shown<T = i64>`'s inherent impl writes `T` where
+/// `Shown` declares its default, so the native build's plan reads `shown`
+/// at `i64` ahead of any call, for `marked`, which the build holds.
+#[cfg(not(target_arch = "wasm32"))]
+fn reading_ahead(name: &str) -> (Growing, impl Fn() -> Owner) {
+    let growing = Growing::new(
+        name,
+        "// rawr\nuse more::inner::Shown;\nfn main() { let _ = Shown(2u8); }\n",
+    );
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        "pub fn once<T>(value: T) -> T { value }\n\
+         pub struct Mark<T>(pub T);\n\
+         pub fn marked<T>(value: T, _mark: Option<Mark<T>>) -> T { value }\n\
+         pub struct Shown<T = i64>(pub T);\n\
+         impl<T: Clone> Shown<T> {\n    \
+         pub fn shown(&self) -> T { marked(self.0.clone(), None) }\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_marking(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    (growing, owner)
+}
+
+/// A save's reveal reads nothing ahead for the native build's plan, and
+/// the executable it lowers is the one a reveal that reads ahead lowers,
+/// as before it skipped that walk (#2698): the walk's uses are the plan's
+/// alone, and the save collects its own.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_save_s_executable_is_the_one_a_reveal_that_reads_ahead_lowers() {
+    let (growing, owner) = reading_ahead("ahead-save");
+    let (saved, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert!(
+        records.contains("|inner|"),
+        "a round opens inner: {records}"
+    );
+    let (ahead, _) =
+        rawr_lower::fixtures::reading_ahead(|| grown(&owner(), &mut Cache::new(), &growing));
+    assert_eq!(saved, ahead);
+}
+
+/// The native build's planner reads what it read before a save's reveal
+/// skipped the walk ahead (#2698): the use `shown` makes of `marked` at
+/// `i64`, which it prepares. The save's reveal reads none of them, and lowers the
+/// executable the plan's reveal does, and a planner lent the lowerings a
+/// save kept first reads what a fresh one does.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_native_planner_reads_ahead_what_a_save_s_reveal_skips() {
+    let (growing, owner) = reading_ahead("ahead-plan");
+    let (_, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert!(
+        records.contains("|inner|"),
+        "a round opens inner: {records}"
+    );
+    let engine = Growing::engine_marking();
+    let snapshot = growing.snapshot();
+    let program = || {
+        let mut allocation = rawr_runtime::host::TestImportAllocation::default();
+        let graph = crate::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let native = graph.native_capture(&mut allocation).unwrap();
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap()
+    };
+    let purposes = rawr_lower::fixtures::purposes(&engine, program);
+    assert!(
+        purposes
+            .prepared
+            .iter()
+            .any(|path| path.ends_with("marked")),
+        "the plan reads `shown` ahead: {:?}",
+        purposes.prepared
+    );
+    assert!(
+        !purposes.ahead.iter().any(|path| path.ends_with("marked")),
+        "the save reads nothing ahead: {:?}",
+        purposes.ahead
+    );
+    assert_eq!(purposes.executables[0], purposes.executables[1]);
+    assert_eq!(purposes.planned[0], purposes.planned[1]);
+}

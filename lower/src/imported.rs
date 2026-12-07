@@ -509,8 +509,53 @@ impl Revealed {
         kept: Option<&mut kept::Lowerings>,
         sourcing: Option<&dyn Sourcing>,
     ) -> Result<Self, rawr_resolve::ImportedFailure> {
+        Self::for_purpose(
+            Purpose::Plan,
+            engine,
+            program,
+            host,
+            allocation,
+            (kept, sourcing),
+        )
+    }
+
+    /// [`Self::sourcing`] for an executable a save swaps in, which lowers
+    /// and collects its own uses: the reveal reads no demand ahead for a
+    /// later save's adapters, which only the native build's plan reads
+    /// (`Purpose`, #2698).
+    pub fn executable<A: rawr_runtime::host::ImportAllocation>(
+        engine: &Engine,
+        program: Program,
+        host: &Shared<rawr_runtime::host::Registry>,
+        allocation: &mut A,
+        kept: Option<&mut kept::Lowerings>,
+        sourcing: Option<&dyn Sourcing>,
+    ) -> Result<Self, rawr_resolve::ImportedFailure> {
+        #[cfg(any(test, feature = "test-fixtures"))]
+        let purpose = if READING_AHEAD.get() {
+            Purpose::Plan
+        } else {
+            Purpose::Executable
+        };
+        #[cfg(not(any(test, feature = "test-fixtures")))]
+        let purpose = Purpose::Executable;
+        Self::for_purpose(purpose, engine, program, host, allocation, (kept, sourcing))
+    }
+
+    /// `program` revealed for `purpose` ([`Self::sourcing`]).
+    fn for_purpose<A: rawr_runtime::host::ImportAllocation>(
+        purpose: Purpose,
+        engine: &Engine,
+        program: Program,
+        host: &Shared<rawr_runtime::host::Registry>,
+        allocation: &mut A,
+        (kept, sourcing): (Option<&mut kept::Lowerings>, Option<&dyn Sourcing>),
+    ) -> Result<Self, rawr_resolve::ImportedFailure> {
         let mut program = program;
-        let mut instances = Instances::default();
+        let mut instances = Instances {
+            purpose,
+            ..Instances::default()
+        };
         // The compile's own generation, which its executable is issued for
         // (D553): its models are built once, here, and each round extends
         // them (#2698).
@@ -558,6 +603,41 @@ impl Revealed {
     pub const fn instances(&self) -> &Instances {
         &self.instances
     }
+}
+
+/// What a reveal is for (#2698). Each reveal selects templates, finds the
+/// instances native code calls back and those the program's calls reach,
+/// and binds the exact native instances its bodies' calls fix. Only a
+/// plan for the native build also reads ahead, at the runner's fixed
+/// arguments, for the adapters a later save may need (`demand::read`,
+/// `Instances::ahead`): an executable a save swaps in lowers its own
+/// operations and collects their uses, which never read that list.
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Purpose {
+    /// The native build's plan, which binds what a later save may need.
+    #[default]
+    Plan,
+    /// An executable a save swaps in.
+    Executable,
+}
+
+#[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+thread_local! {
+    /// Whether an executable's reveal reads ahead as the native build's
+    /// plan's does: what a test of a save that skips that walk compares
+    /// the save with (#2698).
+    static READING_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `compile` with each executable's reveal reading ahead
+/// (`READING_AHEAD`).
+#[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+pub(super) fn reading_ahead<T>(compile: impl FnOnce() -> T) -> T {
+    READING_AHEAD.set(true);
+    let compiled = compile();
+    READING_AHEAD.set(false);
+    compiled
 }
 
 /// rustc's opaque return types of imported traits (`fn app() -> impl
@@ -2751,19 +2831,23 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             seeds.extend(read.seeds);
         }
         // The opened bodies the runner's fixed arguments settle, read for
-        // their native uses alone (decision 3), each once per check.
-        rawr_resolve::steps::next("reveal › instance round: demanded instances");
-        let mut done = std::mem::take(&mut instances.demanded);
-        let mut demanded = super::demand::read(
-            engine,
-            (program, &*instances, models),
-            allocation,
-            readings.as_deref_mut(),
-            &seeds,
-            &mut done,
-        );
-        instances.demanded = done;
-        instances.ahead.append(&mut demanded);
+        // their native uses alone (decision 3), each once per check: what
+        // a later save may need, which only the native build's plan reads
+        // (`Purpose`).
+        if instances.purpose == Purpose::Plan {
+            rawr_resolve::steps::next("reveal › instance round: demanded instances");
+            let mut done = std::mem::take(&mut instances.demanded);
+            let mut demanded = super::demand::read(
+                engine,
+                (program, &*instances, models),
+                allocation,
+                readings.as_deref_mut(),
+                &seeds,
+                &mut done,
+            );
+            instances.demanded = done;
+            instances.ahead.append(&mut demanded);
+        }
         rawr_resolve::steps::next("reveal › instance round: natives' instances");
         let mut added = Adding::default();
         // Each instance native code calls a template at, named by the key

@@ -89,6 +89,10 @@ pub struct Instances {
     /// each fixed parameter takes: each is read once.
     #[cfg(feature = "rust-import")]
     pub demanded: Demanded,
+    /// What the reveal that fills these tables is for: only the native
+    /// build's plan reads the demand `ahead` holds (#2698).
+    #[cfg(feature = "rust-import")]
+    pub purpose: super::imported::Purpose,
     /// Each call of a crate item whose path resolved to its native
     /// identity that the verdict runs from source at the call's types,
     /// by the body that makes it and where the call starts: the program's

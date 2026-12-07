@@ -277,7 +277,9 @@ impl Executable {
     ) -> Result<(Self, rawr_lower::ImportedOutput), rawr_resolve::ImportedFailure> {
         let mut kept = kept.map(|kept| kept.lend(carrier));
         rawr_resolve::steps::next("lower › reveal");
-        let revealed = rawr_lower::Revealed::sourcing(
+        // The executable lowers and collects its own uses, so its reveal
+        // reads nothing ahead for the native build's plan (#2698).
+        let revealed = rawr_lower::Revealed::executable(
             engine,
             program,
             &engine.host_registry().share(),

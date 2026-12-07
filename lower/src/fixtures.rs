@@ -719,3 +719,108 @@ pub fn checks_kept(engine: &Engine, program: &rawr_resolve::Program) -> Vec<(Str
         })
         .collect()
 }
+
+/// What a reveal for each purpose gives of a program (#2698).
+#[cfg(feature = "rust-import")]
+#[derive(Debug)]
+pub struct Purposes {
+    /// The executable lowered from a reveal for the native build's plan,
+    /// which reads ahead, and from one for the executable, which doesn't:
+    /// each its text, then the uses it collects.
+    pub executables: [String; 2],
+    /// The native planner's input (`imported`), its uses then its
+    /// prepared set: read fresh, then by a runner whose lowerings a save's
+    /// reveal and lowering kept first.
+    pub planned: [String; 2],
+    /// The paths of the uses the planner's input prepares, read fresh.
+    pub prepared: Vec<String>,
+    /// The paths of what the executable's reveal read ahead
+    /// (`Instances::ahead`).
+    pub ahead: Vec<String>,
+}
+
+/// What a reveal for each purpose gives of the program `program` makes
+/// (`Purposes`).
+#[cfg(feature = "rust-import")]
+pub fn purposes(engine: &Engine, program: impl Fn() -> rawr_resolve::Program) -> Purposes {
+    let host = engine.host_registry().share();
+    let executable = |purpose: super::Purpose, kept: Option<&mut super::Lowerings>| {
+        let mut kept = kept.map(|kept| kept.lend(None));
+        let mut allocation = host::TestImportAllocation::default();
+        let revealed = match purpose {
+            super::Purpose::Plan => super::Revealed::sourcing(
+                engine,
+                program(),
+                &host,
+                &mut allocation,
+                kept.as_deref_mut(),
+                None,
+            ),
+            super::Purpose::Executable => super::Revealed::executable(
+                engine,
+                program(),
+                &host,
+                &mut allocation,
+                kept.as_deref_mut(),
+                None,
+            ),
+        }
+        .unwrap_or_else(|_| panic!("the fixture reveals"));
+        let (output, imported) = super::with_uses(
+            engine,
+            kept,
+            &revealed,
+            &mut allocation,
+            None,
+            rawr_runtime::OptimizationLevel::None,
+        )
+        .unwrap_or_else(|_| panic!("the fixture lowers"));
+        let ahead = revealed
+            .instances()
+            .ahead
+            .iter()
+            .map(|used| used.path.to_string())
+            .collect::<Vec<_>>();
+        (format!("{:?}\n{:?}", output.ast, imported.uses), ahead)
+    };
+    let (planned_executable, _) = executable(super::Purpose::Plan, None);
+    let mut kept = super::Lowerings::new();
+    let (saved_executable, ahead) = executable(super::Purpose::Executable, Some(&mut kept));
+    let planned = |kept: Option<&mut super::Lowerings>| {
+        let mut kept = kept.map(|kept| kept.lend(None));
+        let mut allocation = host::TestImportAllocation::default();
+        let revealed = super::Revealed::sourcing(
+            engine,
+            program(),
+            &host,
+            &mut allocation,
+            kept.as_deref_mut(),
+            None,
+        )
+        .unwrap_or_else(|_| panic!("the fixture reveals"));
+        super::imported(engine, &revealed, &mut allocation, kept, &|_| false)
+            .unwrap_or_else(|_| panic!("the fixture's uses are read"))
+    };
+    let fresh = planned(None);
+    let after = planned(Some(&mut kept));
+    let written =
+        |output: &super::ImportedOutput| format!("{:?}\n{:?}", output.uses, output.prepared);
+    Purposes {
+        executables: [planned_executable, saved_executable],
+        planned: [written(&fresh), written(&after)],
+        prepared: fresh
+            .prepared
+            .iter()
+            .map(|used| used.path.to_string())
+            .collect(),
+        ahead,
+    }
+}
+
+/// Run `compile` with each executable's reveal reading ahead, as the
+/// native build's plan's does (`Purpose::Plan`): what a test of a save
+/// that skips that walk compares the save with (#2698).
+#[cfg(feature = "rust-import")]
+pub fn reading_ahead<T>(compile: impl FnOnce() -> T) -> T {
+    super::imported::reading_ahead(compile)
+}
