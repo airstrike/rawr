@@ -310,7 +310,7 @@ impl Parser<'_> {
             self.bind_trait_instance(identity, given, None, span, true);
             return;
         };
-        let registry = rawr_runtime::Shared::downgrade(&self.models.host);
+        let registry = self.models.host.clone();
         let kept = CELLS.with_borrow_mut(|cells| {
             // A crate type the program marks is its mirror where an impl
             // header names it, so the cells hold while the marks do.
@@ -319,17 +319,16 @@ impl Parser<'_> {
                 cells.by.clear();
             }
             let kept = cells.by.get_mut(&key)?;
-            // Read against another registry, it holds while what it read
-            // of the registry reads the same here.
-            if !std::sync::Weak::ptr_eq(&kept.checked, &registry) {
-                if !self.models.host.reads_same(&kept.reads) {
+            // Made against another registry, it holds while what it asked
+            // of that one answers the same here, which only then is asked.
+            if !rawr_runtime::Shared::ptr_eq(&kept.made, &registry) {
+                if !kept.made.answers_same(&registry, &kept.reads) {
                     cells.by.remove(&key);
                     return None;
                 }
-                kept.checked = registry.clone();
-            } else {
-                rawr_runtime::host::Registry::read_again(&kept.reads);
+                kept.made = registry.clone();
             }
+            rawr_runtime::host::Registry::read_again(&kept.reads);
             Some(kept.cell.clone())
         });
         let cell = kept.unwrap_or_else(|| {
@@ -357,7 +356,7 @@ impl Parser<'_> {
                     Kept {
                         cell: cell.clone(),
                         reads,
-                        checked: registry,
+                        made: registry,
                     },
                 );
             });
@@ -1466,9 +1465,9 @@ struct Cells {
 struct Kept {
     cell: std::sync::Arc<Cell>,
     reads: rawr_runtime::host::reads::Reads,
-    /// The registry its reads were last found the same in, which reads them
-    /// the same without asking them again.
-    checked: std::sync::Weak<rawr_runtime::host::Registry>,
+    /// The registry its reads answer as they did when it was made: the one
+    /// it was made against, or one a check found answers them the same.
+    made: rawr_runtime::Shared<rawr_runtime::host::Registry>,
 }
 
 thread_local! {
