@@ -2,6 +2,8 @@
 
 #[cfg(feature = "rust-import")]
 mod item_macro;
+#[cfg(feature = "rust-import")]
+pub(crate) mod kept;
 mod made;
 mod roots;
 #[cfg(test)]
@@ -330,7 +332,7 @@ enum ModuleFile {
 }
 
 /// A parsed source paired with its opaque graph identity.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[allow(dead_code)]
 pub(crate) struct Unit {
     pub(crate) source: source::Id,
@@ -1190,29 +1192,6 @@ impl Graph {
         Builder::from_snapshot(engine, snapshot, answers).load_snapshot()
     }
 
-    /// [`Graph::load_snapshot`], reading each source's parse from its cell
-    /// in `cells` when one holds exactly its text, and parsing the rest. A
-    /// runner's load runs from source what its program's records reach
-    /// joined with what `carried` holds (D1165.1).
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn load_snapshot_with_cells(
-        engine: &Engine,
-        snapshot: &super::snapshot::Snapshot,
-        cells: &super::Cells,
-        answers: &mut project::cargo::Answers,
-        carried: &super::crate_source::Carried,
-    ) -> Result<Self, Error> {
-        let mut builder = Builder::from_snapshot(engine, snapshot, answers);
-        builder.cells = Some(cells);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            builder.carried = Some(carried);
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = carried;
-        builder.load_snapshot()
-    }
-
     /// [`Graph::load_snapshot`], reading each source whose text `parses`
     /// holds the parse of from it, and parsing the rest, which it keeps
     /// nowhere: what code a debugger evaluates in a generation loads.
@@ -1238,6 +1217,7 @@ impl Graph {
     ) -> Result<Self, Error> {
         let mut builder = Builder::from_snapshot(engine, snapshot, answers);
         builder.entry = Some((entry, snapshot.features().clone()));
+        builder.hosted = true;
         builder.load_snapshot()
     }
 
@@ -1673,6 +1653,40 @@ struct Builder<'a> {
     /// runs from source too (D1165.1).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     carried: Option<&'a super::crate_source::Carried>,
+    /// How each module source was loaded, which a kept load patches its
+    /// text by (`kept`).
+    modules: BTreeMap<source::Id, Loaded>,
+    /// The load is of a host's one in-memory file ([`Graph::load_parsed`]).
+    hosted: bool,
+}
+
+/// How the load read one module source: the key its module is told apart
+/// by (an inline module shares its file's path), its evidence's place in
+/// the load's evidence, and the macros around it it was parsed with. A
+/// runner's kept load reads it (`kept`).
+#[derive(Clone)]
+#[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+struct Loaded {
+    key: PathBuf,
+    evidence: usize,
+    inherited: Vec<rawr_runtime::Shared<rawr_runtime::macro_rules::Rules>>,
+    inherited_text: Vec<ImmutableString>,
+}
+
+impl Loaded {
+    const fn new(
+        key: PathBuf,
+        evidence: usize,
+        inherited: Vec<rawr_runtime::Shared<rawr_runtime::macro_rules::Rules>>,
+        inherited_text: Vec<ImmutableString>,
+    ) -> Self {
+        Self {
+            key,
+            evidence,
+            inherited,
+            inherited_text,
+        }
+    }
 }
 
 struct Request {
@@ -1707,6 +1721,8 @@ impl<'a> Builder<'a> {
             named: rawr_import_vocabulary::expand::kept::Named::default(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             carried: None,
+            modules: BTreeMap::new(),
+            hosted: false,
         }
     }
 
@@ -1757,7 +1773,13 @@ impl<'a> Builder<'a> {
     }
 
     fn load_snapshot(mut self) -> Result<Graph, Error> {
-        let hosted = self.entry.is_some();
+        let entry_package = self.load_snapshot_program()?;
+        self.finish(entry_package)
+    }
+
+    /// The snapshot's entry package, its program's own sources loaded and
+    /// no crate module run from source yet.
+    fn load_snapshot_program(&mut self) -> Result<Id, Error> {
         let snapshot = self
             .snapshot
             .expect("snapshot builder retains its immutable input");
@@ -1767,9 +1789,15 @@ impl<'a> Builder<'a> {
             source: entry,
             package: None,
         };
-        let entry_package = self.load_package(request)?;
+        self.load_package(request)
+    }
+
+    /// The graph of the entry package its program's sources were loaded
+    /// for, with the crate modules it runs from source.
+    fn finish(mut self, entry_package: Id) -> Result<Graph, Error> {
         self.load_crate_sources(entry_package)?;
         let entry_source = self.packages[entry_package.0].source;
+        let hosted = self.hosted;
         Ok(Graph {
             packages: self.packages.into_boxed_slice(),
             sources: self.sources,
@@ -3187,6 +3215,15 @@ impl<'a> Builder<'a> {
         let derived = derived_items(&file_text, parsed.items());
         #[cfg(feature = "rust-import")]
         let item_source = source.diagnostic().clone();
+        self.modules.insert(
+            id,
+            Loaded::new(
+                key.clone(),
+                evidence,
+                self.inherited.clone(),
+                self.inherited_text.clone(),
+            ),
+        );
         self.sources.push(source);
         self.units.push(Unit { source: id, parsed });
         #[cfg(feature = "rust-import")]

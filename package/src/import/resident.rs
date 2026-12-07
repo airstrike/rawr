@@ -37,6 +37,9 @@ pub struct Cache {
     /// What the last compile's load ran from source, carried once that
     /// compile succeeds.
     loaded: Option<crate::crate_source::Carried>,
+    /// The last load of the program's own sources, which the next save's
+    /// load patches where it changes only their texts (D1152.1).
+    graph: Option<crate::graph::kept::Kept>,
 }
 
 /// A runner's compiler: the engine its generated bindings were installed
@@ -285,6 +288,7 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            graph: None,
         }
     }
 
@@ -307,6 +311,7 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            graph: None,
         }
     }
 
@@ -354,8 +359,10 @@ impl Cache {
         self.lowerings.revealed()
     }
 
-    /// The package graph of `snapshot`, each source whose text an earlier
-    /// compile parsed read from that parse: only the sources whose text
+    /// The package graph of `snapshot`: the last load's program sources,
+    /// each whose text the save changed read again, when the save changed
+    /// only their texts (D1152.1), else each source whose text an earlier
+    /// compile parsed read from that parse, so only the sources whose text
     /// changed are parsed (#1604). It runs from source what the program's
     /// records reach joined with what the runner carries (D1165.1).
     pub(crate) fn load_snapshot(
@@ -363,13 +370,17 @@ impl Cache {
         engine: &Engine,
         snapshot: &crate::snapshot::Snapshot,
     ) -> Result<crate::Graph, crate::Error> {
-        let graph = crate::Graph::load_snapshot_with_cells(
-            engine,
+        let (graph, kept) = crate::graph::kept::Kept::load(
+            self.graph.as_ref(),
             snapshot,
-            &self.parses,
-            &mut self.answers,
-            &self.carried,
+            crate::graph::kept::Lent {
+                engine,
+                cells: &self.parses,
+                answers: &mut self.answers,
+                carried: &self.carried,
+            },
         )?;
+        self.graph = Some(kept);
         self.loaded = Some(graph.crate_source_used());
         Ok(graph)
     }

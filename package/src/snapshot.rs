@@ -144,6 +144,12 @@ impl Snapshot {
             .map(|index| self.files[index].1.as_ref())
     }
 
+    /// Each file the snapshot holds, with its text, by path.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn files(&self) -> &[(PathBuf, Box<str>)] {
+        &self.files
+    }
+
     /// Each file the snapshot holds in the directory `path`, with its text.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn files_in(&self, path: &Path) -> Vec<(&Path, &str)> {
@@ -169,7 +175,8 @@ impl Snapshot {
 }
 
 /// The text of a file a snapshot names by its length and its contents'
-/// SHA-256 (a crate module file the program mounts), read from disk.
+/// SHA-256 (a crate module file the program mounts), read from disk, or
+/// kept from an earlier snapshot that named the file by the same.
 ///
 /// # Errors
 ///
@@ -178,6 +185,15 @@ impl Snapshot {
 #[doc(hidden)]
 pub fn read_named(path: &Path, length: u64, digest: &[u8; 32]) -> std::io::Result<Box<str>> {
     use sha2::Digest as _;
+    let mut named = NAMED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(kept) = named.get(path)
+        && kept.length == length
+        && kept.digest == *digest
+    {
+        return Ok(kept.text.clone());
+    }
     let contents = std::fs::read(path)?;
     if contents.len() as u64 != length || sha2::Sha256::digest(&contents).as_slice() != digest {
         return Err(std::io::Error::other(format!(
@@ -185,10 +201,32 @@ pub fn read_named(path: &Path, length: u64, digest: &[u8; 32]) -> std::io::Resul
             path.display()
         )));
     }
-    String::from_utf8(contents)
+    let text = String::from_utf8(contents)
         .map(String::into_boxed_str)
-        .map_err(|_| std::io::Error::other(format!("{} is not UTF-8", path.display())))
+        .map_err(|_| std::io::Error::other(format!("{} is not UTF-8", path.display())))?;
+    named.insert(
+        path.to_path_buf(),
+        Named {
+            length,
+            digest: *digest,
+            text: text.clone(),
+        },
+    );
+    Ok(text)
 }
+
+/// A file a snapshot named by its length and digest, as [`read_named`]
+/// last read and checked it: the text those name, which a later snapshot
+/// naming the same is read from rather than from disk (D1152.1).
+struct Named {
+    length: u64,
+    digest: [u8; 32],
+    text: Box<str>,
+}
+
+/// The files the process's snapshots named, by path.
+static NAMED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Named>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 pub(crate) fn normalize(path: PathBuf) -> Result<PathBuf, Error> {
     let mut normalized = PathBuf::new();
@@ -280,5 +318,45 @@ mod tests {
             Some("item a\tseed\tmodule\nitem b\tmore\tmodule\n")
         );
         assert_eq!(grown.read(&entry), Some("fn main() {}"));
+    }
+
+    /// A file a later snapshot names by the length and digest an earlier
+    /// one did reads the text those name, whatever the disk holds now; a
+    /// file named by others is read from disk and checked again.
+    #[test]
+    fn a_named_file_whose_digest_is_unchanged_reads_its_kept_text() {
+        use sha2::Digest as _;
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/tmp")
+            .join(format!("rawr-named-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("lib.rs");
+        let named = |text: &str| {
+            (
+                text.len() as u64,
+                <[u8; 32]>::from(sha2::Sha256::digest(text)),
+            )
+        };
+        std::fs::write(&path, "pub fn one() {}\n").unwrap();
+        let (length, digest) = named("pub fn one() {}\n");
+        assert_eq!(
+            &*super::read_named(&path, length, &digest).unwrap(),
+            "pub fn one() {}\n"
+        );
+        std::fs::write(&path, "pub fn two() {}\n").unwrap();
+        assert_eq!(
+            &*super::read_named(&path, length, &digest).unwrap(),
+            "pub fn one() {}\n"
+        );
+        let (length, digest) = named("pub fn two() {}\n");
+        assert_eq!(
+            &*super::read_named(&path, length, &digest).unwrap(),
+            "pub fn two() {}\n"
+        );
+        let (length, digest) = named("pub fn three() {}\n");
+        assert!(super::read_named(&path, length, &digest).is_err());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

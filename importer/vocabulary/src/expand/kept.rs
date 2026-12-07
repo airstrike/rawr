@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 /// The kept expansion sources an owner's checks read since their
 /// project's last prune.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Named(BTreeSet<PathBuf>);
 
 impl Named {
