@@ -634,3 +634,180 @@ fn an_evaluation_leaves_the_runner_s_cache_as_the_save_left_it() {
         "the save after the evaluation parses the paused file's text from its parse"
     );
 }
+
+/// A path-crate workspace on disk for a runner's growth rounds (#2698):
+/// the program `main`, a crate `parts` whose generic `shapes::twice`
+/// calls `more::once`, and the crate `more`. The engine holds a facade of
+/// each crate with no native code for either function, so each runs from
+/// source once a round grows it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Growing {
+    pub(crate) root: std::path::PathBuf,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Growing {
+    pub(crate) fn new(name: &str, main: &str) -> Self {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/tmp")
+            .join(format!("rawr-growing-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let files = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+                 [dependencies]\nparts = { path = \"parts\" }\nmore = { path = \"more\" }\n\n\
+                 [workspace]\n",
+            ),
+            ("src/main.rs", main),
+            (
+                "parts/Cargo.toml",
+                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            ("parts/src/lib.rs", "pub mod shapes;\n"),
+            (
+                "parts/src/shapes.rs",
+                "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n",
+            ),
+            (
+                "more/Cargo.toml",
+                "[package]\nname = \"more\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            ("more/src/lib.rs", "pub mod inner;\n"),
+            (
+                "more/src/inner.rs",
+                "pub fn once<T>(value: T) -> T { value }\n",
+            ),
+        ];
+        for (path, text) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        Self {
+            root: std::fs::canonicalize(root).unwrap(),
+        }
+    }
+
+    /// The program's snapshot, with the records file when a round kept one.
+    pub(crate) fn snapshot(&self) -> crate::snapshot::Snapshot {
+        let entry = self.root.join("src/main.rs");
+        let mut files = vec![
+            (
+                self.root.join("Cargo.toml"),
+                std::fs::read_to_string(self.root.join("Cargo.toml"))
+                    .unwrap()
+                    .into_boxed_str(),
+            ),
+            (
+                entry.clone(),
+                std::fs::read_to_string(&entry).unwrap().into_boxed_str(),
+            ),
+        ];
+        let rawr = rawr_location::rawr_directory_here(&self.root);
+        let records = crate::crate_source::records_path(&rawr);
+        if let Ok(text) = std::fs::read_to_string(&records) {
+            files.push((records, text.into_boxed_str()));
+        }
+        crate::snapshot::Snapshot::new(entry, files).unwrap()
+    }
+
+    /// The engine: the fixture compiler with a facade of each crate that
+    /// holds no native code for its functions.
+    pub(crate) fn engine() -> rawr_runtime::Engine {
+        let mut engine = compiler();
+        for (name, modules) in [("parts", &["shapes"][..]), ("more", &["inner"][..])] {
+            let mut facade = rawr_runtime::host::facade::Builder::new(
+                name,
+                rawr_runtime::host::facade::Abi::new(1).unwrap(),
+            )
+            .unwrap();
+            facade.module(rawr_runtime::naming::REGISTRY).unwrap();
+            for module in modules {
+                facade.module(*module).unwrap();
+                facade
+                    .module(format!("{}::{module}", rawr_runtime::naming::REGISTRY))
+                    .unwrap();
+            }
+            // `more::inner::once<T>`, which the build holds at no instance.
+            if name == "more" {
+                let mut once = rawr_runtime::host::signature::Builder::new();
+                once.type_parameter("T", &[]).unwrap();
+                once.parameter(rawr_runtime::host::type_ref::Type::parameter("T").unwrap());
+                once.output(rawr_runtime::host::type_ref::Type::parameter("T").unwrap());
+                facade
+                    .item(
+                        rawr_runtime::host::item::Definition::function(
+                            "inner::once",
+                            once.finish(),
+                        )
+                        .unwrap()
+                        .imported(rawr_identity::Selector::Function {
+                            item: rawr_identity::Definition::authenticated([0x47; 32]),
+                        }),
+                    )
+                    .unwrap();
+            }
+            engine
+                .register_host_facade(facade.finish().unwrap())
+                .unwrap();
+        }
+        engine
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Growing {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The program `growing` holds, compiled by `owner` lent `cache` in a
+/// runner's rounds, written out with the records its rounds kept.
+#[cfg(not(target_arch = "wasm32"))]
+fn grown(owner: &Owner, cache: &mut Cache, growing: &Growing) -> (String, String) {
+    let Outcome::Compiled(compiled) = owner
+        .compile_resident(&growing.snapshot(), cache)
+        .unwrap_or_else(|error| panic!("the program compiles: {error}"))
+    else {
+        panic!("a save never prepares");
+    };
+    let (candidate, ..) = compiled.into_parts();
+    let (_, ast) = candidate.with_top_level();
+    let rawr = rawr_location::rawr_directory_here(&growing.root);
+    let records =
+        std::fs::read_to_string(crate::crate_source::records_path(&rawr)).unwrap_or_default();
+    (format!("{ast:?}"), records)
+}
+
+/// A use that needs two growths (#2698): `twice`, which the build holds
+/// no native code for, runs from source by the round its import fails
+/// in, and `more::inner::once` at `i64`, which the build holds at no
+/// instance, by the next, whose lowering finds the use once the import
+/// resolves. The runner's rounds end at the program a fresh runner
+/// compiles from the records they kept, in one round.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_use_that_needs_two_growths_ends_as_a_fresh_compile_of_the_final_records() {
+    let growing = Growing::new(
+        "two",
+        "// rawr\nuse parts::shapes::twice;\n\
+         fn main() { let _ = twice(1i64); let _ = more::inner::once(2i64); }\n",
+    );
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    for seed in ["|shapes|twice", "|inner|once"] {
+        assert!(records.contains(seed), "{seed} runs from source: {records}");
+    }
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    assert_eq!(fresh_program, grown_program);
+}
