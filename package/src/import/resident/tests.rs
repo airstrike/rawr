@@ -722,6 +722,13 @@ impl Growing {
     /// The engine: the fixture compiler with a facade of each crate that
     /// holds no native code for its functions.
     pub(crate) fn engine() -> rawr_runtime::Engine {
+        Self::engine_with_macros(&[])
+    }
+
+    /// [`Self::engine`], `parts`'s facade holding each `macro_rules!` of
+    /// `macros` too, by its path in the crate and its source, as a
+    /// runner's facade holds a crate's exported macros.
+    pub(crate) fn engine_with_macros(macros: &[(&str, &str)]) -> rawr_runtime::Engine {
         let mut engine = compiler();
         for (name, modules) in [("parts", &["shapes"][..]), ("more", &["inner"][..])] {
             let mut facade = rawr_runtime::host::facade::Builder::new(
@@ -735,6 +742,18 @@ impl Growing {
                 facade
                     .module(format!("{}::{module}", rawr_runtime::naming::REGISTRY))
                     .unwrap();
+            }
+            if name == "parts" {
+                for (path, source) in macros {
+                    facade
+                        .item(
+                            rawr_runtime::host::item::Definition::macro_rules(
+                                *path, *source, "parts",
+                            )
+                            .unwrap(),
+                        )
+                        .unwrap();
+                }
             }
             // `more::inner::once<T>`, which the build holds at no instance.
             if name == "more" {
@@ -1161,5 +1180,44 @@ fn an_unreached_item_that_cannot_resolve_fails_no_save() {
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
     assert!(records.contains("|shapes|twice"), "{records}");
     let (fresh_program, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_program, grown_program);
+}
+
+/// A crate module run from source that declares a function `twice` beside
+/// the crate's exported macro `twice!`, as iced_widget's `column` and
+/// `column!` (#2698): the module opens for `thrice` and declares every item
+/// (D1152.4), and `use parts::shapes::{thrice, twice}` binds both of
+/// `twice`'s namespaces, as rustc's import does, so `twice(..)` calls the
+/// from-source function and `twice![..]` expands the macro the facade
+/// holds. The rounds end at the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_import_of_a_from_source_function_beside_a_crate_macro_binds_both() {
+    let growing = Growing::new(
+        "namespaces",
+        "// rawr\nuse parts::shapes::{thrice, twice};\n\
+         fn main() { let _ = thrice(1i64); let _ = twice![2i64]; let _ = twice(3i64); }\n",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!("{twice}pub fn thrice<T: Clone>(value: T) -> (T, T, T) {{ (value.clone(), value.clone(), value) }}\n"),
+    )
+    .unwrap();
+    let macros = [(
+        "shapes::twice",
+        "macro_rules! twice { ($value:expr) => { ($value, $value) }; }",
+    )];
+    let owner = || {
+        Owner::new(
+            Growing::engine_with_macros(&macros),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert!(records.contains("|shapes|thrice"), "{records}");
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);
 }

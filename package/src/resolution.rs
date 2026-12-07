@@ -2879,6 +2879,11 @@ impl<'a> Resolver<'a> {
                 let path = scope
                     .and_then(|block| self.in_blocks(context, &path, block))
                     .unwrap_or(path);
+                // The crate's path as the import writes it, before it is
+                // routed into a program module that stands for a crate
+                // module: where the facades hold the crate's macro of the
+                // name (`macro_beside`).
+                let crate_path = path.join("::");
                 let path = self
                     .crate_source_start(context, &path)
                     .map_or(path, Vec::into_boxed_slice);
@@ -3246,11 +3251,27 @@ impl<'a> Resolver<'a> {
                         target: item::Import::ScriptItem { key },
                     });
                 }
+                // A from-source function the import binds, beside the
+                // crate's macro of its name, as iced_widget's `column` and
+                // `column!` once its module declares every item (D1152.4):
+                // rustc's import binds every namespace the name has, so
+                // `column![..]` is still the crate's macro.
+                let beside_macro =
+                    matches!(import, item::Import::ScriptItem { .. }) && scope.is_none();
+                let macro_binding = beside_macro
+                    .then(|| self.macro_beside(&crate_path))
+                    .flatten()
+                    .map(|(qualified, target)| item::Binding {
+                        name: name.clone(),
+                        qualified,
+                        target,
+                    });
                 bindings.push(item::Binding {
                     name,
                     qualified,
                     target: import,
                 });
+                bindings.extend(macro_binding);
             }
 
             uses[index] = Some(item::Use {
@@ -3877,6 +3898,35 @@ impl<'a> Resolver<'a> {
             .tables
             .crate_source_path(context.package, module, supers, rest)?;
         self.tables.crate_source_module(context.package, &spelled)
+    }
+
+    /// The crate's macro at `path`, the crate path an import writes, with
+    /// the path the facades hold it at: a `macro_rules!` they hold as an
+    /// item, or a macro of the crate rustc expands. `None` when the crate
+    /// has no macro there.
+    fn macro_beside(&self, path: &str) -> Option<(ImmutableString, item::Import)> {
+        let qualified = rawr_resolve::std_reexport(path, self.host);
+        if let Some(host::Entry::Item(definitions)) = self.host.entry(&qualified) {
+            let macros = definitions
+                .iter()
+                .filter(|definition| definition.kind().is_macro())
+                .cloned()
+                .collect::<Box<[_]>>();
+            if !macros.is_empty() {
+                let owner = self.host.item_owner(&qualified).cloned();
+                return Some((
+                    qualified,
+                    item::Import::Item {
+                        definitions: macros,
+                        owner,
+                    },
+                ));
+            }
+        }
+        self.tables
+            .prelude()
+            .is_some_and(|prelude| prelude.crate_macro(self.host, &qualified))
+            .then_some((qualified, item::Import::CrateMacro))
     }
 
     /// The native item `path` names beside the crate module whose program

@@ -655,13 +655,31 @@ impl Models {
                             .map(|index| bound.remove(index).1);
                         bound.push((block, join(previous)));
                     }
+                    // A macro the name binds beside an item of the source
+                    // or another namespace's import, as `use
+                    // iced::widget::column;` binds a from-source function
+                    // and the crate's `column!`: a `name!` call reads it,
+                    // and every other use the other.
                     None if binding.target.namespace() == item::Namespace::Macro
-                        && declared.contains(&key) =>
+                        && (declared.contains(&key)
+                            || imports.get(&key).is_some_and(|bound| {
+                                bound.target.namespace() != item::Namespace::Macro
+                            })) =>
                     {
                         macro_imports.insert(key.clone(), binding.clone());
                     }
                     None => {
-                        let joined = join(imports.remove(&key));
+                        let previous = match imports.remove(&key) {
+                            Some(previous)
+                                if previous.target.namespace() == item::Namespace::Macro
+                                    && binding.target.namespace() != item::Namespace::Macro =>
+                            {
+                                macro_imports.insert(key.clone(), previous);
+                                None
+                            }
+                            previous => previous,
+                        };
+                        let joined = join(previous);
                         imports.insert(key.clone(), joined);
                     }
                 }
