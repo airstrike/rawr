@@ -42,6 +42,29 @@ impl Fragment {
     }
 }
 
+/// A new piece of a crate module's program module that joins a compiled
+/// program (D1186.3, D1187.3): its own source, the next after the
+/// program's, holding the module's `use` items and the functions the
+/// compile needs at their places in the module's file, resolved in the
+/// module's scope.
+pub struct Piece {
+    pub source: program::source::Id,
+    pub map: rawr_runtime::source::Map,
+    pub evidence: rawr_runtime::diagnostic::Source,
+    pub edition: rawr_runtime::edition::Edition,
+    /// The module the piece is of.
+    pub namespace: super::Namespace,
+    pub lexical: Box<[rawr_runtime::item::Use]>,
+    pub placement: Option<rawr_runtime::Position>,
+    /// The type aliases the piece names, by name.
+    pub aliases: BTreeMap<ImmutableString, resolved::Alias>,
+    /// The statements outside its items: none in a crate module.
+    pub statements: String,
+    /// Its `use` items' shells.
+    pub uses: Vec<item::Shell>,
+    pub fragments: Vec<Fragment>,
+}
+
 impl Program {
     /// Admit `fragments` into the program, each a function item by its key
     /// alone: the functions pass and the storage check run over them, and
@@ -54,6 +77,74 @@ impl Program {
     /// or another fragment holds, or whose paths sit where the program's
     /// own do, is refused too. On a refusal the program is as it was.
     pub fn append(&mut self, fragments: Vec<Fragment>) -> Result<Vec<usize>, LocatedError> {
+        self.admit(fragments, None)
+    }
+
+    /// Admit `piece`, a new piece of a crate module's program module
+    /// (D1186.3): its source joins the program's as the next one, with its
+    /// imports, its aliases and its statements, and its `use` items and
+    /// functions join as [`Self::append`] admits functions. A piece whose
+    /// source isn't the next one is refused, and a refusal publishes
+    /// nothing.
+    pub fn append_piece(&mut self, piece: Piece) -> Result<Vec<usize>, LocatedError> {
+        let Piece {
+            source,
+            map,
+            evidence,
+            edition,
+            namespace,
+            lexical,
+            placement,
+            aliases,
+            statements,
+            uses,
+            fragments,
+        } = piece;
+        if source.index() != self.source.len() {
+            return Err(LocatedError::primary(
+                source,
+                Error::UnsupportedNominalSyntax {
+                    construct: "a piece whose source isn't the program's next joining it".into(),
+                    source: Span::NONE,
+                },
+            ));
+        }
+        let admitted = uses
+            .into_iter()
+            .map(Fragment::of)
+            .chain(fragments)
+            .collect();
+        let at = self.admit(admitted, Some(source))?;
+        let (appended, id) = self.source.appended(map, evidence);
+        debug_assert_eq!(id, source);
+        self.source = appended;
+        if !self.editions.is_empty() {
+            let mut editions = std::mem::take(&mut self.editions).into_vec();
+            editions.push(edition);
+            self.editions = editions.into_boxed_slice();
+        }
+        self.lexical.insert(source, lexical);
+        if let Some(placement) = placement {
+            self.placements.insert(source, placement);
+        }
+        self.aliases.extend(
+            aliases
+                .into_iter()
+                .map(|(name, alias)| ((source, name), alias)),
+        );
+        let mut scripts = std::mem::take(&mut self.scripts).into_vec();
+        scripts.push(super::Script::new(source, namespace, statements));
+        self.scripts = scripts.into_boxed_slice();
+        Ok(at)
+    }
+
+    /// [`Self::append`], with the `use` items of `piece`, a new source,
+    /// admitted beside the functions.
+    fn admit(
+        &mut self,
+        fragments: Vec<Fragment>,
+        piece: Option<program::source::Id>,
+    ) -> Result<Vec<usize>, LocatedError> {
         let mut keys = self
             .items
             .iter()
@@ -61,6 +152,9 @@ impl Program {
             .collect::<BTreeMap<_, _>>();
         for fragment in &fragments {
             let shell = &fragment.shell;
+            if matches!(shell.kind, item::Kind::Use(_)) && Some(shell.source) == piece {
+                continue;
+            }
             if !matches!(shell.kind, item::Kind::Function(_)) {
                 return Err(LocatedError::primary(
                     shell.source,

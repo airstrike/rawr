@@ -507,13 +507,15 @@ impl Tables {
         };
         history.stamps = stamps;
         history.sources = Some(sources);
+        // A copy: the compile's scope resolves the pieces its reveal
+        // appends against these tables after (D1187.2).
         history.contents = Some(Contents {
-            declarations: std::mem::take(&mut self.declarations),
-            exports: std::mem::take(&mut self.exports),
-            aliases: std::mem::take(&mut self.aliases),
-            other_aliases: std::mem::take(&mut self.other_aliases),
-            globs: std::mem::take(&mut self.globs),
-            beside_globs: std::mem::take(&mut self.beside_globs),
+            declarations: self.declarations.clone(),
+            exports: self.exports.clone(),
+            aliases: self.aliases.clone(),
+            other_aliases: self.other_aliases.clone(),
+            globs: self.globs.clone(),
+            beside_globs: self.beside_globs.clone(),
         });
     }
 

@@ -284,7 +284,7 @@ impl Resolutions {
             reason = "a compile keeps resolutions only with rust-import"
         )
     )]
-    pub(super) fn said(&self) {
+    pub(crate) fn said(&self) {
         self.misses.borrow_mut().said();
     }
 

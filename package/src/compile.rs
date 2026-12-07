@@ -182,11 +182,59 @@ fn snapshot_program<T>(
     // crate uses reads (D1186.2).
     #[cfg(not(target_arch = "wasm32"))]
     let crate_program = super::crate_source::interpreted::Program::of(&graph);
+    // The scope each piece the reveal appends resolves in (D1187.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut scope = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let tolerated = |_: crate::source::Id, _: &rawr_resolve::Error, _| false;
+    #[cfg(not(target_arch = "wasm32"))]
+    let others = std::cell::RefCell::new(Vec::new());
+    #[cfg(not(target_arch = "wasm32"))]
+    let kept = cache
+        .as_deref_mut()
+        .map(|cache| std::cell::RefCell::new(std::mem::take(cache.resolutions())));
     let program = match cache.as_deref_mut() {
         // A runner's start resolves as each save's compile does, against
         // its native carrier, and keeps each unit's resolution and
         // declaring in the runner's cache: the save thread's first compile
         // reuses them rather than resolving the program again (#2698).
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(cache) => {
+            let capture = graph
+                .native_capture(&mut attempt)
+                .map_err(|error| resource(error.into()))?;
+            let resolved = expanded.and_then(|()| {
+                crate::resolution::resolve_scoped(
+                    graph,
+                    engine.host_registry(),
+                    Some(capture),
+                    kept.as_ref(),
+                    &tolerated,
+                    &others,
+                )
+            });
+            if let Some(kept) = &kept {
+                let resolutions = cache.resolutions();
+                *resolutions = kept.take();
+                resolutions.said();
+            }
+            match resolved {
+                Ok((program, resolved)) => {
+                    scope = Some(resolved);
+                    Ok(program)
+                }
+                // A start the carrier's capture refuses, as a miss in a
+                // prepared binding's signature, which a start binds
+                // unbound, is resolved as a start always was.
+                Err(_) => {
+                    let mut graph = cache.load_snapshot(engine, snapshot)?;
+                    graph
+                        .expand_crate_macros(engine.host_registry())
+                        .and_then(|()| crate::resolution::resolve(graph, engine.host_registry()))
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
         Some(cache) => {
             let capture = graph
                 .native_capture(&mut attempt)
@@ -203,9 +251,6 @@ fn snapshot_program<T>(
             });
             match kept {
                 Ok(program) => Ok(program),
-                // A start the carrier's capture refuses, as a miss in a
-                // prepared binding's signature, which a start binds
-                // unbound, is resolved as a start always was.
                 Err(_) => {
                     let mut graph = cache.load_snapshot(engine, snapshot)?;
                     graph
@@ -214,6 +259,22 @@ fn snapshot_program<T>(
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        None => expanded.and_then(|()| {
+            crate::resolution::resolve_scoped(
+                graph,
+                engine.host_registry(),
+                None,
+                None,
+                &tolerated,
+                &others,
+            )
+            .map(|(program, resolved)| {
+                scope = Some(resolved);
+                program
+            })
+        }),
+        #[cfg(target_arch = "wasm32")]
         None => expanded.and_then(|()| crate::resolution::resolve(graph, engine.host_registry())),
     }
     .map_err(|failure| Error::resolution(sources.clone(), failure))?;
@@ -232,6 +293,14 @@ fn snapshot_program<T>(
             engine.host_registry(),
         )
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    let pieces = |source, piece| {
+        scope
+            .as_ref()
+            .and_then(|scope: &crate::resolution::Scope<'_>| scope.piece(engine, source, piece))
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let boundary = boundary.map(|boundary| boundary.with_pieces(&pieces));
     #[cfg(not(target_arch = "wasm32"))]
     let sourcing = boundary
         .as_ref()

@@ -234,7 +234,7 @@ pub use imported::CarriedInstance;
 #[cfg(feature = "rust-import")]
 use imported::UseArguments;
 #[cfg(feature = "rust-import")]
-pub use imported::{Declared, Dropped, ImportedOutput, NativeImpl, Revealed, Sourcing};
+pub use imported::{Declared, Dropped, ImportedOutput, NativeImpl, Need, Revealed, Sourcing};
 use imported::{ImplArguments, ImplUse};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use inference::{inference_metrics, reset_inference_metrics};
@@ -941,6 +941,11 @@ struct Parser<'a> {
     /// the instance tables.
     #[cfg(feature = "rust-import")]
     sourced: BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>,
+    /// Each call of a crate function no facade holds that a reveal's
+    /// reading met with nothing declared for it, by where it starts, with
+    /// the function's path (`Import::CrateSource`).
+    #[cfg(feature = "rust-import")]
+    crate_sources: Vec<(rawr_runtime::Position, ImmutableString)>,
     /// In an instance, each parameter its template bounds by `Into<U>`
     /// into a native type, by its declaration, with its `U`
     /// (`Instances::conversions`).
@@ -1445,6 +1450,8 @@ impl<'a> Parser<'a> {
             instance_calls: Vec::new(),
             #[cfg(feature = "rust-import")]
             sourced: BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            crate_sources: Vec::new(),
             instance_conversions: BTreeMap::new(),
             collecting_instances: false,
             pending_template_calls: Vec::new(),

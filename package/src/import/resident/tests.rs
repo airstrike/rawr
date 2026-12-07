@@ -972,6 +972,18 @@ impl Drop for Growing {
     }
 }
 
+/// A body of the fixture's `shapes` module that builds `Pair`, a type of
+/// its own module the build doesn't hold: no piece declares a type
+/// (D1187.5), so a use of a function with such a body opens the module in
+/// a growth round.
+#[cfg(not(target_arch = "wasm32"))]
+const PAIRED: &str =
+    "{ let pair = Pair { first: value.clone(), second: value }; (pair.first, pair.second) }";
+
+/// The fixture's `Pair`, which [`PAIRED`] builds.
+#[cfg(not(target_arch = "wasm32"))]
+const PAIR: &str = "pub struct Pair<T> { pub first: T, pub second: T }\n";
+
 /// The program `growing` holds, compiled by `owner` lent `cache` in a
 /// runner's rounds, written out with the records its rounds kept.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1011,9 +1023,10 @@ fn a_use_that_needs_two_growths_ends_as_a_fresh_compile_of_the_final_records() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    for seed in ["|shapes|twice", "|inner|once"] {
-        assert!(records.contains(seed), "{seed} runs from source: {records}");
-    }
+    assert_eq!(
+        records, "",
+        "each runs from source in the first compile (D1187.3)"
+    );
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);
@@ -1039,9 +1052,10 @@ fn a_from_source_bodys_call_of_another_crate_reaches_its_grown_callee() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    for seed in ["|shapes|twice", "|inner|once"] {
-        assert!(records.contains(seed), "{seed} runs from source: {records}");
-    }
+    assert_eq!(
+        records, "",
+        "each runs from source in the first compile (D1187.3)"
+    );
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);
@@ -1092,8 +1106,9 @@ fn a_growth_rounds_kept_graph_loads_as_a_fresh_load_of_the_final_records() {
 
 /// A save whose growth round opens more of a module a round before it
 /// opened, so the module's text changes, while every other unit keeps its
-/// declaring (D1152.2, #2698): the runner ends at the program a fresh
-/// runner compiles.
+/// declaring (D1152.2, #2698): `twice` and `thrice` each build the
+/// module's `Pair`, which no piece declares, so each opens the module in
+/// a round. The runner ends at the program a fresh runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
@@ -1103,8 +1118,10 @@ fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
     );
     std::fs::write(
         growing.root.join("parts/src/shapes.rs"),
-        "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n\
-         pub fn thrice<T: Clone>(value: T) -> (T, T, T) { (value.clone(), value.clone(), value) }\n",
+        format!(
+            "pub fn twice<T: Clone>(value: T) -> (T, T) {PAIRED}\n\
+             pub fn thrice<T: Clone>(value: T) -> (T, T) {PAIRED}\n{PAIR}"
+        ),
     )
     .unwrap();
     let owner = || {
@@ -1132,8 +1149,10 @@ fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
 /// A growth round that makes an opened module with one more item keeps
 /// what each of its other items' readings, demand reads and body
 /// lowerings read: each reads its own item's text and what its own names
-/// reach, not the module's whole text (#2698). The runner ends at the
-/// program a fresh runner compiles.
+/// reach, not the module's whole text (#2698). `twice` and `thrice` each
+/// build the module's `Pair`, which no piece declares, so each opens the
+/// module in a round. The runner ends at the program a fresh runner
+/// compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_growth_that_adds_an_item_to_an_opened_module_keeps_what_its_other_items_read() {
@@ -1143,8 +1162,10 @@ fn a_growth_that_adds_an_item_to_an_opened_module_keeps_what_its_other_items_rea
     );
     std::fs::write(
         growing.root.join("parts/src/shapes.rs"),
-        "pub fn thrice<T: Clone>(value: T) -> (T, T, T) { (value.clone(), value.clone(), value) }\n\
-         pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n",
+        format!(
+            "pub fn thrice<T: Clone>(value: T) -> (T, T) {PAIRED}\n\
+             pub fn twice<T: Clone>(value: T) -> (T, T) {PAIRED}\n{PAIR}"
+        ),
     )
     .unwrap();
     let owner = || {
@@ -1197,11 +1218,17 @@ fn a_growth_that_adds_an_item_to_an_opened_module_keeps_what_its_other_items_rea
 #[test]
 fn a_save_on_another_thread_reuses_what_the_start_kept() {
     const MARK: &str = "StartMark";
-    let growing = Growing::new(
+    let growing = Growing::with_twice(
         "start",
         "// rawr\nuse parts::shapes::twice;\ntype Size = i64;\n\
          fn main() { let size: Size = 1; let _ = twice(size); let _ = more::inner::once(2i64); }\n",
+        PAIRED,
     );
+    // `twice` builds its module's `Pair`, which no piece declares, so the
+    // check's round opens the module the start makes (D1187.5).
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(&shapes, format!("{twice}{PAIR}")).unwrap();
     let owner = Owner::new(
         Growing::engine(),
         account::Native::transform(account::fixtures::carrier()),
@@ -1250,17 +1277,23 @@ fn a_save_on_another_thread_reuses_what_the_start_kept() {
 
 /// A later runner, of fresh process state but the same disk, reuses what
 /// an earlier runner's growth rounds read of a crate-source module
-/// (#2698): its own growth rounds read no body of the module again, each
-/// key's file read the first time it looks the key up, and it compiles
-/// the program the earlier runner's rounds compiled.
+/// (#2698): `twice` builds its module's `Pair`, which no piece declares,
+/// so a round opens the module. The later runner's own growth rounds read
+/// no body of the module again, each key's file read the first time it
+/// looks the key up, and it compiles the program the earlier runner's
+/// rounds compiled.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_later_runner_reuses_the_reads_an_earlier_runner_s_growth_rounds_made() {
-    let growing = Growing::new(
+    let growing = Growing::with_twice(
         "runners",
         "// rawr\nuse parts::shapes::twice;\n\
          fn main() { let _ = twice(1i64); let _ = more::inner::once(2i64); }\n",
+        PAIRED,
     );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(&shapes, format!("{twice}{PAIR}")).unwrap();
     let directory = growing.root.join("target/rawr");
     // One engine for both runners: a runner's keys read the facades
     // registered in its process, which a second engine's moves.
@@ -1282,14 +1315,20 @@ fn a_later_runner_reuses_the_reads_an_earlier_runner_s_growth_rounds_made() {
         })
     };
     let (earlier, records, read) = run(&owner);
-    assert!(records.contains("|inner|once"), "{records}");
+    assert!(records.contains("|shapes|twice"), "{records}");
     assert!(read > 0, "the earlier runner reads the bodies afresh");
     std::fs::remove_file(crate::crate_source::records_path(
         &rawr_location::rawr_directory_here(&growing.root),
     ))
     .unwrap();
     let (later, _, read) = run(&owner);
-    assert_eq!(read, 0, "the later runner reads no body again");
+    // `main` alone is read again, once in each round: its import of
+    // `twice` binds otherwise in each, and a round keeps only the readings
+    // it used.
+    assert_eq!(
+        read, 2,
+        "the later runner reads no body of the module again"
+    );
     assert_eq!(later, earlier);
 }
 
@@ -1333,9 +1372,10 @@ fn an_import_of_a_from_source_function_beside_a_crate_macro_binds_both() {
     let runner = owner();
     let mut cache = Cache::new();
     let (_, records) = grown(&runner, &mut cache, &growing);
-    for seed in ["|shapes|thrice", "|shapes|twice"] {
-        assert!(records.contains(seed), "{seed} runs from source: {records}");
-    }
+    assert_eq!(
+        records, "",
+        "each runs from source in the first compile (D1187.3)"
+    );
     std::fs::write(
         growing.root.join("src/main.rs"),
         "// rawr\nuse parts::shapes::{thrice, twice};\n\
@@ -1384,7 +1424,10 @@ fn a_native_generic_stays_native_once_its_module_opens_for_another_item() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert!(records.contains("|shapes|twice"), "{records}");
+    assert_eq!(
+        records, "",
+        "each runs from source in the first compile (D1187.3)"
+    );
     for native in ["stay", "keep", "holder", "Holder"] {
         assert!(
             !records.contains(&format!("|shapes|{native}")),
@@ -1405,27 +1448,24 @@ fn a_native_generic_stays_native_once_its_module_opens_for_another_item() {
     assert_eq!(fresh_program, grown_program);
 }
 
-/// A use that needs two items of one crate module (#2698): `twice` runs
-/// from source by the round its import fails in, and its body builds a
-/// `Pair`, which no use of the program names. The module run from source
-/// declares each of its items the build doesn't hold at once (D1152.4),
-/// so no later round grows it: each record is that one round's, and the
-/// rounds end at the program a fresh runner compiles.
+/// A use that needs two items of one crate module (#2698): `twice`'s body
+/// builds a `Pair`, which no use of the program names and no piece
+/// declares (D1187.5), so `twice` runs from source by the round its call
+/// fails in. The module run from source declares each of its items the
+/// build doesn't hold at once (D1152.4), so no later round grows it: each
+/// record is that one round's, and the rounds end at the program a fresh
+/// runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_use_that_needs_two_items_of_one_crate_module_grows_it_once() {
     let growing = Growing::with_twice(
         "module",
         "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
-        "{ let pair = Pair { first: value.clone(), second: value }; (pair.first, pair.second) }",
+        PAIRED,
     );
     let shapes = growing.root.join("parts/src/shapes.rs");
     let twice = std::fs::read_to_string(&shapes).unwrap();
-    std::fs::write(
-        &shapes,
-        format!("{twice}pub struct Pair<T> {{ pub first: T, pub second: T }}\n"),
-    )
-    .unwrap();
+    std::fs::write(&shapes, format!("{twice}{PAIR}")).unwrap();
     let owner = || {
         Owner::new(
             Growing::engine(),
@@ -1433,7 +1473,9 @@ fn a_use_that_needs_two_items_of_one_crate_module_grows_it_once() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert!(records.contains("|shapes|twice"), "{records}");
+    for seed in ["|shapes|twice", "|shapes|Pair"] {
+        assert!(records.contains(seed), "{seed} runs from source: {records}");
+    }
     let causes = records
         .lines()
         .filter_map(|line| line.split('\t').next())
@@ -1470,19 +1512,22 @@ fn an_unreached_item_that_cannot_resolve_fails_no_save() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert!(records.contains("|shapes|twice"), "{records}");
+    assert_eq!(
+        records, "",
+        "each runs from source in the first compile (D1187.3)"
+    );
     let (fresh_program, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_program, grown_program);
 }
 
 /// A `use` whose group names two crate functions the build holds no
-/// native code for, `twice` and `thrice` (#2698): each member grows in the
-/// round the import fails in, as a fresh runner compiles `use
-/// parts::shapes::{thrice, twice};`, so one round grows both and the rounds
-/// end at the program a fresh runner compiles.
+/// native code for, `twice` and `thrice` (#2698): the reveal appends a
+/// piece for each member in the compile that first calls it (D1187.3), so
+/// no round grows either, and the save compiles the program a fresh
+/// runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn each_member_of_one_use_that_names_a_missing_function_grows_in_one_round() {
+fn each_member_of_one_use_that_names_a_missing_function_runs_in_one_compile() {
     let growing = Growing::new(
         "members",
         "// rawr\nuse parts::shapes::{thrice, twice};\n\
@@ -1502,16 +1547,16 @@ fn each_member_of_one_use_that_names_a_missing_function_grows_in_one_round() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    for seed in ["|shapes|thrice", "|shapes|twice"] {
-        assert!(records.contains(seed), "{seed} runs from source: {records}");
+    assert_eq!(records, "", "no round grew");
+    for declared in ["twice", "thrice"] {
+        assert!(
+            grown_program.contains(&format!(
+                "rawr.function.app::__rawr_crate__parts__shapes::{declared}"
+            )),
+            "`{declared}` runs its piece's declaration: {grown_program}"
+        );
     }
-    let causes = records
-        .lines()
-        .filter_map(|line| line.split('\t').next())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(causes.len(), 1, "one round grew: {records}");
-    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    let (fresh_program, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_program, grown_program);
 }
 
@@ -1588,7 +1633,10 @@ fn a_held_instance_stays_native_once_its_template_runs_from_source() {
     let runner = owner();
     let mut cache = Cache::new();
     let (grown_program, records) = grown(&runner, &mut cache, &growing);
-    assert!(records.contains("|inner|marked"), "{records}");
+    assert_eq!(
+        records, "",
+        "each runs from source in the first compile (D1187.3)"
+    );
     let read = cache.revealed();
     let (saved, _) = grown(&runner, &mut cache, &growing);
     assert_eq!(cache.revealed(), read, "the save reads no body again");
@@ -1643,9 +1691,10 @@ fn a_bare_call_of_a_modules_own_held_generic_stays_native() {
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
-    for seed in ["|inner|marked", "|inner|relay"] {
-        assert!(records.contains(seed), "{seed} runs from source: {records}");
-    }
+    assert_eq!(
+        records, "",
+        "each runs from source in the first compile (D1187.3)"
+    );
     assert!(
         grown_program.contains("rawr.intrinsic.more::inner::marked."),
         "`relay`'s `marked(2i32, None)` calls the native item: {grown_program}"
@@ -1765,4 +1814,47 @@ fn a_held_associated_function_instance_stays_native_once_it_runs_from_source() {
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);
+}
+
+/// A save's first use of crate generics the running build holds no native
+/// code for, which no round declared (D1187.3, #2698): `more::inner::once`
+/// at `i64`, which the build's facade declares and its carrier holds at no
+/// instance, and `parts::shapes::twice`, which no facade holds. The reveal
+/// appends a piece of each one's crate module that declares it, so the
+/// save completes in its first compile: it keeps no record, and its
+/// program is the one a fresh runner compiles. `broken`, beside `once` in
+/// its module, can't resolve, and no piece holds it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_first_use_of_an_unheld_crate_generic_completes_in_one_compile() {
+    let growing = Growing::new(
+        "piece",
+        "// rawr\nuse parts::shapes::twice;\n\
+         fn main() { let _ = twice(1i64); let _ = more::inner::once(2i64); }\n",
+    );
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        "pub fn once<T>(value: T) -> T { value }\n\
+         pub fn broken<T>(value: T) -> T { nowhere::to_be_found(value) }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "the first compile grew nothing");
+    for declared in [
+        "rawr.function.app::__rawr_crate__parts__shapes::twice",
+        "rawr.function.app::__rawr_crate__more__inner::once",
+    ] {
+        assert!(
+            program.matches(declared).count() >= 2,
+            "the call runs its piece's declaration: {program}"
+        );
+    }
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
 }

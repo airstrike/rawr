@@ -591,7 +591,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
     // A program that runs crate code from source reads its bodies' crate
     // uses in the instance rounds, which decide each by the verdict, as
     // where a template's calls are read (D1186.2).
-    let sourcing = sourcing.filter(|_| from_source(program));
+    let sourcing = sourcing.filter(|sourcing| sourcing.appends() || from_source(program));
     let instancing = instancing || sourcing.is_some();
     let opaque = |output: Option<&resolved::Type>| output.is_some_and(resolved::Type::has_opaque);
     let mut pending = program
@@ -658,7 +658,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
             }
         }
         if pending.is_empty() {
-            if added.is_empty() {
+            if added.is_empty() && !std::mem::take(&mut instances.appended) {
                 break;
             }
             continue;
@@ -2179,6 +2179,39 @@ pub trait Sourcing {
     /// crate traits, and `program` the program the use's source is in.
     /// `None` when it stays native.
     fn source(&self, using: &ImportedUse, impls: &[NativeImpl], program: &str) -> Option<Declared>;
+
+    /// Where the program would declare the crate function at `path`, one
+    /// no facade holds (`Import::CrateSource`), which runs from source.
+    fn declared(&self, path: &str) -> Option<Declared> {
+        let _ = path;
+        None
+    }
+
+    /// Whether a reveal may append the pieces the compile needs
+    /// ([`Self::piece`]).
+    fn appends(&self) -> bool {
+        false
+    }
+
+    /// The piece of its crate module's program module that declares what
+    /// `need` runs from source, for `program`, which declares nothing of
+    /// it yet (D1187.3): the source after `program`'s. `None` when it has
+    /// no such piece.
+    fn piece(&self, need: &Need, program: &Program) -> Option<rawr_resolve::append::Piece> {
+        let _ = (need, program);
+        None
+    }
+}
+
+/// What a reveal's round runs from source that no piece of the program
+/// declares yet (`Sourcing::piece`).
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Need {
+    /// A use at type arguments the verdict runs from source.
+    Use(ImportedUse),
+    /// A crate function no facade holds, by its path.
+    Path(ImmutableString),
 }
 
 /// Where the program declares a crate item a use runs from source
@@ -2309,6 +2342,8 @@ struct Deciding<'s> {
     /// each method of a crate type's inherent impl one gives it, by where
     /// it is declared.
     declared: Option<BTreeMap<Declared, rawr_runtime::item::Key>>,
+    /// What the round runs from source that nothing declares yet.
+    needs: BTreeSet<Need>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -2319,6 +2354,7 @@ impl<'s> Deciding<'s> {
             programs: None,
             impls: None,
             declared: None,
+            needs: BTreeSet::new(),
         }
     }
 
@@ -2328,10 +2364,31 @@ impl<'s> Deciding<'s> {
     fn decide(
         &mut self,
         (program, models): (&Program, &Models),
-        natives: &[ImportedUse],
+        (natives, crate_sources): (&[ImportedUse], &[(rawr_runtime::Position, ImmutableString)]),
         sourced: &mut Sourced,
     ) -> bool {
         let mut added = false;
+        // A crate function no facade holds runs from source at every
+        // instance: its call lowers to its piece's declaration, or the
+        // round appends its piece (D1186.2, D1187.3).
+        for (at, path) in crate_sources {
+            if sourced.contains_key(at) {
+                continue;
+            }
+            let Some(place) = self.sourcing.declared(path) else {
+                continue;
+            };
+            let declared = self.declared.get_or_insert_with(|| Declared::all(program));
+            match declared.get(&place) {
+                Some(key) => {
+                    sourced.insert(*at, key.clone());
+                    added = true;
+                }
+                None => {
+                    self.needs.insert(Need::Path(path.clone()));
+                }
+            }
+        }
         for using in natives {
             let at = sourced_at(&using.selector, using.span.start(), using.span.end());
             if sourced.contains_key(&at) {
@@ -2349,11 +2406,16 @@ impl<'s> Deciding<'s> {
                 continue;
             };
             let declared = self.declared.get_or_insert_with(|| Declared::all(program));
-            // A use whose item no round declared yet stays native: the
-            // lowering finds it, and the round grows it.
-            if let Some(key) = declared.get(&place) {
-                sourced.insert(at, key.clone());
-                added = true;
+            // A use whose item nothing declares yet stays native this
+            // round, and the round appends its piece (D1187.3).
+            match declared.get(&place) {
+                Some(key) => {
+                    sourced.insert(at, key.clone());
+                    added = true;
+                }
+                None => {
+                    self.needs.insert(Need::Use(using.clone()));
+                }
             }
         }
         added
@@ -2393,15 +2455,25 @@ fn read_deciding(
         }
         .map_err(rawr_resolve::ImportedFailure::Surface)
     };
-    let found = kept(allocation, &calls)?;
+    let mut found = kept(allocation, &calls)?;
     let Some(deciding) = deciding else {
         return Ok(found);
     };
-    if !deciding.decide((program, models), &found.natives, &mut calls) {
-        return Ok(found);
+    // A reading with more calls lowered to their declarations may meet
+    // more uses, as a call past one the reading failed at: each is
+    // decided in turn (D1187.3).
+    let mut added = false;
+    while deciding.decide(
+        (program, models),
+        (&found.natives, &found.crate_sources),
+        &mut calls,
+    ) {
+        added = true;
+        found = kept(allocation, &calls)?;
     }
-    let found = kept(allocation, &calls)?;
-    sourced.insert(key.clone(), calls);
+    if added {
+        sourced.insert(key.clone(), calls);
+    }
     Ok(found)
 }
 
@@ -2504,6 +2576,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     fall_back_open_literals(&mut parser);
                 }
                 let found = kept::Found {
+                    crate_sources: std::mem::take(&mut parser.crate_sources),
                     templates: called_templates(&parser),
                     calls: take_instance_calls(&mut parser),
                     impl_uses: take_impl_uses(&mut parser),
@@ -2592,6 +2665,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     if read.is_ok() {
                         fall_back_open_literals(&mut parser);
                     }
+                    found.crate_sources = std::mem::take(&mut parser.crate_sources);
                     found.templates = called_templates(&parser);
                     found.calls = take_instance_calls(&mut parser);
                     found.impl_uses = take_impl_uses(&mut parser);
@@ -2824,6 +2898,35 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             });
             !listed && once.insert((template.clone(), names.clone()))
         });
+        // Each piece the round needs joins the program, checked by
+        // rawr-resolve, and the next round reads what it declares
+        // (D1187.3, D1187.4).
+        if let (Some(deciding), Some(sourcing)) = (deciding, sourcing) {
+            for need in &deciding.needs {
+                let Some(piece) = sourcing.piece(need, program) else {
+                    continue;
+                };
+                if program.append_piece(piece).is_ok() {
+                    instances.appended = true;
+                }
+            }
+            if instances.appended {
+                instance_templates(program, instances);
+                let host = Shared::clone(&models.host);
+                let generation = models.runtime.generation();
+                *models = Models::build(engine, program, instances, &host, generation);
+                // An appended generic whose body calls a crate's generic at
+                // its parameters is compiled per instance, as the reveal's
+                // first reading finds of the program's (D629).
+                body_templates(
+                    engine,
+                    (program, instances),
+                    models,
+                    allocation,
+                    readings.as_deref_mut(),
+                )?;
+            }
+        }
         if added.is_empty() {
             return Ok(Vec::new());
         }

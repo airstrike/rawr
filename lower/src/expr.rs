@@ -2483,6 +2483,15 @@ impl<'a> Parser<'a> {
                 // compile, so its source must, with every other such
                 // function the source imports (D1186.2).
                 if binding.target == item::Import::CrateSource {
+                    // The piece the reveal appended for it (D1187.3).
+                    #[cfg(feature = "rust-import")]
+                    if let Some(function) = self.sourced_call(name_span.start()) {
+                        let name = function.definition.name.text.clone();
+                        return self.parse_script_call(name, Some(function), name_span);
+                    }
+                    #[cfg(feature = "rust-import")]
+                    self.crate_sources
+                        .push((name_span.start(), binding.qualified.clone()));
                     let unknown = |binding: &item::Binding| Error::UnknownImport {
                         path: binding.qualified.clone(),
                         reference: binding.name.span,
@@ -2505,6 +2514,20 @@ impl<'a> Parser<'a> {
                     owner,
                 } = binding.target
                 {
+                    // A crate macro the import binds where the crate's
+                    // function of the same name runs from source, as
+                    // iced_widget's `column!` beside `column`: the call is
+                    // the function's, which a piece declares once the
+                    // reveal decides it (D1186.2, D1187.3).
+                    #[cfg(feature = "rust-import")]
+                    if items.iter().all(|item| item.kind().is_macro()) {
+                        if let Some(function) = self.sourced_call(name_span.start()) {
+                            let name = function.definition.name.text.clone();
+                            return self.parse_script_call(name, Some(function), name_span);
+                        }
+                        self.crate_sources
+                            .push((name_span.start(), binding.qualified.clone()));
+                    }
                     let items = value_or_call(macro_or_value(items.into_vec(), false), true)
                         .into_boxed_slice();
                     return self.parse_host_function(items, owner, name_span);

@@ -218,6 +218,10 @@ struct Resolver<'a> {
     editions: Box<[rawr_runtime::edition::Edition]>,
     units: Vec<Unit>,
     entry_source: source::Id,
+    /// The entry package, whose program modules hold crate modules'
+    /// items.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    entry_package: graph::Id,
     /// A host's one in-memory file, which has no extern prelude to bound
     /// its paths ([`Graph::hosted`]).
     hosted: bool,
@@ -401,8 +405,9 @@ pub(crate) fn resolve_captured(
 /// [`resolve_tolerating`] does: the pass fails at its first such failure
 /// and keeps each later one in `others`. A runner's round so finds every
 /// failure its growth settles in one pass, and grows them all at once
-/// (#2698).
-#[cfg(feature = "rust-import")]
+/// (#2698). A native compile resolves through [`resolve_scoped`], which
+/// keeps its scope.
+#[cfg(all(feature = "rust-import", any(test, target_arch = "wasm32")))]
 pub(crate) fn resolve_gathering(
     graph: Graph,
     host: &host::Registry,
@@ -446,7 +451,150 @@ pub(crate) fn resolve_kept(
     resolved
 }
 
+/// [`resolve_gathering`] lent `kept` as the caller holds it, which gives
+/// the compile's scope beside the program: what resolving a piece the
+/// reveal appends needs (D1187.2). Its dense ids reach no kept output.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn resolve_scoped<'a>(
+    graph: Graph,
+    host: &'a host::Registry,
+    native: Option<std::rc::Rc<rawr_resolve::native::Capture>>,
+    kept: Option<&'a RefCell<Resolutions>>,
+    tolerated: &'a dyn Fn(source::Id, &Error, Passing) -> bool,
+    others: &'a RefCell<Vec<Failure>>,
+) -> Result<(Program, Scope<'a>), Failure> {
+    rawr_resolve::steps::next("resolve › declaring units");
+    let mut resolver = Resolver::new(graph, host, native, kept)?;
+    resolver.tolerated = Some((tolerated, others));
+    let program = resolver.resolve_in_place()?;
+    // A piece's resolution is no unit's the next compile reuses.
+    resolver.kept = None;
+    resolver.tolerated = None;
+    resolver.recording = declared::Recording::off();
+    Ok((program, Scope(RefCell::new(resolver))))
+}
+
+/// What a compile keeps of its resolution for the pieces its reveal
+/// appends (D1187.2): the resolver, its tables whole.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) struct Scope<'a>(RefCell<Resolver<'a>>);
+
+/// A crate item's text that joins a compile as a new piece of its crate
+/// module's program module (D1186.3, D1187.3): the module's file with the
+/// item and the module's `use` items at their places, and the glob of the
+/// crate module after them (`crate_source::interpreted::piece`).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) struct PieceText {
+    /// The program module of the crate module.
+    pub(crate) module: ImmutableString,
+    /// What its diagnostics name it by.
+    pub(crate) identity: String,
+    pub(crate) text: String,
+}
+
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+impl Scope<'_> {
+    /// `piece` resolved in its crate module's scope as the source
+    /// `source`, the program's next: what `Program::append_piece` admits.
+    /// `None` when it doesn't parse or resolve, so it publishes nothing.
+    pub(crate) fn piece(
+        &self,
+        engine: &rawr_runtime::Engine,
+        source: source::Id,
+        piece: PieceText,
+    ) -> Option<rawr_resolve::append::Piece> {
+        self.0.borrow_mut().piece(engine, source, piece)
+    }
+}
+
 impl<'a> Resolver<'a> {
+    /// [`Scope::piece`].
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn piece(
+        &mut self,
+        engine: &rawr_runtime::Engine,
+        source: source::Id,
+        piece: PieceText,
+    ) -> Option<rawr_resolve::append::Piece> {
+        let evidence =
+            rawr_runtime::diagnostic::Source::new(piece.identity, piece.text.clone()).ok()?;
+        let parsed = engine.parse_unit(&piece.text).ok()?;
+        let namespace = Namespace::from_parts(self.package.clone(), Box::new([piece.module]));
+        let mut unit = Unit {
+            context: Context {
+                source,
+                package: self.entry_package,
+                namespace: namespace.clone(),
+            },
+            parsed,
+            slots: Vec::new(),
+            blocks: BlockItems::new(),
+        };
+        // Its ids are the program's to give (`Program::append`).
+        let mut next_item = 0;
+        self.declare_unit(&mut unit, &mut next_item).ok()?;
+        let calls = self.unit_qualified_calls(&unit).ok()?;
+        let owners = self.unit_pattern_owners(&unit).ok()?;
+        let Unit {
+            context,
+            parsed,
+            slots,
+            blocks,
+        } = unit;
+        let lexical = parsed.imports().to_vec().into_boxed_slice();
+        let placement = parsed.use_placement();
+        let (map, items, _, statements) = parsed.into_parts();
+        let resolved = self
+            .resolve_unit(&context, items, (&slots, &blocks), BTreeMap::new(), &[])
+            .ok()?;
+        let at = program::source::Id::from_index(source.index());
+        let mut uses = Vec::new();
+        let mut functions = Vec::new();
+        for (shell, slot) in resolved.shells.into_iter().zip(slots.iter().flatten()) {
+            let shell = item::Shell {
+                id: slot.id,
+                ..shell
+            };
+            match shell.kind {
+                item::Kind::Use(_) => uses.push(shell),
+                _ => functions.push(rawr_resolve::append::Fragment::of(shell)),
+            }
+        }
+        // The paths the piece's bodies name through a module, held by its
+        // first function.
+        if let Some(first) = functions.first_mut() {
+            first.qualified_functions = calls.functions;
+            first.qualified_owners = calls.owners;
+            first.qualified_aliases = calls.aliases;
+            first.qualified_rust = calls.rust;
+            first.qualified_traits = calls.traits;
+            first.qualified_pattern_owners = owners;
+        }
+        let edition = self
+            .tables
+            .packages()
+            .iter()
+            .find(|package| package.name() == self.package.as_str())
+            .map(graph::Package::edition)?;
+        Some(rawr_resolve::append::Piece {
+            source: at,
+            map,
+            evidence,
+            edition,
+            namespace,
+            lexical,
+            placement,
+            aliases: resolved
+                .aliases
+                .into_iter()
+                .map(|((_, name), alias)| (name, alias))
+                .collect(),
+            statements,
+            uses,
+            fragments: functions,
+        })
+    }
+
     /// The resolver of `graph`, its units declared and their globs bound,
     /// which records misses against native code in `native`. One that
     /// keeps its resolutions in `kept` reads what the last one kept there,
@@ -605,6 +753,8 @@ impl<'a> Resolver<'a> {
             editions,
             units,
             entry_source,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            entry_package,
             hosted,
             tables: Tables::new(packages, prelude),
             kept,
@@ -705,6 +855,14 @@ impl<'a> Resolver<'a> {
             // (`crate_source`): every module of the crate reaches it.
             if let [module] = context.namespace.modules()
                 && rawr_runtime::naming::is_name(module)
+                && self
+                    .tables
+                    .declaration(&Address {
+                        package: context.namespace.package().clone(),
+                        modules: Box::default(),
+                        name: module.clone(),
+                    })
+                    .is_none()
             {
                 let root =
                     Namespace::from_parts(context.namespace.package().clone(), Box::default());
@@ -1438,6 +1596,12 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve(mut self) -> Result<Program, Failure> {
+        self.resolve_in_place()
+    }
+
+    /// [`Self::resolve`], keeping the resolver's tables, which the
+    /// compile's scope resolves pieces against (D1187.2).
+    fn resolve_in_place(&mut self) -> Result<Program, Failure> {
         rawr_resolve::steps::next("resolve › validating exports");
         rawr_resolve::std_trait::begin();
         self.validate_restrictions()?;

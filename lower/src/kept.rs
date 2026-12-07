@@ -662,6 +662,11 @@ pub(super) struct Found {
     /// The native uses that generic read reached.
     #[serde(default)]
     pub(super) ahead: Vec<ImportedUse>,
+    /// Each call of a crate function no facade holds that the body
+    /// makes, by where it starts, with the function's path
+    /// (`Import::CrateSource`): the verdict runs it from source.
+    #[serde(default)]
+    pub(super) crate_sources: Vec<(rawr_runtime::Position, ImmutableString)>,
     /// The native uses a body makes at type arguments, which the reveal
     /// decides each by the verdict (D1186.2).
     #[serde(default)]
@@ -2981,6 +2986,9 @@ pub(super) fn interface(
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp {
     generation: rawr_runtime::program::GenerationId,
+    /// How many sources the program holds: a piece a round appended is
+    /// one more (D1187.3).
+    sources: usize,
     templates: usize,
     impls: usize,
     revealed: usize,
@@ -3024,6 +3032,7 @@ impl Stamp {
         };
         Self {
             generation: models.runtime.generation(),
+            sources: program.source().len(),
             templates: models.instances.templates.len(),
             impls: models.instances.impls.len(),
             revealed: models.revealed,

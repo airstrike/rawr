@@ -9,6 +9,7 @@
 //! use at type arguments, so a program with no crate generics starts as
 //! it would without it.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -252,6 +253,9 @@ pub(crate) fn indexes() -> Option<PathBuf> {
 /// The crates' indexes are read once, the first time a verdict turns on
 /// a use's source form.
 pub(crate) struct Boundary<'a> {
+    /// What resolves a piece the reveal appends, as the source it is
+    /// given (D1187.2): none where the compile keeps no scope.
+    pieces: Option<&'a Pieces<'a>>,
     program: &'a Program,
     store: &'a dyn Fn() -> Option<PathBuf>,
     coverage: verdict::Coverage<'a>,
@@ -267,6 +271,7 @@ impl<'a> Boundary<'a> {
         registry: &'a rawr_runtime::host::Registry,
     ) -> Self {
         Self {
+            pieces: None,
             program,
             store,
             coverage,
@@ -274,7 +279,37 @@ impl<'a> Boundary<'a> {
             configuration: std::cell::OnceCell::new(),
         }
     }
+
+    /// This boundary, appending each piece the reveal needs through
+    /// `pieces` (D1187.3).
+    pub(crate) fn with_pieces(self, pieces: &'a Pieces<'a>) -> Self {
+        Self {
+            pieces: Some(pieces),
+            ..self
+        }
+    }
+
+    /// The configuration of the program's crates, read once.
+    fn configuration(&self) -> Option<&Configuration> {
+        self.configuration
+            .get_or_init(|| self.program.configuration((self.store)()))
+            .as_ref()
+    }
+
+    /// The crate function `path` names, from the program's root, when it
+    /// runs from source and a piece may declare it: a generic one of no
+    /// impl.
+    fn source_function(&self, path: &[String], namespace: Namespace) -> Option<Rc<Fetched>> {
+        self.configuration()?.item(path, namespace).filter(|item| {
+            item.from_source && item.impl_.is_none() && item.kind == super::index::package::Kind::Fn
+        })
+    }
 }
+
+/// What resolves a piece of a crate module's program module as the source
+/// it is given (`resolution::Scope::piece`).
+pub(crate) type Pieces<'a> = dyn Fn(crate::source::Id, crate::resolution::PieceText) -> Option<rawr_resolve::append::Piece>
+    + 'a;
 
 impl rawr_lower::Sourcing for Boundary<'_> {
     fn source(
@@ -322,6 +357,192 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             }
         })
     }
+
+    fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
+        let path = path.split("::").map(String::from).collect::<Vec<_>>();
+        let item = self.source_function(&path, Namespace::Value)?;
+        let configuration = self.configuration()?;
+        Some(rawr_lower::Declared::Function {
+            module: rawr_runtime::naming::name(&configuration.module_path(&item, &path)),
+            name: item.canonical.name.as_str().into(),
+        })
+    }
+
+    fn appends(&self) -> bool {
+        self.pieces.is_some()
+    }
+
+    fn piece(
+        &self,
+        need: &rawr_lower::Need,
+        program: &rawr_resolve::Program,
+    ) -> Option<rawr_resolve::append::Piece> {
+        let pieces = self.pieces?;
+        let (path, namespace) = match need {
+            rawr_lower::Need::Use(using) => (item_path(using), namespace(&using.selector)),
+            rawr_lower::Need::Path(path) => (
+                path.split("::").map(String::from).collect(),
+                Namespace::Value,
+            ),
+        };
+        let item = self.source_function(&path, namespace)?;
+        let configuration = self.configuration()?;
+        let text = configuration.text(&item)?;
+        let module = configuration.module_path(&item, &path);
+        let declares = Closure::of(&text, &item.canonical.name, |sibling| {
+            let at = format!("{}::{}", module.join("::"), sibling.name);
+            match sibling.kind {
+                Sibling::Function => {
+                    !holds_value(&at, self.registry)
+                        && !declares_function(program, &module, sibling.name)
+                }
+                Sibling::Type => !resident_type(&at, self.registry),
+            }
+        });
+        let declares = match declares {
+            Closure::Functions(declares) => declares,
+            Closure::Type(name) => {
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    eprintln!(
+                        "rawr: `{}` names `{name}`, a type of its module the running build \
+                         doesn't hold, which no piece declares: a round opens its module",
+                        path.join("::")
+                    );
+                }
+                return None;
+            }
+        };
+        let piece = piece(&text, &module, &declares);
+        pieces(
+            crate::source::Id::from_index(program.source().len()),
+            crate::resolution::PieceText {
+                module: rawr_runtime::naming::name(&module),
+                identity: format!("{}#{}", item.file.display(), item.canonical.name),
+                text: piece,
+            },
+        )
+    }
+}
+
+/// The piece of the crate module at `module` that declares its functions
+/// `declares` (D1186.3, D1187.3): its file `text` with only those, its
+/// `use` items and its macros at their places, and the glob of the crate
+/// module after them, as a module opened for those items alone holds them
+/// in a runner, which binds no concrete item.
+fn piece(text: &str, module: &[String], declares: &BTreeSet<&str>) -> String {
+    super::generic::text(
+        text,
+        Some(module),
+        None,
+        super::generic::Bindings::Left,
+        &[],
+        &|asked| matches!(asked, super::generic::Asked::Item(item) if declares.contains(item)),
+        &|_| false,
+        &super::bound::Instances::new(),
+    )
+    .0
+}
+
+/// What a piece of a crate module declares for one of its functions
+/// (D1187.3): the function, and in turn each function of its module a
+/// body of theirs names that the piece must hold, as a round's `closed`
+/// includes a seed's unheld callees. A bare call of such a sibling would
+/// otherwise resolve through the module's glob to what the build holds
+/// there, as a crate macro of the same name.
+enum Closure<'t> {
+    Functions(BTreeSet<&'t str>),
+    /// A type of the module a body or signature names that the piece must
+    /// hold, which no piece declares (D1187.5): a round opens the module.
+    Type(&'t str),
+}
+
+/// An item of a piece's crate module a function of the piece names.
+struct Named<'t> {
+    name: &'t str,
+    kind: Sibling,
+}
+
+#[derive(Clone, Copy)]
+enum Sibling {
+    Function,
+    Type,
+}
+
+impl<'t> Closure<'t> {
+    /// The closure of the function `name` of the crate module whose file
+    /// is `text`, following each sibling `needs` says the piece must hold.
+    /// A word that names a sibling is followed wherever it is written, so
+    /// the closure errs toward holding more, never less.
+    fn of(text: &'t str, name: &'t str, needs: impl Fn(Named<'t>) -> bool) -> Self {
+        use rawr_resolve::project::polyglot::{module_items, placed, Token};
+        let tokens = placed(text);
+        let items = module_items(text, &tokens);
+        let mut declares = BTreeSet::from([name]);
+        let mut pending = vec![name];
+        while let Some(caller) = pending.pop() {
+            let Some(body) = items
+                .iter()
+                .find(|item| item.keyword == "fn" && item.name == Some(caller))
+                .map(|item| item.bytes.clone())
+            else {
+                continue;
+            };
+            let words = tokens.iter().filter_map(|(token, at)| match token {
+                Token::Ident(word, _) if body.contains(at) => Some(*word),
+                _ => None,
+            });
+            for word in words {
+                if declares.contains(word) {
+                    continue;
+                }
+                let Some(kind) = items
+                    .iter()
+                    .filter(|item| item.name == Some(word))
+                    .find_map(|item| match item.keyword {
+                        "fn" => Some(Sibling::Function),
+                        "struct" | "enum" | "union" | "type" => Some(Sibling::Type),
+                        _ => None,
+                    })
+                else {
+                    continue;
+                };
+                if !needs(Named { name: word, kind }) {
+                    continue;
+                }
+                match kind {
+                    Sibling::Function => {
+                        declares.insert(word);
+                        pending.push(word);
+                    }
+                    Sibling::Type => return Self::Type(word),
+                }
+            }
+        }
+        Self::Functions(declares)
+    }
+}
+
+/// Whether `registry`, the build's, holds a value at `path`, a function a
+/// facade declares: a crate macro of the same name is no such value.
+fn holds_value(path: &str, registry: &rawr_runtime::host::Registry) -> bool {
+    matches!(
+        registry.entry(path),
+        Some(rawr_runtime::host::Entry::Item(items) | rawr_runtime::host::Entry::ModuleItem(items))
+            if items.iter().any(|item| !item.kind().is_macro())
+    )
+}
+
+/// Whether `program` declares the function `name` in the program module of
+/// the crate module at `module`, as an opened module or an earlier piece
+/// does.
+fn declares_function(program: &rawr_resolve::Program, module: &[String], name: &str) -> bool {
+    let module = rawr_runtime::naming::name(module);
+    program.items().iter().any(|shell| {
+        matches!(shell.kind, rawr_resolve::item::Kind::Function(_))
+            && shell.key.as_ref().is_some_and(|key| {
+                key.name() == name && matches!(key.modules(), [declared] if *declared == *module)
+            })
+    })
 }
 
 /// Each of `called`, the program's paths to the crate functions its own

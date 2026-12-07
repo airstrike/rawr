@@ -131,6 +131,29 @@ impl Source {
         self.maps[self.entry.index()].text()
     }
 
+    /// These sources with `map` joined as a new source, whose diagnostics
+    /// are `evidence`: its id is the next index. The table keeps its
+    /// identity, so a key an earlier source issued still resolves in it.
+    #[must_use]
+    pub fn appended(&self, map: source::Map, evidence: diagnostic::Source) -> (Self, Id) {
+        let id = Id(self.maps.len());
+        let mut maps = self.maps.to_vec();
+        maps.push(map);
+        let mut sources = self.table.0.sources.to_vec();
+        sources.push(evidence);
+        let table = Table(Shared::new(TableData {
+            id: self.table.0.id,
+            sources: sources.into_boxed_slice(),
+        }));
+        let appended = Self {
+            entry: self.entry,
+            maps: maps.into_boxed_slice(),
+            table,
+            aggregate: self.aggregate,
+        };
+        (appended, id)
+    }
+
     pub fn text_at(&self, id: Id) -> &str {
         self.maps[id.index()].text()
     }
@@ -139,6 +162,16 @@ impl Source {
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub fn identity_at(&self, id: Id) -> &str {
         self.table.0.sources[id.index()].identity()
+    }
+
+    /// How many sources there are.
+    pub fn len(&self) -> usize {
+        self.maps.len()
+    }
+
+    /// Whether there is no source.
+    pub fn is_empty(&self) -> bool {
+        self.maps.is_empty()
     }
 
     /// Each source's text.

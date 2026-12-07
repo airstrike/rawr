@@ -753,7 +753,10 @@ impl<'a> Parser<'a> {
     /// reveal's reading's own (`Parser::sourced`), else the lowered body's
     /// in the instance tables (`Instances::sourced`).
     #[cfg(feature = "rust-import")]
-    fn sourced_call(&self, at: rawr_runtime::Position) -> Option<super::models::ScriptFunction> {
+    pub(super) fn sourced_call(
+        &self,
+        at: rawr_runtime::Position,
+    ) -> Option<super::models::ScriptFunction> {
         let declaration = self.sourced_declaration(at)?;
         self.models.function_by_key(declaration).cloned()
     }

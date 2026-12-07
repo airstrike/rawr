@@ -23,6 +23,10 @@ pub type InstanceTraitBound = (resolved::Type, ImmutableString, Box<[resolved::T
 
 #[derive(Clone, Debug, Default)]
 pub struct Instances {
+    /// Whether the round that just ended appended a piece of a crate
+    /// module (`Sourcing::piece`, D1187.3): the next reads what it holds.
+    #[cfg(feature = "rust-import")]
+    pub appended: bool,
     /// Each template's instances: the name of the type each generic
     /// parameter takes, in order, and the instance's item key.
     pub templates: BTreeMap<rawr_runtime::item::Key, Vec<Instance>>,

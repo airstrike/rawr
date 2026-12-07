@@ -413,84 +413,113 @@ fn lower<A: host::ImportAllocation, T>(
             false
         };
     let others = std::cell::RefCell::new(Vec::new());
-    let program = expanded
-        .and_then(|()| {
-            // A compile lent a cache reuses each unit's resolution an
-            // earlier compile kept there while what it reads is as it was
-            // (#1876).
-            crate::resolution::resolve_gathering(
-                graph,
-                engine.host_registry(),
-                native.clone(),
-                cache
-                    .as_deref_mut()
-                    .map(crate::import::resident::Cache::resolutions),
-                &goes_past,
-                &others,
-            )
-        })
-        .map_err(|failure| {
-            // A crate derive whose item changed, or a crate macro's
-            // call an edit made, is expanded by preparation, as a
-            // native miss is answered (#593, #1125).
-            let missed = matches!(
-                failure.error,
-                rawr_resolve::Error::ExpansionRequired { .. }
-                    | rawr_resolve::Error::MacroExpansionRequired { .. }
-            ) || native.matches(
-                rawr_runtime::program::source::Id::from_index(failure.primary.index()),
+    // A compile lent a cache reuses each unit's resolution an earlier
+    // compile kept there while what it reads is as it was (#1876).
+    #[cfg(not(target_arch = "wasm32"))]
+    let kept = cache.as_deref_mut().map(|cache| {
+        std::cell::RefCell::new(std::mem::take(crate::import::resident::Cache::resolutions(
+            cache,
+        )))
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let resolved = expanded.and_then(|()| {
+        crate::resolution::resolve_scoped(
+            graph,
+            engine.host_registry(),
+            Some(native.clone()),
+            kept.as_ref(),
+            &goes_past,
+            &others,
+        )
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    if let (Some(cache), Some(kept)) = (cache.as_deref_mut(), &kept) {
+        let resolutions = crate::import::resident::Cache::resolutions(cache);
+        *resolutions = kept.take();
+        resolutions.said();
+    }
+    // The compile's scope, which resolves each piece its reveal appends
+    // (D1187.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    let (program, scope) = match resolved {
+        Ok((program, scope)) => (Ok(program), Some(scope)),
+        Err(failure) => (Err(failure), None),
+    };
+    #[cfg(target_arch = "wasm32")]
+    let program = expanded.and_then(|()| {
+        crate::resolution::resolve_gathering(
+            graph,
+            engine.host_registry(),
+            native.clone(),
+            cache
+                .as_deref_mut()
+                .map(crate::import::resident::Cache::resolutions),
+            &goes_past,
+            &others,
+        )
+    });
+    let program = program.map_err(|failure| {
+        // A crate derive whose item changed, or a crate macro's
+        // call an edit made, is expanded by preparation, as a
+        // native miss is answered (#593, #1125).
+        let missed = matches!(
+            failure.error,
+            rawr_resolve::Error::ExpansionRequired { .. }
+                | rawr_resolve::Error::MacroExpansionRequired { .. }
+        ) || native.matches(
+            rawr_runtime::program::source::Id::from_index(failure.primary.index()),
+            &failure.error,
+        ) || unheld_import(
+            &native,
+            engine.host_registry(),
+            rawr_runtime::program::source::Id::from_index(failure.primary.index()),
+            &failure.error,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let missed = missed
+            || crate::import::refusable(
+                bindings.as_ref(),
+                &sources,
+                failure.primary.index(),
                 &failure.error,
-            ) || unheld_import(
-                &native,
-                engine.host_registry(),
-                rawr_runtime::program::source::Id::from_index(failure.primary.index()),
+            )
+            || crate::import::settled_by_check(
+                bindings.as_ref(),
+                failure.primary.index(),
                 &failure.error,
             );
-            #[cfg(not(target_arch = "wasm32"))]
-            let missed = missed
-                || crate::import::refusable(
-                    bindings.as_ref(),
-                    &sources,
-                    failure.primary.index(),
-                    &failure.error,
-                )
-                || crate::import::settled_by_check(
-                    bindings.as_ref(),
-                    failure.primary.index(),
-                    &failure.error,
-                );
-            // The pass's failure and each it went on past grow what runs
-            // from source together, in one round.
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some((records, text, count)) = settled_all(
-                std::iter::once(&failure).chain(others.borrow().iter()),
-                |failure| {
-                    let source = failure.primary.index();
-                    (growable(bindings.as_ref(), source, &failure.error)
-                        || unreached(&read, &sources, source, &failure.error))
-                    .then(|| settle(&read, &sources, source, &failure.error))
-                    .flatten()
-                },
-            ) {
-                return Error::Grew {
-                    records,
-                    text,
-                    count,
-                };
-            }
-            let resident = native
-                .resident(
-                    rawr_runtime::program::source::Id::from_index(failure.primary.index()),
-                    &failure.error,
-                )
-                .map(|used| resident_miss(used, &failure.error));
-            let error = crate::Error::resolution(sources.clone(), failure);
-            match resident {
-                Some(what) => Error::ResidentMiss { error, what },
-                None if missed => Error::NativeMiss(error),
-                None => Error::Source(error),
-            }
-        })?;
+        // The pass's failure and each it went on past grow what runs
+        // from source together, in one round.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((records, text, count)) = settled_all(
+            std::iter::once(&failure).chain(others.borrow().iter()),
+            |failure| {
+                let source = failure.primary.index();
+                (growable(bindings.as_ref(), source, &failure.error)
+                    || unreached(&read, &sources, source, &failure.error))
+                .then(|| settle(&read, &sources, source, &failure.error))
+                .flatten()
+            },
+        ) {
+            return Error::Grew {
+                records,
+                text,
+                count,
+            };
+        }
+        let resident = native
+            .resident(
+                rawr_runtime::program::source::Id::from_index(failure.primary.index()),
+                &failure.error,
+            )
+            .map(|used| resident_miss(used, &failure.error));
+        let error = crate::Error::resolution(sources.clone(), failure);
+        match resident {
+            Some(what) => Error::ResidentMiss { error, what },
+            None if missed => Error::NativeMiss(error),
+            None => Error::Source(error),
+        }
+    })?;
     // A failure at a crate item in a crate module run from source, which
     // the check settles (`settled_by_check`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -514,6 +543,14 @@ fn lower<A: host::ImportAllocation, T>(
                 engine.host_registry(),
             )
         });
+    #[cfg(not(target_arch = "wasm32"))]
+    let pieces = |source, piece| {
+        scope
+            .as_ref()
+            .and_then(|scope| scope.piece(engine, source, piece))
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let boundary = boundary.map(|boundary| boundary.with_pieces(&pieces));
     #[cfg(not(target_arch = "wasm32"))]
     let sourcing = boundary
         .as_ref()
