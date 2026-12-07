@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "rawr"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "document-features",
  "image-webp",
@@ -4525,14 +4525,14 @@ dependencies = [
 
 [[package]]
 name = "rawr-canonical"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "thiserror 2.0.19",
 ]
 
 [[package]]
 name = "rawr-cli"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "anstream",
  "nix 0.27.1",
@@ -4550,7 +4550,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-directory"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "libc",
  "thiserror 2.0.19",
@@ -4558,7 +4558,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-gui"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "iced",
  "iced_lucide",
@@ -4570,14 +4570,14 @@ dependencies = [
 
 [[package]]
 name = "rawr-host-sources"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "rawr-hot"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -4585,7 +4585,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-identity"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "serde",
  "sha2",
@@ -4593,7 +4593,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-import"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "anstream",
  "fd-lock",
@@ -4631,7 +4631,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-import-cli"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "nix 0.27.1",
  "rawr",
@@ -4652,7 +4652,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-import-driver"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "libc",
  "rmp-serde",
@@ -4664,7 +4664,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-import-generate"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "rawr-identity",
  "rawr-import",
@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-import-model"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "memchr",
  "rawr-identity",
@@ -4694,7 +4694,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-import-vocabulary"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "rawr-identity",
  "rawr-std-table",
@@ -4706,7 +4706,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-location"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "rawr-toml-edit",
  "serde",
@@ -4727,7 +4727,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-lower"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "ahash",
  "rawr-identity",
@@ -4743,7 +4743,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-macros"
-version = "0.5.24"
+version = "0.5.25"
 
 [[package]]
 name = "rawr-notify"
@@ -4771,7 +4771,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-package"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "ahash",
  "futures-core",
@@ -4794,7 +4794,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-play"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "aes",
  "base64",
@@ -4818,11 +4818,11 @@ dependencies = [
 
 [[package]]
 name = "rawr-reload"
-version = "0.5.24"
+version = "0.5.25"
 
 [[package]]
 name = "rawr-resolve"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "rawr-identity",
  "rawr-import-vocabulary",
@@ -4834,7 +4834,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-runtime"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "ahash",
  "annotate-snippets",
@@ -4870,11 +4870,11 @@ version = "0.1.0"
 
 [[package]]
 name = "rawr-std-table"
-version = "0.5.24"
+version = "0.5.25"
 
 [[package]]
 name = "rawr-toml"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "serde_json",
  "thiserror 2.0.19",
@@ -4897,7 +4897,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-tui"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "ab_glyph",
  "crossterm",
@@ -4909,7 +4909,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-watch"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "rawr",
  "rawr-import-model",
@@ -4922,7 +4922,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-web"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
@@ -4937,7 +4937,7 @@ dependencies = [
 
 [[package]]
 name = "rawr_codegen"
-version = "0.5.24"
+version = "0.5.25"
 dependencies = [
  "proc-macro2",
  "quote",

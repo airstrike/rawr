@@ -1,7 +1,7 @@
 {
   "$schema": "schema/gantt.schema.json",
   "updated": "2026-12-06",
-  "version": "0.5.24",
+  "version": "0.5.25",
   "examples": {
     "running": 55,
     "total": 56,

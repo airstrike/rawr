@@ -1,7 +1,7 @@
 {
   "repo": "airstrike/rawr",
   "updated": "2026-12-06",
-  "version": "0.5.24",
+  "version": "0.5.25",
   "examples": {
     "running": 55,
     "total": 56,
@@ -9,16 +9,18 @@
   },
   "changelog": {
     "intro": ["Each merge to main bumps the patch version. A minor version marks a milestone."],
-    "unreleased": {
-      "notes": ["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],
-      "entries": [
-        {"text":"The commit hook lints only the packages a commit can affect, so a one-file commit's Clippy takes 9-14 s instead of 16-20 s.","issues":[2707]},
-        {"text":"rawr is five crates (rawr-runtime, rawr-resolve, rawr-lower, rawr-package and rawr) plus two leaf crates, and generated runners name them directly. An edit rebuilds its own crate and those above it, and a runner's runtime rebuild on a development machine is incremental.","issues":[2709,2708]},
-        {"text":"rawr-import is four crates and the driver's package: a pipeline edit no longer makes a new host or rebuilds a runner's runtime, a pipeline edit's local install takes about 12 s and a generator edit's about 10 s, and a generator edit made without a version bump still gives runners new keys.","issues":[2710]},
-        {"text":"A project whose Rust side can't be laid out (a file error, an island refusal, a Rust module with no package) now reports that error and keeps its remembered crate demand, instead of discarding the demand first.","issues":[2718]}
-      ]
-    },
+    "unreleased": {"notes":["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],"entries":[]},
     "releases": [
+      {
+        "version": "0.5.25",
+        "date": "2026-12-06",
+        "entries": [
+          {"text":"The commit hook lints only the packages a commit can affect, so a one-file commit's Clippy takes 9-14 s instead of 16-20 s.","issues":[2707]},
+          {"text":"rawr is five crates (rawr-runtime, rawr-resolve, rawr-lower, rawr-package and rawr) plus two leaf crates, and generated runners name them directly. An edit rebuilds its own crate and those above it, and a runner's runtime rebuild on a development machine is incremental.","issues":[2709,2708]},
+          {"text":"rawr-import is four crates and the driver's package: a pipeline edit no longer makes a new host or rebuilds a runner's runtime, a pipeline edit's local install takes about 12 s and a generator edit's about 10 s, and a generator edit made without a version bump still gives runners new keys.","issues":[2710]},
+          {"text":"A project whose Rust side can't be laid out (a file error, an island refusal, a Rust module with no package) now reports that error and keeps its remembered crate demand, instead of discarding the demand first.","issues":[2718]}
+        ]
+      },
       {
         "version": "0.5.24",
         "date": "2026-11-27",
@@ -6633,10 +6635,10 @@
     {"issue":2704,"title":"Rename \"facade\": a crate's facade is its API, and each record in it an interface","state":"open","category":"Health"},
     {"issue":2705,"title":"A retained build output the node store can't open fails the start instead of rebuilding the unit","state":"open","category":"Shared dependency cache (D607)"},
     {"issue":2706,"title":"`rawr run` prints a blank line while the dependency build finishes","state":"open","category":"Health"},
-    {"issue":2707,"title":"The commit hook lints the whole workspace and audits on every commit","state":"closed","category":"Health"},
-    {"issue":2708,"title":"Every edit to rawr's sources recompiles rawr-import","state":"closed","category":"Health"},
-    {"issue":2709,"title":"Split rawr's 480k-line library into layered crates","state":"closed","category":"Health"},
-    {"issue":2710,"title":"Split rawr-import into layered crates","state":"closed","category":"Health"},
+    {"issue":2707,"title":"The commit hook lints the whole workspace and audits on every commit","state":"closed","category":"Health","release":"0.5.25"},
+    {"issue":2708,"title":"Every edit to rawr's sources recompiles rawr-import","state":"closed","category":"Health","release":"0.5.25"},
+    {"issue":2709,"title":"Split rawr's 480k-line library into layered crates","state":"closed","category":"Health","release":"0.5.25"},
+    {"issue":2710,"title":"Split rawr-import into layered crates","state":"closed","category":"Health","release":"0.5.25"},
     {"issue":2711,"title":"A rawr-lower edit still rebuilds the local install in 44-49 s","state":"open","category":"Health"},
     {"issue":2712,"title":"rawr-import's library tests that fail at the split's base","state":"open","category":"Health"},
     {"issue":2713,"title":"rawr-import's integration tests that fail at the split's base","state":"open","category":"Health"},
@@ -6644,7 +6646,7 @@
     {"issue":2715,"title":"rawr-package with rust-import and rawr-import's pipeline don't build for wasm32","state":"open","category":"Platforms"},
     {"issue":2716,"title":"Style debt the crate splits left","state":"closed","category":"Health"},
     {"issue":2717,"title":"The driver doesn't build on nightlies in its window after the pin","state":"open","category":"Importer"},
-    {"issue":2718,"title":"Keep a project's remembered crate demand when its Rust side fails to lay out","state":"open","category":"Importer"},
+    {"issue":2718,"title":"Keep a project's remembered crate demand when its Rust side fails to lay out","state":"closed","category":"Importer","release":"0.5.25"},
     {"issue":2719,"title":"rawr-package's hidden items that other crates call","state":"open","category":"Health"},
     {"issue":2720,"title":"The event-mapper projection format nothing produces","state":"open","category":"Health"}
   ],
