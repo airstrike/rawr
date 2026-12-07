@@ -202,6 +202,81 @@ pub(crate) fn of_uses(
     decided
 }
 
+/// The store of the crates' indexes the owner's checks keep, which the
+/// owner names as it spawns the runner. With none, a runner reads them
+/// from the crates' sources.
+pub(crate) fn indexes() -> Option<PathBuf> {
+    std::env::var_os("RAWR_CRATE_INDEXES").map(PathBuf::from)
+}
+
+/// The verdict a compile's reveal asks of each crate generic use a body
+/// makes at type arguments (D1186.1, D1186.2), against the build the
+/// compile is for: `coverage`, with `registry` saying which types are
+/// resident. A use it runs from source lowers to the program module of
+/// the crate module that declares its item; every other stays native.
+/// The crates' indexes are read once, the first time a verdict turns on
+/// a use's source form.
+pub(crate) struct Boundary<'a> {
+    program: &'a Program,
+    store: &'a dyn Fn() -> Option<PathBuf>,
+    coverage: verdict::Coverage<'a>,
+    registry: &'a rawr_runtime::host::Registry,
+    configuration: std::cell::OnceCell<Option<Configuration>>,
+}
+
+impl<'a> Boundary<'a> {
+    pub(crate) fn new(
+        program: &'a Program,
+        store: &'a dyn Fn() -> Option<PathBuf>,
+        coverage: verdict::Coverage<'a>,
+        registry: &'a rawr_runtime::host::Registry,
+    ) -> Self {
+        Self {
+            program,
+            store,
+            coverage,
+            registry,
+            configuration: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+impl rawr_lower::Sourcing for Boundary<'_> {
+    fn source(
+        &self,
+        using: &ImportedUse,
+        impls: &[rawr_lower::NativeImpl],
+        program: &str,
+    ) -> Option<(ImmutableString, ImmutableString)> {
+        let crossing =
+            |using: &ImportedUse| crate::import::crossing_impls(&using.types, impls, program);
+        let resident = |using: &ImportedUse| resident(using, self.registry);
+        let build = verdict::Build::new(self.coverage, &crossing, &resident);
+        let path = item_path(using);
+        let mut item = None;
+        let verdict = verdict::of(using, &build, || {
+            item = self
+                .configuration
+                .get_or_init(|| self.program.configuration((self.store)()))
+                .as_ref()
+                .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
+            item.as_ref().is_some_and(|item| item.from_source)
+        });
+        // A member of an impl runs from source through its owner, never
+        // as a function of its module.
+        let item = item.filter(|item| item.impl_.is_none())?;
+        if !matches!(verdict, verdict::Verdict::Source(_)) {
+            return None;
+        }
+        let configuration = self.configuration.get()?.as_ref()?;
+        let module = configuration.module_path(&item, &path);
+        Some((
+            rawr_runtime::naming::name(&module),
+            item.canonical.name.as_str().into(),
+        ))
+    }
+}
+
 /// Each of `called`, the program's paths to the crate functions its own
 /// items call, that a check would run from source at the program's types,
 /// with the module the program reaches it by and its seed: a generic

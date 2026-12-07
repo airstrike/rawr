@@ -258,12 +258,18 @@ impl Executable {
     /// Consume one resolved program into executable support and its
     /// native-use evidence. A compile lent `kept`, a runner's lowerings,
     /// reuses what they hold and keeps what it lowers in them, lent to a
-    /// compile against `carrier`, its native carrier's identity.
+    /// compile against `carrier`, its native carrier's identity. Each
+    /// crate generic use a body makes at type arguments is decided by
+    /// `sourcing`, the verdict against the build the compile is for
+    /// (D1186.2).
     #[cfg(feature = "rust-import")]
     pub(crate) fn from_package_with_uses<A: host::ImportAllocation>(
         engine: &Engine,
-        kept: Option<&mut rawr_lower::Lowerings>,
-        carrier: Option<[u8; 32]>,
+        (kept, carrier, sourcing): (
+            Option<&mut rawr_lower::Lowerings>,
+            Option<[u8; 32]>,
+            Option<&dyn rawr_lower::Sourcing>,
+        ),
         program: rawr_resolve::Program,
         allocation: &mut A,
         scope: Option<&Scope>,
@@ -271,12 +277,13 @@ impl Executable {
     ) -> Result<(Self, rawr_lower::ImportedOutput), rawr_resolve::ImportedFailure> {
         let mut kept = kept.map(|kept| kept.lend(carrier));
         rawr_resolve::steps::next("lower › reveal");
-        let revealed = rawr_lower::Revealed::new(
+        let revealed = rawr_lower::Revealed::sourcing(
             engine,
             program,
             &engine.host_registry().share(),
             allocation,
             kept.as_deref_mut(),
+            sourcing,
         )?;
         rawr_resolve::steps::next("lower › taking the reveal");
         let owner = allocation.support_owner();

@@ -310,6 +310,14 @@ impl<'a> Parser<'a> {
         owner: Option<rawr_runtime::host::facade::Dependency>,
         name_span: Span,
     ) -> Result<ParsedExpr, Error> {
+        // A call the verdict runs from source lowers to the program's
+        // declaration of its item; every other call of it stays native
+        // (D1186.2).
+        #[cfg(feature = "rust-import")]
+        if let Some(function) = self.sourced_call(name_span.start()) {
+            let name = function.definition.name.text.clone();
+            return self.parse_script_call(name, Some(function), name_span);
+        }
         // A call names the function where a macro has the same path, as
         // iced's `text` and `text!` do; `text![..]` names the macro.
         let callable = |item: &rawr_runtime::host::item::Definition| {
@@ -738,6 +746,19 @@ impl<'a> Parser<'a> {
             evaluation: item.evaluation(),
         }
         .retain_origin())
+    }
+
+    /// The program's declaration of a crate item the call that starts at
+    /// `at` lowers to, when the verdict runs the call from source: the
+    /// reveal's reading's own (`Parser::sourced`), else the lowered body's
+    /// in the instance tables (`Instances::sourced`).
+    #[cfg(feature = "rust-import")]
+    fn sourced_call(&self, at: rawr_runtime::Position) -> Option<super::models::ScriptFunction> {
+        let declaration = self.sourced.get(&at).or_else(|| {
+            let caller = self.callable.as_ref()?;
+            self.models.instances.sourced.get(caller)?.get(&at)
+        })?;
+        self.models.function_by_key(declaration).cloned()
     }
 
     pub(super) fn parse_host_function_or_item(

@@ -559,13 +559,36 @@ impl super::Compiler<'_> {
         if let Some(kept) = kept.as_deref_mut() {
             kept.named().append(&mut named);
         }
+        // The check decides each crate use at type arguments against the
+        // native generation plan it builds, as a runner decides it against
+        // its carrier (D1186.1, D1186.2).
+        #[cfg(not(target_arch = "wasm32"))]
+        let store = || crate_indexes.and_then(|find| find());
+        #[cfg(not(target_arch = "wasm32"))]
+        let boundary = crate_program.as_ref().map(|crate_program| {
+            super::crate_source::interpreted::Boundary::new(
+                crate_program,
+                &store,
+                super::crate_source::verdict::Coverage::Plan,
+                &registry,
+            )
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let sourcing = boundary
+            .as_ref()
+            .map(|boundary| boundary as &dyn rawr_lower::Sourcing);
+        #[cfg(target_arch = "wasm32")]
+        let sourcing = None;
         let (revealed, symbolic) = match lower_imported(
             self.engine(),
             program,
             &registry,
             &mut runner::account::Contract::new(&mut allocation),
-            kept.map(Kept::lowerings),
-            self.native().map(|native| *native.carrier().identity()),
+            (
+                kept.map(Kept::lowerings),
+                self.native().map(|native| *native.carrier().identity()),
+                sourcing,
+            ),
             &|miss| refuses(contract, miss, &paths),
         ) {
             Ok(lowered) => match unresolved_uses(&sources, &unresolved) {
@@ -7209,19 +7232,29 @@ fn collect_modules(
 
 /// `program` with its opaque outputs revealed, and the native uses its
 /// bodies make, reusing and keeping lowerings in `kept`, lent to a compile
-/// against `carrier`, its native carrier's identity.
+/// against `carrier`, its native carrier's identity, each crate use at type
+/// arguments decided by `sourcing` (D1186.2).
 fn lower_imported<A: host::ImportAllocation>(
     engine: &rawr_runtime::Engine,
     program: rawr_resolve::Program,
     host: &rawr_runtime::Shared<host::Registry>,
     allocation: &mut A,
-    kept: Option<&mut rawr_lower::Lowerings>,
-    carrier: Option<[u8; 32]>,
+    (kept, carrier, sourcing): (
+        Option<&mut rawr_lower::Lowerings>,
+        Option<[u8; 32]>,
+        Option<&dyn rawr_lower::Sourcing>,
+    ),
     refused: &dyn Fn(&rawr_resolve::Error) -> bool,
 ) -> Result<(rawr_lower::Revealed, rawr_lower::ImportedOutput), rawr_resolve::ImportedFailure> {
     let mut kept = kept.map(|kept| kept.lend(carrier));
-    let revealed =
-        rawr_lower::Revealed::new(engine, program, host, allocation, kept.as_deref_mut())?;
+    let revealed = rawr_lower::Revealed::sourcing(
+        engine,
+        program,
+        host,
+        allocation,
+        kept.as_deref_mut(),
+        sourcing,
+    )?;
     let imported = rawr_lower::imported(engine, &revealed, allocation, kept, refused)?;
     Ok((revealed, imported))
 }

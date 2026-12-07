@@ -234,7 +234,7 @@ pub use imported::CarriedInstance;
 #[cfg(feature = "rust-import")]
 use imported::UseArguments;
 #[cfg(feature = "rust-import")]
-pub use imported::{Dropped, ImportedOutput, NativeImpl, Revealed};
+pub use imported::{Dropped, ImportedOutput, NativeImpl, Revealed, Sourcing};
 use imported::{ImplArguments, ImplUse};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use inference::{inference_metrics, reset_inference_metrics};
@@ -935,6 +935,12 @@ struct Parser<'a> {
     /// its key and the type each generic parameter takes.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     instance_calls: Vec<(rawr_runtime::item::Key, Vec<Ty>, Span)>,
+    /// In a reveal's reading, the calls of crate items the verdict runs
+    /// from source, by where each starts, with the declaration each lowers
+    /// to (`Instances::sourced`, D1186.2). A lowering reads its body's in
+    /// the instance tables.
+    #[cfg(feature = "rust-import")]
+    sourced: BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>,
     /// In an instance, each parameter its template bounds by `Into<U>`
     /// into a native type, by its declaration, with its `U`
     /// (`Instances::conversions`).
@@ -1437,6 +1443,8 @@ impl<'a> Parser<'a> {
             trait_parameters: BTreeMap::new(),
             instance_trait_bounds: Vec::new(),
             instance_calls: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            sourced: BTreeMap::new(),
             instance_conversions: BTreeMap::new(),
             collecting_instances: false,
             pending_template_calls: Vec::new(),

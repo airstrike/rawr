@@ -1438,6 +1438,15 @@ impl Calls {
                 .or_insert_with(|| Written(Sha256::new()));
             write!(written, "{span:?}|{names:?}|").ok()?;
         }
+        // A call the verdict runs from source lowers to its declaration
+        // (D1186.2).
+        #[cfg(feature = "rust-import")]
+        for (caller, sourced) in &tables.sourced {
+            let written = written
+                .entry(caller)
+                .or_insert_with(|| Written(Sha256::new()));
+            write!(written, "sourced|{sourced:?}|").ok()?;
+        }
         Some(Self(
             written
                 .into_iter()
@@ -1463,6 +1472,14 @@ impl Calls {
             write!(
                 of(&mut written, callers.get(caller).copied()),
                 "{caller:?}|{span:?}|{names:?}|"
+            )
+            .ok()?;
+        }
+        #[cfg(feature = "rust-import")]
+        for (caller, sourced) in &tables.sourced {
+            write!(
+                of(&mut written, callers.get(caller).copied()),
+                "{caller:?}|sourced|{sourced:?}|"
             )
             .ok()?;
         }

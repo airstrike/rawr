@@ -64,8 +64,7 @@ fn fully_qualified_nested_imported_type_owner_remains_symbolic() {
     );
     let (executable, collected) = crate::program::Executable::from_package_with_uses(
         &engine,
-        None,
-        None,
+        (None, None, None),
         imported_program(&engine, source),
         &mut host::TestImportAllocation::default(),
         None,

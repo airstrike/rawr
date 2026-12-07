@@ -85,7 +85,21 @@ pub struct Instances {
     /// each fixed parameter takes: each is read once.
     #[cfg(feature = "rust-import")]
     pub demanded: Demanded,
+    /// Each call of a crate item whose path resolved to its native
+    /// identity that the verdict runs from source at the call's types,
+    /// by the body that makes it and where the call starts: the program's
+    /// declaration of the item it lowers to (D1186.1, D1186.2). Every
+    /// other such call stays native, so a declaration never changes what
+    /// runs where the build holds native code.
+    #[cfg(feature = "rust-import")]
+    pub sourced: Sourced,
 }
+
+/// The calls the verdict runs from source (`Instances::sourced`): by the
+/// body that makes each and where it starts, the declaration it lowers to.
+#[cfg(feature = "rust-import")]
+pub type Sourced =
+    BTreeMap<rawr_runtime::item::Key, BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>>;
 
 /// The opened templates read for demand (`Instances::demanded`): each by
 /// its key and, for each fixed parameter, its name and its type's.

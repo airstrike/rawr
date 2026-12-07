@@ -385,6 +385,10 @@ fn lower<A: host::ImportAllocation, T>(
     rawr_resolve::steps::next("capture native uses");
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
+    // The program as the crate index reads it, which the verdict on its
+    // crate uses reads (D1186.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    let crate_program = crate::crate_source::interpreted::Program::of(&graph);
     // The program modules that bind prepared items, whose failure only a
     // check's refusal settles (D1120.4).
     #[cfg(not(target_arch = "wasm32"))]
@@ -496,10 +500,33 @@ fn lower<A: host::ImportAllocation, T>(
     #[cfg(target_arch = "wasm32")]
     let settled = |_: usize, _: &rawr_resolve::Error| false;
     rawr_resolve::steps::next("lower");
+    // A running build decides each crate use at type arguments against its
+    // carrier, as the check decided it against its plan (D1186.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    let boundary = compiler
+        .native()
+        .zip(crate_program.as_ref())
+        .map(|(native, crate_program)| {
+            crate::crate_source::interpreted::Boundary::new(
+                crate_program,
+                &crate::crate_source::interpreted::indexes,
+                verdict::Coverage::Carrier(native.carrier()),
+                engine.host_registry(),
+            )
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    let sourcing = boundary
+        .as_ref()
+        .map(|boundary| boundary as &dyn rawr_lower::Sourcing);
+    #[cfg(target_arch = "wasm32")]
+    let sourcing = None;
     let (executable, imported) = crate::program::Executable::from_package_with_uses(
         engine,
-        cache.map(crate::import::resident::Cache::lowerings),
-        compiler.native().map(|native| *native.carrier().identity()),
+        (
+            cache.map(crate::import::resident::Cache::lowerings),
+            compiler.native().map(|native| *native.carrier().identity()),
+            sourcing,
+        ),
         program,
         allocation,
         Some(&Scope::new()),

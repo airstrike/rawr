@@ -661,6 +661,10 @@ pub(super) struct Found {
     /// The native uses that generic read reached.
     #[serde(default)]
     pub(super) ahead: Vec<ImportedUse>,
+    /// The native uses a body makes at type arguments, which the reveal
+    /// decides each by the verdict (D1186.2).
+    #[serde(default)]
+    pub(super) natives: Vec<ImportedUse>,
 }
 
 /// What reveal's reading of one body found, kept under its key with what
@@ -1691,7 +1695,7 @@ impl Pass {
             Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
             None => parts,
         };
-        (parts.key(b"rawr.reveal.source/v9"), parts, lines)
+        (parts.key(b"rawr.reveal.source/v10"), parts, lines)
     }
 
     /// Each declaration the names of `body`'s source reach now, as its

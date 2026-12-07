@@ -260,6 +260,7 @@ impl Rebased for Found {
             demand.uses_mut().rebase(rebase);
         }
         self.ahead.rebase(rebase);
+        self.natives.rebase(rebase);
     }
 }
 

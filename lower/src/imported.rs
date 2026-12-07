@@ -494,6 +494,21 @@ impl Revealed {
         allocation: &mut A,
         kept: Option<&mut kept::Lowerings>,
     ) -> Result<Self, rawr_resolve::ImportedFailure> {
+        Self::sourcing(engine, program, host, allocation, kept, None)
+    }
+
+    /// [`Self::new`], each crate generic use a body makes at type
+    /// arguments decided by `sourcing`, the verdict against the build the
+    /// compile is for: a call it runs from source lowers to the program's
+    /// declaration of its item, and every other stays native (D1186.2).
+    pub fn sourcing<A: rawr_runtime::host::ImportAllocation>(
+        engine: &Engine,
+        program: Program,
+        host: &Shared<rawr_runtime::host::Registry>,
+        allocation: &mut A,
+        kept: Option<&mut kept::Lowerings>,
+        sourcing: Option<&dyn Sourcing>,
+    ) -> Result<Self, rawr_resolve::ImportedFailure> {
         let mut program = program;
         let mut instances = Instances::default();
         // The compile's own generation, which its executable is issued for
@@ -507,7 +522,7 @@ impl Revealed {
             (&mut program, &mut instances),
             &mut models,
             allocation,
-            kept,
+            (kept, sourcing),
         )?;
         rawr_resolve::steps::next("reveal › extending with the last instances");
         models.extend(engine, &program, &instances);
@@ -559,7 +574,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
     (program, instances): (&mut Program, &mut Instances),
     models: &mut Models,
     allocation: &mut A,
-    kept: Option<&mut kept::Lowerings>,
+    (kept, sourcing): (Option<&mut kept::Lowerings>, Option<&dyn Sourcing>),
 ) -> Result<(), rawr_resolve::ImportedFailure> {
     rawr_resolve::steps::next("reveal › instance templates");
     instance_templates(program, instances);
@@ -573,6 +588,11 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         allocation,
         readings.as_mut(),
     )?;
+    // A program that runs crate code from source reads its bodies' crate
+    // uses in the instance rounds, which decide each by the verdict, as
+    // where a template's calls are read (D1186.2).
+    let sourcing = sourcing.filter(|_| from_source(program));
+    let instancing = instancing || sourcing.is_some();
     let opaque = |output: Option<&resolved::Type>| output.is_some_and(resolved::Type::has_opaque);
     let mut pending = program
         .items()
@@ -614,7 +634,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
                 (program, instances),
                 models,
                 allocation,
-                readings.as_mut(),
+                (readings.as_mut(), sourcing),
             )?
         } else {
             Vec::new()
@@ -2149,6 +2169,186 @@ impl Adding {
     }
 }
 
+/// What decides where each crate generic use a reveal's reading makes at
+/// type arguments runs (D1186.1): the verdict the check and the runner
+/// share, against the build each compiles for.
+#[cfg(feature = "rust-import")]
+pub trait Sourcing {
+    /// The program module of the crate module whose declaration `using`
+    /// lowers to, with the declared item's name, when the verdict runs it
+    /// from source: `impls` are the program's impls of crate traits, and
+    /// `program` the program the use's source is in. `None` when it stays
+    /// native.
+    fn source(
+        &self,
+        using: &ImportedUse,
+        impls: &[NativeImpl],
+        program: &str,
+    ) -> Option<(ImmutableString, ImmutableString)>;
+}
+
+/// The calls the verdict runs from source of one body
+/// (`Instances::sourced`): by where each starts, the declaration it
+/// lowers to.
+#[cfg(feature = "rust-import")]
+type Sourced = BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>;
+
+/// A reveal's reading of one body for its calls, with the calls the
+/// verdict runs from source lowered to their declarations (`Sourced`).
+#[cfg(feature = "rust-import")]
+type BodyReading<'r> = dyn Fn(
+        &mut dyn rawr_runtime::host::ImportAllocation,
+        &mut Vec<kept::Read>,
+        &Sourced,
+    ) -> Result<kept::Found, rawr_import_vocabulary::Error>
+    + 'r;
+
+/// Whether `program` runs crate code from source: it declares a function
+/// in a program module of a crate module.
+#[cfg(feature = "rust-import")]
+fn from_source(program: &Program) -> bool {
+    program
+        .items()
+        .iter()
+        .any(|shell| matches!(&shell.kind, item::Kind::Function(_)) && crate_source_key(shell))
+}
+
+/// Whether `shell`'s key is one of a program module of a crate module.
+#[cfg(feature = "rust-import")]
+fn crate_source_key(shell: &item::Shell) -> bool {
+    shell.key.as_ref().is_some_and(
+        |key| matches!(key.modules(), [module] if rawr_runtime::naming::is_name(module)),
+    )
+}
+
+/// The uses of `uses` at type arguments: those the verdict decides
+/// (D1186.1).
+#[cfg(feature = "rust-import")]
+fn generic_uses(uses: Vec<ImportedUse>) -> Vec<ImportedUse> {
+    uses.into_iter()
+        .filter(|using| !using.types.is_empty())
+        .collect()
+}
+
+/// One instance round's verdicts (D1186.2): what asks them, and what
+/// asking reads of the program, each made once, the first time a use
+/// needs it.
+#[cfg(feature = "rust-import")]
+struct Deciding<'s> {
+    sourcing: &'s dyn Sourcing,
+    programs: Option<Programs>,
+    impls: Option<Vec<NativeImpl>>,
+    /// Each function a program module of a crate module declares, by the
+    /// module and its name.
+    declared: Option<BTreeMap<(ImmutableString, ImmutableString), rawr_runtime::item::Key>>,
+}
+
+#[cfg(feature = "rust-import")]
+impl<'s> Deciding<'s> {
+    fn new(sourcing: &'s dyn Sourcing) -> Self {
+        Self {
+            sourcing,
+            programs: None,
+            impls: None,
+            declared: None,
+        }
+    }
+
+    /// Add to `sourced` each of `natives`, a body's crate uses at type
+    /// arguments, that the verdict runs from source and that `program`
+    /// declares the item of. Whether it added one.
+    fn decide(
+        &mut self,
+        (program, models): (&Program, &Models),
+        natives: &[ImportedUse],
+        sourced: &mut Sourced,
+    ) -> bool {
+        let mut added = false;
+        for using in natives {
+            let at = using.span.start();
+            if sourced.contains_key(&at) {
+                continue;
+            }
+            let programs = self.programs.get_or_insert_with(|| Programs::of(program));
+            // An impl the reveal can't make yet crosses with no use.
+            let impls = self
+                .impls
+                .get_or_insert_with(|| native_impls(program, models, programs).unwrap_or_default());
+            let Some(place) = self
+                .sourcing
+                .source(using, impls, programs.source(using.source))
+            else {
+                continue;
+            };
+            let declared = self.declared.get_or_insert_with(|| {
+                program
+                    .items()
+                    .iter()
+                    .filter(|shell| {
+                        matches!(&shell.kind, item::Kind::Function(_)) && crate_source_key(shell)
+                    })
+                    .filter_map(|shell| {
+                        let key = shell.key.clone()?;
+                        let module = key.modules().first()?.clone();
+                        Some(((module, ImmutableString::from(key.name())), key))
+                    })
+                    .collect()
+            });
+            // A use whose item no round declared yet stays native: the
+            // lowering finds it, and the round grows it.
+            if let Some(key) = declared.get(&place) {
+                sourced.insert(at, key.clone());
+                added = true;
+            }
+        }
+        added
+    }
+}
+
+/// What reading a body of `key` with `read` finds, each of its crate uses
+/// at type arguments decided by `deciding` (D1186.2): a body with no call
+/// the verdict runs from source is read as `readings` keeps it, and one
+/// with such calls is read again with them lowered to their declarations,
+/// which `sourced`, the instance tables', keeps for its lowering.
+#[cfg(feature = "rust-import")]
+fn read_deciding(
+    (readings, deciding): (
+        &mut Option<&mut kept::Readings<'_>>,
+        Option<&mut Deciding<'_>>,
+    ),
+    (program, models, key): (&Program, &Models, &rawr_runtime::item::Key),
+    sourced: &mut super::instances::Sourced,
+    (reading, allocation, read): (
+        kept::Reading<'_>,
+        &mut dyn rawr_runtime::host::ImportAllocation,
+        &BodyReading<'_>,
+    ),
+) -> Result<kept::Found, rawr_resolve::ImportedFailure> {
+    let mut calls = sourced.get(key).cloned().unwrap_or_default();
+    let found = if calls.is_empty() {
+        match readings.as_deref_mut() {
+            Some(readings) => readings.read(reading, models, allocation, |allocation, reads| {
+                read(allocation, reads, &calls)
+            }),
+            None => read(allocation, &mut Vec::new(), &calls),
+        }
+    } else {
+        // What a reading keeps holds no calls run from source.
+        read(allocation, &mut Vec::new(), &calls)
+    }
+    .map_err(rawr_resolve::ImportedFailure::Surface)?;
+    let Some(deciding) = deciding else {
+        return Ok(found);
+    };
+    if !deciding.decide((program, models), &found.natives, &mut calls) {
+        return Ok(found);
+    }
+    let found = read(allocation, &mut Vec::new(), &calls)
+        .map_err(rawr_resolve::ImportedFailure::Surface)?;
+    sourced.insert(key.clone(), calls);
+    Ok(found)
+}
+
 /// Polymorphic recursion would make instances without end.
 #[cfg(feature = "rust-import")]
 pub(super) const MAX_INSTANCE_ROUNDS: usize = 32;
@@ -2160,9 +2360,10 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
     (program, instances): (&mut Program, &mut Instances),
     models: &mut Models,
     allocation: &mut A,
-    mut readings: Option<&mut kept::Readings<'_>>,
+    (mut readings, sourcing): (Option<&mut kept::Readings<'_>>, Option<&dyn Sourcing>),
 ) -> Result<Vec<Member>, rawr_resolve::ImportedFailure> {
     let templates = instances.templates.keys().cloned().collect::<BTreeSet<_>>();
+    let mut deciding = sourcing.map(Deciding::new);
     {
         rawr_resolve::steps::next("reveal › instance round: interface");
         models.extend(engine, program, instances);
@@ -2203,7 +2404,8 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 continue;
             }
             let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
-                        reads: &mut Vec<kept::Read>| {
+                        reads: &mut Vec<kept::Read>,
+                        sourced: &Sourced| {
                 let body_source = body_source(
                     definition
                         .body
@@ -2235,6 +2437,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 );
                 parser.symbolic_only = true;
                 parser.collecting_instances = true;
+                parser.sourced.clone_from(sourced);
                 // A body that fails here fails again where it is lowered.
                 // Its output fixes what its calls leave open, as a `-> impl
                 // Widget<Message>` fixes a theme by the trait's defaults.
@@ -2255,7 +2458,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     ..kept::Found::default()
                 };
                 drop(parser);
-                allocation_failure.map_or(Ok(found), Err)
+                allocation_failure
+                    .map_or(Ok(found), Err)
+                    .map(|found| kept::Found {
+                        natives: generic_uses(uses),
+                        ..found
+                    })
             };
             let reading = kept::Reading {
                 program,
@@ -2264,11 +2472,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 body: Some(Body::Function(shell, definition)),
                 purpose: kept::Purpose::Calls,
             };
-            let read = match readings.as_deref_mut() {
-                Some(readings) => readings.read(reading, models, allocation, read),
-                None => read(allocation, &mut Vec::new()),
-            }
-            .map_err(rawr_resolve::ImportedFailure::Surface)?;
+            let read = read_deciding(
+                (&mut readings, deciding.as_mut()),
+                (program, &*models, &key),
+                &mut instances.sourced,
+                (reading, allocation, &read),
+            )?;
             found.extend(
                 read.calls
                     .into_iter()
@@ -2288,7 +2497,8 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 continue;
             }
             let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
-                        reads: &mut Vec<kept::Read>| {
+                        reads: &mut Vec<kept::Read>,
+                        sourced: &Sourced| {
                 let body_source = source_span(
                     definition
                         .body_text()
@@ -2319,6 +2529,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 if let Ok(mut parser) = parser {
                     parser.symbolic_only = true;
                     parser.collecting_instances = true;
+                    parser.sourced.clone_from(sourced);
                     let read = parser
                         .expect_output(Some(definition.output()))
                         .and_then(|()| parser.parse_method_body(definition));
@@ -2330,6 +2541,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     found.impl_uses = take_impl_uses(&mut parser);
                     found.seeds = std::mem::take(&mut parser.demand_seeds);
                 }
+                found.natives = generic_uses(uses);
                 allocation_failure.map_or(Ok(found), Err)
             };
             let reading = kept::Reading {
@@ -2339,11 +2551,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 body: Some(Body::Method(definition)),
                 purpose: kept::Purpose::Calls,
             };
-            let read = match readings.as_deref_mut() {
-                Some(readings) => readings.read(reading, models, allocation, read),
-                None => read(allocation, &mut Vec::new()),
-            }
-            .map_err(rawr_resolve::ImportedFailure::Surface)?;
+            let read = read_deciding(
+                (&mut readings, deciding.as_mut()),
+                (program, &*models, definition.key()),
+                &mut instances.sourced,
+                (reading, allocation, &read),
+            )?;
             found.extend(
                 read.calls.into_iter().map(|(template, types, call)| {
                     (definition.key().clone(), template, types, call)

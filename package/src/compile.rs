@@ -178,6 +178,10 @@ fn snapshot_program<T>(
     let mut attempt = super::import::runner::account::support::Pending::transform(
         native.attempt().map_err(resource)?,
     );
+    // The program as the crate index reads it, which the verdict on its
+    // crate uses reads (D1186.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    let crate_program = super::crate_source::interpreted::Program::of(&graph);
     let program = match cache.as_deref_mut() {
         // A runner's start resolves as each save's compile does, against
         // its native carrier, and keeps each unit's resolution and
@@ -217,10 +221,26 @@ fn snapshot_program<T>(
     // Initial, neutral and ordinary checked outputs overlap resident candidates
     // too. Their executable and captured support share this one contribution;
     // converting a neutral executable into its AST must retain live support.
+    // Each crate use at type arguments decided against the runner's
+    // carrier, as each save's compile decides it (D1186.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    let boundary = crate_program.as_ref().map(|crate_program| {
+        super::crate_source::interpreted::Boundary::new(
+            crate_program,
+            &super::crate_source::interpreted::indexes,
+            super::crate_source::verdict::Coverage::Carrier(native.carrier()),
+            engine.host_registry(),
+        )
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let sourcing = boundary
+        .as_ref()
+        .map(|boundary| boundary as &dyn rawr_lower::Sourcing);
+    #[cfg(target_arch = "wasm32")]
+    let sourcing = None;
     let (executable, _uses) = crate::program::Executable::from_package_with_uses(
         engine,
-        kept,
-        Some(*native.carrier().identity()),
+        (kept, Some(*native.carrier().identity()), sourcing),
         program,
         &mut attempt,
         Some(&Scope::new()),

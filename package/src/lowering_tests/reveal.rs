@@ -482,8 +482,7 @@ fn lowering_steps(engine: &Engine, snapshot: &crate::snapshot::Snapshot) -> Vec<
     let collect = rawr_resolve::steps::Collect::begin("lower");
     crate::program::Executable::from_package_with_uses(
         engine,
-        None,
-        None,
+        (None, None, None),
         program,
         &mut allocation,
         None,

@@ -2097,6 +2097,12 @@ impl Models {
         self.block_static_sites.get(&(self.context, name))
     }
 
+    /// The program's function whose key is `key`.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn function_by_key(&self, key: &rawr_runtime::item::Key) -> Option<&ScriptFunction> {
+        self.functions_by_key.get(key)
+    }
+
     pub(super) fn qualified_function(&self, span: Span) -> Option<&ScriptFunction> {
         let key = self.qualified_functions.get(&(self.context, span))?;
         self.functions_by_key.get(key)
