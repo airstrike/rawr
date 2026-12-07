@@ -297,6 +297,7 @@ impl Stored {
         )?;
         let observed = observed.unique(budget)?;
         if observed != self.entries {
+            crate::progress::first_difference("stored input entry", &self.entries, &observed);
             return Err(Error::Encoding("complete current input entries differ"));
         }
         if entries::fingerprint(self.schema, &observed, budget)? != self.fingerprint {

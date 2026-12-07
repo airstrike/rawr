@@ -651,6 +651,37 @@ pub(crate) fn runner_built(messages: &[u8], took: Duration) {
     ));
 }
 
+/// With `RAWR_VERBOSE`, name the first entry where `stored` and `observed`
+/// differ, each as JSON, or the one only one side holds (D1167.4).
+pub(crate) fn first_difference<T: PartialEq + serde::Serialize>(
+    what: &str,
+    stored: &[T],
+    observed: &[T],
+) {
+    if !verbose() {
+        return;
+    }
+    let json = |entry: Option<&T>| {
+        entry.map_or_else(
+            || "nothing".to_owned(),
+            |entry| serde_json::to_string(entry).unwrap_or_else(|error| error.to_string()),
+        )
+    };
+    let at = stored
+        .iter()
+        .zip(observed)
+        .position(|(stored, observed)| stored != observed)
+        .unwrap_or(stored.len().min(observed.len()));
+    say(&format!(
+        "rawr-import: the first {what} that differs, at {at} of {} stored and {} observed: \
+         stored {}, observed {}",
+        stored.len(),
+        observed.len(),
+        json(stored.get(at)),
+        json(observed.get(at)),
+    ));
+}
+
 /// Count the units one nightly check compiled, from its JSON `messages`,
 /// toward the current round. With `RAWR_VERBOSE`, say which, in Cargo's
 /// order, and the time from its start to its end, `took` (#1815).
