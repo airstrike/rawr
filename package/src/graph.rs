@@ -2624,31 +2624,13 @@ impl<'a> Builder<'a> {
             let registry = copied.then_some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
-            // The module's own items the running build holds nowhere: not
-            // at the module's path in its crate, nor where the program
-            // names it, nor among its forwarders. Each runs from source
-            // once the module opens; one the build holds stays native
-            // while no instance includes it (D1156.1, D1136.2).
+            // The module's own items no path outside it names, which run
+            // from source once it opens (D1152.4); every public one stays
+            // native while no instance includes it (D1156.1). It reads the
+            // module's text alone, so a check and the runner it builds make
+            // one text.
             let sourced = if kept {
-                let host = self.engine.host_registry();
-                let canonical = found
-                    .root
-                    .iter()
-                    .chain(found.module.iter())
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let places = [
-                    Some(joined(&canonical)),
-                    nameable.then(|| joined(&path)),
-                    registry.map(joined),
-                ];
-                made::sourced(selecting, &selected, |name| {
-                    places.iter().flatten().any(|place| {
-                        let at = format!("{place}::{name}");
-                        host.entry(&at).is_some()
-                            || host.type_(&rawr_runtime::host::path::public(&at)).is_some()
-                    })
-                })
+                made::sourced(selecting, &selected)
             } else {
                 std::collections::BTreeSet::new()
             };

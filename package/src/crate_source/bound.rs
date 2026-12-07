@@ -1328,7 +1328,7 @@ pub(super) fn attribute_close(tokens: &[(Token<'_>, usize)], index: usize) -> Op
 /// Whether `item` is declared `pub`, which other crates may name where
 /// its module is public: `pub(crate)`, `pub(super)` and `pub(in ..)` are
 /// not.
-pub(super) fn public(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+pub(crate) fn public(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
     let mut index = first(tokens, item);
     while let Some((Token::Punct(b'#'), _)) = tokens.get(index) {
         let Some(close) = attribute_close(tokens, index) else {

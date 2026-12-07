@@ -46,10 +46,10 @@ pub(super) struct ModuleText<'a> {
     pub(super) kept: bool,
     /// The names an instance includes from source.
     pub(super) included: &'a BTreeSet<String>,
-    /// The names of its own items the running build holds nowhere
-    /// ([`sourced`]): each runs from source once the module opens, with
-    /// each member of its impls. Any other stays native while no instance
-    /// includes it (D1156.1).
+    /// The names of its own items no path outside it names ([`sourced`]):
+    /// each runs from source once the module opens, with each member of
+    /// its impls. A public one stays native, as the build holds it, while
+    /// no instance includes it (D1156.1).
     pub(super) sourced: &'a BTreeSet<String>,
     /// The names of its items that failed to resolve where no seed
     /// included them (`crate_source::failed_in`): its text leaves them out.
@@ -131,14 +131,13 @@ impl ModuleText<'_> {
         } else {
             BTreeSet::new()
         };
-        // A module run from source declares each of its items the running
-        // build doesn't hold when a round first opens it, as its crate
-        // does, so a growth round that reaches another of them reads the
-        // module's declarations as the round before read them: rounds add
-        // modules, not names (D1152.4, #2698). An item the build holds,
-        // and each member of its impls, stays native through the module's
-        // globs at every lookup, by name, path or method, while no
-        // instance includes it (D1156.1, D1136.2). Bodies are read and
+        // A module run from source declares each of its private items when
+        // a round first opens it, as its crate does, so a growth round that
+        // reaches another of them reads the module's declarations as the
+        // round before read them (D1152.4, #2698). A public item, which
+        // the build holds, and each member of its impls, stays native
+        // through the module's globs at every lookup, by name, path or
+        // method, while no instance includes it (D1156.1, D1136.2). Bodies are read and
         // lowered only where the program reaches them. An item that failed
         // to resolve where no seed included it stays out, a failure of its
         // own that only a use reaching it reports.
@@ -416,14 +415,12 @@ pub(super) fn selected(key: [u8; 32], select: impl FnOnce() -> String) -> Arc<St
 }
 
 /// The names of the own items of the module whose selected text
-/// `selected` is kept at `key`, that `held` finds the running build holds
-/// nowhere: its functions, types, aliases and traits. The names are kept
-/// by `key`, and `held` is asked of each on every load.
-pub(super) fn sourced(
-    key: [u8; 32],
-    selected: &str,
-    held: impl Fn(&str) -> bool,
-) -> BTreeSet<String> {
+/// `selected` is kept at `key` that no path outside it names: its
+/// functions, types, aliases and traits that aren't `pub`. The build holds
+/// each public one, which its glob binds, so only a private one runs from
+/// source with no instance including it; the module's text alone says
+/// which, as a check and its runner read it alike.
+pub(super) fn sourced(key: [u8; 32], selected: &str) -> BTreeSet<String> {
     let named = NAMED.with_borrow_mut(|kept| kept.find(&key));
     let named = named.unwrap_or_else(|| {
         let tokens = rawr_resolve::project::polyglot::placed(selected);
@@ -433,13 +430,13 @@ pub(super) fn sourced(
                 matches!(
                     item.keyword,
                     "fn" | "struct" | "enum" | "union" | "type" | "trait"
-                )
+                ) && !bound::public(&tokens, item)
             })
             .filter_map(|item| item.name.map(str::to_owned))
             .collect();
         NAMED.with_borrow_mut(|kept| kept.keep(key, named))
     });
-    named.iter().filter(|name| !held(name)).cloned().collect()
+    named.iter().cloned().collect()
 }
 
 /// The program module kept at `key`, else `make`'s; a failure is not kept.
