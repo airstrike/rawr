@@ -67,7 +67,9 @@ use super::constant::{included, Place};
 use super::disk::{self, Disk};
 use super::entry::{Body, Lowered};
 use super::imported::ImplUse;
-use super::interface::{framed, Calls, Instances, Interface, Looked, Native, Remembered, Written};
+use super::interface::{
+    framed, Base, Calls, Instances, Interface, Looked, Native, Remembered, Written,
+};
 use super::models::{Models, Nominal};
 use super::op::ExecutableOp;
 use super::parts::{Input, Parts};
@@ -436,6 +438,9 @@ pub struct Lowerings {
     /// facades were registered when it was read: a runner's image doesn't
     /// change while it runs (#1725).
     native: Option<(usize, rawr_runtime::Shared<Native>)>,
+    /// What the last interface read that a compile's rounds keep, by what
+    /// it read that they may change (#2698).
+    base: Option<(Stamp, Base)>,
     /// The identity of the native carrier of the compile they are lent
     /// to, `None` for a compile with no carrier, as a check's.
     carrier: Option<[u8; 32]>,
@@ -501,6 +506,7 @@ impl Lowerings {
             scanned: BTreeMap::new(),
             remembered: Remembered::new(),
             native: None,
+            base: None,
             carrier: None,
             lowered: 0,
             bodies: BTreeMap::new(),
@@ -547,6 +553,7 @@ impl Lowerings {
     /// no carrier: what each source reads and each file may name holds it.
     pub fn lend(&mut self, carrier: Option<[u8; 32]>) -> &mut Self {
         self.carrier = carrier;
+        self.base = None;
         let disks = [self.disk.as_mut(), self.checks_disk.as_mut()];
         for disk in disks.into_iter().flatten() {
             disk.serve(carrier);
@@ -1770,7 +1777,7 @@ impl host::ImportAllocation for Recording<'_> {
 /// What each source's lowering reads of `program`; `None` when it can't
 /// be written. `lowerings` keep what its interfaces made, and what they
 /// read of the native surface.
-fn interface(
+pub(super) fn interface(
     engine: &Engine,
     lowerings: &mut Lowerings,
     program: &Program,
@@ -1789,17 +1796,74 @@ fn interface(
         },
         |(_, native)| native,
     );
-    let interface = Interface::new(
-        engine,
-        program,
-        models,
-        &mut lowerings.remembered,
-        lowerings.disk.as_mut(),
-        &native,
-        lowerings.carrier,
-    );
+    // What the compile's earlier rounds and passes read that its rounds
+    // keep as it was (#2698).
+    let stamp = Stamp::of(program, models, registered);
+    let kept = lowerings
+        .base
+        .take()
+        .filter(|(at, _)| *at == stamp && !super::models::rebuilding());
+    let base = match kept {
+        Some((_, base)) => Some(base),
+        None => Base::new(
+            engine,
+            program,
+            models,
+            &mut lowerings.remembered,
+            lowerings.disk.as_mut(),
+            &native,
+            lowerings.carrier,
+        ),
+    };
     lowerings.native = Some((registered, native));
+    let base = base?;
+    let interface = base.finish(program, &models.instances);
+    lowerings.base = Some((stamp, base));
     interface
+}
+
+/// What an interface's `Base` reads that a compile's rounds and passes may
+/// change: the compile, by its models' generation, the templates and the
+/// impls instanced per use, the outputs a reveal named, the calls native
+/// code makes of the instances, and the facades registered. A round that
+/// adds only instances keeps it (`Base`, #2698).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    generation: rawr_runtime::program::GenerationId,
+    templates: usize,
+    impls: usize,
+    revealed: usize,
+    natives: usize,
+    registered: usize,
+}
+
+impl Stamp {
+    fn of(program: &Program, models: &Models, registered: usize) -> Self {
+        let natives = if program.natives().is_empty() {
+            0
+        } else {
+            let called = program
+                .natives()
+                .iter()
+                .map(|native| native.path.as_str())
+                .collect::<BTreeSet<_>>();
+            models
+                .instances
+                .types
+                .keys()
+                .filter_map(|key| key.island_path())
+                .filter(|(_, path)| called.contains(path.as_str()))
+                .count()
+        };
+        Self {
+            generation: models.runtime.generation(),
+            templates: models.instances.templates.len(),
+            impls: models.instances.impls.len(),
+            revealed: models.revealed,
+            natives,
+            registered,
+        }
+    }
 }
 
 /// The outline of `image`'s facades at `held`: the one an earlier runner

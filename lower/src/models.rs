@@ -244,6 +244,11 @@ pub(super) struct Tables {
     /// appends instances adds what it appended (`Models::extend`).
     #[cfg(feature = "rust-import")]
     read: rawr_resolve::model::Extent,
+    /// How many outputs a reveal named in these tables
+    /// (`Models::reveal`), which an interface kept across rounds is
+    /// stamped with (`kept::Stamp`).
+    #[cfg(feature = "rust-import")]
+    pub(super) revealed: usize,
 }
 
 /// The crate traits each source's `use`s put in scope, each with the block
@@ -1255,6 +1260,8 @@ impl Models {
             macro_rules: macro_rules(program, engine),
             #[cfg(feature = "rust-import")]
             read: rawr_resolve::model::Extent::of(program),
+            #[cfg(feature = "rust-import")]
+            revealed: 0,
             script_impls: program
                 .items()
                 .iter()
@@ -1397,6 +1404,7 @@ impl Models {
         let tables = Shared::get_mut(&mut self.tables)
             .expect("no parser holds a compile's models between its rounds");
         tables.reveal(program, revealed);
+        tables.revealed += revealed.len();
     }
 
     pub(super) fn get(&self, name: &str) -> Option<&Nominal> {
@@ -2463,6 +2471,16 @@ thread_local! {
     /// as they were before a compile built them once: what a test of the
     /// extended models compares them with (#2698).
     static REBUILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a compile's models, and the interfaces they read, are built
+/// again at each round and pass (`REBUILT`).
+#[cfg(feature = "rust-import")]
+pub(super) fn rebuilding() -> bool {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    return REBUILT.get();
+    #[cfg(not(any(test, feature = "test-fixtures")))]
+    false
 }
 
 /// Run `compile` with its models built again at each round and pass

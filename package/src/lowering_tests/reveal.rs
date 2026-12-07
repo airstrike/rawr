@@ -491,3 +491,43 @@ fn a_compile_that_extends_its_models_lowers_what_one_that_rebuilds_them_does() {
     cache.carry();
     assert_eq!(lowered(&engine, Some(&mut cache), &snapshot), rebuilt);
 }
+
+/// A compile keeps what its interface read across its reveal's rounds
+/// and passes, and finishes each round's from it with the calls and the
+/// instances the rounds add (#2698): on a program that takes two rounds,
+/// the interface it finishes at the end equals one built fresh, and it
+/// lowers what a compile that builds each interface again does.
+#[test]
+fn an_interface_finished_from_what_the_rounds_kept_equals_a_fresh_one() {
+    let snapshot = two_rounds();
+    let engine = compiler();
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        &snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    let mut kept = rawr_lower::Lowerings::new();
+    let (reused, fresh) =
+        rawr_lower::fixtures::interfaces(&engine, program, &mut allocation, &mut kept);
+    assert_eq!(reused, fresh);
+    let rebuilt = rawr_lower::fixtures::rebuilt(|| {
+        lowered(
+            &compiler(),
+            Some(&mut crate::import::resident::Cache::new()),
+            &snapshot,
+        )
+    });
+    assert_eq!(
+        lowered(
+            &compiler(),
+            Some(&mut crate::import::resident::Cache::new()),
+            &snapshot
+        ),
+        rebuilt
+    );
+}

@@ -306,6 +306,34 @@ pub fn revealed(
     )
 }
 
+/// The interface a compile of `program` lent `kept` finishes, once its
+/// reveal's rounds are done, from what they kept (`interface::Base`), and
+/// the one built fresh of the program they revealed, each written out:
+/// equal, as a round that adds instances keeps what the base read (#2698).
+#[cfg(feature = "rust-import")]
+pub fn interfaces(
+    engine: &Engine,
+    program: rawr_resolve::Program,
+    allocation: &mut impl host::ImportAllocation,
+    kept: &mut super::Lowerings,
+) -> (String, String) {
+    let host = engine.host_registry().share();
+    let revealed = super::Revealed::new(engine, program, &host, allocation, Some(kept.lend(None)))
+        .unwrap_or_else(|_| panic!("the fixture reveals"));
+    let (program, models) = (revealed.program(), revealed.models());
+    let reused = super::kept::interface(engine, kept, program, models);
+    let fresh = super::interface::Interface::new(
+        engine,
+        program,
+        models,
+        &mut super::interface::Remembered::new(),
+        None,
+        &super::interface::Native::new(program, &models.host),
+        None,
+    );
+    (format!("{reused:?}"), format!("{fresh:?}"))
+}
+
 /// The instances `engine`'s reveal of `program`, lent `kept`, has, each
 /// instance's name by its template's and its types' names.
 #[cfg(feature = "rust-import")]

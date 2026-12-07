@@ -573,6 +573,47 @@ pub fn main() {{ let _ = shown(); }}
     );
 }
 
+/// A compile's models, built once and extended by its rounds, name the
+/// type a reveal gives a function's opaque output of a crate trait
+/// (#2698): `made() -> impl shapes::Shape<Message>` is a `Square`, so the
+/// round after the reveal instances `show` at `Square` and its bound call
+/// is Square's impl member, and the compile lowers what one that builds
+/// its models again at each round and pass does.
+#[test]
+fn a_compiles_models_name_the_type_a_reveal_gives_an_opaque_output() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = r"
+#[derive(Clone)] enum Message { Tick }
+fn made() -> impl shapes::Shape<Message> { shapes::square() }
+fn show<T: shapes::Shape<Message>>(shape: T) -> shapes::Boxed<Message> { shape.boxed() }
+pub fn main() { let _ = show(made()); }
+";
+    let compile = || {
+        let output = Output::transform_plain(
+            crate::Compiler::new(&engine),
+            &snapshot(source),
+            &mut host::TestImportAllocation::default(),
+            None,
+        )
+        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+        let paths = output
+            .imported
+            .uses
+            .iter()
+            .map(|used| used.path.to_string())
+            .collect::<Vec<_>>();
+        let (_, ast) = output.candidate.with_top_level();
+        (paths, format!("{ast:?}"))
+    };
+    let (paths, lowered) = compile();
+    assert!(
+        paths.iter().any(|path| path == "shapes::Square::boxed"),
+        "show is instanced at the revealed Square: {paths:?}"
+    );
+    assert_eq!((paths, lowered), rawr_lower::fixtures::rebuilt(compile));
+}
+
 /// A program's generic body that calls a crate trait's method through its
 /// bound, at an instance whose `Self` is a crate's own type with an impl
 /// of the trait, calls that impl's member, as monomorphization does: the
