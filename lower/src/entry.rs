@@ -13,7 +13,7 @@ use super::instances::Instances;
 use super::location::{resolve_locations, retain_locations, Location};
 use super::models::Models;
 use super::naming::{
-    body_numbering, function_name, method_name, pattern_name, private_method_name,
+    body_numbering, function_name, method_name, part_numbering, pattern_name, private_method_name,
     trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER, NATIVE_ONLY,
     SENTINEL,
 };
@@ -1349,7 +1349,7 @@ pub(super) fn lower_with_context(
                 models: &models,
                 scope,
                 source,
-                numbering: format!("{}_", source.index()).into(),
+                numbering: part_numbering(program.source().identity_at(source), '_'),
             },
             &mut assembly,
             &lowerable,
@@ -1414,7 +1414,7 @@ pub(super) fn lower_with_context(
             models: &models,
             scope,
             source: script.source(),
-            numbering: format!("{}s", script.source().index()).into(),
+            numbering: part_numbering(program.source().identity_at(script.source()), 's'),
         },
         &mut assembly,
         &[Body::Script(script)],

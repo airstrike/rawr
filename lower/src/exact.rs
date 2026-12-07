@@ -240,7 +240,7 @@ impl Parser<'_> {
                 continue;
             };
             let seed = super::demand::Seed {
-                index: script.index,
+                methods: script.methods.clone(),
                 fixed,
             };
             if !self.demand_seeds.contains(&seed) {

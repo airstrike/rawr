@@ -102,6 +102,15 @@ pub(super) fn body_numbering(part: &str, key: &rawr_runtime::item::Key) -> Immut
     format!("{}_", stable(part, &format!("{key:?}"))).into()
 }
 
+/// What the names of the ops, patterns and closures of a part of the
+/// source `identity` say first: the digest of the source's identity, then
+/// `role`, the part's, never the source's place in the program, so a
+/// module opened before it keeps its names and its kept lowering
+/// (D1167.4, #2698).
+pub(super) fn part_numbering(identity: &str, role: char) -> ImmutableString {
+    format!("{}{role}", stable("", identity)).into()
+}
+
 /// How many base-62 digits of its symbol's digest a generated name ends
 /// with (`stable`).
 const DIGITS: usize = 12;

@@ -970,17 +970,10 @@ impl Pass {
             return (written.0.finalize().into(), Parts::new());
         }
         let interface = &self.interface;
-        let of_source = self.sources.entry(source).or_insert_with(|| {
-            Parts::new()
-                .written(Input::Identity, |digest| {
-                    framed(digest, program.source().identity_at(source));
-                })
-                .written(Input::Text, |digest| {
-                    framed(digest, program.source().text_at(source));
-                })
-                .with(Input::Index, index(source))
-                .and(interface.revealed(source))
-        });
+        let of_source = self
+            .sources
+            .entry(source)
+            .or_insert_with(|| reading_inputs(program, source, interface));
         let parts = of_source
             .clone()
             .with(Input::BodyCalls, self.calls.of(key))
@@ -1014,13 +1007,10 @@ impl Pass {
         };
         let interface = &self.interface;
         let program = body.program;
-        let text = self.texts.entry(body.source).or_insert_with(|| {
-            Parts::new()
-                .written(Input::Text, |digest| {
-                    framed(digest, program.source().text_at(body.source));
-                })
-                .and(interface.opened(body.source))
-        });
+        let text = self
+            .texts
+            .entry(body.source)
+            .or_insert_with(|| demand_inputs(program, body.source, interface));
         text.clone()
             .and(&node.reads())
             .written(Input::FixedTypeDeclarations, |digest| {
@@ -1046,6 +1036,55 @@ fn own(program: &Program, source: source::Id, bodies: &[Body<'_>]) -> Parts {
             framed(digest, program.source().text_at(source));
         })
         .with(Input::Bodies, written.0.finalize().into())
+}
+
+/// What a reading of a body of `source` reads of it and of the program,
+/// but for the body's own inputs (`Pass::key`).
+pub(super) fn reading_inputs(
+    program: &Program,
+    source: source::Id,
+    interface: &Interface,
+) -> Parts {
+    Parts::new()
+        .written(Input::Identity, |digest| {
+            framed(digest, program.source().identity_at(source));
+        })
+        .written(Input::Text, |digest| {
+            framed(digest, program.source().text_at(source));
+        })
+        .with(Input::Index, index(source))
+        .and(interface.revealed(source))
+}
+
+/// What a demand read of a template of `source` reads of it and of the
+/// program, but for its node's own reads (`Pass::stamp`).
+pub(super) fn demand_inputs(program: &Program, source: source::Id, interface: &Interface) -> Parts {
+    Parts::new()
+        .written(Input::Text, |digest| {
+            framed(digest, program.source().text_at(source));
+        })
+        .and(interface.opened(source))
+}
+
+/// What the lowering of `part` of `source`, whose bodies are `bodies`,
+/// reads at `level` (`Session::key`).
+pub(super) fn part_inputs(
+    (program, interface): (&Program, &Interface),
+    source: source::Id,
+    bodies: &[Body<'_>],
+    level: rawr_runtime::OptimizationLevel,
+    part: Part,
+) -> Parts {
+    own(program, source, bodies)
+        .written(Input::Level, |digest| {
+            // A level's `Debug` can't fail to write.
+            framed(digest, &format!("{level:?}"));
+        })
+        .written(Input::Part, |digest| {
+            digest.update([u8::from(part == Part::Script)]);
+        })
+        .with(Input::Index, index(source))
+        .and(interface.of(source))
 }
 
 /// The digest of `source`'s place in the program.
@@ -1188,16 +1227,7 @@ impl<'e> Session<'e> {
         bodies: &[Body<'_>],
     ) -> Option<Key<'p>> {
         let (interface, _) = self.interface.as_ref()?;
-        let parts = own(program, source, bodies)
-            .written(Input::Level, |digest| {
-                // A level's `Debug` can't fail to write.
-                framed(digest, &format!("{:?}", self.level));
-            })
-            .written(Input::Part, |digest| {
-                digest.update([u8::from(part == Part::Script)]);
-            })
-            .with(Input::Index, index(source))
-            .and(interface.of(source));
+        let parts = part_inputs((program, interface), source, bodies, self.level, part);
         let digest = parts.key(b"rawr.lowering.source/v8");
         self.parts.borrow_mut().insert((source, part), parts);
         Some(Key {

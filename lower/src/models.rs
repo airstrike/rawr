@@ -273,8 +273,12 @@ pub(super) type LaidOut =
 #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
 #[derive(Clone)]
 pub(super) struct ScriptTraitImpl {
-    /// The impl item's index.
+    /// The impl item's index in this compile's program.
     pub(super) index: usize,
+    /// The keys of the impl's methods, which name it across compiles
+    /// (`demand::Seed`).
+    #[cfg(feature = "rust-import")]
+    pub(super) methods: Box<[rawr_runtime::item::Key]>,
     /// The trait's path from its crate's root.
     pub(super) path: ImmutableString,
     /// The impl's own type parameters.
@@ -1285,6 +1289,8 @@ impl Models {
                     )
                     .then(|| ScriptTraitImpl {
                         index,
+                        #[cfg(feature = "rust-import")]
+                        methods: super::demand::impl_methods(program, implementation),
                         path: path.clone(),
                         generics: implementation
                             .generics

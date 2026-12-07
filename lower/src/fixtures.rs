@@ -457,3 +457,74 @@ pub fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
         message: interface.types("Message"),
     }
 }
+
+/// What each source's kept results read of a program, by the source's
+/// identity: its lowering's, its bodies' readings' and its templates'
+/// demand reads' inputs, but for each body's own (`kept::part_inputs`,
+/// `kept::reading_inputs`, `kept::demand_inputs`).
+#[cfg(feature = "rust-import")]
+pub struct Keys(std::collections::BTreeMap<String, [super::parts::Parts; 3]>);
+
+#[cfg(feature = "rust-import")]
+impl Keys {
+    /// What each source of `program` reads of it.
+    pub fn of(engine: &Engine, program: &rawr_resolve::Program) -> Self {
+        let runtime =
+            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
+        let models = super::models::Models::new(
+            program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            engine,
+        );
+        let native = super::interface::Native::new(program, &models.host);
+        let interface = super::interface::Interface::new(
+            engine,
+            program,
+            &models,
+            &mut super::interface::Remembered::new(),
+            None,
+            &native,
+            None,
+        )
+        .unwrap();
+        Self(
+            (0..program.source().texts().count())
+                .map(rawr_runtime::program::source::Id::from_index)
+                .map(|source| {
+                    let inputs = [
+                        super::kept::part_inputs(
+                            (program, &interface),
+                            source,
+                            &[],
+                            rawr_runtime::OptimizationLevel::default(),
+                            super::kept::Part::Bodies,
+                        ),
+                        super::kept::reading_inputs(program, source, &interface),
+                        super::kept::demand_inputs(program, source, &interface),
+                    ];
+                    (program.source().identity_at(source).to_owned(), inputs)
+                })
+                .collect(),
+        )
+    }
+
+    /// Each source both read, by its identity, whose reads differ in
+    /// `now`, with the first input of each family that differs.
+    pub fn changed(&self, now: &Self) -> std::collections::BTreeMap<String, Vec<String>> {
+        self.0
+            .iter()
+            .filter_map(|(identity, before)| {
+                let after = now.0.get(identity)?;
+                let differ = before
+                    .iter()
+                    .zip(after)
+                    .filter_map(|(before, after)| before.first_difference(after))
+                    .map(|input| input.to_string())
+                    .collect::<Vec<_>>();
+                (!differ.is_empty()).then(|| (identity.clone(), differ))
+            })
+            .collect()
+    }
+}

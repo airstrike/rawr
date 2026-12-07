@@ -33,10 +33,12 @@ use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A script impl of a crate trait that a settled use of the trait fits,
-/// by its item's index, with the impl's parameters the use fixes.
+/// by its methods' keys, never its place in the program, so a reading
+/// kept while a module opened before the impl's keeps naming it (D1167.4),
+/// with the impl's parameters the use fixes.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(super) struct Seed {
-    pub(super) index: usize,
+    pub(super) methods: Box<[rawr_runtime::item::Key]>,
     pub(super) fixed: Vec<(ImmutableString, Ty)>,
 }
 
@@ -93,7 +95,12 @@ pub(super) fn read(
 ) -> Vec<ImportedUse> {
     let mut pending = Vec::new();
     for seed in seeds.iter().chain(defaulted(program).iter()) {
-        impl_templates((program, instances), seed.index, &seed.fixed, &mut pending);
+        pending.extend(
+            seed.methods
+                .iter()
+                .filter(|method| instances.templates.contains_key(*method))
+                .map(|method| (method.clone(), seed.fixed.clone())),
+        );
     }
     let templates = defaulted_templates(program, instances);
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
@@ -397,6 +404,23 @@ fn impl_templates(
     }
 }
 
+/// The keys of the methods of `implementation`, one of `program`'s
+/// impls (`Seed::methods`).
+pub(super) fn impl_methods(
+    program: &Program,
+    implementation: &item::Impl,
+) -> Box<[rawr_runtime::item::Key]> {
+    implementation
+        .functions
+        .iter()
+        .filter_map(|function| match function.body.lowering {
+            item::Lowering::NominalMethod(id) => program.methods().get(id.index()),
+            _ => None,
+        })
+        .map(|definition| definition.key().clone())
+        .collect()
+}
+
 /// Each inherent impl of an opened module's generic type whose header
 /// writes a parameter where the type declares a default, with that
 /// parameter at the default, as `Theme` of iced's `impl<'a, W, Theme>
@@ -405,7 +429,7 @@ fn impl_templates(
 fn defaulted(program: &Program) -> Vec<Seed> {
     let declared = struct_generics(program);
     let mut seeds = Vec::new();
-    for (index, shell) in program.items().iter().enumerate() {
+    for shell in program.items().iter() {
         let item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
@@ -455,7 +479,10 @@ fn defaulted(program: &Program) -> Vec<Seed> {
             })
             .collect::<Vec<_>>();
         if !fixed.is_empty() {
-            seeds.push(Seed { index, fixed });
+            seeds.push(Seed {
+                methods: impl_methods(program, implementation),
+                fixed,
+            });
         }
     }
     seeds
