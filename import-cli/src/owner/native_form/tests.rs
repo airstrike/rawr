@@ -112,3 +112,22 @@ fn a_failed_native_build_leaves_its_instances_from_source() {
     drop(sender);
     assert!(matches!(growth.ended(), Some((_, super::Ended::Failed(_)))));
 }
+
+/// A native build's thread runs below a save's priority, so a save the
+/// owner compiles meanwhile takes the processor first (Phase 16 of
+/// save-under-two-seconds).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_native_build_thread_runs_below_a_saves_priority() {
+    let class = std::thread::spawn(|| {
+        super::yielding::lower();
+        super::yielding::class()
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        class as u32,
+        nix::libc::qos_class_t::QOS_CLASS_UTILITY as u32,
+        "the build's thread runs at the utility class"
+    );
+}

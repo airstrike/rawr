@@ -317,7 +317,8 @@ impl Growth {
 }
 
 /// Run `work` on a thread of its own, which wakes the owner through
-/// `waker` when it ends: its result comes on the receiver.
+/// `waker` when it ends: its result comes on the receiver. The thread
+/// yields to a save ([`yielding`]).
 fn beside<T: Send + 'static>(
     waker: rawr_watch::Waker,
     work: impl FnOnce() -> Result<T, Box<str>> + Send + 'static,
@@ -326,6 +327,7 @@ fn beside<T: Send + 'static>(
     std::thread::Builder::new()
         .name("rawr-native-form".into())
         .spawn(move || {
+            yielding::lower();
             // The owner may have superseded it, and dropped the receiver.
             let _ = sender.send(work());
             waker.wake();
@@ -485,6 +487,56 @@ fn pieces(root: &Path) -> Result<PathBuf, Box<str>> {
         .first()
         .map(|outputs| outputs.join("rawr").join("pieces"))
         .ok_or_else(|| "the project has no build directory".into())
+}
+
+/// A native build's thread runs below the owner's priority, so the save
+/// the owner compiles meanwhile takes the processor first: a save
+/// supersedes the build, which ends at its next phase, and the phase under
+/// way yields to the save in the meantime (Phase 16 of
+/// save-under-two-seconds).
+mod yielding {
+    /// Lower the calling thread's priority below a save's: on macOS to
+    /// the utility class, on Linux by a nice of 10. Elsewhere it stays.
+    pub(super) fn lower() {
+        #[cfg(target_os = "macos")]
+        lower_macos();
+        #[cfg(target_os = "linux")]
+        lower_linux();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
+    fn lower_macos() {
+        use nix::libc::{pthread_set_qos_class_self_np, qos_class_t};
+        // SAFETY: the call takes two plain values and sets only the
+        // calling thread's own quality-of-service class; it reads and
+        // writes no memory of the program's.
+        let _ = unsafe { pthread_set_qos_class_self_np(qos_class_t::QOS_CLASS_UTILITY, 0) };
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(unsafe_code)]
+    fn lower_linux() {
+        use nix::libc::{setpriority, PRIO_PROCESS};
+        // SAFETY: the call takes three plain values; on Linux,
+        // `PRIO_PROCESS` with 0 sets only the calling thread's nice value,
+        // and reads and writes no memory of the program's.
+        let _ = unsafe { setpriority(PRIO_PROCESS, 0, 10) };
+    }
+
+    /// The calling thread's quality-of-service class.
+    #[cfg(all(test, target_os = "macos"))]
+    #[allow(unsafe_code)]
+    pub(super) fn class() -> nix::libc::qos_class_t {
+        use nix::libc::{pthread_get_qos_class_np, pthread_self, qos_class_t};
+        let mut class = qos_class_t::QOS_CLASS_UNSPECIFIED;
+        let mut relative = 0;
+        // SAFETY: both pointers are to locals that outlive the call, which
+        // writes one value through each for the calling thread.
+        let _ =
+            unsafe { pthread_get_qos_class_np(pthread_self(), &raw mut class, &raw mut relative) };
+        class
+    }
 }
 
 #[cfg(test)]

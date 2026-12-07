@@ -738,8 +738,12 @@ fn session(
                     .map_err(|error| framework(error, source.clone()))?;
             }
             // A native build that ended grows the runner, and its
-            // generation swaps in as a save's does.
-            if growth.finish(&mut lane, &root, kept, &adapter.waker()) {
+            // generation swaps in as a save's does. Its step runs on the
+            // owner, so it waits while a save is due: the save goes first,
+            // and the loop takes the step after it.
+            if adapter.deadline().is_none()
+                && growth.finish(&mut lane, &root, kept, &adapter.waker())
+            {
                 swapped_marked = true;
             }
             if let Some(watch_request) = adapter.start(now) {
