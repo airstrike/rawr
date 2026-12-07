@@ -63,6 +63,13 @@ mod manifest;
 pub mod program;
 /// Immutable candidates for script-native program replacement.
 pub mod reload;
+/// The records of which crate instances the program runs from source,
+/// kept per program item (D1140), as the runner's growth reads and
+/// changes them (D1148.3).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub mod records {
+    pub use crate::crate_source::{forget, recorded, setting_aside};
+}
 pub(crate) mod resolution;
 #[cfg(test)]
 mod resolve_tests;

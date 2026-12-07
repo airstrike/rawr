@@ -762,6 +762,74 @@ pub(crate) fn seeds_in(
     seeds_of(&records_read(rawr), items)
 }
 
+/// The crate instances that the records kept for the Cargo project at
+/// `root` say a program item runs from source, whichever item each is kept
+/// for: what a background native build grows the runner by (D1152.7 step
+/// 9). A save whose runner ran a new instance from source adds to it.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[must_use]
+pub fn recorded(root: &std::path::Path) -> std::collections::BTreeSet<Box<str>> {
+    recorded_in(&rawr_location::rawr_directory_here(root))
+}
+
+/// [`recorded`] in the Rawr directory `rawr`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn recorded_in(rawr: &std::path::Path) -> std::collections::BTreeSet<Box<str>> {
+    records_read(rawr)
+        .lines()
+        .filter(|line| line.starts_with("item "))
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(_, seed)| seed.into())
+        .collect()
+}
+
+/// Forget each program item's record, kept for the Cargo project at
+/// `root`, of an instance among `seeds`, as [`recorded`] names them, once
+/// the runner's growth runs them natively (D1148.3): a later check holds
+/// them natively, as the grown build does, and a save that finds one it
+/// can't hold records it again. The growth is the only writer of what it
+/// forgets. The lines forgotten come back.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub fn forget(
+    root: &std::path::Path,
+    seeds: &std::collections::BTreeSet<Box<str>>,
+) -> std::io::Result<String> {
+    forget_in(&rawr_location::rawr_directory_here(root), seeds)
+}
+
+/// [`forget`] in the Rawr directory `rawr`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn forget_in(
+    rawr: &std::path::Path,
+    seeds: &std::collections::BTreeSet<Box<str>>,
+) -> std::io::Result<String> {
+    let file = records_file(rawr);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => return Err(error),
+    };
+    let (forgotten, kept): (Vec<&str>, Vec<&str>) =
+        text.lines().partition(|line| set_aside(line, seeds));
+    if forgotten.is_empty() {
+        return Ok(String::new());
+    }
+    write_records(&file, &kept)?;
+    Ok(forgotten.iter().map(|line| format!("{line}\n")).collect())
+}
+
+/// Replace the records file `file` with `lines`, through a file of its
+/// own, so a reader never sees half of it.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn write_records(file: &std::path::Path, lines: &[&str]) -> std::io::Result<()> {
+    let mut written = lines.join("\n");
+    if !written.is_empty() {
+        written.push('\n');
+    }
+    let partial = file.with_extension("partial");
+    std::fs::write(&partial, written).and_then(|()| std::fs::rename(&partial, file))
+}
+
 /// The file in the Rawr directory `rawr` that keeps the records of what
 /// runs from source ([`RECORDS`]).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -776,7 +844,54 @@ pub(crate) fn records_file(rawr: &std::path::Path) -> std::path::PathBuf {
 /// which its snapshot carries, whatever rawr it is.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn records_read(rawr: &std::path::Path) -> String {
-    records_read_by(rawr, &RECORDS_BUILD)
+    let text = records_read_by(rawr, &RECORDS_BUILD);
+    SET_ASIDE.with_borrow(|aside| {
+        if aside.is_empty() {
+            return text;
+        }
+        text.lines()
+            .filter(|line| !set_aside(line, aside))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    })
+}
+
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+std::thread_local! {
+    /// The instances whose program items' records this thread's checks
+    /// read as absent ([`setting_aside`]).
+    static SET_ASIDE: std::cell::RefCell<std::collections::BTreeSet<Box<str>>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// Run `work` with each program item's record of an instance among
+/// `seeds`, as [`recorded`] names them, read as absent on this thread,
+/// and the records file as it is: a background native build's check then
+/// holds them natively where its build can, as a first start would, and
+/// the saves its owner takes meanwhile read the file whole (D1148.3).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub fn setting_aside<R>(
+    seeds: &std::collections::BTreeSet<Box<str>>,
+    work: impl FnOnce() -> R,
+) -> R {
+    struct Restore(std::collections::BTreeSet<Box<str>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SET_ASIDE.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(SET_ASIDE.replace(seeds.clone()));
+    work()
+}
+
+/// Whether the record `line` is a program item's record of an instance
+/// among `seeds`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn set_aside(line: &str, seeds: &std::collections::BTreeSet<Box<str>>) -> bool {
+    line.starts_with("item ")
+        && line
+            .split_once('\t')
+            .is_some_and(|(_, seed)| seeds.contains(seed))
 }
 
 /// The sources' digest the records of what runs from source are kept
@@ -1096,8 +1211,9 @@ mod name_tests {
 #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
 mod records_tests {
     use super::{
-        keep_by, keep_in, modules_in, program_item, program_items, records_read, records_read_by,
-        seeds_carrying, seeds_in, seeds_of, Carried, Cause,
+        forget_in, keep_by, keep_in, modules_in, program_item, program_items, recorded_in,
+        records_file, records_read, records_read_by, seeds_carrying, seeds_in, seeds_of,
+        setting_aside, Carried, Cause,
     };
     use rawr_runtime::ImmutableString;
     use std::path::Path;
@@ -1185,6 +1301,82 @@ mod records_tests {
                 "events|canvas|canvas",
                 "events|pen|Pen"
             ]
+        );
+        let _ = std::fs::remove_dir_all(&rawr);
+    }
+
+    /// A native build's check reads the program items' records of the
+    /// instances it grows as absent while the file stays whole, and the
+    /// growth forgets them once it runs them natively, whichever item each
+    /// is kept for, keeping a crate module's (D1148.3).
+    #[test]
+    fn a_native_build_sets_aside_then_forgets_what_items_ran_from_source() {
+        let rawr = std::env::temp_dir().join(format!("rawr-records-grown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&rawr);
+        let main = Path::new("/p/src/main.rs");
+        let text = "fn view() { container(text(\"a\")) }\nfn other() { container(text(\"b\")) }\n";
+        let items = program_items([(main, text)].into_iter());
+        let container = (
+            path("widget::container"),
+            "widget|container|Container".to_owned(),
+        );
+        let tree = (path("core::tree"), "core|tree|Tree::new".to_owned());
+        for at in ["view", "other"] {
+            let item = program_item(main, text, text.find(at).unwrap()).unwrap();
+            keep_in(
+                &rawr,
+                &items,
+                &Cause::Item(item),
+                std::slice::from_ref(&container),
+            );
+        }
+        let view = program_item(main, text, text.find("view").unwrap()).unwrap();
+        keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(view),
+            std::slice::from_ref(&tree),
+        );
+        keep_in(
+            &rawr,
+            &items,
+            &Cause::Module(path("widget::container")),
+            std::slice::from_ref(&tree),
+        );
+        let recorded = recorded_in(&rawr);
+        let grown = "widget|container|Container\twidget::container";
+        assert_eq!(
+            recorded.iter().map(|seed| &**seed).collect::<Vec<_>>(),
+            ["core|tree|Tree::new\tcore::tree", grown]
+        );
+        let before = std::fs::read_to_string(records_file(&rawr)).unwrap();
+        let grown_set = [Box::from(grown)].into();
+        let aside = setting_aside(&grown_set, || recorded_in(&rawr));
+        assert_eq!(
+            aside.iter().map(|seed| &**seed).collect::<Vec<_>>(),
+            ["core|tree|Tree::new\tcore::tree"],
+            "a native build's thread reads them as absent"
+        );
+        assert_eq!(
+            std::fs::read_to_string(records_file(&rawr)).unwrap(),
+            before,
+            "the file stays whole while it builds"
+        );
+        assert_eq!(recorded_in(&rawr).len(), 2, "other threads read them all");
+        let forgotten = forget_in(&rawr, &grown_set).unwrap();
+        assert_eq!(forgotten.lines().count(), 2, "both items' records");
+        assert_eq!(
+            recorded_in(&rawr)
+                .iter()
+                .map(|seed| &**seed)
+                .collect::<Vec<_>>(),
+            ["core|tree|Tree::new\tcore::tree"]
+        );
+        assert!(
+            records_read(&rawr)
+                .lines()
+                .any(|line| line.starts_with("module ")),
+            "a crate module's record stays"
         );
         let _ = std::fs::remove_dir_all(&rawr);
     }
