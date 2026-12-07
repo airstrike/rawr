@@ -415,3 +415,79 @@ fn an_op_one_generation_registered_stays_callable_in_the_next() {
     let after = crate_ops(&engine, &mut cache, &saved);
     assert!(before.is_subset(&after), "{before:?}\n{after:?}");
 }
+
+/// The fixture with a widget template whose body calls another template,
+/// `twice` calling `shown`, which `main` calls at `bool`: a round adds
+/// `twice` at `bool`, and the next round the `shown` at `bool` its body
+/// calls.
+fn two_rounds() -> crate::snapshot::Snapshot {
+    let widget = "// rawr\npub struct State { pub count: i64 }\n\
+        pub fn shown<T: Clone>(value: T) -> T { native::echo(value) }\n\
+        pub fn twice<T: Clone>(value: T) -> T { shown(value.clone()) }\n\
+        pub fn count(state: &State) -> i64 { shown(state.count) }\n";
+    snapshot_calling("widget::twice(true);")
+        .with_file("/reveal-fixture/src/widget.rs".into(), widget.into())
+        .unwrap()
+}
+
+/// The steps `engine`'s lowering of `snapshot`'s program takes, by name.
+fn lowering_steps(engine: &Engine, snapshot: &crate::snapshot::Snapshot) -> Vec<&'static str> {
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        engine,
+        snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    let collect = rawr_resolve::steps::Collect::begin("lower");
+    crate::program::Executable::from_package_with_uses(
+        engine,
+        None,
+        None,
+        program,
+        &mut allocation,
+        None,
+        rawr_runtime::OptimizationLevel::None,
+    )
+    .unwrap_or_else(|_| panic!("the fixture lowers"));
+    let steps = rawr_resolve::steps::named();
+    drop(collect);
+    steps
+}
+
+/// A compile builds its models once and extends them as its reveal's
+/// rounds add instances (#2698): on a program that
+/// takes two rounds, it reveals and lowers what a compile that builds
+/// them again at each round and pass does, fresh and in a runner that
+/// keeps its lowerings, and its steps build the models once.
+#[test]
+fn a_compile_that_extends_its_models_lowers_what_one_that_rebuilds_them_does() {
+    let snapshot = two_rounds();
+    let found = instances(&compiler(), None, &snapshot);
+    for template in ["twice", "shown"] {
+        assert!(
+            found.contains_key(&(template.to_owned(), vec!["bool".to_owned()])),
+            "{template} at bool: {found:?}"
+        );
+    }
+    assert_eq!(
+        revealed(&compiler(), None, &snapshot),
+        rawr_lower::fixtures::rebuilt(|| revealed(&compiler(), None, &snapshot))
+    );
+    let rebuilt = rawr_lower::fixtures::rebuilt(|| lowered(&compiler(), None, &snapshot));
+    assert_eq!(lowered(&compiler(), None, &snapshot), rebuilt);
+    let steps = lowering_steps(&compiler(), &snapshot);
+    let models = steps
+        .iter()
+        .filter(|step| step.contains("models") || step.contains("runtime model"))
+        .collect::<Vec<_>>();
+    assert_eq!(models, [&"reveal › models and interface"], "{steps:?}");
+    let engine = compiler();
+    let mut cache = crate::import::resident::Cache::new();
+    assert_eq!(lowered(&engine, Some(&mut cache), &snapshot), rebuilt);
+    cache.carry();
+    assert_eq!(lowered(&engine, Some(&mut cache), &snapshot), rebuilt);
+}

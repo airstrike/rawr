@@ -39,18 +39,13 @@ pub(super) type ImplArguments = Vec<(
 pub fn imported<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     revealed: &Revealed,
-    host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut kept: Option<&mut kept::Lowerings>,
     refused: &dyn Fn(&Error) -> bool,
 ) -> Result<ImportedOutput, rawr_resolve::ImportedFailure> {
     let (program, instances) = (revealed.program(), revealed.instances());
-    let runtime = rawr_resolve::model::mirroring(
-        rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
-        program,
-        host,
-    );
-    let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
+    // The models the compile's reveal built and extended (#2698).
+    let models = revealed.models().clone();
     let mut uses = Vec::new();
     let mut dependencies = BTreeSet::new();
     let mut allocation_failure = None;
@@ -479,6 +474,9 @@ impl CheckedBody<'_> {
 pub struct Revealed {
     program: Program,
     instances: Instances,
+    /// The compile's one build of the program's models, which its reveal's
+    /// rounds extended (#2698).
+    models: Models,
 }
 
 #[cfg(feature = "rust-import")]
@@ -496,14 +494,41 @@ impl Revealed {
     ) -> Result<Self, rawr_resolve::ImportedFailure> {
         let mut program = program;
         let mut instances = Instances::default();
+        // The compile's own generation, which its executable is issued for
+        // (D553): its models are built once, here, and each round extends
+        // them (#2698).
+        rawr_resolve::steps::next("reveal › models and interface");
+        let generation = rawr_runtime::program::GenerationId::issue();
+        let mut models = Models::build(engine, &program, &instances, host, generation);
         reveal(
             engine,
             (&mut program, &mut instances),
-            host,
+            &mut models,
             allocation,
             kept,
         )?;
-        Ok(Self { program, instances })
+        models.extend(engine, &program, &instances);
+        Ok(Self {
+            program,
+            instances,
+            models,
+        })
+    }
+
+    /// The generation the compile is issued for, which its runtime model
+    /// is of.
+    pub fn generation(&self) -> rawr_runtime::program::GenerationId {
+        self.models.runtime.generation()
+    }
+
+    /// The runtime's model of the revealed program, for its generation.
+    pub fn model(&self) -> &rawr_runtime::program::model::Model {
+        &self.models.runtime
+    }
+
+    /// The models of the revealed program, which its lowering reads.
+    pub(super) const fn models(&self) -> &Models {
+        &self.models
     }
 
     /// The revealed program.
@@ -529,7 +554,7 @@ impl Revealed {
 fn reveal<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     (program, instances): (&mut Program, &mut Instances),
-    host: &Shared<rawr_runtime::host::Registry>,
+    models: &mut Models,
     allocation: &mut A,
     kept: Option<&mut kept::Lowerings>,
 ) -> Result<(), rawr_resolve::ImportedFailure> {
@@ -541,7 +566,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
     let instancing = body_templates(
         engine,
         (program, instances),
-        host,
+        models,
         allocation,
         readings.as_mut(),
     )?;
@@ -584,7 +609,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
             instance_round(
                 engine,
                 (program, instances),
-                host,
+                models,
                 allocation,
                 readings.as_mut(),
             )?
@@ -616,12 +641,7 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
             continue;
         }
         rawr_resolve::steps::next("reveal › opaque outputs");
-        let runtime = rawr_resolve::model::mirroring(
-            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
-            program,
-            host,
-        );
-        let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
+        models.extend(engine, program, instances);
         let mut revealed = Vec::new();
         let mut waiting = Vec::new();
         let mut first_failure = None;
@@ -788,9 +808,11 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
                 .expect("an unrevealed round keeps its failure"),
             ));
         }
+        let members = revealed.iter().map(|(next, _)| *next).collect::<Vec<_>>();
         for (next, output) in revealed {
             program.reveal_output(next, output);
         }
+        models.reveal(engine, program, instances, &members);
         pending = waiting;
     }
     if let Some(readings) = &mut readings {
@@ -1429,7 +1451,7 @@ pub(super) fn instance_templates(program: &Program, instances: &mut Instances) -
 pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     (program, instances): (&Program, &mut Instances),
-    host: &Shared<rawr_runtime::host::Registry>,
+    models: &mut Models,
     allocation: &mut A,
     mut readings: Option<&mut kept::Readings<'_>>,
 ) -> Result<bool, rawr_resolve::ImportedFailure> {
@@ -1531,14 +1553,9 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
             break;
         }
         rawr_resolve::steps::next("reveal › erased bodies round");
-        let runtime = rawr_resolve::model::mirroring(
-            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
-            program,
-            host,
-        );
-        let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
+        models.extend(engine, program, instances);
         if let Some(readings) = readings.as_deref_mut() {
-            readings.begin(program, &models);
+            readings.begin(program, models);
         }
         let mut promoted = Vec::new();
         for (key, candidate) in &candidates {
@@ -1638,7 +1655,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                 purpose: kept::Purpose::Erased,
             };
             let read = match readings.as_deref_mut() {
-                Some(readings) => readings.read(reading, &models, allocation, read),
+                Some(readings) => readings.read(reading, models, allocation, read),
                 None => read(allocation, &mut Vec::new()),
             }
             .map_err(rawr_resolve::ImportedFailure::Surface)?;
@@ -2029,26 +2046,21 @@ pub(super) const MAX_INSTANCE_ROUNDS: usize = 32;
 pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     (program, instances): (&mut Program, &mut Instances),
-    host: &Shared<rawr_runtime::host::Registry>,
+    models: &mut Models,
     allocation: &mut A,
     mut readings: Option<&mut kept::Readings<'_>>,
 ) -> Result<Vec<Member>, rawr_resolve::ImportedFailure> {
     let templates = instances.templates.keys().cloned().collect::<BTreeSet<_>>();
     {
-        rawr_resolve::steps::next("reveal › instance round: models and interface");
-        let runtime = rawr_resolve::model::mirroring(
-            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
-            program,
-            host,
-        );
-        let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
+        rawr_resolve::steps::next("reveal › instance round: interface");
+        models.extend(engine, program, instances);
         if let Some(readings) = readings.as_deref_mut() {
-            readings.begin(program, &models);
+            readings.begin(program, models);
         }
         rawr_resolve::steps::next("reveal › instance round: selecting templates");
         let mut ahead = Vec::new();
         let selections =
-            select_templates(engine, program, &models, &templates, allocation, &mut ahead);
+            select_templates(engine, program, models, &templates, allocation, &mut ahead);
         instances.selections.extend(selections);
         instances.ahead.append(&mut ahead);
         // Each call, by the body that makes it: the template and its types.
@@ -2132,7 +2144,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 purpose: kept::Purpose::Calls,
             };
             let read = match readings.as_deref_mut() {
-                Some(readings) => readings.read(reading, &models, allocation, read),
+                Some(readings) => readings.read(reading, models, allocation, read),
                 None => read(allocation, &mut Vec::new()),
             }
             .map_err(rawr_resolve::ImportedFailure::Surface)?;
@@ -2206,7 +2218,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 purpose: kept::Purpose::Calls,
             };
             let read = match readings.as_deref_mut() {
-                Some(readings) => readings.read(reading, &models, allocation, read),
+                Some(readings) => readings.read(reading, models, allocation, read),
                 None => read(allocation, &mut Vec::new()),
             }
             .map_err(rawr_resolve::ImportedFailure::Surface)?;
@@ -2224,7 +2236,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut done = std::mem::take(&mut instances.demanded);
         let mut demanded = super::demand::read(
             engine,
-            (program, &*instances, &models),
+            (program, &*instances, models),
             allocation,
             readings.as_deref_mut(),
             &seeds,
@@ -2264,13 +2276,13 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             // type its trampoline's owned stand-in is, and an `impl` of the
             // program's own trait one instance for each impl, keyed by it
             // (D869).
-            let Some(alternatives) = stood_types(program, &template, &types, &models) else {
+            let Some(alternatives) = stood_types(program, &template, &types, models) else {
                 continue;
             };
             for (stood, given) in alternatives {
                 let mut types = types.clone();
                 types.extend(stood);
-                let Some(names) = instance_names(&types, &models) else {
+                let Some(names) = instance_names(&types, models) else {
                     continue;
                 };
                 let known = listed
@@ -2292,7 +2304,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut calls =
             BTreeMap::<(rawr_runtime::item::Key, Span), Option<Box<[ImmutableString]>>>::new();
         for (caller, template, types, call) in found {
-            let Some(names) = instance_names(&types, &models) else {
+            let Some(names) = instance_names(&types, models) else {
                 continue;
             };
             calls
@@ -2326,7 +2338,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 continue;
             };
             let tys = types.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>();
-            let Some(names) = instance_names(&tys, &models) else {
+            let Some(names) = instance_names(&tys, models) else {
                 continue;
             };
             if known
@@ -2338,14 +2350,14 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             let span = Span::NONE;
             let Some(named) = types
                 .iter()
-                .map(|(name, ty)| named_type(ty, &models, span).map(|ty| (name.clone(), ty)))
+                .map(|(name, ty)| named_type(ty, models, span).map(|ty| (name.clone(), ty)))
                 .collect::<Option<Box<[_]>>>()
             else {
                 continue;
             };
             let Some(arguments) = arguments
                 .iter()
-                .map(|ty| named_type(ty, &models, span))
+                .map(|ty| named_type(ty, models, span))
                 .collect::<Option<Box<[_]>>>()
             else {
                 continue;
@@ -2384,7 +2396,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             if !carried.types.iter().all(|ty| held.holds(ty)) {
                 continue;
             }
-            let Some(names) = instance_names(&carried.types, &models) else {
+            let Some(names) = instance_names(&carried.types, models) else {
                 continue;
             };
             let known = listed
@@ -2446,7 +2458,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 .iter()
                 .zip(&types)
                 .map(|(generic, ty)| {
-                    let named = named_type(ty, &models, span)
+                    let named = named_type(ty, models, span)
                         .expect("an instance's types are each one a signature names");
                     (generic.name.text.clone(), named)
                 })

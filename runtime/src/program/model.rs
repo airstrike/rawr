@@ -387,6 +387,24 @@ impl Model {
         Self { inputs, ..self }
     }
 
+    /// The generation this model was issued for.
+    #[must_use]
+    pub const fn generation(&self) -> GenerationId {
+        self.generation
+    }
+
+    /// Add `members` and `inputs` to those this model has, in order, each
+    /// in the place of one it has at the same path ([`Self::with_members`],
+    /// [`Self::with_inputs`]).
+    pub fn add(
+        &mut self,
+        members: impl IntoIterator<Item = (String, Box<[Option<crate::host::runtime::type_ref::Type>]>)>,
+        inputs: impl IntoIterator<Item = ((bool, String), Box<[Option<resolved::Type>]>)>,
+    ) {
+        self.members.extend(members);
+        self.inputs.extend(inputs);
+    }
+
     /// This model with each marked type named by the identity of its
     /// mirror in rawr's copy of a native root's crate (`mirrored`).
     #[cfg(feature = "rust-import")]

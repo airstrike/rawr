@@ -241,7 +241,14 @@ impl Executable {
         scope: Option<&Scope>,
         optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<Self, rawr_resolve::LoweringFailure> {
-        Self::from_lowering(engine, &program, |program, model| {
+        let generation = rawr_runtime::program::GenerationId::issue();
+        let model = rawr_resolve::model::new(generation, &program);
+        // A type that names a marked type's mirror names the marked type,
+        // as the lowering's types do (#1484).
+        #[cfg(feature = "rust-import")]
+        let model =
+            rawr_resolve::model::mirroring(model, &program, &engine.host_registry().share());
+        Self::from_lowering(engine, &program, model, |program, model| {
             rawr_lower::lower(engine, program, model, scope, optimization_level)
                 .map(|output| (output, ()))
         })
@@ -273,12 +280,14 @@ impl Executable {
         )?;
         let owner = allocation.support_owner();
         let program = revealed.program();
-        let (mut executable, imported) = Self::from_lowering(engine, program, |_, model| {
+        // The model the reveal built for the compile's own generation
+        // (D553), which its lowering read (#2698).
+        let model = revealed.model().clone();
+        let (mut executable, imported) = Self::from_lowering(engine, program, model, |_, _| {
             rawr_lower::with_uses(
                 engine,
                 kept,
                 &revealed,
-                model,
                 allocation,
                 scope,
                 optimization_level,
@@ -288,9 +297,12 @@ impl Executable {
         Ok((executable, imported))
     }
 
+    /// The executable `lower` lowers `program` into, of `model`, the
+    /// runtime's model of `program` for the generation it is issued for.
     fn from_lowering<T, E>(
         engine: &Engine,
         program: &rawr_resolve::Program,
+        model: rawr_runtime::program::model::Model,
         lower: impl FnOnce(
             &rawr_resolve::Program,
             &rawr_runtime::program::model::Model,
@@ -300,13 +312,8 @@ impl Executable {
         let package = program.package().into();
         let source = program.source().entry();
         let sources = program.source().table().clone();
-        let generation = rawr_runtime::program::GenerationId::issue();
-        rawr_resolve::steps::next("lower › runtime model");
-        let model = rawr_resolve::model::new(generation, program);
-        // A type that names a marked type's mirror names the marked type,
-        // as the lowering's types do (#1484).
-        #[cfg(feature = "rust-import")]
-        let model = rawr_resolve::model::mirroring(model, program, &engine.host_registry().share());
+        let generation = model.generation();
+        rawr_resolve::steps::next("lower › schemas");
         let schemas = rawr_resolve::model::manifest(program);
         let mut callables = collect_callables(program);
         let (lowering, evidence) = lower(program, &model)?;

@@ -68,20 +68,13 @@ pub fn with_uses<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     kept: Option<&mut kept::Lowerings>,
     revealed: &Revealed,
-    runtime_model: &rawr_runtime::program::model::Model,
     allocation: &mut A,
     scope: Option<&Scope>,
     optimization_level: rawr_runtime::OptimizationLevel,
 ) -> Result<(Output, ImportedOutput), rawr_resolve::ImportedFailure> {
-    rawr_resolve::steps::next("lower › models");
-    let (program, instances) = (revealed.program(), revealed.instances());
-    let mut models = Models::new(
-        program,
-        instances,
-        runtime_model.clone(),
-        engine.host_registry().share(),
-        engine,
-    );
+    let program = revealed.program();
+    // The models the compile's reveal built and extended (#2698).
+    let mut models = revealed.models().clone();
     models._imported_owner = allocation.support_owner();
     let mut uses = Vec::new();
     let mut dependencies = BTreeSet::new();

@@ -7046,7 +7046,7 @@ fn lower_imported<A: host::ImportAllocation>(
     let mut kept = kept.map(|kept| kept.lend(carrier));
     let revealed =
         rawr_lower::Revealed::new(engine, program, host, allocation, kept.as_deref_mut())?;
-    let imported = rawr_lower::imported(engine, &revealed, host, allocation, kept, refused)?;
+    let imported = rawr_lower::imported(engine, &revealed, allocation, kept, refused)?;
     Ok((revealed, imported))
 }
 

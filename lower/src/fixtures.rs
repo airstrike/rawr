@@ -19,8 +19,16 @@ pub fn symbolic_imported(
     let host = engine.host_registry().share();
     let mut allocation = host::TestImportAllocation::default();
     let revealed = super::Revealed::new(engine, program, &host, &mut allocation, None)?;
-    super::imported(engine, &revealed, &host, &mut allocation, None, &|_| false)
-        .map(|output| output.uses)
+    super::imported(engine, &revealed, &mut allocation, None, &|_| false).map(|output| output.uses)
+}
+
+/// Run `compile` with each compile's models built again at each round
+/// and pass of its reveal, and again for its lowering, as before a
+/// compile built them once (#2698): what a compile that extends its
+/// models is compared with.
+#[cfg(feature = "rust-import")]
+pub fn rebuilt<T>(compile: impl FnOnce() -> T) -> T {
+    super::models::rebuilt(compile)
 }
 
 #[cfg(feature = "rust-import")]

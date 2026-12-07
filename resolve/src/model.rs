@@ -269,115 +269,253 @@ pub fn mirroring(model: Model, program: &Program, host: &rawr_runtime::host::Reg
     model.with_members(members)
 }
 
+/// A member's runtime types, by its path: [`Model::members`]' entry.
+type Member = (
+    String,
+    Box<[Option<rawr_runtime::host::runtime::type_ref::Type>]>,
+);
+
+/// A function's native inputs, by whether it belongs to a type and its
+/// path: [`Model::inputs`]' entry.
+type Input = ((bool, String), Box<[Option<resolved::Type>]>);
+
 /// [`Model::members`] of `program`, each type as `model` reads it.
 fn members(
     program: &Program,
     model: &Model,
 ) -> BTreeMap<String, Box<[Option<rawr_runtime::host::runtime::type_ref::Type>]>> {
-    let mut members = BTreeMap::new();
-    for method in program.methods().iter().chain(program.builtin_methods()) {
-        if method.trait_name().is_none() {
-            continue;
-        }
-        let Some(type_def::Identity::Script(owner)) = method.key().owner() else {
-            continue;
-        };
-        let owner = owner
-            .modules()
-            .iter()
-            .map(ImmutableString::as_str)
-            .chain([owner.name()])
-            .collect::<Vec<_>>()
-            .join("::");
-        let path = format!("{}::{}", model.crossing_path(&owner), method.key().name());
-        let types = method
-            .parameters()
-            .iter()
-            .map(|parameter| {
-                // A borrow's value is its referent's.
-                let ty = match &parameter.ty {
-                    resolved::Type::Reference { target, .. } => target,
-                    ty => ty,
-                };
-                rawr_runtime::host::runtime::type_ref::Type::from_resolved_in(ty, model, &[]).ok()
-            })
-            .collect();
-        members.insert(path, types);
-    }
-    members
+    program
+        .methods()
+        .iter()
+        .chain(program.builtin_methods())
+        .filter_map(|method| member(method, model))
+        .collect()
+}
+
+/// `method`'s entry among [`Model::members`], read by `model`: `None` but
+/// for a function of a script type's trait impl.
+fn member(method: &crate::method::Definition, model: &Model) -> Option<Member> {
+    method.trait_name()?;
+    let Some(type_def::Identity::Script(owner)) = method.key().owner() else {
+        return None;
+    };
+    let owner = owner
+        .modules()
+        .iter()
+        .map(ImmutableString::as_str)
+        .chain([owner.name()])
+        .collect::<Vec<_>>()
+        .join("::");
+    let path = format!("{}::{}", model.crossing_path(&owner), method.key().name());
+    let types = method
+        .parameters()
+        .iter()
+        .map(|parameter| {
+            // A borrow's value is its referent's.
+            let ty = match &parameter.ty {
+                resolved::Type::Reference { target, .. } => target,
+                ty => ty,
+            };
+            rawr_runtime::host::runtime::type_ref::Type::from_resolved_in(ty, model, &[]).ok()
+        })
+        .collect();
+    Some((path, types))
 }
 
 /// [`Model::inputs`] of `program`: only the public functions with a by-value
 /// parameter that holds a native value, each such parameter's type.
 fn inputs(program: &Program) -> BTreeMap<(bool, String), Box<[Option<resolved::Type>]>> {
-    let native = |ty: &resolved::Type| holds_native(ty).then(|| ty.clone());
-    let join = |modules: &[ImmutableString], name: &str| {
-        modules
-            .iter()
-            .map(ImmutableString::as_str)
-            .chain([name])
-            .collect::<Vec<_>>()
-            .join("::")
-    };
-    let mut inputs = BTreeMap::new();
-    let mut keep = |key: (bool, String), types: Vec<Option<_>>| {
-        if types.iter().any(Option::is_some) {
-            inputs.insert(key, types.into_boxed_slice());
-        }
-    };
-    for shell in program.items() {
-        let (Some(key), crate::item::Kind::Function(function)) = (&shell.key, &shell.kind) else {
-            continue;
-        };
-        if function.header.visibility.is_none() {
-            continue;
-        }
-        let types = function
-            .parameters
-            .iter()
-            .map(|parameter| native(&parameter.ty))
-            .collect();
-        keep((false, join(key.modules(), key.name())), types);
-    }
     // Each method by the path native code's call names it by, a trait's
     // impl for a crate's type's too, as `::Element::From<Group>::from`.
-    for method in program.methods().iter().chain(program.builtin_methods()) {
-        let Some(key) = method.key().island_path() else {
-            continue;
-        };
-        // A by-value receiver of a generic owner at the arguments its
-        // instance gives, whose native parts are attested as those (D869).
-        let receiver = method.receiver().map(|_| {
-            (!method.owner_arguments().is_empty()).then(|| {
-                resolved::Type::Path(resolved::Path {
-                    name: method.owner_name().into(),
-                    target: resolved::Target::Script {
-                        definition: method.owner(),
-                        identity: method.owner_identity().clone(),
-                    },
-                    arguments: method
-                        .owner_arguments()
-                        .iter()
-                        .cloned()
-                        .map(resolved::Argument::Type)
-                        .collect(),
-                    span: rawr_runtime::Span::NONE,
-                })
-            })
-        });
-        let types = receiver
-            .into_iter()
-            .chain(
-                method
-                    .parameters()
-                    .iter()
-                    .map(|parameter| native(&parameter.ty)),
-            )
-            .collect();
-        keep(key, types);
-    }
-    inputs
+    program
+        .items()
+        .iter()
+        .filter_map(function_input)
+        .chain(
+            program
+                .methods()
+                .iter()
+                .chain(program.builtin_methods())
+                .filter_map(method_input),
+        )
+        .collect()
 }
+
+/// The path `modules` and `name` write.
+fn joined(modules: &[ImmutableString], name: &str) -> String {
+    modules
+        .iter()
+        .map(ImmutableString::as_str)
+        .chain([name])
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+/// `ty` when it holds a native value.
+fn native(ty: &resolved::Type) -> Option<resolved::Type> {
+    holds_native(ty).then(|| ty.clone())
+}
+
+/// `types` when one of them holds a native value.
+fn holding(types: Vec<Option<resolved::Type>>) -> Option<Box<[Option<resolved::Type>]>> {
+    types
+        .iter()
+        .any(Option::is_some)
+        .then(|| types.into_boxed_slice())
+}
+
+/// The public function `shell` declares, with its parameters' native
+/// types, when one holds a native value.
+fn function_input(shell: &item::Shell) -> Option<Input> {
+    let (Some(key), item::Kind::Function(function)) = (&shell.key, &shell.kind) else {
+        return None;
+    };
+    function.header.visibility.as_ref()?;
+    let types = function
+        .parameters
+        .iter()
+        .map(|parameter| native(&parameter.ty))
+        .collect();
+    Some(((false, joined(key.modules(), key.name())), holding(types)?))
+}
+
+/// `method`, by the path native code's call names it by, with its
+/// receiver's and parameters' native types, when one holds a native value.
+fn method_input(method: &crate::method::Definition) -> Option<Input> {
+    let key = method.key().island_path()?;
+    // A by-value receiver of a generic owner at the arguments its
+    // instance gives, whose native parts are attested as those (D869).
+    let receiver = method.receiver().map(|_| {
+        (!method.owner_arguments().is_empty()).then(|| {
+            resolved::Type::Path(resolved::Path {
+                name: method.owner_name().into(),
+                target: resolved::Target::Script {
+                    definition: method.owner(),
+                    identity: method.owner_identity().clone(),
+                },
+                arguments: method
+                    .owner_arguments()
+                    .iter()
+                    .cloned()
+                    .map(resolved::Argument::Type)
+                    .collect(),
+                span: rawr_runtime::Span::NONE,
+            })
+        })
+    });
+    let types = receiver
+        .into_iter()
+        .chain(
+            method
+                .parameters()
+                .iter()
+                .map(|parameter| native(&parameter.ty)),
+        )
+        .collect();
+    Some((key, holding(types)?))
+}
+
+/// How much of a program a model has read: its items, its methods and the
+/// methods of its impls for builtin and crate types, each by count. A
+/// program's rounds only append to each (`Program::instantiate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    items: usize,
+    methods: usize,
+    builtin_methods: usize,
+}
+
+impl Extent {
+    /// All of `program`.
+    pub fn of(program: &Program) -> Self {
+        Self {
+            items: program.items().len(),
+            methods: program.methods().len(),
+            builtin_methods: program.builtin_methods().len(),
+        }
+    }
+
+    /// What `program` appended past this extent: its function items, its
+    /// methods and its builtin methods.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `program` has fewer of any than this extent read.
+    pub fn added(
+        self,
+        program: &Program,
+    ) -> (
+        &[item::Shell],
+        &[crate::method::Definition],
+        &[crate::method::Definition],
+    ) {
+        (
+            &program.items()[self.items..],
+            &program.methods()[self.methods..],
+            &program.builtin_methods()[self.builtin_methods..],
+        )
+    }
+}
+
+/// Add to `model`, the model of `program` when it was at `read`, the
+/// members and inputs of what `program` appended since
+/// (`Program::instantiate`): as [`mirroring`] of [`new`] reads the whole
+/// program now. A member whose output a reveal names
+/// (`Program::reveal_output`) is read alike, as neither reads an output.
+///
+/// Of two methods at one path, the later one's entry stands, and the
+/// builtin methods come after the program's own: an appended method of
+/// the program's own stands only where no builtin method's does.
+pub fn extend(model: &mut Model, program: &Program, read: Extent) {
+    let (items, methods, builtin_methods) = read.added(program);
+    if items.is_empty() && methods.is_empty() && builtin_methods.is_empty() {
+        return;
+    }
+    let builtin_members = || {
+        program
+            .builtin_methods()
+            .iter()
+            .filter_map(|method| member(method, model))
+            .map(|(path, _)| path)
+            .collect::<BTreeSet<_>>()
+    };
+    let builtin_inputs = || {
+        program
+            .builtin_methods()
+            .iter()
+            .filter_map(method_input)
+            .map(|(key, _)| key)
+            .collect::<BTreeSet<_>>()
+    };
+    let (builtin_members, builtin_inputs) = if methods.is_empty() {
+        (BTreeSet::new(), BTreeSet::new())
+    } else {
+        (builtin_members(), builtin_inputs())
+    };
+    let members = methods
+        .iter()
+        .filter_map(|method| member(method, model))
+        .filter(|(path, _)| !builtin_members.contains(path))
+        .chain(
+            builtin_methods
+                .iter()
+                .filter_map(|method| member(method, model)),
+        )
+        .collect::<Vec<_>>();
+    let inputs = items
+        .iter()
+        .filter_map(function_input)
+        .chain(
+            methods
+                .iter()
+                .filter_map(method_input)
+                .filter(|(key, _)| !builtin_inputs.contains(key)),
+        )
+        .chain(builtin_methods.iter().filter_map(method_input))
+        .collect::<Vec<_>>();
+    model.add(members, inputs);
+}
+
 /// Whether `ty` is a native type, or holds one in an `Option`, a `Vec`, a
 /// `Box` or a tuple, as `island::Part::of` reads it, or is a script type
 /// at type arguments, whose members' parts are found at them (D869).

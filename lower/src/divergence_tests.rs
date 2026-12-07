@@ -98,7 +98,7 @@ fn crate_lowered(source: &str) -> String {
     let mut allocation = rawr_runtime::host::TestImportAllocation::default();
     let imported =
         super::Revealed::new(&engine, program, &host, &mut allocation, None).and_then(|revealed| {
-            super::imported(&engine, &revealed, &host, &mut allocation, None, &|_| false)
+            super::imported(&engine, &revealed, &mut allocation, None, &|_| false)
         });
     match imported {
         Ok(_) => String::new(),

@@ -2,6 +2,7 @@
 //! shares, and each nominal type's model.
 
 use super::inference::AssociatedTypes;
+use super::instances::Instances;
 use super::obligation;
 use super::ty::Ty;
 use super::{
@@ -239,6 +240,10 @@ pub(super) struct Tables {
     /// its source and where the call is written: the lowering reads the
     /// call from them, where the resolver read their paths.
     pub(super) laid_out: LaidOut,
+    /// How much of the program these tables read: a reveal's round that
+    /// appends instances adds what it appended (`Models::extend`).
+    #[cfg(feature = "rust-import")]
+    read: rawr_resolve::model::Extent,
 }
 
 /// The crate traits each source's `use`s put in scope, each with the block
@@ -338,7 +343,7 @@ pub(super) enum Nominal {
 impl Models {
     pub(super) fn new(
         program: &Program,
-        instances: &super::instances::Instances,
+        instances: &Instances,
         runtime: rawr_runtime::program::model::Model,
         host: Shared<rawr_runtime::host::Registry>,
         engine: &Engine,
@@ -1048,22 +1053,7 @@ impl Models {
             for target in ["i64", "f64", "String"] {
                 add_instance("Into", builtin_path(target));
             }
-            for method in conversions.values().flatten() {
-                if !method.owner_arguments().is_empty() {
-                    continue;
-                }
-                let target = match method.builtin_owner() {
-                    Some(owner) => owner.clone(),
-                    None => resolved::Type::Path(resolved::Path {
-                        name: method.owner_name().into(),
-                        target: resolved::Target::Script {
-                            definition: method.owner(),
-                            identity: method.owner_identity().clone(),
-                        },
-                        arguments: Box::default(),
-                        span: Span::NONE,
-                    }),
-                };
+            for target in conversions.values().flatten().filter_map(into_target) {
                 add_instance("Into", target);
             }
         }
@@ -1107,7 +1097,7 @@ impl Models {
         #[cfg(feature = "rust-import")]
         super::ty::lower_mirrors(std::sync::Arc::clone(&mirrored));
         #[cfg(feature = "rust-import")]
-        let native_projected = native_projected(program.items(), &host);
+        let native_projected = native_projected(program.items().iter(), &host);
         // `impl<T: Program> Program for &T` of a crate whose associated
         // types are `T`'s: `<&Ticker as Program>::State` is Ticker's.
         #[cfg(feature = "rust-import")]
@@ -1213,25 +1203,7 @@ impl Models {
             index_mut: program
                 .methods()
                 .iter()
-                .filter(|definition| {
-                    definition.name() == "index_mut"
-                        && definition
-                            .trait_name()
-                            .is_some_and(|name| name.as_str() == "IndexMut")
-                })
-                .filter_map(|definition| {
-                    let [parameter] = definition.parameters() else {
-                        return None;
-                    };
-                    if parameter.pattern.is_some() {
-                        return None;
-                    }
-                    let text = source_span(
-                        program.source().text_at(definition.source()),
-                        definition.body(),
-                    );
-                    Some((definition.owner(), (parameter.name.text.clone(), text)))
-                })
+                .filter_map(|definition| index_mut(program, definition))
                 .collect(),
             functions,
             #[cfg(feature = "rust-import")]
@@ -1281,6 +1253,8 @@ impl Models {
             macros: program.macros().clone(),
             laid_out: laid_out(program, engine),
             macro_rules: macro_rules(program, engine),
+            #[cfg(feature = "rust-import")]
+            read: rawr_resolve::model::Extent::of(program),
             script_impls: program
                 .items()
                 .iter()
@@ -1342,6 +1316,87 @@ impl Models {
             #[cfg(any(test, feature = "test-fixtures"))]
             _meter: Meter,
         }
+    }
+
+    /// The models of `program` with `instances`, the runtime's model of it
+    /// for `generation` among them, each type that names a marked type's
+    /// mirror naming the marked type (#1484): a compile's one build, which
+    /// each of its reveal's rounds extends ([`Self::extend`]).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn build(
+        engine: &Engine,
+        program: &Program,
+        instances: &Instances,
+        host: &Shared<rawr_runtime::host::Registry>,
+        generation: rawr_runtime::program::GenerationId,
+    ) -> Self {
+        let runtime = rawr_resolve::model::mirroring(
+            rawr_resolve::model::new(generation, program),
+            program,
+            host,
+        );
+        Self::new(program, instances, runtime, Shared::clone(host), engine)
+    }
+
+    /// These models brought up to `program` and `instances` as a reveal's
+    /// round left them, as [`Self::new`] of them would be, rather than
+    /// built again (#2698): what `program` appended since they read it,
+    /// the instances a round added (`Program::instantiate`), joins the
+    /// tables and the runtime's model, and the instance tables are read
+    /// again. A compile builds its models once.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a parser still holds these models.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn extend(&mut self, engine: &Engine, program: &Program, instances: &Instances) {
+        #[cfg(any(test, feature = "test-fixtures"))]
+        if REBUILT.get() {
+            let runtime = rawr_resolve::model::mirroring(
+                rawr_resolve::model::new(self.runtime.generation(), program),
+                program,
+                &self.host,
+            );
+            *self = Self::new(
+                program,
+                instances,
+                runtime,
+                Shared::clone(&self.host),
+                engine,
+            );
+            return;
+        }
+        let tables = Shared::get_mut(&mut self.tables)
+            .expect("no parser holds a compile's models between its rounds");
+        tables.add(engine, program, instances);
+        tables.instanced(instances);
+    }
+
+    /// These models with the outputs of `revealed` as `program` names them
+    /// now (`Program::reveal_output`), as [`Self::new`] of it would be.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a parser still holds these models.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn reveal(
+        &mut self,
+        engine: &Engine,
+        program: &Program,
+        instances: &Instances,
+        revealed: &[rawr_resolve::instantiation::Member],
+    ) {
+        #[cfg(any(test, feature = "test-fixtures"))]
+        if REBUILT.get() {
+            return self.extend(engine, program, instances);
+        }
+        let _ = (engine, instances);
+        if revealed.is_empty() {
+            return;
+        }
+        let tables = Shared::get_mut(&mut self.tables)
+            .expect("no parser holds a compile's models between its rounds");
+        tables.reveal(program, revealed);
     }
 
     pub(super) fn get(&self, name: &str) -> Option<&Nominal> {
@@ -2101,6 +2156,325 @@ impl Nominal {
 
 /// The crate traits each source's `use`s put in scope, each with the block
 /// its `use` is in.
+#[cfg(feature = "rust-import")]
+impl Tables {
+    /// Add what `program` appended since these tables read it: its
+    /// instances (`Program::instantiate`), each a function item or a method
+    /// named `{template}#{suffix}`, which no `use` and no other item binds.
+    /// Each table holds them where [`Models::new`] would.
+    fn add(&mut self, engine: &Engine, program: &Program, instances: &Instances) {
+        let read = std::mem::replace(&mut self.read, rawr_resolve::model::Extent::of(program));
+        let (items, methods, builtin_methods) = read.added(program);
+        if items.is_empty() && methods.is_empty() && builtin_methods.is_empty() {
+            return;
+        }
+        rawr_resolve::model::extend(&mut self.runtime, program, read);
+        let functions = items
+            .iter()
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Function(function) => Some((shell, function)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if !functions.is_empty() {
+            self.add_functions(engine, program, instances, &functions);
+        }
+        for method in methods.iter().chain(builtin_methods) {
+            self.add_method(program, instances, method);
+        }
+    }
+
+    /// Add `functions`, function items `program` appended.
+    fn add_functions(
+        &mut self,
+        engine: &Engine,
+        program: &Program,
+        instances: &Instances,
+        functions: &[(&item::Shell, &item::Function)],
+    ) {
+        let expansions = program.source().expansions();
+        let mut provided = self.provided.to_vec();
+        let mut projected = Vec::new();
+        let mut statics = false;
+        for &(shell, function) in functions {
+            let key = shell
+                .key
+                .clone()
+                .expect("resolved functions retain stable item keys");
+            let script = ScriptFunction {
+                key: key.clone(),
+                source: shell.source,
+                definition: function.clone(),
+                generated: function_name(&key).into(),
+            };
+            let name = (shell.source, function.name.text.clone());
+            match shell.scope() {
+                Some(block) => self
+                    .block_functions
+                    .entry(name.clone())
+                    .or_default()
+                    .push((block, script.clone())),
+                None => {
+                    self.functions.insert(name.clone(), script.clone());
+                }
+            }
+            // A derive's expansion names what its item's source does, as
+            // `inherit_block_names` and `inherit_names` give it.
+            for &(expansion, from, derive) in &expansions {
+                let inner = self
+                    .block_functions
+                    .get(&(from, name.1.clone()))
+                    .into_iter()
+                    .flatten()
+                    .filter(|(block, _)| rawr_resolve::block::encloses(*block, derive))
+                    .max_by_key(|(block, _)| block.start())
+                    .map(|(_, bound)| bound.clone());
+                if let Some(bound) = inner {
+                    self.functions
+                        .entry((expansion, name.1.clone()))
+                        .or_insert(bound);
+                }
+                if let Some(bound) = self.functions.get(&(from, name.1.clone())).cloned() {
+                    self.functions
+                        .entry((expansion, name.1.clone()))
+                        .or_insert(bound);
+                }
+            }
+            if rawr_runtime::naming::is_provided(&function.name.text)
+                && let Err(at) = provided.binary_search(&key)
+            {
+                provided.insert(at, key.clone());
+            }
+            if !instances.templates.contains_key(&key)
+                && !instances.types.contains_key(&key)
+                && let Some(parameters) = super::instance::template_parameters(function)
+            {
+                self.templates.insert(key.clone(), parameters);
+            }
+            Shared::make_mut(&mut self.opaque_outputs)
+                .extend(function.opaque_outputs.iter().cloned());
+            projected.push(shell);
+            statics |= function.body.static_item && shell.scope().is_some();
+            self.functions_by_key.insert(key, script);
+        }
+        self.provided = provided.into_boxed_slice();
+        let added = native_projected(projected.into_iter(), &self.host);
+        if !added.is_empty() {
+            let mut all = self.native_projected.to_vec();
+            all.extend(added);
+            all.sort();
+            all.dedup();
+            self.native_projected = Shared::new(all.into_boxed_slice());
+        }
+        if statics {
+            self.block_static_sites = super::block_static::sites(program, engine);
+        }
+    }
+
+    /// Add `method`, a method `program` appended.
+    fn add_method(
+        &mut self,
+        program: &Program,
+        instances: &Instances,
+        method: &method::Definition,
+    ) {
+        // The methods of impls for builtin and crate types are numbered
+        // past the program's own.
+        let own = method.id() < method::Id::from_index(program.methods().len());
+        if own && method.conversion().is_none() && method.trait_name().is_none() {
+            let key = (method.owner(), ImmutableString::from(method.name()));
+            if let Some(typed) = self.self_typed_methods.get_mut(&key) {
+                let mut all = typed.to_vec();
+                all.push(method.clone());
+                *typed = all.into_boxed_slice();
+            } else if let Some(first) = self.methods.get(&key) {
+                let both = Box::from([first.clone(), method.clone()]);
+                self.self_typed_methods.insert(key, both);
+            } else {
+                self.methods.insert(key, method.clone());
+            }
+        }
+        // In the order of the methods' ids: the program's own before
+        // those of impls for builtin and crate types.
+        let ordered = |list: &mut Vec<method::Definition>| {
+            let at = list.partition_point(|earlier| earlier.id() < method.id());
+            list.insert(at, method.clone());
+        };
+        if let Some(trait_name) = method.trait_name() {
+            if method.reference_self().is_none() {
+                self.impls.insert((trait_name.clone(), method.owner()));
+            }
+            ordered(
+                self.trait_methods
+                    .entry((method.owner(), method.name().into()))
+                    .or_default(),
+            );
+        }
+        if method.conversion().is_some() && !instances.types.contains_key(method.key()) {
+            ordered(self.conversions.entry(method.owner()).or_default());
+            if let Some(target) = into_target(method)
+                && self
+                    .traits
+                    .get("Into")
+                    .is_some_and(|(_, declared)| declared.name.span == Span::NONE)
+            {
+                let known = self.trait_instances.entry("Into".into()).or_default();
+                let text = instance_text(std::slice::from_ref(&target));
+                if !known.iter().any(|known| instance_text(known) == text) {
+                    known.push(Box::new([target]));
+                }
+            }
+        }
+        if own && let Some(entry) = index_mut(program, method) {
+            self.index_mut.insert(entry.0, entry.1);
+        }
+        if !instances.templates.contains_key(method.key())
+            && !instances.types.contains_key(method.key())
+            && let Some(parameters) = super::instance::method_template_parameters(method)
+        {
+            self.templates.insert(method.key().clone(), parameters);
+        }
+    }
+
+    /// Read `instances` again: the templates a round listed and the
+    /// instances it added leave the templates a lowering instances itself
+    /// (`templates`) and the conversions a call selects (`conversions`).
+    fn instanced(&mut self, instances: &Instances) {
+        self.templates.retain(|key, _| {
+            !instances.templates.contains_key(key) && !instances.types.contains_key(key)
+        });
+        self.conversions.retain(|_, list| {
+            list.retain(|method| !instances.types.contains_key(method.key()));
+            !list.is_empty()
+        });
+        self.instances = instances.clone();
+    }
+
+    /// Name the output each of `revealed` has in `program` now wherever
+    /// these tables hold its signature.
+    fn reveal(&mut self, program: &Program, revealed: &[rawr_resolve::instantiation::Member]) {
+        use rawr_resolve::instantiation::Member;
+        let mut functions = BTreeMap::new();
+        for member in revealed {
+            match *member {
+                Member::Function(index) => {
+                    let shell = &program.items()[index];
+                    let item::Kind::Function(definition) = &shell.kind else {
+                        unreachable!("a revealed function is a function item");
+                    };
+                    let key = shell
+                        .key
+                        .clone()
+                        .expect("resolved functions retain stable item keys");
+                    functions.insert(key, definition);
+                }
+                Member::Method(id) => {
+                    let definition = program.method(id);
+                    let renew = |list: &mut [method::Definition]| {
+                        for held in list.iter_mut().filter(|held| held.id() == id) {
+                            *held = definition.clone();
+                        }
+                    };
+                    let key = (definition.owner(), ImmutableString::from(definition.name()));
+                    if let Some(held) = self.methods.get_mut(&key)
+                        && held.id() == id
+                    {
+                        *held = definition.clone();
+                    }
+                    if let Some(list) = self.self_typed_methods.get_mut(&key) {
+                        renew(list);
+                    }
+                    if let Some(list) = self.trait_methods.get_mut(&key) {
+                        renew(list);
+                    }
+                    if let Some(list) = self.conversions.get_mut(&definition.owner()) {
+                        renew(list);
+                    }
+                }
+            }
+        }
+        if functions.is_empty() {
+            return;
+        }
+        let renew = |script: &mut ScriptFunction| {
+            if let Some(definition) = functions.get(&script.key) {
+                script.definition = (*definition).clone();
+            }
+        };
+        self.functions.values_mut().for_each(renew);
+        self.functions_by_key.values_mut().for_each(renew);
+        self.block_functions
+            .values_mut()
+            .flatten()
+            .for_each(|(_, script)| renew(script));
+        self.native_projected = Shared::new(native_projected(program.items().iter(), &self.host));
+    }
+}
+
+/// The type `method`, a `From` conversion, converts to, which the
+/// prelude's `Into` has an instance at; `None` for one of a generic type.
+fn into_target(method: &method::Definition) -> Option<resolved::Type> {
+    if !method.owner_arguments().is_empty() {
+        return None;
+    }
+    Some(match method.builtin_owner() {
+        Some(owner) => owner.clone(),
+        None => resolved::Type::Path(resolved::Path {
+            name: method.owner_name().into(),
+            target: resolved::Target::Script {
+                definition: method.owner(),
+                identity: method.owner_identity().clone(),
+            },
+            arguments: Box::default(),
+            span: Span::NONE,
+        }),
+    })
+}
+
+/// `definition`'s entry in `Tables::index_mut`, when it is an
+/// `IndexMut::index_mut` whose body is `&mut <place>`.
+fn index_mut(
+    program: &Program,
+    definition: &method::Definition,
+) -> Option<(type_def::Id, (ImmutableString, String))> {
+    if definition.name() != "index_mut"
+        || !definition
+            .trait_name()
+            .is_some_and(|name| name.as_str() == "IndexMut")
+    {
+        return None;
+    }
+    let [parameter] = definition.parameters() else {
+        return None;
+    };
+    if parameter.pattern.is_some() {
+        return None;
+    }
+    let text = source_span(
+        program.source().text_at(definition.source()),
+        definition.body(),
+    );
+    Some((definition.owner(), (parameter.name.text.clone(), text)))
+}
+
+#[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+thread_local! {
+    /// Whether a compile's models are built again at each round and pass,
+    /// as they were before a compile built them once: what a test of the
+    /// extended models compares them with (#2698).
+    static REBUILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `compile` with its models built again at each round and pass
+/// (`REBUILT`).
+#[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+pub(super) fn rebuilt<T>(compile: impl FnOnce() -> T) -> T {
+    REBUILT.set(true);
+    let compiled = compile();
+    REBUILT.set(false);
+    compiled
+}
+
 fn trait_imports(items: &[item::Shell]) -> TraitImports {
     let mut imports = BTreeMap::<_, Vec<_>>::new();
     for shell in items {
@@ -2230,8 +2604,8 @@ fn owner_arguments(
 /// signatures write (`<f32 as Num>::FromStrRadixErr`, D1128.2) whose
 /// headers declare associated types (`Models::native_projected`).
 #[cfg(feature = "rust-import")]
-fn native_projected(
-    items: &[item::Shell],
+fn native_projected<'i>(
+    items: impl Iterator<Item = &'i item::Shell> + Clone,
     host: &rawr_runtime::host::Registry,
 ) -> Box<[ImmutableString]> {
     fn projected<'a>(ty: &'a resolved::Type, found: &mut Vec<&'a ImmutableString>) {
@@ -2263,7 +2637,7 @@ fn native_projected(
         }
     }
     let mut written = Vec::new();
-    for shell in items {
+    for shell in items.clone() {
         match &shell.kind {
             item::Kind::Function(function) => signature(function, &mut written),
             item::Kind::Impl(item) => {
@@ -2278,7 +2652,6 @@ fn native_projected(
         }
     }
     let mut found = items
-        .iter()
         .flat_map(|shell| item_generics(&shell.kind))
         .flat_map(|generic| generic.native_traits.iter())
         .chain(written)

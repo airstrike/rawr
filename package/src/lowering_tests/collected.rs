@@ -114,14 +114,9 @@ fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, Importe
         None,
     )
     .and_then(|revealed| {
-        rawr_lower::imported(
-            engine,
-            &revealed,
-            &registry,
-            &mut symbolic_allocation,
-            None,
-            &|_| false,
-        )
+        rawr_lower::imported(engine, &revealed, &mut symbolic_allocation, None, &|_| {
+            false
+        })
     })
     .unwrap_or_else(|failure| panic!("symbolic fixture: {}", failure.into_error()));
     let mut actual_allocation = host::TestImportAllocation::default();

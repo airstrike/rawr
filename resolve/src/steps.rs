@@ -84,8 +84,8 @@ pub fn next(step: &'static str) {
 
 /// The steps this thread's collection took so far, the current one
 /// last, by name.
-#[cfg(test)]
-fn named() -> Vec<&'static str> {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn named() -> Vec<&'static str> {
     STEPS.with_borrow(|steps| {
         steps.as_ref().map_or_else(Vec::new, |steps| {
             steps
