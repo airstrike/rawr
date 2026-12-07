@@ -736,6 +736,19 @@ impl Growing {
     /// for each function of `held` too, by its path in the crate, each
     /// `fn<T>(T) -> T`, as a runner's build holds a resident generic.
     pub(crate) fn engine_holding(macros: &[(&str, &str)], held: &[&str]) -> rawr_runtime::Engine {
+        Self::engine_of(macros, held, false)
+    }
+
+    /// [`Self::engine_holding`] with no macros, `parts`'s facade holding
+    /// the resident type `shapes::Holder` too, with its generic method
+    /// `keep<T>(&self, T) -> T` and its maker `shapes::holder() -> Holder`,
+    /// as a runner's build holds a resident type and a generic member of
+    /// its impls.
+    pub(crate) fn engine_holding_holder(held: &[&str]) -> rawr_runtime::Engine {
+        Self::engine_of(&[], held, true)
+    }
+
+    fn engine_of(macros: &[(&str, &str)], held: &[&str], holder: bool) -> rawr_runtime::Engine {
         let mut engine = compiler();
         for (name, modules) in [("parts", &["shapes"][..]), ("more", &["inner"][..])] {
             let mut facade = rawr_runtime::host::facade::Builder::new(
@@ -764,6 +777,29 @@ impl Growing {
                             )
                             .unwrap(),
                         )
+                        .unwrap();
+                }
+                if holder {
+                    use rawr_runtime::host::{item, signature, type_ref};
+                    facade.type_::<()>("shapes::Holder", &[], &[]).unwrap();
+                    let mut keep = signature::Builder::new();
+                    keep.type_parameter("T", &[]).unwrap();
+                    keep.parameter(type_ref::Type::parameter("T").unwrap());
+                    keep.output(type_ref::Type::parameter("T").unwrap());
+                    facade
+                        .item(
+                            item::Definition::method(
+                                "shapes::Holder::keep",
+                                rawr_runtime::receiver::Mode::Shared,
+                                keep.finish(),
+                            )
+                            .unwrap(),
+                        )
+                        .unwrap();
+                    let mut make = signature::Builder::new();
+                    make.output(type_ref::Type::registered("shapes::Holder").unwrap());
+                    facade
+                        .item(item::Definition::function("shapes::holder", make.finish()).unwrap())
                         .unwrap();
                 }
                 for (path, source) in macros {
@@ -929,10 +965,10 @@ fn a_growth_rounds_kept_graph_loads_as_a_fresh_load_of_the_final_records() {
     assert_eq!(format!("{kept:?}"), format!("{fresh:?}"));
 }
 
-/// A save whose growth round opens more of a module a round before it
-/// opened, so the module's text changes, while every other unit keeps its
-/// declaring (D1152.2, #2698): the runner ends at the program a fresh
-/// runner compiles.
+/// A save whose use reaches another item of a module a round before it
+/// opened (D1152.2, #2698): the module declared each of its items when it
+/// opened (D1152.4), so the save grows no record and the module's text
+/// stays, and the runner ends at the program a fresh runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
@@ -962,16 +998,17 @@ fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
          fn main() { let _ = twice(1i64); let _ = thrice(2i64); }\n",
     )
     .unwrap();
-    let (saved, records) = grown(&runner, &mut cache, &growing);
-    assert!(records.contains("|shapes|thrice"), "{records}");
+    let (saved, after) = grown(&runner, &mut cache, &growing);
+    assert_eq!(after, records, "the opened module declared thrice already");
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, saved);
 }
 
-/// A growth round that makes an opened module with one more item keeps
-/// what each of its other items' readings, demand reads and body
-/// lowerings read: each reads its own item's text and what its own names
-/// reach, not the module's whole text (#2698). The runner ends at the
+/// A save whose use reaches another item of an opened module keeps what
+/// each of its other items' readings, demand reads and body lowerings
+/// read: each reads its own item's text and what its own names reach, not
+/// the module's whole text (#2698), and the module declared the item when
+/// it opened, so no round grows it (D1152.4). The runner ends at the
 /// program a fresh runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -1015,8 +1052,8 @@ fn a_growth_that_adds_an_item_to_an_opened_module_keeps_what_its_other_items_rea
          fn main() { let _ = twice(1i64); let _ = thrice(2i64); }\n",
     )
     .unwrap();
-    let (saved, records) = grown(&runner, &mut cache, &growing);
-    assert!(records.contains("|shapes|thrice"), "{records}");
+    let (saved, after) = grown(&runner, &mut cache, &growing);
+    assert_eq!(after, records, "the opened module declared thrice already");
     let changed = before
         .changed(&item_keys(&cache))
         .into_iter()
@@ -1189,43 +1226,166 @@ fn an_import_of_a_from_source_function_beside_a_crate_macro_binds_both() {
 
 /// A generic of a crate module the running build holds natively stays
 /// native once the module opens from source for another of its items
-/// (D1156.1, D1136.2, #2698): `parts::shapes::stay`, which the facade
-/// holds, is no seed's, so the module's text leaves it out and its use
-/// reaches the native item through the module's glob, while `twice`, a
-/// miss, runs from source. The rounds end at the program a fresh runner
+/// (D1156.1, D1136.2, #2698), reached by name or as a method:
+/// `parts::shapes::stay`, which the facade holds, is no seed's, so the
+/// module's text leaves it out and its use reaches the native item through
+/// the module's glob; and `Holder::keep`, a generic method of the resident
+/// type `Holder`, stays the native type's method, while `twice`, a miss,
+/// runs from source. The rounds end at the program a fresh runner
 /// compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_native_generic_stays_native_once_its_module_opens_for_another_item() {
     let growing = Growing::new(
         "resident",
-        "// rawr\nuse parts::shapes::{stay, twice};\n\
-         fn main() { let _ = twice(1i64); let _ = stay(2i64); }\n",
+        "// rawr\nuse parts::shapes::{holder, stay, twice};\n\
+         fn main() { let _ = twice(1i64); let _ = stay(2i64); let _ = holder().keep(3i64); }\n",
     );
     let shapes = growing.root.join("parts/src/shapes.rs");
     let twice = std::fs::read_to_string(&shapes).unwrap();
     std::fs::write(
         &shapes,
-        format!("{twice}pub fn stay<T>(value: T) -> T {{ value }}\n"),
+        format!(
+            "{twice}pub fn stay<T>(value: T) -> T {{ value }}\n\
+             pub struct Holder;\n\
+             impl Holder {{ pub fn keep<T>(&self, value: T) -> T {{ value }} }}\n\
+             pub fn holder() -> Holder {{ Holder }}\n"
+        ),
     )
     .unwrap();
     let owner = || {
         Owner::new(
-            Growing::engine_holding(&[], &["shapes::stay"]),
+            Growing::engine_holding_holder(&["shapes::stay"]),
             account::Native::transform(account::fixtures::carrier()),
         )
     };
     let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
     assert!(records.contains("|shapes|twice"), "{records}");
-    assert!(
-        !records.contains("|shapes|stay"),
-        "stay stays native: {records}"
-    );
+    for native in ["stay", "keep", "holder", "Holder"] {
+        assert!(
+            !records.contains(&format!("|shapes|{native}")),
+            "{native} stays native: {records}"
+        );
+    }
     assert!(
         grown_program.contains("rawr.intrinsic.parts::shapes::stay")
             && !grown_program.contains("__rawr_crate__parts__shapes::stay"),
         "`stay` calls the native item: {grown_program}"
     );
+    assert!(
+        !grown_program.contains("__rawr_inherent__Holder"),
+        "`keep` is the native type's method: {grown_program}"
+    );
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    assert_eq!(fresh_program, grown_program);
+}
+
+/// A use that needs two items of one crate module (#2698): `twice` runs
+/// from source by the round its import fails in, and its body builds a
+/// `Pair`, which no use of the program names. The module run from source
+/// declares each of its items the build doesn't hold at once (D1152.4),
+/// so no later round grows it: each record is that one round's, and the
+/// rounds end at the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_use_that_needs_two_items_of_one_crate_module_grows_it_once() {
+    let growing = Growing::with_twice(
+        "module",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+        "{ let pair = Pair { first: value.clone(), second: value }; (pair.first, pair.second) }",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!("{twice}pub struct Pair<T> {{ pub first: T, pub second: T }}\n"),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert!(records.contains("|shapes|twice"), "{records}");
+    let causes = records
+        .lines()
+        .filter_map(|line| line.split('\t').next())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(causes.len(), 1, "one round grew: {records}");
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    assert_eq!(fresh_program, grown_program);
+}
+
+/// An item of a module run from source that no use reaches and that
+/// can't resolve, as one naming a path its crate doesn't hold, fails
+/// nothing (D1152.4, #2698): the module declares it with its other items,
+/// the round keeps its failure as its own, and the save compiles as a
+/// fresh runner compiles it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_unreached_item_that_cannot_resolve_fails_no_save() {
+    let growing = Growing::new(
+        "unreached",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!("{twice}pub fn broken<T>(value: T) -> T {{ nowhere::to_be_found(value) }}\n"),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert!(records.contains("|shapes|twice"), "{records}");
+    let (fresh_program, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_program, grown_program);
+}
+
+/// A `use` whose group names two crate functions the build holds no
+/// native code for, `twice` and `thrice` (#2698): each member grows in the
+/// round the import fails in, as a fresh runner compiles `use
+/// parts::shapes::{thrice, twice};`, so one round grows both and the rounds
+/// end at the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn each_member_of_one_use_that_names_a_missing_function_grows_in_one_round() {
+    let growing = Growing::new(
+        "members",
+        "// rawr\nuse parts::shapes::{thrice, twice};\n\
+         fn main() { let _ = twice(1i64); let _ = thrice(2i64); }\n",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!("{twice}pub fn thrice<T: Clone>(value: T) -> (T, T, T) {{ (value.clone(), value.clone(), value) }}\n"),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    for seed in ["|shapes|thrice", "|shapes|twice"] {
+        assert!(records.contains(seed), "{seed} runs from source: {records}");
+    }
+    let causes = records
+        .lines()
+        .filter_map(|line| line.split('\t').next())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(causes.len(), 1, "one round grew: {records}");
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);

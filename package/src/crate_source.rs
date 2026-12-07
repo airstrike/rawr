@@ -639,6 +639,11 @@ pub(crate) enum Cause {
     Item(String),
     /// A crate module run from source, by the program's path to it.
     Module(Box<[ImmutableString]>),
+    /// A crate module run from source, by the program's path to it, one
+    /// of whose items no seed includes failed to resolve (D1152.4,
+    /// #2698): its record keeps the item's name where a seed goes, and
+    /// the module's next text leaves the item out ([`failed_in`]).
+    Failed(Box<[ImmutableString]>),
 }
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -657,8 +662,40 @@ impl Cause {
         match self {
             Self::Item(key) => format!("item {key}"),
             Self::Module(path) => format!("module {build} {}", path.join("::")),
+            Self::Failed(path) => format!("failed {build} {}", path.join("::")),
         }
     }
+}
+
+/// The module a failed item's record line's first field `cause` names,
+/// when rawr of the sources' digest `build` wrote it, or any rawr for
+/// `None` ([`Cause::Failed`]): its reading of the item is that rawr's.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn failed_cause<'c>(cause: &'c str, build: Option<&str>) -> Option<&'c str> {
+    let (made, module) = cause.strip_prefix("failed ")?.split_once(' ')?;
+    build.is_none_or(|build| made == build).then_some(module)
+}
+
+/// The items of crate modules run from source that failed to resolve
+/// where no seed included them, by the program's path to each module, as
+/// the records' text `text` keeps them ([`Cause::Failed`]): each module's
+/// text leaves out those no seed includes (D1152.4).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn failed_in(
+    text: &str,
+) -> std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>> {
+    let mut failed = std::collections::BTreeMap::<_, std::collections::BTreeSet<String>>::new();
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        let (Some(cause), Some(name)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        if let Some(module) = failed_cause(cause, None) {
+            let module = module.split("::").map(ImmutableString::from).collect();
+            failed.entry(module).or_default().insert(name.to_owned());
+        }
+    }
+    failed
 }
 
 /// The module a crate module's record line's first field `cause` names,
@@ -921,13 +958,15 @@ fn records_read_by(rawr: &std::path::Path, build: &str) -> String {
 }
 
 /// The records of `text` rawr of the sources' digest `build` reads: each
-/// item's, and each crate module's that rawr wrote.
+/// item's, and each crate module's and failed item's that rawr wrote.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 fn readable_by(text: &str, build: &str) -> String {
     text.lines()
         .filter(|line| {
             let cause = line.split('\t').next().unwrap_or_default();
-            cause.starts_with("item ") || module_cause(cause, Some(build)).is_some()
+            cause.starts_with("item ")
+                || module_cause(cause, Some(build)).is_some()
+                || failed_cause(cause, Some(build)).is_some()
         })
         .map(|line| format!("{line}\n"))
         .collect()
@@ -1115,7 +1154,10 @@ fn keep_by(
             let cause = line.split('\t').next().unwrap_or_default();
             match cause.strip_prefix("item ") {
                 Some(key) => items.contains(key),
-                None => module_cause(cause, Some(build)).is_some(),
+                None => {
+                    module_cause(cause, Some(build)).is_some()
+                        || failed_cause(cause, Some(build)).is_some()
+                }
             }
         })
         .map(str::to_owned)

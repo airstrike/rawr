@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 
+use crate::crate_source::generic::Asked;
 use crate::crate_source::{bound, generic, private::Refusal, Prepared};
 use rawr_runtime::ImmutableString;
 
@@ -45,6 +46,14 @@ pub(super) struct ModuleText<'a> {
     pub(super) kept: bool,
     /// The names an instance includes from source.
     pub(super) included: &'a BTreeSet<String>,
+    /// The names of its own items the running build holds nowhere
+    /// ([`sourced`]): each runs from source once the module opens, with
+    /// each member of its impls. Any other stays native while no instance
+    /// includes it (D1156.1).
+    pub(super) sourced: &'a BTreeSet<String>,
+    /// The names of its items that failed to resolve where no seed
+    /// included them (`crate_source::failed_in`): its text leaves them out.
+    pub(super) failed: &'a BTreeSet<String>,
     /// The names its `use`s bind of functions the build binds only once a
     /// seed includes them, none of which does: its text leaves them out
     /// (`generic::without_unheld_reexports`).
@@ -74,6 +83,8 @@ impl std::fmt::Debug for ModuleText<'_> {
             selected: _,
             kept,
             included,
+            sourced,
+            failed,
             unheld,
             bound,
             refusing,
@@ -88,7 +99,7 @@ impl std::fmt::Debug for ModuleText<'_> {
         } = self;
         write!(
             formatter,
-            "{kept:?}|{included:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
+            "{kept:?}|{included:?}|{sourced:?}|{failed:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
              {instances:?}|{bindings:?}|{path:?}|{own:?}|{registry:?}|{root:?}"
         )
     }
@@ -99,18 +110,49 @@ impl ModuleText<'_> {
     /// holds that a from-source item uses otherwise (D1143.1).
     pub(super) fn make(&self) -> Result<Made, Refusal> {
         let included = |name: &str| self.included.contains(name);
-        let unreached = |_: &str| false;
-        let reached: &dyn Fn(&str) -> bool = if self.kept { &included } else { &unreached };
+        let unreached = |_: Asked<'_>| false;
         // A private type native code holds crosses as its wrapper at `T`,
         // `&T` and `&mut T` alone: a from-source item's other use of it is
-        // refused with its reason (D1143.1).
-        if self.kept {
+        // refused with its reason (D1143.1). An item an instance includes
+        // that makes one refuses the module; any other stays out of its
+        // text, a failure of its own, which a save that reaches it reports
+        // as it is reported now.
+        let refused = if self.kept {
             let tokens = rawr_resolve::project::polyglot::placed(self.selected);
             let items = rawr_resolve::project::polyglot::module_items(self.selected, &tokens);
-            if let Some(refusal) = Refusal::of(&tokens, &items, &included) {
-                return Err(refusal);
+            let refused = Refusal::each(&tokens, &items, &|_| true);
+            if let Some(refusal) = refused.iter().find(|refusal| included(&refusal.item)) {
+                return Err(refusal.clone());
             }
-        }
+            refused
+                .into_iter()
+                .map(|refusal| refusal.item)
+                .collect::<BTreeSet<_>>()
+        } else {
+            BTreeSet::new()
+        };
+        // A module run from source declares each of its items the running
+        // build doesn't hold when a round first opens it, as its crate
+        // does, so a growth round that reaches another of them reads the
+        // module's declarations as the round before read them: rounds add
+        // modules, not names (D1152.4, #2698). An item the build holds,
+        // and each member of its impls, stays native through the module's
+        // globs at every lookup, by name, path or method, while no
+        // instance includes it (D1156.1, D1136.2). Bodies are read and
+        // lowered only where the program reaches them. An item that failed
+        // to resolve where no seed included it stays out, a failure of its
+        // own that only a use reaching it reports.
+        let declared = |asked: Asked<'_>| {
+            let (name, owner) = match asked {
+                Asked::Item(name) => (name, name),
+                Asked::Member { owner, name } => (name, owner),
+            };
+            included(name)
+                || self.sourced.contains(owner)
+                    && !refused.contains(name)
+                    && !self.failed.contains(name)
+        };
+        let reached: &dyn Fn(Asked<'_>) -> bool = if self.kept { &declared } else { &unreached };
         let bound = |name: &str| self.bound.contains(name);
         // What the module re-exports, which its prepared form leaves out
         // but both forms demand (D1122.2), refused or not: a refusal of one
@@ -134,7 +176,7 @@ impl ModuleText<'_> {
         } else {
             generic::without_reexports(&selected)
         };
-        let text = |text: &str, reached: &dyn Fn(&str) -> bool| {
+        let text = |text: &str, reached: &dyn Fn(Asked<'_>) -> bool| {
             generic::text(
                 text,
                 self.path,
@@ -323,6 +365,7 @@ impl<V> Kept<V> {
 
 thread_local! {
     static SELECTED: RefCell<Kept<String>> = RefCell::new(Kept::new());
+    static NAMED: RefCell<Kept<Vec<String>>> = RefCell::new(Kept::new());
     static MADE: RefCell<Kept<Made>> = RefCell::new(Kept::new());
 }
 
@@ -332,6 +375,7 @@ thread_local! {
 #[cfg(feature = "rust-import")]
 pub(crate) struct Held {
     selected: Kept<String>,
+    named: Kept<Vec<String>>,
     made: Kept<Made>,
 }
 
@@ -340,6 +384,7 @@ pub(crate) struct Held {
 pub(crate) fn take() -> Held {
     Held {
         selected: SELECTED.replace(Kept::new()),
+        named: NAMED.replace(Kept::new()),
         made: MADE.replace(Kept::new()),
     }
 }
@@ -349,6 +394,7 @@ impl Held {
     /// Give it to this thread's loads, beside what they made.
     pub(crate) fn give(self) {
         SELECTED.with_borrow_mut(|kept| kept.absorb(self.selected));
+        NAMED.with_borrow_mut(|kept| kept.absorb(self.named));
         MADE.with_borrow_mut(|kept| kept.absorb(self.made));
     }
 }
@@ -356,6 +402,7 @@ impl Held {
 /// A load of crate modules begins: what no recent load used is forgotten.
 pub(super) fn begin() {
     SELECTED.with_borrow_mut(Kept::begin);
+    NAMED.with_borrow_mut(Kept::begin);
     MADE.with_borrow_mut(Kept::begin);
 }
 
@@ -366,6 +413,33 @@ pub(super) fn selected(key: [u8; 32], select: impl FnOnce() -> String) -> Arc<St
     }
     let selected = select();
     SELECTED.with_borrow_mut(|kept| kept.keep(key, selected))
+}
+
+/// The names of the own items of the module whose selected text
+/// `selected` is kept at `key`, that `held` finds the running build holds
+/// nowhere: its functions, types, aliases and traits. The names are kept
+/// by `key`, and `held` is asked of each on every load.
+pub(super) fn sourced(
+    key: [u8; 32],
+    selected: &str,
+    held: impl Fn(&str) -> bool,
+) -> BTreeSet<String> {
+    let named = NAMED.with_borrow_mut(|kept| kept.find(&key));
+    let named = named.unwrap_or_else(|| {
+        let tokens = rawr_resolve::project::polyglot::placed(selected);
+        let named = rawr_resolve::project::polyglot::module_items(selected, &tokens)
+            .into_iter()
+            .filter(|item| {
+                matches!(
+                    item.keyword,
+                    "fn" | "struct" | "enum" | "union" | "type" | "trait"
+                )
+            })
+            .filter_map(|item| item.name.map(str::to_owned))
+            .collect();
+        NAMED.with_borrow_mut(|kept| kept.keep(key, named))
+    });
+    named.iter().filter(|name| !held(name)).cloned().collect()
 }
 
 /// The program module kept at `key`, else `make`'s; a failure is not kept.

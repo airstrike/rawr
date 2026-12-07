@@ -18,8 +18,8 @@ use rawr_resolve::project::polyglot::{module_items, placed, ModuleItem, Token};
 /// derives of the types the module names from elsewhere too, `imported`.
 /// A runner's program, whose runner is built, takes no binding functions
 /// ([`Bindings::Left`]), and a check's binds only the concrete items
-/// `bound` names (`prepared`). A generic item stays only when `reached` has its
-/// name (an instance included it, D1130.1). `registry` is the program's path to
+/// `bound` names (`prepared`). A generic item stays only when `reached` asks
+/// for it ([`Asked`]). `registry` is the program's path to
 /// the module's forwarders in its crate's canonical copy (`canonical`),
 /// whose glob gives its bodies the module's private items as rustc lets
 /// the module's own name them. A module the program can't name takes its
@@ -32,7 +32,7 @@ pub(crate) fn text<S: AsRef<str>>(
     registry: Option<&[S]>,
     bindings: Bindings,
     imported: &[super::bound::Derived],
-    reached: &dyn Fn(&str) -> bool,
+    reached: &dyn Fn(Asked<'_>) -> bool,
     bound: &dyn Fn(&str) -> bool,
     instances: &super::bound::Instances,
 ) -> (String, super::bound::LeftOut) {
@@ -464,6 +464,18 @@ pub(crate) fn without_unused_imports(text: &str) -> String {
     kept
 }
 
+/// What a crate module's text asks of each of its from-source items, as
+/// it decides which to keep (`generic_items`): an item of the module by
+/// its name, or a member of an owner's impls by the owner's name and its
+/// own, a generic method of a concrete type's inherent impl or a trait's
+/// provided method. A member is asked with its owner because the running
+/// build holds a member where it holds its owner (D1156.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asked<'a> {
+    Item(&'a str),
+    Member { owner: &'a str, name: &'a str },
+}
+
 /// Whether a program module of a crate module's generic items has the
 /// functions that bind its concrete items.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -502,10 +514,9 @@ fn joined<S: AsRef<str>>(path: &[S]) -> String {
 /// parameter, as the impl of the type's inherent trait. Its concrete types
 /// and their other impls are native, which this reads only as far as
 /// their bounds.
-/// A generic item the program reaches by `reached`, a name its code or
-/// another reached item's names, is kept; one it reaches by no name stays
-/// native, as rustc compiles only what a program instantiates.
-pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Generic {
+/// A generic item `reached` asks for ([`Asked`]) is kept; any other
+/// stays native.
+pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> Generic {
     let tokens = placed(text);
     let items = module_items(text, &tokens);
     // A concrete private type only from-source code holds runs from
@@ -521,7 +532,7 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
             "struct" | "enum" | "union" if from_source(item) => item.name,
             _ => None,
         })
-        .filter(|name| reached(name))
+        .filter(|name| reached(Asked::Item(name)))
         .collect::<Vec<_>>();
     // The module's own generic types and aliases, as iced's `StyleFn<'a,
     // Theme>`, whose impls follow them, kept or not.
@@ -549,7 +560,7 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
         let whole = match item.keyword {
             "use" | "macro_rules" => true,
             "fn" | "struct" | "enum" | "union" | "type" => {
-                from_source(item) && item.name.is_some_and(reached)
+                from_source(item) && item.name.is_some_and(|name| reached(Asked::Item(name)))
             }
             // A crate trait's generic impl for a type that is not one of
             // this module's generic types, as `impl<M> Diffed<M> for
@@ -566,8 +577,8 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
                             && named_owner(header)
                             && !owner_generic(text, header)
                             && !declared_generic.contains(&owner)
-                            && reached(owner)
-                }) || callable_blanket(text, header).is_some_and(reached)
+                            && reached(Asked::Item(owner))
+                }) || callable_blanket(text, header).is_some_and(|name| reached(Asked::Item(name)))
             }
             _ => false,
         };
@@ -587,18 +598,7 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
             continue;
         };
         let body = &tokens[item.header.end + 1..item.end];
-        // A generic method the program reaches by no name stays native, as
-        // iced's `Tag::of<T>`, whose body makes a `TypeId`.
-        let methods = module_items(text, body)
-            .into_iter()
-            .filter(|method| {
-                method.keyword == "fn" && method.generic && method.name.is_some_and(reached)
-            })
-            .collect::<Vec<_>>();
         // The owner's name: the last word of its path.
-        if methods.is_empty() {
-            continue;
-        }
         let Some(owner) = header[lifetimes.after..]
             .iter()
             .take_while(|(token, _)| *token != Token::Punct(b'<'))
@@ -610,6 +610,21 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
         else {
             continue;
         };
+        // A generic method `reached` doesn't ask for stays native, as
+        // iced's `Tag::of<T>`, whose body makes a `TypeId`.
+        let methods = module_items(text, body)
+            .into_iter()
+            .filter(|method| {
+                method.keyword == "fn"
+                    && method.generic
+                    && method
+                        .name
+                        .is_some_and(|name| reached(Asked::Member { owner, name }))
+            })
+            .collect::<Vec<_>>();
+        if methods.is_empty() {
+            continue;
+        }
         // `impl Style {` is `impl __rawr_inherent__Style for Style {`, and
         // the trait declares each method's signature.
         let earlier = inherent_impls.entry(owner).or_default();
@@ -989,7 +1004,7 @@ mod tests {
                     impl<'a, T, S> View<S> for T where T: Fn(&S) -> i64 {\n    \
                     fn view(&self, s: &S) -> i64 { self(s) }\n}\n\
                     impl<T: Clone> Meta for T { fn meta(&self) {} }\n";
-        let kept = |reached: &dyn Fn(&str) -> bool| {
+        let kept = |reached: &dyn Fn(super::Asked<'_>) -> bool| {
             super::generic_items(text, reached)
                 .kept
                 .iter()
@@ -997,10 +1012,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            kept(&|name| name == "View"),
+            kept(&|asked| asked == super::Asked::Item("View")),
             ["impl<'a, T, S> View<S> for T where T: Fn(&S) -> i64 {"]
         );
-        assert!(kept(&|name| name == "Meta").is_empty());
+        assert!(kept(&|asked| asked == super::Asked::Item("Meta")).is_empty());
         assert!(kept(&|_| false).is_empty());
     }
 
@@ -1324,7 +1339,7 @@ mod tests {
             None,
             super::Bindings::Left,
             &[],
-            &|name| name != "Label",
+            &|asked| asked != super::Asked::Item("Label"),
             &|_| true,
             &Default::default(),
         )

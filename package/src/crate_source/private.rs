@@ -166,7 +166,8 @@ impl Interpreted<'_> {
 
 /// A from-source item's use of a private type native code holds, other
 /// than as a value its forwarders take or give (D1121.4): the first
-/// [`Refusal::of`] finds, which the check refuses with its reason.
+/// [`Refusal::each`] finds of an item, which the check refuses with its
+/// reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Refusal {
     /// The from-source item that uses it.
@@ -180,17 +181,19 @@ pub(crate) struct Refusal {
 }
 
 impl Refusal {
-    /// The first use, in the module whose text's tokens are `tokens` and
-    /// whose items are `items`, that an item `kept` keeps from source
-    /// makes of a private type native code holds, inside a generic
-    /// argument or at the head of a path other than a variant's: its
-    /// wrapper crosses at `T`, `&T` and `&mut T` alone (D1143.1), and its
-    /// structural surface builds and matches its variants (D1130.3).
-    pub(crate) fn of(
+    /// Each item `kept` keeps from source that uses, in the module whose
+    /// text's tokens are `tokens` and whose items are `items`, a private
+    /// type native code holds, inside a generic argument or at the head of
+    /// a path other than a variant's, with its first such use, in the
+    /// order of the items: its wrapper crosses at `T`, `&T` and `&mut T`
+    /// alone (D1143.1), and its structural surface builds and matches its
+    /// variants (D1130.3).
+    pub(crate) fn each(
         tokens: &[(Token<'_>, usize)],
         items: &[ModuleItem<'_>],
         kept: &dyn Fn(&str) -> bool,
-    ) -> Option<Self> {
+    ) -> Vec<Self> {
+        let mut refused = Vec::new();
         let touches = Touches::of(tokens, items);
         let interpreted = touches.interpreted();
         let held = |name: &str| {
@@ -208,7 +211,7 @@ impl Refusal {
             })
         };
         let variants = variants(tokens, items);
-        for item in items {
+        'items: for item in items {
             let Some(name) = item.name else { continue };
             if !matches!(item.keyword, "fn" | "struct" | "enum") || !item.generic || !kept(name) {
                 continue;
@@ -241,19 +244,20 @@ impl Refusal {
                             continue;
                         }
                         if let Some(holder) = held(ty) {
-                            return Some(Self {
+                            refused.push(Self {
                                 item: name.to_owned(),
                                 ty: (*ty).to_owned(),
                                 holder,
                                 at: *at,
                             });
+                            continue 'items;
                         }
                     }
                     _ => {}
                 }
             }
         }
-        None
+        refused
     }
 }
 
@@ -409,12 +413,12 @@ mod tests {
                     }\n";
         let tokens = polyglot::placed(text);
         let items = polyglot::module_items(text, &tokens);
-        let refusal = Refusal::of(&tokens, &items, &|_| true).unwrap();
+        let refusal = Refusal::each(&tokens, &items, &|_| true).remove(0);
         assert_eq!(refusal.item, "latch");
         assert_eq!(refusal.ty, "Latch");
         assert_eq!(refusal.holder, "the field of `Latched`");
         assert_eq!(&text[refusal.at..refusal.at + 7], "Latch>(");
-        assert_eq!(Refusal::of(&tokens, &items, &|name| name != "latch"), None);
+        assert_eq!(Refusal::each(&tokens, &items, &|name| name != "latch"), []);
     }
 
     /// A generic function's variant of a private enum a native type's
@@ -434,7 +438,7 @@ mod tests {
 ";
         let tokens = polyglot::placed(text);
         let items = polyglot::module_items(text, &tokens);
-        let refusal = Refusal::of(&tokens, &items, &|_| true).unwrap();
+        let refusal = Refusal::each(&tokens, &items, &|_| true).remove(0);
         assert_eq!(refusal.item, "made");
         assert_eq!(&text[refusal.at..refusal.at + 14], "Internal::made");
     }

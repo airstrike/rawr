@@ -352,6 +352,10 @@ impl super::Compiler<'_> {
         // body's path that misses one includes next round (D1137.2).
         #[cfg(not(target_arch = "wasm32"))]
         let crate_unincluded = graph.entry_package().crate_source_unincluded();
+        // The names seeds include of each module run from source: a
+        // failure at any other of its items is that item's (D1152.4).
+        #[cfg(not(target_arch = "wasm32"))]
+        let crate_reached = graph.entry_package().crate_source_reached().clone();
         #[cfg(not(target_arch = "wasm32"))]
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
         // A failure in a unit that binds prepared items goes on to the
@@ -433,6 +437,20 @@ impl super::Compiler<'_> {
                         .map(|other| (other.primary.index(), &other.error)),
                 ) {
                     return Err(refused);
+                }
+                // An item of a module run from source that no seed
+                // includes and that fails to resolve is left out of the
+                // module's next text (D1152.4).
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some((module, name)) = unreached_item(
+                    &crate_source_records.origins,
+                    &crate_reached,
+                    &sources,
+                    failure.primary.index(),
+                    &failure.error,
+                ) && let Some(grew) = failed_item(&project, &crate_source_records, module, name)
+                {
+                    return Err(grew);
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(crate_program) = &crate_program {
@@ -688,6 +706,21 @@ impl super::Compiler<'_> {
                         )
                     {
                         return Err(expanding(proving(refused)));
+                    }
+                    // An item no seed includes that fails is left out
+                    // of its module's next text (D1152.4).
+                    if let Some(source) = source
+                        && let Some((module, name)) = unreached_item(
+                            &crate_source_records.origins,
+                            &crate_reached,
+                            &sources,
+                            source.index(),
+                            resolution,
+                        )
+                        && let Some(grew) =
+                            failed_item(&project, &crate_source_records, module, name)
+                    {
+                        return Err(expanding(proving(grew)));
                     }
                     if let Some(source) = source {
                         let refused = refused_instances(
@@ -1294,6 +1327,10 @@ pub(crate) struct Rounds {
     /// What each from-source item includes with it, by its seed, whose
     /// callees a round follows (`closed`).
     included: std::collections::BTreeMap<String, super::crate_source::Inclusion>,
+    /// The names a seed includes of each crate module run from source
+    /// (`Package::crate_source_reached`): a failure at another of its
+    /// items is that item's (`unreached_at`).
+    reached: std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1310,7 +1347,19 @@ impl Rounds {
             natives: graph.entry_package().crate_source_natives(graph.sources()),
             unincluded: graph.entry_package().crate_source_unincluded(),
             included: graph.entry_package().crate_source_included().clone(),
+            reached: graph.entry_package().crate_source_reached().clone(),
         }
+    }
+
+    /// Whether `error`, at `source` of `sources`, fails at an item of a
+    /// crate module run from source that no seed includes ([`unreached_item`]).
+    pub(crate) fn unreached_at(
+        &self,
+        sources: &[diagnostic::Source],
+        source: usize,
+        error: &rawr_resolve::Error,
+    ) -> bool {
+        unreached_item(&self.records.origins, &self.reached, sources, source, error).is_some()
     }
 
     /// `seeds`, each with its module, and in turn each callee of theirs
@@ -1400,15 +1449,37 @@ impl Rounds {
         error: &rawr_resolve::Error,
         registry: &rawr_runtime::host::Registry,
     ) -> Option<usize> {
+        // An item no seed includes that fails to resolve is a failure of
+        // its own: its module's next text leaves it out, and a use that
+        // reaches it reports it (D1152.4). Its body's callees grow nothing.
+        if let Some((module, name)) =
+            unreached_item(&self.records.origins, &self.reached, sources, source, error)
+        {
+            return failed_item(&self.project, &self.records, module, name).map(|_| 1);
+        }
         // An import the running build's registry doesn't hold, as a
         // module's glob of its forwarders, is the build's miss to prepare,
         // never a body's to grow; one of a crate function that runs from
         // source grows it (`function_from_source`).
-        if matches!(
-            error,
-            rawr_resolve::Error::UnknownImport { .. } | rawr_resolve::Error::UnknownImports { .. }
-        ) {
-            return self.function_from_source(sources, source, error, registry);
+        match error {
+            rawr_resolve::Error::UnknownImport { .. } => {
+                return self.function_from_source(sources, source, error, registry);
+            }
+            // Each member of one `use` that names such a function grows
+            // it in the same round, as `use parts::shapes::{thrice,
+            // twice};` a fresh runner compiles with no records.
+            rawr_resolve::Error::UnknownImports { imports } => {
+                let mut grew = None;
+                for import in imports {
+                    if let Some(count) =
+                        self.function_from_source(sources, source, import, registry)
+                    {
+                        *grew.get_or_insert(0) += count;
+                    }
+                }
+                return grew;
+            }
+            _ => {}
         }
         if at_resident_type(error) {
             return None;
@@ -1612,6 +1683,92 @@ fn next_round(
         }
     }
     grew
+}
+
+/// The crate module run from source, by the program's path to it, and the
+/// name of its item `error`, at `source` of `sources`, fails in, when no
+/// seed includes that item (`reached` holds what seeds include, by the
+/// module, and `origins` each source's module): its module declares it
+/// with its other items (D1152.4), and nothing the program uses reaches
+/// it. `None` for a failure anywhere else.
+#[cfg(not(target_arch = "wasm32"))]
+fn unreached_item(
+    origins: &[super::crate_source::Origin],
+    reached: &std::collections::BTreeMap<
+        Box<[ImmutableString]>,
+        std::collections::BTreeSet<String>,
+    >,
+    sources: &[diagnostic::Source],
+    source: usize,
+    error: &rawr_resolve::Error,
+) -> Option<(Box<[ImmutableString]>, String)> {
+    let super::crate_source::Origin::Module(module) = origins.get(source)? else {
+        return None;
+    };
+    let reached = reached.get(module)?;
+    let span = error.primary_span();
+    if span.is_none() {
+        return None;
+    }
+    let text = sources.get(source)?.text();
+    let start = span.start();
+    let at = rawr_runtime::diagnostic::offset(
+        text,
+        start.line().unwrap_or(1),
+        start.position().unwrap_or(1),
+    );
+    let tokens = rawr_resolve::project::polyglot::placed(text);
+    let item = rawr_resolve::project::polyglot::module_items(text, &tokens)
+        .into_iter()
+        .filter(|item| {
+            matches!(
+                item.keyword,
+                "fn" | "struct" | "enum" | "union" | "type" | "impl"
+            )
+        })
+        .find(|item| item.bytes.contains(&at))?;
+    // A method of an impl is a member its module declares by its own
+    // name, as a concrete type's generic method (`generic::Asked`).
+    let name = match item.keyword {
+        "impl" if item.header.end < item.end => {
+            rawr_resolve::project::polyglot::module_items(
+                text,
+                &tokens[item.header.end + 1..item.end],
+            )
+            .into_iter()
+            .find(|method| method.keyword == "fn" && method.bytes.contains(&at))?
+            .name?
+        }
+        "impl" => return None,
+        _ => item.name?,
+    };
+    (!reached.contains(name)).then(|| (module.clone(), name.to_owned()))
+}
+
+/// Keep the item `name` of the crate module run from source at `module`,
+/// which failed where no seed included it, as a failed record for the
+/// next round, which leaves it out of its module's text (D1152.4): the
+/// failure that starts that round, or `None` when the records held it.
+#[cfg(not(target_arch = "wasm32"))]
+fn failed_item(
+    project: &std::path::Path,
+    records: &Records,
+    module: Box<[ImmutableString]>,
+    name: String,
+) -> Option<super::Error> {
+    let rawr = rawr_location::rawr_directory_here(project);
+    let cause = super::crate_source::Cause::Failed(module.clone());
+    let named = format!("{}::{name}", module.join("::"));
+    if !super::crate_source::keep_in(&rawr, &records.items, &cause, &[(module, name)]) {
+        return None;
+    }
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        eprintln!(
+            "rawr: `{named}`, which nothing the program uses reaches, failed to resolve: its \
+             module leaves it out next round"
+        );
+    }
+    Some(super::Error::import(Error::CrateSourcesGrew { count: 1 }))
 }
 
 /// Keep `seeds`, each with its module, as records of `cause` for the next
@@ -2068,10 +2225,14 @@ pub(crate) fn refusable(
 
 /// Whether `error`, in any source of the program, is an import a save's
 /// round may grow from source: a crate function the program first names
-/// there, which a check never settles (`Rounds::grew_at`).
+/// there, or several members of one `use` that each name one, which a
+/// check never settles (`Rounds::grew_at`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn grows_import(error: &rawr_resolve::Error) -> bool {
-    matches!(error, rawr_resolve::Error::UnknownImport { .. })
+    matches!(
+        error,
+        rawr_resolve::Error::UnknownImport { .. } | rawr_resolve::Error::UnknownImports { .. }
+    )
 }
 
 /// Whether `error`, in the source at `source`, fails at a crate item in a

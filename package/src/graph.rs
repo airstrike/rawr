@@ -106,6 +106,12 @@ pub struct Package {
     /// (`crate_source::Inclusions::unincluded`, D1137.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     crate_source_unincluded: BTreeMap<(Box<[ImmutableString]>, String), String>,
+    /// The names a seed includes of each crate module run from source, by
+    /// the program's path to it: a failure to resolve at any other of its
+    /// items is that item's own, which the module's next text leaves out
+    /// (`crate_source::failed_in`, D1152.4).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    crate_source_reached: BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
     /// The records of what runs from source the load read, each seed with
     /// its module (`crate_source::seeds_in`, D1140), with the program
     /// items and Rawr directory they were read for.
@@ -530,6 +536,15 @@ impl Package {
             }
         }
         super::crate_source::Unincluded { seeds }
+    }
+
+    /// The names a seed includes of each crate module run from source, by
+    /// the program's path to it ([`Package::crate_source_reached`]).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_reached(
+        &self,
+    ) -> &BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>> {
+        &self.crate_source_reached
     }
 
     /// What a check's failure in each of `sources` is kept by (D1140): a
@@ -1960,6 +1975,8 @@ impl<'a> Builder<'a> {
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_unincluded: BTreeMap::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_source_reached: BTreeMap::new(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_seeds: None,
             crate_source_records: None,
             crate_source_refusals: None,
@@ -2117,6 +2134,10 @@ impl<'a> Builder<'a> {
         let _load = super::crate_source::located::Load::begin();
         let mut opened = Vec::new();
         let finding = std::time::Instant::now();
+        // The items of crate modules run from source that failed where no
+        // seed included them, which their modules' texts leave out.
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let mut failed = BTreeMap::new();
         // Those its checks found too (D1120.2), kept in a Cargo package's
         // Rawr directory.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -2185,6 +2206,7 @@ impl<'a> Builder<'a> {
                 // generation when the program stops naming it (D1165.1).
                 let carried = self.carried.cloned().unwrap_or_default();
                 let seeds = super::crate_source::seeds_carrying(&records, &items, &carried);
+                failed = super::crate_source::failed_in(&records);
                 let modules = super::crate_source::modules_of(&seeds);
                 self.packages[package.0].crate_source_records =
                     (!records.is_empty()).then_some((records_file, records));
@@ -2202,6 +2224,7 @@ impl<'a> Builder<'a> {
                     .crate_source_included
                     .clone_from(&prepared.included);
                 self.packages[package.0].crate_source_unincluded = unincluded;
+                self.packages[package.0].crate_source_reached.clear();
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                     eprintln!(
                         "rawr: {} seeds include {} names in {} modules",
@@ -2542,6 +2565,27 @@ impl<'a> Builder<'a> {
             let mounted = found.mount.is_some();
             let nameable = found.nameable;
             let kept_path = path.clone();
+            // The items of a module run from source that failed where no
+            // seed included them: its text leaves them out, so a module
+            // whose every reached item resolves loads (D1152.4, #2698).
+            // One a seed includes now is the program's again, and its
+            // failure is the use's that reaches it.
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            let left_out = if kept {
+                self.packages[package.0]
+                    .crate_source_reached
+                    .insert(kept_path.clone(), included.clone());
+                failed
+                    .get(&kept_path)
+                    .map(|names: &std::collections::BTreeSet<String>| {
+                        names.difference(&included).cloned().collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                std::collections::BTreeSet::new()
+            };
+            #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+            let left_out = std::collections::BTreeSet::new();
             let path = found.mount.or(found.hidden).unwrap_or(path);
             let joined = |path: &[ImmutableString]| {
                 path.iter()
@@ -2580,10 +2624,40 @@ impl<'a> Builder<'a> {
             let registry = copied.then_some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
+            // The module's own items the running build holds nowhere: not
+            // at the module's path in its crate, nor where the program
+            // names it, nor among its forwarders. Each runs from source
+            // once the module opens; one the build holds stays native
+            // while no instance includes it (D1156.1, D1136.2).
+            let sourced = if kept {
+                let host = self.engine.host_registry();
+                let canonical = found
+                    .root
+                    .iter()
+                    .chain(found.module.iter())
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let places = [
+                    Some(joined(&canonical)),
+                    nameable.then(|| joined(&path)),
+                    registry.map(joined),
+                ];
+                made::sourced(selecting, &selected, |name| {
+                    places.iter().flatten().any(|place| {
+                        let at = format!("{place}::{name}");
+                        host.entry(&at).is_some()
+                            || host.type_(&rawr_runtime::host::path::public(&at)).is_some()
+                    })
+                })
+            } else {
+                std::collections::BTreeSet::new()
+            };
             let inputs = made::ModuleText {
                 selected: &selected,
                 kept,
                 included: &included,
+                sourced: &sourced,
+                failed: &left_out,
                 unheld: &unheld,
                 bound: &bound,
                 refusing: refusing.as_deref(),

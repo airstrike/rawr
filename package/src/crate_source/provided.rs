@@ -15,13 +15,13 @@ use rawr_runtime::naming::SELF_TYPE;
 const RECEIVER: &str = "__rawr_self";
 
 /// The template functions of the provided methods of `item`, a trait of
-/// `text` whose tokens are `tokens`, that `reached` names: those with a
-/// receiver, as a method call reaches them.
+/// `text` whose tokens are `tokens`, that `reached` asks for as the
+/// trait's members: those with a receiver, as a method call reaches them.
 pub(crate) fn templates(
     text: &str,
     tokens: &[(Token<'_>, usize)],
     item: &ModuleItem<'_>,
-    reached: &dyn Fn(&str) -> bool,
+    reached: &dyn Fn(super::generic::Asked<'_>) -> bool,
 ) -> String {
     let Some(trait_name) = item.name else {
         return String::new();
@@ -63,7 +63,12 @@ pub(crate) fn templates(
         let provided = body
             .get(method.end)
             .is_some_and(|(token, _)| *token == Token::Punct(b'}'));
-        let Some(name) = method.name.filter(|name| reached(name)) else {
+        let Some(name) = method.name.filter(|name| {
+            reached(super::generic::Asked::Member {
+                owner: trait_name,
+                name,
+            })
+        }) else {
             continue;
         };
         if method.keyword != "fn" || !provided {
@@ -309,7 +314,17 @@ mod tests {
         items
             .iter()
             .filter(|item| item.keyword == "trait")
-            .map(|item| super::templates(text, &tokens, item, &|name| name != "skipped"))
+            .map(|item| {
+                super::templates(text, &tokens, item, &|asked| {
+                    !matches!(
+                        asked,
+                        crate::crate_source::generic::Asked::Member {
+                            name: "skipped",
+                            ..
+                        }
+                    )
+                })
+            })
             .collect()
     }
 
