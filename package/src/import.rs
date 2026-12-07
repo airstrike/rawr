@@ -1841,7 +1841,8 @@ fn grown(
     rawr_import_model::progress::hook::grew_from_source();
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
-            "rawr: {} crate generic instances run from source next round, kept by {cause:?}",
+            "rawr: {} crate generic instances run from source next round, kept by {cause:?}: \
+             a growth round, which D1186.5 counts a defect (#2698)",
             seeds.len()
         );
     }

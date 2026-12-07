@@ -487,6 +487,8 @@ pub(crate) struct Scope<'a>(RefCell<Resolver<'a>>);
 pub(crate) struct PieceText {
     /// The program module of the crate module.
     pub(crate) module: ImmutableString,
+    /// The program's path to the crate module.
+    pub(crate) path: Box<[ImmutableString]>,
     /// What its diagnostics name it by.
     pub(crate) identity: String,
     pub(crate) text: String,
@@ -517,6 +519,18 @@ impl<'a> Resolver<'a> {
         piece: PieceText,
     ) -> Option<rawr_resolve::append::Piece> {
         self.tables.restore();
+        // A piece of a module no load opened reads its paths in its crate's
+        // scope all the same (D1186.2).
+        if !self
+            .tables
+            .crate_source_piece(self.entry_package, &piece.module, &piece.path)
+            && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
+        {
+            eprintln!(
+                "rawr: no crate scope found for `{}`, whose piece reads no `crate::` path",
+                piece.path.join("::")
+            );
+        }
         let evidence =
             rawr_runtime::diagnostic::Source::new(piece.identity, piece.text.clone()).ok()?;
         let parsed = engine.parse_unit(&piece.text).ok()?;

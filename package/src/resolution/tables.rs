@@ -907,6 +907,19 @@ impl Tables {
         self.packages[package.index()].crate_source_path(module, supers, rest)
     }
 
+    /// Give the program module `module` of `package`, of the crate module
+    /// at `path`, the root a compile's pieces of it read by
+    /// (`Package::crate_source_piece`). Whether it has one now.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn crate_source_piece(
+        &mut self,
+        package: graph::Id,
+        module: &ImmutableString,
+        path: &[ImmutableString],
+    ) -> bool {
+        self.packages[package.index()].crate_source_piece(module, path)
+    }
+
     /// The program's name for the crate the crate module whose program
     /// module of `package` is `module` names `name` by
     /// (`Package::crate_source_extern`).

@@ -1001,6 +1001,17 @@ impl<'a> Parser<'a> {
                 // which Rawr names as a module, is a type. A member of a
                 // std type std has is rawr's not-yet error, as its full
                 // path is (D712.1).
+                #[cfg(feature = "rust-import")]
+                if matches!(binding.target, item::Import::Module)
+                    && let Some(call) = self.crate_source_path_call(
+                        &binding.qualified,
+                        &member,
+                        owner_span,
+                        member_span,
+                    )
+                {
+                    return call;
+                }
                 let error = if let Some(error) = rawr_resolve::std_path::not_yet(
                     &path,
                     &path,
@@ -1375,6 +1386,12 @@ impl<'a> Parser<'a> {
                 self.pending_family_call(&format!("{owner}::{member}"), &member, member_span)
             {
                 return Err(error);
+            }
+            #[cfg(feature = "rust-import")]
+            if let Some(call) =
+                self.crate_source_path_call(&owner, &member, owner_span, member_span)
+            {
+                return call;
             }
             // A library module or type that exists lacks only the member:
             // `iced::widget::Column::missing`. A module is rustc's E0425,
@@ -1888,6 +1905,40 @@ impl<'a> Parser<'a> {
             evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
+    }
+
+    /// The call of `member`, a crate function no facade holds, of the
+    /// crate module at `owner`, as a piece writes `crate::boxes::again(..)`
+    /// through its crate's scope: the verdict runs it from source, and the
+    /// call lowers to its piece's declaration once the reveal appends it
+    /// (D1186.2, D1187.3). `None` while no piece declares it, the call kept
+    /// for the reveal to decide, and when `owner` names no crate module or
+    /// no call follows.
+    #[cfg(feature = "rust-import")]
+    fn crate_source_path_call(
+        &mut self,
+        owner: &str,
+        member: &str,
+        owner_span: Span,
+        member_span: Span,
+    ) -> Option<Result<ParsedExpr, Error>> {
+        if !matches!(self.peek(), Token::LeftParen | Token::Unit)
+            || !matches!(
+                self.models.host.entry(owner),
+                Some(rawr_runtime::host::Entry::Module | rawr_runtime::host::Entry::ModuleItem(_))
+            )
+        {
+            return None;
+        }
+        let at = owner_span.start();
+        if let Some(function) = self.sourced_call(at) {
+            self.pending_turbofish = None;
+            let name = function.definition.name.text.clone();
+            return Some(self.parse_script_call(name, Some(function), member_span));
+        }
+        self.crate_sources
+            .push((at, format!("{owner}::{member}").into()));
+        None
     }
 
     /// `Type::function(..)`, `Type::method` as a value or `Type::NAME`, of

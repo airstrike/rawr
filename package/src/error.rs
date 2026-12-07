@@ -7,6 +7,10 @@ use std::path::PathBuf;
 use rawr_resolve::compile;
 use rawr_runtime::{diagnostic, ImmutableString, ParseError, Span};
 
+/// Why a failure in a piece of a crate module a compile appended has no
+/// position: no source the load read holds it.
+const PIECE: &str = "in a crate item's source a save appended";
+
 /// Stable package-compilation failure family.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Category {
@@ -598,12 +602,20 @@ impl Error {
                 secondary.map(|source| self.sources[source].clone()),
                 error,
             ),
+            // A piece a compile's reveal appended is no source the load
+            // read (D1187.3): its failure is reported with no position.
             Kind::Compilation { evidence, error } => match evidence {
                 rawr_resolve::LoweringEvidence::Original(source) => {
-                    error.report(self.sources[source.index()].clone())
+                    match self.sources.get(source.index()) {
+                        Some(file) => error.report(file.clone()),
+                        None => Ok(error.report_unpositioned(PIECE)),
+                    }
                 }
                 rawr_resolve::LoweringEvidence::Generated { source, span } => {
-                    error.report_at(self.sources[source.index()].clone(), *span)
+                    match self.sources.get(source.index()) {
+                        Some(file) => error.report_at(file.clone(), *span),
+                        None => Ok(error.report_unpositioned(PIECE)),
+                    }
                 }
                 rawr_resolve::LoweringEvidence::Unmapped(reason) => {
                     Ok(error.report_unpositioned(reason.clone()))

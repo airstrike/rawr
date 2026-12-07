@@ -630,6 +630,72 @@ impl Package {
         Some(path)
     }
 
+    /// Give the program module `module` of the crate module at `path`, the
+    /// program's path to it, the root its pieces read their `crate::`,
+    /// `super::`, child and extern paths by, as a load that opens it gives
+    /// it, when no load opened it (D1186.2, D1186.3): the crate's index
+    /// scope, found through Cargo's package graph. Whether the module has
+    /// a root now.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_piece(
+        &mut self,
+        module: &ImmutableString,
+        path: &[ImmutableString],
+    ) -> bool {
+        if self.crate_source_roots.module(module).is_some() {
+            return true;
+        }
+        let Some(manifest) = self.cargo.as_ref().map(|cargo| cargo.path.clone()) else {
+            return false;
+        };
+        let Some(located) = super::crate_source::located::locate(&manifest, path) else {
+            return false;
+        };
+        let (Some(alias), Some((first, rest))) = (located.alias(), path.split_first()) else {
+            return false;
+        };
+        // As a load names the module it opens (`located_module`).
+        let first = if located.named {
+            first.clone()
+        } else if let Some(direct) = located.direct() {
+            direct.clone()
+        } else {
+            super::crate_source::located::hidden_name(first)
+        };
+        let mount: Option<Box<[ImmutableString]>> = located.mount.as_deref().map(|mount| {
+            std::iter::once(first.clone())
+                .chain(mount.iter().skip(1).cloned())
+                .collect()
+        });
+        let hidden: Option<Box<[ImmutableString]>> = (!located.named).then(|| {
+            std::iter::once(alias.clone())
+                .chain(located.module.iter().cloned())
+                .collect()
+        });
+        let named =
+            rawr_runtime::naming::name(mount.as_deref().or(hidden.as_deref()).unwrap_or(path));
+        if named != *module {
+            return false;
+        }
+        let (externs, _) = super::crate_source::located::externs(&manifest, &located.package.id);
+        self.crate_source_roots.piece(CrateSourceRoot {
+            module: named,
+            root: Box::new([alias]),
+            path: located.module.clone(),
+            mounted: mount.is_some(),
+            spelled: Some(std::iter::once(first).chain(rest.iter().cloned()).collect()),
+            prepared: false,
+            kept: path.into(),
+            binds: false,
+            bound: None,
+            demand: super::rust::CrateModuleDemand::default(),
+            externs: externs.into_boxed_slice(),
+            children: located.children.clone().into_boxed_slice(),
+            ancestors: located.ancestors.clone().into_boxed_slice(),
+        });
+        true
+    }
+
     /// `spelled`, the program's path into a crate from the crate's root
     /// ([`Package::crate_source_path`]), through the route by which the
     /// program reaches the items of a module on it no other crate can

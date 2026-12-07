@@ -482,6 +482,10 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
                 module: rawr_runtime::naming::name(&module),
+                path: module
+                    .iter()
+                    .map(|segment| segment.as_str().into())
+                    .collect(),
                 identity: format!("{}#{}", item.file.display(), item.canonical.name),
                 text: piece,
             },
@@ -619,6 +623,50 @@ impl<'t> Closure<'t> {
     fn type_paths(&self) -> Vec<Vec<String>> {
         type_paths(&self.tokens, &self.read)
     }
+
+    /// Each path the bodies it read call through a module, by its
+    /// segments, as `crate::boxes::wrap(..)`: a function of another module,
+    /// which the closure of its own module doesn't follow.
+    fn call_paths(&self) -> Vec<Vec<String>> {
+        use rawr_resolve::project::polyglot::Token;
+        let tokens = &self.tokens;
+        let mut paths = BTreeSet::new();
+        let mut index = 0;
+        while index < tokens.len() {
+            let (Token::Ident(first, _), at) = &tokens[index] else {
+                index += 1;
+                continue;
+            };
+            let after_path = index > 0 && matches!(tokens[index - 1].0, Token::Punct(b':'));
+            if after_path || !self.read.iter().any(|bytes| bytes.contains(at)) {
+                index += 1;
+                continue;
+            }
+            let mut path = vec![(*first).to_owned()];
+            index += 1;
+            while let (
+                Some((Token::Punct(b':'), _)),
+                Some((Token::Punct(b':'), _)),
+                Some((Token::Ident(next, _), _)),
+            ) = (
+                tokens.get(index),
+                tokens.get(index + 1),
+                tokens.get(index + 2),
+            ) {
+                path.push((*next).to_owned());
+                index += 3;
+            }
+            if path.len() > 1
+                && matches!(tokens.get(index), Some((Token::Punct(b'('), _)))
+                && path
+                    .iter()
+                    .all(|segment| !segment.starts_with(|first: char| first.is_ascii_uppercase()))
+            {
+                paths.insert(path);
+            }
+        }
+        paths.into_iter().collect()
+    }
 }
 
 /// Each path `tokens` write inside one of `read`'s byte ranges that names
@@ -720,10 +768,11 @@ fn declares(
 /// compile runs from source, its body and the bodies of the functions of
 /// its module it calls that the build doesn't hold either (`Closure`), as
 /// `twice` builds its module's `Pair`; such a function joins them, as a
-/// round opens both. The load opens each beside the seeds its records
-/// hold, so the type is the program's from the compile's resolution on,
-/// and no round grows it. A type only a body of another function's module
-/// reaches stays a round's (D1187.5).
+/// round opens both. A function of another module such a body calls that
+/// the build doesn't hold is read the same way, as `twice` calls
+/// `crate::boxes::wrap`, which builds `Boxed`. The load opens each beside
+/// the seeds its records hold, so the type is the program's from the
+/// compile's resolution on, and no round grows it (D1187.5).
 pub(crate) fn first_used_types(
     program: &Program,
     called: &[Vec<String>],
@@ -745,13 +794,24 @@ pub(crate) fn first_used_types(
         carrier,
         verbose,
     };
-    for path in called {
-        let Some(item) = configuration
-            .item(path, Namespace::Value)
-            .filter(|item| item.kind == super::index::package::Kind::Fn)
-        else {
-            continue;
-        };
+    // Each function the program calls, and in turn each of another module
+    // of its crate that a body the compile runs from source calls, by the
+    // program's path to it.
+    let mut pending = called
+        .iter()
+        .filter_map(|path| {
+            let item = configuration
+                .item(path, Namespace::Value)
+                .filter(|item| item.kind == super::index::package::Kind::Fn)?;
+            Some((path.clone(), item))
+        })
+        .collect::<Vec<_>>();
+    let mut seen = pending
+        .iter()
+        .map(|(_, item)| item.canonical.clone())
+        .collect::<BTreeSet<_>>();
+    while let Some((path, item)) = pending.pop() {
+        let path = &path;
         let Some(text) = configuration.text(&item) else {
             continue;
         };
@@ -760,18 +820,46 @@ pub(crate) fn first_used_types(
         let own = format!("{}::{}", module.join("::"), item.canonical.name);
         let runs_from_source =
             item.impl_.is_none() && item.from_source && !held(&path.join("::")) && !held(&own);
-        let written = match item.impl_ {
-            None if runs_from_source => Closure::of(
-                &text,
-                Root::Function(&item.canonical.name),
-                |sibling| match sibling.kind {
-                    Sibling::Function => !held(&format!("{}::{}", module.join("::"), sibling.name)),
-                    Sibling::Type => false,
-                },
-            )
-            .type_paths(),
-            _ => signature_paths(&text, item.bytes.clone()),
-        };
+        let written =
+            match item.impl_ {
+                None if runs_from_source => {
+                    let closure =
+                        Closure::of(&text, Root::Function(&item.canonical.name), |sibling| {
+                            match sibling.kind {
+                                Sibling::Function => {
+                                    !held(&format!("{}::{}", module.join("::"), sibling.name))
+                                }
+                                Sibling::Type => false,
+                            }
+                        });
+                    // A function of another module of a crate that the body
+                    // calls, which the build doesn't hold either, runs from
+                    // source with it: what it reads is read in turn, as
+                    // `twice`'s call of `crate::boxes::wrap` builds `Boxed`.
+                    for written in closure.call_paths() {
+                        let Some(callee) = configuration.function_in(&item, &written) else {
+                            continue;
+                        };
+                        if callee.module == item.module
+                            || callee.impl_.is_some()
+                            || !callee.from_source
+                            || !seen.insert(callee.canonical.clone())
+                        {
+                            continue;
+                        }
+                        let Some(root) = module.first() else {
+                            continue;
+                        };
+                        let reached = std::iter::once(root.clone())
+                            .chain(callee.canonical.module.iter().cloned())
+                            .chain(std::iter::once(callee.canonical.name.clone()))
+                            .collect::<Vec<_>>();
+                        pending.push((reached, Rc::new(callee)));
+                    }
+                    closure.type_paths()
+                }
+                _ => signature_paths(&text, item.bytes.clone()),
+            };
         // A member's owner, which the call names.
         if item.impl_.is_some()
             && let Some((_, owner)) = path.split_last()

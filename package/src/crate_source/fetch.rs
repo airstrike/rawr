@@ -118,6 +118,18 @@ impl Configuration {
             .filter(|found| matches!(found.kind, Kind::Struct | Kind::Enum | Kind::Union))
     }
 
+    /// The crate function `path`, written in the module that defines
+    /// `from`, names, through its `use`s and its crate's paths, as a body
+    /// of `from` calls `crate::boxes::wrap(..)` (D1187.5). `None` when it
+    /// names no function of a crate.
+    pub(crate) fn function_in(&self, from: &Fetched, path: &[String]) -> Option<Fetched> {
+        let item = match self.crates.resolve(from.module, path, Namespace::Value)? {
+            Resolved::Item(item) => item,
+            Resolved::Module(_) | Resolved::Member(..) => return None,
+        };
+        self.of_item(item).filter(|found| found.kind == Kind::Fn)
+    }
+
     /// Each member of an impl of the type `ty`, inherent or of a trait, by
     /// its name and its signature's bytes in `ty`'s module's file, as the
     /// one that declares it writes it: what a call of the type reaches.

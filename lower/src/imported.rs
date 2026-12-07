@@ -1845,7 +1845,9 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
 }
 
 /// Whether a body read with its parameters erased touches a crate's types
-/// (`Parser::reaches_host`): where it is read, or at a call of a template
+/// (`Parser::reaches_host`), or calls a crate function no facade holds,
+/// whose piece's declaration the verdict gives each of its instances
+/// (`Parser::crate_sources`, D1187.3): where it is read, or at a call of a template
 /// whose types only the rest of the body fixes to its own parameters, as
 /// the tail `Sidebar::default()` of a fn returning `Sidebar<'a, Message>`
 /// takes `Message` from the fn's return type, as rustc's expected type
@@ -1853,6 +1855,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
 #[cfg(feature = "rust-import")]
 fn reaches_host(parser: &mut Parser<'_>) -> bool {
     parser.reaches_host
+        || !parser.crate_sources.is_empty()
         || take_instance_calls(parser)
             .iter()
             .any(|(_, types, _)| types.iter().any(names_param))

@@ -2096,3 +2096,76 @@ fn the_native_planner_reads_ahead_what_a_save_s_reveal_skips() {
     assert_eq!(purposes.executables[0], purposes.executables[1]);
     assert_eq!(purposes.planned[0], purposes.planned[1]);
 }
+
+/// A save's first call of a crate function whose piece writes paths from
+/// its crate's root and its parent into a module the compile doesn't open
+/// (D1186.2, #2698): `twice`, in `shapes`, calls `crate::boxes::again` and
+/// `super::boxes::again`, which no facade holds. The piece resolves both in
+/// its crate's scope, and `again` joins as a piece of `boxes`, so the save
+/// completes in its first compile, keeps no record, and compiles the
+/// program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_piece_s_crate_paths_resolve_with_no_module_open() {
+    let growing = Growing::with_twice(
+        "crate-paths",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+        "(crate::boxes::again(value.clone()), super::boxes::again(value))",
+    );
+    let boxes = growing.root.join("parts/src/boxes.rs");
+    std::fs::write(
+        &boxes,
+        format!("{BOXED}pub fn again<T>(value: T) -> T {{ value }}\n"),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1186.2)");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::again"),
+        "`again` runs its piece's declaration: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
+/// A save's first call of a crate function whose body calls a function of
+/// another module that builds a type of its own module no facade holds
+/// (D1186.3, #2698): `twice` calls `crate::boxes::wrap`, which builds
+/// `Boxed`. Only `wrap`'s module reaches `Boxed`, and the compile opens it
+/// with `wrap`'s piece, so the save completes in its first compile, keeps
+/// no record, and compiles the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_type_only_another_module_s_body_builds_opens_in_one_compile() {
+    let growing = Growing::with_twice(
+        "wrapped",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+        "(crate::boxes::wrap(value.clone()).get(), value)",
+    );
+    let boxes = growing.root.join("parts/src/boxes.rs");
+    std::fs::write(
+        &boxes,
+        format!("{BOXED}pub fn wrap<T>(value: T) -> Boxed<T> {{ Boxed {{ value }} }}\n"),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1186.3)");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes"),
+        "`Boxed` is the program's: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}

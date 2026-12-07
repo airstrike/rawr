@@ -20,6 +20,11 @@ pub(super) struct Roots {
     /// Each root that runs from source, by the path its opener names it
     /// by, when that is another.
     by_spelled: BTreeMap<Box<[ImmutableString]>, Vec<usize>>,
+    /// The root of each program module a compile's pieces join with no
+    /// load opening it, by the module (D1186.2): only a lookup made from
+    /// that module reads it, never a path another module writes, so no
+    /// earlier lookup's answer changes.
+    pieces: BTreeMap<ImmutableString, CrateSourceRoot>,
 }
 
 impl Roots {
@@ -50,11 +55,22 @@ impl Roots {
         self.roots.len()
     }
 
-    /// The first root of the program module `module`.
+    /// The first root of the program module `module`, or the root its
+    /// pieces read by.
     pub(super) fn module(&self, module: &str) -> Option<&CrateSourceRoot> {
         self.by_module
             .get(module)
             .and_then(|at| self.roots.get(*at))
+            .or_else(|| self.pieces.get(module))
+    }
+
+    /// Keep `root` as the root the pieces of its program module read by,
+    /// when no load opened that module.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn piece(&mut self, root: CrateSourceRoot) {
+        if !self.by_module.contains_key(&root.module) {
+            self.pieces.entry(root.module.clone()).or_insert(root);
+        }
     }
 
     /// The root that runs from source whose crate module `spelled` goes
