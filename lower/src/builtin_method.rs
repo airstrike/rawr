@@ -1151,6 +1151,31 @@ impl<'a> Parser<'a> {
                 }
                 owner
             }
+            // `impl<T> Option<Option<T>>`'s `flatten`: the inner option, or
+            // `None`. rustc finds no `flatten` on an option of anything
+            // else.
+            "flatten" => {
+                arity(0, &arguments)?;
+                let nested = Ty::Option(Box::new(self.inference.fresh()));
+                if !self.unify_type(&nested, &element) {
+                    return Err(Error::UnknownMember {
+                        owner: owner.name(&self.models),
+                        member,
+                        reference: member_span,
+                    });
+                }
+                source.push_text("if ");
+                let test = is(self);
+                source.push(test);
+                source.push_text(" { ");
+                let unwrapped = unwrap(self);
+                source.push(unwrapped);
+                source.push_text(" } else { ");
+                let none = self.prelude_op(PreludeOp::None, []);
+                source.push(none);
+                source.push_text(" }");
+                self.inference.resolve(&nested)
+            }
             "or_else" => {
                 arity(1, &arguments)?;
                 let call = self.callable_call(&mut arguments[0], &[], &owner, Vec::new())?;

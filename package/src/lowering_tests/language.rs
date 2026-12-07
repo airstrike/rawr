@@ -12859,6 +12859,22 @@ fn two_traits_of_one_name_in_two_modules_each_call_their_own_blanket_impl() {
 }
 
 #[test]
+fn option_flatten_gives_the_inner_option() {
+    let value = run_string(
+        r#"
+        pub fn run() -> String {
+            let pressed = |hit: bool, message: Option<i64>| hit.then(|| message).flatten();
+            format!("{:?} {:?} {:?}", pressed(true, Some(4)), pressed(true, None), pressed(false, Some(4)))
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "Some(4) None None");
+    let error = rejected("pub fn run() -> i64 { Some(1i64).flatten().unwrap_or(0) } run()");
+    assert!(error.contains("flatten"), "{error}");
+}
+
+#[test]
 fn a_unit_pattern_parameter_and_a_trait_after_an_impl_fn_type_parse() {
     let value = run_string(
         r#"
