@@ -254,8 +254,19 @@ impl Resolutions {
     /// as it was, and every unit when what every resolution reads isn't, is
     /// resolved again.
     pub(super) fn refresh(&mut self, resolver: &Resolver<'_>, registry: [u8; 32], native: bool) {
+        let modules = resolver
+            .units
+            .iter()
+            .map(|unit| {
+                (
+                    unit.context.source,
+                    unit.context.namespace.modules().join("::"),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
         let identities = Identities::new(
             &resolver.evidence,
+            |source| modules.get(&source).cloned(),
             self.identities.as_ref().map(Identities::sources),
         );
         let every = Every {

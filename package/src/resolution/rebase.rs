@@ -43,12 +43,24 @@ impl Sources {
 
 impl Identities {
     /// The identities of `evidence`, each source of the current compile at
-    /// its id's index. `earlier`, the last compile's, stands for them when
-    /// each source is where it was.
-    pub(super) fn new(evidence: &[diagnostic::Source], earlier: Option<&Sources>) -> Self {
+    /// its id's index, with the module `modules` gives it: the inline
+    /// modules of one file share its path, and each is a unit of its own.
+    /// `earlier`, the last compile's, stands for them when each source is
+    /// where it was.
+    pub(super) fn new(
+        evidence: &[diagnostic::Source],
+        modules: impl Fn(source::Id) -> Option<String>,
+        earlier: Option<&Sources>,
+    ) -> Self {
         let now = evidence
             .iter()
-            .map(|source| ImmutableString::from(source.identity()))
+            .enumerate()
+            .map(|(index, source)| {
+                match modules(source::Id::from_index(index)).filter(|path| !path.is_empty()) {
+                    Some(path) => format!("{}#{path}", source.identity()).into(),
+                    None => ImmutableString::from(source.identity()),
+                }
+            })
             .collect::<Rc<[_]>>();
         let sources = match earlier {
             Some(earlier) if *earlier.0 == *now => earlier.clone(),
