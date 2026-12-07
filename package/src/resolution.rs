@@ -1,6 +1,7 @@
 //! Aggregate semantic resolution for a validated static package graph.
 
 mod kept;
+mod rebase;
 mod scope;
 mod tables;
 

@@ -15,6 +15,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use super::rebase::{Identities, Rebase, Rebased, Sources};
 use super::{Address, Declaration, Export, Target};
 use crate::graph;
 use rawr_resolve::extern_prelude::Prelude;
@@ -56,6 +57,8 @@ pub(super) struct Tables {
 /// change stamp in each table: what the next compile's stamps start from.
 pub(super) struct History {
     contents: Option<Contents>,
+    /// The sources of the compile whose ids `contents` hold.
+    sources: Option<Sources>,
     stamps: BTreeMap<Part, u64>,
     /// The last stamp a part was given.
     last: u64,
@@ -337,6 +340,22 @@ impl Reads {
     }
 }
 
+impl Rebased for Reads {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        self.0
+            .into_iter()
+            .map(|(read, answer)| {
+                let answer = match answer {
+                    Answer::Export(export) => Answer::Export(export.rebased(rebase)?),
+                    answer => answer,
+                };
+                Some((read, answer))
+            })
+            .collect::<Option<_>>()
+            .map(Self)
+    }
+}
+
 impl Tables {
     pub(super) fn new(packages: Box<[graph::Package]>, prelude: Option<Prelude>) -> Self {
         Self {
@@ -356,9 +375,14 @@ impl Tables {
 
     /// Stamp each module of each table, now that the tables are whole: a
     /// module that holds what it held when `history`'s compile resolved
-    /// keeps its stamp, and any other takes a new one.
-    pub(super) fn stamp(&mut self, history: &mut History) {
+    /// keeps its stamp, and any other takes a new one. What it held is
+    /// read with the ids of `identities`, the current compile's (D1167.4).
+    pub(super) fn stamp(&mut self, history: &mut History, identities: &Identities) {
         let earlier = history.contents.as_ref();
+        let rebase = history
+            .sources
+            .as_ref()
+            .and_then(|sources| identities.rebase(sources));
         let mut stamps = BTreeMap::new();
         let mut stamping = Stamping {
             history: &history.stamps,
@@ -399,18 +423,22 @@ impl Tables {
             ),
         ];
         for (table, now, was) in tables {
-            stamping.table(table, now, was, |now, was| now == was);
+            stamping.table(table, now, was, |now, was| match &rebase {
+                None => now == was,
+                Some(rebase) => was.clone().rebased(rebase).as_ref() == Some(now),
+            });
         }
         self.stamps = Some(stamps);
     }
 
     /// Keep what the tables hold and their stamps in `history`, for the
     /// next compile's stamps: what a compile that resolved leaves.
-    pub(super) fn keep(&mut self, history: &mut History) {
+    pub(super) fn keep(&mut self, history: &mut History, sources: Sources) {
         let Some(stamps) = self.stamps.take() else {
             return;
         };
         history.stamps = stamps;
+        history.sources = Some(sources);
         history.contents = Some(Contents {
             declarations: std::mem::take(&mut self.declarations),
             exports: std::mem::take(&mut self.exports),
@@ -984,6 +1012,7 @@ impl History {
     pub(super) const fn new() -> Self {
         Self {
             contents: None,
+            sources: None,
             stamps: BTreeMap::new(),
             last: 0,
         }

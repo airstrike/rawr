@@ -1,0 +1,151 @@
+//! A kept resolution's source ids, read against the compile that holds
+//! them (D1167.4, #2698).
+//!
+//! A source's id is its place in one compile's load order, so a module
+//! opened before it moves it. What a compile keeps holds the ids of the
+//! compile that resolved it, beside that compile's [`Sources`]; a later
+//! compile reads them through a [`Rebase`], which finds each source by its
+//! identity, the path it is kept at.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use super::{Context, Export};
+use crate::source;
+use rawr_runtime::{diagnostic, program, ImmutableString};
+
+/// Each source of one compile by its identity, at its id's index.
+#[derive(Clone)]
+pub(super) struct Sources(Rc<[ImmutableString]>);
+
+/// The id the current compile gives each source of an earlier one, by its
+/// identity: `None` for one the current compile no longer has.
+pub(super) struct Rebase(Box<[Option<source::Id>]>);
+
+/// Each source of the current compile by its identity.
+pub(super) struct Identities {
+    sources: Sources,
+    ids: BTreeMap<ImmutableString, source::Id>,
+}
+
+impl Sources {
+    /// Whether `self` and `other` are one compile's sources, or sources
+    /// each of the same identity at the same id.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The identity of `source`, when it is one of these.
+    pub(super) fn identity(&self, source: source::Id) -> Option<&ImmutableString> {
+        self.0.get(source.index())
+    }
+}
+
+impl Identities {
+    /// The identities of `evidence`, each source of the current compile at
+    /// its id's index. `earlier`, the last compile's, stands for them when
+    /// each source is where it was.
+    pub(super) fn new(evidence: &[diagnostic::Source], earlier: Option<&Sources>) -> Self {
+        let now = evidence
+            .iter()
+            .map(|source| ImmutableString::from(source.identity()))
+            .collect::<Rc<[_]>>();
+        let sources = match earlier {
+            Some(earlier) if *earlier.0 == *now => earlier.clone(),
+            _ => Sources(now),
+        };
+        let ids = sources
+            .0
+            .iter()
+            .enumerate()
+            .map(|(index, identity)| (identity.clone(), source::Id::from_index(index)))
+            .collect();
+        Self { sources, ids }
+    }
+
+    pub(super) const fn sources(&self) -> &Sources {
+        &self.sources
+    }
+
+    /// The identity of the current compile's `source`.
+    pub(super) fn identity(&self, source: source::Id) -> ImmutableString {
+        self.sources.identity(source).cloned().unwrap_or_default()
+    }
+
+    /// The rebase of ids `earlier` gives to the current compile's, or
+    /// `None` when they are the same ids.
+    pub(super) fn rebase(&self, earlier: &Sources) -> Option<Rebase> {
+        (!earlier.same(&self.sources)).then(|| {
+            Rebase(
+                earlier
+                    .0
+                    .iter()
+                    .map(|identity| self.ids.get(identity).copied())
+                    .collect(),
+            )
+        })
+    }
+}
+
+impl Rebase {
+    /// The current compile's id of the earlier compile's `source`.
+    pub(super) fn source(&self, source: source::Id) -> Option<source::Id> {
+        self.0.get(source.index()).copied().flatten()
+    }
+
+    /// The current compile's id of the earlier compile's program source
+    /// `source`, which is a graph source's index.
+    pub(super) fn program(&self, source: program::source::Id) -> Option<program::source::Id> {
+        self.source(source::Id::from_index(source.index()))
+            .map(|source| program::source::Id::from_index(source.index()))
+    }
+}
+
+/// A kept value whose source ids an earlier compile gave.
+pub(super) trait Rebased: Sized {
+    /// The value with the current compile's ids, when each source it holds
+    /// is one the current compile has.
+    fn rebased(self, rebase: &Rebase) -> Option<Self>;
+}
+
+impl Rebased for Context {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        Some(Self {
+            source: rebase.source(self.source)?,
+            ..self
+        })
+    }
+}
+
+impl Rebased for Export {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        Some(Self {
+            source: rebase.source(self.source)?,
+            context: self.context.rebased(rebase)?,
+            ..self
+        })
+    }
+}
+
+impl<T: Rebased> Rebased for Option<T> {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        match self {
+            Some(value) => value.rebased(rebase).map(Some),
+            None => Some(None),
+        }
+    }
+}
+
+impl Rebased for Vec<ImmutableString> {
+    fn rebased(self, _: &Rebase) -> Option<Self> {
+        Some(self)
+    }
+}
+
+impl<V> Rebased for BTreeMap<(program::source::Id, rawr_runtime::Span), V> {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        self.into_iter()
+            .map(|((source, span), value)| Some(((rebase.program(source)?, span), value)))
+            .collect()
+    }
+}

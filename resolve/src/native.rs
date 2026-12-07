@@ -215,6 +215,18 @@ impl Capture {
 }
 
 impl Miss {
+    /// The source the lookup failed in.
+    pub const fn source(&self) -> program::source::Id {
+        self.source
+    }
+
+    /// The same miss in `source`, the id another compile gives its source
+    /// (D1167.4).
+    #[must_use]
+    pub const fn at(self, source: program::source::Id) -> Self {
+        Self { source, ..self }
+    }
+
     /// Whether this is the miss of `error` in `source`.
     fn is(&self, source: program::source::Id, error: &Error) -> bool {
         self.source == source

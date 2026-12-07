@@ -33,10 +33,16 @@
 //! `Every`, what the unit is, or the first read of the tables that finds
 //! otherwise (D1167.1).
 //!
+//! What a compile keeps is keyed by each source's identity, never its
+//! place in the load order, and holds the ids the compile that resolved it
+//! gave. A compile that reuses it reads it with its own ids first, so a
+//! module opened before a unit's keeps the unit's resolution (D1167.4).
+//!
 //! [`Tables`]: super::tables::Tables
 
 use std::collections::BTreeMap;
 
+use super::rebase::{Identities, Rebase, Rebased, Sources};
 use super::tables::{Changed, History, Reads, Stamped, Tables};
 use super::{
     Address, BlockItems, Context, Export, Failure, PatternOwners, ResolvedQualifiedCalls, Resolver,
@@ -51,7 +57,10 @@ use rawr_runtime::{program, ImmutableString, Span};
 pub(crate) struct Resolutions {
     /// What every kept resolution read besides the tables.
     every: Option<Every>,
-    units: BTreeMap<source::Id, Unit>,
+    /// The current compile's sources by their identities.
+    identities: Option<Identities>,
+    /// Each unit, by its source's identity.
+    units: BTreeMap<ImmutableString, Unit>,
     /// The names of each glob import this compile read, by its unit, its
     /// prefix, and whether misses against native code were recorded.
     globs: BTreeMap<Glob, Memo<Option<Vec<ImmutableString>>>>,
@@ -71,9 +80,9 @@ pub(crate) struct Resolutions {
     history: History,
 }
 
-/// A glob import of a unit, by its prefix, read where misses against
-/// native code are recorded or not.
-type Glob = (source::Id, Box<[ImmutableString]>, bool);
+/// A glob import of a unit, by its source's identity and its prefix, read
+/// where misses against native code are recorded or not.
+type Glob = (ImmutableString, Box<[ImmutableString]>, bool);
 
 /// What every kept resolution reads besides the tables.
 #[derive(PartialEq)]
@@ -81,7 +90,8 @@ struct Every {
     /// What the registry declares (`host::Registry::declared`).
     registry: [u8; 32],
     package: ImmutableString,
-    entry: source::Id,
+    /// The entry source's identity.
+    entry: ImmutableString,
     hosted: bool,
     /// Whether misses against native code are recorded.
     native: bool,
@@ -144,10 +154,12 @@ pub(super) struct Resolved {
     pub(super) root: Option<BTreeMap<ImmutableString, resolved::Target>>,
 }
 
-/// One resolution's output, and what it read and did.
+/// One resolution's output, and what it read and did, with the sources
+/// of the compile whose ids they hold.
 pub(super) struct Memo<T> {
     trace: Trace,
     output: T,
+    sources: Sources,
 }
 
 /// What one resolution read and did besides its output.
@@ -188,6 +200,7 @@ impl Resolutions {
     pub(crate) const fn new() -> Self {
         Self {
             every: None,
+            identities: None,
             units: BTreeMap::new(),
             globs: BTreeMap::new(),
             earlier: BTreeMap::new(),
@@ -202,13 +215,25 @@ impl Resolutions {
     /// Stamp each module of `tables`, now whole, against what the last
     /// compile that resolved left.
     pub(super) fn stamp(&mut self, tables: &mut Tables) {
-        tables.stamp(&mut self.history);
+        let identities = self
+            .identities
+            .as_ref()
+            .expect("refresh names the compile's sources before any resolution is kept");
+        tables.stamp(&mut self.history, identities);
     }
 
     /// Keep what `tables` hold and their stamps, as a compile that
     /// resolved leaves them.
     pub(super) fn keep(&mut self, tables: &mut Tables) {
-        tables.keep(&mut self.history);
+        let sources = self.identities().sources().clone();
+        tables.keep(&mut self.history, sources);
+    }
+
+    /// The current compile's sources, which `refresh` names.
+    fn identities(&self) -> &Identities {
+        self.identities
+            .as_ref()
+            .expect("refresh names the compile's sources before any resolution is kept")
     }
 
     /// Say what this compile reused and missed, under `RAWR_VERBOSE`.
@@ -229,10 +254,14 @@ impl Resolutions {
     /// as it was, and every unit when what every resolution reads isn't, is
     /// resolved again.
     pub(super) fn refresh(&mut self, resolver: &Resolver<'_>, registry: [u8; 32], native: bool) {
+        let identities = Identities::new(
+            &resolver.evidence,
+            self.identities.as_ref().map(Identities::sources),
+        );
         let every = Every {
             registry,
             package: resolver.package.clone(),
-            entry: resolver.entry_source,
+            entry: identities.identity(resolver.entry_source),
             hosted: resolver.hosted,
             native,
             trait_names: resolver.trait_names.clone(),
@@ -254,23 +283,25 @@ impl Resolutions {
         let mut units = std::mem::take(&mut self.units);
         for unit in &resolver.units {
             let source = unit.context.source;
+            let identity = identities.identity(source);
             let keys = unit
                 .slots
                 .iter()
                 .map(|slot| slot.as_ref().map(|slot| slot.key.clone()))
                 .collect::<Box<[_]>>();
-            let kept = units.remove(&source);
-            if kept
-                .as_ref()
-                .is_some_and(|kept| kept.context != unit.context)
-            {
-                self.earlier.retain(|(at, ..), _| *at != source);
+            let kept = units.remove(&identity);
+            if kept.as_ref().is_some_and(|kept| !kept.is(&unit.context)) {
+                self.earlier.retain(|(at, ..), _| *at != identity);
             }
             let differs = match &kept {
-                None => changed.or(Some("no unit kept at its place")),
+                None => changed.or(Some("no unit kept of its source")),
                 Some(kept) => kept.first_difference(unit, &keys),
             };
-            let kept = kept.filter(|_| differs.is_none());
+            // A kept unit holds the current compile's id of its source.
+            let kept = kept.filter(|_| differs.is_none()).map(|kept| Unit {
+                context: unit.context.clone(),
+                ..kept
+            });
             if let Some(differs) = differs {
                 self.fresh.insert(source, differs);
             }
@@ -283,8 +314,9 @@ impl Resolutions {
                 owners: None,
                 resolved: None,
             });
-            self.units.insert(source, kept);
+            self.units.insert(identity, kept);
         }
+        self.identities = Some(identities);
     }
 }
 
@@ -306,9 +338,8 @@ impl Unit {
         let parts = [
             (
                 self.context.namespace == context.namespace,
-                "the module at its place",
+                "the module its source is",
             ),
-            (self.context.source == context.source, "its source"),
             (self.context.package == context.package, "its package"),
             (*self.keys == *keys, "its items' keys"),
             (self.blocks == unit.blocks, "the items its blocks declare"),
@@ -317,6 +348,12 @@ impl Unit {
         parts
             .into_iter()
             .find_map(|(same, part)| (!same).then_some(part))
+    }
+
+    /// Whether the kept unit is the unit `context` names: its module of
+    /// its package, whatever id its source has.
+    fn is(&self, context: &Context) -> bool {
+        self.context.namespace == context.namespace && self.context.package == context.package
     }
 
     /// The module the unit is, written out.
@@ -345,7 +382,7 @@ impl Resolver<'_> {
     /// What `resolve` gives for the unit `source`: what it gave when the
     /// unit's kept resolution in `memo` reads as it did and `fits` it, else
     /// what it gives now, which the unit keeps.
-    pub(super) fn reused<T: Clone>(
+    pub(super) fn reused<T: Clone + Rebased>(
         &self,
         source: source::Id,
         memo: fn(&mut Unit) -> &mut Option<Memo<T>>,
@@ -355,39 +392,63 @@ impl Resolver<'_> {
         let Some(kept) = self.kept else {
             return resolve();
         };
+        let identity;
         {
             let mut kept = kept.borrow_mut();
-            let kept = &mut *kept;
-            let unit = kept.units.get_mut(&source);
+            let Resolutions {
+                identities,
+                units,
+                fresh,
+                misses,
+                ..
+            } = &mut *kept;
+            let identities = identities
+                .as_ref()
+                .expect("refresh names the compile's sources before any resolution is kept");
+            identity = identities.identity(source);
+            let unit = units.get_mut(&identity);
             let module = unit.as_ref().map(|unit| unit.module());
-            let input = match unit.and_then(|unit| memo(unit).as_ref()) {
-                None => kept
-                    .fresh
+            let input = match unit.map(memo) {
+                Some(slot) if slot.is_some() => {
+                    match slot.take().and_then(|found| found.rebased(identities)) {
+                        None => "a source it read is gone".to_owned(),
+                        Some(found) => {
+                            let input = if fits(&found.output) {
+                                self.replayed(&found.trace)
+                                    .err()
+                                    .map(|changed| changed.to_string())
+                            } else {
+                                Some("the names the blocks around it bind".to_owned())
+                            };
+                            let output = input.is_none().then(|| found.output.clone());
+                            *slot = Some(found);
+                            if let Some(output) = output {
+                                misses.borrow_mut().reused();
+                                return Ok(output);
+                            }
+                            input.unwrap_or_default()
+                        }
+                    }
+                }
+                _ => fresh
                     .get(&source)
                     .copied()
                     .unwrap_or("no resolution kept")
                     .to_owned(),
-                Some(found) if !fits(&found.output) => {
-                    "the names the blocks around it bind".to_owned()
-                }
-                Some(found) => match self.replayed(&found.trace) {
-                    Ok(()) => {
-                        kept.misses.borrow_mut().reused();
-                        return Ok(found.output.clone());
-                    }
-                    Err(changed) => changed.to_string(),
-                },
             };
-            kept.misses
+            misses
                 .borrow_mut()
                 .missed(&input, &module.unwrap_or_default());
         }
         let (resolved, trace) = self.traced(resolve);
         let output = resolved?;
-        if let Some(unit) = kept.borrow_mut().units.get_mut(&source) {
+        let mut kept = kept.borrow_mut();
+        let sources = kept.identities().sources().clone();
+        if let Some(unit) = kept.units.get_mut(&identity) {
             *memo(unit) = Some(Memo {
                 trace,
                 output: output.clone(),
+                sources,
             });
         }
         Ok(output)
@@ -404,32 +465,57 @@ impl Resolver<'_> {
         let Some(kept) = self.kept else {
             return self.names_of_glob(context, segments);
         };
-        let key = (context.source, Box::from(segments), self.records_misses());
+        let subject = format_args!("the glob {}", segments.join("::"));
+        let key;
         {
             let mut kept = kept.borrow_mut();
             let kept = &mut *kept;
-            if let Some(earlier) = kept.earlier.remove(&key) {
-                kept.globs.insert(key.clone(), earlier);
-            }
-            if let Some(found) = kept.globs.get(&key) {
-                match self.replayed(&found.trace) {
-                    Ok(()) => {
-                        kept.misses.borrow_mut().reused();
-                        return found.output.clone();
+            let identities = kept
+                .identities
+                .as_ref()
+                .expect("refresh names the compile's sources before any resolution is kept");
+            key = (
+                identities.identity(context.source),
+                Box::from(segments),
+                self.records_misses(),
+            );
+            let found = kept
+                .earlier
+                .remove(&key)
+                .or_else(|| kept.globs.remove(&key))
+                .map(|found| found.rebased(identities));
+            match found {
+                Some(None) => kept
+                    .misses
+                    .borrow_mut()
+                    .missed(&"a source it read is gone", &subject),
+                Some(Some(found)) => {
+                    let changed = self
+                        .replayed(&found.trace)
+                        .err()
+                        .map(|changed| changed.to_string());
+                    let output = found.output.clone();
+                    kept.globs.insert(key.clone(), found);
+                    match changed {
+                        None => {
+                            kept.misses.borrow_mut().reused();
+                            return output;
+                        }
+                        Some(changed) => kept.misses.borrow_mut().missed(&changed, &subject),
                     }
-                    Err(changed) => kept
-                        .misses
-                        .borrow_mut()
-                        .missed(&changed, &format_args!("the glob {}", segments.join("::"))),
                 }
+                None => {}
             }
         }
         let (names, trace) = self.traced(|| self.names_of_glob(context, segments));
-        kept.borrow_mut().globs.insert(
+        let mut kept = kept.borrow_mut();
+        let sources = kept.identities().sources().clone();
+        kept.globs.insert(
             key,
             Memo {
                 trace,
                 output: names.clone(),
+                sources,
             },
         );
         names
@@ -449,7 +535,10 @@ impl Resolver<'_> {
         {
             let mut kept = kept.borrow_mut();
             let kept = &mut *kept;
-            if let Some(valid) = kept.valid.remove(address)
+            if let Some(valid) = kept
+                .valid
+                .remove(address)
+                .and_then(|valid| valid.rebased(kept.identities()))
                 && valid.output == *export
                 && self.replayed(&valid.trace).is_ok()
             {
@@ -459,11 +548,14 @@ impl Resolver<'_> {
         }
         let (validated, trace) = self.traced(validate);
         validated?;
-        kept.borrow_mut().exports.insert(
+        let mut kept = kept.borrow_mut();
+        let sources = kept.identities().sources().clone();
+        kept.exports.insert(
             address.clone(),
             Memo {
                 trace,
                 output: export.clone(),
+                sources,
             },
         );
         Ok(())
@@ -531,6 +623,80 @@ impl Resolver<'_> {
     #[cfg(not(feature = "rust-import"))]
     const fn records_misses(&self) -> bool {
         false
+    }
+}
+
+impl<T: Rebased> Memo<T> {
+    /// The memo with the current compile's ids, when each source it holds
+    /// is one the current compile has (D1167.4).
+    fn rebased(self, identities: &Identities) -> Option<Self> {
+        let Some(rebase) = identities.rebase(&self.sources) else {
+            return Some(self);
+        };
+        Some(Self {
+            trace: self.trace.rebased(&rebase)?,
+            output: self.output.rebased(&rebase)?,
+            sources: identities.sources().clone(),
+        })
+    }
+}
+
+impl Trace {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        Some(Self {
+            reads: self.reads.rebased(rebase)?,
+            #[cfg(feature = "rust-import")]
+            miss: match self.miss {
+                Some(miss) => Some(miss.at(rebase.program(miss.source())?)),
+                None => None,
+            },
+            ..self
+        })
+    }
+}
+
+impl Rebased for Resolved {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        Some(Self {
+            sites: self
+                .sites
+                .into_iter()
+                .map(|(source, span)| Some((rebase.source(source)?, span)))
+                .collect::<Option<_>>()?,
+            shells: self
+                .shells
+                .into_iter()
+                .map(|shell| {
+                    Some(item::Shell {
+                        source: rebase.program(shell.source)?,
+                        ..shell
+                    })
+                })
+                .collect::<Option<_>>()?,
+            aliases: self
+                .aliases
+                .into_iter()
+                .map(|((source, name), alias)| Some(((rebase.program(source)?, name), alias)))
+                .collect::<Option<_>>()?,
+            around: self
+                .around
+                .into_iter()
+                .map(|(source, names)| Some((rebase.source(source)?, names)))
+                .collect::<Option<_>>()?,
+            ..self
+        })
+    }
+}
+
+impl Rebased for ResolvedQualifiedCalls {
+    fn rebased(self, rebase: &Rebase) -> Option<Self> {
+        Some(Self {
+            functions: self.functions.rebased(rebase)?,
+            owners: self.owners.rebased(rebase)?,
+            aliases: self.aliases.rebased(rebase)?,
+            rust: self.rust.rebased(rebase)?,
+            traits: self.traits.rebased(rebase)?,
+        })
     }
 }
 
@@ -604,13 +770,32 @@ pub fn outline(circle: &Circle) -> f64 {
         kept: &mut Resolutions,
         (main, shapes, paint): (&str, &str, &str),
     ) -> (String, String) {
+        resolved_files(
+            engine,
+            kept,
+            &[
+                ("main.rs", main),
+                ("shapes.rs", shapes),
+                ("paint.rs", paint),
+            ],
+        )
+    }
+
+    /// The program of `files`, each by its name in `src` beside the root
+    /// `main.rs`, resolved with what `kept` holds, and resolved afresh.
+    fn resolved_files(
+        engine: &Engine,
+        kept: &mut Resolutions,
+        files: &[(&str, &str)],
+    ) -> (String, String) {
         let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-        let files = vec![
-            ("/shapes/Cargo.toml".into(), manifest.into()),
-            ("/shapes/src/main.rs".into(), main.into()),
-            ("/shapes/src/shapes.rs".into(), shapes.into()),
-            ("/shapes/src/paint.rs".into(), paint.into()),
-        ];
+        let files = std::iter::once(("/shapes/Cargo.toml".into(), manifest.into()))
+            .chain(
+                files
+                    .iter()
+                    .map(|(name, text)| (format!("/shapes/src/{name}").into(), (*text).into())),
+            )
+            .collect();
         let snapshot = crate::snapshot::Snapshot::new("/shapes/src/main.rs".into(), files).unwrap();
         let load = || {
             crate::Graph::load_snapshot(
@@ -787,6 +972,43 @@ pub fn outline(circle: &Circle) -> f64 {
             reused.matches(MARK).count(),
             marked - 1,
             "only the edited module's resolution misses"
+        );
+    }
+
+    /// A module opened before others moves their sources' places in the
+    /// load order, and keeps each of their resolutions, which are the
+    /// fresh ones (D1167.4, #2698).
+    #[test]
+    fn a_module_opened_before_others_keeps_their_resolutions() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (main, shapes, paint) = each_aliased();
+        let opened = main.replace("mod paint;", "mod brush;\nmod paint;");
+        let brush = "// rawr\npub type Bristle = u8;\n";
+        let before = [
+            ("main.rs", main.as_str()),
+            ("shapes.rs", shapes.as_str()),
+            ("paint.rs", paint.as_str()),
+        ];
+        let after = [
+            ("main.rs", opened.as_str()),
+            ("brush.rs", brush),
+            ("shapes.rs", shapes.as_str()),
+            ("paint.rs", paint.as_str()),
+        ];
+        for (save, files) in [&before[..], &after[..], &before[..]]
+            .into_iter()
+            .enumerate()
+        {
+            let (reused, fresh) = resolved_files(&engine, &mut kept, files);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+        let marked = mark(&mut kept);
+        let (reused, _) = resolved_files(&engine, &mut kept, &after);
+        assert_eq!(
+            reused.matches(MARK).count(),
+            marked - 1,
+            "only the root, which opens the module, misses"
         );
     }
 
