@@ -736,7 +736,15 @@ impl Growing {
     /// for each function of `held` too, by its path in the crate, each
     /// `fn<T>(T) -> T`, as a runner's build holds a resident generic.
     pub(crate) fn engine_holding(macros: &[(&str, &str)], held: &[&str]) -> rawr_runtime::Engine {
-        Self::engine_of(macros, held, false)
+        Self::engine_of(macros, held, Resident::None)
+    }
+
+    /// [`Self::engine`], `more`'s facade holding the resident type
+    /// `inner::Mark<T>` too, and `inner::marked`, generic over the `T` its
+    /// signature names inside it, as a runner's build holds a crate type
+    /// and a template's item.
+    pub(crate) fn engine_marking() -> rawr_runtime::Engine {
+        Self::engine_of(&[], &[], Resident::Mark)
     }
 
     /// [`Self::engine_holding`] with no macros, `parts`'s facade holding
@@ -745,10 +753,14 @@ impl Growing {
     /// as a runner's build holds a resident type and a generic member of
     /// its impls.
     pub(crate) fn engine_holding_holder(held: &[&str]) -> rawr_runtime::Engine {
-        Self::engine_of(&[], held, true)
+        Self::engine_of(&[], held, Resident::Holder)
     }
 
-    fn engine_of(macros: &[(&str, &str)], held: &[&str], holder: bool) -> rawr_runtime::Engine {
+    fn engine_of(
+        macros: &[(&str, &str)],
+        held: &[&str],
+        resident: Resident,
+    ) -> rawr_runtime::Engine {
         let mut engine = compiler();
         for (name, modules) in [("parts", &["shapes"][..]), ("more", &["inner"][..])] {
             let mut facade = rawr_runtime::host::facade::Builder::new(
@@ -779,7 +791,7 @@ impl Growing {
                         )
                         .unwrap();
                 }
-                if holder {
+                if resident == Resident::Holder {
                     use rawr_runtime::host::{item, signature, type_ref};
                     facade.type_::<()>("shapes::Holder", &[], &[]).unwrap();
                     let mut keep = signature::Builder::new();
@@ -813,6 +825,33 @@ impl Growing {
                         .unwrap();
                 }
             }
+            // The resident `more::inner::Mark<T>`, and `inner::marked<T>(T,
+            // Option<Mark<T>>) -> T`, whose signature names its parameter
+            // inside it, so it is compiled per instance (D629).
+            if name == "more" && resident == Resident::Mark {
+                use rawr_runtime::host::{item, signature, type_ref};
+                facade.type_::<()>("inner::Mark", &["T"], &[]).unwrap();
+                let mut marked = signature::Builder::new();
+                marked.type_parameter("T", &[]).unwrap();
+                marked.parameter(type_ref::Type::parameter("T").unwrap());
+                marked.parameter(type_ref::Type::option(
+                    type_ref::Type::applied(
+                        "inner::Mark",
+                        [type_ref::Type::parameter("T").unwrap()],
+                    )
+                    .unwrap(),
+                ));
+                marked.output(type_ref::Type::parameter("T").unwrap());
+                facade
+                    .item(
+                        item::Definition::function("inner::marked", marked.finish())
+                            .unwrap()
+                            .imported(rawr_identity::Selector::Function {
+                                item: rawr_identity::Definition::authenticated(MARKED),
+                            }),
+                    )
+                    .unwrap();
+            }
             // `more::inner::once<T>`, which the build holds at no instance.
             if name == "more" {
                 let mut once = rawr_runtime::host::signature::Builder::new();
@@ -839,6 +878,22 @@ impl Growing {
         engine
     }
 }
+
+/// The resident type a [`Growing`] engine's facades hold beside the
+/// crates' functions.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resident {
+    None,
+    /// `parts::shapes::Holder`, with its generic method and its maker.
+    Holder,
+    /// `more::inner::Mark<T>`, with the generic function `marked`.
+    Mark,
+}
+
+/// The identity of the fixture's `more::inner::marked`.
+#[cfg(not(target_arch = "wasm32"))]
+const MARKED: [u8; 32] = [0x4d; 32];
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for Growing {
@@ -1385,6 +1440,81 @@ fn each_member_of_one_use_that_names_a_missing_function_grows_in_one_round() {
         .filter_map(|line| line.split('\t').next())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(causes.len(), 1, "one round grew: {records}");
+    let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
+    assert_eq!(fresh_program, grown_program);
+}
+
+/// A runner whose build holds `more::inner::marked` at `i32` alone: a
+/// carrier with one adapter row for that use.
+#[cfg(not(target_arch = "wasm32"))]
+fn holding_marked_at_i32() -> rawr_import_model::runner::manifest::Carrier {
+    use rawr_import_model::runner::manifest;
+    use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
+    let selector = rawr_identity::Selector::Function {
+        item: rawr_identity::Definition::authenticated(MARKED),
+    };
+    let types = [Type::Builtin(Builtin::I32)];
+    let held = manifest::coverage::Use {
+        path: "more::inner::marked",
+        selector: &selector,
+        endpoint: None,
+        types: &types,
+        constants: &[],
+        slots: &[],
+        impls: &[],
+    };
+    manifest::Carrier::transform(&manifest::carrier_fixture_covering(
+        &[([1; 32], [0; 32], 0)],
+        &[(0, held)],
+    ))
+    .expect("the fixture carrier reads")
+}
+
+/// A crate template held natively at one instance and not another
+/// (D1186.2, #2698): `marked<T>`, whose signature names `T` inside the
+/// crate type `Mark<T>`, is compiled per instance (D629), and the build
+/// holds it at `i32` alone. The program's path to it resolves to the
+/// crate's function whatever runs it, so once a round runs `marked` from
+/// source for `3u8`, `marked(2i32, None)` still lowers to the native call,
+/// and only the `u8` call lowers to the declaration's instance. The rounds
+/// end at the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_held_instance_stays_native_once_its_template_runs_from_source() {
+    let growing = Growing::new(
+        "held",
+        "// rawr\nfn main() {\n    let _ = more::inner::marked(2i32, None);\n    \
+         let _ = more::inner::marked(3u8, None);\n}\n",
+    );
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        "pub fn once<T>(value: T) -> T { value }\n\
+         pub struct Mark<T>(pub T);\n\
+         pub fn marked<T>(value: T, _mark: Option<Mark<T>>) -> T { value }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_marking(),
+            account::Native::transform(holding_marked_at_i32()),
+        )
+    };
+    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert!(records.contains("|inner|marked"), "{records}");
+    assert!(
+        grown_program.contains("rawr.intrinsic.more::inner::marked."),
+        "`marked(2i32, None)` calls the native item: {grown_program}"
+    );
+    // The `u8` instance's declaration and its one call: the `i32` call
+    // has no instance.
+    assert_eq!(
+        grown_program
+            .matches("rawr.function.app::__rawr_crate__more__inner::marked#")
+            .count(),
+        2,
+        "`marked(3u8, None)` calls the declaration's instance: {grown_program}"
+    );
     let (fresh_program, fresh_records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);

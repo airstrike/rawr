@@ -3968,6 +3968,11 @@ impl<'a> Resolver<'a> {
         if self.crate_source_path(context, path)?.len() != 2 {
             return None;
         }
+        // An import of a function the build's facades declare binds that
+        // function, whatever runs it (D1186.2).
+        if self.crate_source_item(context, path).is_some() {
+            return None;
+        }
         let module = rawr_runtime::naming::name(parent);
         if !self.tables.crate_source_mounted(context.package, &module) {
             return None;
@@ -4048,9 +4053,9 @@ impl<'a> Resolver<'a> {
     /// itself through the extern prelude, so in such a program module the
     /// crate's name is the native crate's, which its glob names. Another
     /// crate's name there goes through that crate's modules the program
-    /// runs from source, as the program's own path does: a body a round
-    /// runs from source calls the callee a later round runs from source
-    /// too (#2698).
+    /// runs from source, as the program's own path does. A path to a
+    /// function the build's facades declare, in either, is that function,
+    /// whatever runs it (D1186.2).
     fn crate_source_path(
         &self,
         context: &Context,
@@ -4074,6 +4079,13 @@ impl<'a> Resolver<'a> {
             || self.tables.declaration(&context.address(first)).is_some()
             || !self.tables.reaches(first)
         {
+            return None;
+        }
+        // A path to a crate function the build's facades declare resolves
+        // to that function, whether or not a round declared it from
+        // source: the reveal decides each call of it by the verdict, and
+        // lowers one it runs from source to the declaration (D1186.2).
+        if self.native_function(path) {
             return None;
         }
         let package: ImmutableString = self.tables.package_name(context.package).into();
@@ -4132,6 +4144,22 @@ impl<'a> Resolver<'a> {
                     .chain(path[split..].iter().cloned())
                     .collect(),
             )
+        })
+    }
+
+    /// Whether `path` names a crate function the build's facades declare
+    /// with its identity, and no module: what a call of it resolves to
+    /// whatever runs it (D1186.2). A path that names a module too stays
+    /// the module's, and its import binds the function beside it
+    /// (`crate_source_beside`).
+    fn native_function(&self, path: &[ImmutableString]) -> bool {
+        let qualified = rawr_resolve::std_reexport(&path.join("::"), self.host);
+        let Some(host::Entry::Item(definitions)) = self.host.entry(&qualified) else {
+            return false;
+        };
+        definitions.iter().any(|definition| {
+            matches!(definition.kind(), host::item::Kind::Function)
+                && definition.imported_identity().is_some()
         })
     }
 
