@@ -844,3 +844,46 @@ fn a_from_source_bodys_call_of_another_crate_reaches_its_grown_callee() {
     assert_eq!(fresh_records, records, "a fresh compile grows nothing more");
     assert_eq!(fresh_program, grown_program);
 }
+
+/// A growth round's load keeps the program's sources the round before it
+/// loaded, and what the round's records run from source joins them
+/// (D1152.1, #2698): once the rounds end, the kept load of the final
+/// records patches the program and makes the graph a fresh load of them
+/// makes.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_growth_rounds_kept_graph_loads_as_a_fresh_load_of_the_final_records() {
+    let growing = Growing::new(
+        "kept",
+        "// rawr\nuse parts::shapes::twice;\n\
+         fn main() { let _ = twice(1i64); let _ = more::inner::once(2i64); }\n",
+    );
+    let owner = Owner::new(
+        Growing::engine(),
+        account::Native::transform(account::fixtures::carrier()),
+    );
+    let mut cache = Cache::new();
+    let _ = grown(&owner, &mut cache, &growing);
+    let snapshot = growing.snapshot();
+    let engine = owner.engine();
+    assert!(
+        cache
+            .graph
+            .as_ref()
+            .is_some_and(|kept| kept.patches(&snapshot, engine)),
+        "the rounds' records change no program source"
+    );
+    let kept = cache.load_snapshot(engine, &snapshot).unwrap();
+    let (fresh, _) = crate::graph::kept::Kept::load(
+        None,
+        &snapshot,
+        crate::graph::kept::Lent {
+            engine,
+            cells: &crate::Cells::in_memory(),
+            answers: &mut rawr_resolve::project::cargo::Answers::new(),
+            carried: &cache.carried,
+        },
+    )
+    .unwrap();
+    assert_eq!(format!("{kept:?}"), format!("{fresh:?}"));
+}

@@ -32,12 +32,12 @@ struct Program {
     modules: BTreeMap<source::Id, Loaded>,
 }
 
-/// A runner's last load of its snapshot: the snapshot, what the runner
-/// carried into it (D1165.1), and the program's own sources as it loaded
-/// them. Only a load makes one.
+/// A runner's last load of its snapshot: the snapshot, and the program's
+/// own sources as it loaded them, which read nothing of what the runner
+/// carries (D1165.1): only the crate modules' load does. Only a load makes
+/// one.
 pub(crate) struct Kept {
     snapshot: crate::snapshot::Snapshot,
-    carried: crate::crate_source::Carried,
     program: Program,
 }
 
@@ -61,15 +61,16 @@ impl Kept {
         snapshot: &crate::snapshot::Snapshot,
         lent: Lent<'_>,
     ) -> Result<(Graph, Self), Error> {
-        let patched = previous
-            .filter(|previous| previous.carried == *lent.carried)
-            .and_then(|previous| previous.patched(snapshot, lent.engine, lent.cells));
+        let patched =
+            previous.and_then(|previous| previous.patched(snapshot, lent.engine, lent.cells));
         let mut builder = Builder::from_snapshot(lent.engine, snapshot, lent.answers);
         builder.cells = Some(lent.cells);
-        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         {
             builder.carried = Some(lent.carried);
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = lent.carried;
         let program = match patched {
             Some(program) => {
                 program.clone().resume(&mut builder);
@@ -85,10 +86,16 @@ impl Kept {
             graph,
             Self {
                 snapshot: snapshot.clone(),
-                carried: lent.carried.clone(),
                 program,
             },
         ))
+    }
+
+    /// Whether the next load of `snapshot` patches this one.
+    #[cfg(test)]
+    pub(crate) fn patches(&self, snapshot: &crate::snapshot::Snapshot, engine: &Engine) -> bool {
+        self.patched(snapshot, engine, &crate::Cells::in_memory())
+            .is_some()
     }
 
     /// The program's sources as `snapshot` holds them, when it changes

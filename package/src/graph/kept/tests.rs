@@ -48,9 +48,7 @@ fn reloaded(
     )
     .unwrap();
     let before = cells.counts().parsed;
-    let patched = kept
-        .patched(saved, &engine, &crate::Cells::in_memory())
-        .is_some();
+    let patched = kept.patches(saved, &engine);
     let (graph, _) = Kept::load(
         Some(&kept),
         saved,
