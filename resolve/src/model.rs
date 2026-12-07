@@ -404,7 +404,7 @@ fn holds_native(ty: &resolved::Type) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "rust-import"))]
 mod migration_tests;
 #[cfg(test)]
 mod model_tests;

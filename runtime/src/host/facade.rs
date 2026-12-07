@@ -1135,7 +1135,7 @@ impl Builder {
     /// Record the crate's derive macro at `path`, relative, as serde's
     /// `Serialize`. A derive is in the macro namespace, so it shares its
     /// path with a trait or type of the same name.
-    #[cfg(any(test, feature = "rust-import"))]
+    #[cfg(any(test, feature = "test-fixtures", feature = "rust-import"))]
     pub fn derive(&mut self, path: &str) -> Result<&mut Self, host::Error> {
         let path = host::path::Path::qualify(&self.root, &host::path::Path::parse(path)?);
         self.derives
