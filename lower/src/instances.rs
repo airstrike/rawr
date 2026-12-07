@@ -98,8 +98,12 @@ pub struct Instances {
 /// The calls the verdict runs from source (`Instances::sourced`): by the
 /// body that makes each and where it starts, the declaration it lowers to.
 #[cfg(feature = "rust-import")]
-pub type Sourced =
-    BTreeMap<rawr_runtime::item::Key, BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>>;
+pub type Sourced = BTreeMap<rawr_runtime::item::Key, BodySourced>;
+
+/// One body's calls the verdict runs from source: by where each starts,
+/// the declaration it lowers to.
+#[cfg(feature = "rust-import")]
+pub type BodySourced = BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>;
 
 /// The opened templates read for demand (`Instances::demanded`): each by
 /// its key and, for each fixed parameter, its name and its type's.

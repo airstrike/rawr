@@ -1426,7 +1426,15 @@ impl Instances {
 /// digested by the body that makes the call: a body reads only its own
 /// calls' (`Parser::called_instance`), so reveal reads a body again only
 /// when its own calls' change, not another body's (#1755).
-pub(super) struct Calls(BTreeMap<rawr_runtime::item::Key, [u8; 32]>);
+pub(super) struct Calls {
+    /// Each body's calls' instances and the declarations its calls run
+    /// from source lower to (D1186.2), which its lowering reads.
+    lowered: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
+    /// Each body's calls' instances alone: a reading writes the calls it
+    /// is made with itself (`Pass::key`), so a round that reads a body
+    /// again with more of them keys that reading by them.
+    instanced: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
+}
 
 impl Calls {
     /// Each body's calls in `tables`.
@@ -1438,6 +1446,10 @@ impl Calls {
                 .or_insert_with(|| Written(Sha256::new()));
             write!(written, "{span:?}|{names:?}|").ok()?;
         }
+        let instanced = written
+            .iter()
+            .map(|(caller, written)| ((*caller).clone(), written.0.clone().finalize().into()))
+            .collect();
         // A call the verdict runs from source lowers to its declaration
         // (D1186.2).
         #[cfg(feature = "rust-import")]
@@ -1447,17 +1459,26 @@ impl Calls {
                 .or_insert_with(|| Written(Sha256::new()));
             write!(written, "sourced|{sourced:?}|").ok()?;
         }
-        Some(Self(
-            written
+        Some(Self {
+            lowered: written
                 .into_iter()
                 .map(|(caller, written)| (caller.clone(), written.0.finalize().into()))
                 .collect(),
-        ))
+            instanced,
+        })
     }
 
-    /// The digest of the calls the body `key` makes.
+    /// The digest of the calls the body `key` makes, which its lowering
+    /// reads.
     pub(super) fn of(&self, key: &rawr_runtime::item::Key) -> [u8; 32] {
-        self.0.get(key).copied().unwrap_or([0; 32])
+        self.lowered.get(key).copied().unwrap_or([0; 32])
+    }
+
+    /// The digest of the instances the calls the body `key` makes take,
+    /// which its reading reads with the calls it runs from source it is
+    /// made with (`Pass::key`).
+    pub(super) fn instanced(&self, key: &rawr_runtime::item::Key) -> [u8; 32] {
+        self.instanced.get(key).copied().unwrap_or([0; 32])
     }
 
     /// Each source's bodies' calls, by the source of the body that makes

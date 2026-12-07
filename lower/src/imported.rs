@@ -2191,7 +2191,7 @@ pub trait Sourcing {
 /// (`Instances::sourced`): by where each starts, the declaration it
 /// lowers to.
 #[cfg(feature = "rust-import")]
-type Sourced = BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>;
+type Sourced = super::instances::BodySourced;
 
 /// A reveal's reading of one body for its calls, with the calls the
 /// verdict runs from source lowered to their declarations (`Sourced`).
@@ -2306,10 +2306,12 @@ impl<'s> Deciding<'s> {
 }
 
 /// What reading a body of `key` with `read` finds, each of its crate uses
-/// at type arguments decided by `deciding` (D1186.2): a body with no call
-/// the verdict runs from source is read as `readings` keeps it, and one
-/// with such calls is read again with them lowered to their declarations,
-/// which `sourced`, the instance tables', keeps for its lowering.
+/// at type arguments decided by `deciding` (D1186.2): the body is read
+/// with the calls an earlier round ran from source, and read again with
+/// each this round adds lowered to its declaration, which `sourced`, the
+/// instance tables', keeps for its lowering. `readings` keeps each
+/// reading by the calls it is read with, so each round's and each
+/// compile's reads of the body reuse it.
 #[cfg(feature = "rust-import")]
 fn read_deciding(
     (readings, deciding): (
@@ -2325,26 +2327,25 @@ fn read_deciding(
     ),
 ) -> Result<kept::Found, rawr_resolve::ImportedFailure> {
     let mut calls = sourced.get(key).cloned().unwrap_or_default();
-    let found = if calls.is_empty() {
+    let mut kept = |allocation: &mut dyn rawr_runtime::host::ImportAllocation, calls: &Sourced| {
         match readings.as_deref_mut() {
-            Some(readings) => readings.read(reading, models, allocation, |allocation, reads| {
-                read(allocation, reads, &calls)
-            }),
-            None => read(allocation, &mut Vec::new(), &calls),
+            Some(readings) => {
+                readings.read_sourcing(reading, calls, models, allocation, |allocation, reads| {
+                    read(allocation, reads, calls)
+                })
+            }
+            None => read(allocation, &mut Vec::new(), calls),
         }
-    } else {
-        // What a reading keeps holds no calls run from source.
-        read(allocation, &mut Vec::new(), &calls)
-    }
-    .map_err(rawr_resolve::ImportedFailure::Surface)?;
+        .map_err(rawr_resolve::ImportedFailure::Surface)
+    };
+    let found = kept(allocation, &calls)?;
     let Some(deciding) = deciding else {
         return Ok(found);
     };
     if !deciding.decide((program, models), &found.natives, &mut calls) {
         return Ok(found);
     }
-    let found = read(allocation, &mut Vec::new(), &calls)
-        .map_err(rawr_resolve::ImportedFailure::Surface)?;
+    let found = kept(allocation, &calls)?;
     sourced.insert(key.clone(), calls);
     Ok(found)
 }

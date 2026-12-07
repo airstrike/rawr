@@ -29,6 +29,9 @@ pub(super) enum Input {
     Purpose,
     /// The instance each of the body's calls takes.
     BodyCalls,
+    /// The body's calls the verdict runs from source, each with the
+    /// declaration it lowers to (D1186.2).
+    Sourced,
     /// How many facades the compiling engine holds (`Interface::every`).
     Registrations,
     /// The compiler's options: access, features and std traits.
@@ -93,6 +96,7 @@ impl fmt::Display for Input {
             Self::Item => "its item",
             Self::Purpose => "what it is read for",
             Self::BodyCalls => "the instances its calls take",
+            Self::Sourced => "the calls it runs from source",
             Self::Registrations => "the facades the engine holds",
             Self::Options => "the compiler's options",
             Self::RegistryFacades => "the registry crates' facades",

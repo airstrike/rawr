@@ -69,6 +69,7 @@ use super::constant::{included, Place};
 use super::disk::{self, Disk};
 use super::entry::{Body, Lowered};
 use super::imported::ImplUse;
+use super::instances::BodySourced;
 use super::interface::{
     framed, Base, Calls, Instances, Interface, Looked, Lookup, Native, Remembered, Site, Written,
 };
@@ -1351,13 +1352,31 @@ impl<'e> Readings<'e> {
             &mut Vec<Read>,
         ) -> Result<Found, rawr_import_vocabulary::Error>,
     ) -> Result<Found, rawr_import_vocabulary::Error> {
+        self.read_sourcing(body, &BodySourced::new(), models, allocation, read)
+    }
+
+    /// [`Self::read`] of a body read with `sourced`, its calls the verdict
+    /// runs from source lowered to their declarations (D1186.2), which key
+    /// the reading: a round that reads the body again with the calls an
+    /// earlier compile's round read it with reuses that reading.
+    pub(super) fn read_sourcing(
+        &mut self,
+        body: Reading<'_>,
+        sourced: &BodySourced,
+        models: &Models,
+        allocation: &mut dyn host::ImportAllocation,
+        read: impl FnOnce(
+            &mut dyn host::ImportAllocation,
+            &mut Vec<Read>,
+        ) -> Result<Found, rawr_import_vocabulary::Error>,
+    ) -> Result<Found, rawr_import_vocabulary::Error> {
         let (Some(pass), Some(identities)) = (&mut self.pass, &self.identities) else {
             let mut reads = Vec::new();
             let found = read(allocation, &mut reads);
             name(&reads, &mut self.lowerings.named);
             return found;
         };
-        let (key, parts, lines) = pass.key(body);
+        let (key, parts, lines) = pass.key(body, sourced);
         let stamped = pass.stamp(body);
         let reached = pass.reached(body);
         let stamp = if stamped == Parts::new() {
@@ -1635,7 +1654,11 @@ impl Pass {
     /// of the program, of its source, and the instances its own calls
     /// take, so a round that gives another body's calls their instances
     /// keeps it (#1755).
-    fn key(&mut self, body: Reading<'_>) -> ([u8; 32], Parts, Option<(u16, u16)>) {
+    fn key(
+        &mut self,
+        body: Reading<'_>,
+        sourced: &BodySourced,
+    ) -> ([u8; 32], Parts, Option<(u16, u16)>) {
         let Reading {
             program,
             source,
@@ -1679,8 +1702,18 @@ impl Pass {
                 framed(digest, program.source().text_at(source));
             }),
         };
+        // The calls it runs from source, which it is read with rather than
+        // the ones the pass began with, each where it starts counted from
+        // the body's first line (D1186.2, D1167.2).
+        let parts = parts.with(Input::BodyCalls, self.calls.instanced(key));
+        let parts = if sourced.is_empty() {
+            parts
+        } else {
+            parts.written(Input::Sourced, |digest| {
+                write_sourced(digest, sourced, lines.map(|(first, _)| first));
+            })
+        };
         let parts = parts
-            .with(Input::BodyCalls, self.calls.of(key))
             .written(Input::Purpose, |digest| {
                 digest.update([match purpose {
                     Purpose::Calls => 0,
@@ -1695,7 +1728,7 @@ impl Pass {
             Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
             None => parts,
         };
-        (parts.key(b"rawr.reveal.source/v10"), parts, lines)
+        (parts.key(b"rawr.reveal.source/v11"), parts, lines)
     }
 
     /// Each declaration the names of `body`'s source reach now, as its
@@ -1761,6 +1794,22 @@ impl Pass {
                     digest.update(interface.types(name).unwrap_or_default());
                 }
             })
+    }
+}
+
+/// Write `sourced`, a body's calls run from source with the declaration
+/// each lowers to, each where it starts with its line counted from
+/// `first`, its body's first, so a body a save moves by whole lines
+/// writes the same (D1167.2).
+fn write_sourced(digest: &mut Sha256, sourced: &BodySourced, first: Option<u16>) {
+    for (at, declaration) in sourced {
+        let line = at
+            .line()
+            .map(|line| line.saturating_sub(first.map_or(0, usize::from)));
+        framed(
+            digest,
+            &format!("{line:?}|{:?}|{declaration:?}", at.position()),
+        );
     }
 }
 

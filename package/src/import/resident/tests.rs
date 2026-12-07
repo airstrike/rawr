@@ -1478,7 +1478,9 @@ fn holding_marked_at_i32() -> rawr_import_model::runner::manifest::Carrier {
 /// crate's function whatever runs it, so once a round runs `marked` from
 /// source for `3u8`, `marked(2i32, None)` still lowers to the native call,
 /// and only the `u8` call lowers to the declaration's instance. The rounds
-/// end at the program a fresh runner compiles.
+/// end at the program a fresh runner compiles, and a save of the same
+/// program reads no body again: `main`'s reading with its call run from
+/// source is kept by that call.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_held_instance_stays_native_once_its_template_runs_from_source() {
@@ -1500,8 +1502,14 @@ fn a_held_instance_stays_native_once_its_template_runs_from_source() {
             account::Native::transform(holding_marked_at_i32()),
         )
     };
-    let (grown_program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    let runner = owner();
+    let mut cache = Cache::new();
+    let (grown_program, records) = grown(&runner, &mut cache, &growing);
     assert!(records.contains("|inner|marked"), "{records}");
+    let read = cache.revealed();
+    let (saved, _) = grown(&runner, &mut cache, &growing);
+    assert_eq!(cache.revealed(), read, "the save reads no body again");
+    assert_eq!(saved, grown_program);
     assert!(
         grown_program.contains("rawr.intrinsic.more::inner::marked."),
         "`marked(2i32, None)` calls the native item: {grown_program}"
