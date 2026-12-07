@@ -38,7 +38,24 @@ struct Written {
 struct Shift {
     lines: std::ops::RangeInclusive<u16>,
     by: i32,
+    /// Each line an edit wrote within, with what it wrote ([`Edited`]).
+    edits: Box<[Edited]>,
     outside: bool,
+}
+
+/// An edit within one line, which an [`edited`] read reads positions
+/// through: the columns `columns` of `line` it wrote over, and how many
+/// characters longer the line is for it, `by`.
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Edited {
+    /// The line it wrote within.
+    pub line: u16,
+    /// The columns the edit wrote over, as the line was, from the first
+    /// it changed up to the first after it, each counted from 1.
+    pub columns: std::ops::Range<u16>,
+    /// How many characters longer the line is for it.
+    pub by: i32,
 }
 
 #[cfg(feature = "rust-import")]
@@ -70,6 +87,40 @@ pub fn shifted<T>(
     let restore = Restore(SHIFT.replace(Some(Shift {
         lines,
         by,
+        edits: Box::default(),
+        outside: false,
+    })));
+    let read = read();
+    let outside = SHIFT.with_borrow(|shift| shift.as_ref().is_some_and(|shift| shift.outside));
+    drop(restore);
+    (read, outside)
+}
+
+/// Run `read`, which reads positions, each on a line among `lines`, with
+/// the columns after each of `edits` moved as far as its line grew: what
+/// a reading holds of a body a save edited within its lines, read where
+/// its text now is (#2698). With whether it read a position outside
+/// `lines`, or among the columns an edit wrote over, which it can't tell
+/// where the edit put, so the caller keeps nothing of the read.
+#[cfg(feature = "rust-import")]
+pub fn edited<T>(
+    lines: std::ops::RangeInclusive<u16>,
+    edits: &[Edited],
+    read: impl FnOnce() -> T,
+) -> (T, bool) {
+    /// Puts back the shift before, as `read` ends or unwinds.
+    struct Restore(Option<Shift>);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SHIFT.set(self.0.take());
+        }
+    }
+
+    let restore = Restore(SHIFT.replace(Some(Shift {
+        lines,
+        by: 0,
+        edits: edits.into(),
         outside: false,
     })));
     let read = read();
@@ -82,15 +133,28 @@ pub fn shifted<T>(
 impl<'de> serde::Deserialize<'de> for Position {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let Written { line, pos } = Written::deserialize(deserializer)?;
-        let line = SHIFT.with_borrow_mut(|shift| match shift {
+        let (line, pos) = SHIFT.with_borrow_mut(|shift| match shift {
             Some(shift) if line != 0 && shift.lines.contains(&line) => {
-                u16::try_from(i32::from(line) + shift.by).unwrap_or(line)
+                let pos = match shift.edits.iter().find(|edit| edit.line == line) {
+                    Some(edit) if pos >= edit.columns.end => {
+                        u16::try_from(i32::from(pos) + edit.by).unwrap_or(pos)
+                    }
+                    Some(edit) if pos >= edit.columns.start => {
+                        shift.outside = true;
+                        pos
+                    }
+                    _ => pos,
+                };
+                (
+                    u16::try_from(i32::from(line) + shift.by).unwrap_or(line),
+                    pos,
+                )
             }
             Some(shift) if line != 0 => {
                 shift.outside = true;
-                line
+                (line, pos)
             }
-            _ => line,
+            _ => (line, pos),
         });
         Ok(Self { line, pos })
     }

@@ -16,15 +16,17 @@
 //! whose kept readings each hold by their own reads (D1167.2), so only the
 //! readers of what changed read again.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{name, write_body, Asking, Found, Lowerings, Outside, Reading, Recording};
+use super::{name, write_body, Asking, Found, Lowerings, Outside, Read, Reading, Recording};
 use crate::instances::BodySourced;
 use crate::interface::framed;
 use crate::models::Models;
 use rawr_resolve::Program;
 use rawr_runtime::program::source;
-use rawr_runtime::{host, Position, Span};
+use rawr_runtime::types::position::{self, Edited};
+use rawr_runtime::{host, Engine, Position, Span};
 use sha2::{Digest as _, Sha256};
 
 /// How a compile's reveal found what it found (#2698).
@@ -118,6 +120,9 @@ pub(super) struct Replay {
     first: Option<&'static str>,
     /// Whether it began by replaying.
     began: bool,
+    /// Each line of each source the save made longer or shorter within a
+    /// body, which a reading of the body read again finds moved.
+    edits: BTreeMap<source::Id, Vec<Edited>>,
 }
 
 /// What a step of a replay finds (`Replay::step`).
@@ -141,6 +146,7 @@ impl Replay {
             at: None,
             first: None,
             began: false,
+            edits: BTreeMap::new(),
         }
     }
 
@@ -158,9 +164,10 @@ impl Replay {
         match earlier.map_or(Err("nothing kept of an earlier reveal"), |earlier| {
             earlier.replays(&before, program)
         }) {
-            Ok(()) => {
+            Ok(edits) => {
                 self.at = Some(0);
                 self.began = true;
+                self.edits = edits;
             }
             Err(first) => self.first = Some(first),
         }
@@ -219,6 +226,21 @@ impl Replay {
         (asked, digest.finalize().into())
     }
 
+    /// A round adds the carried instance at `at`, by its place among the
+    /// carried ones, which the program neither lists nor adds by the
+    /// round's own uses. One the last reveal carried, it added there too.
+    /// One carried since changes what the round adds: the replay ends
+    /// there, before the round reads anything more.
+    pub(super) fn carries(&mut self, at: usize) {
+        let carried = self
+            .earlier
+            .as_ref()
+            .map_or(0, |earlier| earlier.before.carried);
+        if at >= carried {
+            self.leave("a carried instance the last reveal didn't carry");
+        }
+    }
+
     /// The step of the last reveal that this one's next step, `asked` of a
     /// body whose text's digest is `told`, replays. `None` ends the
     /// replay: the last reveal asked otherwise.
@@ -240,6 +262,39 @@ impl Replay {
         } else {
             Replayed::Edited(step)
         })
+    }
+
+    /// What the last reveal's reading of a body found, `was`, with what
+    /// it read outside the program, where the body's text now is: the
+    /// body in `source` on `lines`, which the save made longer or shorter
+    /// within its lines, read against `engine` for a compile against
+    /// `carrier`. `None` when no edit moved it, or when it holds a place
+    /// outside the body, among the columns an edit wrote over, or that its
+    /// code writes, which it can't tell where the edit put.
+    pub(super) fn moved(
+        &self,
+        (was, outside): &(Found, Outside),
+        (source, lines): (source::Id, Option<(u16, u16)>),
+        (engine, carrier): (&Engine, Option<[u8; 32]>),
+    ) -> Option<Found> {
+        let (first, last) = lines?;
+        let edits = self
+            .edits
+            .get(&source)?
+            .iter()
+            .filter(|edit| (first..=last).contains(&edit.line))
+            .cloned()
+            .collect::<Vec<_>>();
+        if edits.is_empty() || outside.reads.iter().any(|read| matches!(read, Read::Place)) {
+            return None;
+        }
+        let bytes = rmp_serde::to_vec(was).ok()?;
+        let (moved, outside) = crate::disk::Disk::in_memory(engine, carrier, || {
+            position::edited(first..=last, &edits, || {
+                rmp_serde::from_slice::<Found>(&bytes).ok()
+            })
+        });
+        moved.filter(|_| !outside)
     }
 
     /// Keep `step`, the last reveal's, as this one's too.
@@ -297,8 +352,8 @@ impl Replay {
     }
 
     /// The reveal succeeded: `lowerings` keep its transcript for the next
-    /// one, and how it found what it found. Whether it replayed the last
-    /// reveal whole.
+    /// one, and how it found what it found. Whether it read no pass: each
+    /// reading it found was the last reveal's, or read again.
     pub(super) fn succeeded(&mut self, lowerings: &mut Lowerings) -> bool {
         // Readings no reveal started keep the last reveal's transcript.
         let Some(before) = self.before.take() else {
@@ -307,13 +362,27 @@ impl Replay {
             }
             return false;
         };
-        let replayed = self.at.is_some();
-        lowerings.revealing = Some(match self.first {
-            Some(first) if !replayed => Revealing::Read { first },
-            _ => Revealing::Replayed,
+        let replaying = self.at.is_some();
+        // It replayed the last reveal whole only once it took each of its
+        // steps: a reveal whose rounds ended sooner found less than it.
+        let first = match self.at {
+            Some(at)
+                if self
+                    .earlier
+                    .as_ref()
+                    .is_some_and(|earlier| earlier.steps.len() == at) =>
+            {
+                None
+            }
+            Some(_) => Some("fewer steps than the last reveal took"),
+            None => Some(self.first.unwrap_or("nothing kept of an earlier reveal")),
+        };
+        lowerings.revealing = Some(match first {
+            Some(first) => Revealing::Read { first },
+            None => Revealing::Replayed,
         });
         if rawr_resolve::miss::verbose() {
-            match self.first.filter(|_| !replayed) {
+            match first {
                 Some(first) => eprintln!("rawr: the reveal read its bodies again: by {first}"),
                 None => eprintln!("rawr: the reveal replayed the last one's readings"),
             }
@@ -323,7 +392,7 @@ impl Replay {
             before,
             steps: std::mem::take(&mut self.steps),
         });
-        replayed
+        replaying
     }
 
     /// The last reveal's transcript, which a reveal that failed leaves
@@ -422,14 +491,23 @@ impl Before {
     /// Whether a reveal that reads `now` of `program` replays the one that
     /// read this: `Err` names the first input that differs otherwise than
     /// inside a body.
-    fn replays(&self, now: &Self, program: &Program) -> Result<(), &'static str> {
+    /// With each line of each source an edit made longer or shorter.
+    fn replays(
+        &self,
+        now: &Self,
+        program: &Program,
+    ) -> Result<BTreeMap<source::Id, Vec<Edited>>, &'static str> {
         if !rawr_runtime::Shared::ptr_eq(&self.registry, &now.registry) {
             return Err("the registry");
         }
         if self.how != now.how {
             return Err("what the reveal is for");
         }
-        if (self.carrier, self.carried) != (now.carrier, now.carried) {
+        // A runner's carried instances only grow (`Lowerings::carry`): at
+        // the same carrier, as many or more hold the ones this reveal ran
+        // with as their first. A round that adds one carried since leaves
+        // the replay there (`Replay::carries`).
+        if self.carrier != now.carrier || self.carried > now.carried {
             return Err("the instances the runner carries");
         }
         if self.configuration != now.configuration {
@@ -438,29 +516,37 @@ impl Before {
         if self.counts != now.counts || self.sources.len() != now.sources.len() {
             return Err("the program's items");
         }
+        let mut edits = BTreeMap::new();
         for (at, (then, now)) in self.sources.iter().zip(&now.sources).enumerate() {
             if then.identity != now.identity {
                 return Err("the program's sources");
             }
             if then.text != now.text {
-                now.edited_within(then, program, source::Id::from_index(at))?;
+                let source = source::Id::from_index(at);
+                let moved = now.edited_within(then, program, source)?;
+                if !moved.is_empty() {
+                    edits.insert(source, moved);
+                }
             }
         }
-        Ok(())
+        Ok(edits)
     }
 }
 
 impl Text {
     /// Whether this text differs from `then`'s only inside function and
-    /// method bodies, with every position where it was, and with no item,
-    /// `use` or macro declared in an edited body, which other bodies'
-    /// readings may read, nor an `IndexMut::index_mut` the models inline.
+    /// method bodies, with every position outside them where it was, and
+    /// with no item, `use` or macro declared in an edited body, which
+    /// other bodies' readings may read, nor an `IndexMut::index_mut` the
+    /// models inline. With each line an edit made longer or shorter: one
+    /// within a body that goes on past the line, so no position outside
+    /// the body moves.
     fn edited_within(
         &self,
         then: &Self,
         program: &Program,
         source: source::Id,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<Edited>, &'static str> {
         const OUTSIDE: &str = "a source's text outside its bodies";
         if self.bodies != then.bodies {
             return Err(OUTSIDE);
@@ -471,6 +557,7 @@ impl Text {
             return Err(OUTSIDE);
         }
         let mut edited = Vec::new();
+        let mut moved = Vec::new();
         for (index, (line, was)) in lines.iter().zip(&earlier).enumerate() {
             if line == was {
                 continue;
@@ -479,32 +566,44 @@ impl Text {
                 line.chars().collect::<Vec<_>>(),
                 was.chars().collect::<Vec<_>>(),
             );
-            if written.len() != was.len() {
-                return Err(OUTSIDE);
-            }
             let first = written.iter().zip(&was).take_while(|(a, b)| a == b).count();
-            let last = written.len()
-                - written
-                    .iter()
-                    .rev()
-                    .zip(was.iter().rev())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-            if declares(&written, first, last) || declares(&was, first, last) {
+            // What both lines end with, after what they begin with.
+            let after = written
+                .iter()
+                .rev()
+                .zip(was.iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count()
+                .min(written.len().min(was.len()) - first);
+            let (last, last_was) = (written.len() - after, was.len() - after);
+            if declares(&written, first, last) || declares(&was, first, last_was) {
                 return Err("a declaration in an edited body");
             }
             let line = u16::try_from(index + 1).map_err(|_| OUTSIDE)?;
-            let at = |column: usize| {
-                u16::try_from(column + 1)
-                    .map(|column| Position::new(line, column))
-                    .map_err(|_| OUTSIDE)
-            };
-            let (start, end) = (at(first)?, at(last)?);
+            let column = |column: usize| u16::try_from(column + 1).map_err(|_| OUTSIDE);
+            let (start, end) = (
+                Position::new(line, column(first)?),
+                Position::new(line, column(last)?),
+            );
             let body = self
                 .bodies
                 .iter()
                 .find(|body| body.start() < start && end < body.end())
                 .ok_or(OUTSIDE)?;
+            if written.len() != was.len() {
+                // A body that ends on the line would end elsewhere, and
+                // so would what follows it there.
+                if body.end().line() <= Some(usize::from(line)) {
+                    return Err(OUTSIDE);
+                }
+                let by = i32::try_from(written.len()).map_err(|_| OUTSIDE)?
+                    - i32::try_from(was.len()).map_err(|_| OUTSIDE)?;
+                moved.push(Edited {
+                    line,
+                    columns: column(first)?..column(last_was)?,
+                    by,
+                });
+            }
             edited.push(*body);
         }
         // An item, a `use` or a macro a block of an edited body declares
@@ -530,7 +629,7 @@ impl Text {
         }) {
             return Err("an edited `index_mut`");
         }
-        Ok(())
+        Ok(moved)
     }
 }
 
@@ -579,4 +678,92 @@ pub(super) fn read_again(
     reads.extend(asking.end());
     name(&reads, &mut lowerings.named);
     Ok((found?, Outside::new(recording.charges, reads)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Before, How, Replay, Revealing, Step, Transcript};
+    use crate::kept::Lowerings;
+    use rawr_runtime::host;
+    use std::sync::Arc;
+
+    /// What a reveal that carried `carried` instances read beside its
+    /// bodies, of a program with none.
+    fn before(registry: &rawr_runtime::Shared<host::Registry>, carried: usize) -> Before {
+        Before {
+            registry: registry.clone(),
+            how: How {
+                purpose: 0,
+                sourcing: None,
+            },
+            carrier: None,
+            carried,
+            configuration: [0; 32],
+            counts: [0; 5],
+            sources: Box::new([]),
+        }
+    }
+
+    /// A replay begun of a transcript of two stages that revealed `1`s
+    /// and `2`s, whose reveal carried `carried` instances.
+    fn replaying(carried: usize) -> Replay {
+        let registry = rawr_runtime::Shared::new(host::Registry::default());
+        let mut earlier = Replay::new(None);
+        earlier.before = Some(before(&registry, carried));
+        earlier.recording = true;
+        earlier.outputs([1; 32]);
+        earlier.outputs([2; 32]);
+        let steps: Vec<Arc<Step>> = std::mem::take(&mut earlier.steps);
+        let mut replay = Replay::new(Some(Transcript {
+            before: before(&registry, carried),
+            steps,
+        }));
+        replay.before = Some(before(&registry, carried));
+        replay.recording = true;
+        replay.at = Some(0);
+        replay.began = true;
+        replay
+    }
+
+    /// A replay that took each of the last reveal's steps replayed it.
+    #[test]
+    fn a_transcript_taken_whole_replays() {
+        let mut replay = replaying(0);
+        replay.outputs([1; 32]);
+        replay.outputs([2; 32]);
+        let mut lowerings = Lowerings::new();
+        assert!(replay.succeeded(&mut lowerings));
+        assert_eq!(lowerings.revealing(), Some(&Revealing::Replayed));
+    }
+
+    /// A reveal whose rounds ended before the last reveal's last step
+    /// found less than it did: it never says it replayed it.
+    #[test]
+    fn a_transcript_taken_in_part_never_reports_a_replay() {
+        let mut replay = replaying(0);
+        replay.outputs([1; 32]);
+        let mut lowerings = Lowerings::new();
+        replay.succeeded(&mut lowerings);
+        assert_eq!(
+            lowerings.revealing(),
+            Some(&Revealing::Read {
+                first: "fewer steps than the last reveal took"
+            })
+        );
+    }
+
+    /// A round that adds a carried instance the last reveal carried too
+    /// keeps replaying; one carried since ends the replay.
+    #[test]
+    fn a_carried_instance_added_since_ends_the_replay() {
+        let mut replay = replaying(2);
+        replay.carries(1);
+        assert!(replay.replaying());
+        replay.carries(2);
+        assert!(!replay.replaying());
+        assert_eq!(
+            replay.first,
+            Some("a carried instance the last reveal didn't carry")
+        );
+    }
 }

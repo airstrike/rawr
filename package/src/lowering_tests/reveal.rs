@@ -525,11 +525,16 @@ fn an_op_one_generation_registered_stays_callable_in_the_next() {
 /// `twice` at `bool`, and the next round the `shown` at `bool` its body
 /// calls.
 fn two_rounds() -> crate::snapshot::Snapshot {
+    twice_calling("widget::twice(true);")
+}
+
+/// The fixture of `two_rounds`, whose `main` ends with `extra`.
+fn twice_calling(extra: &str) -> crate::snapshot::Snapshot {
     let widget = "// rawr\npub struct State { pub count: i64 }\n\
         pub fn shown<T: Clone>(value: T) -> T { native::echo(value) }\n\
         pub fn twice<T: Clone>(value: T) -> T { shown(value.clone()) }\n\
         pub fn count(state: &State) -> i64 { shown(state.count) }\n";
-    snapshot_calling("widget::twice(true);")
+    snapshot_calling(extra)
         .with_file("/reveal-fixture/src/widget.rs".into(), widget.into())
         .unwrap()
 }
@@ -633,6 +638,125 @@ fn an_interface_finished_from_what_the_rounds_kept_equals_a_fresh_one() {
         ),
         rebuilt
     );
+}
+
+/// How a runner that compiled `first` reveals `saved` after it carries
+/// what that compile added, when it `carries` (#2698): it lowers `saved`
+/// to what an independent runner does, which compiled `first`, carried
+/// as much and keeps no reveal to replay.
+fn saved_after(
+    (first, saved): (&crate::snapshot::Snapshot, &crate::snapshot::Snapshot),
+    carries: bool,
+) -> Option<rawr_lower::Revealing> {
+    let engine = compiler();
+    let mut cache = crate::import::resident::Cache::new();
+    lowered(&engine, Some(&mut cache), first);
+    if carries {
+        cache.carry();
+        assert!(!cache.lowerings().carried().is_empty());
+    } else {
+        assert!(cache.lowerings().carried().is_empty());
+    }
+    let kept = lowered(&engine, Some(&mut cache), saved);
+    let revealing = cache.lowerings().revealing().cloned();
+    let other = compiler();
+    let mut independent = crate::import::resident::Cache::new();
+    lowered(&other, Some(&mut independent), first);
+    if carries {
+        independent.carry();
+    }
+    assert_eq!(
+        independent.lowerings().carried(),
+        cache.lowerings().carried()
+    );
+    independent.lowerings().forget_reveal();
+    let fresh = lowered(&other, Some(&mut independent), saved);
+    assert_eq!(
+        independent.lowerings().revealing(),
+        Some(&rawr_lower::Revealing::Read {
+            first: "nothing kept of an earlier reveal"
+        })
+    );
+    assert_eq!(kept, fresh);
+    revealing
+}
+
+/// A save right after a compile that grew the carried instances replays
+/// that compile's reveal (#2698): its first round's own calls add each
+/// instance the runner carries since, so the round adds what it added
+/// then, and the save lowers what an independent runner does.
+#[test]
+fn a_save_after_a_carry_replays_the_reveal_that_grew_it() {
+    let revealing = saved_after(
+        (
+            &twice_calling("widget::shown(20u8);"),
+            &twice_calling("widget::shown(40u8);"),
+        ),
+        true,
+    );
+    assert_eq!(revealing, Some(rawr_lower::Revealing::Replayed));
+}
+
+/// A carried instance the last reveal found only in a later round, as
+/// `Tree::diff`'s `Self::new` is, joins the next save's first round: the
+/// replay ends there, and the save lowers what an independent runner that
+/// carries the same does (#2698).
+#[test]
+fn a_carried_instance_found_in_a_later_round_ends_the_replay() {
+    let revealing = saved_after(
+        (
+            &twice_calling("widget::twice(20u8);"),
+            &twice_calling("widget::twice(40u8);"),
+        ),
+        true,
+    );
+    assert_eq!(
+        revealing,
+        Some(rawr_lower::Revealing::Read {
+            first: "a carried instance the last reveal didn't carry"
+        })
+    );
+}
+
+/// A save that makes a line of one body longer or shorter, within the
+/// body, replays the last reveal (#2698): the body's reading, read again,
+/// finds what it found then where the edit put it. It lowers what an
+/// independent runner and a fresh compiler do.
+#[test]
+fn a_save_that_changes_a_lines_length_in_one_body_replays_the_last_reveal() {
+    let saved = twice_calling("widget::shown(5u8);\n");
+    let revealing = saved_after((&twice_calling("widget::shown(20u8);\n"), &saved), true);
+    assert_eq!(revealing, Some(rawr_lower::Revealing::Replayed));
+    let engine = compiler();
+    let mut cache = crate::import::resident::Cache::new();
+    lowered(
+        &engine,
+        Some(&mut cache),
+        &twice_calling("widget::shown(20u8);\n"),
+    );
+    assert_eq!(
+        lowered(&engine, Some(&mut cache), &saved),
+        lowered(&compiler(), None, &saved)
+    );
+    assert_eq!(
+        cache.lowerings().revealing(),
+        Some(&rawr_lower::Revealing::Replayed)
+    );
+}
+
+/// A compile whose coverage a runner refuses carries nothing (D1165.1):
+/// the next save reveals against the instances the runner carried, as the
+/// refused compile did, and replays it.
+#[test]
+fn a_compile_never_carried_leaves_the_carry_as_it_was() {
+    let revealing = saved_after(
+        (
+            &twice_calling("widget::twice(20u8);"),
+            &twice_calling("widget::twice(40u8);"),
+        ),
+        false,
+    );
+    assert_eq!(revealing, Some(rawr_lower::Revealing::Replayed));
 }
 
 /// What each source's kept results read of `snapshot`'s program.

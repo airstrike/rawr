@@ -3018,6 +3018,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // holds when none is left.
         let mut held = None;
         let mut listed_carried = Vec::new();
+        let mut adds_carried = Vec::new();
         for (at, carried) in readings
             .as_deref()
             .into_iter()
@@ -3039,10 +3040,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 || added.holds(&carried.template, &names);
             if !known {
                 added.push(carried.template.clone(), names, carried.types.to_vec());
+                adds_carried.push(at);
             }
             listed_carried.push(at);
         }
         if let Some(readings) = readings.as_deref_mut() {
+            readings.carries(&adds_carried);
             readings.list(listed_carried);
         }
         // One instance is added once, however many uses reach it, in this

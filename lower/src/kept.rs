@@ -1020,6 +1020,14 @@ impl Lowerings {
         self.revealing.as_ref()
     }
 
+    /// Forget the last reveal's transcript: the next reveal reads its
+    /// bodies as a full one does, as an independent compiler's whose
+    /// lowerings carry the same instances.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn forget_reveal(&mut self) {
+        self.transcript = None;
+    }
+
     /// The instances this compiler's earlier successful compiles added
     /// (D1165.1).
     pub fn carried(&self) -> &[super::CarriedInstance] {
@@ -1357,6 +1365,15 @@ impl<'e> Readings<'e> {
         self.listed.extend(places);
     }
 
+    /// Note that the round adds the carried instances at `places`, which
+    /// the program neither lists nor adds by the round's own uses: one the
+    /// last reveal didn't carry ends its replay (`Replay::carries`).
+    pub(super) fn carries(&mut self, places: &[usize]) {
+        for &at in places {
+            self.replay.carries(at);
+        }
+    }
+
     /// Record the instances a round added (D1165.1).
     pub(super) fn add(&mut self, added: impl IntoIterator<Item = super::CarriedInstance>) {
         self.added.extend(added);
@@ -1455,10 +1472,18 @@ impl<'e> Readings<'e> {
                     self.read.insert(body.source);
                     let found = match fresh {
                         Ok((found, outside)) => {
-                            if !step
-                                .found()
-                                .is_some_and(|(was, _)| replay::same(was, &found))
-                            {
+                            // What it found then, where a save that made
+                            // a line of it longer or shorter put it.
+                            let place = (self.engine, self.lowerings.carrier);
+                            let lines = body.body.and_then(|read| read.lines());
+                            let same = step.found().is_some_and(|was| {
+                                replay::same(&was.0, &found)
+                                    || self
+                                        .replay
+                                        .moved(was, (body.source, lines), place)
+                                        .is_some_and(|moved| replay::same(&moved, &found))
+                            });
+                            if !same {
                                 self.replay.leave("an edited body's reading");
                             }
                             self.replay.keep(asked, &found, outside);
