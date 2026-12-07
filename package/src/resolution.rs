@@ -1586,6 +1586,10 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
             };
+            if let Some(kept) = self.kept {
+                kept.borrow_mut()
+                    .read_header(context.source, &resolved.shells);
+            }
             around.extend(resolved.around);
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             if resolved.root.is_some() {
@@ -1609,6 +1613,15 @@ impl<'a> Resolver<'a> {
                 ),
             ));
         }
+        // Each unit's resolution stamp, which moves when what the program
+        // holds of it may have changed (`kept::Resolutions::stamps`).
+        let resolutions = self
+            .kept
+            .map(|kept| {
+                kept.borrow_mut()
+                    .stamps(scripts.iter().map(|(source, ..)| *source))
+            })
+            .unwrap_or_default();
         rawr_resolve::steps::next("resolve › natives");
         // A unit the pass went on past fails it before a later failure,
         // which the unit's may cause.
@@ -1718,6 +1731,7 @@ impl<'a> Resolver<'a> {
             lexical,
             placements: placements.clone(),
             macros,
+            resolutions,
         };
         let passes = rawr_resolve::assembly::Passes {
             host: self.host,

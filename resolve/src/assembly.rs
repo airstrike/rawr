@@ -51,6 +51,9 @@ pub struct Parts {
     pub lexical: BTreeMap<program::source::Id, Box<[rawr_runtime::item::Use]>>,
     pub placements: BTreeMap<program::source::Id, rawr_runtime::Position>,
     pub macros: macros::Table,
+    /// Each unit's resolution stamp, by its source (`Program::
+    /// resolution`).
+    pub resolutions: BTreeMap<program::source::Id, super::stamp::Stamp>,
 }
 
 /// How the last passes read a package's items: the host's registry, the
@@ -117,6 +120,7 @@ impl Program {
             lexical,
             placements,
             macros,
+            resolutions,
         } = parts;
         crate::steps::next("resolve › definitions");
         let definitions = finish_definitions(
@@ -182,6 +186,7 @@ impl Program {
             lexical,
             placements,
             macros,
+            resolutions,
         };
         super::validate_invocation_storage(&program).map_err(Unfinished::Invalid)?;
         super::infinite::Layouts::of(&program)

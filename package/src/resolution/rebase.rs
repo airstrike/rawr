@@ -39,6 +39,15 @@ impl Sources {
     pub(super) fn identity(&self, source: source::Id) -> Option<&ImmutableString> {
         self.0.get(source.index())
     }
+
+    /// Each source's identity at its id's index, as a digest writes a
+    /// source id by (`program::source::named`).
+    pub(super) fn names(&self) -> std::rc::Rc<[Box<str>]> {
+        self.0
+            .iter()
+            .map(|identity| Box::from(identity.as_str()))
+            .collect()
+    }
 }
 
 impl Identities {

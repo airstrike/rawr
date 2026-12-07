@@ -72,6 +72,7 @@ pub mod signature_path;
 pub mod similar;
 /// Code compiled into a program at one place and run on its own.
 pub mod splice;
+pub mod stamp;
 mod std_hash;
 pub mod std_path;
 pub mod std_trait;
@@ -274,6 +275,10 @@ pub struct Program {
     placements: BTreeMap<program::source::Id, rawr_runtime::Position>,
     /// The program's own `macro_rules!` macros and their scopes.
     macros: macros::Table,
+    /// Each source's resolution stamp, which moves when what the program
+    /// holds of its unit may have changed (`stamp`). A source with none is
+    /// one no kept resolution stamped.
+    resolutions: BTreeMap<program::source::Id, stamp::Stamp>,
 }
 
 pub struct Script {
@@ -780,6 +785,13 @@ impl Program {
     pub const fn macros(&self) -> &macros::Table {
         &self.macros
     }
+
+    /// The resolution stamp of `source`'s unit: one an earlier program
+    /// held while what this program holds of the unit is as it was there
+    /// (`stamp`). `None` for a source no kept resolution stamped.
+    pub fn resolution(&self, source: program::source::Id) -> Option<stamp::Stamp> {
+        self.resolutions.get(&source).copied()
+    }
 }
 
 impl Program {
@@ -1131,6 +1143,8 @@ fn resolve_with_evidence_and_namespace(
         lexical,
         placements,
         macros,
+        // A unit resolved alone keeps no resolution to stamp.
+        resolutions: BTreeMap::new(),
     };
     validate_invocation_storage(&program).map_err(LocatedError::into_error)?;
     infinite::Layouts::of(&program)

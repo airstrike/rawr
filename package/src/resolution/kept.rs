@@ -44,6 +44,16 @@
 //! gave. A compile that reuses it reads it with its own ids first, so a
 //! module opened before a unit's keeps the unit's resolution (D1167.4).
 //!
+//! Each unit holds a resolution stamp (`rawr_resolve::stamp`), which the
+//! program carries (`Program::resolution`) and which moves when what the
+//! program holds of the unit may have changed: when one of its
+//! resolutions is made or bound again, and for every unit when what the
+//! last passes read of the units another reads moved (`header`): a unit
+//! resolved again whose items but for its functions' bodies, its traits
+//! whole and its `use`s of std's paths aren't as they were, a unit gone
+//! or one more. So a save that edits one body moves its unit's stamp
+//! alone (#2698).
+//!
 //! [`Tables`]: super::tables::Tables
 
 use std::collections::BTreeMap;
@@ -56,6 +66,7 @@ use super::{
 };
 use crate::source;
 use rawr_resolve::miss::{Family, Misses};
+use rawr_resolve::stamp::Stamp;
 use rawr_resolve::{item, std_trait};
 use rawr_runtime::resolved;
 use rawr_runtime::{program, ImmutableString, Span};
@@ -89,6 +100,12 @@ pub(crate) struct Resolutions {
     /// next compile's declaring reuses while the unit's items are as they
     /// were (`declared`).
     declarations: declared::Kept,
+    /// The units the last stamping stamped, by their sources' identities
+    /// (`stamps`).
+    stamped: Option<std::collections::BTreeSet<ImmutableString>>,
+    /// What the last passes read of each unit this compile resolved again
+    /// (`header`), by its source's identity, which its stamping compares.
+    headers: BTreeMap<ImmutableString, Option<[u8; 32]>>,
 }
 
 /// A glob import of a unit, by its source's identity and its prefix, read
@@ -143,6 +160,12 @@ pub(super) struct Unit {
     calls: Option<Memo<ResolvedQualifiedCalls>>,
     owners: Option<Memo<PatternOwners>>,
     resolved: Option<Memo<Resolved>>,
+    /// Its resolution stamp: `None` once one of its resolutions is made or
+    /// bound again, till the compile's stamping gives it another.
+    stamp: Option<Stamp>,
+    /// What the last passes read of it when it was last stamped
+    /// (`header`).
+    header: Option<[u8; 32]>,
 }
 
 /// What a unit's own resolution gives (`Resolver::resolve_unit`).
@@ -224,6 +247,8 @@ impl Resolutions {
             misses: std::cell::RefCell::new(Misses::new(Family::Resolution)),
             history: History::new(),
             declarations: BTreeMap::new(),
+            stamped: None,
+            headers: BTreeMap::new(),
         }
     }
 
@@ -284,6 +309,7 @@ impl Resolutions {
         self.earlier = std::mem::take(&mut self.globs);
         self.valid = std::mem::take(&mut self.exports);
         self.fresh.clear();
+        self.headers.clear();
         let mut changed = None;
         if self.every.as_ref() != Some(&every) {
             changed = self
@@ -320,6 +346,10 @@ impl Resolutions {
                 Some(kept) => kept.first_difference(unit, &keys, items.as_ref()),
             };
             let items = items.unwrap_or_else(|| unit.parsed.items().into());
+            // What the last passes read of the unit when it was last
+            // stamped, which its stamping compares, whether or not it is
+            // kept.
+            let header = kept.as_ref().and_then(|kept| kept.header);
             // A kept unit holds the current compile's id of its source.
             let kept = kept.filter(|_| differs.is_none()).map(|kept| Unit {
                 context: unit.context.clone(),
@@ -337,6 +367,8 @@ impl Resolutions {
                 calls: None,
                 owners: None,
                 resolved: None,
+                stamp: None,
+                header,
             });
             self.units.insert(identity, kept);
         }
@@ -358,6 +390,67 @@ impl Resolutions {
     /// Keep what this compile's declaring of each unit did.
     pub(super) fn keep_declarations(&mut self, declared: declared::Kept) {
         self.declarations = declared;
+    }
+
+    /// Read what the last passes read of the unit `source`, whose
+    /// resolution gave `shells`, when one of its resolutions was made or
+    /// bound again this compile: its stamping compares it with what they
+    /// read when it was last stamped.
+    pub(super) fn read_header(&mut self, source: source::Id, shells: &[item::Shell]) {
+        let identity = self.identity(source);
+        let unstamped = self
+            .units
+            .get(&identity)
+            .is_none_or(|unit| unit.stamp.is_none());
+        if unstamped {
+            let names = self.identities().sources().names();
+            self.headers.insert(identity, header(shells, names));
+        }
+    }
+
+    /// Each resolution stamp of the units of `sources`, the ones this
+    /// compile resolved: the one a unit holds while none of its
+    /// resolutions was made or bound again and what the last passes read
+    /// of the units another reads is as it was when they were stamped,
+    /// else a fresh one, which the unit then holds.
+    pub(super) fn stamps(
+        &mut self,
+        sources: impl Iterator<Item = source::Id>,
+    ) -> BTreeMap<program::source::Id, Stamp> {
+        let identities = sources
+            .map(|source| (source, self.identity(source)))
+            .collect::<Vec<_>>();
+        let stamped = identities
+            .iter()
+            .map(|(_, identity)| identity.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        let headers = std::mem::take(&mut self.headers);
+        // What another unit reads moved: every unit's stamp does.
+        let moved = self.stamped.as_ref() != Some(&stamped)
+            || headers.iter().any(|(identity, header)| {
+                header.is_none()
+                    || self
+                        .units
+                        .get(identity)
+                        .is_none_or(|unit| unit.header != *header)
+            });
+        self.stamped = Some(stamped);
+        let mut stamps = BTreeMap::new();
+        for (source, identity) in identities {
+            let Some(unit) = self.units.get_mut(&identity) else {
+                continue;
+            };
+            if let Some(header) = headers.get(&identity) {
+                unit.header = *header;
+            }
+            let stamp = match unit.stamp {
+                Some(stamp) if !moved => stamp,
+                _ => Stamp::fresh(),
+            };
+            unit.stamp = Some(stamp);
+            stamps.insert(program::source::Id::from_index(source.index()), stamp);
+        }
+        stamps
     }
 
     /// Name each source of `resolver`'s compile by its identity, with the
@@ -558,6 +651,7 @@ impl Resolver<'_> {
             let mut kept = kept.borrow_mut();
             if let Some(unit) = kept.units.get_mut(&identity) {
                 *memo(unit) = Some(rebound);
+                unit.stamp = None;
             }
             kept.misses.borrow_mut().reused();
             return Ok(output);
@@ -576,6 +670,7 @@ impl Resolver<'_> {
                 output: output.clone(),
                 sources,
             });
+            unit.stamp = None;
         }
         Ok(output)
     }
@@ -875,6 +970,98 @@ impl Resolver<'_> {
 
 /// Each name whose bindings `was` and `now` hold otherwise, with each of
 /// its bindings in either.
+/// What the last passes read of a unit whose resolution gave `shells`
+/// that another unit's items may hold once they are finished (#2698):
+/// each item but for its functions' and its impls' functions' bodies,
+/// written where no position or item number moves it; each trait whole
+/// and where it is, as an impl in another unit takes its provided
+/// functions as they are written; and each binding of its `use`s of a
+/// std path, by which the passes name the std traits they declare. Each
+/// source is written by its identity at its index in `names` (D1167.4).
+/// `None` when it can't be written, which moves every unit's stamp.
+#[cfg(feature = "rust-import")]
+fn header(shells: &[item::Shell], names: std::rc::Rc<[Box<str>]>) -> Option<[u8; 32]> {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+
+    struct Written(sha2::Sha256);
+
+    impl std::fmt::Write for Written {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.update(text.as_bytes());
+            Ok(())
+        }
+    }
+
+    let std_path = |qualified: &str| {
+        let first = qualified.trim_start_matches("::").split("::").next();
+        matches!(first, Some("std" | "core" | "alloc"))
+    };
+    let unplaced = rawr_runtime::types::position::Places::new(Vec::new());
+    let mut written = Written(sha2::Sha256::new());
+    let wrote = program::source::named(names, || {
+        rawr_runtime::item::unnumbered(|| -> std::fmt::Result {
+            for shell in shells {
+                match &shell.kind {
+                    item::Kind::Use(used) => {
+                        let bindings = used
+                            .bindings
+                            .iter()
+                            .filter(|binding| std_path(&binding.qualified));
+                        for binding in bindings {
+                            write!(written, "use|{}|{}|", binding.name.text, binding.qualified)?;
+                        }
+                    }
+                    item::Kind::Trait(_) => write!(
+                        written,
+                        "trait|{:?}|{:?}|{:?}|{:?}|",
+                        shell.key, shell.span, shell.facades, shell.kind
+                    )?,
+                    kind => {
+                        let kind = bodiless(kind);
+                        unplaced.writing(|| {
+                            write!(
+                                written,
+                                "item|{:?}|{:?}|{kind:?}|",
+                                shell.key, shell.facades
+                            )
+                        })?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    });
+    wrote.ok()?;
+    Some(written.0.finalize().into())
+}
+
+/// [`header`] without rawr-import's writing of positions and ids: none.
+#[cfg(not(feature = "rust-import"))]
+fn header(_: &[item::Shell], _: std::rc::Rc<[Box<str>]>) -> Option<[u8; 32]> {
+    None
+}
+
+/// `kind` but for its function's or its impl's functions' bodies, which
+/// no other unit's items read, a constant's aside.
+#[cfg(feature = "rust-import")]
+fn bodiless(kind: &item::Kind) -> item::Kind {
+    let bodiless = |function: &mut item::Function| {
+        if !function.body.constant {
+            function.body.syntax = rawr_runtime::item::BodySyntax::default();
+        }
+    };
+    let mut kind = kind.clone();
+    match &mut kind {
+        item::Kind::Function(function) => bodiless(function),
+        item::Kind::Impl(implementation) => {
+            implementation.functions.iter_mut().for_each(bodiless);
+        }
+        _ => {}
+    }
+    kind
+}
+
 fn moved<'b>(
     was: &'b [item::Binding],
     now: &'b [item::Binding],
@@ -2008,5 +2195,82 @@ pub fn outline(circle: &Circle) -> f64 {
             "an installed facade resolves each unit again"
         );
         assert_eq!(reused, fresh);
+    }
+
+    /// Each module's resolution stamp in the program of `MAIN`'s text
+    /// `main` beside `shapes` and `paint`, resolved with what `kept`
+    /// holds, by the module's file.
+    fn stamps(
+        engine: &Engine,
+        kept: &mut Resolutions,
+        (main, shapes, paint): (&str, &str, &str),
+    ) -> std::collections::BTreeMap<&'static str, rawr_resolve::stamp::Stamp> {
+        let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/shapes/Cargo.toml".into(), manifest.into()),
+            ("/shapes/src/main.rs".into(), main.into()),
+            ("/shapes/src/shapes.rs".into(), shapes.into()),
+            ("/shapes/src/paint.rs".into(), paint.into()),
+        ];
+        let snapshot = crate::snapshot::Snapshot::new("/shapes/src/main.rs".into(), files).unwrap();
+        let graph = crate::Graph::load_snapshot(
+            engine,
+            &snapshot,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let program = resolution::resolve_kept(graph, engine.host_registry(), None, kept)
+            .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
+        ["main.rs", "shapes.rs", "paint.rs"]
+            .into_iter()
+            .map(|file| {
+                let script = program
+                    .scripts()
+                    .iter()
+                    .find(|script| {
+                        program
+                            .source()
+                            .identity_at(script.source())
+                            .ends_with(file)
+                    })
+                    .expect("each module is a script");
+                let stamp = program
+                    .resolution(script.source())
+                    .expect("a kept resolution stamps each unit");
+                (file, stamp)
+            })
+            .collect()
+    }
+
+    /// A unit's stamp holds while its resolutions are reused, an edit to
+    /// one function's body moves its own unit's alone, and an edit to a
+    /// trait, which an impl in another unit reads as the last passes
+    /// finish it, moves every unit's (#2698).
+    #[test]
+    fn a_units_stamp_moves_when_what_the_program_holds_of_it_may_have() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let first = stamps(&engine, &mut kept, (MAIN, SHAPES, PAINT));
+        let again = stamps(&engine, &mut kept, (MAIN, SHAPES, PAINT));
+        assert_eq!(again, first, "an unchanged save keeps every stamp");
+        let body = PAINT.replace("    circle.radius\n", "    circle.radius * 2.0\n");
+        let edited = stamps(&engine, &mut kept, (MAIN, SHAPES, &body));
+        assert_ne!(
+            edited["paint.rs"], again["paint.rs"],
+            "the edited unit's moves"
+        );
+        assert_eq!(edited["main.rs"], again["main.rs"], "the root's holds");
+        assert_eq!(
+            edited["shapes.rs"], again["shapes.rs"],
+            "the other module's holds"
+        );
+        let provided = SHAPES.replace(
+            "    fn name(&self) -> String;\n",
+            "    fn name(&self) -> String;\n    fn loud(&self) -> String {\n        self.name()\n    }\n",
+        );
+        let traited = stamps(&engine, &mut kept, (MAIN, &provided, &body));
+        for file in ["main.rs", "shapes.rs", "paint.rs"] {
+            assert_ne!(traited[file], edited[file], "{file}'s stamp moves");
+        }
     }
 }
