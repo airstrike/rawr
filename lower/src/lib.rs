@@ -1020,6 +1020,10 @@ struct Parser<'a> {
     /// which the cell keeps (`exact::Cell`).
     #[cfg(feature = "rust-import")]
     binding: Option<Vec<exact::Binding>>,
+    /// The identities of the uses in `imported`'s list, which
+    /// `exact::use_member` asks before it adds one.
+    #[cfg(feature = "rust-import")]
+    members: exact::Members,
     /// The crate trait each call of the generic read on a parameter
     /// selects through the parameter's bound, by the method's position:
     /// `self.content.size()` of `W: Widget<..>` is `Widget`'s.
@@ -1482,6 +1486,8 @@ impl<'a> Parser<'a> {
             fillings: BTreeMap::new(),
             #[cfg(feature = "rust-import")]
             binding: None,
+            #[cfg(feature = "rust-import")]
+            members: exact::Members::default(),
             selections: Vec::new(),
             generic_crate_bounds: BTreeMap::new(),
             reaches_host: false,

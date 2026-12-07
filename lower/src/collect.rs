@@ -231,6 +231,8 @@ impl<'a> Parser<'a> {
                 let _ = self.collect_imported_call(operation);
             }
         }
+        // Types settle in place, and the uses leave: their identities go.
+        self.members.forget();
         let mut unsettled = BTreeSet::new();
         for (index, instance, span) in std::mem::take(&mut self.pending_structural) {
             let Some(context) = self.imported.as_mut() else {
@@ -266,6 +268,8 @@ impl<'a> Parser<'a> {
                 self.require_type(&parameter, &default, span)?;
             }
         }
+        // Types settle in place: the uses' identities go with them.
+        self.members.forget();
         let Some(context) = self.imported.as_mut() else {
             return Ok(());
         };

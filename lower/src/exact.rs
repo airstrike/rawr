@@ -343,6 +343,7 @@ impl Parser<'_> {
             let uses = self.binding.take().unwrap_or_default();
             if let (Some(context), Some(length)) = (self.imported.as_mut(), length) {
                 context.uses.truncate(length);
+                self.members.forget();
             }
             let inherent = std::mem::replace(&mut self.demand_bound, before);
             let cell = std::sync::Arc::new(Cell {
@@ -372,7 +373,7 @@ impl Parser<'_> {
         let Some(context) = self.imported.as_mut() else {
             return;
         };
-        cell.replay(context.uses, context.source, span);
+        cell.replay(context.uses, &mut self.members, context.source, span);
     }
 
     /// The key of the instance of the crate trait `identity` at `given`:
@@ -1319,6 +1320,7 @@ impl Parser<'_> {
         }
         use_member(
             context.uses,
+            &mut self.members,
             context.source,
             Binding {
                 path,
@@ -1333,8 +1335,11 @@ impl Parser<'_> {
 
 /// The use `binding` of `source` among `uses` once: a use of the item it
 /// defines at the same types is that use, whichever path spells either.
+/// `members` indexes `uses` by that identity, so a body that replays
+/// thousands of members asks a set rather than scanning its uses for each.
 fn use_member(
     uses: &mut Vec<ImportedUse>,
+    members: &mut Members,
     source: rawr_runtime::program::source::Id,
     binding: Binding,
     span: Span,
@@ -1345,13 +1350,13 @@ fn use_member(
         types,
         application,
     } = binding;
-    if uses.iter().any(|used| {
-        used.selector == selector
-            && used.types == types
-            && (used.path == path || crate_item(&selector).is_some())
-    }) {
+    members.catch_up(uses);
+    let member = Member::new(&selector, &types, &path);
+    if members.seen.contains(&member) {
         return;
     }
+    members.seen.insert(member);
+    members.indexed += 1;
     uses.push(ImportedUse {
         source,
         path,
@@ -1369,6 +1374,61 @@ fn use_member(
         application,
         span,
     });
+}
+
+/// The identity `use_member` holds a use by: the item it defines and its
+/// types, and the path that spells it unless the selector names a crate
+/// item, which any path spells.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Member {
+    selector: rawr_identity::Selector,
+    types: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
+    path: Option<ImmutableString>,
+}
+
+impl Member {
+    fn new(
+        selector: &rawr_identity::Selector,
+        types: &[rawr_import_vocabulary::classify::representability::convert::Type],
+        path: &ImmutableString,
+    ) -> Self {
+        Self {
+            selector: selector.clone(),
+            types: types.into(),
+            path: crate_item(selector).is_none().then(|| path.clone()),
+        }
+    }
+}
+
+/// The identities of a body's uses (`use_member`), for the first
+/// `indexed` of them. Uses only ever join at the end while it holds;
+/// anything else that changes them, as a truncation or a use's types
+/// settling in place, forgets it (`forget`), and a shorter list than it
+/// indexed is read again from the start.
+#[derive(Debug, Default)]
+pub(super) struct Members {
+    seen: std::collections::BTreeSet<Member>,
+    indexed: usize,
+}
+
+impl Members {
+    /// Index the uses that joined `uses` since the last call.
+    fn catch_up(&mut self, uses: &[ImportedUse]) {
+        if uses.len() < self.indexed {
+            self.forget();
+        }
+        for used in &uses[self.indexed..] {
+            self.seen
+                .insert(Member::new(&used.selector, &used.types, &used.path));
+        }
+        self.indexed = uses.len();
+    }
+
+    /// Drop the index: the uses changed other than at their end.
+    pub(super) fn forget(&mut self) {
+        self.seen.clear();
+        self.indexed = 0;
+    }
 }
 
 /// The crate traits a body's calls bound the exact native instances of,
@@ -1403,11 +1463,12 @@ impl Cell {
     fn replay(
         &self,
         uses: &mut Vec<ImportedUse>,
+        members: &mut Members,
         source: rawr_runtime::program::source::Id,
         span: Span,
     ) {
         for binding in &self.uses {
-            use_member(uses, source, binding.clone(), span);
+            use_member(uses, members, source, binding.clone(), span);
         }
     }
 }
@@ -1434,7 +1495,8 @@ impl Given {
         uses: &mut Vec<ImportedUse>,
         source: rawr_runtime::program::source::Id,
     ) {
-        self.cell.replay(uses, source, self.span);
+        self.cell
+            .replay(uses, &mut Members::default(), source, self.span);
     }
 }
 
@@ -1614,4 +1676,62 @@ fn listable(ty: &Ty) -> bool {
 /// Whether `ty` holds nothing left to infer and no parameter.
 fn settled(ty: &Ty) -> bool {
     !contains_inference(ty) && !reaches_param(ty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{use_member, Binding, Members};
+    use rawr_identity::Selector;
+    use rawr_resolve::imported_use::ImportedUse;
+    use rawr_runtime::Span;
+
+    fn binding(path: &str, selector: Selector) -> Binding {
+        Binding {
+            path: path.into(),
+            selector,
+            types: Box::default(),
+            application: None,
+        }
+    }
+
+    /// A member a body binds again is the use it already has, and the uses
+    /// stay in the order they were first bound, past a truncation too.
+    #[test]
+    fn a_member_bound_again_is_its_first_use_in_order() {
+        let source = rawr_runtime::program::source::Id::from_index(0);
+        let mut uses: Vec<ImportedUse> = Vec::new();
+        let mut members = Members::default();
+        let declaration = || Selector::Declaration;
+        let field = || Selector::StructField(rawr_identity::Field::new(0, "x".into()));
+        for (path, selector) in [
+            ("a", declaration()),
+            ("b", field()),
+            ("a", declaration()),
+            ("c", declaration()),
+            ("b", field()),
+        ] {
+            use_member(
+                &mut uses,
+                &mut members,
+                source,
+                binding(path, selector),
+                Span::NONE,
+            );
+        }
+        let paths = |uses: &[ImportedUse]| {
+            uses.iter()
+                .map(|used| used.path.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(paths(&uses), ["a", "b", "c"]);
+        uses.truncate(1);
+        use_member(
+            &mut uses,
+            &mut members,
+            source,
+            binding("b", field()),
+            Span::NONE,
+        );
+        assert_eq!(paths(&uses), ["a", "b"]);
+    }
 }
