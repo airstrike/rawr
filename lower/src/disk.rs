@@ -18,6 +18,12 @@
 //! each at what it was written from (#1755): a respawned runner whose
 //! program the exiting runner compiled lexes no source, digests no item
 //! or instance and walks no declaration again.
+//!
+//! So do each source's bodies' lowerings, each by its key, which a part
+//! lowered again reuses body by body (#2698). A runner reads each
+//! source's files the first time a compile reaches the source, whichever
+//! compile that is: a growth round's crate module finds what an earlier
+//! runner kept of it.
 
 use rawr_runtime::stored::Known;
 use rawr_runtime::Engine;
@@ -81,6 +87,9 @@ pub(super) enum Kind {
     Instances,
     /// What a check found of a source (`kept::Checked`).
     Check,
+    /// The lowerings of a source's bodies, each by its key
+    /// (`kept::Session::reuse_body`).
+    Bodies,
 }
 
 /// One source's file of one kind, at the key it is made at.
@@ -248,6 +257,7 @@ impl Disk {
             Kind::Digests => ".digests",
             Kind::Instances => ".instances",
             Kind::Check => ".check",
+            Kind::Bodies => ".body-lowerings",
         });
         self.directory.join(name)
     }
