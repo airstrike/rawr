@@ -142,6 +142,15 @@ pub(super) struct Lookup {
 }
 
 impl Lookup {
+    /// The declaration `label` read at `digest`.
+    #[cfg(test)]
+    pub(super) fn new(digest: [u8; 32], label: &str) -> Self {
+        Self {
+            digest,
+            label: label.into(),
+        }
+    }
+
     /// What first differs between `kept`, the declarations a kept lowering
     /// read, and `now`, those its source's names reach now: a declaration
     /// it read that changed or is gone, or one it reaches now that it

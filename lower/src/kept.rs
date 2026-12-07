@@ -63,6 +63,8 @@
 //! many it reused and the first input that differed for each that missed
 //! (D1167.1).
 
+use std::sync::Arc;
+
 use super::constant::{included, Place};
 use super::disk::{self, Disk};
 use super::entry::{Body, Lowered};
@@ -515,9 +517,11 @@ struct Scanned {
     /// Each declaration the names of its body's source reached, with its
     /// digest as it read it: it is reused only while they reach each as
     /// it was, and no other, which its key leaves out (D1167.2). None for
-    /// a demand read, which its stamp names what it reads of.
-    #[serde(default)]
-    reached: Box<[Lookup]>,
+    /// a demand read, which its stamp names what it reads of. Each reading
+    /// of one source in one pass shares its pass's list, and a source's
+    /// file holds each list once ([`Stored`]), never once per reading.
+    #[serde(skip)]
+    reached: Arc<[Lookup]>,
     /// The body's lines when it was read, from its name's to its body's
     /// last (`Body::lines`): a body a save moves by whole lines is read
     /// where it now is (`Scanned::moved`). `None` for a demand read's.
@@ -570,7 +574,67 @@ impl Scanned {
         }
         moved.lines = Some(lines);
         moved.used = self.used;
+        moved.reached = Arc::clone(&self.reached);
         Ok(moved)
+    }
+}
+
+/// A source's readings as its file holds them (`Readings::succeeded`):
+/// each distinct list of the declarations its bodies' names reached
+/// (`Scanned::reached`) once, and each reading under its key with the
+/// place of its list among them. A source's readings share a few lists,
+/// and the carried instances of its templates are each a reading, so a
+/// list per reading made each save's write grow with them (#2698).
+#[derive(serde::Deserialize)]
+struct Stored {
+    reached: Vec<Box<[Lookup]>>,
+    readings: Vec<([u8; 32], u32, Scanned)>,
+}
+
+/// [`Stored`] as a save writes it, borrowing the readings it keeps.
+#[derive(serde::Serialize)]
+struct Storing<'s> {
+    reached: Vec<&'s [Lookup]>,
+    readings: Vec<(&'s [u8; 32], u32, &'s Scanned)>,
+}
+
+impl<'s> Storing<'s> {
+    /// `readings` by their keys, each list they share held once.
+    fn of(readings: impl IntoIterator<Item = (&'s [u8; 32], &'s Scanned)>) -> Self {
+        let mut places = std::collections::HashMap::<*const Lookup, u32>::new();
+        let mut stored = Self {
+            reached: Vec::new(),
+            readings: Vec::new(),
+        };
+        for (key, scanned) in readings {
+            let place = *places
+                .entry(Arc::as_ptr(&scanned.reached).cast::<Lookup>())
+                .or_insert_with(|| {
+                    stored.reached.push(&scanned.reached);
+                    u32::try_from(stored.reached.len() - 1).unwrap_or(u32::MAX)
+                });
+            stored.readings.push((key, place, scanned));
+        }
+        stored
+    }
+}
+
+impl Stored {
+    /// Each reading under its key, holding its list: `None` when a
+    /// reading's place names no list, as a file no write made holds.
+    fn readings(self) -> Option<Vec<([u8; 32], Scanned)>> {
+        let reached = self
+            .reached
+            .into_iter()
+            .map(Arc::<[Lookup]>::from)
+            .collect::<Vec<_>>();
+        self.readings
+            .into_iter()
+            .map(|(key, place, mut scanned)| {
+                scanned.reached = Arc::clone(reached.get(usize::try_from(place).ok()?)?);
+                Some((key, scanned))
+            })
+            .collect()
     }
 }
 
@@ -835,7 +899,7 @@ struct Pass {
     texts: BTreeMap<source::Id, Parts>,
     /// Each declaration the names of each source's bodies reach now, as a
     /// reading reads them, once asked (`Pass::reached`).
-    reached: BTreeMap<source::Id, Box<[Lookup]>>,
+    reached: BTreeMap<source::Id, Arc<[Lookup]>>,
 }
 
 /// What a reveal's pass reads its bodies for.
@@ -967,7 +1031,8 @@ impl<'e> Readings<'e> {
                 .lowerings
                 .disk
                 .as_mut()
-                .and_then(|disk| disk.read::<Vec<([u8; 32], Scanned)>>(self.engine, entry));
+                .and_then(|disk| disk.read::<Stored>(self.engine, entry))
+                .and_then(Stored::readings);
             for (key, scanned) in stored.into_iter().flatten() {
                 self.earlier.entry(key).or_default().push(scanned);
             }
@@ -1158,7 +1223,7 @@ impl<'e> Readings<'e> {
                 kind: disk::Kind::Readings,
                 key: &READINGS,
             };
-            disk.write(self.engine, entry, &readings.collect::<Vec<_>>());
+            disk.write(self.engine, entry, &Storing::of(readings));
         }
     }
 }
@@ -1260,16 +1325,18 @@ impl Pass {
     }
 
     /// Each declaration the names of `body`'s source reach now, as its
-    /// reading reads them (D1167.2); none for a demand read.
-    fn reached(&mut self, body: Reading<'_>) -> Box<[Lookup]> {
+    /// reading reads them (D1167.2), shared by each reading of the source
+    /// in this pass; none for a demand read.
+    fn reached(&mut self, body: Reading<'_>) -> Arc<[Lookup]> {
         if let Purpose::Demand(_) = body.purpose {
-            return Box::default();
+            return Arc::default();
         }
         let interface = &self.interface;
-        self.reached
-            .entry(body.source)
-            .or_insert_with(|| interface.revealed_reached(body.source))
-            .clone()
+        Arc::clone(
+            self.reached
+                .entry(body.source)
+                .or_insert_with(|| interface.revealed_reached(body.source).into()),
+        )
     }
 
     /// What `body`'s reading reads of the program beyond its key and the
@@ -2561,6 +2628,66 @@ impl Models {
 #[cfg(test)]
 mod tests {
     use super::{adapters, applications, Kept, Outside};
+    use super::{Lookup, Scanned, Stored, Storing};
+    use std::sync::Arc;
+
+    /// A reading of nothing that read `reached`.
+    fn scanned(reached: &Arc<[Lookup]>) -> Scanned {
+        Scanned {
+            found: super::Found::default(),
+            outside: Outside::new(Vec::new(), Vec::new()),
+            instances: Box::default(),
+            looked: Box::default(),
+            stamp: [0; 32],
+            origins: crate::rebase::Origins::default(),
+            reached: Arc::clone(reached),
+            lines: Some((4, 6)),
+            used: false,
+        }
+    }
+
+    /// A source's file holds each list of reached declarations its
+    /// readings share once, and reads back each reading with the list it
+    /// read, as the save that wrote it kept it (#2698).
+    #[test]
+    fn a_sources_readings_on_disk_hold_each_shared_list_once() {
+        let shared: Arc<[Lookup]> = [
+            Lookup::new([1; 32], "app::Tone"),
+            Lookup::new([2; 32], "app::tint"),
+        ]
+        .into();
+        let other: Arc<[Lookup]> = [Lookup::new([3; 32], "app::Shade")].into();
+        let keys = [[7; 32], [8; 32], [9; 32]];
+        let readings = [scanned(&shared), scanned(&shared), scanned(&other)];
+        let storing = Storing::of(keys.iter().zip(&readings));
+        assert_eq!(storing.reached.len(), 2, "each shared list is held once");
+        let bytes = rmp_serde::to_vec(&storing).unwrap();
+        let read = rmp_serde::from_slice::<Stored>(&bytes)
+            .unwrap()
+            .readings()
+            .expect("each reading's place names a list");
+        let lists = read
+            .iter()
+            .map(|(key, scanned)| (*key, scanned.reached.to_vec()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lists,
+            [
+                (keys[0], shared.to_vec()),
+                (keys[1], shared.to_vec()),
+                (keys[2], other.to_vec()),
+            ]
+        );
+        assert!(
+            Arc::ptr_eq(&read[0].1.reached, &read[1].1.reached),
+            "the readings that shared a list share it again"
+        );
+        let unplaced = Stored {
+            reached: Vec::new(),
+            readings: vec![([7; 32], 0, scanned(&shared))],
+        };
+        assert!(unplaced.readings().is_none(), "a place that names no list");
+    }
     use crate::entry::{Hidden, Lowered};
     use crate::op::{ExecutableOp, WitnessedOp};
     use rawr_runtime::host::{self, facade, structural};
