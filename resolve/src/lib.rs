@@ -4385,14 +4385,19 @@ fn resolve_methods(
         // opens: a crate trait's generic impl for a crate type, which the
         // program runs from source at its own arguments (#2698). Its
         // functions number with the impls for builtin types, as members
-        // `Diffed<M>::label` of the crate type. A crate trait's impl for
-        // every callable of a signature, `impl<T: Fn(&S) -> W> ViewFn<S>
-        // for T` (erased to the impl for `fn(&S) -> W`), runs from source
-        // the same way at the program's functions and closures, as
-        // members of the callable owner.
+        // `labels::Diffed<M>::label` of the crate type. A crate trait's
+        // impl for every callable of a signature, `impl<T: Fn(&S) -> W>
+        // ViewFn<S> for T` (erased to the impl for `fn(&S) -> W`), runs
+        // from source the same way at the program's functions and
+        // closures, as members of the callable owner. Each member and
+        // its trait are named by the trait's path, as rustc identifies a
+        // trait: a crate's root `ViewFn` and its `widgets::ViewFn` give
+        // every callable two `view`s, one of each.
         #[cfg(feature = "rust-import")]
         if let Some(item::TraitImpl::Native {
-            name, arguments, ..
+            path: trait_path,
+            arguments,
+            ..
         }) = &item.trait_
             && let Some((owner, path)) = foreign_owner(&item.owner)
                 .map(|(defined, path)| {
@@ -4416,7 +4421,7 @@ fn resolve_methods(
                     Some((owner, path))
                 })
         {
-            let instance = trait_instance(&name.text, arguments);
+            let instance = trait_instance(trait_path, arguments);
             for function in &mut item.functions {
                 validate_method_signature(Some(owner.name()), function, true)
                     .map_err(|error| LocatedError::primary(shell.source, error))?;
@@ -4452,7 +4457,7 @@ fn resolve_methods(
                         owner_arguments(&item.owner),
                         item.owner.span(),
                     )
-                    .with_trait(name.text.clone())
+                    .with_trait(trait_path.clone())
                     .with_trait_arguments(arguments.clone())
                     .for_builtin(item.owner.clone());
                 function.body.lowering = item::Lowering::NominalMethod(id);

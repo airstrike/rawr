@@ -1661,15 +1661,26 @@ impl<'a> Parser<'a> {
     }
 
     /// The identity of the crate trait of `definition`'s impl that this
-    /// instance's param-env bounds a type by, by the trait's last segment,
-    /// when one trait is: the crate's blanket `impl<T: Fn(&S) -> W> ViewFn<S,
+    /// instance's param-env bounds a type by: the trait its path names, or
+    /// for a trait named by its last segment, the one such trait when one
+    /// is: the crate's blanket `impl<T: Fn(&S) -> W> ViewFn<S,
     /// M, Theme, Renderer> for T` at `view: impl ViewFn<S, M, Theme,
     /// Renderer>`, whose `Renderer` only the bound names.
     #[cfg(feature = "rust-import")]
     fn param_env_trait(&self, definition: &method::Definition) -> Option<[u8; 32]> {
         let written = definition.trait_name()?;
-        let last = written.rsplit("::").next().unwrap_or(written);
         let bounds = self.param_env()?;
+        // A crate trait's impl run from source names its trait by its
+        // path, which is the trait the bound must name.
+        if resolved::is_native_trait(written) {
+            let identity = self.models.trait_identity(written)?;
+            return bounds
+                .iter()
+                .filter_map(|(_, bound)| bound.opaque_trait())
+                .any(|path| self.models.trait_identity(path) == Some(identity))
+                .then_some(identity);
+        }
+        let last = written.rsplit("::").next().unwrap_or(written);
         let mut identities = bounds
             .iter()
             .filter_map(|(_, bound)| bound.opaque_trait())

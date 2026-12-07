@@ -12830,6 +12830,35 @@ fn a_bound_on_a_callable_parameter_fixes_what_its_blanket_impl_leaves_open() {
 }
 
 #[test]
+fn two_traits_of_one_name_in_two_modules_each_call_their_own_blanket_impl() {
+    let value = run_string(
+        r#"
+        mod shown {
+            pub trait View<S> { fn view(&self, state: &S) -> String; }
+            impl<S, T> View<S> for T where T: Fn(&S) -> i64 {
+                fn view(&self, state: &S) -> String { format!("shown {}", self(state)) }
+            }
+        }
+        mod counted {
+            pub trait View<S> { fn view(&self, state: &S) -> String; }
+            impl<S, T> View<S> for T where T: Fn(&S) -> i64 {
+                fn view(&self, state: &S) -> String { format!("counted {}", self(state) * 10) }
+            }
+            pub fn through(view: impl View<i64>) -> String { view.view(&3) }
+        }
+        fn double(n: &i64) -> i64 { n * 2 }
+        fn first() -> String { use shown::View; double.view(&1) }
+        fn second() -> String { use counted::View; double.view(&2) }
+        pub fn run() -> String {
+            format!("{} {} {}", first(), second(), counted::through(double))
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "shown 2 counted 40 counted 60");
+}
+
+#[test]
 fn a_unit_pattern_parameter_and_a_trait_after_an_impl_fn_type_parse() {
     let value = run_string(
         r#"

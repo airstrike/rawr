@@ -2159,6 +2159,29 @@ impl Models {
         })
     }
 
+    /// Whether this source's imports put the trait `trait_name` in scope: a
+    /// crate trait, known by its path (`is_native_trait`), by an import of
+    /// its last segment that binds that path, so `use crate::ViewFn;`
+    /// leaves `widgets::ViewFn` out; another by its name.
+    pub(super) fn trait_imported(&self, trait_name: &str) -> bool {
+        if !resolved::is_native_trait(trait_name) {
+            return self.import(trait_name).is_some();
+        }
+        let last = trait_name.rsplit("::").next().unwrap_or(trait_name);
+        self.import(last).is_some_and(|binding| {
+            binding.qualified.as_str() == trait_name
+                || self.host.canonical_str(&binding.qualified)
+                    == self.host.canonical_str(trait_name)
+        })
+    }
+
+    /// The identity of the crate trait at `path`, as its header gives it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn trait_identity(&self, path: &str) -> Option<[u8; 32]> {
+        let path = rawr_runtime::host::path::Path::parse(path).ok()?;
+        Some(self.host.trait_header(&path)?.identity())
+    }
+
     /// The binding a `name!` call reads: the module's import of `name` in
     /// the macro namespace beside an item of that name, else its import.
     pub(super) fn macro_import(&self, name: &str) -> Option<&rawr_resolve::item::Binding> {

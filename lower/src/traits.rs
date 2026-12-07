@@ -1176,9 +1176,13 @@ impl<'a> Parser<'a> {
         // `use` that binds it puts it in scope, or the impl the call is in.
         // Elsewhere the probe passes it by, and `grid.update(message)` is
         // the inherent function, as game_of_life's is.
+        // A crate trait is known by its path, as rustc identifies a trait:
+        // a module's `use` of its root's `ViewFn` leaves its own
+        // `widgets::ViewFn` out of scope, though both are `ViewFn`.
         let Some((_, declared)) = self.models.traits.get(trait_name.as_str()) else {
-            return self.models.import(trait_name).is_some()
-                || self.impl_trait.as_ref() == Some(trait_name);
+            return self.models.trait_imported(trait_name)
+                || self.impl_trait.as_ref() == Some(trait_name)
+                || self.param_env_names(trait_name);
         };
         if self.models.runs(trait_name.as_str()) || declared.std.is_some() {
             return true;
@@ -1195,6 +1199,35 @@ impl<'a> Parser<'a> {
                 provider == trait_name || supertraits(&self.models, provider).contains(trait_name)
             });
         implemented || self.models.crate_trait_in_scope(trait_name)
+    }
+
+    /// Whether a bound of this instance's param-env names the crate trait
+    /// `trait_name`, by its path: a where-clause puts its trait's methods
+    /// in scope for the bounded parameter, as rustc's probe finds `update`
+    /// of `update: impl crate::UpdateFn<S, M>` in a module that imports no
+    /// `UpdateFn`.
+    #[cfg(feature = "rust-import")]
+    fn param_env_names(&self, trait_name: &str) -> bool {
+        let Some(identity) = self.models.trait_identity(trait_name) else {
+            return false;
+        };
+        self.param_env().is_some_and(|bounds| {
+            bounds.iter().any(|(_, bound)| {
+                bound
+                    .opaque_trait()
+                    .and_then(|path| self.models.trait_identity(path))
+                    == Some(identity)
+            })
+        })
+    }
+
+    #[cfg(not(feature = "rust-import"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "a param-env holds crate traits only with rust-import"
+    )]
+    const fn param_env_names(&self, _trait_name: &str) -> bool {
+        false
     }
 
     /// rustc's E0599 for `value.member(..)` on `receiver`, of `owner`, where
