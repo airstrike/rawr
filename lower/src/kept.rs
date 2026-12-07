@@ -517,6 +517,12 @@ impl Kept {
         Ok(moved)
     }
 
+    /// Whether `other`, kept under the same key, is a lowering of the same
+    /// reads, which this one replaces.
+    fn same(&self, other: &Self) -> bool {
+        self.looked == other.looked && self.reached == other.reached
+    }
+
     /// A copy of it without what the compile parsed of its text, which no
     /// file holds.
     fn copied(&self) -> Self {
@@ -700,6 +706,14 @@ struct Scanned {
 }
 
 impl Scanned {
+    /// Whether `other`, kept under the same key, is a reading of the same
+    /// reads, which this one replaces.
+    fn same(&self, other: &Self) -> bool {
+        self.stamp == other.stamp
+            && self.instances == other.instances
+            && self.looked == other.looked
+    }
+
     /// This reading where its body now is, on `lines`, read against
     /// `engine` for a compile against `carrier`: each place it holds of
     /// the body moved by as many lines as the body (D1167.2). `Err` says
@@ -767,6 +781,28 @@ struct Storing<'s> {
 /// A source's readings a save hands its disk's thread to write
 /// (`Readings::succeeded`), stored as [`Storing`] stores them.
 struct Keeping(Vec<([u8; 32], Scanned)>);
+
+impl Keeping {
+    /// These readings, and each of `held`, what the source's file holds,
+    /// that none of these is (`Scanned::same`): a file keeps what every
+    /// runner and round kept of its source, each valid by its key and
+    /// reads, and retired only by a reading made again in its place, never
+    /// by its age, so a later runner's round finds the reading an earlier
+    /// runner's same round kept after a later round wrote the file (#2698).
+    fn joined(mut self, held: Option<Stored>) -> Self {
+        let held = held.and_then(Stored::readings).unwrap_or_default();
+        for (key, scanned) in held {
+            if !self
+                .0
+                .iter()
+                .any(|(kept, keeping)| *kept == key && keeping.same(&scanned))
+            {
+                self.0.push((key, scanned));
+            }
+        }
+        self
+    }
+}
 
 impl serde::Serialize for Keeping {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -1047,8 +1083,8 @@ struct Loaded {
     read: BTreeSet<(Box<str>, Held)>,
     /// Reveal's readings, by their keys.
     readings: BTreeMap<[u8; 32], Vec<Scanned>>,
-    /// The bodies' lowerings, by their keys.
-    bodies: Bodies,
+    /// The bodies' lowerings, by their keys, each key's read otherwise.
+    bodies: BTreeMap<[u8; 32], Vec<(Box<str>, Kept)>>,
 }
 
 /// What a source's file a runner reads once holds (`Loaded::read`).
@@ -1470,7 +1506,12 @@ impl<'e> Readings<'e> {
                 kind: disk::Kind::Readings,
                 key: &EACH_KEYED,
             };
-            disk.write_later(self.engine, entry, Keeping(readings.collect()));
+            disk.join_later(
+                self.engine,
+                entry,
+                Keeping(readings.collect()),
+                Keeping::joined,
+            );
         }
     }
 }
@@ -2206,52 +2247,84 @@ impl<'e> Session<'e> {
     /// admitted each adapter it calls (`Session::reuse`).
     pub(super) fn reuse_body(&mut self, key: &BodyKey, models: &Models) -> Option<&Kept> {
         self.load_bodies(&key.source);
-        let earlier = self
+        // What this runner kept of it in memory first, then each of what
+        // its runners kept of it on disk under the same key, each read
+        // otherwise (#2698).
+        let mut candidates = self
             .earlier_bodies
             .remove(&key.digest)
-            .or_else(|| self.lowerings.loaded.bodies.remove(&key.digest))
-            .map(|(_, kept)| kept);
-        let rebase = earlier
-            .as_ref()
-            .and_then(|kept| kept.origins.onto(&self.identities, None));
-        let input = match &earlier {
-            None => self
-                .lowerings
-                .body_parts
-                .get(&key.identity)
-                .and_then(|kept| kept.first_difference(&key.parts))
-                .map_or_else(
-                    || "nothing kept of it".to_owned(),
-                    |input| input.to_string(),
-                ),
-            Some(kept) if !self.holds(&kept.looked) => "an instance its calls look up".to_owned(),
-            Some(kept) if let Some(changed) = self.changed(key.site, &kept.reached) => changed,
-            Some(kept) if !kept.outside.holds(models) => kept.outside.changed(models).to_owned(),
-            Some(kept) if !kept.admitted(&models.host) => {
-                "an adapter or application the runner lacks".to_owned()
-            }
-            Some(_) if rebase.is_none() => "the place of a source its code writes".to_owned(),
-            Some(_) => String::new(),
-        };
+            .into_iter()
+            .chain(
+                self.lowerings
+                    .loaded
+                    .bodies
+                    .remove(&key.digest)
+                    .into_iter()
+                    .flatten(),
+            )
+            .map(|(_, kept)| kept)
+            .collect::<Vec<_>>();
         if rawr_resolve::miss::verbose() {
             self.body_parts
                 .insert(key.identity.clone(), key.parts.clone());
         }
-        // A body a save moved by whole lines is read where it now is.
-        let (earlier, input) = match earlier {
-            Some(kept) if input.is_empty() && kept.lines != key.lines => {
-                match key
-                    .lines
+        let mut first_input = None;
+        let mut chosen = None;
+        while !candidates.is_empty() {
+            let kept = candidates.remove(0);
+            let rebase = kept.origins.onto(&self.identities, None);
+            let input = self.body_input(key, &kept, models, rebase.is_some());
+            // A body a save moved by whole lines is read where it now is.
+            let found = if !input.is_empty() {
+                Err(input)
+            } else if kept.lines == key.lines {
+                Ok(None)
+            } else {
+                key.lines
                     .ok_or("where it is")
                     .and_then(|lines| kept.moved((self.engine, self.lowerings.carrier), lines))
-                {
-                    Ok(moved) => (Some(moved), input),
-                    Err(input) => (None, input.to_owned()),
+                    .map(Some)
+                    .map_err(str::to_owned)
+            };
+            match found {
+                Ok(moved) => {
+                    chosen = Some((moved.unwrap_or(kept), rebase));
+                    break;
+                }
+                Err(input) => {
+                    first_input.get_or_insert(input);
+                    self.lowerings
+                        .loaded
+                        .bodies
+                        .entry(key.digest)
+                        .or_default()
+                        .push((key.source.clone(), kept));
                 }
             }
-            earlier => (earlier, input),
-        };
-        let Some(mut kept) = earlier.filter(|_| input.is_empty()) else {
+        }
+        // What isn't taken stays to be found under its key again.
+        if !candidates.is_empty() {
+            let left = candidates
+                .into_iter()
+                .map(|kept| (key.source.clone(), kept));
+            self.lowerings
+                .loaded
+                .bodies
+                .entry(key.digest)
+                .or_default()
+                .extend(left);
+        }
+        let Some((mut kept, rebase)) = chosen else {
+            let input = first_input.unwrap_or_else(|| {
+                self.lowerings
+                    .body_parts
+                    .get(&key.identity)
+                    .and_then(|kept| kept.first_difference(&key.parts))
+                    .map_or_else(
+                        || "nothing kept of it".to_owned(),
+                        |input| input.to_string(),
+                    )
+            });
             self.body_misses.missed(&input, &key.identity);
             return None;
         };
@@ -2266,6 +2339,25 @@ impl<'e> Session<'e> {
             .entry(key.digest)
             .or_insert((key.source.clone(), kept));
         Some(kept)
+    }
+
+    /// What `kept`, a body's lowering under `key`, reads otherwise now,
+    /// whose ids `rebases` to this compile's: empty when it reads each as
+    /// it did.
+    fn body_input(&self, key: &BodyKey, kept: &Kept, models: &Models, rebases: bool) -> String {
+        if !self.holds(&kept.looked) {
+            "an instance its calls look up".to_owned()
+        } else if let Some(changed) = self.changed(key.site, &kept.reached) {
+            changed
+        } else if !kept.outside.holds(models) {
+            kept.outside.changed(models).to_owned()
+        } else if !kept.admitted(&models.host) {
+            "an adapter or application the runner lacks".to_owned()
+        } else if !rebases {
+            "the place of a source its code writes".to_owned()
+        } else {
+            String::new()
+        }
     }
 
     /// Read what the runner's disk holds of the bodies of the source
@@ -2291,7 +2383,8 @@ impl<'e> Session<'e> {
                 .loaded
                 .bodies
                 .entry(digest)
-                .or_insert_with(|| (identity.into(), kept));
+                .or_default()
+                .push((identity.into(), kept));
         }
     }
 
@@ -2382,7 +2475,25 @@ fn store_bodies(engine: &Engine, lowerings: &mut Lowerings, made: &BTreeSet<Box<
             kind: disk::Kind::Bodies,
             key: &EACH_KEYED,
         };
-        disk.write_later(engine, entry, bodies);
+        // Each body the file holds that none of these is (`Kept::same`),
+        // valid by its key and reads, stays, retired only by a lowering
+        // made again in its place, never by its age (#2698).
+        disk.join_later(
+            engine,
+            entry,
+            bodies,
+            |mut bodies, held: Option<Vec<([u8; 32], Kept)>>| {
+                for (digest, kept) in held.unwrap_or_default() {
+                    if !bodies
+                        .iter()
+                        .any(|(keeping, body)| *keeping == digest && body.same(&kept))
+                    {
+                        bodies.push((digest, kept));
+                    }
+                }
+                bodies
+            },
+        );
     }
 }
 
@@ -3684,6 +3795,146 @@ mod tests {
             reveal(&mut later, "later"),
             ["first"; 3],
             "the reading, the demand read and the selection are the earlier runner's"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A source's file of readings, demand reads and selections, and its
+    /// file of bodies' lowerings, keep what each round of each runner kept
+    /// of it (#2698): a later runner reuses what an earlier runner's first
+    /// round made of a program though a later round, at another program,
+    /// wrote the file since.
+    #[test]
+    fn a_later_runner_reuses_an_earlier_rounds_results_after_a_later_round_wrote_the_file() {
+        let directory =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+                .join(format!("rawr-kept-rounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let engine = rawr_runtime::Engine::new();
+        let runner = || {
+            let mut lowerings = super::Lowerings::new();
+            lowerings.store(super::Disk::new(directory.clone(), "a build"));
+            lowerings
+        };
+        // What one compile of `text` finds of `f`, `fresh` where it reads
+        // or lowers afresh: its reading's, demand read's and selection's
+        // templates, then its body's lowering.
+        let compile = |lowerings: &mut super::Lowerings, text: &str, fresh: &str| {
+            let program =
+                rawr_resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
+                    .unwrap();
+            let runtime =
+                rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+            let models = super::Models::new(
+                &program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
+            let (shell, definition) = program
+                .items()
+                .iter()
+                .find_map(|shell| match (&shell.key, &shell.kind) {
+                    (Some(key), rawr_resolve::item::Kind::Function(definition))
+                        if key.name() == "f" =>
+                    {
+                        Some((shell, definition))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let key = shell.key.as_ref().unwrap();
+            let body = crate::entry::Body::Function(shell, definition);
+            let node =
+                crate::demand::Node::new((&Default::default(), &models), key, &[], &[], [0; 32]);
+            let source = program.source().entry();
+            let mut found = Vec::new();
+            let mut readings = super::Readings::open(&engine, lowerings);
+            readings.begin(&program, &models);
+            for purpose in [
+                super::Purpose::Calls,
+                super::Purpose::Demand(&node),
+                super::Purpose::Selection,
+            ] {
+                let reading = super::Reading {
+                    program: &program,
+                    source,
+                    key,
+                    body: match purpose {
+                        super::Purpose::Demand(_) => None,
+                        _ => Some(body),
+                    },
+                    purpose,
+                };
+                let read = readings
+                    .read(
+                        reading,
+                        &models,
+                        &mut host::TestImportAllocation::default(),
+                        |_, _| {
+                            Ok(super::Found {
+                                templates: BTreeSet::from([key.renamed(fresh.into())]),
+                                ..super::Found::default()
+                            })
+                        },
+                    )
+                    .unwrap();
+                found.extend(read.templates.iter().map(|key| key.name().to_string()));
+            }
+            readings.succeeded();
+            drop(readings);
+            let mut session = super::Session::open(
+                &engine,
+                lowerings,
+                &program,
+                &models,
+                None,
+                rawr_runtime::OptimizationLevel::default(),
+            );
+            let part = session.key(super::Part::Bodies, source, &program, &[body]);
+            let body_key = session
+                .body_key(part, &[0; 32], body, "value.clone()", None)
+                .expect("a session that keeps lowerings keys each body");
+            let lowered = match session.reuse_body(&body_key, &models) {
+                Some(kept) => kept.lowered[0].source.clone(),
+                None => {
+                    let mut lowered =
+                        placed(rawr_runtime::Span::NONE, Vec::new()).lowered[0].clone();
+                    lowered.source = fresh.to_owned();
+                    session.keep_body(
+                        Some(body_key),
+                        &lowered,
+                        &[],
+                        &BTreeSet::new(),
+                        Outside::new(Vec::new(), Vec::new()),
+                    );
+                    fresh.to_owned()
+                }
+            };
+            drop(session);
+            found.push(lowered);
+            found
+        };
+        let first = "fn f<T: Clone>(value: T) -> T {\n    value.clone()\n}\nfn main() {}\n";
+        let grown = "fn f<T: Clone>(value: T) -> T {\n    value.clone()\n}\nfn main() {}\n\
+            struct Grown;\n";
+
+        let mut earlier = runner();
+        assert_eq!(compile(&mut earlier, first, "first"), ["first"; 4]);
+        assert_eq!(
+            compile(&mut earlier, grown, "second"),
+            ["second"; 4],
+            "the grown program's text outside f's body is another"
+        );
+        earlier.disk.as_mut().unwrap().settle();
+        drop(earlier);
+
+        let mut later = runner();
+        assert_eq!(
+            compile(&mut later, first, "later"),
+            ["first"; 4],
+            "the first round's results stay in the file the second round wrote"
         );
         let _ = std::fs::remove_dir_all(&directory);
     }

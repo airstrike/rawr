@@ -23,7 +23,10 @@
 //! lowered again reuses body by body (#2698). A runner reads each
 //! source's files the first time a compile reaches the source, whichever
 //! compile that is: a growth round's crate module finds what an earlier
-//! runner kept of it.
+//! runner kept of it. A source's file of readings and its file of bodies'
+//! lowerings keep what each round of each runner kept of the source, each
+//! entry valid by its key and reads and retired only by one made again in
+//! its place, never by its age (`Disk::join_later`).
 
 use rawr_runtime::stored::Known;
 use rawr_runtime::Engine;
@@ -136,13 +139,8 @@ impl Disk {
         engine: &Engine,
         entry: Entry<'_>,
     ) -> Option<T> {
-        let bytes = std::fs::read(self.path(entry)).ok()?;
-        let rest = bytes.strip_prefix(MAGIC.as_slice())?;
-        let rest = rest.strip_prefix(self.stamp.as_slice())?;
-        let rest = rest.strip_prefix(entry.key.as_slice())?;
-        self.known(engine)
-            .within(|| rmp_serde::from_slice(rest))
-            .ok()
+        let known = self.known(engine);
+        decoded(&self.stamp, entry.key, &known, &self.path(entry))
     }
 
     /// Write `value` as `entry`'s file. A value naming a type no read
@@ -174,6 +172,33 @@ impl Disk {
         let (directory, path) = (self.directory.clone(), self.path(entry));
         self.hand_off(Box::new(move || {
             encoded(&stamp, &key, &known, &value).write(&directory, &path);
+        }));
+    }
+
+    /// Write `value` as `entry`'s file off the compile, as `write_later`
+    /// does, joined with what the file holds then: `join` takes `value`
+    /// and what the file holds at the entry's key, when this build wrote
+    /// it and it decodes, and gives what the file holds from then on. The
+    /// file read and written in one job, after each write handed off
+    /// before it, so a file keeps what each earlier runner and round kept
+    /// in it unless `join` retires it (#2698).
+    pub(super) fn join_later<N, O>(
+        &mut self,
+        engine: &Engine,
+        entry: Entry<'_>,
+        value: N,
+        join: impl FnOnce(N, Option<O>) -> N + Send + 'static,
+    ) where
+        N: serde::Serialize + Send + 'static,
+        O: serde::de::DeserializeOwned,
+    {
+        let known = self.known(engine);
+        let (stamp, key) = (self.stamp, *entry.key);
+        let (directory, path) = (self.directory.clone(), self.path(entry));
+        self.hand_off(Box::new(move || {
+            let held = decoded::<O>(&stamp, &key, &known, &path);
+            let joined = join(value, held);
+            encoded(&stamp, &key, &known, &joined).write(&directory, &path);
         }));
     }
 
@@ -291,6 +316,21 @@ impl Drop for Writer {
             let _ = thread.join();
         }
     }
+}
+
+/// What the file at `path` holds, when the build `stamp` wrote it at
+/// `key` and it decodes, naming what `known` knows.
+fn decoded<T: serde::de::DeserializeOwned>(
+    stamp: &[u8; 32],
+    key: &[u8; 32],
+    known: &Known,
+    path: &Path,
+) -> Option<T> {
+    let bytes = std::fs::read(path).ok()?;
+    let rest = bytes.strip_prefix(MAGIC.as_slice())?;
+    let rest = rest.strip_prefix(stamp.as_slice())?;
+    let rest = rest.strip_prefix(key.as_slice())?;
+    known.within(|| rmp_serde::from_slice(rest)).ok()
 }
 
 /// A file's bytes: its header and the value it holds, or `None` for a
