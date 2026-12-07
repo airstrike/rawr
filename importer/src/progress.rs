@@ -653,6 +653,7 @@ pub(crate) fn runner_built(messages: &[u8], took: Duration) {
 
 /// With `RAWR_VERBOSE`, name the first entry where `stored` and `observed`
 /// differ, each as JSON, or the one only one side holds (D1167.4).
+#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub(crate) fn first_difference<T: PartialEq + serde::Serialize>(
     what: &str,
     stored: &[T],
