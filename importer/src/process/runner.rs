@@ -178,6 +178,10 @@ struct Inner<B> {
     manifest: Option<Manifest<Built, B>>,
     // The embedded carrier cannot change when ordinary hot metadata advances.
     resident_carrier: [u8; 32],
+    // The last snapshot this child received in a resident request, which the
+    // next one is sent as a delta against (D1152.1); `None` before one went,
+    // or once the child said it holds another.
+    resident_received: Option<rawr_import_model::supervisor::snapshot::Bytes>,
     route: Option<rawr_import_model::profile::activation::Route>,
     sequence: rawr_import_model::profile::message::Sequence,
     stdout: Option<thread::JoinHandle<std::io::Result<Box<[u8]>>>>,
@@ -513,6 +517,7 @@ impl<B> Manifest<Built, B> {
             key,
             epoch,
             resident_carrier: rawr_import_model::runner::manifest::carrier_identity(&compiled),
+            resident_received: None,
             manifest: Some(self),
             route: None,
             sequence: rawr_import_model::profile::message::Sequence::first(),

@@ -76,7 +76,13 @@ impl<B> Candidate<super::Admitted, B> {
                 ));
             }
             let observation = super::observation_payload(&started.identity(), observation)?;
-            Ok((attempt.encode(snapshot)?, observation, route))
+            // The child rebuilds a delta from the last snapshot it received
+            // and checks it against the request's digest (D1152.1).
+            let payload = match &inner.resident_received {
+                Some(base) => attempt.encode_delta(snapshot, base)?,
+                None => attempt.encode(snapshot)?,
+            };
+            Ok((payload, observation, route))
         })();
         let (payload, observation, route) = match payload {
             Ok(payload) => payload,
@@ -112,6 +118,10 @@ impl<B> Candidate<super::Admitted, B> {
             ),
         )
         .map_err(|error| super::terminal_owner_loss(inner, error))?;
+        // A child that answers with no compile, as one a delta's base didn't
+        // match does, holds no snapshot of this request's: the next goes
+        // whole.
+        inner.resident_received = received_after(response.tag(), snapshot);
         if response.tag() == Tag::ResidentPrepared {
             let evidence = attempt
                 .accept(response.payload(), &inner.resident_carrier)
@@ -329,5 +339,39 @@ mod tests {
         assert_eq!(&acknowledgement[..32], &[7; 32]);
         assert_eq!(acknowledgement[32], 1);
         worker.join().unwrap();
+    }
+}
+
+/// What the child holds as its last received snapshot after it answered a
+/// resident request for `snapshot` with `tag`: the snapshot, whether its
+/// compile succeeded or failed, unless it answered with no compile, as a
+/// child a delta's base didn't match does (D1152.1).
+fn received_after(
+    tag: Tag,
+    snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
+) -> Option<rawr_import_model::supervisor::snapshot::Bytes> {
+    (tag != Tag::ResidentMiss).then(|| snapshot.clone())
+}
+
+#[cfg(test)]
+mod received_tests {
+    use super::{received_after, Tag};
+    use rawr_import_model::supervisor::snapshot::Bytes;
+
+    /// A failed save's snapshot is what the child holds, so the next save
+    /// is a delta against it; a child that compiled nothing, as one a
+    /// delta's base didn't match, holds none, so the next goes whole.
+    #[test]
+    fn the_next_delta_names_what_the_child_received() {
+        let snapshot = Bytes::fixture(b"rawr.snapshot.entry/v4 failed save".to_vec().into());
+        for tag in [
+            Tag::ResidentPrepared,
+            Tag::ResidentDiagnostic,
+            Tag::ResidentRefused,
+        ] {
+            let received = received_after(tag, &snapshot).expect("the child holds it");
+            assert_eq!(received.digest(), snapshot.digest());
+        }
+        assert!(received_after(Tag::ResidentMiss, &snapshot).is_none());
     }
 }

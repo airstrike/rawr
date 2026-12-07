@@ -5729,6 +5729,44 @@ fn snapshot_bytes<'a>(input: &mut &'a [u8], limit: usize) -> std::io::Result<&'a
     Ok(value)
 }
 
+/// The last snapshot the parent sent in a resident request, whole, which
+/// its next request may send as a delta against (D1152.1).
+static RESIDENT_RECEIVED: std::sync::Mutex<Option<Box<[u8]>>> = std::sync::Mutex::new(None);
+
+/// A resident request's attempt and snapshot, the snapshot rebuilt from a
+/// delta against the last one received when it is one; `Ok(None)` when the
+/// delta names another base, which the parent answers by sending it whole.
+fn received_snapshot(
+    payload: &[u8],
+    identity: &[u8; 56],
+) -> std::io::Result<Option<(__rawr_package::import::resident::wire::Attempt, __rawr_package::snapshot::Snapshot)>> {
+    use __rawr_package::import::resident::wire::{Attempt, Error};
+    let mut received = RESIDENT_RECEIVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (attempt, input) = match Attempt::decode_against(payload, identity, received.as_deref()) {
+        Ok(decoded) => decoded,
+        Err(Error::Base) => {
+            *received = None;
+            if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
+                eprintln!("rawr runner: a save's delta names another snapshot than the last received; it is sent whole");
+            }
+            return Ok(None);
+        }
+        Err(error) => return Err(std::io::Error::other(error.to_string())),
+    };
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0")
+        && matches!(input, std::borrow::Cow::Owned(_))
+    {
+        eprintln!(
+            "rawr runner: a save patched its snapshot from a delta of {} of {} bytes",
+            payload.len(),
+            input.len(),
+        );
+    }
+    let snapshot = decode_snapshot(&input)?;
+    *received = Some(input.into_owned().into_boxed_slice());
+    Ok(Some((attempt, snapshot)))
+}
+
 fn decode_snapshot(mut input: &[u8]) -> std::io::Result<__rawr_package::snapshot::Snapshot> {
     let domain = b"rawr.snapshot.entry/v4";
     if !input.starts_with(domain) { return Err(std::io::Error::other("snapshot entry")); }
@@ -7082,10 +7120,13 @@ fn serve_hot(
         }
         37 if pending.is_none() && hot.begun.as_ref().is_some_and(|begun| begun.observed) => {
             let begun = hot.begun.take().ok_or_else(|| std::io::Error::other("missing original resident request"))?;
-            let decoded = __rawr_package::import::resident::wire::Attempt::decode(payload, &begun.identity)
-                .map_err(|error| std::io::Error::other(error.to_string()));
-            let (attempt, input) = decoded?;
-            let snapshot = decode_snapshot(input)?;
+            let Some((attempt, snapshot)) = received_snapshot(payload, &begun.identity)? else {
+                // A delta against another snapshot than the last received:
+                // no compile, and the parent sends the next whole.
+                let header = payload.get(..100).ok_or_else(|| std::io::Error::other("resident request header"))?;
+                resident_response(stream, header, 39, "")?;
+                return Ok(true);
+            };
             let nonce: [u8; 16] = begun.identity[32..48].try_into()
                 .map_err(|_| std::io::Error::other("resident transition nonce"))?;
             send_progress(stream, key, &nonce, 3, 1, 1)?;
@@ -8226,11 +8267,17 @@ fn live_protocol(
                 && begun.as_ref().is_some_and(|(_, _, observed)| *observed) => {
                 let (identity, installation, _) = begun.take()
                     .ok_or_else(|| std::io::Error::other("missing original resident request"))?;
-                let decoded = __rawr_package::import::resident::wire::Attempt::decode(
-                    &payload, &identity,
-                ).map_err(|error| std::io::Error::other(error.to_string()));
-                let (attempt, input) = decoded?;
-                let snapshot = decode_snapshot(input)?;
+                let Some((attempt, snapshot)) = received_snapshot(&payload, &identity)? else {
+                    // A delta against another snapshot than the last
+                    // received: no compile, and the parent sends the next
+                    // whole. It consumes the begun request.
+                    transport.cancel_install(installation)
+                        .map_err(|error| std::io::Error::other(error.to_string()))?;
+                    let header = payload.get(..100)
+                        .ok_or_else(|| std::io::Error::other("resident request header"))?;
+                    resident_response(&mut stream, header, 39, "")?;
+                    continue;
+                };
                 let nonce: [u8; 16] = identity[32..48].try_into()
                     .map_err(|_| std::io::Error::other("resident transition nonce"))?;
                 let mut ordinal = 0_u8;
@@ -33056,9 +33103,7 @@ mod tests {
             .0;
         for operation in [
             "begun.take()",
-            "wire::Attempt::decode(",
-            "&payload, &identity",
-            "decode_snapshot(input)?",
+            "received_snapshot(&payload, &identity)?",
             "send_progress(&mut stream, &key, &nonce, 3, ordinal, stage)",
             "compiled.into_parts()",
             "receipt: compiled.advance_receipt(receipt)",
@@ -33111,8 +33156,7 @@ mod tests {
             .0;
         for operation in [
             "hot.begun.take()",
-            "wire::Attempt::decode(payload, &begun.identity)",
-            "decode_snapshot(input)?",
+            "received_snapshot(payload, &begun.identity)?",
             "attempt.compiled(carrier, coverage, semantic)",
             "send_frame(stream, 38, compiled.encode())",
             "attempt.response_header()",

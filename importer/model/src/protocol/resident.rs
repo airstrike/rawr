@@ -6,7 +6,11 @@
 
 use sha2::{Digest as _, Sha256};
 
-const VERSION: u32 = 1;
+// 2: a request's snapshot may be a delta against the last one the child
+// received (`Attempt::encode_delta`).
+const VERSION: u32 = 2;
+/// What a delta's body begins with, which no full snapshot frame does.
+const DELTA: &[u8] = b"rawr.snapshot.delta/v1";
 const HEADER: usize = 100;
 const EVIDENCE: usize = HEADER + 32 + 32 + 1 + 32;
 
@@ -35,6 +39,10 @@ pub enum Error {
     Carrier,
     #[error("resident transport allocation failed")]
     Allocation,
+    /// A delta names another base than the last snapshot the child
+    /// received: the owner sends the whole snapshot again.
+    #[error("resident snapshot delta names another base than the child's")]
+    Base,
 }
 
 impl Attempt {
@@ -91,13 +99,99 @@ impl Attempt {
         Ok(payload)
     }
 
-    /// Decode against the exact original HotBegin retained by the child. The
-    /// returned snapshot still requires the normal bounded package decoder.
-    pub fn decode<'a>(payload: &'a [u8], original: &[u8; 56]) -> Result<(Self, &'a [u8]), Error> {
+    /// Encode with the snapshot as a delta against `base`, the last one the
+    /// child received: the bytes the two share at their start and end are
+    /// named by length, and only those between go (D1152.1). The whole
+    /// snapshot goes when the delta saves nothing.
+    pub fn encode_delta(
+        &self,
+        snapshot: &crate::supervisor::snapshot::Bytes,
+        base: &crate::supervisor::snapshot::Bytes,
+    ) -> Result<Vec<u8>, Error> {
+        if self.header[68..] != *snapshot.digest() {
+            return Err(Error::Snapshot);
+        }
+        let (next, base_bytes) = (snapshot.framed(), base.framed());
+        let prefix = next
+            .iter()
+            .zip(base_bytes)
+            .take_while(|(left, right)| left == right)
+            .count();
+        let suffix = next[prefix..]
+            .iter()
+            .rev()
+            .zip(base_bytes[prefix..].iter().rev())
+            .take_while(|(left, right)| left == right)
+            .count();
+        let middle = &next[prefix..next.len() - suffix];
+        let length = DELTA.len() + 32 + 16 + middle.len();
+        if length >= next.len() {
+            return self.encode(snapshot);
+        }
+        let mut payload = Vec::new();
+        payload
+            .try_reserve_exact(HEADER + length)
+            .map_err(|_| Error::Allocation)?;
+        payload.extend_from_slice(&self.header);
+        payload.extend_from_slice(DELTA);
+        payload.extend_from_slice(base.digest());
+        payload.extend_from_slice(&(prefix as u64).to_le_bytes());
+        payload.extend_from_slice(&(suffix as u64).to_le_bytes());
+        payload.extend_from_slice(middle);
+        Ok(payload)
+    }
+
+    /// [`Self::decode`] a request whose snapshot may be a delta against
+    /// `received`, the last snapshot the child received: the whole snapshot,
+    /// rebuilt from it and checked against the request's digest. A delta
+    /// against any other base, or none, is [`Error::Base`].
+    pub fn decode_against<'a>(
+        payload: &'a [u8],
+        original: &[u8; 56],
+        received: Option<&[u8]>,
+    ) -> Result<(Self, std::borrow::Cow<'a, [u8]>), Error> {
+        let (header, body) = Self::framing(payload, original)?;
+        let Some(delta) = body.strip_prefix(DELTA) else {
+            return Self::decode(payload, original)
+                .map(|(attempt, snapshot)| (attempt, std::borrow::Cow::Borrowed(snapshot)));
+        };
+        let (base, delta) = delta.split_first_chunk::<32>().ok_or(Error::Framing)?;
+        let (prefix, delta) = delta.split_first_chunk::<8>().ok_or(Error::Framing)?;
+        let (suffix, middle) = delta.split_first_chunk::<8>().ok_or(Error::Framing)?;
+        let received = received
+            .filter(|received| <[u8; 32]>::from(Sha256::digest(received)) == *base)
+            .ok_or(Error::Base)?;
+        let prefix = usize::try_from(u64::from_le_bytes(*prefix)).map_err(|_| Error::Framing)?;
+        let suffix = usize::try_from(u64::from_le_bytes(*suffix)).map_err(|_| Error::Framing)?;
+        if prefix
+            .checked_add(suffix)
+            .is_none_or(|kept| kept > received.len())
+        {
+            return Err(Error::Framing);
+        }
+        let mut snapshot = Vec::new();
+        snapshot
+            .try_reserve_exact(prefix + middle.len() + suffix)
+            .map_err(|_| Error::Allocation)?;
+        snapshot.extend_from_slice(&received[..prefix]);
+        snapshot.extend_from_slice(middle);
+        snapshot.extend_from_slice(&received[received.len() - suffix..]);
+        if snapshot.is_empty() || header[68..] != <[u8; 32]>::from(Sha256::digest(&snapshot)) {
+            return Err(Error::Snapshot);
+        }
+        Ok((Self { header: *header }, std::borrow::Cow::Owned(snapshot)))
+    }
+
+    /// The header and body of `payload`, a request for the HotBegin
+    /// `original`.
+    fn framing<'a>(
+        payload: &'a [u8],
+        original: &[u8; 56],
+    ) -> Result<(&'a [u8; HEADER], &'a [u8]), Error> {
         if payload.len() > super::FRAME_BYTES - 5 {
             return Err(Error::Framing);
         }
-        let (header, snapshot) = payload
+        let (header, body) = payload
             .split_first_chunk::<HEADER>()
             .ok_or(Error::Framing)?;
         if header[..4] != VERSION.to_le_bytes() {
@@ -106,6 +200,13 @@ impl Attempt {
         if header[4..60] != *original || header[60..68] == [0; 8] || original[48..] == [0; 8] {
             return Err(Error::Attempt);
         }
+        Ok((header, body))
+    }
+
+    /// Decode against the exact original HotBegin retained by the child. The
+    /// returned snapshot still requires the normal bounded package decoder.
+    pub fn decode<'a>(payload: &'a [u8], original: &[u8; 56]) -> Result<(Self, &'a [u8]), Error> {
+        let (header, snapshot) = Self::framing(payload, original)?;
         if snapshot.is_empty() || header[68..] != <[u8; 32]>::from(Sha256::digest(snapshot)) {
             return Err(Error::Snapshot);
         }
@@ -215,6 +316,57 @@ mod tests {
         ));
     }
 
+    /// A snapshot sent as a delta against the last one the child received
+    /// rebuilds byte for byte there and is checked against its request; a
+    /// delta against another base, or none, is refused, so the owner sends
+    /// the whole snapshot (D1152.1).
+    #[test]
+    fn a_delta_rebuilds_its_snapshot_only_on_the_base_it_names() {
+        use crate::supervisor::snapshot::Bytes;
+        let frame = |source: &[u8]| {
+            let mut framed = b"rawr.snapshot.entry/v4".to_vec();
+            framed.extend_from_slice(&[0x11; 4096]);
+            framed.extend_from_slice(source);
+            framed.extend_from_slice(&[0x22; 4096]);
+            Bytes::fixture(framed.into_boxed_slice())
+        };
+        let base = frame(b"fn view() { text(\"a\") }");
+        let next = frame(b"fn view() { container(text(\"a\")) }");
+        let mut identity = [7; 56];
+        identity[48..].copy_from_slice(&1_u64.to_le_bytes());
+        let attempt = Attempt::header(identity, 2, next.digest());
+        let original = attempt.header[4..60].try_into().unwrap();
+        let payload = attempt.encode_delta(&next, &base).unwrap();
+        assert!(
+            payload.len() < HEADER + next.framed().len() / 4,
+            "only the change goes"
+        );
+        let (_, rebuilt) =
+            Attempt::decode_against(&payload, original, Some(base.framed())).unwrap();
+        assert_eq!(&*rebuilt, next.framed());
+        // The child received another snapshot since, as after a failed
+        // save the owner didn't follow, or it is a new child.
+        let other = frame(b"fn view() { row![] }");
+        for received in [Some(other.framed()), None] {
+            assert!(matches!(
+                Attempt::decode_against(&payload, original, received),
+                Err(Error::Base)
+            ));
+        }
+        // A whole snapshot still decodes against any base.
+        let whole = attempt.encode(&next).unwrap();
+        let (_, decoded) = Attempt::decode_against(&whole, original, None).unwrap();
+        assert_eq!(&*decoded, next.framed());
+        // A delta that rebuilds other bytes than its request's is refused.
+        let mut tampered = payload;
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert!(matches!(
+            Attempt::decode_against(&tampered, original, Some(base.framed())),
+            Err(Error::Snapshot)
+        ));
+    }
+
     #[test]
     fn every_identity_input_changes_the_generation_key() {
         let original = attempt().compiled([1; 32], [2; 32], Some([3; 32]));
@@ -240,7 +392,7 @@ mod tests {
         for length in 0..HEADER {
             assert!(Attempt::decode(&payload[..length], original).is_err());
         }
-        payload[0] = 2;
+        payload[0] = 3;
         assert!(matches!(
             Attempt::decode(&payload, original),
             Err(Error::Version)

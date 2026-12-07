@@ -194,6 +194,14 @@ impl Bytes {
         Ok(Some(next))
     }
 
+    /// Frames `framed` with the digest they hash to, for a test.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn fixture(framed: Box<[u8]>) -> Self {
+        let digest = Sha256::digest(&framed).into();
+        Self { framed, digest }
+    }
+
     pub fn matches(&self, expected: crate::surface::Snapshot) -> bool {
         self.digest == *expected.as_bytes()
     }

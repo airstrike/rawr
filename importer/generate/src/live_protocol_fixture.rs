@@ -259,6 +259,19 @@ fn compile_live(
     }
     Ok(Some(__rawr_package::reload::Candidate(0)))
 }
+fn received_snapshot(
+    payload: &[u8],
+    identity: &[u8; 56],
+) -> std::io::Result<
+    Option<(
+        __rawr_package::import::resident::wire::Attempt,
+        __rawr_package::snapshot::Snapshot,
+    )>,
+> {
+    let (attempt, input) =
+        __rawr_package::import::resident::wire::Attempt::decode(payload, identity)?;
+    Ok(Some((attempt, decode_snapshot(input)?)))
+}
 fn decode_snapshot(bytes: &[u8]) -> std::io::Result<__rawr_package::snapshot::Snapshot> {
     match bytes {
         [scenario] => Ok(__rawr_package::snapshot::Snapshot(*scenario)),
