@@ -660,6 +660,41 @@ fn a_module_implementing_a_runtime_std_trait_keeps_what_each_other_source_reads(
     }
 }
 
+/// A method a save adds to an inherent impl changes what only its own
+/// source's results read: each function of an inherent impl is a
+/// declaration of its own, which a call reaches by its name, so the
+/// reader, which calls `ticks` of the same impl, and the root, which calls
+/// `new` and `tick`, keep theirs. A runner that keeps its lowerings and
+/// readings across it finds and lowers what a fresh one does (#2698).
+#[test]
+fn a_method_added_to_an_impl_keeps_what_the_callers_of_its_others_read() {
+    let saved = SCREEN.replace(
+        "pub fn ticks(&self) -> i64 { self.ticks }\n",
+        "pub fn ticks(&self) -> i64 { self.ticks }\n\
+         pub fn reset(&mut self) { self.ticks = 0; }\n",
+    );
+    assert_ne!(saved, SCREEN);
+    let changed = keys(&snapshot(SCREEN)).changed(&keys(&snapshot(&saved)));
+    assert_eq!(
+        changed.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["/reveal-fixture/src/screen.rs"],
+        "{changed:#?}"
+    );
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    let mut cache = crate::import::resident::Cache::new();
+    for snapshot in [snapshot(SCREEN), snapshot(&saved), snapshot(SCREEN)] {
+        assert_eq!(
+            revealed(&engine, Some(&mut kept), &snapshot),
+            revealed(&compiler(), None, &snapshot)
+        );
+        assert_eq!(
+            lowered(&engine, Some(&mut cache), &snapshot),
+            lowered(&compiler(), None, &snapshot)
+        );
+    }
+}
+
 /// A body edit changes what only its own source's results read: each
 /// other source keeps its lowering's, its readings' and its demand reads'
 /// keys (D1167.2, #2698).

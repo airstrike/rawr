@@ -1420,9 +1420,39 @@ impl<'p> Declarations<'p> {
             mut disk,
         } = digesting;
         let items = declarations(program, tables).collect::<Vec<_>>();
-        // What the program holds of each item beside its shell: its type,
-        // the methods its impl or trait declares, its instances.
-        let mut held = vec![Vec::<Held<'p>>::new(); items.len()];
+        // Each function of an inherent impl is a declaration of its own,
+        // after the others, which its name reaches: a call names the
+        // function it calls, as no operator or loop calls an inherent
+        // one, so a round that adds a method to `impl Container` keeps
+        // what reaches only the others (#2698). A trait impl's functions
+        // stay its own, which code calls without their names.
+        let members = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shell)| match &shell.kind {
+                item::Kind::Impl(implementation) if implementation.trait_.is_none() => {
+                    Some((index, implementation))
+                }
+                _ => None,
+            })
+            .flat_map(|(index, implementation)| {
+                implementation
+                    .functions
+                    .iter()
+                    .map(move |function| (index, whole(function), function))
+            })
+            .collect::<Vec<_>>();
+        let mut members_of = HashMap::<usize, Vec<(Span, usize)>>::new();
+        for (member, (index, span, _)) in members.iter().enumerate() {
+            members_of
+                .entry(*index)
+                .or_default()
+                .push((*span, items.len() + member));
+        }
+        // What the program holds of each item beside its shell, and of
+        // each function of an inherent impl after them: its type, the
+        // methods its impl or trait declares, its instances.
+        let mut held = vec![Vec::<Held<'p>>::new(); items.len() + members.len()];
         let mut unheld = Vec::<Held<'p>>::new();
         let by_id = items
             .iter()
@@ -1478,6 +1508,18 @@ impl<'p> Declarations<'p> {
                         ))
                         .copied()
                 });
+            // An inherent impl's function's, its own.
+            let found = found.map(|index| {
+                let at = definition.name_span().start();
+                members_of
+                    .get(&index)
+                    .and_then(|members| {
+                        members
+                            .iter()
+                            .find(|(span, _)| span.start() <= at && at < span.end())
+                    })
+                    .map_or(index, |(_, member)| *member)
+            });
             match found {
                 Some(index) => {
                     by_key.entry(definition.key()).or_insert(index);
@@ -1607,6 +1649,16 @@ impl<'p> Declarations<'p> {
                 declaring[number].push((std_traits + offset, Declared::Any));
             }
         }
+        // Each function of an inherent impl, after them: by its name, which
+        // a call writes in any module.
+        let functions = std_traits + program.std_traits().len();
+        for (offset, (_, _, function)) in members.iter().enumerate() {
+            let number = *names.entry(function.name.text.as_str()).or_insert_with(|| {
+                declaring.push(Vec::new());
+                declaring.len() - 1
+            });
+            declaring[number].push((functions + offset, Declared::Any));
+        }
         let declares = scopes.declares(&names);
         let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
@@ -1622,11 +1674,19 @@ impl<'p> Declarations<'p> {
                 let places = outline
                     .map(|outline| outline.places.between(shell.span.start(), shell.span.end()));
                 let lowering = digest(places.as_ref(), |written| {
-                    let kind = outlined(&shell.kind);
+                    let kind = header(&shell.kind);
+                    // An inherent impl's text is its header's, its
+                    // functions' their own.
+                    let span = match &kind {
+                        item::Kind::Impl(implementation) if implementation.trait_.is_none() => {
+                            implementation.header.span
+                        }
+                        _ => shell.span,
+                    };
                     write!(
                         written,
-                        "{identity}|{:?}|{:?}|{:?}|{kind:?}|",
-                        shell.key, shell.span, shell.facades,
+                        "{identity}|{:?}|{span:?}|{:?}|{kind:?}|",
+                        shell.key, shell.facades,
                     )?;
                     write_held(held, tables, written)
                 })?;
@@ -1647,11 +1707,18 @@ impl<'p> Declarations<'p> {
                 Some(key) => digests.get_or_make(engine, disk.as_deref_mut(), &key, make),
                 None => make(),
             }?;
+            // An inherent impl's functions write their own names.
+            let own = members_of
+                .get(&index)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|(span, _)| *span)
+                .collect::<Vec<_>>();
             let writes = scopes.writes(
                 shell.source,
                 outline
                     .into_iter()
-                    .flat_map(|outline| outline.identifiers(shell.span)),
+                    .flat_map(|outline| outline.identifiers_but(shell.span, &own)),
                 &names,
             );
             if unnamed[index] {
@@ -1765,6 +1832,65 @@ impl<'p> Declarations<'p> {
                 writes,
             });
         }
+        for (offset, (index, span, function)) in members.iter().enumerate() {
+            let shell = items[*index];
+            let held = &held[items.len() + offset];
+            let outline = outlines.sources.get(shell.source.index());
+            let identity = program.source().identity_at(shell.source);
+            let impl_kind = header(&shell.kind);
+            let function = outlined_function(function);
+            // As an item's: its own places, its impl's header and what the
+            // program holds of it.
+            let make = || {
+                let places =
+                    outline.map(|outline| outline.places.between(span.start(), span.end()));
+                digest(places.as_ref(), |written| {
+                    write!(
+                        written,
+                        "{identity}|{:?}|{impl_kind:?}|{function:?}|",
+                        shell.key
+                    )?;
+                    write_held(held, tables, written)
+                })
+                .map(Digest::plain)
+            };
+            let key = outline.and_then(|outline| {
+                let mut written = Written(Sha256::new());
+                written.0.update(b"rawr.lowering.member/v1");
+                framed(&mut written.0, identity);
+                written.0.update(outline.key);
+                let held = held
+                    .iter()
+                    .map(|held| (held, held.instanced(tables)))
+                    .collect::<Vec<_>>();
+                rawr_runtime::stored::digesting(|| {
+                    rmp_serde::encode::write(
+                        &mut written,
+                        &(&shell.key, span, &impl_kind, &function, &held),
+                    )
+                })
+                .ok()?;
+                Some(<[u8; 32]>::from(written.0.finalize()))
+            });
+            let found = match key {
+                Some(key) => digests.get_or_make(engine, disk.as_deref_mut(), &key, make),
+                None => make(),
+            }?;
+            let writes = scopes.writes(
+                shell.source,
+                outline
+                    .into_iter()
+                    .flat_map(|outline| outline.identifiers(*span)),
+                &names,
+            );
+            declarations.push(Declaration {
+                digest: found,
+                label: format!("`{}` in {identity}", function.name.text).into(),
+                source: Some(shell.source),
+                std_trait: false,
+                writes,
+            });
+        }
         everywhere.0.update(digest(None, |written| {
             write_held(&unheld, tables, written)
         })?);
@@ -1862,7 +1988,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v5");
+        written.0.update(b"rawr.lowering.walks/v6");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -2378,7 +2504,7 @@ impl Item<'_> {
     fn key(self, instances: &instances::Instances) -> Option<[u8; 32]> {
         let outline = self.outline?;
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.item/v3");
+        written.0.update(b"rawr.lowering.item/v4");
         framed(&mut written.0, self.identity);
         written.0.update(outline);
         let shell = self.shell;
@@ -2486,17 +2612,6 @@ struct Scoped {
 /// whose body is in its module's text, with the names each writes of
 /// `outlines`.
 fn scoped(program: &Program, opened: &HashSet<source::Id>, outlines: &Outlines) -> Vec<Scoped> {
-    // A function whole: its attributes and signature through its body.
-    let whole = |function: &item::Function| {
-        let end = if function.body.span.is_none() {
-            function.header.span.end()
-        } else {
-            function.body.span.end()
-        };
-        function
-            .header
-            .written_span(Span::new(function.header.span.start(), end))
-    };
     let mut scoped = Vec::new();
     for shell in program.items().iter() {
         if !opened.contains(&shell.source) || shell.scope().is_some() {
@@ -2546,6 +2661,18 @@ fn scoped(program: &Program, opened: &HashSet<source::Id>, outlines: &Outlines) 
         }
     }
     scoped
+}
+
+/// `function` whole: its attributes and signature through its body.
+fn whole(function: &item::Function) -> Span {
+    let end = if function.body.span.is_none() {
+        function.header.span.end()
+    } else {
+        function.body.span.end()
+    };
+    function
+        .header
+        .written_span(Span::new(function.header.span.start(), end))
 }
 
 /// The digest of `text` within `item` but for the texts at `elided`,
@@ -3083,6 +3210,29 @@ fn digest(
 /// attributes (`rawr_runtime::item::inert`). A body's spans and its text when
 /// Rawr wrote it stay. A trait's provided bodies stay, as each impl that
 /// doesn't override one receives it.
+/// [`outlined`] of `kind`, an inherent impl's without its functions,
+/// which are each a declaration of their own (`Declarations::new`).
+fn header(kind: &item::Kind) -> item::Kind {
+    let mut kind = outlined(kind);
+    if let item::Kind::Impl(implementation) = &mut kind
+        && implementation.trait_.is_none()
+    {
+        implementation.functions = Box::default();
+    }
+    kind
+}
+
+/// `function` of an inherent impl as another source reads it, as
+/// [`outlined`] writes an impl's.
+fn outlined_function(function: &item::Function) -> item::Function {
+    let mut function = function.clone();
+    meaningful(&mut function.header.attributes);
+    if !function.body.constant {
+        function.body.syntax = rawr_runtime::item::BodySyntax::default();
+    }
+    function
+}
+
 fn outlined(kind: &item::Kind) -> item::Kind {
     let mut kind = kind.clone();
     match &mut kind {
@@ -3367,6 +3517,28 @@ impl Outline {
             modules: paths.modules.into(),
             private,
         }
+    }
+
+    /// [`Self::identifiers`] within `span` but those within `but`.
+    fn identifiers_but<'s>(
+        &'s self,
+        span: Span,
+        but: &'s [Span],
+    ) -> impl Iterator<Item = (&'s str, &'s Head)> {
+        let from = self
+            .identifiers
+            .partition_point(|(_, at, _)| *at < span.start());
+        let to = self
+            .identifiers
+            .partition_point(|(_, at, _)| *at <= span.end())
+            .max(from);
+        self.identifiers[from..to]
+            .iter()
+            .filter(|(_, at, _)| {
+                !but.iter()
+                    .any(|span| span.start() <= *at && *at <= span.end())
+            })
+            .map(|(name, _, head)| (name.as_ref(), head))
     }
 
     /// The names its tokens within `span` write, each with the path it is
