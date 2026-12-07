@@ -354,8 +354,9 @@ impl Default for Interfaces {
 #[cfg(feature = "rust-import")]
 impl Interfaces {
     /// The interface of `program` built from what the earlier ones kept,
-    /// and the one built afresh, each written out, with the identities of
-    /// the sources whose walks the first walked again.
+    /// and the one built afresh, each written out with each walk's lookups
+    /// (`Interface::listed`), with the identities of the sources whose
+    /// walks the first walked again.
     pub fn interface(
         &mut self,
         engine: &Engine,
@@ -386,7 +387,11 @@ impl Interfaces {
         let kept = interface(&models(program), &mut self.0);
         let fresh = interface(&models(program), &mut super::interface::Remembered::new());
         let rewalked = self.0.rewalked().iter().map(ToString::to_string).collect();
-        (format!("{kept:?}"), format!("{fresh:?}"), rewalked)
+        let written = |interface: &Option<super::interface::Interface>| {
+            let listed = interface.as_ref().map(super::interface::Interface::listed);
+            format!("{interface:?}\n{listed:?}")
+        };
+        (written(&kept), written(&fresh), rewalked)
     }
 }
 

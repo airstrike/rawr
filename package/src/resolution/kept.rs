@@ -2335,4 +2335,108 @@ pub fn outline(circle: &Circle) -> f64 {
             ["main.rs", "paint.rs", "shapes.rs"]
         );
     }
+
+    /// The program of `MAIN`'s text `main` beside `shapes` and `paint`,
+    /// resolved with what `kept` holds, each module of `crates` held as a
+    /// crate's source module is, and what its interface, built from what
+    /// `interfaces` kept, walked again, by file. The interface is the one
+    /// built afresh, each walk's lookups among it.
+    fn walked_again(
+        engine: &Engine,
+        (kept, interfaces): (&mut Resolutions, &mut rawr_lower::fixtures::Interfaces),
+        files: (&str, &str, &str),
+        crates: &[&str],
+    ) -> Vec<String> {
+        let program = kept_program(engine, kept, files).renamed_scripts(|script| {
+            let namespace = script.namespace();
+            let [module] = namespace.modules() else {
+                return None;
+            };
+            crates.contains(&module.as_str()).then(|| {
+                rawr_resolve::Namespace::from_parts(
+                    namespace.package().clone(),
+                    Box::new([format!("__rawr_crate__{module}").into()]),
+                )
+            })
+        });
+        let (reused, fresh, rewalked) = interfaces.interface(engine, &program);
+        assert_eq!(reused, fresh, "the interface is the one built afresh");
+        let mut files = rewalked
+            .iter()
+            .map(|identity| identity.rsplit('/').next().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        files.sort_unstable();
+        files
+    }
+
+    /// A `use` of the app's that binds another crate name walks again the
+    /// app's sources that ask either name, never a crate-source module's
+    /// walk that asks it, which never reaches a declaration the app owns
+    /// (#2698).
+    #[test]
+    fn an_apps_use_walks_again_only_the_walks_that_may_reach_it() {
+        let engine = Engine::new();
+        let mut kept = (
+            Resolutions::new(),
+            rawr_lower::fixtures::Interfaces::default(),
+        );
+        let mut save = |main: &str| {
+            walked_again(
+                &engine,
+                (&mut kept.0, &mut kept.1),
+                (main, SHAPES, PAINT),
+                &["shapes"],
+            )
+        };
+        save(MAIN);
+        assert_eq!(save(MAIN), Vec::<String>::new());
+        // `shapes` declares and asks `area` and `circle`; `paint`, the
+        // app's, asks `circle`.
+        let circle = MAIN
+            .replace("use shapes::{area, Named};", "use shapes::{circle, Named};")
+            .replace("area(&circle)", "circle.radius");
+        assert_eq!(save(&circle), ["main.rs", "paint.rs"]);
+        assert_eq!(save(MAIN), ["main.rs", "paint.rs"]);
+    }
+
+    /// A name a crate-source module's walk asked that no declaration
+    /// declared walks it again once another crate-source module binds
+    /// it, and never once the app does (#2698).
+    #[test]
+    fn a_binding_a_crate_source_module_gains_walks_again_what_asked_its_name() {
+        let engine = Engine::new();
+        let mut kept = (
+            Resolutions::new(),
+            rawr_lower::fixtures::Interfaces::default(),
+        );
+        let crates = ["shapes", "paint"];
+        // Each module asks `measure`, a local alone.
+        let shapes = SHAPES.replace(
+            "    circle.radius * circle.radius\n",
+            "    let measure = circle.radius * circle.radius;\n    measure\n",
+        );
+        let paint = PAINT.replace(
+            "    circle.radius\n",
+            "    let measure = circle.radius;\n    measure\n",
+        );
+        let mut save = |files: (&str, &str, &str)| {
+            walked_again(&engine, (&mut kept.0, &mut kept.1), files, &crates)
+        };
+        save((MAIN, &shapes, &paint));
+        assert_eq!(save((MAIN, &shapes, &paint)), Vec::<String>::new());
+        let main = MAIN.replace(
+            "use shapes::{area, Named};",
+            "use shapes::{area, Named};\nuse shapes::area as measure;",
+        );
+        assert_eq!(save((&main, &shapes, &paint)), ["main.rs"]);
+        // `paint` binds, after its items, a name no module asked, then
+        // `measure`, which `shapes`, whose resolution holds, asked and
+        // found nothing of.
+        let bound = |name: &str| format!("{paint}use super::shapes::Circle as {name};\n");
+        assert_eq!(save((&main, &shapes, &bound("gauge"))), ["paint.rs"]);
+        assert_eq!(
+            save((&main, &shapes, &bound("measure"))),
+            ["main.rs", "paint.rs", "shapes.rs"]
+        );
+    }
 }

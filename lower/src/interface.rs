@@ -190,36 +190,72 @@ impl Lists {
         }
     }
 
-    /// The lists of `walked` that read no declaration `changed` marks:
-    /// each lists what it listed, since its walk and the digests of what
-    /// it reaches are as they were.
-    fn carried(&self, walked: &Walks, changed: &[bool]) -> Self {
+    /// The lists of `walked`'s walks, each of a walk `followed` says
+    /// keeps one of these lists' walks that reaches no declaration
+    /// `changed` marks the list that walk made: its walk and the digests
+    /// of what it reaches are as they were.
+    fn carried(&self, followed: &Followed<'_>, walked: &Walks, changed: &Changed) -> Self {
         let carried = Self::new(walked);
-        let reads_changed = |reached: &Reached| {
-            reached.0.iter().any(|entry| {
-                changed
-                    .get(Reached::split(*entry).0)
-                    .copied()
-                    .unwrap_or(true)
-            })
-        };
-        let walks = walked
-            .sources
-            .iter()
-            .zip(&self.sources)
-            .zip(&carried.sources);
-        let items = walked.items.iter().zip(&self.items).zip(&carried.items);
-        for (((lowering, reveal), was), now) in walks.chain(items) {
+        let now = carried.sources.iter().chain(&carried.items).enumerate();
+        for (number, now) in now {
+            let Some((from, (lowering, reveal))) = followed.kept(number) else {
+                continue;
+            };
+            let Some(was) = self.walk(from) else {
+                continue;
+            };
             for (reader, walk) in [(Reader::Lowering, lowering), (Reader::Reveal, reveal)] {
                 let slot = reader.slot();
                 if let Some(list) = was[slot].get()
-                    && !reads_changed(walk)
+                    && !changed.reached_by(walk)
                 {
                     let _ = now[slot].set(Arc::clone(list));
                 }
             }
         }
         carried
+    }
+
+    /// The lists of the walk `number`, among the sources' then the
+    /// functions'.
+    fn walk(&self, number: usize) -> Option<&WalkLists> {
+        match number.checked_sub(self.sources.len()) {
+            None => self.sources.get(number),
+            Some(item) => self.items.get(item),
+        }
+    }
+}
+
+impl Reads {
+    /// Each list of `walked`'s walks that these reads, the last
+    /// interface's, made of a walk it keeps whose declarations read as
+    /// `declarations`, those of `walked` now, read them (#2698).
+    /// `followed` says which walk each keeps; `None` when `walked` is these
+    /// reads' walks, each declaration where it was.
+    fn lists(
+        &self,
+        walked: &Walked,
+        followed: Option<&Followed<'_>>,
+        declarations: &[Readable],
+    ) -> Lists {
+        let same;
+        let followed = match followed {
+            Some(followed) => followed,
+            None if self.declarations.len() == declarations.len() => {
+                same = Followed::same(walked, declarations.len());
+                &same
+            }
+            None => return Lists::new(walked),
+        };
+        if !rawr_runtime::Shared::ptr_eq(&self.walked, followed.was) {
+            return Lists::new(walked);
+        }
+        let changed = followed.changed(self.declarations.len(), |then, now| {
+            !declarations
+                .get(now)
+                .is_some_and(|now| self.declarations[then].reads_as(now))
+        });
+        self.lists.carried(followed, walked, &changed)
     }
 }
 
@@ -250,6 +286,15 @@ struct Readable {
     outside: Option<[u8; 32]>,
     /// What a miss calls it (`Lookup`), shared by each lookup of it.
     label: Arc<str>,
+}
+
+impl Readable {
+    /// A lookup of it reads as one of `other` does.
+    fn reads_as(&self, other: &Self) -> bool {
+        (self.lowering, self.lowered, self.outside)
+            == (other.lowering, other.lowered, other.outside)
+            && self.label == other.label
+    }
 }
 
 /// A lookup a lowering's names made, with its answer: a declaration they
@@ -504,6 +549,21 @@ impl Interface {
         self.lookups(site, Reader::Reveal)
     }
 
+    /// Each walk's lookups for each reader, the sources' walks then the
+    /// functions': made now, so a later interface keeps those that hold
+    /// (`Reads::lists`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(super) fn listed(&self) -> Vec<[Arc<[Lookup]>; 2]> {
+        let walked = &self.reads.walked;
+        let sources =
+            (0..walked.sources.len()).map(|index| Site::Source(source::Id::from_index(index)));
+        let items = (0..walked.items.len()).map(Site::Item);
+        sources
+            .chain(items)
+            .map(|site| [self.reached_at(site), self.revealed_reached_at(site)])
+            .collect()
+    }
+
     /// What each source's lowering reads of `program`; `None` when it
     /// can't be written. `remembered` keeps what it makes for the next
     /// interface, and `disk`, a runner's, for the next runner's. A
@@ -706,27 +766,42 @@ impl Base {
             .map(|script| script.source())
             .collect::<HashSet<_>>();
         let scoped = scoped(program, &opened, &outlines);
-        let shapes = declarations.shapes(&identities);
+        let shapes = declarations.shapes(&identities, &opened);
         let walking = walking(program, &identities, native, drops);
         // A program no resolution stamped walks by the key of what its
         // walks read, which keeps every walk of a save that moves no name.
         let stamped = kept.iter().any(Option::is_some);
-        let walked = match earlier
+        let (walked, followed) = match earlier
             .as_ref()
             .filter(|earlier| stamped && earlier.walking == walking)
         {
             // A source's walk is walked again when its stamp or its text
-            // moved, or a name it asked is one a declaration that moved
-            // declares (#2698).
+            // moved, or a name it asked is one a declaration it may reach
+            // that moved declares (#2698).
             Some(earlier) => {
-                let walks = earlier.walks((&identities, &kept), &scoped, (&declarations, &shapes));
+                let (walks, places) = earlier.walks(
+                    (&identities, &kept),
+                    (&scoped, &opened),
+                    (&declarations, &shapes),
+                );
                 remembered.rewalked = identities
                     .iter()
                     .zip(&walks)
                     .filter(|(_, walk)| walk.is_none())
                     .map(|(identity, _)| Box::from(*identity))
                     .collect();
-                declarations.walked((&outlines, &scoped), &scopes, &namespaces, drops, walks)
+                let from = walks
+                    .iter()
+                    .map(|walk| walk.as_ref().map(|walk| walk.from))
+                    .collect();
+                let walked =
+                    declarations.walked((&outlines, &scoped), &scopes, &namespaces, drops, walks);
+                let followed = Followed {
+                    was: &earlier.walked,
+                    from,
+                    places,
+                };
+                (walked, Some(followed))
             }
             None => {
                 let key = declarations.key(program, (&outlines, &scoped), &scopes, native, drops);
@@ -751,7 +826,7 @@ impl Base {
                 } else {
                     Vec::new()
                 };
-                made
+                (made, None)
             }
         };
         let digests = declarations.digests();
@@ -776,7 +851,29 @@ impl Base {
                 Some(_) => Input::ProgramDeclarations,
             })
             .collect::<Vec<_>>();
-        let sums = Sums::of(remembered.sums.take(), &walked, &digests, &kinds);
+        // A walk kept whose declarations each read as they did reads as
+        // it did, and lists what it listed (#2698).
+        let sums = Sums::of(
+            remembered.sums.take(),
+            (&walked, followed.as_ref()),
+            &digests,
+            &kinds,
+        );
+        let readable = declarations
+            .declarations
+            .iter()
+            .map(|declaration| Readable {
+                lowering: declaration.digest.lowering,
+                lowered: declaration.digest.lowered,
+                outside: declaration.digest.outside,
+                label: Arc::from(&*declaration.label),
+            })
+            .collect::<Box<[_]>>();
+        let lists = remembered.reads.take().map_or_else(
+            || Lists::new(&walked),
+            |reads| reads.lists(&walked, followed.as_ref(), &readable),
+        );
+        drop(followed);
         let mut sources = Vec::with_capacity(outlines.sources.len());
         for (index, outline) in outlines.sources.iter().enumerate() {
             let source = source::Id::from_index(index);
@@ -946,21 +1043,13 @@ impl Base {
         });
         drop(earlier);
         let reads = rawr_runtime::Shared::new(Reads {
-            declarations: declarations
-                .declarations
-                .iter()
-                .map(|declaration| Readable {
-                    lowering: declaration.digest.lowering,
-                    lowered: declaration.digest.lowered,
-                    outside: declaration.digest.outside,
-                    label: Arc::from(&*declaration.label),
-                })
-                .collect(),
-            lists: Lists::new(&walked),
+            declarations: readable,
+            lists,
             walked: walked.clone(),
             places,
         });
         remembered.sums = Some(sums);
+        remembered.reads = Some(reads.clone());
         let everywhere = declarations.everywhere;
         let Declarations {
             unnamed,
@@ -1110,7 +1199,12 @@ impl Base {
         }
         everywhere.update(residual);
         let walked = &self.reads.walked;
-        let sums = Sums::of(remembered.sums.take(), walked, &digests, &kept.kinds);
+        let sums = Sums::of(
+            remembered.sums.take(),
+            (walked, None),
+            &digests,
+            &kept.kinds,
+        );
         let sources = self
             .sources
             .iter()
@@ -1148,21 +1242,13 @@ impl Base {
             })
             .collect::<Box<[_]>>();
         // A walk none of whose declarations changed keeps its lists.
-        let changed = self
-            .reads
-            .declarations
-            .iter()
-            .zip(&declarations)
-            .map(|(was, now)| {
-                (was.lowering, was.lowered, was.outside) != (now.lowering, now.lowered, now.outside)
-            })
-            .collect::<Vec<_>>();
         let reads = rawr_runtime::Shared::new(Reads {
-            lists: self.reads.lists.carried(walked, &changed),
+            lists: self.reads.lists(walked, None, &declarations),
             declarations,
             walked: walked.clone(),
             places: self.reads.places.clone(),
         });
+        remembered.reads = Some(reads.clone());
         Some(Self {
             compiler: self.compiler.clone(),
             unowned: self.unowned,
@@ -2492,7 +2578,7 @@ impl<'p> Declarations<'p> {
             .enumerate()
             .map(|(index, (source, mentioned))| {
                 if let Some(kept) = kept.get_mut(index).and_then(Option::take) {
-                    return kept;
+                    return (kept.reached, kept.asked);
                 }
                 // Another module's struct, unless the source is that module
                 // or below it: as the source's lowering reads it, without
@@ -2692,9 +2778,10 @@ impl<'p> Declarations<'p> {
     /// of its source, whether it is a std trait, the names it declares with
     /// which texts' names reach it, and the names it writes with how, each
     /// source written by its identity among `identities`, with the hashes
-    /// of the names it declares (`name_hash`). A walk that reaches the
-    /// same declarations of the same shapes walks the same.
-    fn shapes(&self, identities: &[&str]) -> Vec<Shape> {
+    /// of the names it declares (`name_hash`), and whether a source outside
+    /// `opened`, the crate-source modules, declares it. A walk that reaches
+    /// the same declarations of the same shapes walks the same.
+    fn shapes(&self, identities: &[&str], opened: &HashSet<source::Id>) -> Vec<Shape> {
         let mut names = vec![""; self.declaring.len()];
         for (name, number) in &self.names {
             names[*number] = name;
@@ -2757,6 +2844,9 @@ impl<'p> Declarations<'p> {
                 Shape {
                     digest: digest.finalize().into(),
                     declares: declares.into(),
+                    owned: declaration
+                        .source
+                        .is_some_and(|source| !opened.contains(&source)),
                 }
             })
             .collect()
@@ -2871,8 +2961,10 @@ struct Start<'s, 'p> {
 
 /// What one walk reached: each declaration by its number, doubled, plus
 /// one when the walk's source doesn't see its private items, in order.
+/// A later interface that keeps the walk with each declaration where it
+/// was shares it (`Earlier::walks`).
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-struct Reached(Box<[u64]>);
+struct Reached(Arc<[u64]>);
 
 impl Reached {
     /// The entry of the declaration `index`, `unseen` or not.
@@ -2896,7 +2988,9 @@ impl Reached {
                 self.0.get(at).is_some_and(|entry| *entry >> 1 == seen >> 1)
             })
         } else {
-            self.0.iter().any(|entry| changed[Self::split(*entry).0])
+            self.0
+                .iter()
+                .any(|entry| changed.get(Self::split(*entry).0).copied().unwrap_or(true))
         }
     }
 }
@@ -2918,60 +3012,67 @@ pub(super) struct Sums {
 
 impl Sums {
     /// What the declarations whose digests are `digests` and whose kinds
-    /// are `kinds` read of `walked`'s walks, reusing
-    /// what `earlier` read of a walk whose declarations each read as they
-    /// did.
-    fn of(earlier: Option<Self>, walked: &Walked, digests: &[Digest], kinds: &[Input]) -> Self {
+    /// are `kinds` read of `walked`'s walks, reusing what `earlier` read
+    /// of a walk `walked` keeps whose declarations each read as they did.
+    /// `followed` says which of `earlier`'s walks each keeps; `None` when
+    /// `walked` is `earlier`'s walks, each declaration where it was.
+    fn of(
+        earlier: Option<Self>,
+        (walked, followed): (&Walked, Option<&Followed<'_>>),
+        digests: &[Digest],
+        kinds: &[Input],
+    ) -> Self {
         let now = digests
             .iter()
             .zip(kinds)
             .map(|(digest, kind)| (*digest, *kind))
             .collect::<Box<[_]>>();
-        let earlier = earlier.filter(|earlier| {
-            rawr_runtime::Shared::ptr_eq(&earlier.walked, walked)
-                && earlier.declarations.len() == now.len()
-        });
-        let changed = earlier.as_ref().map(|earlier| {
-            let changed = earlier
-                .declarations
-                .iter()
-                .zip(&now)
-                .map(|(was, is)| was != is)
-                .collect::<Vec<_>>();
-            let indices = changed
-                .iter()
-                .enumerate()
-                .filter_map(|(index, changed)| changed.then_some(index))
-                .collect::<Vec<_>>();
-            (changed, indices)
-        });
-        let read = |(lowering, reveal): &(Reached, Reached), kept: Option<&(Parts, Parts)>| match (
-            kept, &changed,
-        ) {
-            (Some(kept), Some((changed, indices)))
-                if !lowering.reaches((changed, indices)) && !reveal.reaches((changed, indices)) =>
-            {
-                kept.clone()
+        let same;
+        let (followed, earlier) = match followed {
+            Some(followed) => (followed, earlier),
+            None => {
+                same = Followed::same(walked, now.len());
+                let earlier = earlier.filter(|earlier| earlier.declarations.len() == now.len());
+                (&same, earlier)
             }
-            _ => (
-                read_walk(digests, lowering, Reader::Lowering, kinds),
-                read_walk(digests, reveal, Reader::Reveal, kinds),
-            ),
         };
-        let (kept_sources, kept_items) = earlier
-            .map(|earlier| (earlier.sources, earlier.items))
-            .unwrap_or_default();
+        let earlier =
+            earlier.filter(|earlier| rawr_runtime::Shared::ptr_eq(&earlier.walked, followed.was));
+        let changed = earlier.as_ref().map(|earlier| {
+            followed.changed(earlier.declarations.len(), |then, at| {
+                now.get(at) != Some(&earlier.declarations[then])
+            })
+        });
+        let read = |number: usize, (lowering, reveal): &(Reached, Reached)| {
+            let kept = earlier
+                .as_ref()
+                .zip(changed.as_ref())
+                .and_then(|(earlier, changed)| {
+                    let (from, (was_lowering, was_reveal)) = followed.kept(number)?;
+                    if changed.reached_by(was_lowering) || changed.reached_by(was_reveal) {
+                        return None;
+                    }
+                    earlier.walk(from)
+                });
+            kept.cloned().unwrap_or_else(|| {
+                (
+                    read_walk(digests, lowering, Reader::Lowering, kinds),
+                    read_walk(digests, reveal, Reader::Reveal, kinds),
+                )
+            })
+        };
+        let count = walked.sources.len();
         let sources = walked
             .sources
             .iter()
             .enumerate()
-            .map(|(index, walks)| read(walks, kept_sources.get(index)))
+            .map(|(index, walks)| read(index, walks))
             .collect();
         let items = walked
             .items
             .iter()
             .enumerate()
-            .map(|(index, walks)| read(walks, kept_items.get(index)))
+            .map(|(index, walks)| read(count + index, walks))
             .collect();
         Self {
             walked: walked.clone(),
@@ -2979,6 +3080,81 @@ impl Sums {
             sources,
             items,
         }
+    }
+
+    /// What the walk `number`, among the sources' then the functions',
+    /// read.
+    fn walk(&self, number: usize) -> Option<&(Parts, Parts)> {
+        match number.checked_sub(self.sources.len()) {
+            None => self.sources.get(number),
+            Some(item) => self.items.get(item),
+        }
+    }
+}
+
+/// Which walk of the last interface each walk of a new one keeps
+/// (`Sums::of`, `Reads::lists`, #2698): the last one's walks, each new
+/// walk's number among them, the sources' then the functions', when it
+/// keeps one, and each declaration's place now by its index then, while
+/// it writes as it did (`Earlier::walks`).
+struct Followed<'w> {
+    was: &'w Walked,
+    from: Vec<Option<usize>>,
+    places: Vec<Option<usize>>,
+}
+
+impl<'w> Followed<'w> {
+    /// `walked` again, over `declarations` declarations, each where it
+    /// was.
+    fn same(walked: &'w Walked, declarations: usize) -> Self {
+        let walks = walked.sources.len() + walked.items.len();
+        Self {
+            was: walked,
+            from: (0..walks).map(Some).collect(),
+            places: (0..declarations).map(Some).collect(),
+        }
+    }
+
+    /// The number of the last interface's walk the walk `number` keeps,
+    /// with that walk.
+    fn kept(&self, number: usize) -> Option<(usize, &'w (Reached, Reached))> {
+        let from = self.from.get(number).copied().flatten()?;
+        Some((from, self.was.walk(from)?))
+    }
+
+    /// Which of the last interface's `count` declarations read otherwise
+    /// now: each with no place now, and each `differs` says of, by its
+    /// index then and its place now.
+    fn changed(&self, count: usize, differs: impl Fn(usize, usize) -> bool) -> Changed {
+        let marks = (0..count)
+            .map(|then| {
+                self.places
+                    .get(then)
+                    .copied()
+                    .flatten()
+                    .is_none_or(|now| differs(then, now))
+            })
+            .collect::<Vec<_>>();
+        let indices = marks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, changed)| changed.then_some(index))
+            .collect();
+        Changed { marks, indices }
+    }
+}
+
+/// Which declarations of the last interface read otherwise now, by their
+/// index then (`Followed::changed`): marked, and listed in order.
+struct Changed {
+    marks: Vec<bool>,
+    indices: Vec<usize>,
+}
+
+impl Changed {
+    /// Whether `reached`, a walk of the last interface, reaches one.
+    fn reached_by(&self, reached: &Reached) -> bool {
+        reached.reaches((&self.marks, &self.indices))
     }
 }
 
@@ -2996,7 +3172,17 @@ struct Walks {
     /// Each name each walk asked, the sources' then the functions', by
     /// its hash (`name_hash`), in order: a later interface keeps a walk
     /// that asked no name a declaration that moved declares (`Earlier`).
-    asked: Box<[Box<[u64]>]>,
+    asked: Box<[Arc<[u64]>]>,
+}
+
+impl Walks {
+    /// The walk `number`, among the sources' then the functions'.
+    fn walk(&self, number: usize) -> Option<&(Reached, Reached)> {
+        match number.checked_sub(self.sources.len()) {
+            None => self.sources.get(number),
+            Some(item) => self.items.get(item),
+        }
+    }
 }
 
 /// What a compiler's interfaces keep for the next interface: each text's
@@ -3011,6 +3197,9 @@ pub(super) struct Remembered {
     walks: Memo<Walked>,
     /// What the last interface read of its walks.
     sums: Option<Sums>,
+    /// What the last interface read of each declaration its walks reach,
+    /// with the lists it made of them (`Reads::lists`).
+    reads: Option<rawr_runtime::Shared<Reads>>,
     /// How many times its interfaces walked the declarations rather than
     /// reusing an earlier interface's walks.
     walks_made: usize,
@@ -3031,6 +3220,7 @@ impl Remembered {
             instanced: Memo::new(disk::Kind::Instances),
             walks: Memo::new(disk::Kind::Walks),
             sums: None,
+            reads: None,
             walks_made: 0,
             earlier: None,
             rewalked: Vec::new(),
@@ -3072,31 +3262,95 @@ struct Shape {
     /// Each name it declares, by its hash (`name_hash`), with the hash of
     /// the name and which texts' names reach it, in order.
     declares: Box<[(u64, u64)]>,
+    /// A program source declares it, one no crate-source module is: a
+    /// crate-source module's walk never reaches it (`Declarations::
+    /// walked`), so it moves no name that walk asked.
+    owned: bool,
 }
 
 impl Shape {
     /// The hash of each name a walk reaches otherwise through `self` than
     /// through `was`, the same declaration's then: each name of either
-    /// when it writes otherwise, else each it declares otherwise.
-    fn moved(&self, was: &Self, moved: &mut HashSet<u64>) {
+    /// when it writes otherwise, else each it declares otherwise. A
+    /// crate-source module's walk reaches it neither way when the program
+    /// owns it now and then.
+    fn moved(&self, was: &Self, moved: &mut Moved) {
+        let owned = self.owned && was.owned;
         if self.digest != was.digest {
-            moved.extend(
-                self.declares
-                    .iter()
-                    .chain(&was.declares)
-                    .map(|(name, _)| *name),
-            );
+            let names = self.declares.iter().chain(&was.declares);
+            moved.add(names.map(|(name, _)| *name), owned);
             return;
         }
         let now = self.declares.iter().collect::<HashSet<_>>();
         let then = was.declares.iter().collect::<HashSet<_>>();
-        moved.extend(now.symmetric_difference(&then).map(|(name, _)| *name));
+        let names = now.symmetric_difference(&then).map(|(name, _)| *name);
+        moved.add(names, owned);
     }
 }
 
-/// A walk a later interface keeps, by its place in [`Walks`], with the
-/// names it asked (`Walks::asked`).
-type KeptWalk = ((Reached, Reached), Box<[u64]>);
+/// Each name, by its hash (`name_hash`), a declaration that moved from
+/// one interface to the next declares (`Earlier::walks`): of each, which
+/// a program source's walk asks; and of those a crate-source module's
+/// walk may reach, one no program source owns. A crate-source module's
+/// walk skips each declaration the program owns (`Declarations::
+/// reached`), so a `use` of the app's that binds another name moves no
+/// name that walk asked (#2698).
+#[derive(Default)]
+struct Moved {
+    any: HashSet<u64>,
+    crates: HashSet<u64>,
+}
+
+impl Moved {
+    /// The declaration that declares `names` moved; `owned` when a
+    /// program source owns it, now and then.
+    fn add(&mut self, names: impl Iterator<Item = u64>, owned: bool) {
+        for name in names {
+            if !owned {
+                self.crates.insert(name);
+            }
+            self.any.insert(name);
+        }
+    }
+
+    /// The names that moved for a walk that sees `visible`.
+    const fn of(&self, visible: Visible) -> &HashSet<u64> {
+        match visible {
+            Visible::All => &self.any,
+            Visible::Crates => &self.crates,
+        }
+    }
+}
+
+/// Which declarations a walk may reach (`Declarations::walked`).
+#[derive(Clone, Copy)]
+enum Visible {
+    /// Every one: a program source's walk.
+    All,
+    /// None a program source owns: a crate-source module's walk.
+    Crates,
+}
+
+impl Visible {
+    /// What `source`'s walk may reach, `opened` the crate-source modules.
+    fn of(source: source::Id, opened: &HashSet<source::Id>) -> Self {
+        if opened.contains(&source) {
+            Self::Crates
+        } else {
+            Self::All
+        }
+    }
+}
+
+/// A walk a later interface keeps (`Earlier::walks`): what it reached,
+/// each declaration at its place now, the names it asked (`Walks::
+/// asked`), and its number among the last interface's walks, the
+/// sources' then the functions'.
+struct KeptWalk {
+    reached: (Reached, Reached),
+    asked: Arc<[u64]>,
+    from: usize,
+}
 
 /// The hash of the name `name` a walk asks (`Walks::asked`), by FNV-1a,
 /// which every runner writes the same. Two names of one hash only make a
@@ -3247,15 +3501,19 @@ impl Earlier {
     /// Each walk of this build, by its place among the sources' then
     /// `scoped`'s, kept from these: one of a source whose resolution stamp
     /// and text are as they were (`kept`) that asked no name a declaration
-    /// that moved declares, its declarations each at its place among
-    /// `declarations` now, whose identities are `identities` and whose
-    /// shapes are `shapes`. `None` for each other, which is walked again.
+    /// it may reach that moved declares, its declarations each at its
+    /// place among `declarations` now, whose identities are `identities`
+    /// and whose shapes are `shapes`. A walk of one of `opened`, the
+    /// crate-source modules, never reaches a declaration the program owns,
+    /// so such a declaration moves none of its names (`Moved`). `None` for
+    /// each other, which is walked again. Beside them, each declaration's
+    /// place now by its index then, while it writes as it did.
     fn walks(
         &self,
         (identities, kept): (&[&str], &[Option<&Earliest>]),
-        scoped: &[Scoped],
+        (scoped, opened): (&[Scoped], &HashSet<source::Id>),
         (declarations, shapes): (&Declarations<'_>, &[Shape]),
-    ) -> Vec<Option<KeptWalk>> {
+    ) -> (Vec<Option<KeptWalk>>, Vec<Option<usize>>) {
         let identity = |source: source::Id| identities.get(source.index()).copied();
         let now = declarations
             .idents()
@@ -3265,7 +3523,7 @@ impl Earlier {
             .collect::<HashMap<_, _>>();
         // Each name a declaration that moved declares, now or then, and
         // each declaration's place now.
-        let mut moved = HashSet::<u64>::new();
+        let mut moved = Moved::default();
         let mut found = vec![false; shapes.len()];
         let mut places = vec![None; self.declarations.len()];
         for (place, (ident, shape)) in places.iter_mut().zip(&self.declarations) {
@@ -3279,23 +3537,32 @@ impl Earlier {
                     shapes[at].moved(shape, &mut moved);
                     *place = (shapes[at].digest == shape.digest).then_some(at);
                 }
-                None => moved.extend(shape.declares.iter().map(|(name, _)| *name)),
+                None => {
+                    let names = shape.declares.iter().map(|(name, _)| *name);
+                    moved.add(names, shape.owned);
+                }
             }
         }
         for (shape, _) in shapes.iter().zip(&found).filter(|(_, found)| !**found) {
-            moved.extend(shape.declares.iter().map(|(name, _)| *name));
+            moved.add(shape.declares.iter().map(|(name, _)| *name), shape.owned);
         }
-        let keep = |walk: usize| -> Option<KeptWalk> {
+        let keep = |walk: usize, visible: Visible| -> Option<KeptWalk> {
             let asked = self.walked.asked.get(walk)?;
+            let moved = moved.of(visible);
             if asked.iter().any(|name| moved.contains(name)) {
                 return None;
             }
-            let sources = &self.walked.sources;
-            let (lowering, reveal) = match walk.checked_sub(sources.len()) {
-                None => sources.get(walk)?,
-                Some(item) => self.walked.items.get(item)?,
-            };
+            let (lowering, reveal) = self.walked.walk(walk)?;
             let placed = |reached: &Reached| {
+                // A walk whose declarations each stay where they were is
+                // the one it was.
+                let stays = reached.0.iter().all(|entry| {
+                    let index = Reached::split(*entry).0;
+                    places.get(index) == Some(&Some(index))
+                });
+                if stays {
+                    return Some(reached.clone());
+                }
                 let mut entries = reached
                     .0
                     .iter()
@@ -3307,7 +3574,11 @@ impl Earlier {
                 entries.sort_unstable();
                 Some(Reached(entries.into()))
             };
-            Some(((placed(lowering)?, placed(reveal)?), asked.clone()))
+            Some(KeptWalk {
+                reached: (placed(lowering)?, placed(reveal)?),
+                asked: Arc::clone(asked),
+                from: walk,
+            })
         };
         let sources = self
             .identities
@@ -3326,9 +3597,11 @@ impl Earlier {
         let mut walks = identities
             .iter()
             .zip(kept)
-            .map(|(identity, kept)| {
+            .enumerate()
+            .map(|(index, (identity, kept))| {
+                let visible = Visible::of(source::Id::from_index(index), opened);
                 kept.and_then(|_| sources.get(identity))
-                    .and_then(|walk| keep(*walk))
+                    .and_then(|walk| keep(*walk, visible))
             })
             .collect::<Vec<_>>();
         let earlier_sources = self.walked.sources.len();
@@ -3342,10 +3615,12 @@ impl Earlier {
                 .copied()
                 .flatten()
                 .and_then(|_| items.get(&(identity(item.source)?, at)))
-                .and_then(|number| keep(earlier_sources + number));
+                .and_then(|number| {
+                    keep(earlier_sources + number, Visible::of(item.source, opened))
+                });
             walks.push(walk);
         }
-        walks
+        (walks, places)
     }
 }
 
