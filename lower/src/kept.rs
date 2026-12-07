@@ -668,6 +668,16 @@ struct Storing<'s> {
     readings: Vec<(&'s [u8; 32], u32, &'s Scanned)>,
 }
 
+/// A source's readings a save hands its disk's thread to write
+/// (`Readings::succeeded`), stored as [`Storing`] stores them.
+struct Keeping(Vec<([u8; 32], Scanned)>);
+
+impl serde::Serialize for Keeping {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Storing::of(self.0.iter().map(|(key, scanned)| (key, scanned))).serialize(serializer)
+    }
+}
+
 impl<'s> Storing<'s> {
     /// `readings` by their keys, each list they share held once.
     fn of(readings: impl IntoIterator<Item = (&'s [u8; 32], &'s Scanned)>) -> Self {
@@ -1309,20 +1319,22 @@ impl<'e> Readings<'e> {
         else {
             return;
         };
+        // The swap reads them in memory: the disk's thread writes the
+        // files after the save is admitted (#2698).
         for source in &self.read {
             let readings = self.keys.get(source).into_iter().flatten().flat_map(|key| {
                 self.kept
                     .get(key)
                     .into_iter()
                     .flatten()
-                    .map(move |scanned| (key, scanned))
+                    .map(move |scanned| (*key, scanned.clone()))
             });
             let entry = disk::Entry {
                 identity: identities.identity(*source),
                 kind: disk::Kind::Readings,
                 key: &READINGS,
             };
-            disk.write(self.engine, entry, &Storing::of(readings));
+            disk.write_later(self.engine, entry, Keeping(readings.collect()));
         }
     }
 }

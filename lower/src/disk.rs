@@ -22,7 +22,8 @@
 use rawr_runtime::stored::Known;
 use rawr_runtime::Engine;
 use sha2::{Digest as _, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAGIC: &[u8; 4] = b"RKLW";
 
@@ -42,7 +43,22 @@ pub struct Disk {
     /// The identity of the native carrier of the compile these files
     /// serve, `None` for a compile with no carrier: a file may name it.
     carrier: Option<[u8; 32]>,
+    /// What writes the files a compile hands off (`Disk::write_later`),
+    /// once one is handed off.
+    writer: Option<Writer>,
 }
+
+/// The thread that writes the files a compile hands off, one at a time in
+/// the order they were handed off, so a later write of a file is never
+/// overtaken by an earlier one (#2698).
+struct Writer {
+    jobs: Option<std::sync::mpsc::Sender<Job>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// One write a compile handed off, or the note that each write before it
+/// is done (`Disk::settle`).
+type Job = Box<dyn FnOnce() + Send>;
 
 /// What one file holds of a source.
 #[derive(Clone, Copy)]
@@ -91,6 +107,7 @@ impl Disk {
             stamp: stamp.finalize().into(),
             known: None,
             carrier: None,
+            writer: None,
         }
     }
 
@@ -127,25 +144,57 @@ impl Disk {
         entry: Entry<'_>,
         value: &T,
     ) {
-        let mut bytes = Vec::from(MAGIC.as_slice());
-        bytes.extend_from_slice(&self.stamp);
-        bytes.extend_from_slice(entry.key);
-        let encoded = self
-            .known(engine)
-            .within(|| rmp_serde::encode::write(&mut bytes, value));
+        let known = self.known(engine);
         let path = self.path(entry);
-        if encoded.is_err() {
-            // An earlier file of the entry is another key's.
-            let _ = std::fs::remove_file(&path);
-            return;
-        }
-        let partial = path.with_extension(format!("{}.partial", std::process::id()));
-        let written = std::fs::create_dir_all(&self.directory)
-            .and_then(|()| std::fs::write(&partial, &bytes))
-            .and_then(|()| std::fs::rename(&partial, &path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&partial);
-        }
+        encoded(&self.stamp, entry.key, &known, value).write(&self.directory, &path);
+    }
+
+    /// Write `value` as `entry`'s file off the compile that hands it off:
+    /// a thread of the disk's encodes and writes it, after each write
+    /// handed off before it. A reader finds the file as it was or as it
+    /// is written, never part of it, and a runner that ends before the
+    /// write is done keeps the file as it was (#2698).
+    pub(super) fn write_later<T: serde::Serialize + Send + 'static>(
+        &mut self,
+        engine: &Engine,
+        entry: Entry<'_>,
+        value: T,
+    ) {
+        let known = self.known(engine);
+        let (stamp, key) = (self.stamp, *entry.key);
+        let (directory, path) = (self.directory.clone(), self.path(entry));
+        self.hand_off(Box::new(move || {
+            encoded(&stamp, &key, &known, &value).write(&directory, &path);
+        }));
+    }
+
+    /// Return once each write handed off so far is done.
+    #[cfg(test)]
+    fn settle(&mut self) {
+        let (done, settled) = std::sync::mpsc::channel();
+        self.hand_off(Box::new(move || {
+            let _ = done.send(());
+        }));
+        let _ = settled.recv();
+    }
+
+    /// Run `job` on the disk's writer, started the first time; on the
+    /// caller's thread where no thread starts.
+    fn hand_off(&mut self, job: Job) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let job = {
+            if self.writer.is_none() {
+                self.writer = Writer::start();
+            }
+            match self.writer.as_ref().and_then(|writer| writer.jobs.as_ref()) {
+                Some(jobs) => match jobs.send(job) {
+                    Ok(()) => return,
+                    Err(std::sync::mpsc::SendError(job)) => job,
+                },
+                None => job,
+            }
+        };
+        job();
     }
 
     /// What a file may name: the runtime's own value types and those the
@@ -201,5 +250,117 @@ impl Disk {
             Kind::Check => ".check",
         });
         self.directory.join(name)
+    }
+}
+
+impl Writer {
+    /// A writer on a thread of its own; `None` when no thread starts.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start() -> Option<Self> {
+        let (jobs, received) = std::sync::mpsc::channel::<Job>();
+        let thread = std::thread::Builder::new()
+            .name("rawr kept files".into())
+            .spawn(move || {
+                for job in received {
+                    job();
+                }
+            })
+            .ok()?;
+        Some(Self {
+            jobs: Some(jobs),
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Writer {
+    /// Each write handed off is done before the disk is gone.
+    fn drop(&mut self) {
+        drop(self.jobs.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A file's bytes: its header and the value it holds, or `None` for a
+/// value naming a type no read would know.
+struct Encoded(Option<Vec<u8>>);
+
+/// `value` encoded as a file at `key` of the build `stamp`, naming what
+/// `known` knows.
+fn encoded<T: serde::Serialize>(
+    stamp: &[u8; 32],
+    key: &[u8; 32],
+    known: &Known,
+    value: &T,
+) -> Encoded {
+    let mut bytes = Vec::from(MAGIC.as_slice());
+    bytes.extend_from_slice(stamp);
+    bytes.extend_from_slice(key);
+    let encoded = known.within(|| rmp_serde::encode::write(&mut bytes, value));
+    Encoded(encoded.ok().map(|()| bytes))
+}
+
+/// Each partial file this process writes, numbered: two disks writing one
+/// file at once never write the same partial file.
+static PARTIALS: AtomicU64 = AtomicU64::new(0);
+
+impl Encoded {
+    /// Write the file at `path` in `directory` whole: to a partial file
+    /// renamed over it, so a reader never finds part of it. A value no
+    /// read would know removes the earlier file, another key's.
+    fn write(self, directory: &Path, path: &Path) {
+        let Some(bytes) = self.0 else {
+            let _ = std::fs::remove_file(path);
+            return;
+        };
+        let partial = path.with_extension(format!(
+            "{}-{}.partial",
+            std::process::id(),
+            PARTIALS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let written = std::fs::create_dir_all(directory)
+            .and_then(|()| std::fs::write(&partial, &bytes))
+            .and_then(|()| std::fs::rename(&partial, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Disk, Entry, Kind};
+    use rawr_runtime::Engine;
+
+    /// A file handed off to the disk's thread reads back as the value
+    /// written, and of two writes of one file handed off in turn the later
+    /// is the file, as the save that made each kept it (#2698).
+    #[test]
+    fn a_file_written_later_reads_back_as_the_last_write_of_it() {
+        let engine = Engine::new();
+        let directory =
+            std::env::temp_dir().join(format!("rawr-disk-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut disk = Disk::new(directory.clone(), "a build");
+        let entry = Entry {
+            identity: "src/main.rs",
+            kind: Kind::Readings,
+            key: &[3; 32],
+        };
+        disk.write_later(&engine, entry, vec![1_u32, 2]);
+        disk.write_later(&engine, entry, vec![1_u32, 2, 3]);
+        disk.settle();
+        assert_eq!(disk.read::<Vec<u32>>(&engine, entry), Some(vec![1, 2, 3]));
+        disk.write(&engine, entry, &vec![4_u32]);
+        assert_eq!(disk.read::<Vec<u32>>(&engine, entry), Some(vec![4]));
+        let left = std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|file| file.path().to_string_lossy().ends_with(".partial"))
+            .count();
+        assert_eq!(left, 0, "each partial file is renamed over its file");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }
