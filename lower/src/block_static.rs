@@ -223,6 +223,7 @@ impl Parser<'_> {
             if !enabled {
                 continue;
             }
+            self.wrote_place();
             let file = self.source_identity();
             let line = keyword.line().unwrap_or_default();
             let column = keyword.position().unwrap_or_default();
@@ -519,6 +520,7 @@ impl Parser<'_> {
     /// block's declarations, with where each `line!` and `column!` is, and
     /// the statics whose initializer the block is in.
     fn fingerprint(&self, declarations: &[Declaration]) -> u64 {
+        self.wrote_place();
         let mut hasher = std::hash::DefaultHasher::new();
         for declared in &self.block_statics {
             if let Kind::Native { key, .. } = &declared.kind {
@@ -545,6 +547,7 @@ impl Parser<'_> {
         ordinal: usize,
         group: u64,
     ) -> ImmutableString {
+        self.wrote_place();
         let file = self.source_identity();
         if let Some(site) = self.models.block_static_site(name_span.start()) {
             return format!("{file}:{site}").into();
@@ -566,6 +569,7 @@ impl Parser<'_> {
         let site = self
             .models
             .block_static_site(definition.name.span.start())?;
+        self.wrote_place();
         let key = format!("{}:{site}", self.source_identity());
         if native {
             return Some(key.into());

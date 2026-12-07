@@ -974,6 +974,12 @@ struct Parser<'a> {
     /// (`exact.rs::seed_demand`): a demand read's seed.
     #[cfg(feature = "rust-import")]
     demand_seeds: Vec<demand::Seed>,
+    /// Whether its code writes where the text it lowers is, a line or a
+    /// column, other than as a place: `line!()`, `dbg!`, a static's key,
+    /// a caller's site. A kept lowering of it can't move with its body
+    /// (`kept::Read::Place`).
+    #[cfg(feature = "rust-import")]
+    places: std::cell::Cell<bool>,
     /// The bindings a demand read asked for so far: each is bound once in
     /// the read (`demand::Asked`).
     #[cfg(feature = "rust-import")]
@@ -1445,6 +1451,8 @@ impl<'a> Parser<'a> {
             demand: None,
             #[cfg(feature = "rust-import")]
             demand_seeds: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            places: std::cell::Cell::new(false),
             #[cfg(feature = "rust-import")]
             demand_bound: demand::Bound::new(),
             #[cfg(feature = "rust-import")]

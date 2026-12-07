@@ -2703,6 +2703,7 @@ impl<'a> Parser<'a> {
             Some(file) => cargo_env::file_path(&file),
             None => self.source_identity(),
         };
+        self.wrote_place();
         let place = format!(
             "[{file}:{}:{}]",
             at.line().unwrap_or_default(),

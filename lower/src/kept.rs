@@ -146,6 +146,11 @@ pub(super) enum Read {
     /// The proof-backed application the registry admits for the imported
     /// call `key`, by the digest of its item's contract (D650).
     Application { key: [u8; 32], item: [u8; 32] },
+    /// Where the text it lowered is, a line or a column its code writes
+    /// other than as a place (`Parser::places`): it reads the same while
+    /// the text stays where it is, and a kept body's lowering that wrote
+    /// it never moves with its body (`Session::reuse_body`).
+    Place,
 }
 
 impl Read {
@@ -232,6 +237,7 @@ impl Read {
                 .host
                 .applied(key)
                 .is_some_and(|(applied, _)| application_digest(applied) == *item),
+            Self::Place => true,
         }
     }
 }
@@ -250,6 +256,14 @@ impl Parser<'_> {
     pub(super) fn read(&mut self, read: Read) {
         if let Some(imported) = self.imported.as_mut() {
             imported.reads.push(read);
+        }
+    }
+
+    /// Note that the lowering wrote where its text is into its code, if
+    /// it did (`Parser::places`).
+    pub(super) fn note_places(&mut self) {
+        if self.places.get() {
+            self.read(Read::Place);
         }
     }
 
@@ -292,6 +306,11 @@ pub(super) struct Kept {
     /// and no other, which its key leaves out (D1167.2).
     #[serde(default)]
     reached: Box<[Lookup]>,
+    /// A body's lines when it was kept, from its name's to its body's
+    /// last (`Body::lines`): a body a save moves by whole lines is read
+    /// where it now is (`Kept::moved`). `None` for a part's.
+    #[serde(default)]
+    lines: Option<(u16, u16)>,
     /// What the compile parsed of the part's text (#1877). A runner's
     /// file holds none: its first compile parses the text again.
     #[serde(skip)]
@@ -299,6 +318,59 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    /// This body's lowering where the body now is, on `lines`, read
+    /// against `engine` for a compile against `carrier`: each place it
+    /// holds of the body moved by as many lines as the body (D1167.2).
+    /// `Err` says what keeps it where it was: a place its code writes as
+    /// text or a number, or a place outside the body, which the save may
+    /// have moved otherwise.
+    fn moved(
+        &self,
+        (engine, carrier): (&Engine, Option<[u8; 32]>),
+        lines: (u16, u16),
+    ) -> Result<Self, &'static str> {
+        let Some(was) = self.lines else {
+            return Err("where it is");
+        };
+        if self
+            .outside
+            .reads
+            .iter()
+            .any(|read| matches!(read, Read::Place))
+        {
+            return Err("where its text is, which its code writes");
+        }
+        if self.origins.writes_places() {
+            return Err("an opaque output's place its code writes");
+        }
+        let by = i32::from(lines.0) - i32::from(was.0);
+        let (moved, outside) = Disk::in_memory(engine, carrier, || {
+            let bytes = rmp_serde::to_vec(self).ok()?;
+            Some(rawr_runtime::types::position::shifted(
+                was.0..=was.1,
+                by,
+                || rmp_serde::from_slice::<Self>(&bytes).ok(),
+            ))
+        })
+        .ok_or("where it is")?;
+        let mut moved = moved.ok_or("where it is")?;
+        if outside {
+            return Err("a place outside it its code holds");
+        }
+        for lowered in &mut moved.lowered {
+            for declared in &mut lowered.declared {
+                let line = u16::try_from(declared.line).unwrap_or(0);
+                if (was.0..=was.1).contains(&line) {
+                    declared.line = usize::try_from(i32::from(line) + by).unwrap_or(declared.line);
+                } else if declared.line != 0 {
+                    return Err("a place outside it its code holds");
+                }
+            }
+        }
+        moved.lines = Some(lines);
+        Ok(moved)
+    }
+
     /// Whether `registry`'s runner admitted each adapter and application
     /// the kept ops call.
     fn admitted(&self, registry: &host::Registry) -> bool {
@@ -349,6 +421,7 @@ impl Outside {
             Some(Read::Fields { .. }) => "a struct's fields it read whole",
             Some(Read::Field { .. }) => "whether a struct has a field",
             Some(Read::Application { .. }) => "an application the registry admits",
+            Some(Read::Place) => "where its text is",
             None => "nothing it read outside the program",
         }
     }
@@ -1255,6 +1328,9 @@ type Bodies = BTreeMap<[u8; 32], (Box<str>, Kept)>;
 /// its item or instance in its source, which a miss is told by.
 pub(super) struct BodyKey {
     digest: [u8; 32],
+    /// The body's lines, from its name's to its body's last
+    /// (`Body::lines`), which its key leaves out.
+    lines: Option<(u16, u16)>,
     /// The body's source, whose names' lookups it reads (`Lookup`).
     part_source: source::Id,
     parts: Parts,
@@ -1492,6 +1568,7 @@ impl<'e> Session<'e> {
             looked: self.looked(lowered),
             origins,
             reached: self.reached(source),
+            lines: None,
             parsed: None,
         };
         if let Some(disk) = self.lowerings.disk.as_mut() {
@@ -1540,16 +1617,22 @@ impl<'e> Session<'e> {
         let part_key = part_key?;
         let (interface, _) = self.interface.as_ref()?;
         let item = instance.or_else(|| body.key());
+        let lines = body.lines();
         let parts = Parts::new()
             .written(Input::Item, |digest| {
                 // A key's `Debug` can't fail to write.
                 framed(digest, &format!("{item:?}"));
             })
+            // Its own text at places counted from its first line, so a body
+            // a save moves by whole lines keeps its key (D1167.2).
             .written(Input::Body, |digest| {
                 let mut written = Written(Sha256::new());
-                body.write_key(&mut written);
+                match lines {
+                    Some((first, _)) => body.write_moved_key(&mut written, first),
+                    None => body.write_key(&mut written),
+                }
                 digest.update(written.0.finalize());
-                framed(digest, text);
+                framed(digest, text.trim_start_matches('\n'));
             })
             .with(Input::Outline, *outline)
             .written(Input::Level, |digest| {
@@ -1567,7 +1650,8 @@ impl<'e> Session<'e> {
             _ => parts.and(&read),
         };
         Some(BodyKey {
-            digest: parts.key(b"rawr.lowering.body/v7"),
+            digest: parts.key(b"rawr.lowering.body/v8"),
+            lines,
             part_source: part_key.source,
             identity: format!("{item:?} in {}", part_key.identity).into(),
             source: part_key.identity.into(),
@@ -1634,6 +1718,20 @@ impl<'e> Session<'e> {
             self.body_parts
                 .insert(key.identity.clone(), key.parts.clone());
         }
+        // A body a save moved by whole lines is read where it now is.
+        let (earlier, input) = match earlier {
+            Some(kept) if input.is_empty() && kept.lines != key.lines => {
+                match key
+                    .lines
+                    .ok_or("where it is")
+                    .and_then(|lines| kept.moved((self.engine, self.lowerings.carrier), lines))
+                {
+                    Ok(moved) => (Some(moved), input),
+                    Err(input) => (None, input.to_owned()),
+                }
+            }
+            earlier => (earlier, input),
+        };
         let Some(mut kept) = earlier.filter(|_| input.is_empty()) else {
             self.body_misses.missed(&input, &key.identity);
             return None;
@@ -1680,6 +1778,7 @@ impl<'e> Session<'e> {
             looked,
             origins,
             reached,
+            lines: key.lines,
             parsed: None,
         };
         self.bodies.insert(key.digest, (key.source, kept));
@@ -2387,8 +2486,66 @@ mod tests {
             looked: Box::default(),
             origins: super::Origins::default(),
             reached: Box::default(),
+            lines: None,
             parsed: None,
         }
+    }
+
+    /// A kept body on lines 4 to 6 whose lowering locates its one step at
+    /// `step`, having read `reads`.
+    fn placed(step: rawr_runtime::Span, reads: Vec<super::Read>) -> Kept {
+        let lowered = [Lowered {
+            source: String::new(),
+            locations: vec![crate::location::Output {
+                generated: 0..1,
+                original: step,
+                nesting: 0,
+                written: false,
+            }],
+            ops: Vec::new(),
+            patterns: Vec::new(),
+            closures: Vec::new(),
+            declared: Vec::new(),
+            hidden: Hidden::default(),
+            instances: crate::instance::Uses::default(),
+        }];
+        Kept {
+            key: [0; 32],
+            parts: super::Parts::new(),
+            adapters: Box::default(),
+            applications: Box::default(),
+            lowered: lowered.into(),
+            uses: Box::default(),
+            dependencies: BTreeSet::new(),
+            outside: Outside::new(Vec::new(), reads),
+            looked: Box::default(),
+            origins: super::Origins::default(),
+            reached: Box::default(),
+            lines: Some((4, 6)),
+            parsed: None,
+        }
+    }
+
+    /// A body a save moves by whole lines is read where it now is, each
+    /// place of it moved as far; one whose code holds a place outside it,
+    /// or writes where its text is, stays where it was and is lowered
+    /// again (D1167.2, #2698).
+    #[test]
+    fn a_kept_body_moves_with_its_lines_unless_its_code_holds_a_place_outside_them() {
+        use rawr_runtime::{Position, Span};
+        let engine = rawr_runtime::Engine::new();
+        let at = |line| Span::new(Position::new(line, 5), Position::new(line, 14));
+        let moved = placed(at(5), Vec::new())
+            .moved((&engine, None), (6, 8))
+            .unwrap_or_else(|why| panic!("the body moves: {why}"));
+        assert_eq!(moved.lowered[0].locations[0].original, at(7));
+        assert_eq!(moved.lines, Some((6, 8)));
+        assert!(placed(at(2), Vec::new())
+            .moved((&engine, None), (6, 8))
+            .is_err());
+        assert!(placed(at(5), vec![super::Read::Place])
+            .moved((&engine, None), (6, 8))
+            .is_err());
     }
 
     #[test]

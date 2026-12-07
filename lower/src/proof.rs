@@ -374,6 +374,7 @@ impl<'a> Parser<'a> {
     /// `#[track_caller]` function the call runs sees it as its caller, as
     /// `file!()`, `line!()` and `column!()` there name it.
     fn call_site(&self, span: Span) -> Option<Box<rawr_runtime::std_facade::panic::Site>> {
+        self.wrote_place();
         let key = self.models.sources.key(self.models.context.index());
         let source = self.models.sources.resolve(key).ok()?;
         let (line, column) = rawr_runtime::diagnostic::call_position(source.text(), span)?;

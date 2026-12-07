@@ -95,11 +95,13 @@ pub(super) fn function_name(key: &rawr_runtime::item::Key) -> String {
 
 /// What the names of the ops and patterns of the body of `key`, a
 /// function, method or instance, say before their numbers in a part
-/// numbered `part` (`Parser::numbering`): the part's numbering, then the
-/// digest of the body's identity, so a body's names never depend on the
-/// bodies before it (D1167.4).
+/// numbered `part` (`Parser::numbering`): the digest of the part's
+/// numbering and the body's identity, so a body's names never depend on
+/// the bodies before it (D1167.4).
 pub(super) fn body_numbering(part: &str, key: &rawr_runtime::item::Key) -> ImmutableString {
-    format!("{}_", stable(part, &format!("{key:?}"))).into()
+    // One digest of both, as short as a function's name, so an op's name
+    // fits the placeholder a call is written over (`call_placeholder`).
+    format!("{}_", stable("", &format!("{part}|{key:?}"))).into()
 }
 
 /// The name of each of `program`'s sources, at its id's index: its path
@@ -354,6 +356,6 @@ mod tests {
         assert_eq!(view, body_numbering("3_", &key("view")));
         assert_ne!(view, body_numbering("3_", &key("update")));
         assert_ne!(view, body_numbering("4_", &key("view")));
-        assert!(view.starts_with("3_") && view.ends_with('_'));
+        assert!(view.ends_with('_'));
     }
 }

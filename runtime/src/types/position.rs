@@ -14,12 +14,86 @@ use std::{
 ///
 /// Advancing beyond the maximum line length or maximum number of lines is not an error but has no effect.
 #[derive(Eq, PartialEq, Ord, PartialOrd, Clone, Copy)]
-#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub struct Position {
     /// Line number: 0 = none
     line: u16,
     /// Character position: 0 = BOL
     pos: u16,
+}
+
+/// A position as it is written, which [`Position`] reads through
+/// [`shifted`].
+#[cfg(feature = "rust-import")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "Position")]
+struct Written {
+    line: u16,
+    pos: u16,
+}
+
+/// The lines a [`shifted`] read moves, by how many, and whether it read a
+/// position outside them.
+#[cfg(feature = "rust-import")]
+struct Shift {
+    lines: std::ops::RangeInclusive<u16>,
+    by: i32,
+    outside: bool,
+}
+
+#[cfg(feature = "rust-import")]
+std::thread_local! {
+    static SHIFT: std::cell::RefCell<Option<Shift>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `read`, which reads positions, each on a line among `lines` moved
+/// `by` lines: what a kept body's lowering holds of the body, read where
+/// the body now is (D1167.2). With whether it read a position outside
+/// `lines`, which the move leaves where it was but which may have moved,
+/// so the caller keeps nothing of the read.
+#[cfg(feature = "rust-import")]
+pub fn shifted<T>(
+    lines: std::ops::RangeInclusive<u16>,
+    by: i32,
+    read: impl FnOnce() -> T,
+) -> (T, bool) {
+    /// Puts back the shift before, as `read` ends or unwinds, and says
+    /// whether `read` read a position outside its lines.
+    struct Restore(Option<Shift>);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SHIFT.set(self.0.take());
+        }
+    }
+
+    let restore = Restore(SHIFT.replace(Some(Shift {
+        lines,
+        by,
+        outside: false,
+    })));
+    let read = read();
+    let outside = SHIFT.with_borrow(|shift| shift.as_ref().is_some_and(|shift| shift.outside));
+    drop(restore);
+    (read, outside)
+}
+
+#[cfg(feature = "rust-import")]
+impl<'de> serde::Deserialize<'de> for Position {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let Written { line, pos } = Written::deserialize(deserializer)?;
+        let line = SHIFT.with_borrow_mut(|shift| match shift {
+            Some(shift) if line != 0 && shift.lines.contains(&line) => {
+                u16::try_from(i32::from(line) + shift.by).unwrap_or(line)
+            }
+            Some(shift) if line != 0 => {
+                shift.outside = true;
+                line
+            }
+            _ => line,
+        });
+        Ok(Self { line, pos })
+    }
 }
 
 impl Position {

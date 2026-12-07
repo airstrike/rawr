@@ -218,6 +218,9 @@ impl<'a> Parser<'a> {
                 .models
                 .macros
                 .written(self.models.context, name_span.start());
+            if matches!(name, "line" | "column") {
+                self.wrote_place();
+            }
             let text = match name {
                 "line" => at.line().unwrap_or_default().to_string(),
                 "column" => at.position().unwrap_or_default().to_string(),
@@ -424,6 +427,13 @@ impl<'a> Parser<'a> {
                 })
             }
         })
+    }
+
+    /// Note that the code being lowered writes where its text is, a line
+    /// or a column, other than as a place (`Parser::places`).
+    pub(super) fn wrote_place(&self) {
+        #[cfg(feature = "rust-import")]
+        self.places.set(true);
     }
 
     /// The name of the file this code is in, as its source names it.

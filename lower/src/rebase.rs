@@ -152,6 +152,12 @@ impl Origins {
         }
     }
 
+    /// Whether the compiled code writes a source's place, which no move of
+    /// its body moves (an opaque output's witness).
+    pub(super) fn writes_places(&self) -> bool {
+        !self.placed.is_empty()
+    }
+
     /// These, holding `program`'s impl items `impls` too; `None` when one
     /// of them is no impl.
     pub(super) fn with_impls(

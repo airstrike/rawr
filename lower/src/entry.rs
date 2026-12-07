@@ -277,6 +277,65 @@ impl<'a> Body<'a> {
             Self::Script(script) => super::interface::framed(&mut written.0, script.text()),
         }
     }
+
+    /// The lines its function or method is on, from its name's to its
+    /// body's last; `None` for a script's, which is its source's whole
+    /// text.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn lines(&self) -> Option<(u16, u16)> {
+        let (name, body) = match self {
+            Self::Function(_, definition) | Self::Instance(_, definition, ..) => {
+                (definition.name.span, definition.body.span)
+            }
+            Self::Method(definition) | Self::MethodInstance(definition, ..) => {
+                (definition.name_span(), definition.body())
+            }
+            Self::Script(_) => return None,
+        };
+        let first = u16::try_from(name.start().line()?).ok()?;
+        let last = u16::try_from(body.end().line()?).ok()?;
+        (first <= last).then_some((first, last))
+    }
+
+    /// What `write_key` writes, each place's line counted from `first`,
+    /// the line its name is on (`lines`): a body a save moves by whole
+    /// lines writes the same (D1167.2).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn write_moved_key(&self, written: &mut super::interface::Written, first: u16) {
+        use std::fmt::Write as _;
+        let moved = |span: Span| {
+            let at = |position: Position| {
+                (
+                    position
+                        .line()
+                        .map(|line| line.saturating_sub(usize::from(first))),
+                    position.position(),
+                )
+            };
+            (at(span.start()), at(span.end()))
+        };
+        // A place's `Debug` can't fail to write.
+        match self {
+            Self::Function(_, definition) | Self::Instance(_, definition, ..) => {
+                let _ = write!(
+                    written,
+                    "f{:?}|{:?}|",
+                    moved(definition.body.span),
+                    definition.body.elide.map(moved)
+                );
+                if let Some(text) = &definition.body.text {
+                    super::interface::framed(&mut written.0, text);
+                }
+            }
+            Self::Method(definition) | Self::MethodInstance(definition, ..) => {
+                let _ = write!(written, "m{:?}|", moved(definition.body()));
+                if let Some(text) = definition.body_text() {
+                    super::interface::framed(&mut written.0, text);
+                }
+            }
+            Self::Script(script) => super::interface::framed(&mut written.0, script.text()),
+        }
+    }
 }
 
 /// What the lowering writes as it goes: the generated text, and what each
@@ -762,9 +821,12 @@ fn lower_body<'a>(
             let source = unit.program.source().text_at(shell.source);
             parser.qualify_bound_methods(unit.engine, &definition.generics, bound, source);
             parser.qualify_parameter_paths(unit.engine, &definition.generics, &parameters, source);
-            parser
+            let lowered = parser
                 .parse_function_body(&instance)
-                .map_err(|error| LoweringFailure::original(shell.source, error.into()))
+                .map_err(|error| LoweringFailure::original(shell.source, error.into()));
+            #[cfg(feature = "rust-import")]
+            parser.note_places();
+            lowered
         }
         Body::MethodInstance(definition, demand, bound) => {
             let parameters = models
@@ -805,9 +867,12 @@ fn lower_body<'a>(
             let source = unit.program.source().text_at(definition.source());
             parser.qualify_bound_methods(unit.engine, definition.generics(), bound, source);
             parser.qualify_parameter_paths(unit.engine, definition.generics(), &parameters, source);
-            parser
+            let lowered = parser
                 .parse_method_body(&instance)
-                .map_err(|error| LoweringFailure::original(unit.source, error.into()))
+                .map_err(|error| LoweringFailure::original(unit.source, error.into()));
+            #[cfg(feature = "rust-import")]
+            parser.note_places();
+            lowered
         }
         Body::Function(shell, definition) => {
             let template = body.template(&models).is_some();
@@ -827,9 +892,12 @@ fn lower_body<'a>(
             );
             parser.numbering = numbering.clone();
             parser.template_read = template;
-            parser
+            let lowered = parser
                 .parse_function_body(definition)
-                .map_err(|error| LoweringFailure::original(unit.source, error.into()))
+                .map_err(|error| LoweringFailure::original(unit.source, error.into()));
+            #[cfg(feature = "rust-import")]
+            parser.note_places();
+            lowered
         }
         Body::Method(definition) => {
             let mut parser = Parser::for_method(
@@ -845,9 +913,12 @@ fn lower_body<'a>(
             .map_err(|error| LoweringFailure::original(unit.source, error.into()))?;
             parser.numbering = numbering.clone();
             parser.template_read = body.template(unit.models).is_some();
-            parser
+            let lowered = parser
                 .parse_method_body(definition)
-                .map_err(|error| LoweringFailure::original(unit.source, error.into()))
+                .map_err(|error| LoweringFailure::original(unit.source, error.into()));
+            #[cfg(feature = "rust-import")]
+            parser.note_places();
+            lowered
         }
         Body::Script(_) => {
             let mut parser = Parser::new_with_offset(
@@ -863,9 +934,12 @@ fn lower_body<'a>(
             if let Some(scope) = unit.scope {
                 parser.bind_scope(scope);
             }
-            parser
+            let lowered = parser
                 .parse()
-                .map_err(|error| LoweringFailure::original(unit.source, error.into()))
+                .map_err(|error| LoweringFailure::original(unit.source, error.into()));
+            #[cfg(feature = "rust-import")]
+            parser.note_places();
+            lowered
         }
     }
 }

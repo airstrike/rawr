@@ -836,3 +836,89 @@ fn a_reveal_across_an_interface_edit_finds_what_a_fresh_one_does() {
         );
     }
 }
+
+/// The root of `moving_package`, which calls the model's functions.
+const MOVING_MAIN: &str = "// rawr\nmod model;\nfn main() {\n    \
+    let at: usize = \"5\".parse().unwrap();\n    \
+    println!(\"{}\", model::first() + model::fail(&[1, 2, 3], at));\n}\n";
+
+/// A package whose `model` module is `model`, its root `MOVING_MAIN`.
+fn moving_package(model: &str) -> crate::snapshot::Snapshot {
+    let root = std::path::Path::new("/moving");
+    let entry = root.join("src/main.rs");
+    crate::snapshot::Snapshot::new(
+        entry.clone(),
+        vec![
+            (
+                root.join("Cargo.toml"),
+                "[package]\nname = \"moving\"\nversion = \"0.1.0\"\nedition = \"2024\"\n".into(),
+            ),
+            (entry, MOVING_MAIN.into()),
+            (root.join("src/model.rs"), model.into()),
+        ],
+    )
+    .unwrap()
+}
+
+/// The file and line a run of `snapshot`'s program, compiled by `owner`
+/// lent `cache`, panics at, with the program's top level written out.
+fn panics_at(
+    owner: &crate::import::resident::Owner,
+    snapshot: &crate::snapshot::Snapshot,
+    cache: &mut crate::import::resident::Cache,
+) -> (String, usize, String) {
+    let crate::import::resident::Outcome::Compiled(compiled) = owner
+        .compile_resident(snapshot, cache)
+        .unwrap_or_else(|error| panic!("the program compiles: {error}"))
+    else {
+        panic!("a program with no native requirement needs no preparation");
+    };
+    let (candidate, ..) = compiled.into_parts();
+    let (candidate, ast) = candidate.with_top_level();
+    let error = owner
+        .engine()
+        .call_fn::<rawr_runtime::Dynamic>(
+            &mut rawr_runtime::Scope::new(),
+            &ast,
+            "\0rawr.function.moving::main",
+            (),
+        )
+        .expect_err("the program panics");
+    let entry = rawr_runtime::diagnostic::Source::new("/moving/src/main.rs", MOVING_MAIN).unwrap();
+    let located = candidate.located().expect("a compile keeps its positions");
+    let (file, span) = located
+        .positions()
+        .locate(&entry, &error)
+        .expect("the panic is at a place in the program");
+    (
+        file.identity().to_owned(),
+        span.start().line().unwrap_or_default(),
+        format!("{ast:?}"),
+    )
+}
+
+/// A body that grows by a line moves each body after it by a line: a
+/// compile that reuses what it kept of them reads each where it now is, so
+/// a panic in one reports its new line, as a fresh compile does (D1167.2,
+/// Phase 14, #2698).
+#[test]
+fn a_body_that_grows_by_a_line_keeps_the_bodies_after_it_at_their_new_lines() {
+    let before = "// rawr\npub fn first() -> i64 {\n    1\n}\n\
+        pub fn fail(values: &[i64], at: usize) -> i64 {\n    values[at]\n}\n";
+    let after = "// rawr\npub fn first() -> i64 {\n    let one = 1;\n    one\n}\n\
+        pub fn fail(values: &[i64], at: usize) -> i64 {\n    values[at]\n}\n";
+    let owner = resident();
+    let mut cache = crate::import::resident::Cache::new();
+    let (file, line, _) = panics_at(&owner, &moving_package(before), &mut cache);
+    assert!(file.ends_with("model.rs"), "{file}");
+    assert_eq!(line, 6);
+    let kept = panics_at(&owner, &moving_package(after), &mut cache);
+    let fresh = panics_at(
+        &resident(),
+        &moving_package(after),
+        &mut crate::import::resident::Cache::new(),
+    );
+    assert!(kept.0.ends_with("model.rs"), "{}", kept.0);
+    assert_eq!(kept.1, 7, "the panic is at `values[at]`'s new line");
+    assert_eq!(kept, fresh);
+}

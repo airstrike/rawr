@@ -167,6 +167,21 @@ impl Disk {
         known
     }
 
+    /// Run `read`, which writes or reads a kept value in memory, naming
+    /// what a file of a compile against `carrier` names (`known`).
+    pub(super) fn in_memory<T>(
+        engine: &Engine,
+        carrier: Option<[u8; 32]>,
+        read: impl FnOnce() -> T,
+    ) -> T {
+        Known::new(
+            super::ty::Ty::native_type_ids().chain(engine.host_registry().linked()),
+            engine.host_registry().facades(),
+            carrier,
+        )
+        .within(read)
+    }
+
     fn path(&self, entry: Entry<'_>) -> PathBuf {
         let digest = Sha256::digest(entry.identity.as_bytes());
         let mut name = String::with_capacity(40);
