@@ -45,9 +45,6 @@ pub(super) struct ModuleText<'a> {
     pub(super) kept: bool,
     /// The names an instance includes from source.
     pub(super) included: &'a BTreeSet<String>,
-    /// The names of its items that failed to resolve where no seed
-    /// included them (`crate_source::failed_in`): its text leaves them out.
-    pub(super) failed: &'a BTreeSet<String>,
     /// The names its `use`s bind of functions the build binds only once a
     /// seed includes them, none of which does: its text leaves them out
     /// (`generic::without_unheld_reexports`).
@@ -77,7 +74,6 @@ impl std::fmt::Debug for ModuleText<'_> {
             selected: _,
             kept,
             included,
-            failed,
             unheld,
             bound,
             refusing,
@@ -92,7 +88,7 @@ impl std::fmt::Debug for ModuleText<'_> {
         } = self;
         write!(
             formatter,
-            "{kept:?}|{included:?}|{failed:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
+            "{kept:?}|{included:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
              {instances:?}|{bindings:?}|{path:?}|{own:?}|{registry:?}|{root:?}"
         )
     }
@@ -104,35 +100,17 @@ impl ModuleText<'_> {
     pub(super) fn make(&self) -> Result<Made, Refusal> {
         let included = |name: &str| self.included.contains(name);
         let unreached = |_: &str| false;
+        let reached: &dyn Fn(&str) -> bool = if self.kept { &included } else { &unreached };
         // A private type native code holds crosses as its wrapper at `T`,
         // `&T` and `&mut T` alone: a from-source item's other use of it is
-        // refused with its reason (D1143.1). An item an instance includes
-        // that makes one refuses the module; any other stays out of its
-        // text, a failure of its own, which a save that reaches it reports
-        // as it is reported now.
-        let refused = if self.kept {
+        // refused with its reason (D1143.1).
+        if self.kept {
             let tokens = rawr_resolve::project::polyglot::placed(self.selected);
             let items = rawr_resolve::project::polyglot::module_items(self.selected, &tokens);
-            let refused = Refusal::each(&tokens, &items, &|_| true);
-            if let Some(refusal) = refused.iter().find(|refusal| included(&refusal.item)) {
-                return Err(refusal.clone());
+            if let Some(refusal) = Refusal::of(&tokens, &items, &included) {
+                return Err(refusal);
             }
-            refused
-                .into_iter()
-                .map(|refusal| refusal.item)
-                .collect::<BTreeSet<_>>()
-        } else {
-            BTreeSet::new()
-        };
-        // A module run from source declares each of its items at once, as
-        // its crate does, so a growth round that reaches another of them
-        // reads the module's declarations as the round before read them:
-        // rounds add modules, not names (D1152.4, #2698). Its bodies are
-        // read and lowered only where the program reaches them. An item
-        // that failed to resolve where no seed included it stays out, a
-        // failure of its own that only a use reaching it reports.
-        let declared = |name: &str| !refused.contains(name) && !self.failed.contains(name);
-        let reached: &dyn Fn(&str) -> bool = if self.kept { &declared } else { &unreached };
+        }
         let bound = |name: &str| self.bound.contains(name);
         // What the module re-exports, which its prepared form leaves out
         // but both forms demand (D1122.2), refused or not: a refusal of one

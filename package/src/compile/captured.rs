@@ -129,20 +129,6 @@ impl Output {
             let _ = settling;
             None
         };
-        // A failure at an item of a module run from source that no seed
-        // includes, which the round leaves out of the module (D1152.4).
-        #[cfg(not(target_arch = "wasm32"))]
-        let unreached = |(_, rounds): &(reload::source::Graph, crate::import::Rounds),
-                         sources: &[diagnostic::Source],
-                         source: usize,
-                         error: &rawr_resolve::Error| {
-            settling == Settling::InRound && rounds.unreached_at(sources, source, error)
-        };
-        #[cfg(target_arch = "wasm32")]
-        let unreached = |_: &(reload::source::Graph,),
-                         _: &[diagnostic::Source],
-                         _: usize,
-                         _: &rawr_resolve::Error| false;
         let lowered = lower(
             compiler,
             snapshot,
@@ -155,7 +141,7 @@ impl Output {
                     crate::import::Rounds::of(graph),
                 )
             },
-            (settle, unreached),
+            settle,
             settling == Settling::InRound,
         )?;
         #[cfg(not(target_arch = "wasm32"))]
@@ -330,24 +316,19 @@ struct Lowered<T> {
 /// `reuse` lends, with the native uses its lowering inferred. A lookup
 /// with native provenance that misses is [`Error::NativeMiss`]. A compile
 /// that `gathers` goes on past each failure in a from-source body that
-/// `settle` may grow, and grows every one it meets at once. A resolution
-/// failure `unreached` takes, at an item no seed includes, `settle` keeps
-/// as the item's own.
+/// `settle` may grow, and grows every one it meets at once.
 fn lower<A: host::ImportAllocation, T>(
     compiler: crate::Compiler<'_>,
     snapshot: &crate::snapshot::Snapshot,
     allocation: &mut A,
     reuse: Reuse<'_>,
     read: impl FnOnce(&crate::Graph) -> T,
-    (settle, unreached): (
-        impl Fn(
-            &T,
-            &[diagnostic::Source],
-            usize,
-            &rawr_resolve::Error,
-        ) -> Option<(std::path::PathBuf, String, usize)>,
-        impl Fn(&T, &[diagnostic::Source], usize, &rawr_resolve::Error) -> bool,
-    ),
+    settle: impl Fn(
+        &T,
+        &[diagnostic::Source],
+        usize,
+        &rawr_resolve::Error,
+    ) -> Option<(std::path::PathBuf, String, usize)>,
     gathers: bool,
 ) -> Result<Lowered<T>, Error> {
     let engine = compiler.engine();
@@ -456,11 +437,9 @@ fn lower<A: host::ImportAllocation, T>(
             if let Some((records, text, count)) = settled_all(
                 std::iter::once(&failure).chain(others.borrow().iter()),
                 |failure| {
-                    let source = failure.primary.index();
-                    (growable(bindings.as_ref(), source, &failure.error)
-                        || unreached(&read, &sources, source, &failure.error))
-                    .then(|| settle(&read, &sources, source, &failure.error))
-                    .flatten()
+                    growable(bindings.as_ref(), failure.primary.index(), &failure.error)
+                        .then(|| settle(&read, &sources, failure.primary.index(), &failure.error))
+                        .flatten()
                 },
             ) {
                 return Error::Grew {
@@ -539,9 +518,7 @@ fn lower<A: host::ImportAllocation, T>(
                     rawr_resolve::compile::Kind::Resolution(error),
                 ) => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if (settled(source.index(), error)
-                        || crate::import::grows_import(error)
-                        || unreached(&read, &sources, source.index(), error))
+                    if (settled(source.index(), error) || crate::import::grows_import(error))
                         && let Some((path, records, count)) =
                             settle(&read, &sources, source.index(), error)
                     {
@@ -827,7 +804,7 @@ pub(crate) fn positioned(
         &mut attempt,
         reuse,
         |_| (),
-        (|_, _, _, _| None, |_, _, _, _| false),
+        |_, _, _, _| None,
         false,
     ) {
         Ok(lowered) => lowered,
