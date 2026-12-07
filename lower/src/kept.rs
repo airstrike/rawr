@@ -68,7 +68,7 @@ use super::disk::{self, Disk};
 use super::entry::{Body, Lowered};
 use super::imported::ImplUse;
 use super::interface::{
-    framed, Base, Calls, Instances, Interface, Looked, Native, Remembered, Written,
+    framed, Base, Calls, Instances, Interface, Looked, Lookup, Native, Remembered, Written,
 };
 use super::models::{Models, Nominal};
 use super::op::ExecutableOp;
@@ -287,6 +287,11 @@ pub(super) struct Kept {
     /// reuse rewrites to the current compile's (D1167.4).
     #[serde(default)]
     origins: Origins,
+    /// Each declaration its source's names reached, with its digest as it
+    /// read it: it is reused only while its names reach each as it was,
+    /// and no other, which its key leaves out (D1167.2).
+    #[serde(default)]
+    reached: Box<[Lookup]>,
     /// What the compile parsed of the part's text (#1877). A runner's
     /// file holds none: its first compile parses the text again.
     #[serde(skip)]
@@ -1165,7 +1170,7 @@ pub(super) fn part_inputs(
         .written(Input::Part, |digest| {
             digest.update([u8::from(part == Part::Script)]);
         })
-        .and(interface.of(source))
+        .and(&interface.lowering(source))
 }
 
 /// One compile's use of its compiler's kept lowerings. What it keeps goes
@@ -1208,6 +1213,9 @@ pub(super) struct Session<'e> {
     parts: std::cell::RefCell<BTreeMap<(source::Id, Part), Parts>>,
     /// What this compile's parts reused and missed.
     misses: Misses,
+    /// Each declaration each source's names reach now, as its lowering
+    /// reads them, once asked (`reached`).
+    reached: std::cell::RefCell<BTreeMap<source::Id, Box<[Lookup]>>>,
 }
 
 /// Each kept body's lowering, by its key (`Session::body_key`), with the
@@ -1219,6 +1227,8 @@ type Bodies = BTreeMap<[u8; 32], (Box<str>, Kept)>;
 /// its item or instance in its source, which a miss is told by.
 pub(super) struct BodyKey {
     digest: [u8; 32],
+    /// The body's source, whose names' lookups it reads (`Lookup`).
+    part_source: source::Id,
     parts: Parts,
     identity: Box<str>,
     /// The identity of the body's source.
@@ -1293,6 +1303,7 @@ impl<'e> Session<'e> {
             body_misses: Misses::new(Family::Body),
             parts: std::cell::RefCell::new(BTreeMap::new()),
             misses: Misses::new(Family::Lowering),
+            reached: std::cell::RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -1308,7 +1319,7 @@ impl<'e> Session<'e> {
     ) -> Option<Key<'p>> {
         let (interface, _) = self.interface.as_ref()?;
         let parts = part_inputs((program, interface), source, bodies, self.level, part);
-        let digest = parts.key(b"rawr.lowering.source/v9");
+        let digest = parts.key(b"rawr.lowering.source/v10");
         self.parts.borrow_mut().insert((source, part), parts);
         Some(Key {
             part,
@@ -1351,6 +1362,9 @@ impl<'e> Session<'e> {
             Some(kept) if !self.holds(&kept.looked) => {
                 Some("an instance its bodies' calls look up".to_owned())
             }
+            Some(kept) if let Some(changed) = self.changed(key.source, &kept.reached) => {
+                Some(changed)
+            }
             Some(kept) if !kept.outside.holds(models) => {
                 Some(kept.outside.changed(models).to_owned())
             }
@@ -1374,6 +1388,27 @@ impl<'e> Session<'e> {
         kept.outside.name(&mut self.lowerings.named);
         self.reused.insert(key.identity.into());
         Some(self.kept.entry(place).or_insert(kept))
+    }
+
+    /// What first differs between `reached`, the declarations a kept
+    /// lowering of `source` read, and those `source`'s names reach now
+    /// (`Lookup::changed`); `None` when it reads each as it did.
+    fn changed(&self, source: source::Id, reached: &[Lookup]) -> Option<String> {
+        self.interface.as_ref()?;
+        Lookup::changed(reached, &self.reached(source))
+    }
+
+    /// Each declaration `source`'s names reach now, as its lowering reads
+    /// them, read once a compile.
+    fn reached(&self, source: source::Id) -> Box<[Lookup]> {
+        let Some((interface, _)) = &self.interface else {
+            return Box::default();
+        };
+        self.reached
+            .borrow_mut()
+            .entry(source)
+            .or_insert_with(|| interface.reached(source))
+            .clone()
     }
 
     /// Whether each instance of `looked` is as a kept lowering read it.
@@ -1428,6 +1463,7 @@ impl<'e> Session<'e> {
             outside,
             looked: self.looked(lowered),
             origins,
+            reached: self.reached(source),
             parsed: None,
         };
         if let Some(disk) = self.lowerings.disk.as_mut() {
@@ -1495,15 +1531,16 @@ impl<'e> Session<'e> {
             .written(Input::Part, |digest| {
                 digest.update([u8::from(part_key.part == Part::Script)]);
             });
-        let read = interface.of(part_key.source);
+        let read = interface.lowering(part_key.source);
         let parts = match (item, &self.calls) {
             (Some(item), Some(calls)) => parts
                 .and(&read.without(Input::Calls))
                 .with(Input::BodyCalls, calls.of(item)),
-            _ => parts.and(read),
+            _ => parts.and(&read),
         };
         Some(BodyKey {
-            digest: parts.key(b"rawr.lowering.body/v6"),
+            digest: parts.key(b"rawr.lowering.body/v7"),
+            part_source: part_key.source,
             identity: format!("{item:?} in {}", part_key.identity).into(),
             source: part_key.identity.into(),
             parts,
@@ -1555,6 +1592,9 @@ impl<'e> Session<'e> {
                     |input| input.to_string(),
                 ),
             Some(kept) if !self.holds(&kept.looked) => "an instance its calls look up".to_owned(),
+            Some(kept) if let Some(changed) = self.changed(key.part_source, &kept.reached) => {
+                changed
+            }
             Some(kept) if !kept.outside.holds(models) => kept.outside.changed(models).to_owned(),
             Some(kept) if !kept.admitted(&models.host) => {
                 "an adapter or application the runner lacks".to_owned()
@@ -1598,6 +1638,7 @@ impl<'e> Session<'e> {
         };
         let lowered = std::slice::from_ref(lowered);
         let looked = self.looked(lowered);
+        let reached = self.reached(key.part_source);
         let origins = Origins::new(&self.identities, uses, super::rebase::placed(lowered));
         let kept = Kept {
             key: key.digest,
@@ -1610,6 +1651,7 @@ impl<'e> Session<'e> {
             outside,
             looked,
             origins,
+            reached,
             parsed: None,
         };
         self.bodies.insert(key.digest, (key.source, kept));
@@ -2307,6 +2349,7 @@ mod tests {
             outside: Outside::new(Vec::new(), Vec::new()),
             looked: Box::default(),
             origins: super::Origins::default(),
+            reached: Box::default(),
             parsed: None,
         }
     }

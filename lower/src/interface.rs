@@ -104,6 +104,69 @@ pub(super) struct Interface {
     /// What each instance of a crate-source module's template reads of the
     /// program's types its types name, by the instance's key (`instance`).
     instances: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
+    /// Each declaration each source's lowering reaches (`reached`).
+    reads: rawr_runtime::Shared<Reads>,
+}
+
+/// What a source's lowering reads of each declaration its names reach
+/// (`Interface::reached`): each declaration's digests as a lowering reads
+/// it, seen and from outside its module, with what a miss calls it, by
+/// its number, and each source's walk.
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+struct Reads {
+    declarations: Box<[Readable]>,
+    walked: Walked,
+}
+
+/// One declaration as a lowering reads it (`Reads`).
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+struct Readable {
+    /// Its digest as a lowering in its module or below reads it.
+    lowering: [u8; 32],
+    /// As one outside its module reads it, when that is another.
+    lowered: Option<[u8; 32]>,
+    /// What a miss calls it (`Lookup`).
+    label: Box<str>,
+}
+
+/// A lookup a lowering's names made, with its answer: a declaration they
+/// reached, by its digest as the lowering read it, and what a miss calls
+/// it (D1167.2).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub(super) struct Lookup {
+    digest: [u8; 32],
+    label: Box<str>,
+}
+
+impl Lookup {
+    /// What first differs between `kept`, the declarations a kept lowering
+    /// read, and `now`, those its source's names reach now: a declaration
+    /// it read that changed or is gone, or one it reaches now that it
+    /// didn't; `None` when it reads each as it did.
+    pub(super) fn changed(kept: &[Self], now: &[Self]) -> Option<String> {
+        let same = kept.len() == now.len()
+            && kept
+                .iter()
+                .zip(now)
+                .all(|(kept, now)| kept.digest == now.digest);
+        if same {
+            return None;
+        }
+        let digests = |reads: &[Self]| reads.iter().map(|read| read.digest).collect::<HashSet<_>>();
+        let (kept_digests, now_digests) = (digests(kept), digests(now));
+        Some(
+            match kept.iter().find(|read| !now_digests.contains(&read.digest)) {
+                Some(read) => format!("the declaration {} it reads", read.label),
+                None => now
+                    .iter()
+                    .find(|read| !kept_digests.contains(&read.digest))
+                    .map_or_else(
+                        || "how many of a declaration it reads".to_owned(),
+                        |read| format!("the declaration {} it now reaches", read.label),
+                    ),
+            },
+        )
+    }
 }
 
 impl Interface {
@@ -113,6 +176,38 @@ impl Interface {
     /// lowers (D1167.2).
     pub(super) fn of(&self, source: source::Id) -> &Parts {
         self.sources.get(&source).unwrap_or(&self.every)
+    }
+
+    /// What `source`'s lowering reads of the program beside the
+    /// declarations its names reach, which it reads one by one
+    /// (`reached`, D1167.2).
+    pub(super) fn lowering(&self, source: source::Id) -> Parts {
+        self.of(source)
+            .without(Input::ProgramDeclarations)
+            .without(Input::CrateSourceDeclarations)
+            .without(Input::NativeDeclarations)
+    }
+
+    /// Each declaration `source`'s lowering reaches by name, as it reads
+    /// it, in the order of their digests (D1167.2).
+    pub(super) fn reached(&self, source: source::Id) -> Box<[Lookup]> {
+        let Some((lowering, _)) = self.reads.walked.get(source.index()) else {
+            return Box::default();
+        };
+        let mut reached = lowering
+            .0
+            .iter()
+            .map(|entry| {
+                let (index, unseen) = Reached::split(*entry);
+                let read = &self.reads.declarations[index];
+                Lookup {
+                    digest: read.lowered.filter(|_| unseen).unwrap_or(read.lowering),
+                    label: read.label.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        reached.sort_by_key(|reach| reach.digest);
+        reached.into()
     }
 
     /// What reveal's reading of a body of `source` reads of the program,
@@ -194,6 +289,9 @@ pub(super) struct Base {
     opened: HashSet<source::Id>,
     /// What reveal reads of each program type's declarations (`types`).
     types: BTreeMap<Box<str>, [u8; 32]>,
+    /// Each declaration each source's lowering reaches (`Interface::
+    /// reached`).
+    reads: rawr_runtime::Shared<Reads>,
 }
 
 /// What one source reads of the declarations (`Base::sources`).
@@ -341,6 +439,18 @@ impl Base {
                 resolved: written.0.finalize().into(),
             });
         }
+        let reads = rawr_runtime::Shared::new(Reads {
+            declarations: declarations
+                .declarations
+                .iter()
+                .map(|declaration| Readable {
+                    lowering: declaration.digest.lowering,
+                    lowered: declaration.digest.lowered,
+                    label: declaration.label.clone(),
+                })
+                .collect(),
+            walked: walked.clone(),
+        });
         Some(Self {
             compiler,
             unowned: *own.get(&None).unwrap_or(&[0; 32]),
@@ -348,6 +458,7 @@ impl Base {
             sources,
             opened,
             types,
+            reads,
         })
     }
 
@@ -423,6 +534,7 @@ impl Base {
             opened,
             types: self.types.clone(),
             instances: instanced.instances,
+            reads: self.reads.clone(),
         })
     }
 }
@@ -955,6 +1067,8 @@ impl Digest {
 /// One declaration: an item and what the program resolved of it.
 struct Declaration {
     digest: Digest,
+    /// What a miss calls it: its name and where it is (`Lookup`).
+    label: Box<str>,
     /// The source that declares it, whose module and those below it see
     /// its private fields.
     source: Option<source::Id>,
@@ -1246,8 +1360,13 @@ impl<'p> Declarations<'p> {
             if unnamed[index] {
                 everywhere.0.update(found.lowering);
             }
+            let named = shell
+                .key
+                .as_ref()
+                .map_or_else(|| "an item".to_owned(), |key| format!("`{}`", key.name()));
             declarations.push(Declaration {
                 digest: found,
+                label: format!("{named} in {identity}").into(),
                 source: Some(shell.source),
                 writes,
             });
@@ -1256,6 +1375,11 @@ impl<'p> Declarations<'p> {
             let writes = open(entry.writes(), &names);
             declarations.push(Declaration {
                 digest: Digest::plain(*entry.digest()),
+                label: format!(
+                    "the facade entry `{}`",
+                    entry.names().next().unwrap_or_default()
+                )
+                .into(),
                 source: None,
                 writes,
             });
@@ -1263,6 +1387,7 @@ impl<'p> Declarations<'p> {
         for mirror in program.mirrors() {
             declarations.push(Declaration {
                 digest: Digest::plain(digest(None, |written| write!(written, "{mirror:?}"))?),
+                label: format!("the mirror {mirror:?}").into(),
                 source: None,
                 writes: Vec::new(),
             });
@@ -1301,6 +1426,12 @@ impl<'p> Declarations<'p> {
             );
             declarations.push(Declaration {
                 digest: Digest::plain(digest),
+                label: format!(
+                    "`{}!` in {}",
+                    definition.name(),
+                    program.source().identity_at(definition.source())
+                )
+                .into(),
                 source: Some(definition.source()),
                 writes,
             });

@@ -739,3 +739,80 @@ fn a_check_keeps_each_inline_module_of_a_file_apart() {
     );
     assert!(kept.iter().all(|(_, reused)| *reused), "{kept:?}");
 }
+
+/// A public field the screen's `State` gains is an interface edit: the
+/// sources whose names look `State` up, the root and the reader, read it
+/// again, and the widget, which names a `State` of its own, keeps what
+/// each of its results read (D1167.2, #2698).
+#[test]
+fn an_interface_edit_changes_what_only_the_sources_that_look_it_up_read() {
+    let public = SCREEN
+        .replace("ticks: i64 }", "ticks: i64, pub held: u32 }")
+        .replace("ticks: 0 }", "ticks: 0, held: 0 }");
+    let changed = keys(&snapshot(SCREEN)).changed(&keys(&snapshot(&public)));
+    assert_eq!(
+        changed.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "/reveal-fixture/src/main.rs",
+            "/reveal-fixture/src/reader.rs",
+            "/reveal-fixture/src/screen.rs"
+        ],
+        "{changed:#?}"
+    );
+}
+
+/// An interface edit, the type `model::value` returns and `view::shown`
+/// takes, then back: the root, whose text names both, is lowered again,
+/// and each compile that reuses what the one before kept makes the
+/// program a fresh compile makes (D1167.2, D1167.7, #2698).
+#[test]
+fn a_compile_that_reuses_lowerings_across_an_interface_edit_equals_a_fresh_one() {
+    let owner = resident();
+    let mut cache = crate::import::resident::Cache::new();
+    let model = "// rawr\npub fn value() -> i64 { 41 }\n";
+    let narrowed = "// rawr\npub fn value() -> i32 { 41 }\n";
+    for (model, view) in [
+        (model, None),
+        (
+            narrowed,
+            Some("// rawr\npub fn shown(value: i32) -> String { format!(\"{value} \") }\n"),
+        ),
+        (model, None),
+    ] {
+        let snapshot = interfaced_package(model, view);
+        assert_eq!(
+            compiled(&owner, &mut cache, &snapshot),
+            compiled(
+                &resident(),
+                &mut crate::import::resident::Cache::new(),
+                &snapshot
+            )
+        );
+    }
+}
+
+/// `opened_package(model, None)`, its `view` module's text `view` when
+/// there is one.
+fn interfaced_package(model: &str, view: Option<&str>) -> crate::snapshot::Snapshot {
+    let base = opened_package(model, None);
+    let Some(view) = view else {
+        return base;
+    };
+    let root = std::path::Path::new("/opened");
+    let entry = root.join("src/main.rs");
+    let main = "// rawr\nmod model;\nmod view;\n\
+         fn main() {\n    println!(\"{}\", view::shown(model::value()));\n}\n";
+    crate::snapshot::Snapshot::new(
+        entry.clone(),
+        vec![
+            (
+                root.join("Cargo.toml"),
+                "[package]\nname = \"opened\"\nversion = \"0.1.0\"\nedition = \"2024\"\n".into(),
+            ),
+            (entry, main.into()),
+            (root.join("src/model.rs"), model.into()),
+            (root.join("src/view.rs"), view.into()),
+        ],
+    )
+    .unwrap()
+}

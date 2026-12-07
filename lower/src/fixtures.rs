@@ -461,9 +461,12 @@ pub fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
 /// What each source's kept results read of a program, by the source's
 /// identity: its lowering's, its bodies' readings' and its templates'
 /// demand reads' inputs, but for each body's own (`kept::part_inputs`,
-/// `kept::reading_inputs`, `kept::demand_inputs`).
+/// `kept::reading_inputs`, `kept::demand_inputs`), and the lookups its
+/// lowering's names made (`interface::Lookup`).
 #[cfg(feature = "rust-import")]
-pub struct Keys(std::collections::BTreeMap<String, [super::parts::Parts; 3]>);
+pub struct Keys(
+    std::collections::BTreeMap<String, ([super::parts::Parts; 3], Box<[super::interface::Lookup]>)>,
+);
 
 #[cfg(feature = "rust-import")]
 impl Keys {
@@ -504,7 +507,10 @@ impl Keys {
                         super::kept::reading_inputs(program, source, &interface),
                         super::kept::demand_inputs(program, source, &interface),
                     ];
-                    (program.source().identity_at(source).to_owned(), inputs)
+                    (
+                        program.source().identity_at(source).to_owned(),
+                        (inputs, interface.reached(source)),
+                    )
                 })
                 .collect(),
         )
@@ -515,13 +521,14 @@ impl Keys {
     pub fn changed(&self, now: &Self) -> std::collections::BTreeMap<String, Vec<String>> {
         self.0
             .iter()
-            .filter_map(|(identity, before)| {
-                let after = now.0.get(identity)?;
+            .filter_map(|(identity, (before, looked))| {
+                let (after, looks) = now.0.get(identity)?;
                 let differ = before
                     .iter()
                     .zip(after)
                     .filter_map(|(before, after)| before.first_difference(after))
                     .map(|input| input.to_string())
+                    .chain(super::interface::Lookup::changed(looked, looks))
                     .collect::<Vec<_>>();
                 (!differ.is_empty()).then(|| (identity.clone(), differ))
             })
