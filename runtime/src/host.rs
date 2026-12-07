@@ -15,6 +15,7 @@ mod merge;
 pub mod outline;
 pub mod path;
 pub mod projection;
+pub mod reads;
 pub mod runtime;
 pub mod signature;
 #[cfg(feature = "rust-import")]
@@ -222,7 +223,7 @@ pub(crate) const fn imported_index_bytes() -> usize {
     std::mem::size_of::<ImportedIndex>()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Entry<'a> {
     Module,
     ModuleItem(&'a [item::Definition]),
@@ -236,6 +237,7 @@ pub enum Entry<'a> {
 }
 
 #[cfg(feature = "rust-import")]
+#[derive(Debug)]
 pub struct ImportedType<'a> {
     pub(crate) definition: &'a type_def::Definition,
     pub(crate) alias: Option<&'a type_def::Definition>,
@@ -404,6 +406,10 @@ impl Registry {
     /// Whether the type or item at `path` is an app's export, whose fields
     /// and methods are apart.
     pub fn is_exported(&self, path: &str) -> bool {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.is_exported(path)),
+        );
         let root = path::segments(path).next().unwrap_or(path);
         self.exported.iter().any(|exported| exported == root)
     }
@@ -411,6 +417,7 @@ impl Registry {
     /// The facades installed, sorted by root.
     #[cfg(feature = "rust-import")]
     pub fn facades(&self) -> &[facade::Dependency] {
+        self.ask(|| (), |registry, ()| reads::digest(&registry.facades()));
         &self.facades
     }
 
@@ -838,6 +845,7 @@ impl Registry {
     /// re-export at, which a held registry's lookups are tested at.
     #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
     pub fn every_path(&self) -> Vec<String> {
+        self.ask(|| (), |registry, ()| reads::digest(&registry.every_path()));
         let mut paths = self
             .modules
             .iter()
@@ -920,6 +928,10 @@ impl Registry {
     /// Look up a registered type by its canonical qualified path.
     #[must_use]
     pub fn type_(&self, path: &str) -> Option<&type_def::Definition> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.type_(path)),
+        );
         let path = path::Path::parse(path).ok()?;
         // Below a re-exported module, the type below the module it names.
         self.type_at(&path)
@@ -934,6 +946,12 @@ impl Registry {
         kind: structural::Kind,
         instance: Option<[u8; 32]>,
     ) -> Option<&structural::Definition> {
+        self.ask(
+            || (path.to_owned(), selector.clone(), kind, instance),
+            |registry, (path, selector, kind, instance)| {
+                reads::digest(&registry.structural(path, selector, *kind, *instance))
+            },
+        );
         let fingerprint = selector.fingerprint();
         // A variant's selector names its constructor and its matchers, and
         // a field's its reader and its store.
@@ -982,6 +1000,10 @@ impl Registry {
         path: &str,
         selector: &rawr_identity::Selector,
     ) -> Option<String> {
+        self.ask(
+            || (path.to_owned(), selector.clone()),
+            |registry, (path, selector)| reads::digest(&registry.structural_route(path, selector)),
+        );
         let route = self.imported_type_path(path)?.to_string();
         let fingerprint = selector.fingerprint();
         let mut rows = self
@@ -1012,6 +1034,10 @@ impl Registry {
     /// Whether the runner admitted the adapter `definition`.
     #[cfg(feature = "rust-import")]
     pub fn admits_structural(&self, definition: &structural::Definition) -> bool {
+        self.ask(
+            || definition.clone(),
+            |registry, definition| reads::digest(&registry.admits_structural(definition)),
+        );
         // Sorted by this key, which admits each once (`admit_structural`).
         let key = (
             definition.owner(),
@@ -1073,6 +1099,10 @@ impl Registry {
     /// A public type source names by `path`, also through a facade
     /// re-export (`iced::Renderer`), as Rust names a re-exported type.
     pub fn source_type(&self, path: &str) -> Option<&type_def::Definition> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.source_type(path)),
+        );
         self.type_by_path(&path::Path::parse(path).ok()?)
             .filter(|definition| definition.visibility() == type_def::Visibility::Public)
     }
@@ -1084,6 +1114,10 @@ impl Registry {
     /// names no crate type.
     #[cfg(feature = "rust-import")]
     pub fn imported_type_path(&self, path: &str) -> Option<&path::Path> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.imported_type_path(path)),
+        );
         let identity = self.type_(path)?.identity().imported()?;
         let owner = self.type_owner(path)?;
         Some(
@@ -1100,6 +1134,12 @@ impl Registry {
         owner: &facade::Dependency,
         originating: Option<&type_def::Definition>,
     ) -> Option<ImportedType<'_>> {
+        self.ask(
+            || (*identity, owner.clone(), originating.cloned()),
+            |registry, (identity, owner, originating)| {
+                reads::digest(&registry.imported_type(identity, owner, originating.as_ref()))
+            },
+        );
         let facade = self
             .facades
             .binary_search_by(|candidate| candidate.root().cmp(owner.root()))
@@ -1166,6 +1206,16 @@ impl Registry {
         identity: &type_def::import::Identity,
         owner: &facade::Dependency,
     ) -> Option<impl ExactSizeIterator<Item = String> + 'a> {
+        self.ask(
+            || (*identity, owner.clone()),
+            |registry, (identity, owner)| {
+                reads::digest(
+                    &registry
+                        .imported_type_paths(identity, owner)
+                        .map(Iterator::collect::<Vec<_>>),
+                )
+            },
+        );
         let facade = self
             .facades
             .binary_search_by(|candidate| candidate.root().cmp(owner.root()))
@@ -1231,6 +1281,16 @@ impl Registry {
         &'a self,
         identity: &type_def::import::Identity,
     ) -> impl Iterator<Item = String> + 'a {
+        self.ask(
+            || *identity,
+            |registry, identity| {
+                reads::digest(
+                    &registry
+                        .imported_type_paths_anywhere(identity)
+                        .collect::<Vec<_>>(),
+                )
+            },
+        );
         let start = self
             .imported
             .partition_point(|candidate| candidate.identity < *identity);
@@ -1271,6 +1331,10 @@ impl Registry {
     /// Look up a registered static item by its canonical qualified path.
     #[must_use]
     pub fn item(&self, path: &str) -> Option<&item::Definition> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.item(path)),
+        );
         let path = path::Path::parse(path).ok()?;
         let items = self
             .item_slice(&path)
@@ -1284,6 +1348,10 @@ impl Registry {
     /// The paths of the free functions and macros named `name`, in any
     /// module: `iced::widget::center` for `center`.
     pub fn functions_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = String> + 'a {
+        self.ask(
+            || name.to_owned(),
+            |registry, name| reads::digest(&registry.functions_named(name).collect::<Vec<_>>()),
+        );
         #[allow(unused_mut)]
         let mut functions = self
             .items
@@ -1316,6 +1384,10 @@ impl Registry {
     /// Below a re-exported module, those under the owner below the module
     /// it names.
     pub fn members<'a>(&'a self, owner: &str) -> impl Iterator<Item = &'a item::Definition> {
+        self.ask(
+            || owner.to_owned(),
+            |registry, owner| reads::digest(&registry.members(owner).collect::<Vec<_>>()),
+        );
         let owner = path::Path::parse(owner)
             .ok()
             .map(|owner| self.through_reexports(&owner).unwrap_or(owner));
@@ -1341,6 +1413,10 @@ impl Registry {
     }
 
     pub fn overloads(&self, path: &str) -> Option<&[item::Definition]> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.overloads(path)),
+        );
         let path = path::Path::parse(path).ok()?;
         // `canvas::stroke::Style::Solid` through the re-export of `Style`.
         self.item_slice(&path)
@@ -1443,6 +1519,10 @@ impl Registry {
     /// `identity`.
     #[cfg(feature = "rust-import")]
     pub fn admits_application(&self, identity: &[u8; 32]) -> bool {
+        self.ask(
+            || *identity,
+            |registry, identity| reads::digest(&registry.admits_application(identity)),
+        );
         self.applied
             .iter()
             .any(|applied| applied.item.application() == Some(identity))
@@ -1451,6 +1531,10 @@ impl Registry {
     /// The proof-backed application answering the source call `key`.
     #[cfg(feature = "rust-import")]
     pub fn applied(&self, key: &[u8; 32]) -> Option<(&item::Definition, &facade::Dependency)> {
+        self.ask(
+            || *key,
+            |registry, key| reads::digest(&registry.applied(key)),
+        );
         self.applied
             .binary_search_by(|applied| applied.key.cmp(key))
             .ok()
@@ -1459,6 +1543,10 @@ impl Registry {
 
     #[cfg(feature = "rust-import")]
     pub fn pending_family(&self, qualified: &str) -> Option<&family::Pending> {
+        self.ask(
+            || qualified.to_owned(),
+            |registry, qualified| reads::digest(&registry.pending_family(qualified)),
+        );
         let path = path::Path::parse(qualified).ok()?;
         let find = |path: &path::Path| {
             self.families
@@ -1475,6 +1563,10 @@ impl Registry {
     /// Legacy direct type registrations return `None`.
     #[must_use]
     pub fn type_owner(&self, path: &str) -> Option<&facade::Dependency> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.type_owner(path)),
+        );
         let path = path::Path::parse(path).ok()?;
         self.owner_for_path(&path)
     }
@@ -1482,6 +1574,10 @@ impl Registry {
     pub fn trait_types(
         &self,
     ) -> impl Iterator<Item = (&type_def::Definition, &facade::Dependency)> {
+        self.ask(
+            || (),
+            |registry, ()| reads::digest(&registry.trait_types().collect::<Vec<_>>()),
+        );
         self.types.iter().filter_map(|definition| {
             (definition.role() == type_def::Role::Trait)
                 .then(|| {
@@ -1495,6 +1591,10 @@ impl Registry {
     /// Return the exact facade owner of a registered item.
     #[must_use]
     pub fn item_owner(&self, path: &str) -> Option<&facade::Dependency> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.item_owner(path)),
+        );
         let path = path::Path::parse(path).ok()?;
         self.owner_for_path(&path)
     }
@@ -1502,6 +1602,10 @@ impl Registry {
     /// Return the exact proof for an installed facade root.
     #[must_use]
     pub fn facade_fingerprint(&self, root: &str) -> Option<&facade::Fingerprint> {
+        self.ask(
+            || root.to_owned(),
+            |registry, root| reads::digest(&registry.facade_fingerprint(root)),
+        );
         let root = path::Path::parse(root).ok()?;
         self.facades
             .binary_search_by(|facade| facade.root().cmp(root.name()))
@@ -1514,6 +1618,10 @@ impl Registry {
     }
 
     pub fn entry(&self, qualified: &str) -> Option<Entry<'_>> {
+        self.ask(
+            || qualified.to_owned(),
+            |registry, qualified| reads::digest(&registry.entry(qualified)),
+        );
         let path = path::Path::parse(qualified).ok()?;
         // Below a re-exported module, what lies below the module it names;
         // below a crate's whole-crate re-export, as iced_winit's `core`, what
@@ -1550,6 +1658,10 @@ impl Registry {
     /// The names a glob import of `module` binds: each module, type and item
     /// directly inside it that resolves as an import, sorted and distinct.
     pub fn children(&self, module: &str) -> Vec<ImmutableString> {
+        self.ask(
+            || module.to_owned(),
+            |registry, module| reads::digest(&registry.children(module)),
+        );
         let Ok(module) = path::Path::parse(module) else {
             return Vec::new();
         };
@@ -1766,6 +1878,10 @@ impl Registry {
     /// through a facade's re-export of the variant: `iced::Center` is
     /// `iced::Alignment::Center`. The enum's path, as the facade spells it.
     pub fn enum_variant(&self, qualified: &str) -> Option<ImmutableString> {
+        self.ask(
+            || qualified.to_owned(),
+            |registry, qualified| reads::digest(&registry.enum_variant(qualified)),
+        );
         let path = path::Path::parse(qualified).ok()?;
         let path = self.canonical(&path).unwrap_or(path);
         let owner = path.parent()?;
@@ -1785,6 +1901,10 @@ impl Registry {
     /// The variants of the public crate enum `qualified` names, as a glob
     /// import of it (`use iced::Alignment::*;`) reaches them.
     pub fn enum_variants(&self, qualified: &str) -> Option<Vec<ImmutableString>> {
+        self.ask(
+            || qualified.to_owned(),
+            |registry, qualified| reads::digest(&registry.enum_variants(qualified)),
+        );
         let path = path::Path::parse(qualified).ok()?;
         let path = self.canonical(&path).unwrap_or(path);
         let ty = self.type_by_path(&path)?;
@@ -1811,6 +1931,10 @@ impl Registry {
         &self,
         identity: &type_def::import::Identity,
     ) -> Option<&facade::TypeAlias> {
+        self.ask(
+            || *identity,
+            |registry, identity| reads::digest(&registry.passing_alias(identity)),
+        );
         self.type_aliases.iter().find(|alias| {
             matches!(
                 alias.target().shape(),
@@ -1831,6 +1955,10 @@ impl Registry {
     /// The crate type alias at `path` (`Entry::TypeAlias`), or at the path
     /// a facade re-export of it names.
     pub(crate) fn type_alias(&self, path: &path::Path) -> Option<&facade::TypeAlias> {
+        self.ask(
+            || path.clone(),
+            |registry, path| reads::digest(&registry.type_alias(path)),
+        );
         self.type_alias_at(path)
             .or_else(|| self.type_alias_at(&self.canonical(path)?))
     }
@@ -1846,6 +1974,10 @@ impl Registry {
     /// Whether `qualified` names a crate's derive macro, as
     /// `serde::Serialize`, directly or through a facade re-export.
     pub fn derive_macro(&self, qualified: &str) -> bool {
+        self.ask(
+            || qualified.to_owned(),
+            |registry, qualified| reads::digest(&registry.derive_macro(qualified)),
+        );
         let Ok(path) = path::Path::parse(qualified) else {
             return false;
         };
@@ -1862,6 +1994,10 @@ impl Registry {
     /// The header of the crate trait at `path`, or at the path a facade
     /// re-export of it names (D604).
     pub fn trait_header(&self, path: &path::Path) -> Option<&facade::TraitHeader> {
+        self.ask(
+            || path.clone(),
+            |registry, path| reads::digest(&registry.trait_header(path)),
+        );
         let found = |path: &path::Path| {
             self.trait_headers
                 .binary_search_by(|header| header.path.cmp(path))
@@ -1878,6 +2014,10 @@ impl Registry {
     /// is one trait.
     #[cfg(feature = "rust-import")]
     pub fn trait_name(&self, identity: &[u8; 32]) -> Option<ImmutableString> {
+        self.ask(
+            || *identity,
+            |registry, identity| reads::digest(&registry.trait_name(identity)),
+        );
         let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
         self.trait_headers
             .iter()
@@ -1893,6 +2033,10 @@ impl Registry {
     /// a crate type is one of theirs that an impl gives the type.
     #[cfg(feature = "rust-import")]
     pub fn traits_declaring(&self, name: &str) -> Vec<[u8; 32]> {
+        self.ask(
+            || name.to_owned(),
+            |registry, name| reads::digest(&registry.traits_declaring(name)),
+        );
         let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
         let mut found = self
             .trait_headers
@@ -1914,6 +2058,10 @@ impl Registry {
         &self,
         identity: &type_def::import::Identity,
     ) -> Option<ImmutableString> {
+        self.ask(
+            || *identity,
+            |registry, identity| reads::digest(&registry.imported_type_name(identity)),
+        );
         let held = self.held.iter().flat_map(|(held, _)| {
             held.identity_types(identity)
                 .into_iter()
@@ -1939,6 +2087,10 @@ impl Registry {
     /// members under each (`Trait::__rawr_self::m`).
     #[cfg(feature = "rust-import")]
     pub fn trait_paths(&self, identity: &[u8; 32]) -> Vec<path::Path> {
+        self.ask(
+            || *identity,
+            |registry, identity| reads::digest(&registry.trait_paths(identity)),
+        );
         let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
         let mut paths = self
             .trait_headers
@@ -1967,6 +2119,12 @@ impl Registry {
         &self,
         identity: [u8; 32],
     ) -> impl Iterator<Item = (&facade::ImplHeader, Option<&facade::Dependency>)> {
+        self.ask(
+            || identity,
+            |registry, identity| {
+                reads::digest(&registry.owned_impl_headers(*identity).collect::<Vec<_>>())
+            },
+        );
         // Each held facade's impls go where its install put them.
         let mut headers = Vec::new();
         let mut start = 0;
@@ -2035,6 +2193,10 @@ impl Registry {
 
     /// The builtin a facade names at `path` (`Entry::Builtin`).
     pub fn builtin_alias(&self, path: &path::Path) -> Option<&str> {
+        self.ask(
+            || path.clone(),
+            |registry, path| reads::digest(&registry.builtin_alias(path)),
+        );
         let found = self.aliases.iter().find_map(|(alias, target)| {
             (alias == path && is_builtin_alias_target(target))
                 .then(|| target.segments()[0].as_str())
@@ -2055,6 +2217,10 @@ impl Registry {
     /// `task::Context` is `std::task::wake::Context`, is the item's public
     /// path, as a program writes it (`std::task::Context`).
     pub fn std_alias(&self, qualified: &str) -> Option<ImmutableString> {
+        self.ask(
+            || qualified.to_owned(),
+            |registry, qualified| reads::digest(&registry.std_alias(qualified)),
+        );
         let path = path::Path::parse(qualified).ok()?;
         let found = self
             .aliases
@@ -2087,6 +2253,10 @@ impl Registry {
     /// The canonical spelling of a path through a facade re-export:
     /// `iced::event::Event::Keyboard` is `iced::Event::Keyboard`.
     pub fn canonical(&self, path: &path::Path) -> Option<path::Path> {
+        self.ask(
+            || path.clone(),
+            |registry, path| reads::digest(&registry.canonical(path)),
+        );
         let found = self.rebased(path);
         // An associated item named through another path of its owner type,
         // when the path found so far holds nothing.
@@ -2242,6 +2412,10 @@ impl Registry {
 
     /// [`Self::canonical`] of a written path, or the path itself.
     pub fn canonical_str(&self, qualified: &str) -> ImmutableString {
+        self.ask(
+            || qualified.to_owned(),
+            |registry, qualified| reads::digest(&registry.canonical_str(qualified)),
+        );
         path::Path::parse(qualified)
             .ok()
             .and_then(|path| self.canonical(&path))

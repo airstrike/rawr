@@ -573,6 +573,165 @@ pub fn main() {{ let _ = shown(); }}
     );
 }
 
+#[derive(Clone)]
+struct Triangle;
+
+/// The `extra` crate's facade: its type `Triangle`, and, when `shapes` is
+/// true, its impl of `shapes::Shape<M>` with the member `boxed`, which a
+/// cell of that trait selects.
+fn extra_facade(shapes: bool) -> host::facade::Definition {
+    let identity = [0x61; 32];
+    let mut builder =
+        host::facade::Builder::new("extra", host::facade::Abi::new(1).unwrap()).unwrap();
+    builder.type_::<Triangle>("Triangle", &[], &[]).unwrap();
+    if shapes {
+        builder
+            .trait_header(
+                "Shape",
+                identity,
+                Box::from(["M".into()]),
+                Box::from([None]),
+                None,
+                None,
+                Box::from(["Size".into()]),
+                Box::default(),
+            )
+            .unwrap()
+            .impl_header(host::facade::ImplHeader::new(
+                Box::from(["M".into()]),
+                identity,
+                Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+                host::type_ref::Type::registered("Triangle").unwrap(),
+                Box::default(),
+                Box::default(),
+                Box::default(),
+                Box::default(),
+            ))
+            .unwrap();
+        let mut boxed = host::signature::Builder::new();
+        boxed.type_parameter("M", &[]).unwrap();
+        boxed.output(host::type_ref::Type::registered("Triangle").unwrap());
+        builder
+            .item(
+                host::item::Definition::method(
+                    "Triangle::boxed",
+                    rawr_runtime::receiver::Mode::Owned,
+                    boxed.finish(),
+                )
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x70; 32]),
+                })
+                .implementing(Some(identity)),
+            )
+            .unwrap();
+    }
+    builder
+        .finish_imported(Box::default(), &mut host::TestImportAllocation::default())
+        .unwrap()
+        .0
+}
+
+/// The source a trait cell test compiles: a program impl of
+/// `shapes::Shape<Message>`, whose call fixes the cell of that trait at
+/// `Message`.
+const CELL_SOURCE: &str = r"
+#[derive(Clone)] enum Message { Tick }
+#[derive(Clone)] struct Circle;
+impl shapes::Shape<Message> for Circle {}
+fn shown() -> shapes::Boxed<Message> { shapes::Shape::boxed(Circle) }
+pub fn main() { let _ = shown(); }
+";
+
+/// The native uses a compile of `CELL_SOURCE` against `engine` binds,
+/// lent `cache`, sorted.
+fn cell_uses(
+    engine: &Engine,
+    cache: Option<&mut crate::import::resident::Cache>,
+) -> Vec<(String, Box<[Type]>)> {
+    let output = Output::transform_plain(
+        crate::Compiler::new(engine),
+        &snapshot(CELL_SOURCE),
+        &mut host::TestImportAllocation::default(),
+        cache,
+    )
+    .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+    let mut paths = output
+        .imported
+        .uses
+        .iter()
+        .map(|used| (used.path.to_string(), used.types.clone()))
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+}
+
+/// What a compile of `CELL_SOURCE` binds on a thread that has kept no
+/// cell, against `shapes` and the facades `grown` gives.
+fn fresh_cell_uses(grown: fn() -> Vec<host::facade::Definition>) -> Vec<(String, Box<[Type]>)> {
+    std::thread::spawn(move || {
+        let mut engine = Engine::new();
+        engine.register_host_facade(shapes_facade()).unwrap();
+        for facade in grown() {
+            engine.register_host_facade(facade).unwrap();
+        }
+        cell_uses(&engine, None)
+    })
+    .join()
+    .unwrap()
+}
+
+/// A growth that installs a facade with nothing a trait cell read keeps
+/// the cell: the compile after it binds no instance again, and binds what
+/// a fresh compile against the grown registry does (D1167.2, D1166).
+#[test]
+fn a_growth_that_installs_an_unrelated_facade_keeps_each_trait_cell() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let mut cache = crate::import::resident::Cache::new();
+    let before = cache.instances_bound();
+    cell_uses(&engine, Some(&mut cache));
+    let bound = cache.instances_bound() - before;
+    assert!(bound > 0, "the start binds Shape<Message>");
+    engine.register_host_facade(extra_facade(false)).unwrap();
+    assert_eq!(
+        cell_uses(&engine, Some(&mut cache)),
+        fresh_cell_uses(|| vec![extra_facade(false)]),
+        "the kept cell binds what a fresh compile does"
+    );
+    assert_eq!(
+        cache.instances_bound() - before,
+        bound,
+        "the growth binds no instance again"
+    );
+}
+
+/// A growth that installs a facade with an impl a trait cell selects reads
+/// the cell again: the compile after it binds the new impl's member, as a
+/// fresh compile against the grown registry does (D1167.2, D1166).
+#[test]
+fn a_growth_that_adds_an_impl_a_trait_cell_selects_binds_it_again() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let mut cache = crate::import::resident::Cache::new();
+    let started = cell_uses(&engine, Some(&mut cache));
+    assert!(
+        !started
+            .iter()
+            .any(|(path, _)| path == "extra::Triangle::boxed"),
+        "nothing installs Triangle yet: {started:?}"
+    );
+    engine.register_host_facade(extra_facade(true)).unwrap();
+    let grown = cell_uses(&engine, Some(&mut cache));
+    assert!(
+        grown
+            .iter()
+            .any(|(path, _)| path == "extra::Triangle::boxed"),
+        "the cell binds the impl the growth adds: {grown:?}"
+    );
+    assert_eq!(grown, fresh_cell_uses(|| vec![extra_facade(true)]));
+}
+
 /// A compile's models, built once and extended by its rounds, name the
 /// type a reveal gives a function's opaque output of a crate trait
 /// (#2698): `made() -> impl shapes::Shape<Message>` is a `Square`, so the

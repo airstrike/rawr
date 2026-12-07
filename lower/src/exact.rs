@@ -299,9 +299,12 @@ impl Parser<'_> {
     /// `identity` at the trait arguments `given`, as `bind_trait_instance`
     /// does, from the instance's cell (D1152.1): the uses it made the first
     /// time, kept by the trait and the arguments' types as the runner
-    /// holds them, while the runner's registry and the program's marked
-    /// types are the ones they were bound against. A save that edits a
-    /// body, and lowering after reveal in one save, bind no instance again.
+    /// holds them, while the program's marked types are the ones they were
+    /// bound against and each query the binding made of the registry
+    /// answers the same (D1167.2, D1166): a growth that installs facades
+    /// keeps each cell none of whose queries it answers otherwise. A save
+    /// that edits a body, and lowering after reveal in one save, bind no
+    /// instance again.
     fn bind_trait_cell(&mut self, identity: [u8; 32], given: &[Ty], span: Span) {
         let Some(key) = self.trait_cell_key(identity, given) else {
             self.bind_trait_instance(identity, given, None, span, true);
@@ -311,14 +314,23 @@ impl Parser<'_> {
         let kept = CELLS.with_borrow_mut(|cells| {
             // A crate type the program marks is its mirror where an impl
             // header names it, so the cells hold while the marks do.
-            if !std::sync::Weak::ptr_eq(&cells.registry, &registry)
-                || cells.mirrors != self.models.mirrors
-            {
-                cells.registry = registry;
+            if cells.mirrors != self.models.mirrors {
                 cells.mirrors.clone_from(&self.models.mirrors);
                 cells.by.clear();
             }
-            cells.by.get(&key).cloned()
+            let kept = cells.by.get_mut(&key)?;
+            // Read against another registry, it holds while what it read
+            // of the registry reads the same here.
+            if !std::sync::Weak::ptr_eq(&kept.checked, &registry) {
+                if !self.models.host.reads_same(&kept.reads) {
+                    cells.by.remove(&key);
+                    return None;
+                }
+                kept.checked = registry.clone();
+            } else {
+                rawr_runtime::host::Registry::read_again(&kept.reads);
+            }
+            Some(kept.cell.clone())
         });
         let cell = kept.unwrap_or_else(|| {
             let before = std::mem::take(&mut self.demand_bound);
@@ -326,7 +338,9 @@ impl Parser<'_> {
             // a read that makes the cell gives what one that reuses it does.
             let length = self.imported.as_ref().map(|context| context.uses.len());
             self.binding = Some(Vec::new());
-            self.bind_trait_instance(identity, given, None, span, true);
+            let ((), reads) = rawr_runtime::host::Registry::recording(|| {
+                self.bind_trait_instance(identity, given, None, span, true);
+            });
             let uses = self.binding.take().unwrap_or_default();
             if let (Some(context), Some(length)) = (self.imported.as_mut(), length) {
                 context.uses.truncate(length);
@@ -338,7 +352,14 @@ impl Parser<'_> {
             });
             CELLS.with_borrow_mut(|cells| {
                 cells.made += 1;
-                cells.by.insert(key.clone(), cell.clone());
+                cells.by.insert(
+                    key.clone(),
+                    Kept {
+                        cell: cell.clone(),
+                        reads,
+                        checked: registry,
+                    },
+                );
             });
             cell
         });
@@ -1430,16 +1451,24 @@ pub(super) struct Key {
     native: bool,
 }
 
-/// The cells a thread's compiles made, against the registry and the marks
-/// they read.
+/// The cells a thread's compiles made, against the marks they read.
 #[derive(Default)]
 struct Cells {
-    registry: std::sync::Weak<rawr_runtime::host::Registry>,
     /// The crate types the program marked, which it holds as its mirrors.
     mirrors: std::collections::BTreeSet<Box<[ImmutableString]>>,
-    by: BTreeMap<Key, std::sync::Arc<Cell>>,
+    by: BTreeMap<Key, Kept>,
     /// How many cells were made, rather than read.
     made: usize,
+}
+
+/// A cell a thread's compiles made, with what its binding read of the
+/// registry.
+struct Kept {
+    cell: std::sync::Arc<Cell>,
+    reads: rawr_runtime::host::reads::Reads,
+    /// The registry its reads were last found the same in, which reads them
+    /// the same without asking them again.
+    checked: std::sync::Weak<rawr_runtime::host::Registry>,
 }
 
 thread_local! {
