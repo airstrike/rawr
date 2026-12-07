@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rawr_cli::color;
-use rawr_import::runner::{Generated, Manifest};
 use rawr_runtime::diagnostic;
 
 use crate::report::Task;
@@ -1009,7 +1008,7 @@ fn session(
                 // after adoption where an intervening native event could disappear.
                 let next_native_baseline = adapter.native_baseline();
                 // A hot commit swaps; a new runner restarts the program.
-                let mut swapped = matches!(
+                let swapped = matches!(
                     preparation,
                     rawr_import::process::hot::Preparation::Prepared(_)
                 );
@@ -1035,7 +1034,7 @@ fn session(
                     // builds from this preparation while the program keeps
                     // running (#1761, #1810); a build that fails leaves it
                     // running.
-                    rawr_import::process::hot::Preparation::Miss(miss) => 'miss: {
+                    rawr_import::process::hot::Preparation::Miss(miss) => {
                         let reason = if marked {
                             Some(manifests.restart_line(&next_manifests))
                         } else if announced.as_ref() != Some(&next_manifests) {
@@ -1049,37 +1048,6 @@ fn session(
                         let (request, snapshot) = miss.into_parts();
                         let record = request.kept().ok();
                         let generated = request.generate(rawr_import_generate::generator());
-                        // A running `main` whose save needs only adapters
-                        // its build lacks grows a piece into its runner
-                        // and takes the save in place (D1149).
-                        let generated = match generated {
-                            Ok(generated) if admits => {
-                                match grow(&mut lane, generated, &snapshot, &observation, &project)
-                                {
-                                    Ok(grown) => {
-                                        swapped = true;
-                                        // The next cold start builds them
-                                        // into its floor.
-                                        if let Some(record) = &record {
-                                            crate::runner_demand::store(&project, record, &demand);
-                                            kept.run_on(record);
-                                        }
-                                        break 'miss grown
-                                            .map(|_| crate::native::Watched::Installed)
-                                            .or_else(|error| {
-                                                // A newer save supersedes it.
-                                                if error.source_changed() {
-                                                    Ok(crate::native::Watched::Obsolete)
-                                                } else {
-                                                    Err(framework(error, source.clone()))
-                                                }
-                                            });
-                                    }
-                                    Err(generated) => Ok(*generated),
-                                }
-                            }
-                            generated => generated,
-                        };
                         if let Some(reason) = &reason {
                             rawr_import::process::say(format_args!(
                                 "rawr: {reason}; restarting the program"
@@ -1282,66 +1250,6 @@ fn session(
         }
         ran => Ok(ran?),
     }
-}
-
-/// Grow the running runner to `generated`, the build a save prepared, with
-/// a piece built under the project's `target/rawr/pieces` (D1149), and
-/// compile and commit the save against it. The build comes back when no
-/// piece holds it, the piece doesn't build or load, or the save doesn't
-/// compile against it, for a new runner to build from, and `RAWR_VERBOSE`
-/// says why.
-fn grow<B: rawr_import_model::surface::Runner>(
-    lane: &mut crate::native::Lane<B>,
-    generated: Manifest<Generated, B>,
-    snapshot: &rawr_import_model::supervisor::snapshot::Bytes,
-    observation: &[u8],
-    project: &Path,
-) -> Result<
-    Result<rawr_import_model::supervisor::GenerationKey, crate::native::Error>,
-    Box<Manifest<Generated, B>>,
-> {
-    let began = Instant::now();
-    let Some(outputs) = rawr_location::outputs_here(project).first().cloned() else {
-        return Err(Box::new(generated));
-    };
-    let grown = lane
-        .grow(&generated, &outputs.join("rawr").join("pieces"))
-        .and_then(|()| lane.begin_compile());
-    let started = match grown {
-        Ok(Some(started)) => started,
-        Ok(None) => return Err(Box::new(generated)),
-        Err(error) => {
-            if rawr_cli::cells::verbose() {
-                rawr_import::process::say(format_args!("rawr: no piece grows the runner: {error}"));
-            }
-            return Err(Box::new(generated));
-        }
-    };
-    if rawr_cli::cells::verbose() {
-        rawr_import::process::say(format_args!(
-            "rawr: a piece grew the runner in {:.1} s",
-            began.elapsed().as_secs_f64()
-        ));
-    }
-    // A save that doesn't compile against the grown runner builds a new
-    // one, as a save no piece holds does.
-    let prepared =
-        match lane.prepare_grown_compile(started, generated, snapshot.clone(), observation) {
-            Ok(prepared) => prepared,
-            Err(ungrown) if ungrown.rebuilds() => {
-                if rawr_cli::cells::verbose() {
-                    rawr_import::process::say(format_args!(
-                        "rawr: the save didn't compile against the grown runner: {}",
-                        ungrown.error
-                    ));
-                }
-                return Err(ungrown.manifest);
-            }
-            Err(ungrown) => return Ok(Err(crate::native::Error::Process(ungrown.error))),
-        };
-    Ok(lane
-        .revalidate_compile(prepared)
-        .and_then(|prepared| lane.commit_compile(prepared)))
 }
 
 /// Whether the program is a marked `main`, which keeps running across a

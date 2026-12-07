@@ -1193,23 +1193,6 @@ impl<B> Candidate<Admitted, B> {
         }
     }
 
-    /// Grow the running runner to `next`, the build a save prepared, with a
-    /// piece built under `directory` and offered to it (D1149), in place of
-    /// a new runner: a compile of `next`
-    /// ([`Self::prepare_grown_compile`]) then compiles against the piece's
-    /// surface. A build that differs from the running one in more than a
-    /// piece holds, or a piece that doesn't build or load, says why, and a
-    /// new runner builds as before.
-    pub fn grow(
-        &mut self,
-        next: &Manifest<Generated, B>,
-        directory: &std::path::Path,
-    ) -> Result<(), Error> {
-        let base = self.piece_base()?;
-        let piece = base.build(next, directory)?;
-        self.grow_by(next, &base, piece)
-    }
-
     /// What a piece that grows the running runner is built from: its
     /// executable and the build its floor holds. It is read here, on the
     /// owner's thread, and a piece may build from it on another
@@ -1268,7 +1251,7 @@ impl<B> Candidate<Admitted, B> {
         Ok(())
     }
 
-    /// Compile a save against the build `manifest`, which [`Self::grow`]
+    /// Compile a save against the build `manifest`, which [`Self::grow_by`]
     /// grew the running runner to, as [`Self::prepare_started_compile`]
     /// compiles one against the running build. A compile that fails gives
     /// the build back as the save prepared it, for a new runner to build
