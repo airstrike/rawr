@@ -705,9 +705,20 @@ impl Base {
                     |_| true,
                 )?,
             };
+            // Its own text outside its items, and its module's `use`s that
+            // bind no name, which no other source reads (`binding_free`).
+            let script = scripts.get(&source).copied().unwrap_or_default();
+            let script = match declarations.own_uses.get(&source) {
+                Some(uses) => section(|written| {
+                    written.0.update(script);
+                    written.0.update(uses);
+                    Ok(())
+                })?,
+                None => script,
+            };
             sources.push(Read {
                 macros,
-                script: scripts.get(&source).copied().unwrap_or_default(),
+                script,
                 lowering,
                 reveal,
                 resolved,
@@ -720,8 +731,9 @@ impl Base {
         let mut items = Vec::with_capacity(scoped.len());
         let mut places = BTreeMap::new();
         // What each crate-source module's functions read of the module it
-        // is and its globs, where each of its lines starts, and how many
-        // of its functions came before, once per module.
+        // is and its globs, their declarations among them (`binding_free`),
+        // where each of its lines starts, and how many of its functions
+        // came before, once per module.
         let mut modules = HashMap::new();
         let mut lines = HashMap::new();
         let mut made_items = vec![Vec::new(); outlines.sources.len()];
@@ -735,9 +747,10 @@ impl Base {
                     *module.insert(section(|written| {
                         write!(
                             written,
-                            "{:?}|{:?}|",
+                            "{:?}|{:?}|{:?}|",
                             namespaces.get(&source),
-                            outline.globs
+                            outline.globs,
+                            declarations.own_uses.get(&source)
                         )
                     })?)
                 }
@@ -1534,7 +1547,7 @@ impl Native {
 /// reads (`every`); `None` when it can't write.
 fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v20");
+    written.0.update(b"rawr.lowering.interface/v21");
     write(&mut written).ok()?;
     Some(written.0.finalize().into())
 }
@@ -1685,6 +1698,16 @@ fn write_held(
     Ok(())
 }
 
+/// Whether `kind` is a `use` that binds no name: a glob, as the `use
+/// registry::*;` a made crate module ends with, or a trait's `as _`. What
+/// it does is its own module's alone, the names and the traits it puts in
+/// scope there (`Use::traits`, which each source's own `resolved` writes
+/// by the trait names it resolves): only that module's readings read it,
+/// so a growth round that opens a module moves no other source's (#2698).
+fn binding_free(kind: &item::Kind) -> bool {
+    matches!(kind, item::Kind::Use(declaration) if declaration.bindings.is_empty())
+}
+
 /// The program's declarations, each digested on its own, by the names that
 /// reach them.
 struct Declarations<'p> {
@@ -1705,6 +1728,11 @@ struct Declarations<'p> {
     /// no name, which it reads last (`Everywhere`).
     unnamed: Vec<usize>,
     residual: [u8; 32],
+    /// Each module's `use`s that bind no name, a glob as the `use
+    /// registry::*;` a made crate module ends with or a trait's `as _`, by
+    /// their source: the digests of their declarations, in order, which
+    /// only that module's own readings read (`binding_free`).
+    own_uses: HashMap<source::Id, [u8; 32]>,
     /// How many items it declares, and where the declarations of the
     /// functions of impls and of the holdings of no item start.
     items: usize,
@@ -1882,7 +1910,7 @@ impl<'p> Declarations<'p> {
                 });
                 declaring[number].push((index, *declared));
             }
-            unnamed.push(named.is_empty());
+            unnamed.push(named.is_empty() && !binding_free(&shell.kind));
         }
         // Each entry of the program's own facades, after the items. One no
         // name reaches is in what every source reads of them.
@@ -2007,6 +2035,7 @@ impl<'p> Declarations<'p> {
         }
         let declares = scopes.declares(&names);
         let mut unnamed_at = Vec::new();
+        let mut own_uses = HashMap::<source::Id, Written>::new();
         let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
             let outline = outlines.sources.get(shell.source.index());
@@ -2037,6 +2066,12 @@ impl<'p> Declarations<'p> {
             if unnamed[index] {
                 everywhere.0.update(found.lowering);
                 unnamed_at.push(index);
+            } else if binding_free(&shell.kind) {
+                own_uses
+                    .entry(shell.source)
+                    .or_insert_with(|| Written(Sha256::new()))
+                    .0
+                    .update(found.lowering);
             }
             let named = shell
                 .key
@@ -2255,6 +2290,10 @@ impl<'p> Declarations<'p> {
             everywhere: everywhere.0.finalize().into(),
             unnamed: unnamed_at,
             residual,
+            own_uses: own_uses
+                .into_iter()
+                .map(|(source, written)| (source, written.0.finalize().into()))
+                .collect(),
             items: items.len(),
             functions,
             unheld_at,

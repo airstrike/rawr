@@ -658,6 +658,36 @@ fn a_module_with_an_impl_of_a_type_parameter_keeps_what_each_other_source_reads(
     }
 }
 
+/// A module opened before the others whose `use` is a glob that binds no
+/// name, as the `use registry::*;` a growth round's made crate module ends
+/// with, keeps what each other source reads: such a `use` is its own
+/// module's, which only that module's readings read, not what every source
+/// reads (#2698). A runner that keeps its lowerings across it lowers what a
+/// fresh one does.
+#[test]
+fn a_module_with_a_glob_that_binds_no_name_keeps_what_each_other_source_reads() {
+    let added = "// rawr\npub mod hollow {}\nuse hollow::*;\n\
+        pub fn added() -> i64 { crate::widget::count(&crate::widget::State { count: 2 }) }\n";
+    let changed = keys(&snapshot(SCREEN)).changed(&keys(&package(SCREEN, Some(added))));
+    let changed = changed
+        .into_iter()
+        .filter(|(identity, _)| !identity.ends_with("main.rs"))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert!(changed.is_empty(), "{changed:#?}");
+    let engine = compiler();
+    let mut cache = crate::import::resident::Cache::new();
+    for snapshot in [
+        snapshot(SCREEN),
+        package(SCREEN, Some(added)),
+        snapshot(SCREEN),
+    ] {
+        assert_eq!(
+            lowered(&engine, Some(&mut cache), &snapshot),
+            lowered(&compiler(), None, &snapshot)
+        );
+    }
+}
+
 /// A module opened before the others that implements std traits rawr's
 /// runtime runs, `Default` and `Iterator`, which no other source names,
 /// keeps what each other source's keys read: whether the runtime runs a
