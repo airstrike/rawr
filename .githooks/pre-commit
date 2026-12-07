@@ -5,6 +5,16 @@
 # allow list. checks.sh has the checks. pre-push keeps the whole-workspace
 # Clippy and the audit.
 root=$(git rev-parse --show-toplevel)
+# One commit's hook at a time: Clippy runs in one mirror of the index
+# (target/hook-tree), so a second hook waits for the first's lock. The lock
+# file stays open (not close-on-exec) in the hook's process, and goes when
+# it exits.
+if [ -z "${RAWR_HOOK_LOCKED:-}" ]; then
+    mkdir -p "$root/target"
+    exec env RAWR_HOOK_LOCKED=1 perl -MFcntl=:flock -e \
+        '$^F = 255; open(my $f, ">", shift) or die "hook lock: $!"; flock($f, LOCK_EX) or die "hook lock: $!"; exec @ARGV or die "hook: $!"' \
+        "$root/target/hook.lock" "$0" "$@"
+fi
 . "$root/.githooks/checks.sh"
 
 CHECK_FILES=$(git diff --cached --name-only --diff-filter=ACR)
