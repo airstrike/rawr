@@ -143,7 +143,10 @@ pub(crate) fn of_uses(
     store: impl FnOnce() -> Option<PathBuf>,
     build: &verdict::Build<'_>,
 ) -> Decided {
-    let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
+    // One line per use under `RAWR_TRACE_USES=1`, and one for the pass
+    // under `RAWR_VERBOSE=1` (#2698): a save decides thousands.
+    let trace = std::env::var_os("RAWR_TRACE_USES").is_some_and(|trace| trace == "1");
+    let mut tally = Tally::default();
     let mut store = Some(store);
     let mut configuration = None;
     let mut decided = Decided::default();
@@ -162,7 +165,8 @@ pub(crate) fn of_uses(
                 .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
             item.as_ref().is_some_and(|item| item.from_source)
         });
-        if verbose {
+        tally.count(&verdict);
+        if trace {
             eprintln!(
                 "rawr: crate use {} at {:?} ({} functions, {} slots{}): {}",
                 using.path,
@@ -200,7 +204,39 @@ pub(crate) fn of_uses(
             verdict::Verdict::Native | verdict::Verdict::Refused => {}
         }
     }
+    if rawr_resolve::miss::verbose() {
+        eprintln!(
+            "rawr: {} crate uses at type arguments decided: {} native, {} at a stand-in, {} \
+             from source, {} refused (each under RAWR_TRACE_USES=1)",
+            tally.native + tally.stand_in + tally.source + tally.refused,
+            tally.native,
+            tally.stand_in,
+            tally.source,
+            tally.refused
+        );
+    }
     decided
+}
+
+/// How many uses `of_uses` decided each way, which `RAWR_VERBOSE` says.
+#[derive(Default)]
+struct Tally {
+    native: usize,
+    stand_in: usize,
+    source: usize,
+    refused: usize,
+}
+
+impl Tally {
+    fn count(&mut self, verdict: &verdict::Verdict) {
+        let counted = match verdict {
+            verdict::Verdict::Native => &mut self.native,
+            verdict::Verdict::StandIn(_) => &mut self.stand_in,
+            verdict::Verdict::Source(_) => &mut self.source,
+            verdict::Verdict::Refused => &mut self.refused,
+        };
+        *counted += 1;
+    }
 }
 
 /// The crates' index a resolution asks of a path no facade holds an item

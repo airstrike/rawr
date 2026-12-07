@@ -32,6 +32,7 @@
 </table>
 <p><code>--pid &lt;pid&gt;</code> selects a particular running program for <code>tui</code> or <code>gui</code>.</p>
 <p>Set <code>RAWR_VERBOSE=1</code> for loading and compilation details. It reports reused item results and the first changed input behind each cache miss.</p>
+<p>Set <code>RAWR_TRACE_USES=1</code> to print each crate use a compile decides and how it runs. <code>RAWR_VERBOSE=1</code> prints only their totals.</p>
 <p>Errors print as rustc and cargo print theirs, in their colours on a terminal. rawr follows cargo&rsquo;s colour rules: <code>--color &lt;when&gt;</code> (<code>auto</code>, <code>always</code> or <code>never</code>) before any <code>--</code>, else <code>CARGO_TERM_COLOR</code>, else <code>auto</code>, which colours a terminal unless <code>NO_COLOR</code> is set. A pipe, a log and <code>rawr mcp</code> get plain text.</p>
 
 <h2 id="test">Tests</h2>

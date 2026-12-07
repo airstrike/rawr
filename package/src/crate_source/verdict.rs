@@ -231,7 +231,8 @@ pub(crate) fn stands_in(
             seal: &mapper.seal,
         }),
     );
-    if held.is_some() && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+    // One line per use, under `RAWR_TRACE_USES=1` (`interpreted::of_uses`).
+    if held.is_some() && std::env::var_os("RAWR_TRACE_USES").is_some_and(|trace| trace == "1") {
         eprintln!(
             "rawr: crate use {} is held at a trait's stand-in, which its value crosses as once it runs from source",
             used.path
