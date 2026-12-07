@@ -36,6 +36,8 @@
 #![allow(clippy::no_effect_underscore_binding)]
 #![allow(clippy::semicolon_if_nothing_returned)]
 
+#[cfg(feature = "rust-import")]
+pub mod append;
 pub mod assembly;
 mod attribute;
 pub mod block;
@@ -1154,7 +1156,13 @@ fn resolve_with_evidence_and_namespace(
 }
 
 pub fn validate_invocation_storage(program: &Program) -> Result<(), LocatedError> {
-    for shell in program.items() {
+    program.items().iter().try_for_each(invocation_storage)
+}
+
+/// rustc's lending of a callback's invocation value, which `shell` may
+/// store nowhere: in no field, payload, parameter or output.
+fn invocation_storage(shell: &item::Shell) -> Result<(), LocatedError> {
+    {
         let reject = |ty: &resolved::Type, role: &str| {
             invocation_path(ty).map(|path| {
                 LocatedError::primary(
