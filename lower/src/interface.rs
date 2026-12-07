@@ -1532,7 +1532,7 @@ impl Native {
 /// reads (`every`); `None` when it can't write.
 fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v19");
+    written.0.update(b"rawr.lowering.interface/v20");
     write(&mut written).ok()?;
     Some(written.0.finalize().into())
 }
@@ -2138,6 +2138,7 @@ impl<'p> Declarations<'p> {
                     .map(|name| name.text.as_str()),
                 &names,
             );
+            let declared = required(declared);
             declarations.push(Declaration {
                 digest: Digest::plain(digest(None, |written| {
                     write!(written, "{name:?}|{declared:?}")
@@ -2372,7 +2373,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v13");
+        written.0.update(b"rawr.lowering.walks/v14");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -4384,6 +4385,31 @@ fn declared_names<'k>(
             names
         }
     }
+}
+
+/// `declared`, a std trait the program's items name, as a source that
+/// reaches it reads it: without its provided functions, which it lists
+/// only where an impl of the program overrides one (`ne` of `impl
+/// PartialEq for State`), and whose text is std's, and without the text
+/// written of it, which lists them too. An impl that overrides
+/// one is the impl's own function, a declaration its name reaches
+/// (`named_functions`), so a save that adds `ne` to an impl keeps what
+/// each source that reaches `PartialEq` read (#2698).
+fn required(declared: &item::Trait) -> item::Trait {
+    let mut declared = declared.clone();
+    let (functions, provided): (Vec<_>, Vec<_>) = declared
+        .functions
+        .iter()
+        .zip(&declared.provided)
+        .filter(|(_, provided)| !**provided)
+        .map(|(function, provided)| (function.clone(), *provided))
+        .unzip();
+    declared.functions = functions.into_boxed_slice();
+    declared.provided = provided.into_boxed_slice();
+    // Its text as rustc's diagnostics write it, which lists each function
+    // it lists, and so each provided function an impl overrides.
+    declared.declaration = None;
+    declared
 }
 
 /// The names an impl whose type names none, an impl of a type parameter

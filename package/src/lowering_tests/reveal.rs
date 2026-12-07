@@ -773,6 +773,48 @@ fn a_function_added_to_a_trait_impl_keeps_what_the_readers_of_its_type_read() {
     }
 }
 
+/// A function a save adds to an impl of a std trait that overrides one of
+/// the trait's provided functions, `ne` beside `PartialEq`'s `eq`, changes
+/// what only its own source's results read: the std trait's declaration,
+/// which the reader and the root reach, leaves out its provided functions
+/// (#2698). A runner that keeps its lowerings and readings across it finds
+/// and lowers what a fresh one does.
+#[test]
+fn an_override_of_a_std_traits_provided_function_keeps_what_the_traits_readers_read() {
+    let screen = SCREEN.replace(
+        "impl State {",
+        "impl PartialEq for State {\n\
+         fn eq(&self, other: &Self) -> bool { self.count == other.count }\n\
+         }\n\
+         impl State {",
+    );
+    let saved = screen.replace(
+        "fn eq(&self, other: &Self) -> bool { self.count == other.count }\n",
+        "fn eq(&self, other: &Self) -> bool { self.count == other.count }\n\
+         fn ne(&self, other: &Self) -> bool { self.count != other.count }\n",
+    );
+    assert_ne!(saved, screen);
+    let changed = keys(&snapshot(&screen)).changed(&keys(&snapshot(&saved)));
+    assert_eq!(
+        changed.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["/reveal-fixture/src/screen.rs"],
+        "{changed:#?}"
+    );
+    let engine = compiler();
+    let mut kept = rawr_lower::Lowerings::new();
+    let mut cache = crate::import::resident::Cache::new();
+    for snapshot in [snapshot(&screen), snapshot(&saved), snapshot(&screen)] {
+        assert_eq!(
+            revealed(&engine, Some(&mut kept), &snapshot),
+            revealed(&compiler(), None, &snapshot)
+        );
+        assert_eq!(
+            lowered(&engine, Some(&mut cache), &snapshot),
+            lowered(&compiler(), None, &snapshot)
+        );
+    }
+}
+
 /// A body edit changes what only its own source's results read: each
 /// other source keeps its lowering's, its readings' and its demand reads'
 /// keys (D1167.2, #2698).
