@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 
@@ -271,7 +271,7 @@ impl Key {
 /// load that used it.
 struct Kept<V> {
     load: u64,
-    entries: HashMap<[u8; 32], (Rc<V>, u64)>,
+    entries: HashMap<[u8; 32], (Arc<V>, u64)>,
     /// How many it made rather than reusing.
     made: usize,
 }
@@ -292,24 +292,65 @@ impl<V> Kept<V> {
             .retain(|_, (_, used)| *used + KEPT_LOADS > load);
     }
 
-    fn find(&mut self, key: &[u8; 32]) -> Option<Rc<V>> {
+    fn find(&mut self, key: &[u8; 32]) -> Option<Arc<V>> {
         let load = self.load;
         let (value, used) = self.entries.get_mut(key)?;
         *used = load;
-        Some(Rc::clone(value))
+        Some(Arc::clone(value))
     }
 
-    fn keep(&mut self, key: [u8; 32], value: V) -> Rc<V> {
-        let value = Rc::new(value);
-        self.entries.insert(key, (Rc::clone(&value), self.load));
+    fn keep(&mut self, key: [u8; 32], value: V) -> Arc<V> {
+        let value = Arc::new(value);
+        self.entries.insert(key, (Arc::clone(&value), self.load));
         self.made += 1;
         value
+    }
+
+    /// Hold what `other` kept too: all of it when this holds nothing, else
+    /// each value this lacks, as used by this one's load.
+    #[cfg(feature = "rust-import")]
+    fn absorb(&mut self, other: Self) {
+        if self.entries.is_empty() {
+            *self = other;
+            return;
+        }
+        let load = self.load;
+        for (key, (value, _)) in other.entries {
+            self.entries.entry(key).or_insert((value, load));
+        }
     }
 }
 
 thread_local! {
     static SELECTED: RefCell<Kept<String>> = RefCell::new(Kept::new());
     static MADE: RefCell<Kept<Made>> = RefCell::new(Kept::new());
+}
+
+/// What this thread's loads made, taken off it for another thread's
+/// loads ([`Held::give`]): a runner's save thread reads what its start
+/// made on the owner thread (#2698).
+#[cfg(feature = "rust-import")]
+pub(crate) struct Held {
+    selected: Kept<String>,
+    made: Kept<Made>,
+}
+
+/// Take what this thread's loads made off it.
+#[cfg(feature = "rust-import")]
+pub(crate) fn take() -> Held {
+    Held {
+        selected: SELECTED.replace(Kept::new()),
+        made: MADE.replace(Kept::new()),
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl Held {
+    /// Give it to this thread's loads, beside what they made.
+    pub(crate) fn give(self) {
+        SELECTED.with_borrow_mut(|kept| kept.absorb(self.selected));
+        MADE.with_borrow_mut(|kept| kept.absorb(self.made));
+    }
 }
 
 /// A load of crate modules begins: what no recent load used is forgotten.
@@ -319,7 +360,7 @@ pub(super) fn begin() {
 }
 
 /// The text kept at `key`, else `select`'s.
-pub(super) fn selected(key: [u8; 32], select: impl FnOnce() -> String) -> Rc<String> {
+pub(super) fn selected(key: [u8; 32], select: impl FnOnce() -> String) -> Arc<String> {
     if let Some(found) = SELECTED.with_borrow_mut(|kept| kept.find(&key)) {
         return found;
     }
@@ -331,7 +372,7 @@ pub(super) fn selected(key: [u8; 32], select: impl FnOnce() -> String) -> Rc<Str
 pub(super) fn made<E>(
     key: [u8; 32],
     make: impl FnOnce() -> Result<Made, E>,
-) -> Result<Rc<Made>, E> {
+) -> Result<Arc<Made>, E> {
     if let Some(found) = MADE.with_borrow_mut(|kept| kept.find(&key)) {
         return Ok(found);
     }
@@ -342,6 +383,6 @@ pub(super) fn made<E>(
 /// How many program modules this thread made so far, rather than reusing
 /// one an earlier load made.
 #[cfg(test)]
-pub(super) fn made_count() -> usize {
+pub(crate) fn made_count() -> usize {
     MADE.with_borrow(|kept| kept.made)
 }

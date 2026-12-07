@@ -4,7 +4,7 @@
 mod item_macro;
 #[cfg(feature = "rust-import")]
 pub(crate) mod kept;
-mod made;
+pub(crate) mod made;
 mod roots;
 #[cfg(test)]
 mod tests;

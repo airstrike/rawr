@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::manifest::rust::{Dependency, GitReference, Source};
 use rawr_resolve::project::polyglot::{self, Token};
@@ -134,7 +135,7 @@ pub(crate) struct Graph {
     /// the lookup is under way, so a cycle of globs ends.
     children: RefCell<BTreeMap<Lookup, Option<Module>>>,
     /// What each module's text declares, read once ([`Graph::parsed`]).
-    parsed: RefCell<BTreeMap<Place, Rc<Parsed>>>,
+    parsed: RefCell<BTreeMap<Place, Arc<Parsed>>>,
     /// The module that defines each name looked up so far
     /// ([`Graph::definition`]), `None` while the lookup is under way.
     definitions: RefCell<BTreeMap<Lookup, Option<Module>>>,
@@ -146,7 +147,7 @@ pub(crate) struct Graph {
     imported: RefCell<BTreeMap<Vec<ImmutableString>, Vec<super::bound::Derived>>>,
     /// Each crate module a program names, found ([`locate`]), by the
     /// program's path to it, as `imported` is.
-    located: RefCell<BTreeMap<Vec<ImmutableString>, Option<Rc<Located>>>>,
+    located: RefCell<BTreeMap<Vec<ImmutableString>, Option<Arc<Located>>>>,
     /// The crates each package names by a dependency of its own, with the
     /// program's names for them ([`externs`]), by the package's id: Cargo's
     /// view of the graph alone, which a new graph reads again.
@@ -169,14 +170,14 @@ type Stamp = (std::time::SystemTime, u64);
 
 /// A file's text as its package's features select its items, with its
 /// stamp when it was read.
-type Read = (Option<Stamp>, Rc<str>);
+type Read = (Option<Stamp>, Arc<str>);
 
 /// A module by its package's index and its path from the package's root.
 type Place = (usize, Vec<ImmutableString>);
 
 /// What a type a crate module imports gives, in its defining module's
 /// words (`bound::written_derived`), or `None` when it gives nothing.
-type Written = Rc<Option<super::bound::WrittenDerived>>;
+type Written = Arc<Option<super::bound::WrittenDerived>>;
 
 /// The stamp of `file`, `None` when it can't be read.
 fn stamp(file: &Path) -> Option<Stamp> {
@@ -193,6 +194,43 @@ thread_local! {
     /// The load of crate modules under way on this thread, by its number,
     /// during which a graph whose files were stamped is current (`Load`).
     static LOAD: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// The graphs this thread read, taken off it for another thread's loads
+/// ([`Graphs::give`]): a runner's save thread reads what its start read on
+/// the owner thread, rather than asking Cargo and reading each module
+/// again (#2698). One a caller still holds stays on this thread.
+pub(crate) struct Graphs(BTreeMap<PathBuf, Graph>);
+
+/// Take this thread's graphs off it.
+pub(crate) fn take() -> Graphs {
+    GRAPHS.with_borrow_mut(|graphs| {
+        let mut taken = BTreeMap::new();
+        for (manifest, graph) in std::mem::take(graphs) {
+            match Rc::try_unwrap(graph) {
+                Ok(graph) => {
+                    taken.insert(manifest, graph);
+                }
+                Err(held) => {
+                    graphs.insert(manifest, held);
+                }
+            }
+        }
+        Graphs(taken)
+    })
+}
+
+impl Graphs {
+    /// Give them to this thread's loads, beside the graphs they read: each
+    /// is read as a graph read here is, current while its files hold
+    /// what they held.
+    pub(crate) fn give(self) {
+        GRAPHS.with_borrow_mut(|graphs| {
+            for (manifest, graph) in self.0 {
+                graphs.entry(manifest).or_insert_with(|| Rc::new(graph));
+            }
+        });
+    }
 }
 
 /// A load of crate modules under way: each graph's files are stamped once
@@ -331,7 +369,7 @@ struct Module {
     /// The file it is in, which an inline module shares with its parent.
     file: PathBuf,
     /// Its text: its file's, or the inside of its braces.
-    text: Rc<str>,
+    text: Arc<str>,
     /// Where its text starts in its file: past its braces for an inline
     /// module, else 0.
     offset: usize,
@@ -355,12 +393,12 @@ struct Import {
 /// The crate module at `path`, the program's path to it from a dependency's
 /// name, in the program whose manifest is `manifest`. `None` when Cargo
 /// can't describe the graph offline or the path names no module.
-pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Rc<Located>> {
+pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Arc<Located>> {
     let graph = Graph::current(manifest)?;
     if let Some(found) = graph.located.borrow().get(path) {
         return found.clone();
     }
-    let found = graph.locate(path).map(Rc::new);
+    let found = graph.locate(path).map(Arc::new);
     graph
         .located
         .borrow_mut()
@@ -520,7 +558,7 @@ impl Graph {
 
     /// The text of `file` of the package at `index`, as its features select
     /// its items, read once while the file holds what it held.
-    pub(crate) fn text_of(&self, index: usize, file: &Path) -> Option<Rc<str>> {
+    pub(crate) fn text_of(&self, index: usize, file: &Path) -> Option<Arc<str>> {
         self.text(index, file)
     }
 }
@@ -580,8 +618,8 @@ impl Graph {
             let key = ((defined.package, defined.path.clone()), last.clone());
             let known = self.written.borrow().get(&key).cloned();
             let written = known.unwrap_or_else(|| {
-                let written = Rc::new(super::bound::written_derived(&defined.text, last));
-                self.written.borrow_mut().insert(key, Rc::clone(&written));
+                let written = Arc::new(super::bound::written_derived(&defined.text, last));
+                self.written.borrow_mut().insert(key, Arc::clone(&written));
                 written
             });
             if let Some(derived) = written
@@ -1066,13 +1104,13 @@ impl Graph {
     }
 
     /// What `module`'s text declares, read once.
-    fn parsed(&self, module: &Module) -> Rc<Parsed> {
+    fn parsed(&self, module: &Module) -> Arc<Parsed> {
         let key = (module.package, module.path.clone());
         if let Some(parsed) = self.parsed.borrow().get(&key) {
-            return Rc::clone(parsed);
+            return Arc::clone(parsed);
         }
-        let parsed = Rc::new(Parsed::of(&module.text));
-        self.parsed.borrow_mut().insert(key, Rc::clone(&parsed));
+        let parsed = Arc::new(Parsed::of(&module.text));
+        self.parsed.borrow_mut().insert(key, Arc::clone(&parsed));
         parsed
     }
 
@@ -1116,14 +1154,14 @@ impl Graph {
     }
 
     /// The text of `file` of `package`, as its features select its items.
-    fn text(&self, package: usize, file: &Path) -> Option<Rc<str>> {
+    fn text(&self, package: usize, file: &Path) -> Option<Arc<str>> {
         if let Some((_, text)) = self.texts.borrow().get(file) {
-            return Some(Rc::clone(text));
+            return Some(Arc::clone(text));
         }
         let features = Enabled::of_names(self.features(package).iter().map(String::as_str))
             .with_target(rawr_resolve::project::cargo::host_target().clone());
         let read = stamp(file);
-        let text: Rc<str> =
+        let text: Arc<str> =
             polyglot::cfg_resolved(&std::fs::read_to_string(file).ok()?, &features).into();
         if self.packages[package].source.is_none() {
             self.changing
@@ -1132,7 +1170,7 @@ impl Graph {
         }
         self.texts
             .borrow_mut()
-            .insert(file.to_path_buf(), (read, Rc::clone(&text)));
+            .insert(file.to_path_buf(), (read, Arc::clone(&text)));
         Some(text)
     }
 

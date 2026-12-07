@@ -379,6 +379,49 @@ impl Default for Resolutions {
     }
 }
 
+#[cfg(test)]
+impl Resolutions {
+    /// Bind `mark` in each kept resolution of a unit that binds an alias,
+    /// as another alias it binds: how many it marked. A compile after
+    /// shows which it reused ([`Self::marked`]).
+    pub(crate) fn mark(&mut self, mark: &str) -> usize {
+        let mut marked = 0;
+        for unit in self.units.values_mut() {
+            let Some(memo) = unit.resolved.as_mut() else {
+                continue;
+            };
+            let found = memo
+                .output
+                .aliases
+                .iter()
+                .next()
+                .map(|((source, _), alias)| (*source, alias.clone()));
+            if let Some((source, alias)) = found {
+                memo.output.aliases.insert((source, mark.into()), alias);
+                marked += 1;
+            }
+        }
+        marked
+    }
+
+    /// How many units' kept resolutions bind `mark` ([`Self::mark`]).
+    pub(crate) fn marked(&self, mark: &str) -> usize {
+        self.units
+            .values()
+            .filter_map(|unit| unit.resolved.as_ref())
+            .filter(|memo| memo.output.aliases.keys().any(|(_, name)| name == mark))
+            .count()
+    }
+
+    /// How many units hold a kept resolution.
+    pub(crate) fn kept(&self) -> usize {
+        self.units
+            .values()
+            .filter(|unit| unit.resolved.is_some())
+            .count()
+    }
+}
+
 impl Unit {
     /// The first of what `unit`, whose items' keys are `keys`, is that the
     /// kept unit isn't, by what it is (D1167.1).

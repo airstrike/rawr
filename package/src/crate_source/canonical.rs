@@ -216,7 +216,7 @@ pub(crate) fn instrumented(directory: &Path) -> BTreeMap<PathBuf, String> {
     let Some(root) = library_root(directory) else {
         return BTreeMap::new();
     };
-    let read = |file: &Path| std::fs::read_to_string(file).ok().map(std::rc::Rc::from);
+    let read = |file: &Path| std::fs::read_to_string(file).ok().map(std::sync::Arc::from);
     let package = Package::read(&root, &read);
     let unnamed = unnamed(&package);
     let mut instrumented = BTreeMap::new();

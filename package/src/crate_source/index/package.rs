@@ -203,7 +203,7 @@ impl Package {
     /// The index of the package whose root module is the file `root`, each
     /// file's text read by `text`, as the package's features select its
     /// items. A module whose file can't be read is a module with no items.
-    pub(crate) fn read(root: &Path, text: &dyn Fn(&Path) -> Option<std::rc::Rc<str>>) -> Self {
+    pub(crate) fn read(root: &Path, text: &dyn Fn(&Path) -> Option<std::sync::Arc<str>>) -> Self {
         let mut package = Self::default();
         let directory = root.parent().map(Path::to_path_buf).unwrap_or_default();
         package.read_file(root.to_path_buf(), directory, Vec::new(), None, text);
@@ -281,7 +281,7 @@ impl Package {
         directory: PathBuf,
         path: Vec<String>,
         parent: Option<usize>,
-        text: &dyn Fn(&Path) -> Option<std::rc::Rc<str>>,
+        text: &dyn Fn(&Path) -> Option<std::sync::Arc<str>>,
     ) -> usize {
         let index = self.modules.len();
         self.modules.push(Module {
@@ -312,7 +312,7 @@ impl Package {
         index: usize,
         source: &Source<'_>,
         tokens: &[(Token<'_>, usize)],
-        text: &dyn Fn(&Path) -> Option<std::rc::Rc<str>>,
+        text: &dyn Fn(&Path) -> Option<std::sync::Arc<str>>,
         follow: bool,
     ) {
         let items = polyglot::module_items(source.text, tokens);

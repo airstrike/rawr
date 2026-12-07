@@ -71,7 +71,7 @@ impl Configuration {
 
     /// The text of `fetched`'s file, as its package's features select its
     /// items.
-    pub(crate) fn text(&self, fetched: &Fetched) -> Option<Rc<str>> {
+    pub(crate) fn text(&self, fetched: &Fetched) -> Option<std::sync::Arc<str>> {
         self.crates.text(fetched.module.package, &fetched.file)
     }
 

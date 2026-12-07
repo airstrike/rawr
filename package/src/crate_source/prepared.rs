@@ -12,7 +12,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::index::scope::Crates;
 use super::interpreted::Program;
@@ -236,15 +236,15 @@ pub(crate) fn copied(program: &Program, linked: &Linked) -> BTreeSet<ImmutableSt
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
 /// there, else computed and kept there.
-pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
+pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
     if linked.path.is_empty() && linked.trees.is_empty() {
-        return Rc::default();
+        return Arc::default();
     }
     let Some(graph) = super::located::graph(program.manifest()) else {
-        return Rc::default();
+        return Arc::default();
     };
     let Some(root) = graph.root_package() else {
-        return Rc::default();
+        return Arc::default();
     };
     let (within, mut roots) = linked_roots(&graph, root, linked);
     let directory = program.manifest().parent().unwrap_or(Path::new("."));
@@ -259,7 +259,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     }
     let started = std::time::Instant::now();
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
-        return Rc::default();
+        return Arc::default();
     };
     let mut cells = super::reach::cell::Cells::new(
         within.clone(),
@@ -797,7 +797,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     // once its cell is written, so it isn't kept (D1132.1).
     if !called.is_empty() {
         prepared.called = called;
-        return Rc::new(without_refused(prepared, refusals));
+        return Arc::new(without_refused(prepared, refusals));
     }
     let partial = file.with_extension("partial");
     let _ = file
@@ -805,7 +805,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&partial, written(&prepared)))
         .and_then(|()| std::fs::rename(&partial, &file));
-    Rc::new(without_refused(prepared, refusals))
+    Arc::new(without_refused(prepared, refusals))
 }
 
 /// The version of the predicate rawr's check refuses a prepared item by.
@@ -849,14 +849,14 @@ struct Read {
     set: Stamp,
     /// The stamp of its refusals' file then.
     refusals: Stamp,
-    prepared: Rc<Prepared>,
+    prepared: Arc<Prepared>,
 }
 
 /// A set a check's refusals bound.
 struct Checked {
     /// The set they bound.
-    from: Rc<Prepared>,
-    bound: Rc<Prepared>,
+    from: Arc<Prepared>,
+    bound: Arc<Prepared>,
 }
 
 thread_local! {
@@ -872,27 +872,60 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
 }
 
+/// The sets this thread read and bound, taken off it for another
+/// thread's loads ([`Sets::give`]): a runner's save thread reads the set
+/// its start read on the owner thread rather than reading it again
+/// (#2698).
+pub(crate) struct Sets {
+    read: BTreeMap<PathBuf, Read>,
+    checked: BTreeMap<(PathBuf, String), Checked>,
+}
+
+/// Take this thread's sets off it.
+pub(crate) fn take() -> Sets {
+    Sets {
+        read: READ.take(),
+        checked: CHECKED.take(),
+    }
+}
+
+impl Sets {
+    /// Give them to this thread's loads, beside the sets they read.
+    pub(crate) fn give(self) {
+        READ.with_borrow_mut(|read| {
+            for (file, set) in self.read {
+                read.entry(file).or_insert(set);
+            }
+        });
+        CHECKED.with_borrow_mut(|checked| {
+            for (key, set) in self.checked {
+                checked.entry(key).or_insert(set);
+            }
+        });
+    }
+}
+
 /// The set `file` holds without the items `refusals` holds, read again
 /// only once either changed. `None` when `file` can't be read.
-fn kept(file: &Path, refusals: &Path) -> Option<Rc<Prepared>> {
+fn kept(file: &Path, refusals: &Path) -> Option<Arc<Prepared>> {
     let stamps = (stamp(file), stamp(refusals));
     let held = READ.with_borrow(|read| {
         read.get(file)
             .filter(|read| (read.set, read.refusals) == stamps)
-            .map(|read| Rc::clone(&read.prepared))
+            .map(|read| Arc::clone(&read.prepared))
     });
     if let Some(held) = held {
         return Some(held);
     }
     let text = std::fs::read_to_string(file).ok()?;
-    let prepared = Rc::new(without_refused(read(&text), refusals.to_path_buf()));
+    let prepared = Arc::new(without_refused(read(&text), refusals.to_path_buf()));
     READ.with_borrow_mut(|read| {
         read.insert(
             file.to_path_buf(),
             Read {
                 set: stamps.0,
                 refusals: stamps.1,
-                prepared: Rc::clone(&prepared),
+                prepared: Arc::clone(&prepared),
             },
         )
     });
@@ -935,9 +968,9 @@ fn refused_by(
 /// than the check's, and it binds the program as that check bound it.
 /// The check's file is the one of the same prepared set by any build.
 pub(crate) fn refused_as_checked<'s>(
-    prepared: Rc<Prepared>,
+    prepared: Arc<Prepared>,
     beside: impl FnOnce(&Path) -> Vec<(&'s Path, &'s str)>,
-) -> Rc<Prepared> {
+) -> Arc<Prepared> {
     let Some(own) = prepared.refusals.clone() else {
         return prepared;
     };
@@ -973,20 +1006,20 @@ pub(crate) fn refused_as_checked<'s>(
     let bound = CHECKED.with_borrow(|checked| {
         checked
             .get(&key)
-            .filter(|checked| Rc::ptr_eq(&checked.from, &prepared))
-            .map(|checked| Rc::clone(&checked.bound))
+            .filter(|checked| Arc::ptr_eq(&checked.from, &prepared))
+            .map(|checked| Arc::clone(&checked.bound))
     });
     if let Some(bound) = bound {
         return bound;
     }
-    let bound = Rc::new(refused_by(
+    let bound = Arc::new(refused_by(
         Prepared::clone(&prepared),
         key.0.clone(),
         Some(key.1.clone()),
     ));
     let checked = Checked {
         from: prepared,
-        bound: Rc::clone(&bound),
+        bound: Arc::clone(&bound),
     };
     CHECKED.with_borrow_mut(|kept| kept.insert(key, checked));
     bound
@@ -2187,7 +2220,7 @@ mod tests {
         let module = ["events".into(), "framed".into()];
         let set = "events::framed\tFramed\n";
         let own = super::refusals_of(&directory.join("set"));
-        let runner = std::rc::Rc::new(super::without_refused(super::read(set), own));
+        let runner = std::sync::Arc::new(super::without_refused(super::read(set), own));
         assert!(!runner.refused(&module, "Framed"));
         let checked = directory.join("set.0123.refused");
         let other = directory.join("other.0123.refused");

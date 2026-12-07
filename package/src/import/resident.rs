@@ -40,6 +40,46 @@ pub struct Cache {
     /// The last load of the program's own sources, which the next save's
     /// load patches where it changes only their texts (D1152.1).
     graph: Option<crate::graph::kept::Kept>,
+    /// What the start's compile found on its thread, which the next
+    /// compile's thread takes rather than finding it again (#2698).
+    held: Option<Held>,
+}
+
+/// What a compile found on its thread and keeps there for the thread's
+/// next compiles: what its loads made of the crates' modules, and, for a
+/// Cargo package, each crate graph Cargo described and the module texts
+/// read from it, and the prepared sets read and bound. A runner's start
+/// compiles on the owner thread and each save on another, which takes
+/// this from the start rather than finding it all again (#2698).
+struct Held {
+    made: crate::graph::made::Held,
+    #[cfg(not(target_arch = "wasm32"))]
+    graphs: crate::crate_source::located::Graphs,
+    #[cfg(not(target_arch = "wasm32"))]
+    prepared: crate::crate_source::prepared::Sets,
+}
+
+impl Held {
+    /// Take what this thread's compiles found off it.
+    fn take() -> Self {
+        Self {
+            made: crate::graph::made::take(),
+            #[cfg(not(target_arch = "wasm32"))]
+            graphs: crate::crate_source::located::take(),
+            #[cfg(not(target_arch = "wasm32"))]
+            prepared: crate::crate_source::prepared::take(),
+        }
+    }
+
+    /// Give it to this thread's compiles.
+    fn give(self) {
+        self.made.give();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.graphs.give();
+            self.prepared.give();
+        }
+    }
 }
 
 /// A runner's compiler: the engine its generated bindings were installed
@@ -289,6 +329,7 @@ impl Cache {
             carried: crate::crate_source::Carried::default(),
             loaded: None,
             graph: None,
+            held: None,
         }
     }
 
@@ -312,6 +353,7 @@ impl Cache {
             carried: crate::crate_source::Carried::default(),
             loaded: None,
             graph: None,
+            held: None,
         }
     }
 
@@ -370,6 +412,9 @@ impl Cache {
         engine: &Engine,
         snapshot: &crate::snapshot::Snapshot,
     ) -> Result<crate::Graph, crate::Error> {
+        if let Some(held) = self.held.take() {
+            held.give();
+        }
         let (graph, kept) = crate::graph::kept::Kept::load(
             self.graph.as_ref(),
             snapshot,
@@ -393,6 +438,14 @@ impl Cache {
             let carried = std::mem::take(&mut self.carried);
             self.carried = carried.union(&loaded);
         }
+    }
+
+    /// Hold what the compile that just ended on this thread found there,
+    /// for the next compile, which may run on another thread, as a
+    /// runner's start compiles on the owner thread and each save on the
+    /// save thread (#2698).
+    pub(crate) fn hold(&mut self) {
+        self.held = Some(Held::take());
     }
 
     /// The parses its compiles read and made, shared: what the generation

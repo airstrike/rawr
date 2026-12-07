@@ -926,3 +926,63 @@ fn a_growth_that_changes_an_opened_modules_text_ends_as_a_fresh_compile() {
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, saved);
 }
+
+/// A runner's start keeps what a save reuses (#2698): its compile keeps
+/// each unit's resolution in the runner's cache, and the save thread's
+/// first compile reuses them, and the crate modules the start made on
+/// its own thread, which that compile makes none of again. It compiles
+/// the program a fresh runner's save compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_save_on_another_thread_reuses_what_the_start_kept() {
+    const MARK: &str = "StartMark";
+    let growing = Growing::new(
+        "start",
+        "// rawr\nuse parts::shapes::twice;\ntype Size = i64;\n\
+         fn main() { let size: Size = 1; let _ = twice(size); let _ = more::inner::once(2i64); }\n",
+    );
+    let owner = Owner::new(
+        Growing::engine(),
+        account::Native::transform(account::fixtures::carrier()),
+    );
+    // The check's rounds, which keep the records the runner starts from.
+    let (fresh, _) = grown(&owner, &mut Cache::new(), &growing);
+    let mut cache = Cache::new();
+    owner
+        .compiler()
+        .compile_package_snapshot_generation_with_top_level(&growing.snapshot(), Some(&mut cache))
+        .unwrap_or_else(|error| panic!("the start compiles: {error}"));
+    assert!(
+        cache.resolutions.kept() > 0,
+        "the start keeps its resolutions"
+    );
+    let marked = cache.resolutions.mark(MARK);
+    assert!(marked > 0, "the root's resolution binds an alias");
+    let saved = owner.clone();
+    let (program, made, given) = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                // What the save's load gives this thread first.
+                if let Some(held) = cache.held.take() {
+                    held.give();
+                }
+                let given = crate::graph::made::made_count();
+                let (program, _) = grown(&saved, &mut cache, &growing);
+                let made = crate::graph::made::made_count();
+                (program, made, given)
+            })
+            .join()
+            .unwrap()
+    });
+    assert!(
+        given > 0,
+        "the save thread holds the modules the start made"
+    );
+    assert_eq!(made, given, "the save makes no crate module again");
+    assert_eq!(
+        cache.resolutions.marked(MARK),
+        marked,
+        "the save reuses each resolution the start kept"
+    );
+    assert_eq!(program, fresh);
+}

@@ -127,9 +127,11 @@ pub(crate) fn snapshot_generation_plain(
     })?;
     let tests = declared.map(|declared| super::test::Declared::compiled_in(declared, &executable));
     // The start compiled: what it ran from source, the runner carries
-    // (D1165.1).
+    // (D1165.1), and what it found on this thread, the next compile's
+    // thread takes (#2698).
     if let Some(cache) = cache.as_deref_mut() {
         cache.carry();
+        cache.hold();
     }
     let parses = cache.and_then(|cache| cache.parses());
     Ok(
@@ -155,7 +157,7 @@ fn snapshot_program<T>(
     let engine = compiler.engine();
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = project::cargo::Answers::new();
-    let (mut graph, cache) = match reuse {
+    let (mut graph, mut cache) = match reuse {
         Reuse::Fresh => (Graph::load_snapshot(engine, snapshot, &mut answers)?, None),
         Reuse::Kept(cache) => (cache.load_snapshot(engine, snapshot)?, Some(cache)),
         Reuse::Read(parses) => (
@@ -166,48 +168,82 @@ fn snapshot_program<T>(
     let expanded = graph.expand_crate_macros(engine.host_registry());
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
-    let program = expanded
-        .and_then(|()| crate::resolution::resolve(graph, engine.host_registry()))
-        .map_err(|failure| Error::resolution(sources.clone(), failure))?;
+    let resource = |error| Error::import(super::import::Error::Surface(error));
+    let Some(native) = compiler.native() else {
+        let program = expanded
+            .and_then(|()| crate::resolution::resolve(graph, engine.host_registry()))
+            .map_err(|failure| Error::resolution(sources.clone(), failure))?;
+        return plain_executable(engine, program, &sources).map(|executable| (executable, read));
+    };
+    let mut attempt = super::import::runner::account::support::Pending::transform(
+        native.attempt().map_err(resource)?,
+    );
+    let program = match cache.as_deref_mut() {
+        // A runner's start resolves as each save's compile does, against
+        // its native carrier, and keeps each unit's resolution and
+        // declaring in the runner's cache: the save thread's first compile
+        // reuses them rather than resolving the program again (#2698).
+        Some(cache) => {
+            let capture = graph
+                .native_capture(&mut attempt)
+                .map_err(|error| resource(error.into()))?;
+            let kept = expanded.and_then(|()| {
+                crate::resolution::resolve_gathering(
+                    graph,
+                    engine.host_registry(),
+                    capture,
+                    Some(cache.resolutions()),
+                    &|_, _, _| false,
+                    &std::cell::RefCell::new(Vec::new()),
+                )
+            });
+            match kept {
+                Ok(program) => Ok(program),
+                // A start the carrier's capture refuses, as a miss in a
+                // prepared binding's signature, which a start binds
+                // unbound, is resolved as a start always was.
+                Err(_) => {
+                    let mut graph = cache.load_snapshot(engine, snapshot)?;
+                    graph
+                        .expand_crate_macros(engine.host_registry())
+                        .and_then(|()| crate::resolution::resolve(graph, engine.host_registry()))
+                }
+            }
+        }
+        None => expanded.and_then(|()| crate::resolution::resolve(graph, engine.host_registry())),
+    }
+    .map_err(|failure| Error::resolution(sources.clone(), failure))?;
     let kept = cache.map(super::import::resident::Cache::lowerings);
-    snapshot_executable(compiler, kept, program, &sources).map(|executable| (executable, read))
-}
-
-#[cfg(feature = "rust-import")]
-fn snapshot_executable(
-    compiler: super::Compiler<'_>,
-    kept: Option<&mut rawr_lower::Lowerings>,
-    program: rawr_resolve::Program,
-    sources: &[rawr_runtime::diagnostic::Source],
-) -> Result<crate::program::Executable, Error> {
-    let engine = compiler.engine();
     // Initial, neutral and ordinary checked outputs overlap resident candidates
     // too. Their executable and captured support share this one contribution;
     // converting a neutral executable into its AST must retain live support.
-    if let Some(native) = compiler.native() {
-        let resource = |error| Error::import(super::import::Error::Surface(error));
-        let mut attempt = super::import::runner::account::support::Pending::transform(
-            native.attempt().map_err(resource)?,
-        );
-        let (executable, _uses) = crate::program::Executable::from_package_with_uses(
-            engine,
-            kept,
-            Some(*native.carrier().identity()),
-            program,
-            &mut attempt,
-            Some(&Scope::new()),
-            engine.optimization_level(),
-        )
-        .map_err(|failure| match failure {
-            rawr_resolve::ImportedFailure::Surface(error) => resource(error.into()),
-            rawr_resolve::ImportedFailure::Lowering(failure) => {
-                let (evidence, error) = failure.into_parts();
-                Error::compilation(sources.into(), evidence, error)
-            }
-        })?;
-        attempt.finish().require(executable.kept());
-        return Ok(executable);
-    }
+    let (executable, _uses) = crate::program::Executable::from_package_with_uses(
+        engine,
+        kept,
+        Some(*native.carrier().identity()),
+        program,
+        &mut attempt,
+        Some(&Scope::new()),
+        engine.optimization_level(),
+    )
+    .map_err(|failure| match failure {
+        rawr_resolve::ImportedFailure::Surface(error) => resource(error.into()),
+        rawr_resolve::ImportedFailure::Lowering(failure) => {
+            let (evidence, error) = failure.into_parts();
+            Error::compilation(sources.clone(), evidence, error)
+        }
+    })?;
+    attempt.finish().require(executable.kept());
+    Ok((executable, read))
+}
+
+/// The executable of `program`, compiled with no native carrier.
+#[cfg(feature = "rust-import")]
+fn plain_executable(
+    engine: &Engine,
+    program: rawr_resolve::Program,
+    sources: &[rawr_runtime::diagnostic::Source],
+) -> Result<crate::program::Executable, Error> {
     crate::program::Executable::from_package_resolved(
         engine,
         program,

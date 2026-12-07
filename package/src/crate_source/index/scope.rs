@@ -77,7 +77,7 @@ pub(crate) struct Crates {
     root: usize,
     program: Rc<Package>,
     /// The program's texts, by file.
-    program_texts: BTreeMap<PathBuf, Rc<str>>,
+    program_texts: BTreeMap<PathBuf, std::sync::Arc<str>>,
     /// Where each package's index is kept, under rawr's home.
     store: Option<PathBuf>,
     packages: RefCell<BTreeMap<usize, Rc<Package>>>,
@@ -100,7 +100,7 @@ impl Crates {
             program: Rc::new(Package::of_program(program)),
             program_texts: program
                 .iter()
-                .map(|(_, file, text)| (file.clone(), Rc::from(*text)))
+                .map(|(_, file, text)| (file.clone(), std::sync::Arc::from(*text)))
                 .collect(),
             graph,
             store,
@@ -412,7 +412,7 @@ impl Crates {
 
     /// The text of `file` of the package at `index`, as its features select
     /// its items.
-    pub(crate) fn text(&self, index: usize, file: &Path) -> Option<Rc<str>> {
+    pub(crate) fn text(&self, index: usize, file: &Path) -> Option<std::sync::Arc<str>> {
         if index == self.root {
             return self.program_texts.get(file).cloned();
         }
