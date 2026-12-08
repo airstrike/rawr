@@ -256,7 +256,7 @@ fn a_copied_member_names_its_trees_workspace_root() {
         "[package]\nname = \"lone\"\n",
     )
     .unwrap();
-    super::linked(&tree, &copy, &std::collections::BTreeMap::new()).unwrap();
+    super::linked(&tree, &copy, &std::collections::BTreeMap::new(), None).unwrap();
     let read = |path: &str| std::fs::read_to_string(copy.join(path)).unwrap();
     let named = format!("workspace = \"{}\"", copy.display());
     assert!(
@@ -273,6 +273,59 @@ fn a_copied_member_names_its_trees_workspace_root() {
         !read("tools/lone/Cargo.toml").contains("workspace"),
         "{}",
         read("tools/lone/Cargo.toml")
+    );
+    let _ = std::fs::remove_dir_all(&tree);
+    let _ = std::fs::remove_dir_all(&copy);
+}
+
+/// A git checkout's copy names a sibling by the checkout's git source,
+/// as Cargo reads a path dependency within a checkout, so a project's
+/// `[patch]` of that source still replaces it (?play's shell in place of
+/// iced's `iced_winit`). A path out of the tree stays a path.
+#[test]
+fn a_checkout_s_copy_names_its_siblings_by_their_git_source() {
+    let tree = std::env::temp_dir().join(format!("rawr-canonical-git-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tree);
+    let copy = tree.with_extension("copy");
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(tree.join("core")).unwrap();
+    std::fs::write(
+        tree.join("Cargo.toml"),
+        "[package]\nname = \"iced\"\n\n[dependencies]\niced_winit.workspace = true\n\n         [workspace]\nmembers = [\"core\", \"winit\"]\n\n[workspace.dependencies]\n         iced_winit = { version = \"0.15.0-dev\", path = \"winit\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tree.join("core/Cargo.toml"),
+        "[package]\nname = \"iced_core\"\n\n[dependencies]\n         iced_futures = { path = \"../futures\" }\noutside = { path = \"../../outside\" }\n",
+    )
+    .unwrap();
+    let git = super::Git::of(
+        "git+https://github.com/iced-rs/iced?rev=be88873#be88873d38544455e26c7a104eb757da2cbbac6b",
+    );
+    super::linked(
+        &tree,
+        &copy,
+        &std::collections::BTreeMap::new(),
+        git.as_ref(),
+    )
+    .unwrap();
+    let read = |path: &str| std::fs::read_to_string(copy.join(path)).unwrap();
+    let named = "git = \"https://github.com/iced-rs/iced\", rev = \"be88873d38544455e26c7a104eb757da2cbbac6b\"";
+    assert!(
+        read("Cargo.toml").contains(&format!(
+            "iced_winit = {{ version = \"0.15.0-dev\", {named} }}"
+        )),
+        "{}",
+        read("Cargo.toml")
+    );
+    let core = read("core/Cargo.toml");
+    assert!(
+        core.contains(&format!("iced_futures = {{ {named} }}")),
+        "{core}"
+    );
+    assert!(
+        core.contains("outside = { path = \"../../outside\" }"),
+        "{core}"
     );
     let _ = std::fs::remove_dir_all(&tree);
     let _ = std::fs::remove_dir_all(&copy);

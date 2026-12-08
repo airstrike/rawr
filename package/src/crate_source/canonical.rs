@@ -24,7 +24,7 @@ use rawr_runtime::naming::{ITEMS, REGISTRY};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 26;
+pub(crate) const FORMAT: u32 = 27;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -85,7 +85,9 @@ pub(crate) fn files(
 /// checkout's root or a registry package: its directories its own, each
 /// file of `instrumented` written with its text, and every other file a
 /// link to the original, so the copy is the package as Cargo reads it,
-/// its workspace's manifest included, and costs no copy of it.
+/// its workspace's manifest included, and costs no copy of it. A git
+/// checkout's tree, from `git`, names a sibling by its git source, as
+/// Cargo reads a path dependency within a checkout ([`Git::named`]).
 ///
 /// # Errors
 ///
@@ -94,6 +96,7 @@ pub(crate) fn linked(
     source: &Path,
     destination: &Path,
     instrumented: &BTreeMap<PathBuf, String>,
+    git: Option<&Git>,
 ) -> std::io::Result<()> {
     let mut pending = vec![(source.to_path_buf(), destination.to_path_buf())];
     while let Some((from, to)) = pending.pop() {
@@ -116,6 +119,9 @@ pub(crate) fn linked(
                     Ok(mut document) => {
                         warned(&mut document);
                         rooted(&mut document, source, destination, &from);
+                        if let Some(git) = git {
+                            git.named(&mut document, source, &from);
+                        }
                         document.to_string()
                     }
                     Err(_) => text,
@@ -127,6 +133,96 @@ pub(crate) fn linked(
         }
     }
     Ok(())
+}
+
+/// The git source a checkout's tree comes from.
+pub(crate) struct Git {
+    url: String,
+    commit: String,
+}
+
+impl Git {
+    /// The git source of a package whose Cargo source is `source`,
+    /// `git+URL?REFERENCE#COMMIT`: `None` for any other source.
+    pub(crate) fn of(source: &str) -> Option<Self> {
+        let (located, commit) = source.strip_prefix("git+")?.rsplit_once('#')?;
+        let end = located.find('?').unwrap_or(located.len());
+        Some(Self {
+            url: located[..end].to_owned(),
+            commit: commit.to_owned(),
+        })
+    }
+
+    /// `document`, the manifest in `directory` of the checkout at `tree`,
+    /// with each path dependency on a package of the tree named by this
+    /// git source at its commit. Cargo reads a path dependency within a
+    /// checkout as one on the checkout's git source, so a project's
+    /// `[patch]` of that source replaces it (?play's universe puts its own
+    /// shell in place of iced's `iced_winit`). A path in the copy would
+    /// name a second package of the same name and version, which no
+    /// `[patch]` reaches. The program's `[patch]` names each package of
+    /// the tree its graph holds by its copy.
+    fn named(&self, document: &mut DocumentMut, tree: &Path, directory: &Path) {
+        let within = |dependency: &mut dyn TableLike| {
+            let Some(path) = dependency.get("path").and_then(Item::as_str) else {
+                return;
+            };
+            if !lexical(&directory.join(path)).starts_with(tree) {
+                return;
+            }
+            dependency.remove("path");
+            dependency.insert("git", toml_edit::value(self.url.as_str()));
+            dependency.insert("rev", toml_edit::value(self.commit.as_str()));
+        };
+        let tables = |table: &mut dyn TableLike| {
+            for key in DEPENDENCIES {
+                let Some(dependencies) = table.get_mut(key).and_then(Item::as_table_like_mut)
+                else {
+                    continue;
+                };
+                for (_, dependency) in dependencies.iter_mut() {
+                    if let Some(dependency) = dependency.as_table_like_mut() {
+                        within(dependency);
+                    }
+                }
+            }
+        };
+        tables(document.as_table_mut());
+        if let Some(targets) = document.get_mut("target").and_then(Item::as_table_like_mut) {
+            for (_, target) in targets.iter_mut() {
+                if let Some(target) = target.as_table_like_mut() {
+                    tables(target);
+                }
+            }
+        }
+        let inherited = document
+            .get_mut("workspace")
+            .and_then(Item::as_table_like_mut)
+            .and_then(|workspace| workspace.get_mut("dependencies"))
+            .and_then(Item::as_table_like_mut);
+        if let Some(inherited) = inherited {
+            for (_, dependency) in inherited.iter_mut() {
+                if let Some(dependency) = dependency.as_table_like_mut() {
+                    within(dependency);
+                }
+            }
+        }
+    }
+}
+
+/// `path` with its `.` and `..` components taken away, as text.
+fn lexical(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normal.pop();
+            }
+            component => normal.push(component),
+        }
+    }
+    normal
 }
 
 /// `document`, the manifest of the package in `directory` of the tree at

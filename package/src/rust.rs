@@ -1225,8 +1225,17 @@ fn opened_crates(
                     super::crate_source::canonical::instrumented(&package.directory)
                 })
                 .collect();
-            super::crate_source::canonical::linked(&root, &destination, &instrumented)
-                .map_err(io)?;
+            let git = packages
+                .first()
+                .and_then(|package| package.source.as_deref())
+                .and_then(super::crate_source::canonical::Git::of);
+            super::crate_source::canonical::linked(
+                &root,
+                &destination,
+                &instrumented,
+                git.as_ref(),
+            )
+            .map_err(io)?;
         }
         // Every package of the tree comes from the copy, so a sibling its
         // manifest names by a workspace path is the one its other
