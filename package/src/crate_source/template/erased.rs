@@ -8,8 +8,11 @@
 //! ([`Build`]), which decides the read as the parser would: a native item
 //! at the body's parameters reaches, a crate function no facade holds
 //! reaches wherever it is called, and a function of the body's own module
-//! reaches at its parameters once it is compiled per instance. A call the
-//! facts can't decide that way leaves the read to the parser.
+//! reaches at its parameters once it is compiled per instance. A call of
+//! another module's function is a call of its crate's path, which the
+//! parser reads as the crate's item whether or not the program declares
+//! it. A call the facts can't decide that way leaves the read to the
+//! parser.
 
 use serde::{Deserialize, Serialize};
 
@@ -95,8 +98,8 @@ pub(crate) enum Held {
 /// Whether the program declares a crate function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Declared {
-    /// An opened module or an earlier piece declares it: a call of it is
-    /// the program's.
+    /// An opened module or an earlier piece declares it: a call of it
+    /// from its own module is the program's.
     Program,
     /// Nothing declares it yet.
     Nowhere,
@@ -225,6 +228,18 @@ impl Facts {
                         sibling,
                     ) {
                         (Held::Native, Declared::Nowhere, _) => erased.reaches |= at_parameters,
+                        // Another module's function a facade holds that a
+                        // piece declares too, as D1188.2's batch declares
+                        // one beside the body's: its call names the crate's
+                        // path, which reaches at the body's parameters. At
+                        // types the body fixes, the verdict there decides
+                        // whether it runs from source: the parser's to read.
+                        (Held::Native, Declared::Program, false) => {
+                            if !at_parameters {
+                                return None;
+                            }
+                            erased.reaches = true;
+                        }
                         // A function of its own module joins its piece, or
                         // its module declares it already: its call is the
                         // program's, an instance call once it is compiled
@@ -234,12 +249,10 @@ impl Facts {
                                 erased.siblings.push(function.place.name.as_str().into());
                             }
                         }
-                        // A crate function no facade holds runs from its
-                        // own piece, wherever it is called.
-                        (Held::Source, Declared::Nowhere, false) => erased.reaches = true,
-                        // Another module's declaration, which the body's
-                        // read reaches by its key: the parser's to read.
-                        (_, Declared::Program, false) => return None,
+                        // Another module's crate function no facade
+                        // holds runs from its own piece, wherever it is
+                        // called, whether or not a piece declares it yet.
+                        (Held::Source, _, false) => erased.reaches = true,
                     }
                 }
                 Callee::Member { owner, name } => match build.member(owner, name)? {

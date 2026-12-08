@@ -80,9 +80,10 @@ fn home(growing: &Growing, name: &str) -> std::path::PathBuf {
 /// The facts a row derives read as the parser's erased read reads each
 /// function a piece appends round by round (D1188.1): `twice` reaches
 /// through `again`, which no facade holds, and `again` reaches nothing. A
-/// batch that declares `again` beside `twice` (D1188.2) leaves `twice`'s
-/// read to the parser, as another module's declaration, and each read
-/// the facts still decide is the parser's.
+/// batch that declares `again` beside `twice` (D1188.2) changes nothing:
+/// `twice`'s call names `again`'s crate path, which runs from source
+/// wherever it is called. Each appended function's read is decided, and
+/// is the parser's, batched or not.
 #[test]
 fn a_row_s_facts_read_as_the_parser_reads_each_appended_function() {
     let growing = growing("templates-facts");
@@ -93,14 +94,16 @@ fn a_row_s_facts_read_as_the_parser_reads_each_appended_function() {
     kept::audit();
     let _ = grown(&owner(), &mut Cache::new(), &growing);
     let batched = kept::audited();
-    for (key, derived) in &batched.derived {
-        if let Some(derived) = derived {
-            assert_eq!(
-                Some(&derived.reaches),
-                batched.parsed.get(key),
-                "the row reads `{key}` as the parser does: {batched:?}"
-            );
-        }
+    assert!(
+        batched.parsed.len() >= 2,
+        "the parser read `twice` and `again`: {batched:?}"
+    );
+    for (key, parsed) in &batched.parsed {
+        assert_eq!(
+            evaluated(&batched, key),
+            Some(*parsed),
+            "the row decides `{key}` in a batch as the parser reads it: {batched:?}"
+        );
     }
     kept::unbatched(true);
     kept::audit();
@@ -528,4 +531,73 @@ fn an_edge_whose_callee_the_verdict_runs_from_source_joins_the_batch() {
     assert_eq!(batched.program, unbatched.program);
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(batched.program, fresh);
+}
+
+/// What an audit's facts say of `key`'s read, evaluated as a round does
+/// (`rawr_lower::Erased::reaches`): it reaches where a call the build
+/// decides reaches, or where a function of its module it calls at its
+/// parameters is compiled per instance, as the parser found that one
+/// reaching. `None` where the facts left the read to the parser.
+fn evaluated(audit: &kept::Audit, key: &str) -> Option<bool> {
+    let derived = audit.derived.get(key)?.as_ref()?;
+    let module = key.rsplit_once("::").map_or("", |(module, _)| module);
+    Some(
+        derived.reaches
+            || derived
+                .siblings
+                .iter()
+                .any(|name| audit.parsed.get(&format!("{module}::{name}")) == Some(&true)),
+    )
+}
+
+/// A save that first uses `twice` at `i64`, whose body calls `again` of
+/// another module at its `T`, where a facade holds `again` at no
+/// instance (D1188.1, D1188.2): the verdict runs `again` from source, so
+/// the batch declares it beside `twice`. The facts still decide `twice`,
+/// whose call names `again`'s crate path, which reaches at its
+/// parameter, and `again`, as the parser reads them. A save whose facts
+/// decide compiles what a save whose parser reads compiles, and a fresh
+/// runner.
+#[test]
+fn another_module_s_held_function_a_batch_declares_is_decided_as_the_parser_reads_it() {
+    let (growing, home) = native_edge("edge-audit");
+    let owner = || {
+        Owner::new(
+            Growing::engine_chaining(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    kept::audit();
+    let audited = chain_saved(&growing, (&owner, home.clone()), false);
+    let audit = kept::audited();
+    assert!(
+        audited
+            .program
+            .contains("__rawr_crate__parts__boxes::again"),
+        "the batch declares `again`: {}",
+        audited.program
+    );
+    assert!(
+        audit
+            .parsed
+            .iter()
+            .any(|(key, reaches)| key.ends_with("::twice") && *reaches),
+        "`twice` reaches: {audit:?}"
+    );
+    for (key, parsed) in &audit.parsed {
+        assert_eq!(
+            evaluated(&audit, key),
+            Some(*parsed),
+            "the row decides `{key}` as the parser reads it: {audit:?}"
+        );
+    }
+    let decided = kept::decided();
+    let saved = chain_saved(&growing, (&owner, home), false);
+    assert!(
+        kept::decided() >= decided + 2,
+        "the rows decided `twice` and `again`"
+    );
+    assert_eq!(saved.program, audited.program);
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(saved.program, fresh);
 }
