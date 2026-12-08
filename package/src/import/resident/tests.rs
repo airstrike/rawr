@@ -2802,13 +2802,14 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
 /// A type first used at a stand-in joins as a piece of a module the load
 /// already opened (#2698): `Plain(3u8)` opens `boxes` at load, with its
 /// `pub use`, and `Boxed<u8>` then joins the same compile as a piece of
-/// `boxes`. The piece reads the module's `use`s through its scope, never
-/// declaring `forms` a second time, so the save completes in its first
-/// compile and compiles the program a fresh runner compiles.
+/// `boxes`. The piece reads the module's `use`s again at their places in
+/// its file, and the resolver takes its `pub use` as the one the module
+/// holds, never declaring `forms` a second time, so the save completes in
+/// its first compile and compiles the program a fresh runner compiles.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn a_type_piece_of_a_module_the_load_opened_reads_its_uses_through_its_scope() {
-    let growing = Growing::with_twice("shown", "// rawr\nfn main() {}\n", "(value.clone(), value)");
+fn a_type_piece_of_a_module_the_load_opened_declares_its_reexport_once() {
+    let growing = Growing::with_twice("opened-uses", "// rawr\nfn main() {}\n", "(value.clone(), value)");
     let boxes = growing.root.join("parts/src/boxes.rs");
     std::fs::write(
         &boxes,

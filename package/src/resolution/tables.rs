@@ -1172,6 +1172,12 @@ impl Tables {
         self.exports.iter()
     }
 
+    /// The re-export at `address`, which no read notes: what declaring a
+    /// unit's `use` checks it meets (`Resolver::declare_unit`).
+    pub(super) fn held_export(&self, address: &Address) -> Option<&Export> {
+        self.exports.get(address)
+    }
+
     /// Whether a declaration or an import binds `address`, which no read
     /// notes: what binding glob imports reads (`Resolver::predeclare_globs`).
     pub(super) fn binds(&self, address: &Address) -> bool {

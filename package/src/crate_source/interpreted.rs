@@ -426,7 +426,6 @@ impl<'a> Boundary<'a> {
             .copied()
             .collect();
         let module = configuration.module_path(&item, &path);
-        let held = holds_module(program, &declaring);
         pieces(
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
@@ -436,7 +435,7 @@ impl<'a> Boundary<'a> {
                     .map(|segment| segment.as_str().into())
                     .collect(),
                 identity: format!("{}#{}", item.file.display(), name),
-                text: piece(&text, program_module.path(), &declares, held),
+                text: piece(&text, program_module.path(), &declares),
             },
         )
     }
@@ -704,8 +703,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             return None;
         }
         let functions = closure.functions.iter().map(String::as_str).collect();
-        let held = holds_module(program, &declaring);
-        let mut piece = piece(&text, program_module.path(), &functions, held);
+        let mut piece = piece(&text, program_module.path(), &functions);
         if let Some(member) = member {
             piece.push('\n');
             piece.push_str(&member.function);
@@ -730,21 +728,11 @@ impl rawr_lower::Sourcing for Boundary<'_> {
 /// `declares` (D1186.3, D1187.3): its file `text` with only those, its
 /// `use` items and its macros at their places, and the glob of the crate
 /// module after them, as a module opened for those items alone holds them
-/// in a runner, which binds no concrete item. A piece of a module the
-/// program `held` already, which the load opened or a piece joined, has
-/// only those items: it reads the module's `use`s, macros and glob
-/// through the module's scope, where they are declared already (#2698).
-fn piece(text: &str, module: &[ImmutableString], declares: &BTreeSet<&str>, held: bool) -> String {
-    let items;
-    let (text, glob) = if held {
-        items = super::generic::without_uses(text);
-        (items.as_str(), None)
-    } else {
-        (text, Some(module))
-    };
+/// in a runner, which binds no concrete item.
+fn piece(text: &str, module: &[ImmutableString], declares: &BTreeSet<&str>) -> String {
     super::generic::text(
         text,
-        glob,
+        Some(module),
         None,
         super::generic::Bindings::Left,
         &[],
@@ -988,15 +976,6 @@ pub(crate) fn declares_function(program: &rawr_resolve::Program, module: &str, n
     declares(program, module, name, |kind| {
         matches!(kind, rawr_resolve::item::Kind::Function(_))
     })
-}
-
-/// Whether `program` holds a source of the program module `module`: the
-/// load opened it, or a piece joined it.
-fn holds_module(program: &rawr_resolve::Program, module: &str) -> bool {
-    program
-        .scripts()
-        .iter()
-        .any(|script| matches!(script.namespace().modules(), [held] if **held == *module))
 }
 
 /// Whether `program` declares the type `name` in the program module

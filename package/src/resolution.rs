@@ -1188,6 +1188,18 @@ impl<'a> Resolver<'a> {
                             ),
                         });
                     }
+                    // A piece of a module the program holds already, which
+                    // the load opened or a piece joined, reads the module's
+                    // `use`s again at their places in its file: the same
+                    // re-export is the module's one binding, never a second
+                    // (#2698).
+                    if self.tables.held_export(&address).is_some_and(|previous| {
+                        previous.source != context.source
+                            && previous.span == name.span
+                            && previous.path == path
+                    }) {
+                        continue;
+                    }
                     if let Some(previous) = self.export_at(
                         address,
                         Export {
