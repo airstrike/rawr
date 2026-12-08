@@ -62,6 +62,20 @@ pub(super) struct Tables {
     kept: Option<Arc<Contents>>,
 }
 
+/// What the tables held before a piece the compile's reveal appends
+/// declared its unit ([`Tables::before`]), which a piece the program
+/// doesn't admit restores (D1178).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(super) struct Before {
+    declarations: Arc<BTreeMap<Address, Declaration>>,
+    exports: Arc<BTreeMap<Address, Export>>,
+    aliases: Arc<BTreeMap<Address, Export>>,
+    other_aliases: Arc<BTreeMap<Address, Export>>,
+    globs: Arc<BTreeMap<Address, Export>>,
+    beside_globs: Arc<BTreeMap<Address, Export>>,
+    enum_variants: BTreeMap<type_def::Id, Box<[ImmutableString]>>,
+}
+
 /// What the tables held when a compile last resolved, with each module's
 /// change stamp in each table: what the next compile's stamps start from.
 pub(super) struct History {
@@ -571,6 +585,45 @@ impl Tables {
         self.other_aliases = Arc::clone(&contents.other_aliases);
         self.globs = Arc::clone(&contents.globs);
         self.beside_globs = Arc::clone(&contents.beside_globs);
+    }
+
+    /// What the tables hold now, before a piece declares its unit: what
+    /// [`Self::roll_back`] restores when the program doesn't admit the
+    /// piece (D1178). Each table stays shared until the piece writes it.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn before(&self) -> Before {
+        Before {
+            declarations: Arc::clone(&self.declarations),
+            exports: Arc::clone(&self.exports),
+            aliases: Arc::clone(&self.aliases),
+            other_aliases: Arc::clone(&self.other_aliases),
+            globs: Arc::clone(&self.globs),
+            beside_globs: Arc::clone(&self.beside_globs),
+            enum_variants: self.enum_variants.clone(),
+        }
+    }
+
+    /// The tables as they were `before` a piece the program didn't admit
+    /// declared its unit, so a later piece meets none of its names
+    /// (D1178).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn roll_back(&mut self, before: Before) {
+        let Before {
+            declarations,
+            exports,
+            aliases,
+            other_aliases,
+            globs,
+            beside_globs,
+            enum_variants,
+        } = before;
+        self.declarations = declarations;
+        self.exports = exports;
+        self.aliases = aliases;
+        self.other_aliases = other_aliases;
+        self.globs = globs;
+        self.beside_globs = beside_globs;
+        self.enum_variants = enum_variants;
     }
 
     /// The stamp of each part `reads` reads, once the tables are stamped.

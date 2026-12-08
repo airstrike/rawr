@@ -278,6 +278,29 @@ struct Resolver<'a> {
     /// What declaring the unit being declared did, which a compile that
     /// keeps its resolutions keeps.
     recording: declared::Recording,
+    /// The last piece resolved, which the program may yet refuse
+    /// ([`Resolver::piece`]).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    unadmitted: Option<Unadmitted>,
+}
+
+/// A piece the resolver resolved as the program's next source, with what
+/// the resolver held before it declared the piece's unit. The program
+/// admitted the piece once its sources reach past `source`; a piece asked
+/// as the same source again means it refused it, and what it declared is
+/// rolled back first (D1178).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+struct Unadmitted {
+    source: source::Id,
+    before: Before,
+}
+
+/// What a piece's declaring changes of the resolver, as it was before
+/// (D1178): its tables, and the type ids it took.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+struct Before {
+    tables: tables::Before,
+    type_ids: BTreeSet<type_def::Id>,
 }
 
 /// Which unit failures a pass goes on past, and where it keeps them.
@@ -510,7 +533,9 @@ impl Scope<'_> {
 }
 
 impl<'a> Resolver<'a> {
-    /// [`Scope::piece`].
+    /// [`Scope::piece`]. A piece that doesn't resolve, and one the program
+    /// refused, which is asked as the same source again, leave the
+    /// resolver as they found it: a refusal publishes nothing (D1178).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     fn piece(
         &mut self,
@@ -519,6 +544,42 @@ impl<'a> Resolver<'a> {
         piece: PieceText,
     ) -> Option<rawr_resolve::append::Piece> {
         self.tables.restore();
+        if let Some(refused) = self.unadmitted.take()
+            && refused.source == source
+        {
+            self.roll_back(refused.before, source);
+        }
+        let before = Before {
+            tables: self.tables.before(),
+            type_ids: self.type_ids.clone(),
+        };
+        let resolved = self.resolve_piece(engine, source, piece);
+        match resolved {
+            Some(_) => self.unadmitted = Some(Unadmitted { source, before }),
+            None => self.roll_back(before, source),
+        }
+        resolved
+    }
+
+    /// The resolver as it was `before` the piece at `source` declared its
+    /// unit.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn roll_back(&mut self, before: Before, source: source::Id) {
+        self.tables.roll_back(before.tables);
+        self.type_ids = before.type_ids;
+        self.expansions.remove(&source);
+        self.block_modules.remove(&source);
+    }
+
+    /// [`Self::piece`]'s resolution, which may leave what it declared in
+    /// the resolver when it fails.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn resolve_piece(
+        &mut self,
+        engine: &rawr_runtime::Engine,
+        source: source::Id,
+        piece: PieceText,
+    ) -> Option<rawr_resolve::append::Piece> {
         // A piece of a module no load opened reads its paths in its crate's
         // scope all the same (D1186.2).
         if !self
@@ -807,6 +868,8 @@ impl<'a> Resolver<'a> {
             index,
             tolerated: None,
             recording: declared::Recording::off(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            unadmitted: None,
         };
         if let Some(kept) = kept {
             kept.borrow_mut().identify(&resolver);
@@ -7564,5 +7627,69 @@ mod tests {
         if let Err(failure) = super::resolve(graph, engine.host_registry()) {
             panic!("{:?}", failure.error);
         }
+    }
+
+    /// A piece the program can't take leaves the compile's scope as it
+    /// found it (D1178): one that fails to resolve after declaring a type,
+    /// and one that resolves but the program refuses, which is asked as
+    /// the same source again, each let the next piece declare the same
+    /// type, by the same id, never meeting it as a duplicate item.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_piece_the_program_does_not_take_leaves_the_scope_as_it_found_it() {
+        let engine = rawr_runtime::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let snapshot = crate::snapshot::Snapshot::new(
+            "/pair/src/main.rs".into(),
+            vec![
+                ("/pair/Cargo.toml".into(), manifest.into()),
+                (
+                    "/pair/src/main.rs".into(),
+                    "// rawr\nmod left;\n\nfn main() {\n    left::left();\n}\n".into(),
+                ),
+                (
+                    "/pair/src/left.rs".into(),
+                    "// rawr\npub fn left() {}\n".into(),
+                ),
+            ],
+        )
+        .unwrap();
+        let graph = crate::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let none = |_: super::source::Id, _: &super::Error, _: super::Passing| false;
+        let others = RefCell::new(Vec::new());
+        let (program, scope) =
+            super::resolve_scoped(graph, engine.host_registry(), None, None, &none, &others)
+                .unwrap_or_else(|failure| panic!("{:?}", failure.error));
+        let next = super::source::Id::from_index(program.source().len());
+        let piece = |text: &str| {
+            scope.piece(
+                &engine,
+                next,
+                super::PieceText {
+                    module: "left".into(),
+                    path: Box::new(["left".into()]),
+                    identity: "left#Pair".into(),
+                    text: text.into(),
+                },
+            )
+        };
+        let declared = |piece: Option<rawr_resolve::append::Piece>| {
+            let piece = piece.expect("the piece resolves");
+            assert_eq!(piece.declarations.len(), 1);
+            piece.declarations[0].id()
+        };
+        assert!(
+            piece("pub struct Pair;\npub fn pair() {}\npub fn pair() {}\n").is_none(),
+            "`pair` is declared twice"
+        );
+        let first = declared(piece("pub struct Pair;\n"));
+        // The program refused it: the same source is asked again.
+        let again = declared(piece("pub struct Pair;\n"));
+        assert_eq!(first, again);
     }
 }
