@@ -3257,6 +3257,10 @@ impl Stamp {
     }
 
     fn of(program: &Program, models: &Models, registered: usize) -> Self {
+        // A wasm32 runner records no native instances (resolve's `record`).
+        #[cfg(target_arch = "wasm32")]
+        let natives = 0;
+        #[cfg(not(target_arch = "wasm32"))]
         let natives = if program.natives().is_empty() {
             0
         } else {

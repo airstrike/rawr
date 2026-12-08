@@ -15,11 +15,17 @@
 //! stdout JSON line per finished unit (`--message-format json`), and one
 //! `Compiling` stderr line per package it starts. Each count belongs to its
 //! task, so a step never shows the crates an earlier step counted. While
-//! nothing moves, only the clocks do. Once the window is up, the block
-//! gives way to one line that says where the launch's time went.
+//! nothing moves, only the clocks do. Related steps of the launch's own
+//! sequence share a group's row, such as "resolving your dependencies":
+//! while the group runs, its sub-steps that run or took a moment are
+//! indented under it, and once done it is one row with its total. Every
+//! time reads `0m09.5s`, and a row's sits in a column of one width, so
+//! the rows' times line up and keep their place. Once the window is up,
+//! the block gives way to its finished form, headed `rawr ready in`, with
+//! the rows that took a moment and the work done alongside marked so.
 //!
 //! A log has no block: it gets a plain line as each step begins, with the
-//! time since the launch began, and the same last line.
+//! time since the launch began, and a last line that says the same report.
 //!
 //! A Cargo child that waits for a lock another Cargo holds says so on its
 //! stderr. Its task's line then says that it waits, for which directory,
@@ -229,6 +235,11 @@ impl Task {
         self.crates = self.crates.max(self.counts.finished);
         self.counts.building.clear();
         self.counts.waiting = None;
+    }
+
+    /// The group its row nests under: only the launch's own steps group.
+    fn member(&self) -> Option<Member> {
+        self.lane.is_none().then(|| member(self.name)).flatten()
     }
 
     /// Begin another pass `at`, its counts anew.
@@ -1910,112 +1921,388 @@ impl State {
     }
 
     /// The block a terminal shows at `now`: a header with the launch's
-    /// time, then one line per task, each with its own time.
+    /// time, then one row per task or group, in the order each began. A
+    /// group that runs shows its sub-steps that run or took a moment under
+    /// it; once done, it is one row with its total.
     fn block(&self, now: Instant) -> Block {
         let header = Status(vec![
             (format!("preparing {}", self.project), Tone::Label),
             (
-                clock(self.launch.map_or(Duration::ZERO, |launch| {
+                Elapsed(self.launch.map_or(Duration::ZERO, |launch| {
                     now.saturating_duration_since(launch)
-                })),
+                }))
+                .to_string(),
                 Tone::Quiet,
             ),
         ]);
-        let width = self
+        let mut rows = Vec::new();
+        for top in self.tops() {
+            match top {
+                Top::Task(index) => rows.push(self.row(index, self.tasks[index].name, 0, now)),
+                Top::Group { name, members } => {
+                    let running = self.runs(&members);
+                    let mut parts = vec![
+                        (name.to_owned(), Tone::Label),
+                        (column(self.took(&members, now)), Tone::Quiet),
+                    ];
+                    let crates = self.crates_of(&members);
+                    if !running && crates > 0 {
+                        parts.push((format!("{crates} crates"), Tone::Quiet));
+                    }
+                    rows.push(Row {
+                        depth: 0,
+                        running,
+                        parts: Status(parts),
+                    });
+                    if !running {
+                        continue;
+                    }
+                    for index in members {
+                        let task = &self.tasks[index];
+                        let Some(sub) = task.member().and_then(|member| member.sub) else {
+                            continue;
+                        };
+                        if task.running.is_some() || task.took(now) >= MOMENT {
+                            rows.push(self.row(index, sub, 1, now));
+                        }
+                    }
+                }
+            }
+        }
+        // A group's sub-steps count toward the names' width whether shown
+        // or not, so the times keep their column as a group collapses.
+        let least = self
             .tasks
             .iter()
-            .map(|task| task.name.chars().count())
+            .filter_map(|task| task.member()?.sub)
+            .map(|sub| INDENT + sub.chars().count())
             .max()
             .unwrap_or(0);
-        let tasks = self
-            .tasks
+        align(&mut rows, least);
+        Block { header, rows }
+    }
+
+    /// The row of the task at `index`, named `name`, `depth` levels in:
+    /// its time, then while it runs its crates or its wait, and once done
+    /// the most crates it finished.
+    fn row(&self, index: usize, name: &str, depth: usize, now: Instant) -> Row {
+        let task = &self.tasks[index];
+        let mut parts = vec![
+            (name.to_owned(), Tone::Label),
+            (column(task.took(now)), Tone::Quiet),
+        ];
+        if task.running.is_some() {
+            match &task.counts.waiting {
+                Some(wait) => parts.push((
+                    format!(
+                        "waiting {} for {}",
+                        Elapsed(now.saturating_duration_since(wait.since)),
+                        wait.what
+                    ),
+                    Tone::Label,
+                )),
+                None => parts.extend(self.progress(&task.counts, self.main == Some(index))),
+            }
+        } else if task.crates > 0 {
+            parts.push((format!("{} crates", task.crates), Tone::Quiet));
+        }
+        Row {
+            depth,
+            running: task.running.is_some(),
+            parts: Status(parts),
+        }
+    }
+
+    /// The block's top level: each task, in the order each began, with
+    /// the launch's own steps of one group gathered at its first.
+    fn tops(&self) -> Vec<Top> {
+        let mut tops = Vec::new();
+        for (index, task) in self.tasks.iter().enumerate() {
+            let Some(member) = task.member() else {
+                tops.push(Top::Task(index));
+                continue;
+            };
+            let gathered = tops.iter_mut().find_map(|top| match top {
+                Top::Group { name, members } if *name == member.group => Some(members),
+                _ => None,
+            });
+            match gathered {
+                Some(members) => members.push(index),
+                None => tops.push(Top::Group {
+                    name: member.group,
+                    members: vec![index],
+                }),
+            }
+        }
+        tops
+    }
+
+    /// Whether any of the tasks at `members` runs.
+    fn runs(&self, members: &[usize]) -> bool {
+        members
             .iter()
-            .enumerate()
-            .map(|(index, task)| {
-                let mut parts = vec![
-                    (format!("{:<width$}", task.name), Tone::Label),
-                    (clock(task.took(now)), Tone::Quiet),
-                ];
-                if task.running.is_some() {
-                    match &task.counts.waiting {
-                        Some(wait) => parts.push((
-                            format!(
-                                "waiting {} for {}",
-                                clock(now.saturating_duration_since(wait.since)),
-                                wait.what
-                            ),
-                            Tone::Label,
-                        )),
-                        None => parts.extend(self.progress(&task.counts, self.main == Some(index))),
-                    }
-                } else if task.crates > 0 {
-                    parts.push((format!("{} crates", task.crates), Tone::Quiet));
-                }
-                (task.running.is_some(), Status(parts))
-            })
-            .collect();
-        Block { header, tasks }
+            .any(|index| self.tasks[*index].running.is_some())
+    }
+
+    /// The time the tasks at `members` took to `now`, together.
+    fn took(&self, members: &[usize], now: Instant) -> Duration {
+        members
+            .iter()
+            .map(|index| self.tasks[*index].took(now))
+            .sum()
+    }
+
+    /// The crates the tasks at `members` finished, together.
+    fn crates_of(&self, members: &[usize]) -> usize {
+        members.iter().map(|index| self.tasks[*index].crates).sum()
     }
 
     /// Where the launch's time went, once its window is up: its whole
-    /// time, then each task's that took a moment.
-    fn summary(&self, now: Instant) -> String {
+    /// time, then each task or group that took a moment, the launch's own
+    /// first and the work done alongside it after.
+    fn report(&self, now: Instant) -> Report {
         let total = self.launch.map_or(Duration::ZERO, |launch| {
             now.saturating_duration_since(launch)
         });
-        let took = |task: &Task| format!("{} {}", task.name, clock(task.took(now)));
-        let moment = |task: &&Task| task.took(now) >= Duration::from_millis(500);
-        let own = self
-            .tasks
-            .iter()
-            .filter(|task| task.lane.is_none())
-            .filter(moment)
-            .map(took)
+        let mut entries = self
+            .tops()
+            .into_iter()
+            .map(|top| match top {
+                Top::Task(index) => {
+                    let task = &self.tasks[index];
+                    Entry {
+                        name: task.name,
+                        took: task.took(now),
+                        crates: task.crates,
+                        alongside: task.lane.is_some(),
+                    }
+                }
+                Top::Group { name, members } => Entry {
+                    name,
+                    took: self.took(&members, now),
+                    crates: self.crates_of(&members),
+                    alongside: false,
+                },
+            })
+            .filter(|entry| entry.took >= MOMENT)
             .collect::<Vec<_>>();
-        let alongside = self
-            .tasks
-            .iter()
-            .filter(|task| task.lane.is_some())
-            .filter(moment)
-            .map(took)
-            .collect::<Vec<_>>();
-        let mut line = format!("rawr: ready in {}", clock(total));
+        entries.sort_by_key(|entry| entry.alongside);
+        Report { total, entries }
+    }
+}
+
+/// The least time a finished task takes to be named in a launch's report,
+/// or under its running group.
+const MOMENT: Duration = Duration::from_millis(500);
+
+/// How far a sub-step's row is indented under its group's, per level.
+const INDENT: usize = 2;
+
+/// The columns a duration fills in a row, so rows' times right-align and
+/// keep their place as they grow: ` 0m09.5s` to `99m59.9s`.
+const COLUMN: usize = 8;
+
+/// A duration as every line says it: minutes, then seconds in two digits
+/// and a tenth, as `0m09.5s` and `12m04.3s`, so its shape never changes
+/// as it grows. A width pads it on the left.
+struct Elapsed(Duration);
+
+impl std::fmt::Display for Elapsed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let tenths = (self.0.as_millis() + 50) / 100;
+        let text = format!("{}m{:02}.{}s", tenths / 600, tenths % 600 / 10, tenths % 10);
+        formatter.pad(&text)
+    }
+}
+
+/// `took` as a row's time column says it, padded to [`COLUMN`].
+fn column(took: Duration) -> String {
+    format!("{:>COLUMN$}", Elapsed(took))
+}
+
+/// Pad each row's name so the times after it line up, its indent
+/// counted, to at least `least` columns.
+fn align(rows: &mut [Row], least: usize) {
+    let width = rows
+        .iter()
+        .map(|row| row.depth * INDENT + row.name().chars().count())
+        .fold(least, usize::max);
+    for row in rows {
+        let pad = width - row.depth * INDENT;
+        if let Some((name, _)) = row.parts.0.first_mut() {
+            *name = format!("{name:<pad$}");
+        }
+    }
+}
+
+/// One entry of the block's top level ([`State::tops`]).
+enum Top {
+    /// The task at this index.
+    Task(usize),
+    /// A group of the launch's own steps, and the tasks at `members`.
+    Group {
+        name: &'static str,
+        members: Vec<usize>,
+    },
+}
+
+/// The group a launch's own step nests under, and the step's name there:
+/// `None` when the step is the group's own work, said by its row alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Member {
+    group: &'static str,
+    sub: Option<&'static str>,
+}
+
+/// The group of the program's check: its own step, and the steps the
+/// check names `checking › …`.
+const CHECKING: &str = "checking your code";
+/// The group of the steps that resolve the dependencies.
+const RESOLVING: &str = "resolving your dependencies";
+/// The group of the steps that read the dependencies' API.
+const IMPORTING: &str = "importing the dependencies' API";
+
+/// The group the launch's own step `step` nests under, if any.
+fn member(step: &'static str) -> Option<Member> {
+    if step == CHECKING {
+        return Some(Member {
+            group: CHECKING,
+            sub: None,
+        });
+    }
+    if let Some(sub) = step.strip_prefix("checking › ") {
+        return Some(Member {
+            group: CHECKING,
+            sub: Some(sub),
+        });
+    }
+    let group = match step {
+        "identifying the toolchain"
+        | "capturing the resolution's context"
+        | "opening the resolution's store"
+        | "capturing the request's authority"
+        | "recalling the remembered resolution"
+        | "looking up the stored resolution"
+        | "replaying the stored resolution"
+        | "resolving dependencies with Cargo"
+        | "planning the dependencies' build"
+        | "cleaning the dependencies' build"
+        | "preparing the resolution's harness"
+        | "sealing the resolution's bundle"
+        | "reading the resolution's records" => RESOLVING,
+        NIGHTLY_CHECK
+        | "replaying the crates' shared bindings"
+        | "preparing the dependencies' nightly check"
+        | "reading the nightly check's outputs"
+        | "probing the dependencies' API"
+        | "expanding crate macros with rustc"
+        | "loading the dependencies' API"
+        | "acquiring the crates' facts"
+        | "classifying the API"
+        | "replaying the classification"
+        | "generating bindings" => IMPORTING,
+        _ => return None,
+    };
+    Some(Member {
+        group,
+        sub: Some(step),
+    })
+}
+
+/// What a terminal shows of a launch: its header and its rows.
+struct Block {
+    header: Status,
+    rows: Vec<Row>,
+}
+
+/// One row of a launch's block or report: `depth` levels under the top,
+/// marked by the spinner while it runs and by a check once done.
+struct Row {
+    depth: usize,
+    running: bool,
+    /// Its name first, then its time and what else it says.
+    parts: Status,
+}
+
+impl Row {
+    fn name(&self) -> &str {
+        self.parts.0.first().map_or("", |(name, _)| name.as_str())
+    }
+}
+
+/// Where a launch's time went ([`State::report`]).
+struct Report {
+    total: Duration,
+    entries: Vec<Entry>,
+}
+
+/// One task or group a launch's report names.
+struct Entry {
+    name: &'static str,
+    took: Duration,
+    crates: usize,
+    alongside: bool,
+}
+
+impl Report {
+    /// The report as one line, for a log: its whole time, then each
+    /// entry's, the work done alongside said after a `;`.
+    fn line(&self) -> String {
+        let said = |alongside: bool| {
+            self.entries
+                .iter()
+                .filter(|entry| entry.alongside == alongside)
+                .map(|entry| format!("{} {}", entry.name, Elapsed(entry.took)))
+                .collect::<Vec<_>>()
+        };
+        let mut line = format!("rawr: ready in {}", Elapsed(self.total));
+        let own = said(false);
         if !own.is_empty() {
             line.push_str(": ");
             line.push_str(&own.join(", "));
         }
+        let alongside = said(true);
         if !alongside.is_empty() {
             line.push_str("; alongside, ");
             line.push_str(&alongside.join(", "));
         }
         line
     }
-}
 
-/// A duration as a line says it: tenths under ten seconds, then whole
-/// seconds, then minutes and seconds.
-fn clock(took: Duration) -> String {
-    let secs = took.as_secs();
-    if secs >= 60 {
-        format!("{}m{:02}s", secs / 60, secs % 60)
-    } else if secs >= 10 {
-        format!("{secs}s")
-    } else {
-        format!("{:.1}s", took.as_secs_f64())
+    /// The report's rows, as a finished block draws them: each entry's
+    /// time and crates, the work done alongside marked so.
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = self
+            .entries
+            .iter()
+            .map(|entry| {
+                let mut parts = vec![
+                    (entry.name.to_owned(), Tone::Label),
+                    (column(entry.took), Tone::Quiet),
+                ];
+                if entry.crates > 0 {
+                    parts.push((format!("{} crates", entry.crates), Tone::Quiet));
+                }
+                if entry.alongside {
+                    parts.push(("alongside".to_owned(), Tone::Quiet));
+                }
+                Row {
+                    depth: 0,
+                    running: false,
+                    parts: Status(parts),
+                }
+            })
+            .collect::<Vec<_>>();
+        align(&mut rows, 0);
+        rows
     }
-}
-
-/// What a terminal shows of a launch: its header and each task's line,
-/// with whether the task runs.
-struct Block {
-    header: Status,
-    tasks: Vec<(bool, Status)>,
 }
 
 /// How a line reads its clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Clock {
-    /// To the second, for the line a person watches.
+    /// To the tenth of a second ([`Elapsed`]), for the line a person
+    /// watches or a log keeps.
     Seconds,
     /// In whole minutes and silent for the first, for an observer, which
     /// hears every change.
@@ -2026,8 +2313,7 @@ impl Clock {
     fn read(self, elapsed: Duration) -> Option<String> {
         let secs = elapsed.as_secs();
         match self {
-            Self::Seconds if secs >= 60 => Some(format!("{}m{:02}s", secs / 60, secs % 60)),
-            Self::Seconds => Some(format!("{secs}s")),
+            Self::Seconds => Some(Elapsed(elapsed).to_string()),
             Self::Minutes if secs >= 60 => Some(format!("{}m", secs / 60)),
             Self::Minutes => None,
         }
@@ -2212,7 +2498,7 @@ impl Printer {
 
     fn finish(&mut self, success: bool) {
         let state = &mut self.line;
-        let mut summary = None;
+        let mut report = None;
         if state.launch.is_some() {
             state.close();
             if let Some(file) = state.file.as_ref().filter(|_| success && state.compiled) {
@@ -2222,12 +2508,19 @@ impl Printer {
                 let _ = std::fs::write(file, format(&state.current));
             }
             // A launch that was shown says where its time went.
-            summary = (success && state.shown).then(|| state.summary(Instant::now()));
+            report = (success && state.shown).then(|| state.report(Instant::now()));
         }
         self.clear();
         self.line.launch = None;
-        if let Some(summary) = summary {
-            self.above(styled_note(summary, &self.style()));
+        if let Some(report) = report {
+            // A terminal shows the report as the block's last frame; a log
+            // keeps it on one line.
+            let text = if self.terminal {
+                render_report(&report, &self.style()).join("\n")
+            } else {
+                report.line()
+            };
+            self.above(text);
         }
         self.line.phases = false;
         self.line.phase = None;
@@ -2550,23 +2843,58 @@ fn render(status: &Status, tick: usize, style: &Style) -> String {
 }
 
 /// A launch's block on a terminal: its header as a launch's line draws it,
-/// then one line per task, marked by the spinner while it runs and by a
-/// check once it is done, each cut to the terminal's width.
+/// then its rows.
 fn render_block(block: &Block, tick: usize, style: &Style) -> Vec<String> {
+    let mut lines = vec![render(&block.header, tick, style)];
+    lines.extend(render_rows(&block.rows, tick, style));
+    lines
+}
+
+/// A launch's report on a terminal: `rawr ready in` its whole time, then
+/// its rows as a finished block draws them.
+fn render_report(report: &Report, style: &Style) -> Vec<String> {
+    use palette::{LIGHT_GRAY, LIGHT_RED, MID_GRAY};
+    let total = Elapsed(report.total).to_string();
+    let header = format!("rawr ready in {total}");
+    let width = style.width.unwrap_or(usize::MAX);
+    let header = if header.chars().count() >= width {
+        header.chars().take(width.saturating_sub(1)).collect()
+    } else if style.color {
+        let tc = style.truecolor;
+        format!(
+            "{} {} {}",
+            LIGHT_RED.paint("rawr", true, tc),
+            LIGHT_GRAY.paint("ready in", false, tc),
+            MID_GRAY.paint(&total, false, tc),
+        )
+    } else {
+        header
+    };
+    let mut lines = vec![header];
+    lines.extend(render_rows(&report.rows(), 0, style));
+    lines
+}
+
+/// Each of `rows` on a line of its own, indented by its depth, marked by
+/// the spinner at `tick` while it runs and by a check once done, cut to
+/// the terminal's width.
+fn render_rows(rows: &[Row], tick: usize, style: &Style) -> Vec<String> {
     use palette::{DARK_GRAY, LIGHT_GRAY, LIGHT_RED, MID_GRAY, RED};
     const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let separator = if style.unicode { " · " } else { " - " };
     let width = style.width.unwrap_or(usize::MAX);
     let tc = style.truecolor;
-    let mut lines = vec![render(&block.header, tick, style)];
-    for (running, status) in &block.tasks {
+    let mut lines = Vec::with_capacity(rows.len());
+    for row in rows {
+        let running = row.running;
         let mark = match (running, style.unicode) {
             (true, true) => SPIN[tick % SPIN.len()].to_string(),
             (true, false) => ['|', '/', '-', '\\'][tick % 4].to_string(),
             (false, true) => "✓".to_owned(),
             (false, false) => "+".to_owned(),
         };
-        let line = format!("  {mark} {}", status.plain(separator));
+        let indent = " ".repeat(INDENT + row.depth * INDENT);
+        let line = format!("{indent}{mark} {}", row.parts.plain(separator));
         if line.chars().count() >= width {
             lines.push(line.chars().take(width.saturating_sub(1)).collect());
             continue;
@@ -2575,7 +2903,8 @@ fn render_block(block: &Block, tick: usize, style: &Style) -> Vec<String> {
             lines.push(line);
             continue;
         }
-        let parts = status
+        let parts = row
+            .parts
             .0
             .iter()
             .map(|(part, tone)| {
@@ -2587,13 +2916,13 @@ fn render_block(block: &Block, tick: usize, style: &Style) -> Vec<String> {
                 color.paint(part, false, tc)
             })
             .collect::<Vec<_>>();
-        let mark = if *running {
+        let mark = if running {
             RED.paint(&mark, false, tc)
         } else {
             MID_GRAY.paint(&mark, false, tc)
         };
         lines.push(format!(
-            "  {mark} {}",
+            "{indent}{mark} {}",
             parts.join(&DARK_GRAY.paint(separator, false, tc))
         ));
     }
@@ -2832,6 +3161,7 @@ mod tests {
 
     const LOADING: &str = "loading your program";
     const RESOLVING: &str = "resolving dependencies with Cargo";
+    const RESOLVING_GROUP: &str = super::RESOLVING;
     const BUILDING: &str = "building your program";
     const STARTING: &str = "starting your program";
 
@@ -2923,12 +3253,12 @@ mod tests {
         // compiled longest of the rest.
         assert_eq!(
             line(&state),
-            "rawr ⠹ building your program · 3 of about 340 crates · iced_wgpu · 3m12s"
+            "rawr ⠹ building your program · 3 of about 340 crates · iced_wgpu · 3m12.0s"
         );
         hear(&mut state, &[], &[DEP_ONE], at);
         assert_eq!(
             line(&state),
-            "rawr ⠹ building your program · 4 of about 340 crates · iced_wgpu · 3m12s"
+            "rawr ⠹ building your program · 4 of about 340 crates · iced_wgpu · 3m12.0s"
         );
 
         // The unit graph's count is the total, said as it is.
@@ -2941,12 +3271,12 @@ mod tests {
             state
                 .status(now + Duration::from_secs(9), Clock::Seconds)
                 .plain(" · "),
-            "checking the dependencies with the nightly · 212 of 340 crates · iced_wgpu · 9s"
+            "checking the dependencies with the nightly · 212 of 340 crates · iced_wgpu · 0m09.0s"
         );
         let plain = render(&state.status(now, Clock::Seconds), 0, &Style::PLAIN);
         assert_eq!(
             plain,
-            "rawr > checking the dependencies with the nightly - 212 of 340 crates - iced_wgpu - 0s"
+            "rawr > checking the dependencies with the nightly - 212 of 340 crates - iced_wgpu - 0m00.0s"
         );
     }
 
@@ -2967,11 +3297,11 @@ mod tests {
         };
         assert_eq!(
             at(2, Clock::Seconds),
-            "building your program · 1 of about 340 crates · iced_wgpu · 2m30s"
+            "building your program · 1 of about 340 crates · iced_wgpu · 2m30.0s"
         );
         assert_eq!(
             at(22, Clock::Seconds),
-            "building your program · 1 of about 340 crates · iced_wgpu · 22m30s"
+            "building your program · 1 of about 340 crates · iced_wgpu · 22m30.0s"
         );
         // An observer hears the same text, once a minute while it stalls.
         assert_eq!(
@@ -3009,7 +3339,7 @@ mod tests {
         let later = blocked + Duration::from_secs(240);
         assert_eq!(
             render(&state.status(later, Clock::Seconds), 0, &WIDE),
-            "rawr ⠋ building your program · waiting for another cargo to release target-textfix · 4m00s"
+            "rawr ⠋ building your program · waiting for another cargo to release target-textfix · 4m00.0s"
         );
         assert_eq!(
             state.status(later, Clock::Minutes).plain(" · "),
@@ -3019,14 +3349,14 @@ mod tests {
         hear(&mut state, &[COMPILING_WGPU], &[], later);
         assert_eq!(
             state.status(later, Clock::Seconds).plain(" · "),
-            "building your program · 0 of about 340 crates · iced_wgpu · 4m30s"
+            "building your program · 0 of about 340 crates · iced_wgpu · 4m30.0s"
         );
         // A wait that ends with the child, every unit fresh, is over too.
         hear(&mut state, &[BLOCKING], &[], later);
         state.hear(Said::Ended, later);
         assert_eq!(
             state.status(later, Clock::Seconds).plain(" · "),
-            "building your program · 4m30s"
+            "building your program · 4m30.0s"
         );
     }
 
@@ -3070,7 +3400,22 @@ mod tests {
     }
 
     #[test]
-    fn each_task_has_a_line_with_its_own_time_and_crates_and_the_summary_says_where_time_went() {
+    fn a_duration_keeps_its_shape_and_width_as_it_grows() {
+        let said = |millis| Elapsed(Duration::from_millis(millis)).to_string();
+        assert_eq!(said(100), "0m00.1s");
+        assert_eq!(said(9_500), "0m09.5s");
+        assert_eq!(said(198_000), "3m18.0s");
+        assert_eq!(said(724_300), "12m04.3s");
+        // A tenth rounds, and a minute's last tenth rounds into the next.
+        assert_eq!(said(59_960), "1m00.0s");
+        assert_eq!(said(0), "0m00.0s");
+        let columns =
+            [100, 9_500, 198_000, 724_300].map(|millis| column(Duration::from_millis(millis)));
+        assert_eq!(columns, [" 0m00.1s", " 0m09.5s", " 3m18.0s", "12m04.3s"]);
+    }
+
+    #[test]
+    fn each_task_has_a_row_with_its_own_time_and_crates_and_a_done_group_has_one() {
         const RUNTIME: &str = "compiling rawr's runtime";
         let (mut state, now) = launch(None);
         state.project = "try".into();
@@ -3092,37 +3437,144 @@ mod tests {
         state.name_step("checking", at(63));
         let block = state.block(at(72));
         let lines = block
-            .tasks
+            .rows
             .iter()
-            .map(|(running, status)| (*running, status.plain(" · ")))
+            .map(|row| (row.depth, row.running, row.parts.plain(" · ")))
             .collect::<Vec<_>>();
-        let name = |name: &str| format!("{name:<42}");
-        assert_eq!(block.header.plain(" · "), "preparing try · 1m12s");
+        // The width counts the groups' sub-steps, shown or not.
+        let name = |name: &str| format!("{name:<44}");
+        assert_eq!(block.header.plain(" · "), "preparing try · 1m12.0s");
         assert_eq!(
             lines,
             [
-                (false, format!("{} · 3.0s", name(LOADING))),
-                (true, format!("{} · 1m11s · 0 crates · wgpu", name(RUNTIME))),
-                (false, format!("{} · 58s · 1 crates", name(NIGHTLY_CHECK))),
-                (true, format!("{} · 10s", name("checking your code"))),
-                (false, format!("{} · 1.0s", name(RESOLVING))),
+                (0, false, format!("{} ·  0m03.0s", name(LOADING))),
+                (
+                    0,
+                    true,
+                    format!("{} ·  1m11.0s · 0 crates · wgpu", name(RUNTIME))
+                ),
+                (
+                    0,
+                    false,
+                    format!("{} ·  0m58.0s · 1 crates", name(IMPORTING))
+                ),
+                (0, true, format!("{} ·  0m10.0s", name(CHECKING))),
+                (0, false, format!("{} ·  0m01.0s", name(RESOLVING_GROUP))),
             ]
         );
         assert_eq!(
             state.status(at(72), Clock::Seconds).plain(" · "),
-            "checking your code · 1m12s"
+            "checking your code · 1m12.0s"
         );
         state.end_alongside(RUNTIME, at(80));
         // A launch that prepares again goes on with the steps it ran.
         state.again(LOADING, at(85));
         state.advance(4, STARTING, at(86));
         assert_eq!(
-            state.summary(at(90)),
-            "rawr: ready in 1m30s: loading your program 4.0s, \
-             checking the dependencies with the nightly 58s, checking your code 23s, \
-             resolving dependencies with Cargo 1.0s, starting your program 4.0s; \
-             alongside, compiling rawr's runtime 1m19s"
+            state.report(at(90)).line(),
+            "rawr: ready in 1m30.0s: loading your program 0m04.0s, \
+             importing the dependencies' API 0m58.0s, checking your code 0m23.0s, \
+             resolving your dependencies 0m01.0s, starting your program 0m04.0s; \
+             alongside, compiling rawr's runtime 1m19.0s"
         );
+    }
+
+    #[test]
+    fn a_running_group_shows_its_sub_steps_and_the_report_is_the_finished_tree() {
+        const RUNTIME: &str = "compiling rawr's runtime";
+        let (mut state, now) = launch(None);
+        state.project = "rawr-try".into();
+        let at = |millis| now + Duration::from_millis(millis);
+        state.begin_alongside(RUNTIME, RUNTIME, at(0));
+        for (millis, step) in [
+            (100, "reading what your program demands"),
+            (300, "building the import request"),
+            (400, "capturing the resolution's context"),
+            (500, "opening the resolution's store"),
+            (600, "looking up the stored resolution"),
+        ] {
+            state.name_step(step, at(millis));
+        }
+        for package in [package("syn", "2.0.0"), package("wgpu", "1.0.0")] {
+            state.hear_in(Some(RUNTIME), Said::Compiling(package), at(700));
+        }
+        for _ in 0..3 {
+            state.hear_in(Some(RUNTIME), Said::Finished(None), at(800));
+        }
+        let frame = |state: &State, millis| render_block(&state.block(at(millis)), 9, &WIDE);
+        // The group runs: its sub-step that runs is under it, and those
+        // that took no moment are not.
+        assert_eq!(
+            frame(&state, 2_000),
+            [
+                "rawr ⠏ preparing rawr-try · 0m02.0s",
+                "  ✓ loading your program                 ·  0m00.1s",
+                "  ⠏ compiling rawr's runtime             ·  0m02.0s · 3 crates · syn",
+                "  ✓ reading what your program demands    ·  0m00.2s",
+                "  ✓ building the import request          ·  0m00.1s",
+                "  ⠏ resolving your dependencies          ·  0m01.6s",
+                "    ⠏ looking up the stored resolution   ·  0m01.4s",
+            ]
+        );
+        state.name_step("replaying the crates' shared bindings", at(2_600));
+        // Done, the group is one row with its total; the next one runs.
+        assert_eq!(
+            frame(&state, 5_000),
+            [
+                "rawr ⠏ preparing rawr-try · 0m05.0s",
+                "  ✓ loading your program                    ·  0m00.1s",
+                "  ⠏ compiling rawr's runtime                ·  0m05.0s · 3 crates · syn",
+                "  ✓ reading what your program demands       ·  0m00.2s",
+                "  ✓ building the import request             ·  0m00.1s",
+                "  ✓ resolving your dependencies             ·  0m02.2s",
+                "  ⠏ importing the dependencies' API         ·  0m02.4s",
+                "    ⠏ replaying the crates' shared bindings ·  0m02.4s",
+            ]
+        );
+        state.end_alongside(RUNTIME, at(10_000));
+        state.advance(3, "generating your program's runner", at(12_000));
+        state.advance(3, BUILDING, at(15_000));
+        hear(&mut state, &[], &[SERDE, DEP_ONE], at(16_000));
+        state.advance(4, STARTING, at(20_000));
+        let report = state.report(at(21_000));
+        assert_eq!(
+            render_report(&report, &WIDE),
+            [
+                "rawr ready in 0m21.0s",
+                "  ✓ resolving your dependencies      ·  0m02.2s",
+                "  ✓ importing the dependencies' API  ·  0m09.4s",
+                "  ✓ generating your program's runner ·  0m03.0s",
+                "  ✓ building your program            ·  0m05.0s · 2 crates",
+                "  ✓ starting your program            ·  0m01.0s",
+                "  ✓ compiling rawr's runtime         ·  0m10.0s · 3 crates · alongside",
+            ]
+        );
+        assert_eq!(
+            report.line(),
+            "rawr: ready in 0m21.0s: resolving your dependencies 0m02.2s, \
+             importing the dependencies' API 0m09.4s, generating your program's runner 0m03.0s, \
+             building your program 0m05.0s, starting your program 0m01.0s; \
+             alongside, compiling rawr's runtime 0m10.0s"
+        );
+    }
+
+    #[test]
+    fn the_checks_own_steps_nest_under_it() {
+        assert_eq!(
+            member("checking › lowering your program"),
+            Some(Member {
+                group: CHECKING,
+                sub: Some("lowering your program"),
+            })
+        );
+        assert_eq!(
+            member(step_name("checking")),
+            Some(Member {
+                group: CHECKING,
+                sub: None,
+            })
+        );
+        assert_eq!(member(BUILDING), None);
     }
 
     #[test]

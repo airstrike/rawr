@@ -17,7 +17,9 @@ pub struct Kept {
     /// which a check calls only when it reads a crate's index.
     crate_indexes: Option<fn() -> Option<std::path::PathBuf>>,
     /// The native items of the runner the program last ran on, which a
-    /// check asks whether it holds each crate generic use (D1120.2).
+    /// check asks whether it holds each crate generic use (D1120.2). A
+    /// wasm32 runner has no such record.
+    #[cfg(not(target_arch = "wasm32"))]
     runner: Option<std::sync::Arc<rawr_import_model::surface::Kept>>,
 }
 
@@ -64,6 +66,7 @@ impl Kept {
     /// round. `None` on a start, which builds a runner from the program's
     /// own demand.
     #[doc(hidden)]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn hold_runner(
         &mut self,
         runner: Option<std::sync::Arc<rawr_import_model::surface::Kept>>,
@@ -72,6 +75,7 @@ impl Kept {
     }
 
     /// The native items of the runner the session runs the program on.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn runner(&self) -> Option<&std::sync::Arc<rawr_import_model::surface::Kept>> {
         self.runner.as_ref()
     }

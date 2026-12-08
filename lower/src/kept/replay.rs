@@ -474,7 +474,10 @@ impl Before {
                 models.features,
             ),
         );
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut hashed = Hashed(written.0);
+        // A wasm32 runner records no native instances (resolve's `record`).
+        #[cfg(not(target_arch = "wasm32"))]
         std::hash::Hash::hash(program.natives(), &mut hashed);
         Self {
             registry: models.host.clone(),
