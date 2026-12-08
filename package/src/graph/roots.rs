@@ -21,10 +21,14 @@ pub(super) struct Roots {
     /// by, when that is another.
     by_spelled: BTreeMap<Box<[ImmutableString]>, Vec<usize>>,
     /// The root of each program module a compile's pieces join with no
-    /// load opening it, by the module (D1186.2): only a lookup made from
-    /// that module reads it, never a path another module writes, so no
-    /// earlier lookup's answer changes.
+    /// load opening it, by the module (D1186.2). A piece joins after the
+    /// load's modules resolved, so only a later piece's lookup reads it,
+    /// and no earlier lookup's answer changes (D1187.4).
     pieces: BTreeMap<ImmutableString, CrateSourceRoot>,
+    /// Each piece's root by the program's path to its crate module and by
+    /// the path its opener names it by, as [`Self::by_own`] and
+    /// [`Self::by_spelled`] hold the load's roots.
+    piece_paths: BTreeMap<Box<[ImmutableString]>, ImmutableString>,
 }
 
 impl Roots {
@@ -68,9 +72,17 @@ impl Roots {
     /// when no load opened that module.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(super) fn piece(&mut self, root: CrateSourceRoot) {
-        if !self.by_module.contains_key(&root.module) {
-            self.pieces.entry(root.module.clone()).or_insert(root);
+        if self.by_module.contains_key(&root.module) || self.pieces.contains_key(&root.module) {
+            return;
         }
+        let own = root.root.iter().chain(&root.path).cloned().collect();
+        self.piece_paths.insert(own, root.module.clone());
+        if let Some(spelled) = &root.spelled {
+            self.piece_paths
+                .entry(spelled.clone())
+                .or_insert_with(|| root.module.clone());
+        }
+        self.pieces.insert(root.module.clone(), root);
     }
 
     /// The root that runs from source whose crate module `spelled` goes
@@ -95,11 +107,25 @@ impl Roots {
                 taken.insert(*at, length);
             }
         }
-        taken
+        let opened = taken
             .into_iter()
             .filter_map(|(at, length)| Some((at, self.roots.get(at)?, length)))
             .max_by_key(|(at, root, _)| (root.path.len(), *at))
-            .map(|(_, root, length)| (root, length))
+            .map(|(_, root, length)| (root, length));
+        // A module a piece joined, as the piece of iced_widget's
+        // `container` that declares `Container`, which `helpers`'s piece
+        // names by `use crate::container::Container;`: the deepest, where
+        // no opened module goes deeper.
+        let joined = (0..=spelled.len()).rev().find_map(|length| {
+            let module = self.piece_paths.get(&spelled[..length])?;
+            Some((self.pieces.get(module)?, length))
+        });
+        match (opened, joined) {
+            (Some(opened), Some(joined)) if joined.0.path.len() > opened.0.path.len() => {
+                Some(joined)
+            }
+            (opened, joined) => opened.or(joined),
+        }
     }
 }
 

@@ -909,20 +909,26 @@ impl Growing {
                         )
                         .unwrap();
                     if resident == Resident::Shown {
-                        // `boxes::wrap<T>(T) -> Boxed<T>`, by its identity.
-                        let mut wrap = signature::Builder::new();
-                        wrap.type_parameter("T", &[]).unwrap();
-                        wrap.parameter(type_ref::Type::parameter("T").unwrap());
-                        wrap.output(boxed());
-                        facade
-                            .item(
-                                item::Definition::function("boxes::wrap", wrap.finish())
-                                    .unwrap()
-                                    .imported(rawr_identity::Selector::Function {
-                                        item: rawr_identity::Definition::authenticated([0x77; 32]),
-                                    }),
-                            )
-                            .unwrap();
+                        // `boxes::wrap<T>(T) -> Boxed<T>` and its like
+                        // `shapes::wrapped` of another module, each by its
+                        // identity.
+                        for (path, identity) in [("boxes::wrap", 0x77), ("shapes::wrapped", 0x78)] {
+                            let mut wrap = signature::Builder::new();
+                            wrap.type_parameter("T", &[]).unwrap();
+                            wrap.parameter(type_ref::Type::parameter("T").unwrap());
+                            wrap.output(boxed());
+                            facade
+                                .item(
+                                    item::Definition::function(path, wrap.finish())
+                                        .unwrap()
+                                        .imported(rawr_identity::Selector::Function {
+                                            item: rawr_identity::Definition::authenticated(
+                                                [identity; 32],
+                                            ),
+                                        }),
+                                )
+                                .unwrap();
+                        }
                     }
                     let mut get = signature::Builder::new();
                     get.type_parameter("T", &[]).unwrap();
@@ -3118,6 +3124,69 @@ fn a_piece_leaves_out_the_reexport_its_loaded_modules_glob_binds() {
     };
     let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(records, "", "the first compile grew nothing");
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
+/// A crate function of another module than a type first used at a
+/// stand-in, which builds the type by its inherent `new` and names it by a
+/// `use`, as iced's `helpers::container` returns `Container::new(content)`
+/// through `use crate::container::Container;` (#2698). The build holds
+/// `wrapped` at `i64` alone, so `wrapped(2u8)` runs from source as a piece
+/// of `shapes` beside `Boxed`'s piece of `boxes`, and its `use` names the
+/// joined `Boxed`, the type its body's `Boxed::new` builds. The save
+/// completes in its first compile and compiles the program a fresh runner
+/// compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_function_piece_names_by_its_use_the_type_another_modules_piece_joined() {
+    let growing = Growing::with_twice(
+        "wrapped-elsewhere",
+        "// rawr\nfn main() {}\n",
+        "(value.clone(), value)",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!("{BOXED}{SHOWN}"),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "use crate::boxes::Boxed;\n\
+         pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n\
+         pub fn wrapped<T>(value: T) -> Boxed<T> { Boxed::new(value) }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::{shown, wrapped};\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); \
+                let _ = wrapped(1i64); }\n";
+    let carrier = holding_shown(&growing, held);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::{shown, wrapped};\n\
+         fn kept<T: Clone>(value: T) -> T { value }\n\
+         fn main() {\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+         let _ = shown(kept(boxed));\n    \
+         let _ = wrapped(1i64);\n    \
+         let _ = shown(wrapped(2u8));\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_showing(),
+            account::Native::transform(
+                rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                    .expect("the fixture carrier reads"),
+            ),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (#2698)");
+    assert!(
+        program.contains("__rawr_crate__parts__shapes::wrapped"),
+        "`wrapped` runs its piece's declaration: {program}"
+    );
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
 }
