@@ -184,3 +184,19 @@ mod facts {
         );
     }
 }
+
+thread_local! {
+    static UNBATCHED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread's compiles batch a round's needs' callees
+/// (D1188.2): the rounds alone find them once [`unbatched`] is called.
+pub(crate) fn batches() -> bool {
+    !UNBATCHED.with(Cell::get)
+}
+
+/// Sets whether this thread's compiles find each callee by the rounds
+/// alone, which a batched run is checked against.
+pub(crate) fn unbatched(unbatched: bool) {
+    UNBATCHED.with(|cell| cell.set(unbatched));
+}

@@ -118,7 +118,29 @@ pub(crate) trait Build {
     fn trait_(&self, owner: &Target) -> Option<Held>;
 }
 
+/// What one call of a body calls, by its callee's canonical identity: a
+/// typed call edge a batch follows (D1188.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edge<'f> {
+    /// A crate's function.
+    Function(&'f Target),
+    /// A member of an inherent impl of a crate's type: the type, and the
+    /// member's name.
+    Member { owner: &'f Target, name: &'f str },
+}
+
 impl Facts {
+    /// Each call's edge, in the order of the calls they were made of
+    /// (`Row::calls`): none for a call of a trait's member, of std or of
+    /// an item the index can't place, which a batch leaves to the rounds.
+    pub(crate) fn edges(&self) -> impl ExactSizeIterator<Item = Option<Edge<'_>>> {
+        self.calls.iter().map(|call| match &call.callee {
+            Callee::Function(function) => Some(Edge::Function(function)),
+            Callee::Member { owner, name } => Some(Edge::Member { owner, name }),
+            Callee::TraitMember { .. } | Callee::Std(_) | Callee::Unknown => None,
+        })
+    }
+
     /// The facts of the calls `calls` of a body of the package at
     /// `package`, whose own parameters are `parameters`.
     pub(crate) fn of(

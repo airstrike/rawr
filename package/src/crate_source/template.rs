@@ -26,6 +26,7 @@ use super::index::package::{Kind, Namespace};
 use super::index::scope::{Crates, ModuleId, Resolved};
 use super::reach::cell::Cells;
 
+pub(crate) mod batch;
 pub(crate) mod erased;
 pub(crate) mod save;
 #[cfg(test)]

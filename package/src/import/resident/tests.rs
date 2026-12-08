@@ -772,6 +772,14 @@ impl Growing {
         Self::engine_of(&[], held, Resident::Holder)
     }
 
+    /// [`Self::engine`], `parts`'s facade holding `shapes::twice` and
+    /// `boxes::again` too, each `fn<T>(T) -> T` by its identity
+    /// ([`chain_selector`]), as a runner's build holds a crate generic at
+    /// the instances its carrier lists.
+    pub(crate) fn engine_chaining() -> rawr_runtime::Engine {
+        Self::engine_of(&[], &[], Resident::Chain)
+    }
+
     fn engine_of(
         macros: &[(&str, &str)],
         held: &[&str],
@@ -920,6 +928,22 @@ impl Growing {
                         )
                         .unwrap();
                 }
+                if resident == Resident::Chain {
+                    use rawr_runtime::host::{item, signature, type_ref};
+                    for path in ["shapes::twice", "boxes::again"] {
+                        let mut function = signature::Builder::new();
+                        function.type_parameter("T", &[]).unwrap();
+                        function.parameter(type_ref::Type::parameter("T").unwrap());
+                        function.output(type_ref::Type::parameter("T").unwrap());
+                        facade
+                            .item(
+                                item::Definition::function(path, function.finish())
+                                    .unwrap()
+                                    .imported(chain_selector(path)),
+                            )
+                            .unwrap();
+                    }
+                }
                 for (path, source) in macros {
                     facade
                         .item(
@@ -1052,6 +1076,19 @@ enum Resident {
     Shown,
     /// `more::inner::Mark<T>`, with the generic function `marked`.
     Mark,
+    /// `parts::shapes::twice<T>` and `parts::boxes::again<T>`.
+    Chain,
+}
+
+/// The selector of the fixture's `parts::shapes::twice` or
+/// `parts::boxes::again` where an engine holds them by their identities
+/// ([`Growing::engine_chaining`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn chain_selector(path: &str) -> rawr_identity::Selector {
+    let identity = if path == "shapes::twice" { 0x74 } else { 0x61 };
+    rawr_identity::Selector::Function {
+        item: rawr_identity::Definition::authenticated([identity; 32]),
+    }
 }
 
 /// The identity of the fixture's resident `parts::boxes::Boxed` where an

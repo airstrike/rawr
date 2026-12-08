@@ -173,6 +173,86 @@ impl Configuration {
         &self.crates
     }
 
+    /// The function `name` of the module at `module` of the package whose
+    /// id is `package`, by its canonical identity (D1188.2).
+    pub(crate) fn function_at(
+        &self,
+        package: &str,
+        module: &[String],
+        name: &str,
+    ) -> Option<Fetched> {
+        let module = self.module_at(package, module)?;
+        let item = self.crates.package(module.package).modules[module.module]
+            .items
+            .iter()
+            .position(|item| item.kind == Kind::Fn && item.name == name)?;
+        self.of_item(ItemId { module, item })
+    }
+
+    /// The member `name` of an inherent impl of the type `owner` of the
+    /// module at `module` of the package whose id is `package`, by the
+    /// type's canonical identity (D1188.2).
+    pub(crate) fn member_at(
+        &self,
+        package: &str,
+        module: &[String],
+        (owner, name): (&str, &str),
+    ) -> Option<Fetched> {
+        let module = self.module_at(package, module)?;
+        let item = self.crates.package(module.package).modules[module.module]
+            .items
+            .iter()
+            .position(|item| {
+                matches!(item.kind, Kind::Struct | Kind::Enum | Kind::Union) && item.name == owner
+            })?;
+        self.of_member(ItemId { module, item }, name)
+    }
+
+    /// The names of `fetched`'s type and const parameters, as its instance
+    /// lists its types: an impl member's impl's first, then its own.
+    pub(crate) fn parameters(&self, fetched: &Fetched) -> Option<Vec<String>> {
+        let package = self.crates.package(fetched.module.package);
+        let module = &package.modules[fetched.module.module];
+        match fetched.impl_ {
+            Some(id) => {
+                let block = package.modules[id.module.module].impls.get(id.impl_)?;
+                let (_, name) = fetched.canonical.name.rsplit_once("::")?;
+                let member = block.members.iter().find(|member| member.name == name)?;
+                let mut parameters = block.parameters.clone();
+                parameters.extend(member.parameters.iter().cloned());
+                Some(parameters)
+            }
+            None => module
+                .items
+                .iter()
+                .find(|item| item.bytes == fetched.bytes)
+                .map(|item| item.parameters.clone()),
+        }
+    }
+
+    /// The program module that holds the items of the module at `module`
+    /// of the package whose id is `package`, when the program's build
+    /// links its crate ([`Self::program_module_of`]).
+    pub(crate) fn program_module_at(
+        &self,
+        package: &str,
+        module: &[String],
+    ) -> Option<ProgramModule> {
+        self.program_module_of(self.module_at(package, module)?)
+    }
+
+    /// The module at `path` of the package whose id is `package`.
+    fn module_at(&self, package: &str, path: &[String]) -> Option<ModuleId> {
+        let package = self.crates.graph().index_of(package)?;
+        let module = self
+            .crates
+            .package(package)
+            .modules
+            .iter()
+            .position(|module| module.path == path)?;
+        Some(ModuleId { package, module })
+    }
+
     /// The crate type `path`, written in the module that defines `from`,
     /// names, or whose member it names: `Container` and `Container::new`
     /// in iced_widget's `helpers`, through its `use`s (D1187.5). `None`

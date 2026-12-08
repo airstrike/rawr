@@ -2379,6 +2379,19 @@ pub trait Sourcing {
         None
     }
 
+    /// What the crate code `roots`, the needs a round found, call reaches
+    /// by their crate's typed call edges (D1188.2): each callee a round
+    /// would need once it read its caller's instance, by that need, which
+    /// `runs` decides as the round does (the verdict, and that nothing
+    /// declares it yet), and in turn each callee its edges reach. A
+    /// callee the edges can't decide is left to the rounds, so the batch
+    /// is a subset of what they would append. Empty where no template row
+    /// says.
+    fn batch(&self, roots: &[Need], runs: &mut dyn FnMut(&Need) -> bool) -> Vec<Need> {
+        let _ = (roots, runs);
+        Vec::new()
+    }
+
     /// What the erased read of the function `key`, which a piece appended,
     /// finds, from its crate's kept template facts against this build
     /// (D1188.1), in `program`. `None` when no fact decides it: the parser
@@ -2611,6 +2624,9 @@ struct Deciding<'s> {
     declared: Option<BTreeMap<Declared, rawr_runtime::item::Key>>,
     /// What the round runs from source that nothing declares yet.
     needs: BTreeSet<Need>,
+    /// What the needs' crate code calls by its typed edges, by depth
+    /// (`Sourcing::batch`, D1188.2): the round appends it after them.
+    batched: Vec<Need>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -2622,6 +2638,7 @@ impl<'s> Deciding<'s> {
             impls: None,
             declared: None,
             needs: BTreeSet::new(),
+            batched: Vec::new(),
         }
     }
 
@@ -2694,6 +2711,46 @@ impl<'s> Deciding<'s> {
             }
         }
         added
+    }
+
+    /// Finds what the round's needs' crate code calls by its typed call
+    /// edges (`Sourcing::batch`, D1188.2), each decided as `decide`
+    /// decides a use: the verdict for a use at type arguments, and a
+    /// declaration for a crate function no facade holds. The needs stay
+    /// the authority: a callee the edges miss is the next round's.
+    fn batch(&mut self, (program, models): (&Program, &Models)) {
+        if self.needs.is_empty() {
+            return;
+        }
+        let roots = self.needs.iter().cloned().collect::<Vec<_>>();
+        let Self {
+            sourcing,
+            programs,
+            impls,
+            declared,
+            needs,
+            batched,
+        } = self;
+        let declared = declared.get_or_insert_with(|| Declared::all(program));
+        let mut runs = |need: &Need| {
+            let place = match need {
+                Need::Path(path) => sourcing.declared(path),
+                Need::Use(using) => {
+                    let programs = programs.get_or_insert_with(|| Programs::of(program));
+                    let impls = impls.get_or_insert_with(|| {
+                        native_impls(program, models, programs).unwrap_or_default()
+                    });
+                    sourcing.source(using, impls, programs.source(using.source))
+                }
+                Need::Type(_) => None,
+            };
+            place.is_some_and(|place| !declared.contains_key(&place))
+        };
+        let batch = sourcing.batch(&roots, &mut runs);
+        *batched = batch
+            .into_iter()
+            .filter(|need| !needs.contains(need))
+            .collect();
     }
 }
 
@@ -3182,10 +3239,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         });
         // Each piece the round needs joins the program, checked by
         // rawr-resolve, and the next round reads what it declares
-        // (D1187.3, D1187.4).
-        if let (Some(deciding), Some(sourcing)) = (deciding, sourcing) {
+        // (D1187.3, D1187.4). What the needs' crate code calls by its
+        // typed edges joins with them, types first (D1188.2).
+        if let (Some(mut deciding), Some(sourcing)) = (deciding, sourcing) {
+            deciding.batch((program, &*models));
             let mut appended = Vec::new();
-            for need in &deciding.needs {
+            for need in deciding.needs.iter().chain(&deciding.batched) {
                 let Some(piece) = sourcing.piece(need, program) else {
                     continue;
                 };

@@ -94,6 +94,21 @@ impl Save {
         Some(Closed { functions, types })
     }
 
+    /// What `roots`' crate code calls by its rows' typed edges, each by the
+    /// need a round would find for it where `runs` keeps it (D1188.2,
+    /// [`super::batch::walk`]), against the build `registry` holds.
+    pub(crate) fn batch(
+        &self,
+        (configuration, manifest): (&Configuration, &std::path::Path),
+        registry: &rawr_runtime::host::Registry,
+        roots: Vec<super::batch::Reached>,
+        runs: &mut dyn FnMut(&rawr_lower::Need) -> bool,
+    ) -> Vec<rawr_lower::Need> {
+        let mut templates = self.templates.borrow_mut();
+        let templates = templates.get_or_insert_with(|| open(configuration, manifest));
+        super::batch::walk(templates, configuration, registry, roots, runs)
+    }
+
     /// Keeps `erased`, the facts' read of `key`, for the parser's to be set
     /// beside it ([`Self::compare`]).
     pub(crate) fn audit(&self, key: &rawr_runtime::item::Key, erased: Option<rawr_lower::Erased>) {

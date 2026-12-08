@@ -3,7 +3,9 @@
 //! with them equals one without them and a fresh compile, and a cell of
 //! another format or key is no cell. A crate generic's instance at a
 //! program type reads that type through its bounds alone unless its body
-//! asks a layout (D1188.3).
+//! asks a layout (D1188.3). A round that needs a crate generic appends
+//! what its typed call edges reach in the same batch, as the rounds alone
+//! would append it, and no callee the verdict keeps native (D1188.2).
 
 use super::{account, grown, Cache, Growing, Owner, BOXED};
 use crate::crate_source::index::scope::Crates;
@@ -76,8 +78,11 @@ fn home(growing: &Growing, name: &str) -> std::path::PathBuf {
 }
 
 /// The facts a row derives read as the parser's erased read reads each
-/// function a piece appends (D1188.1): `twice` reaches through `again`,
-/// which no facade holds, and `again` reaches nothing.
+/// function a piece appends round by round (D1188.1): `twice` reaches
+/// through `again`, which no facade holds, and `again` reaches nothing. A
+/// batch that declares `again` beside `twice` (D1188.2) leaves `twice`'s
+/// read to the parser, as another module's declaration, and each read
+/// the facts still decide is the parser's.
 #[test]
 fn a_row_s_facts_read_as_the_parser_reads_each_appended_function() {
     let growing = growing("templates-facts");
@@ -87,7 +92,21 @@ fn a_row_s_facts_read_as_the_parser_reads_each_appended_function() {
     record(&growing, &home);
     kept::audit();
     let _ = grown(&owner(), &mut Cache::new(), &growing);
+    let batched = kept::audited();
+    for (key, derived) in &batched.derived {
+        if let Some(derived) = derived {
+            assert_eq!(
+                Some(&derived.reaches),
+                batched.parsed.get(key),
+                "the row reads `{key}` as the parser does: {batched:?}"
+            );
+        }
+    }
+    kept::unbatched(true);
+    kept::audit();
+    let _ = grown(&owner(), &mut Cache::new(), &growing);
     let audit = kept::audited();
+    kept::unbatched(false);
     assert!(
         audit.parsed.len() >= 2,
         "the parser read `twice` and `again`: {audit:?}"
@@ -269,4 +288,244 @@ fn a_crate_generic_that_asks_a_layout_misses_when_a_variant_is_added() {
         "read and lowered again: {again:#?}"
     );
     assert!(fresh, "the save compiles the program a fresh runner does");
+}
+
+/// The fixture of a chain of three crate generics, each calling the next
+/// at its caller's `T`: `twice` calls `crate::boxes::again`, which calls
+/// `more::inner::once`. The build holds none of them.
+fn chained(name: &str) -> Growing {
+    let growing = Growing::with_twice(name, USES, "(crate::boxes::again(value.clone()), value)");
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!("{BOXED}pub fn again<T>(value: T) -> T {{ more::inner::once(value) }}\n"),
+    )
+    .unwrap();
+    growing
+}
+
+/// Writes rustc's record of `parts`'s calls into the store of `home`:
+/// `twice` calls `again` at its `T`, and `again` calls `more`'s `once` at
+/// its `T`.
+fn chain_record(growing: &Growing, home: &std::path::Path) {
+    let (crates, parts) = parts(growing);
+    let file = templates(growing, &crates, home).record_file(&crates, parts);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        "parts::shapes::twice@src/shapes.rs:1:1\tparts::boxes::again@src/boxes.rs:6:1\tT\t\t\n\
+         parts::boxes::again@src/boxes.rs:6:1\tmore::inner::once@src/inner.rs:1:1\tT\t\t\n",
+    )
+    .unwrap();
+}
+
+/// A save's outcome: the program it compiled, the records it kept and the
+/// instance rounds its compiles' reveals took, by their steps.
+struct Saved {
+    program: String,
+    records: String,
+    rounds: usize,
+}
+
+/// What a save that first uses `twice` compiles, from a runner `owner`
+/// makes that compiled the program before it, its rows kept in `home`,
+/// batching unless `unbatched`.
+fn chain_saved(
+    growing: &Growing,
+    (owner, home): (&dyn Fn() -> Owner, std::path::PathBuf),
+    unbatched: bool,
+) -> Saved {
+    let main = growing.root.join("src/main.rs");
+    kept::keep_in(home);
+    kept::unbatched(unbatched);
+    let owner = owner();
+    let mut cache = Cache::new();
+    std::fs::write(&main, BEFORE).unwrap();
+    let _ = grown(&owner, &mut cache, growing);
+    std::fs::write(&main, USES).unwrap();
+    let collect = rawr_resolve::steps::Collect::begin("save");
+    let (program, records) = grown(&owner, &mut cache, growing);
+    let rounds = rawr_resolve::steps::named()
+        .iter()
+        .filter(|step| **step == "reveal › instance round: interface")
+        .count();
+    drop(collect);
+    kept::unbatched(false);
+    Saved {
+        program,
+        records,
+        rounds,
+    }
+}
+
+/// A save's first use of `twice`, whose body calls `again` of another
+/// module, whose body calls `more`'s `once`, each at its caller's `T`
+/// and none held by the build (D1188.2): the round that needs `twice`
+/// appends `again` and `once` with it by their typed edges, so the save
+/// takes fewer instance rounds than the rounds alone take, and compiles
+/// what they compile and what a fresh runner compiles.
+#[test]
+fn a_chain_of_crate_generics_joins_in_one_batch_and_takes_fewer_rounds() {
+    let growing = chained("chain");
+    let home = home(&growing, "chain");
+    kept::keep_in(home.clone());
+    let _ = grown(&owner(), &mut Cache::new(), &growing);
+    chain_record(&growing, &home);
+    let batched = chain_saved(&growing, (&owner, home.clone()), false);
+    assert_eq!(batched.records, "", "the save grew nothing");
+    for declared in [
+        "__rawr_crate__parts__shapes::twice",
+        "__rawr_crate__parts__boxes::again",
+        "__rawr_crate__more__inner::once",
+    ] {
+        assert!(
+            batched.program.contains(declared),
+            "{declared} runs from source: {}",
+            batched.program
+        );
+    }
+    let unbatched = chain_saved(&growing, (&owner, home), true);
+    assert!(
+        batched.rounds < unbatched.rounds,
+        "batched in {} rounds, the rounds alone in {}",
+        batched.rounds,
+        unbatched.rounds
+    );
+    assert_eq!(batched.program, unbatched.program);
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(batched.program, fresh);
+}
+
+/// A carrier that holds the use of `again` at `i64` a program calling it
+/// makes against [`Growing::engine_chaining`], and nothing else: the
+/// build holds `again` at `i64`, and `twice` at no instance.
+fn holding_again(growing: &Growing) -> Vec<u8> {
+    use rawr_import_model::runner::manifest;
+    let main = growing.root.join("src/main.rs");
+    let saved = std::fs::read_to_string(&main).unwrap();
+    std::fs::write(
+        &main,
+        "// rawr\nfn main() { let _ = parts::boxes::again(1i64); }\n",
+    )
+    .unwrap();
+    let output = crate::compile::captured::Output::transform_plain(
+        crate::Compiler::new(&Growing::engine_chaining()),
+        &growing.snapshot(),
+        &mut rawr_runtime::host::TestImportAllocation::default(),
+        None,
+    )
+    .unwrap_or_else(|error| panic!("the held program compiles: {error:?}"));
+    std::fs::write(&main, saved).unwrap();
+    let imported = &output.imported;
+    let again = imported
+        .uses
+        .iter()
+        .find(|used| used.selector == super::chain_selector("boxes::again"))
+        .expect("the held program calls `again`");
+    let path = rawr_runtime::host::path::public(&again.path).into_owned();
+    let impls = crate::import::crossing_impls(
+        &again.types,
+        &imported.impls,
+        imported.programs.source(again.source),
+    );
+    let facts = crate::crate_source::verdict::facts(again, &path, &impls);
+    manifest::carrier_fixture_covering(&[([1; 32], [0; 32], 0)], &[(0, facts)])
+}
+
+/// The fixture whose `twice<T>(T) -> T` calls `crate::boxes::again` at its
+/// `T`, with rustc's record of that call kept in its home, and the home.
+fn native_edge(name: &str) -> (Growing, std::path::PathBuf) {
+    let growing = Growing::new(name, USES);
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn twice<T>(value: T) -> T { crate::boxes::again(value) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!("{BOXED}pub fn again<T>(value: T) -> T {{ value }}\n"),
+    )
+    .unwrap();
+    let home = home(&growing, "edge");
+    kept::keep_in(home.clone());
+    let _ = grown(&owner(), &mut Cache::new(), &growing);
+    let (crates, parts) = parts(&growing);
+    let file = templates(&growing, &crates, &home).record_file(&crates, parts);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        "parts::shapes::twice@src/shapes.rs:1:1\tparts::boxes::again@src/boxes.rs:6:1\tT\t\t\n",
+    )
+    .unwrap();
+    (growing, home)
+}
+
+/// A save that first uses `twice` at `i64`, which the build holds at no
+/// instance, whose body calls `again` at its `T`, which the build holds
+/// at `i64` (D1188.2): the edge's callee at `i64` stays native by the
+/// verdict, so the batch appends no piece of it, and the save compiles
+/// what the rounds alone and a fresh runner compile.
+#[test]
+fn an_edge_whose_callee_the_verdict_keeps_native_is_not_appended() {
+    let (growing, home) = native_edge("edge-native");
+    let carrier = holding_again(&growing);
+    let owner = || {
+        Owner::new(
+            Growing::engine_chaining(),
+            account::Native::transform(
+                rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                    .expect("the fixture carrier reads"),
+            ),
+        )
+    };
+    let batched = chain_saved(&growing, (&owner, home.clone()), false);
+    assert_eq!(batched.records, "", "the save grew nothing");
+    let program = &batched.program;
+    assert!(
+        program.contains("__rawr_crate__parts__shapes::twice"),
+        "`twice` runs from source: {program}"
+    );
+    assert!(
+        program.contains("rawr.intrinsic.parts::boxes::again")
+            && !program.contains("__rawr_crate__parts__boxes::again"),
+        "`again` at `i64` is the native call, and no piece declares it: {program}"
+    );
+    let unbatched = chain_saved(&growing, (&owner, home), true);
+    assert_eq!(batched.program, unbatched.program);
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(batched.program, fresh);
+}
+
+/// [`an_edge_whose_callee_the_verdict_keeps_native_is_not_appended`]
+/// where the build holds `again` at no instance: the verdict runs the
+/// edge's callee at `i64` from source, so the batch appends its piece
+/// with `twice`'s, in fewer instance rounds than the rounds alone take,
+/// and the save compiles what they compile and a fresh runner compiles.
+#[test]
+fn an_edge_whose_callee_the_verdict_runs_from_source_joins_the_batch() {
+    let (growing, home) = native_edge("edge-source");
+    let owner = || {
+        Owner::new(
+            Growing::engine_chaining(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let batched = chain_saved(&growing, (&owner, home.clone()), false);
+    assert_eq!(batched.records, "", "the save grew nothing");
+    assert!(
+        batched
+            .program
+            .contains("__rawr_crate__parts__boxes::again"),
+        "`again` at `i64` runs from source: {}",
+        batched.program
+    );
+    let unbatched = chain_saved(&growing, (&owner, home), true);
+    assert!(
+        batched.rounds < unbatched.rounds,
+        "batched in {} rounds, the rounds alone in {}",
+        batched.rounds,
+        unbatched.rounds
+    );
+    assert_eq!(batched.program, unbatched.program);
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(batched.program, fresh);
 }

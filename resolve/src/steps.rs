@@ -6,8 +6,9 @@
 //! [`next`]: the resolver's whole-program passes, the lowering's models,
 //! reveal, interface, sources and assembly. Under `RAWR_VERBOSE=1` they
 //! are said once the compile ends, whether it lowered or stopped at a
-//! miss, so no piece of a save's time goes unnamed. A thread that
-//! collects none names nothing.
+//! miss, so no piece of a save's time goes unnamed. A compile nested in
+//! another's collection names its steps there. A thread that collects
+//! none names nothing.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -54,10 +55,18 @@ impl Drop for Collect {
         let Some(mut ended) = ended else {
             return;
         };
-        if !std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        ended.took.push((ended.step, ended.since.elapsed()));
+        // A compile nested in another collection's names its steps there,
+        // which says them with its own.
+        let nested = STEPS.with_borrow_mut(|steps| {
+            steps
+                .as_mut()
+                .map(|outer| outer.took.extend(ended.took.iter().copied()))
+                .is_some()
+        });
+        if nested || !std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
             return;
         }
-        ended.took.push((ended.step, ended.since.elapsed()));
         let took = ended
             .took
             .iter()
@@ -112,5 +121,17 @@ mod tests {
         assert_eq!(super::named(), ["load", "resolve", "resolve › methods"]);
         drop(collect);
         assert!(super::named().is_empty());
+    }
+
+    /// A compile nested in another's collection names its steps among
+    /// the outer collection's, before the step the outer one is in.
+    #[test]
+    fn a_nested_compile_names_its_steps_in_the_collection_around_it() {
+        let outer = super::Collect::begin("save");
+        let inner = super::Collect::begin("load");
+        super::next("reveal");
+        drop(inner);
+        assert_eq!(super::named(), ["load", "reveal", "save"]);
+        drop(outer);
     }
 }

@@ -539,6 +539,60 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         erased
     }
 
+    fn batch(
+        &self,
+        roots: &[rawr_lower::Need],
+        runs: &mut dyn FnMut(&rawr_lower::Need) -> bool,
+    ) -> Vec<rawr_lower::Need> {
+        #[cfg(test)]
+        if !super::template::tests::batches() {
+            return Vec::new();
+        }
+        if self.pieces.is_none() {
+            return Vec::new();
+        }
+        let Some(configuration) = self.configuration() else {
+            return Vec::new();
+        };
+        let roots = roots
+            .iter()
+            .filter_map(|need| {
+                let (path, namespace, typed) = match need {
+                    rawr_lower::Need::Use(using) => (
+                        item_path(using),
+                        namespace(&using.selector),
+                        super::template::batch::Typed::of(using),
+                    ),
+                    rawr_lower::Need::Path(path) => (
+                        path.split("::").map(String::from).collect(),
+                        Namespace::Value,
+                        None,
+                    ),
+                    rawr_lower::Need::Type(_) => return None,
+                };
+                let item = self.source_item(&path, namespace)?;
+                Some(super::template::batch::Reached {
+                    item: Fetched::clone(&item),
+                    typed,
+                })
+            })
+            .collect();
+        let batch = self.templates.batch(
+            (configuration, self.program.manifest()),
+            self.registry,
+            roots,
+            runs,
+        );
+        if !batch.is_empty() && rawr_resolve::miss::verbose() {
+            eprintln!(
+                "rawr: the round's needs call {} more crate item(s) by their typed edges, \
+                 which join the compile in the same batch",
+                batch.len()
+            );
+        }
+        batch
+    }
+
     fn read_erased(&self, key: &rawr_runtime::item::Key, reaches: bool) {
         self.templates.compare(key, reaches);
         #[cfg(test)]
