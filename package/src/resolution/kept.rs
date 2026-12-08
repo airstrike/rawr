@@ -1280,6 +1280,18 @@ pub fn outline(circle: &Circle) -> f64 {
         kept: &mut Resolutions,
         files: &[(&str, &str)],
     ) -> (String, String) {
+        let (reused, fresh) = outcomes(engine, kept, files);
+        let fresh = fresh.unwrap_or_else(|error| panic!("fresh resolution: {error}"));
+        let reused = reused.unwrap_or_else(|error| panic!("kept resolution: {error}"));
+        (reused, fresh)
+    }
+
+    /// [`resolved_files`], each program or the error that fails it.
+    fn outcomes(
+        engine: &Engine,
+        kept: &mut Resolutions,
+        files: &[(&str, &str)],
+    ) -> (Result<String, String>, Result<String, String>) {
         let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
         let files = std::iter::once(("/shapes/Cargo.toml".into(), manifest.into()))
             .chain(
@@ -1297,11 +1309,19 @@ pub fn outline(circle: &Circle) -> f64 {
             )
             .unwrap()
         };
-        let fresh = resolution::resolve(load(), engine.host_registry())
-            .unwrap_or_else(|failure| panic!("fresh resolution: {:?}", failure.error));
-        let reused = resolution::resolve_kept(load(), engine.host_registry(), None, kept)
-            .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
-        (Program::written(&reused), Program::written(&fresh))
+        let written = |resolved: Result<Program, resolution::Failure>| {
+            resolved
+                .map(|program| Program::written(&program))
+                .map_err(|failure| format!("{:?}", failure.error))
+        };
+        let fresh = written(resolution::resolve(load(), engine.host_registry()));
+        let reused = written(resolution::resolve_kept(
+            load(),
+            engine.host_registry(),
+            None,
+            kept,
+        ));
+        (reused, fresh)
     }
 
     /// Each unit's kept declaring's items, by the file of its source.
@@ -1767,6 +1787,275 @@ pub fn outline(circle: &Circle) -> f64 {
             reused.matches(MARK).count(),
             marked - 1,
             "only the root, which opens the module, misses"
+        );
+    }
+
+    /// The read each kept validation of a re-export holds besides its own
+    /// once marked (`tables::Reads::mark`), so a compile after shows which
+    /// validations were reused: a name no crate has.
+    const EXPORT_MARK: &str = "kept mark";
+
+    /// Mark each re-export's validation the last compile kept.
+    fn mark_exports(kept: &mut Resolutions) {
+        assert!(
+            !kept.exports.is_empty(),
+            "the compile validated a re-export"
+        );
+        for memo in kept.exports.values_mut() {
+            memo.trace.reads.mark(EXPORT_MARK);
+        }
+    }
+
+    /// Each re-export of the module `modules` the last compile validated,
+    /// by its name, with whether its validation was the one kept since
+    /// [`mark_exports`].
+    fn exports_kept(kept: &Resolutions, modules: &[&str]) -> Vec<(String, bool)> {
+        kept.exports
+            .iter()
+            .filter(|(address, _)| {
+                address
+                    .modules
+                    .iter()
+                    .map(rawr_runtime::ImmutableString::as_str)
+                    .eq(modules.iter().copied())
+            })
+            .map(|(address, memo)| {
+                (
+                    address.name.to_string(),
+                    memo.trace.reads.marked(EXPORT_MARK),
+                )
+            })
+            .collect()
+    }
+
+    /// A re-export whose target's reach moves is validated again, and the
+    /// others' validations are kept; a target that no longer reaches as
+    /// far as its re-export fails it as rustc's E0364 does, as resolving
+    /// afresh does (D1167.2, #2698).
+    #[test]
+    fn a_reexports_target_whose_reach_moves_is_validated_again() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let crate_wide = PAINT.replace(
+            "pub use super::shapes::circle;",
+            "pub(crate) use super::shapes::circle;\npub use super::shapes::area;",
+        );
+        assert_ne!(crate_wide, PAINT);
+        let narrowed = SHAPES.replace("pub fn circle", "pub(crate) fn circle");
+        assert_ne!(narrowed, SHAPES);
+        let base = (MAIN, SHAPES, crate_wide.as_str());
+        for save in 0..2 {
+            let (reused, fresh) = resolved(&engine, &mut kept, base);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+        mark_exports(&mut kept);
+        let (reused, fresh) = resolved(&engine, &mut kept, (MAIN, &narrowed, &crate_wide));
+        assert_eq!(reused, fresh, "the narrowed target");
+        assert_eq!(
+            exports_kept(&kept, &["paint"]),
+            [("area".to_owned(), true), ("circle".to_owned(), false)],
+            "only the re-export of the narrowed target is validated again"
+        );
+        let public = [
+            ("main.rs", MAIN),
+            ("shapes.rs", SHAPES),
+            ("paint.rs", PAINT),
+        ];
+        let (reused, fresh) = outcomes(&engine, &mut kept, &public);
+        assert_eq!(reused, fresh, "the public target");
+        assert!(reused.is_ok(), "a public target re-exports");
+        let narrowed = [
+            ("main.rs", MAIN),
+            ("shapes.rs", narrowed.as_str()),
+            ("paint.rs", PAINT),
+        ];
+        let (reused, fresh) = outcomes(&engine, &mut kept, &narrowed);
+        assert_eq!(reused, fresh, "the narrowed target");
+        assert!(
+            reused.as_ref().is_err_and(|error| error.contains("E0364")),
+            "a crate-wide target fails its public re-export: {reused:?}"
+        );
+    }
+
+    /// A module opened before others moves their sources' ids, and keeps
+    /// the validation of each re-export it can't affect, which every kept
+    /// result reads through the one rebase from the compile before
+    /// (D1167.4, #2698).
+    #[test]
+    fn a_module_opened_before_others_keeps_their_reexports_validation() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let (main, shapes, paint) = each_aliased();
+        let opened = main.replace("mod paint;", "mod brush;\nmod paint;");
+        let brush = "// rawr\npub use super::shapes::Circle as Bristle;\n";
+        let before = [
+            ("main.rs", main.as_str()),
+            ("shapes.rs", shapes.as_str()),
+            ("paint.rs", paint.as_str()),
+        ];
+        let after = [
+            ("main.rs", opened.as_str()),
+            ("brush.rs", brush),
+            ("shapes.rs", shapes.as_str()),
+            ("paint.rs", paint.as_str()),
+        ];
+        for (save, files) in [&before[..], &before[..]].into_iter().enumerate() {
+            let (reused, fresh) = resolved_files(&engine, &mut kept, files);
+            assert_eq!(reused, fresh, "save {save}");
+        }
+        mark_exports(&mut kept);
+        let (reused, fresh) = resolved_files(&engine, &mut kept, &after);
+        assert_eq!(reused, fresh, "the save that opens `brush`");
+        assert_eq!(
+            exports_kept(&kept, &["paint"]),
+            [("circle".to_owned(), true)],
+            "`paint`'s re-export keeps its validation"
+        );
+        assert_eq!(
+            exports_kept(&kept, &["brush"]),
+            [("Bristle".to_owned(), false)],
+            "the opened module's re-export is validated"
+        );
+    }
+
+    /// A save that opens crate code from source, as the load opens a
+    /// crate type the program first uses beside its records' seeds
+    /// (D1187.5), keeps each program unit's resolution and each program
+    /// re-export's validation, and resolves as afresh (D1167.2, #2698).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_save_that_opens_crate_code_keeps_the_programs_validated_reexports() {
+        use crate::crate_source::{keep_in, program_item, program_items, Cause};
+        use rawr_runtime::ImmutableString;
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/graph-tests")
+            .join(format!("crate-code-opens-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let main = "// rawr\nmod paint;\nmod shapes;\n\nuse paint::*;\n\n\
+                    type Size = f64;\n\n\
+                    fn helper() -> (i32, i32) { parts::shapes::twice(1) }\n\n\
+                    fn main() {\n    let round: Round = circle(2.0);\n    \
+                    let size: Size = round.radius;\n    println!(\"{size} {:?}\", helper());\n}\n";
+        let shapes = "// rawr\npub type Radius = f64;\n\n\
+                      pub struct Circle {\n    pub radius: Radius,\n}\n\n\
+                      pub fn circle(radius: f64) -> Circle {\n    Circle { radius }\n}\n";
+        let paint = "// rawr\npub use super::shapes::circle;\n\
+                     pub use super::shapes::Circle as Round;\n\npub type Tone = u8;\n";
+        let files = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\nparts = { path = \"parts\" }\n\n[workspace]\n",
+            ),
+            ("src/main.rs", main),
+            ("src/shapes.rs", shapes),
+            ("src/paint.rs", paint),
+            (
+                "parts/Cargo.toml",
+                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("parts/src/lib.rs", "pub mod row;\npub mod shapes;\n"),
+            (
+                "parts/src/row.rs",
+                "pub fn stretch<T: Clone>(value: T) -> (T, T, T) {\n    \
+                 (value.clone(), value.clone(), value)\n}\n",
+            ),
+            (
+                "parts/src/shapes.rs",
+                "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n",
+            ),
+        ];
+        for (path, text) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let root = std::fs::canonicalize(root).unwrap();
+        let entry = root.join("src/main.rs");
+        let rawr = rawr_location::rawr_directory_here(&root);
+        let helper = program_item(&entry, main, main.find("twice").unwrap()).unwrap();
+        let items = program_items([(entry.as_path(), main)].into_iter());
+        let twice = (
+            ["parts", "shapes"].map(ImmutableString::from).into(),
+            "parts|shapes|twice".to_owned(),
+        );
+        let stretch = (
+            ["parts", "row"].map(ImmutableString::from).into(),
+            "parts|row|stretch".to_owned(),
+        );
+        // The crate's modules are native, and its generic functions run
+        // from source once a seed names them.
+        let mut engine = Engine::new();
+        let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
+        let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
+        for module in [
+            "row",
+            "shapes",
+            "__rawr_registry",
+            "__rawr_registry::shapes",
+            "__rawr_registry::row",
+        ] {
+            parts.module(module).unwrap();
+        }
+        engine
+            .register_host_facade(parts.finish().unwrap())
+            .unwrap();
+        let resolve = |kept: &mut Resolutions| {
+            let mut answers = rawr_resolve::project::cargo::Answers::new();
+            let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+            let graph = crate::Graph::load(&engine, &target, &mut answers).unwrap();
+            let mut allocation = rawr_runtime::host::TestImportAllocation::default();
+            let native = graph.native_capture(&mut allocation).unwrap();
+            let program =
+                resolution::resolve_kept(graph, engine.host_registry(), Some(native), kept)
+                    .unwrap_or_else(|failure| panic!("resolution: {:?}", failure.error));
+            Program::written(&program)
+        };
+        // One compiler's kept results are compared with a fresh compile's,
+        // and another's are marked, which shows what it reused.
+        let (mut kept, mut marked) = (Resolutions::new(), Resolutions::new());
+        assert!(keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(helper.clone()),
+            std::slice::from_ref(&twice)
+        ));
+        let mut before = String::new();
+        for save in 0..2 {
+            before = resolve(&mut Resolutions::new());
+            assert_eq!(resolve(&mut kept), before, "save {save}");
+            resolve(&mut marked);
+        }
+        let declares_stretch = |written: &str| written.contains("text: \"stretch\"");
+        assert!(!declares_stretch(&before), "no load opened `stretch` yet");
+        mark(&mut marked);
+        mark_exports(&mut marked);
+        assert!(keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(helper),
+            &[twice, stretch]
+        ));
+        let fresh = resolve(&mut Resolutions::new());
+        let reused = resolve(&mut kept);
+        resolve(&mut marked);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(declares_stretch(&fresh), "the save opened `stretch`");
+        assert_eq!(reused, fresh, "the save that opens `stretch`");
+        let modules = marked_modules(&marked);
+        for module in ["app::paint", "app::shapes"] {
+            assert!(
+                modules.iter().any(|marked| marked == module),
+                "{module}'s resolution is kept: {modules:?}"
+            );
+        }
+        assert_eq!(
+            exports_kept(&marked, &["paint"]),
+            [("Round".to_owned(), true), ("circle".to_owned(), true)],
+            "each of the program's re-exports keeps its validation"
         );
     }
 

@@ -99,7 +99,7 @@ struct Part {
 }
 
 /// The stamp of each part a kept resolution read, as it was when it read
-/// them; a part that held nothing has stamp 0.
+/// them, in the order of the parts; a part that held nothing has stamp 0.
 pub(super) struct Stamped(Box<[(Part, u64)]>);
 
 /// What a kept resolution read, each with what it found.
@@ -237,16 +237,19 @@ impl Read {
     /// The part of the tables the read reads, when it reads one module of
     /// a table.
     fn part(&self) -> Option<Part> {
-        let at = |table, address: &Address| Part {
-            table,
-            package: address.package.clone(),
-            modules: address.modules.clone(),
-        };
-        let of = |table, package: &ImmutableString, modules: &[ImmutableString]| Part {
+        self.place().map(|(table, package, modules)| Part {
             table,
             package: package.clone(),
             modules: modules.into(),
-        };
+        })
+    }
+
+    /// [`Self::part`], borrowed from the read: its table, package and
+    /// module, ordered as a [`Part`] is.
+    fn place(&self) -> Option<(Table, &ImmutableString, &[ImmutableString])> {
+        fn at(table: Table, address: &Address) -> (Table, &ImmutableString, &[ImmutableString]) {
+            (table, &address.package, &address.modules)
+        }
         Some(match self {
             Self::Declaration(address) => at(Table::Declarations, address),
             Self::Export(address) => at(Table::Exports, address),
@@ -255,9 +258,9 @@ impl Read {
             Self::Glob(address) => at(Table::Globs, address),
             Self::BesideGlob(address) => at(Table::BesideGlobs, address),
             Self::Declared(package, modules) | Self::DeclaredNames(package, modules) => {
-                of(Table::Declarations, package, modules)
+                (Table::Declarations, package, &**modules)
             }
-            Self::BoundNames(imports, package, modules) => of(imports.table(), package, modules),
+            Self::BoundNames(imports, package, modules) => (imports.table(), package, &**modules),
             Self::Variants(_)
             | Self::Walk
             | Self::Native(..)
@@ -272,20 +275,6 @@ impl Read {
     /// of the module (D1167.2).
     const fn lists(&self) -> bool {
         matches!(self, Self::DeclaredNames(..) | Self::BoundNames(..))
-    }
-
-    /// Whether the read reads one module of a table ([`Read::part`]).
-    const fn in_part(&self) -> bool {
-        !matches!(
-            self,
-            Self::Variants(_)
-                | Self::Walk
-                | Self::Native(..)
-                | Self::NamesNative(..)
-                | Self::Crate(_)
-                | Self::Name(_)
-                | Self::Reach(_)
-        )
     }
 }
 
@@ -334,8 +323,24 @@ impl Export {
     /// as they lie from where it is named (`resolved::Alias`). So a line
     /// written above a `use` keeps the resolutions that read it (D1167.2).
     pub(super) fn is(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.context.source == other.context.source
+            && self.is_in_any_source(other)
+    }
+
+    /// [`Self::is`] of `was`, an earlier compile's, read with the current
+    /// compile's ids through `rebase`, without copying it.
+    fn is_rebased(&self, was: &Self, rebase: &Rebase) -> bool {
+        rebase.source(was.source) == Some(self.source)
+            && rebase.source(was.context.source) == Some(self.context.source)
+            && self.is_in_any_source(was)
+    }
+
+    /// [`Self::is`] but for the sources each import and its context are
+    /// of.
+    fn is_in_any_source(&self, other: &Self) -> bool {
         let Self {
-            source,
+            source: _,
             context,
             path,
             span,
@@ -343,10 +348,15 @@ impl Export {
             reach,
             glob,
         } = self;
+        let super::Context {
+            source: _,
+            package,
+            namespace,
+        } = context;
         let origin = span.start();
         let other_origin = other.span.start();
-        *source == other.source
-            && *context == other.context
+        *package == other.context.package
+            && *namespace == other.context.namespace
             && *path == other.path
             && span.relative_to(origin) == other.span.relative_to(other_origin)
             && written.relative_to(origin) == other.written.relative_to(other_origin)
@@ -401,6 +411,22 @@ impl Reads {
                 .eq(modules.iter().copied()),
             _ => false,
         })
+    }
+}
+
+#[cfg(test)]
+impl Reads {
+    /// These reads with one more, which names `mark` and finds what it
+    /// found while no crate is named `mark`: a kept result that holds it
+    /// after a compile was reused there.
+    pub(super) fn mark(&mut self, mark: &str) {
+        self.0
+            .insert(Read::Reach(mark.into()), Answer::Holds(false));
+    }
+
+    /// Whether these hold the read [`Self::mark`] adds.
+    pub(super) fn marked(&self, mark: &str) -> bool {
+        self.0.contains_key(&Read::Reach(mark.into()))
     }
 }
 
@@ -499,7 +525,7 @@ impl Tables {
         for (table, now, was) in tables {
             stamping.table(table, now, was, |now, was| match &rebase {
                 None => now.is(was),
-                Some(rebase) => was.clone().rebased(rebase).is_some_and(|was| now.is(&was)),
+                Some(rebase) => now.is_rebased(was, rebase),
             });
         }
         self.stamps = Some(stamps);
@@ -625,26 +651,45 @@ impl Tables {
 
     /// Each of `reads` that finds otherwise than it found. A read of a
     /// part whose stamp is as `stamped` holds it finds it without reading
-    /// it again.
+    /// it again, so a save that moves one module's stamp reads again only
+    /// what each kept resolution read of that module (#2698).
     fn stale<'r>(
         &self,
         reads: &'r Reads,
         stamped: Option<&Stamped>,
     ) -> impl Iterator<Item = &'r Read> {
-        let unchanged = self
-            .stamps
-            .as_ref()
-            .zip(stamped)
-            .is_some_and(|(stamps, stamped)| {
-                stamped
-                    .0
-                    .iter()
-                    .all(|(part, stamp)| stamps.get(part).copied().unwrap_or(0) == *stamp)
-            });
+        let held = self.stamps.as_ref().zip(stamped).map(|(stamps, stamped)| {
+            let moved = stamped
+                .0
+                .iter()
+                .any(|(part, stamp)| stamps.get(part).copied().unwrap_or(0) != *stamp);
+            (stamps, stamped, moved)
+        });
         reads
             .0
             .iter()
-            .filter(move |(read, _)| !unchanged || !read.in_part())
+            .filter(move |(read, _)| {
+                let Some((stamps, stamped, moved)) = held else {
+                    return true;
+                };
+                let Some(place) = read.place() else {
+                    return true;
+                };
+                if !moved {
+                    return false;
+                }
+                // A part `stamped` doesn't hold, or whose stamp moved, is
+                // read again.
+                stamped
+                    .0
+                    .binary_search_by(|(part, _)| {
+                        (part.table, &part.package, &*part.modules).cmp(&place)
+                    })
+                    .map_or(true, |at| {
+                        let (part, stamp) = &stamped.0[at];
+                        stamps.get(part).copied().unwrap_or(0) != *stamp
+                    })
+            })
             .filter(|(read, answer)| !self.finds(read, answer))
             .map(|(read, _)| read)
     }

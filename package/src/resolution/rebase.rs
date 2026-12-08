@@ -6,7 +6,13 @@
 //! compile that resolved it, beside that compile's [`Sources`]; a later
 //! compile reads them through a [`Rebase`], which finds each source by its
 //! identity, the path it is kept at.
+//!
+//! A compile reads every kept result of an earlier compile through that
+//! compile's one [`Rebase`], made the first time one is read: a save that
+//! opens a module costs each kept result its own size, never the
+//! program's (#2698).
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -26,6 +32,9 @@ pub(super) struct Rebase(Box<[Option<source::Id>]>);
 pub(super) struct Identities {
     sources: Sources,
     ids: BTreeMap<ImmutableString, source::Id>,
+    /// The rebase from each earlier compile's sources a kept result was
+    /// read with, by those sources.
+    rebases: RefCell<Vec<(Sources, Arc<Rebase>)>>,
 }
 
 impl Sources {
@@ -81,7 +90,11 @@ impl Identities {
             .enumerate()
             .map(|(index, identity)| (identity.clone(), source::Id::from_index(index)))
             .collect();
-        Self { sources, ids }
+        Self {
+            sources,
+            ids,
+            rebases: RefCell::new(Vec::new()),
+        }
     }
 
     pub(super) const fn sources(&self) -> &Sources {
@@ -94,17 +107,25 @@ impl Identities {
     }
 
     /// The rebase of ids `earlier` gives to the current compile's, or
-    /// `None` when they are the same ids.
-    pub(super) fn rebase(&self, earlier: &Sources) -> Option<Rebase> {
-        (!earlier.same(&self.sources)).then(|| {
-            Rebase(
-                earlier
-                    .0
-                    .iter()
-                    .map(|identity| self.ids.get(identity).copied())
-                    .collect(),
-            )
-        })
+    /// `None` when they are the same ids. Each earlier compile's is made
+    /// once and shared by every kept result it gave.
+    pub(super) fn rebase(&self, earlier: &Sources) -> Option<Arc<Rebase>> {
+        if earlier.same(&self.sources) {
+            return None;
+        }
+        let mut rebases = self.rebases.borrow_mut();
+        if let Some((_, rebase)) = rebases.iter().find(|(sources, _)| sources.same(earlier)) {
+            return Some(Arc::clone(rebase));
+        }
+        let rebase = Arc::new(Rebase(
+            earlier
+                .0
+                .iter()
+                .map(|identity| self.ids.get(identity).copied())
+                .collect(),
+        ));
+        rebases.push((earlier.clone(), Arc::clone(&rebase)));
+        Some(rebase)
     }
 }
 
