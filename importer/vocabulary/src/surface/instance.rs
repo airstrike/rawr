@@ -164,7 +164,7 @@ pub struct ScriptImpl {
     lifetimes: u32,
     /// Those lifetime arguments by name, as the impl writes them (`'de`),
     /// which a generic function's bounds may name (#593).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     lifetime_names: Box<[Box<str>]>,
 }
 
@@ -179,18 +179,18 @@ pub struct ScriptImplFunction {
     /// The method's own type parameters native code fills (#593), each an
     /// opaque type in `inputs` and `output`
     /// (`surface::opaque::parameter_path`).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     generics: Box<[ImplGeneric]>,
     /// The input, by position after `self`, that is the trait method's
     /// `&mut fmt::Formatter`, as `Display::fmt` and serde's `expecting`
     /// take: the script writes Rawr's string, which is written into the
     /// formatter after the call, and the output is `fmt::Result`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     formatter: Option<u32>,
     /// The inputs, by position after `self`, the output borrows as long as
     /// it borrows the `&mut self` receiver, as iced's `overlay<'b>(&'b mut
     /// self, tree: &'b mut Tree, ..)` takes its tree (#2698).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     kept: Box<[u32]>,
 }
 

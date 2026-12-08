@@ -148,7 +148,7 @@ pub struct Identity {
     slots: Box<[super::instance::Slot]>,
     /// The script's impls that cross with the instance's script types
     /// (D594).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     impls: Box<[super::instance::ScriptImpl]>,
     hook: Option<Hook>,
     #[serde(with = "crate::hex")]

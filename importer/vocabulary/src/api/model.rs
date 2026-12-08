@@ -85,7 +85,7 @@ pub struct Definition {
     origin: Origin,
     /// The names of a struct, enum or union's public inherent items, which
     /// a level that read none of them still knows (D1127.2).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     inherent: Box<[Box<str>]>,
 }
 
@@ -178,17 +178,17 @@ pub enum Kind {
         associated: Box<[identity::Definition]>,
         /// The associated functions with a default body, which an impl
         /// may leave to the trait.
-        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        #[serde(default, skip_serializing_if = "crate::written::empty")]
         provided: Box<[identity::Definition]>,
         /// Type, lifetime, const, bound, and where-clause evidence.
         generics: Generics,
         /// A sysroot trait's path through public modules, as rustc prints
         /// it: `core::ops::Add` of `core::ops::arith::Add`.
-        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        #[serde(default, skip_serializing_if = "crate::written::empty")]
         visible_path: Box<[Box<str>]>,
         /// Each trait rustc elaborates as its supertrait, through the
         /// supertraits' own, by its path as rustc prints it.
-        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        #[serde(default, skip_serializing_if = "crate::written::empty")]
         elaborated: Box<[Box<str>]>,
     },
     /// An associated type declaration or definition.
@@ -206,7 +206,7 @@ pub enum Kind {
         compiler_kind: Box<str>,
         /// A sysroot trait's path through public modules, as rustc prints
         /// it: `core::convert::From`. Empty for anything else.
-        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        #[serde(default, skip_serializing_if = "crate::written::empty")]
         visible_path: Box<[Box<str>]>,
     },
     /// A `macro_rules!` macro, which Rawr expands from its source.
@@ -288,11 +288,11 @@ pub struct FieldSet {
     non_exhaustive: bool,
     /// A struct's layout, as rustc gives it without generics but
     /// lifetimes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     layout: Option<Layout>,
     /// A struct whose tail is unsized at any arguments, as bytes'
     /// `UninitSlice([MaybeUninit<u8>])`: no value of it is held by itself.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     unsized_tail: bool,
 }
 
@@ -329,7 +329,7 @@ pub struct Signature {
     inputs: Box<[Type]>,
     output: Type,
     /// A borrowing method's guard output, as rustc reads it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     guard: Option<Guard>,
 }
 
@@ -425,13 +425,13 @@ pub struct Parameter {
     /// bivariant) in it, as rustc's variance says, so its value at
     /// `'static` is one at any shorter lifetime. False for other owners
     /// and parameters.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     covariant: bool,
     /// Whether a field's boxed callable of the struct or enum that declares
     /// this type parameter gives it, as `view: Box<dyn Fn(&D) -> W>` of
     /// iced's `Lazy<'a, W, D>` gives `W`. False for other owners and
     /// parameters.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     given: bool,
 }
 

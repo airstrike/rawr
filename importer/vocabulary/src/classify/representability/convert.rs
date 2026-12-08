@@ -143,6 +143,12 @@ impl Holder {
     pub const fn is_proxy(&self) -> bool {
         matches!(self, Self::Proxy)
     }
+
+    /// Whether the write under way leaves out this holder, a proxy
+    /// (`crate::written`).
+    fn left_out(&self) -> bool {
+        self.is_proxy() && crate::written::leaves_out()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -167,7 +173,7 @@ pub enum Type {
     Sequence {
         element: Box<Type>,
         owned: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "crate::written::none")]
         length: Option<u32>,
     },
     /// Rust's array `[T; N]` of the item's const parameter `N` (its
@@ -210,7 +216,7 @@ pub enum Type {
     Script {
         path: Box<str>,
         arguments: Box<[Type]>,
-        #[serde(default, skip_serializing_if = "Holder::is_proxy")]
+        #[serde(default, skip_serializing_if = "Holder::left_out")]
         holder: Holder,
     },
     /// A type parameter no script value fixes, as iced's `Theme` and

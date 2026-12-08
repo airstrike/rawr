@@ -290,7 +290,7 @@ impl Replay {
         if edits.is_empty() || outside.reads.iter().any(|read| matches!(read, Read::Place)) {
             return None;
         }
-        let bytes = rmp_serde::to_vec(was).ok()?;
+        let bytes = rawr_import_vocabulary::written::whole(|| rmp_serde::to_vec(was)).ok()?;
         let (moved, outside) = crate::disk::Disk::in_memory(engine, carrier, || {
             position::edited(first..=last, &edits, || {
                 rmp_serde::from_slice::<Found>(&bytes).ok()

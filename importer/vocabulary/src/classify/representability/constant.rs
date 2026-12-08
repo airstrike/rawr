@@ -11,7 +11,7 @@ pub struct Plan {
     /// A `static` of a crate value, as a page's `pub static META: Meta`:
     /// read where it is, as a place that lives as long as the program
     /// (#1442), never copied.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     lasting: bool,
 }
 

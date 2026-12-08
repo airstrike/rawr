@@ -25,7 +25,7 @@ pub struct Export {
     span: model::Span,
     /// A re-exported enum variant, as `pub use Alignment::Center;`: the
     /// variant's name, and `target` is its enum.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     variant: Option<Box<str>>,
 }
 

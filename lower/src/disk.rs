@@ -44,6 +44,7 @@
 //! declarations' (#2698).
 
 use super::interface::{Lookup, Lookups};
+use rawr_import_vocabulary::written;
 use rawr_runtime::stored::Known;
 use rawr_runtime::Engine;
 use sha2::{Digest as _, Sha256};
@@ -177,7 +178,7 @@ impl Disk {
             let mut bytes = Vec::from(MAGIC.as_slice());
             bytes.extend_from_slice(&stamp);
             bytes.extend_from_slice(&key);
-            if rmp_serde::encode::write(&mut bytes, &*list).is_ok() {
+            if written::whole(|| rmp_serde::encode::write(&mut bytes, &*list)).is_ok() {
                 Encoded(Some(bytes)).write(&directory, &path);
             }
         }));
@@ -370,7 +371,7 @@ impl Disk {
             engine.host_registry().facades(),
             carrier,
         )
-        .within(read)
+        .within(|| written::whole(read))
     }
 
     fn path(&self, entry: Entry<'_>) -> PathBuf {
@@ -516,7 +517,10 @@ fn encoded<T: serde::Serialize>(
     let mut bytes = Vec::from(MAGIC.as_slice());
     bytes.extend_from_slice(stamp);
     bytes.extend_from_slice(key);
-    let encoded = known.within(|| rmp_serde::encode::write(&mut bytes, value));
+    // Each field written, as a file reads its fields back by position: a
+    // field of the importer's vocabulary holding nothing is otherwise left
+    // out, and the fields after it read in its place (#2698).
+    let encoded = known.within(|| written::whole(|| rmp_serde::encode::write(&mut bytes, value)));
     Encoded(encoded.ok().map(|()| bytes))
 }
 
@@ -623,6 +627,48 @@ mod tests {
             .filter(|file| file.path().to_string_lossy().ends_with(".partial"))
             .count();
         assert_eq!(left, 0, "each partial file is renamed over its file");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A kept part naming a crate's trait object that binds no associated
+    /// type and no program callable, as iced's `Element` boxes a `dyn
+    /// Widget` in the joined `Container`'s part, reads back from its file,
+    /// which a later runner reuses. A file that left the object's empty
+    /// fields out, as rawr wrote it before, is a miss, never another value
+    /// (#2698).
+    #[test]
+    fn a_kept_trait_object_that_binds_nothing_reads_back() {
+        use rawr_import_vocabulary::classify::representability::convert::Type;
+        use rawr_import_vocabulary::classify::representability::object::Object;
+        let engine = Engine::new();
+        let directory =
+            std::env::temp_dir().join(format!("rawr-disk-object-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut disk = Disk::new(directory.clone(), "a build");
+        let entry = Entry {
+            identity: "widget/src/container.rs#Container",
+            kind: Kind::Part(crate::kept::Part::Bodies),
+            key: &[5; 32],
+        };
+        let kept = vec![Type::Object(Box::new(Object::new(
+            rawr_identity::object::Pointer::Boxed,
+            rawr_identity::Definition::authenticated([7; 32]),
+            Box::new([Type::Unit]),
+            Vec::new(),
+        )))];
+        disk.write(&engine, entry, &kept);
+        let mut later = Disk::new(directory.clone(), "a build");
+        assert_eq!(later.read::<Vec<Type>>(&engine, entry), Some(kept.clone()));
+        let mut left_out = Vec::from(super::MAGIC.as_slice());
+        left_out.extend_from_slice(&disk.stamp);
+        left_out.extend_from_slice(entry.key);
+        rmp_serde::encode::write(&mut left_out, &kept).unwrap();
+        std::fs::write(disk.path(entry), left_out).unwrap();
+        assert_eq!(
+            later.read::<Vec<Type>>(&engine, entry),
+            None,
+            "the fields after one left out don't read in its place"
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

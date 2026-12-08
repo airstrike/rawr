@@ -46,14 +46,14 @@ pub struct Object {
     principal: rawr_identity::Definition,
     arguments: Box<[Type]>,
     /// The associated types it binds, by name (D1142.4).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     bindings: Box<[Binding]>,
     auto: Box<[Auto]>,
     /// What a program's function or closure fills the trait with, when the
     /// crate implements it for every callable of one signature, as iced's
     /// `impl<T: Fn(Input, &Theme) -> Style> Highlighter<Input, Theme> for
     /// T` (#1981).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     call: Option<Box<Call>>,
 }
 
@@ -73,7 +73,7 @@ pub struct Method {
     /// the output names it, as iced's `overlay<'b>(&'b mut self, tree:
     /// &'b mut Tree, ..)` takes its tree: the output borrows them as long
     /// as it borrows the receiver.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     kept: Box<[u32]>,
 }
 

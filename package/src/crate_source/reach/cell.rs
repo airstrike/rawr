@@ -174,7 +174,8 @@ impl Cells {
         for package in std::mem::take(&mut self.grown) {
             let file = self.file(crates, package);
             if let Some(cell) = self.cells.get(&package)
-                && let Ok(bytes) = rmp_serde::to_vec(cell)
+                && let Ok(bytes) =
+                    rawr_import_vocabulary::written::whole(|| rmp_serde::to_vec(cell))
             {
                 store::keep(&file, &bytes);
             }

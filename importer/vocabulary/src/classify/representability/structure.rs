@@ -56,63 +56,58 @@ pub struct Plan {
     /// How many lifetime parameters the type declares, before its type
     /// parameters: a value of it may borrow, and lives in a scope frame's
     /// region when it does (D558 tier 1).
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "crate::written::zero")]
     lifetimes: u32,
     /// Whether the type is covariant (or bivariant) in each of its
     /// lifetimes, as rustc's variance says: its value at `'static` is one
     /// at a scope frame region's shorter lifetime.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     covariant: bool,
     /// The positions, among its type parameters, of those a field's boxed
     /// callable gives, as `view: Box<dyn Fn(&D) -> W>` of iced's `Lazy<'a,
     /// W, D>` gives `W`: a script closure gives them at `'static`.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     given: Vec<u32>,
     /// The names of the type's public inherent items, read with its shape
     /// though no level read an item of one (D1127.2).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     inherent: Vec<Box<str>>,
     /// The crate implements `Iterator` for the type: a `for` loop walks it
     /// by its `next` (D558 slice 2).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     iterator: bool,
     /// The `Output` of the crate's `impl Future` for the type, over its own
     /// parameters, as `Result<T, JoinError>` of tokio's `JoinHandle<T>`:
     /// `.await` on a value of it gives that.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     future: Option<super::convert::Type>,
     /// The crate implements `PartialOrd` for the type.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     partial_ord: bool,
     /// The crate implements `Ord` for the type: a value of it keys a
     /// B-tree map or set.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     ord: bool,
     /// The crate implements `std::error::Error` for the type: a value of
     /// it boxes as a `Box<dyn Error>` (#1451).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     error: bool,
     /// The first public field rawr can't hold.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     unsupported: Option<Unsupported>,
     /// rustc's layout of the type, for a cycle of body statics (D865).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     layout: Option<crate::api::model::Layout>,
     /// How many defaulted parameters the alias that names the type
     /// declares and the type names none of, as iced's `canvas::Geometry<
     /// Renderer = crate::Renderer>`: Rust code writes the type with none
     /// or with them all (`classify::dropped_parameters`).
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "crate::written::zero")]
     dropped: u32,
     /// The crate implements `Drop` for the type: no field moves out of a
     /// value of it (E0509).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     drops: bool,
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_zero(value: &u32) -> bool {
-    *value == 0
 }
 
 impl Field {

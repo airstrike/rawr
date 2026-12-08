@@ -301,7 +301,7 @@ impl Templates {
                 cell.rows.entry(place).or_insert(row);
             }
         }
-        if let Ok(bytes) = rmp_serde::to_vec(cell) {
+        if let Ok(bytes) = rawr_import_vocabulary::written::whole(|| rmp_serde::to_vec(cell)) {
             keep(&file, &bytes);
         }
     }

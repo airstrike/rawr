@@ -28,7 +28,7 @@ pub struct Item {
     /// iced's `ThemeFn` is implemented for `Theme`: a value of a type that
     /// implements it fills the parameter, as `.theme(Theme::Dark)` does.
     /// A call with no script closure or function there takes this form.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     values: Option<Box<Item>>,
 }
 
@@ -51,7 +51,7 @@ pub struct Call {
     /// The parameter stands for a function pointer input, as `produce(f:
     /// fn() -> i64)` takes: only a function item coerces to it, so only a
     /// script function's own slot fills it, never a closure Rawr makes.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     pointer: bool,
 }
 

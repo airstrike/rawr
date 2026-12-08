@@ -18,19 +18,19 @@ pub struct Parameter {
     /// An argument's `impl Trait` other than a callable, as Freya's
     /// `width(impl Into<Size>)` takes: its name is [`argument_impl_name`],
     /// the call's argument fills it, and no turbofish names it (E0632).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     argument_impl: bool,
     /// A `&str` fills it only at `'static`, as rustc requires of a literal
     /// passed to iced's `title(impl Title<State>)`, which iced implements
     /// for `&'static str`: by its `T: 'static` bound, or because its
     /// trait's impl for a string reference is at `'static`. The string
     /// lives for the program, as a literal does.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     static_str: bool,
     /// How rustc spells a parameter Rawr names for it, as `impl Into<Size>`
     /// or `<S as Future>::Output`: what a message shows, where `name` is
     /// what a signature declares.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     shown: Option<Box<str>>,
 }
 
@@ -169,100 +169,100 @@ pub struct Signature {
     output: super::convert::Type,
     /// What its bounds tie between its type parameters, as rustc's trait
     /// selection reads them.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     relations: Box<[Relation]>,
     /// A method whose Rust output is a borrow guard: `output` is the type
     /// the guard dereferences to, which each call reaches only while the
     /// guard lives inside it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     guard: Option<Guard>,
     /// A method with a `guard` whose Rust output is the reference it lends
     /// from its receiver, `&T`, rather than a guard type that dereferences
     /// to `T`, as `RefCell::borrow`'s `Ref` does: a receiver that lives as
     /// long as the runner lends its `&T` for as long.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     lent_output: bool,
     /// An item whose output borrows what the call takes, which it runs in
     /// a native scope frame (D558 tier 1).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     scope: Option<Scope>,
     /// The receiver's type, for a method of an impl that fixes its type's
     /// arguments, as quick-xml's `Reader::read_event` in `impl<'a>
     /// Reader<&'a [u8]>`: the instance the bridge reaches it at.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     instance: Option<super::convert::Type>,
     /// The trait a method of a trait impl is called through, at the impl's
     /// arguments, when the impl has parameters its type doesn't name, as
     /// `Renderer` of `impl<.., Renderer> Widget<Message, Theme, Renderer>
     /// for Button<..>`: the method's own type can't fix them, and the trait
     /// path names them, as `<_ as Widget<Part>>::map` does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     through: Option<super::convert::Type>,
     /// The std path of `through`'s trait, as `core::convert::From`, when
     /// std declares it: no facade names it, and half's `bf16` has `From::
     /// from` beside num-traits' `NumCast::from` (#2698).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     through_std: Option<Box<str>>,
     /// The inputs, by position, taken by value at a type whose arguments
     /// name `'static`, as futures' `spawn_obj(FutureObj<'static, ()>)`:
     /// only a value that lives as long as the runner fills it, never one of
     /// a scope frame's region.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     lasting: Box<[u32]>,
     /// The associated types each opaque `impl Trait` type the output names
     /// binds, as `application(..)`'s `impl Program<State = S, Message =
     /// M>` binds `State` and `Message`: each is one of the opaque type's
     /// arguments, after the ones it captures.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     opaques: Box<[Opaque]>,
     /// The inputs, by position, whose borrows the output keeps for as long
     /// as it lives, as `view<'a>(items: &'a [Item]) -> impl Show + 'a`
     /// keeps `items`: a shared reference to crate values at a lifetime the
     /// output names.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     lends: Box<[u32]>,
     /// The inputs, by position, written as a shared reference at
     /// `'static`, as `State::new(blocks: &'static [Block])` takes one: only
     /// a value that lives as long as the runner fills it.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     statics: Box<[u32]>,
     /// The inputs, by position, that borrow a crate value at lifetime
     /// arguments the call picks, as tracing-core's `Event::dispatch(..,
     /// fields: &ValueSet<'_>)` takes one: a value a scope frame's region
     /// holds fills it there (#1591), where one at `'static`, as
     /// `&Metadata<'static>`, takes only the arena's.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     regional: Box<[u32]>,
     /// The inputs, by position, each a `&mut` of a value that keeps the
     /// receiver borrowed for as long as it lives, as `draw<'a>(&'a self,
     /// pass: &mut RenderPass<'a>)` takes `pass`: the receiver stays shared
     /// while that value lives.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     keep_receiver: Box<[u32]>,
     /// A `&self` method's opaque output captures the receiver's lifetime,
     /// as `Controls::view(&self) -> impl Widget<..>` does under edition
     /// 2024's rules, or with `+ '_` or `use<'_>`: the output keeps the
     /// receiver borrowed for as long as it lives.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     lends_receiver: bool,
     /// A method's receiver is `&'static self`: only a static fills it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     lasting_receiver: bool,
     /// A method that borrows its receiver gives a future that holds none
     /// of the call's borrows, as wgpu's `request_device(&self, ..) -> impl
     /// Future<..>` does: the call makes the future, as a free function's.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     detached_future: bool,
     /// A function that changes its first input in place, as a crate's
     /// `impl AddAssign<Turn> for f32` changes its `&mut self`: the call
     /// takes the number by value, lends the impl's function a `&mut` of
     /// it, and gives it back changed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     assigns: bool,
     /// A method whose receiver is `self: Pin<&mut Self>`, as
     /// `Future::poll`'s is: the call lends the receiver `&mut` where its
     /// slot holds it, pinned there, since a lease doesn't move it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     pinned_receiver: bool,
 }
 
@@ -277,12 +277,12 @@ pub struct Opaque {
     /// `Self`, as `Show` of `impl Show + 'a`: what the proxy a value of it
     /// is held through bounds, where it borrows what its call takes (#846,
     /// #849).
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     traits: Box<[super::convert::Type]>,
     /// How the value held through the proxy implements its one trait and
     /// each of the trait's supertraits, by calling the methods of the value
     /// inside (#856), as a crate call that takes the value by value needs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     forwards: Option<Forwarding>,
 }
 
@@ -313,10 +313,10 @@ pub struct Outputs {
     /// the trait is object safe and the runner can write each: a program's
     /// value of any type crosses as the trait's one stand-in, which calls
     /// the value's impl through them (#2698).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     object: Option<Box<[super::object::Method]>>,
     /// The supertraits whose vtables the stand-in implements too.
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     supertraits: Box<[super::object::Supertrait]>,
 }
 
@@ -389,7 +389,7 @@ pub struct Implemented {
     /// The crate implements it for every type its bounds admit, as
     /// iced_widget's `Widget` is for every `core::Widget`: the value has it
     /// by that impl, and none of its methods is forwarded.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     blanket: bool,
 }
 
@@ -662,25 +662,25 @@ pub struct Relation {
     /// `Column<W>` has its own `W: Widget<M, T, R>`.
     #[serde(
         default,
-        skip_serializing_if = "Option::is_none",
+        skip_serializing_if = "crate::written::none",
         with = "crate::hex::option"
     )]
     trait_identity: Option<[u8; 32]>,
     /// The associated type a projection's synthetic parameter stands for,
     /// as `P::State` of iced's `Application<P>::subscription`: an opaque
     /// type that fills `P` gives it from its own bound (`State = S`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     associated: Option<Associated>,
     /// The bound's trait by its std path, as `core::convert::AsRef`, when
     /// std declares it: std's impls, which no crate's graph lists, are
     /// its cases, as `impl<T> AsRef<[T]> for Vec<T>` gives `L` of
     /// `impl AsRef<[Span<'a, L>]>` from a `Vec<Span<'static, ()>>`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     std_trait: Option<Box<str>>,
     /// Whether the cases are every impl of the trait for the bound's
     /// arguments: none was left out for a generic source or a type Rawr
     /// can't name, so an argument no case takes is rustc's E0277.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
     exhaustive: bool,
 }
 
@@ -722,7 +722,7 @@ impl Associated {
 pub struct Case {
     this: super::convert::Type,
     arguments: Box<[super::convert::Type]>,
-    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
     projections: Box<[Projection]>,
 }
 
@@ -740,7 +740,7 @@ pub struct Projection {
     /// `ty` gives it from its own bound, as an impl that forwards it to
     /// its parameter's, `type Out = S::Out`, reads it (`projection_
     /// relations`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::written::none")]
     associated: Option<Associated>,
 }
 
