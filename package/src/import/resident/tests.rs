@@ -3422,3 +3422,63 @@ fn a_save_after_a_join_starts_with_the_joined_piece_and_replays_a_body_edit() {
         "a same-length body edit replays the second save's reveal"
     );
 }
+
+/// A from-source body's call of a generic inherent member of a resident
+/// type the build holds where its crate's root re-exports it from a
+/// private module, as iced_core holds `Size` at its root through `pub use
+/// size::Size;` while a from-source `layout` calls `Size::expand`
+/// (#2698): the member's signature names its own type, which the build
+/// holds, so its piece declares the member over the native type and never
+/// the type again (D1156.1), and the call lowers to it in one compile.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_member_naming_its_resident_type_re_exported_from_a_private_module_joins_as_a_piece() {
+    let growing = transitive_tree("tree-private", false);
+    for (path, text) in [
+        ("deep/src/lib.rs", "mod cells;\npub use cells::{Tree, tree};\n"),
+        (
+            "deep/src/cells.rs",
+            "pub struct Tree;\n\
+             impl Tree {\n    pub fn adopt<T>(&mut self, value: T, _beside: &Tree) -> T { value }\n}\n\
+             pub fn tree() -> Tree { Tree }\n",
+        ),
+        (
+            "parts/src/shapes.rs",
+            "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n\
+             pub fn relay<T>(value: T) -> T {\n    let mut tree = deep::tree();\n    \
+             let beside = deep::tree();\n    tree.adopt(value, &beside)\n}\n",
+        ),
+    ] {
+        std::fs::write(growing.root.join(path), text).unwrap();
+    }
+    let engine = || {
+        use rawr_runtime::host::{facade, item, signature, type_ref};
+        let mut engine = Growing::engine();
+        let mut deep =
+            facade::Builder::new("__rawr_source_deep", facade::Abi::new(1).unwrap()).unwrap();
+        deep.module(rawr_runtime::naming::REGISTRY).unwrap();
+        struct Tree;
+        deep.type_::<Tree>("Tree", &[], &[]).unwrap();
+        deep.inherent("Tree", &["adopt"]);
+        let mut make = signature::Builder::new();
+        make.output(type_ref::Type::registered("Tree").unwrap());
+        deep.item(item::Definition::function("tree", make.finish()).unwrap())
+            .unwrap();
+        engine.register_host_facade(deep.finish().unwrap()).unwrap();
+        engine
+    };
+    let owner = || {
+        Owner::new(
+            engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1187.3)");
+    assert!(
+        program.contains("::__rawr_member__Tree__adopt"),
+        "`adopt` joins as a piece over the native `Tree`: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}

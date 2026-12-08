@@ -401,3 +401,81 @@ fn a_runner_built_from_the_checks_plan_reaches_its_verdicts() {
     assert_eq!(ran, checked);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A member of an inherent impl of a type its crate's root re-exports from
+/// a private module, as iced_core's `pub use size::Size;` (#2698): the
+/// build holds `Size::align` where it holds `Size`, at the root, so a
+/// from-source body's call of it stays native and never asks for a piece,
+/// whose body would build a native `Vector` from source. A member the
+/// build holds nowhere still runs from source.
+#[test]
+fn a_member_the_build_holds_where_its_owner_is_re_exported_is_no_piece() {
+    use rawr_runtime::host::{facade, item, signature, type_ref};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-held-member-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let main = "fn main() {}\n";
+    for (path, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ndeep = { path = \"deep\" }\n\n[workspace]\n",
+        ),
+        ("src/main.rs", main),
+        (
+            "deep/Cargo.toml",
+            "[package]\nname = \"deep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("deep/src/lib.rs", "mod cells;\npub use cells::Tree;\n"),
+        (
+            "deep/src/cells.rs",
+            "pub struct Tree;\n\
+             impl Tree {\n    pub fn adopt<T>(&self, value: T) -> T { value }\n    \
+             pub fn graft<T>(&self, value: T) -> T { value }\n}\n",
+        ),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let program = Program {
+        manifest: root.join("Cargo.toml"),
+        modules: vec![(Vec::new(), root.join("src/main.rs"), Rc::from(main))],
+    };
+    let mut engine = rawr_runtime::Engine::new();
+    let mut deep = facade::Builder::new("deep", facade::Abi::new(1).unwrap()).unwrap();
+    deep.module(rawr_runtime::naming::REGISTRY).unwrap();
+    struct Tree;
+    deep.type_::<Tree>("Tree", &[], &[]).unwrap();
+    deep.inherent("Tree", &["adopt", "graft"]);
+    let mut adopt = signature::Builder::new();
+    adopt.type_parameter("T", &[]).unwrap();
+    adopt.parameter(type_ref::Type::parameter("T").unwrap());
+    adopt.output(type_ref::Type::parameter("T").unwrap());
+    deep.item(
+        item::Definition::method(
+            "Tree::adopt",
+            rawr_runtime::receiver::Mode::Shared,
+            adopt.finish(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    engine.register_host_facade(deep.finish().unwrap()).unwrap();
+    let store = || None;
+    let boundary = super::Boundary::new(&program, &store, Coverage::Unheld, engine.host_registry());
+    let declared = |path: &str| rawr_lower::Sourcing::declared(&boundary, path);
+    assert_eq!(
+        declared("deep::Tree::adopt"),
+        None,
+        "the build holds `adopt` at `deep::Tree::adopt`"
+    );
+    assert!(
+        declared("deep::Tree::graft").is_some(),
+        "the build holds `graft` nowhere, so it runs from source"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

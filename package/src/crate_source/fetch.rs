@@ -192,6 +192,42 @@ impl Configuration {
         }))
     }
 
+    /// The program's path to the type `name` of the crate module of
+    /// `fetched`, which the program names at `path`, at that module and at
+    /// each of its ancestors that names the same type: each place a
+    /// running build may hold it, as iced_core's root holds `Size` through
+    /// `pub use size::Size;` where its own module `size` is private
+    /// (D1156.1). An ancestor with no program module of its own, as a
+    /// crate's root, is the module's program path with a segment left out
+    /// for each step up.
+    pub(crate) fn type_paths(&self, fetched: &Fetched, path: &[String], name: &str) -> Vec<String> {
+        let name = [name.to_owned()];
+        let module = fetched.module;
+        let Some(Resolved::Item(ty)) = self.crates.resolve(module, &name, Namespace::Type) else {
+            return Vec::new();
+        };
+        let own = self.program_module(fetched, path);
+        let mut paths = Vec::new();
+        let mut at = Some(module);
+        let mut up = 0;
+        while let Some(ancestor) = at {
+            let same = matches!(
+                self.crates.resolve(ancestor, &name, Namespace::Type),
+                Some(Resolved::Item(item)) if item == ty
+            );
+            let program = self.program_module_of(ancestor).or_else(|| {
+                let kept = own.path().len().checked_sub(up).filter(|kept| *kept > 0)?;
+                Some(ProgramModule(own.path()[..kept].into()))
+            });
+            if same && let Some(program) = program {
+                paths.push(program.item(&name[0]));
+            }
+            at = self.crates.parent(ancestor);
+            up += 1;
+        }
+        paths
+    }
+
     /// The index the items are found in.
     pub(crate) fn crates(&self) -> &Crates {
         &self.crates

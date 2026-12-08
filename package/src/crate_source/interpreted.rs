@@ -501,6 +501,7 @@ impl<'a> Boundary<'a> {
             return None;
         }
         let text = configuration.module_text(&item)?;
+        let held = Held::new(program_module.path(), self.registry);
         let closure = Closure::of(&text, Root::Type(name), |sibling| {
             let at = program_module.item(sibling.name);
             match sibling.kind {
@@ -509,8 +510,14 @@ impl<'a> Boundary<'a> {
                         && !declares_function(program, &declaring, sibling.name)
                 }
                 Sibling::Type => {
-                    !resident_type(&at, self.registry)
-                        && !declares_type(program, &declaring, sibling.name)
+                    !held.type_(sibling.name, || {
+                        resident_type(&at, self.registry)
+                            .then_some(None)
+                            .or_else(|| {
+                                self.resident(configuration, (&item, &path), sibling.name)
+                                    .map(Some)
+                            })
+                    }) && !declares_type(program, &declaring, sibling.name)
                 }
             }
         });
@@ -538,10 +545,61 @@ impl<'a> Boundary<'a> {
                     .map(|segment| segment.as_str().into())
                     .collect(),
                 identity: format!("{}#{}", item.file.display(), name),
-                text: piece(&text, program_module.path(), &declares),
+                text: held.piece(&text, program_module.path(), &declares),
             },
             Some(path.join("::").into()),
         )
+    }
+
+    /// Where the build holds the type `name` of the crate module of `item`,
+    /// which the program names at `path`, natively, at that module or
+    /// where an ancestor re-exports it (`Configuration::type_paths`):
+    /// resident, so a piece never declares it again (D1156.1).
+    fn resident(
+        &self,
+        configuration: &Configuration,
+        (item, path): (&Fetched, &[String]),
+        name: &str,
+    ) -> Option<String> {
+        configuration
+            .type_paths(item, path, name)
+            .into_iter()
+            .find(|at| resident_type(at, self.registry))
+    }
+
+    /// Whether the build holds `item`, a member of an inherent impl the
+    /// program names at `path`, where an ancestor of its owner's module
+    /// re-exports the owner (`Configuration::type_paths`), as iced_core's
+    /// root holds `Size::align` where a from-source body names it through
+    /// the private module `size`: its call is native, never a piece
+    /// (D1156.1).
+    fn held_member(&self, item: &Fetched, path: &[String]) -> bool {
+        if item.impl_.is_none() {
+            return false;
+        }
+        let Some((member, owner_path)) = path.split_last() else {
+            return false;
+        };
+        let (Some(configuration), Some(owner_name)) = (self.configuration(), owner_path.last())
+        else {
+            return false;
+        };
+        let Some(owner) = configuration.item(owner_path, Namespace::Type) else {
+            return false;
+        };
+        let held = configuration
+            .type_paths(&owner, owner_path, owner_name)
+            .into_iter()
+            .find(|at| holds_value(&format!("{at}::{member}"), self.registry));
+        if let Some(at) = &held
+            && rawr_resolve::miss::verbose()
+        {
+            eprintln!(
+                "rawr: `{}` is the build's at `{at}::{member}`: its call stays native",
+                path.join("::")
+            );
+        }
+        held.is_some()
     }
 
     /// The crate function or member of an inherent impl `path` names, from
@@ -606,6 +664,9 @@ impl rawr_lower::Sourcing for Boundary<'_> {
     fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
         let path = path.split("::").map(String::from).collect::<Vec<_>>();
         let item = self.source_item(&path, Namespace::Value)?;
+        if self.held_member(&item, &path) {
+            return None;
+        }
         self.declaration(&item, &path)
     }
 
@@ -747,6 +808,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // program's once the compile's load opened it, as a first use found
         // from its signatures opens it (`first_used_types`, D1187.5).
         let declaring = program_module.name();
+        let held = Held::new(program_module.path(), self.registry);
         let needs = |name: &str, kind: Sibling| {
             let at = program_module.item(name);
             match kind {
@@ -755,7 +817,13 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                         && !declares_function(program, &declaring, name)
                 }
                 Sibling::Type => {
-                    !resident_type(&at, self.registry) && !declares_type(program, &declaring, name)
+                    !held.type_(name, || {
+                        resident_type(&at, self.registry)
+                            .then_some(None)
+                            .or_else(|| {
+                                self.resident(configuration, (&item, &path), name).map(Some)
+                            })
+                    }) && !declares_type(program, &declaring, name)
                 }
             }
         };
@@ -803,18 +871,20 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 closure.functions.iter().map(String::as_str),
             );
         }
+        // A type of the module the build holds nowhere is no piece's: the
+        // use stays as the round found it (D1187.5).
         if let Some(name) = closure.types.first() {
             if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                 eprintln!(
                     "rawr: `{}` names `{name}`, a type of its module the running build \
-                     doesn't hold, which no piece declares: a round opens its module",
+                     holds nowhere, which no piece declares: it joins no piece",
                     path.join("::")
                 );
             }
             return None;
         }
         let functions = closure.functions.iter().map(String::as_str).collect();
-        let mut piece = piece(&text, program_module.path(), &functions);
+        let mut piece = held.piece(&text, program_module.path(), &functions);
         if let Some(member) = member {
             piece.push('\n');
             piece.push_str(&member.function);
@@ -837,23 +907,73 @@ impl rawr_lower::Sourcing for Boundary<'_> {
     }
 }
 
-/// The piece of the crate module at `module` that declares its functions
-/// `declares` (D1186.3, D1187.3): its file `text` with only those, its
-/// `use` items and its macros at their places, and the glob of the crate
-/// module after them, as a module opened for those items alone holds them
-/// in a runner, which binds no concrete item.
-fn piece(text: &str, module: &[ImmutableString], declares: &BTreeSet<&str>) -> String {
-    super::generic::text(
-        text,
-        Some(module),
-        None,
-        super::generic::Bindings::Left,
-        &[],
-        &|asked| matches!(asked, super::generic::Asked::Item(item) if declares.contains(item)),
-        &|_| false,
-        &super::bound::Instances::new(),
-    )
-    .0
+/// What the running build holds of a piece's crate module (D1156.1):
+/// whether it holds the module, whose glob the piece ends with, and each
+/// type of the module a body of the piece names that it holds only where
+/// an ancestor re-exports it, as iced_core's root holds `Size` through
+/// `pub use size::Size;` where its own module `size` is private, by the
+/// path it holds it at.
+struct Held {
+    module: bool,
+    types: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+}
+
+impl Held {
+    /// What `registry`, the build's, holds of the crate module whose
+    /// program path is `module`.
+    fn new(module: &[ImmutableString], registry: &rawr_runtime::host::Registry) -> Self {
+        let path = module
+            .iter()
+            .map(ImmutableString::as_str)
+            .collect::<Vec<_>>()
+            .join("::");
+        Self {
+            module: matches!(
+                registry.entry(&path),
+                Some(rawr_runtime::host::Entry::Module | rawr_runtime::host::Entry::ModuleItem(_))
+            ),
+            types: std::cell::RefCell::default(),
+        }
+    }
+
+    /// Whether the build holds the type `name` of the module, by `held`:
+    /// `Some(None)` at the module, `Some(Some(path))` only at `path`, where
+    /// an ancestor re-exports it, which the piece then imports it from.
+    fn type_(&self, name: &str, held: impl FnOnce() -> Option<Option<String>>) -> bool {
+        match held() {
+            Some(Some(path)) => {
+                self.types.borrow_mut().insert(name.to_owned(), path);
+                true
+            }
+            Some(None) => true,
+            None => false,
+        }
+    }
+
+    /// The piece of the crate module at `module` that declares its items
+    /// `declares` (D1186.3, D1187.3): its file `text` with only those, its
+    /// `use` items and its macros at their places, then the glob of the
+    /// crate module where the build holds it, as a module opened for those
+    /// items alone holds them in a runner, which binds no concrete item,
+    /// and an import of each type of the module it names that the build
+    /// holds where an ancestor re-exports it.
+    fn piece(&self, text: &str, module: &[ImmutableString], declares: &BTreeSet<&str>) -> String {
+        let mut piece = super::generic::text(
+            text,
+            self.module.then_some(module),
+            None,
+            super::generic::Bindings::Left,
+            &[],
+            &|asked| matches!(asked, super::generic::Asked::Item(item) if declares.contains(item)),
+            &|_| false,
+            &super::bound::Instances::new(),
+        )
+        .0;
+        for path in self.types.borrow().values() {
+            piece.push_str(&format!("use {path};\n"));
+        }
+        piece
+    }
 }
 
 /// What a piece of a crate module declares for one of its functions
