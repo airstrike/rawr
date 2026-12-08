@@ -200,7 +200,7 @@ impl Program {
 /// capabilities its item in `items` gives. When the pass `went_past` a
 /// unit, a type of that unit has no item, and has no definition either:
 /// the pass fails with the unit's failure.
-fn finish_definitions(
+pub(super) fn finish_definitions(
     declarations: Vec<type_def::Declaration>,
     items: &[item::Shell],
     host: &rawr_runtime::host::Registry,

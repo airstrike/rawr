@@ -67,3 +67,202 @@ fn a_function_whose_key_the_program_holds_is_refused() {
     assert!(appended.append(vec![Fragment::of(again)]).is_err());
     assert_eq!(appended.item_count(), 1);
 }
+
+/// The impls of `program` for its type named `owner`, as its resolution
+/// left them.
+fn impls_of(program: &Program, owner: &str) -> Vec<Shell> {
+    program
+        .items()
+        .iter()
+        .filter(|shell| {
+            matches!(&shell.kind, Kind::Impl(implementation)
+                if matches!(&implementation.owner, rawr_runtime::resolved::Type::Path(path)
+                    if path.name.as_str() == owner))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The declaration of `program`'s type named `name`, as its resolution
+/// declared it.
+fn declaration(program: &Program, name: &str) -> rawr_runtime::type_def::Declaration {
+    let definition = program
+        .types
+        .iter()
+        .find(|definition| definition.name() == name)
+        .unwrap();
+    rawr_runtime::type_def::Declaration::new(
+        definition.id(),
+        definition.item(),
+        definition.key().clone(),
+        definition.name().into(),
+        rawr_runtime::Span::NONE,
+        definition.kind(),
+    )
+}
+
+/// The piece of `program`'s type `name` and its impls, with `functions`,
+/// admitted into `appended` as a piece's batch (D1186 (d)).
+fn admit_type(
+    appended: &mut Program,
+    program: &Program,
+    name: &str,
+    functions: &[&str],
+) -> Result<Vec<usize>, crate::LocatedError> {
+    let fragments = std::iter::once(unresolved(program, name))
+        .chain(impls_of(program, name))
+        .chain(
+            functions
+                .iter()
+                .map(|function| unresolved(program, function)),
+        )
+        .map(Fragment::of)
+        .collect();
+    appended.admit(
+        fragments,
+        Some(super::Admitting {
+            source: rawr_runtime::program::source::Id::ROOT,
+            declarations: vec![declaration(program, name)],
+            host: &host::Registry::new(),
+        }),
+    )
+}
+
+/// A first-used type joins with its inherent and trait impls in one batch
+/// (D1186 (d)): it is defined, its methods number past the program's, its
+/// impls' functions lower to them, and the program's own methods and
+/// their trait's impl for its type are as they were.
+#[test]
+fn a_type_joins_with_its_impls_and_its_methods_number_past_the_program_s() {
+    let held = "pub trait Show { fn show(&self) -> i64; }\n\
+                pub struct Held;\n\
+                impl Show for Held { fn show(&self) -> i64 { 1 } }\n";
+    let mut appended = program(&format!("{held}pub fn work() -> i64 {{ Held.show() }}"));
+    let methods = appended.methods.clone();
+    let types = appended.types.len();
+    let pieces = program(&format!(
+        "{held}pub struct Kept {{ value: i64 }}\n\
+         impl Kept {{ pub fn get(&self) -> i64 {{ self.value }} }}\n\
+         impl Show for Kept {{ fn show(&self) -> i64 {{ self.get() }} }}\n\
+         pub fn make() -> Kept {{ Kept {{ value: 2 }} }}"
+    ));
+    let at = admit_type(&mut appended, &pieces, "Kept", &["make"])
+        .unwrap_or_else(|error| panic!("the type joins with its impls: {}", error.into_error()));
+    assert_eq!(at.len(), 4, "the struct, its two impls and `make`");
+    assert_eq!(appended.types.len(), types + 1);
+    assert_eq!(
+        &appended.methods[..methods.len()],
+        &methods[..],
+        "the program's methods are as they were"
+    );
+    let added = &appended.methods[methods.len()..];
+    assert_eq!(added.len(), 2, "`get` and `Show::show` of `Kept`");
+    for (offset, method) in added.iter().enumerate() {
+        assert_eq!(method.id().index(), methods.len() + offset);
+        assert!(
+            !methods.iter().any(|held| held.key() == method.key()),
+            "a new method answers no earlier lookup: {:?}",
+            method.key()
+        );
+    }
+    for &index in &at {
+        if let Kind::Impl(implementation) = &appended.items()[index].kind {
+            for function in implementation.functions.iter() {
+                assert!(
+                    matches!(function.body.lowering, Lowering::NominalMethod(id)
+                        if id.index() >= methods.len()),
+                    "an impl's function lowers to its new method"
+                );
+            }
+        }
+    }
+}
+
+/// An impl for a type the program holds would change what its lookups
+/// find, as a new inherent member of `Held` would, so its batch is
+/// refused and publishes nothing (D1187.4).
+#[test]
+fn an_impl_for_a_type_the_program_holds_is_refused() {
+    let held = "pub struct Held;\nimpl Held { pub fn one(&self) -> i64 { 1 } }\n";
+    let mut appended = program(&format!("{held}pub fn work() -> i64 {{ Held.one() }}"));
+    let items = appended.item_count();
+    let types = appended.types.len();
+    let methods = appended.methods.len();
+    let pieces = program(&format!(
+        "{held}pub struct Kept;\nimpl Held {{ pub fn two(&self) -> i64 {{ 2 }} }}\n"
+    ));
+    let fragments = std::iter::once(unresolved(&pieces, "Kept"))
+        .chain(impls_of(&pieces, "Held").into_iter().filter(|shell| {
+            matches!(&shell.kind, Kind::Impl(implementation)
+                    if implementation.functions.iter().any(|function| function.name.text == "two"))
+        }))
+        .map(Fragment::of)
+        .collect();
+    let refused = appended.admit(
+        fragments,
+        Some(super::Admitting {
+            source: rawr_runtime::program::source::Id::ROOT,
+            declarations: vec![declaration(&pieces, "Kept")],
+            host: &host::Registry::new(),
+        }),
+    );
+    let Err(refused) = refused else {
+        panic!("an impl for a held type is refused");
+    };
+    let said = refused.into_error().to_string();
+    assert!(said.contains("an impl for a type"), "{said}");
+    assert_eq!(appended.item_count(), items);
+    assert_eq!(appended.types.len(), types);
+    assert_eq!(appended.methods.len(), methods);
+}
+
+/// A blanket impl would answer every type's lookups, the program's
+/// included, so its batch is refused (D1187.4).
+#[test]
+fn a_blanket_impl_is_refused() {
+    let shown = "pub trait Show { fn show(&self) -> i64; }\n";
+    let mut appended = program(&format!("{shown}pub fn work() -> i64 {{ 1 }}"));
+    let items = appended.item_count();
+    let pieces = program(&format!(
+        "{shown}pub struct Kept;\nimpl<T> Show for T {{ fn show(&self) -> i64 {{ 3 }} }}\n"
+    ));
+    let fragments = std::iter::once(unresolved(&pieces, "Kept"))
+        .chain(impls_of(&pieces, "T"))
+        .map(Fragment::of)
+        .collect::<Vec<_>>();
+    assert_eq!(fragments.len(), 2, "the struct and the blanket impl");
+    let refused = appended.admit(
+        fragments,
+        Some(super::Admitting {
+            source: rawr_runtime::program::source::Id::ROOT,
+            declarations: vec![declaration(&pieces, "Kept")],
+            host: &host::Registry::new(),
+        }),
+    );
+    let Err(refused) = refused else {
+        panic!("a blanket impl is refused");
+    };
+    let said = refused.into_error().to_string();
+    assert!(said.contains("an impl for a type"), "{said}");
+    assert_eq!(appended.item_count(), items);
+}
+
+/// A std trait the program never names brings std's impls of it for
+/// std's types, which would answer the program's lookups, so a batch that
+/// first names one is refused (D1187.4).
+#[test]
+fn a_std_trait_the_program_never_names_is_refused() {
+    let mut appended = program("pub fn work() -> i64 { 1 }");
+    let items = appended.item_count();
+    let pieces = program(
+        "pub struct Kept;\n\
+         impl std::fmt::Write for Kept {\n    \
+         fn write_str(&mut self, _text: &str) -> std::fmt::Result { Ok(()) }\n}\n",
+    );
+    let Err(refused) = admit_type(&mut appended, &pieces, "Kept", &[]) else {
+        panic!("a std trait the program never names is refused");
+    };
+    let said = refused.into_error().to_string();
+    assert!(said.contains("std trait"), "{said}");
+    assert_eq!(appended.item_count(), items);
+}

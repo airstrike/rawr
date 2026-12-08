@@ -4045,23 +4045,23 @@ fn resolve_methods(
     past: &mut Past<'_>,
 ) -> Result<Option<ResolvedMethods>, LocatedError> {
     forward::fold_reference_impls(items)?;
-    declare_facade_traits(items, host)?;
-    elaborate_supertraits(items)?;
+    declare_facade_traits((&[], items), host)?;
+    elaborate_supertraits((&[], items))?;
     let mut std_traits = std_trait::declarations(items, host);
     // std's impls of those traits for its own types (`String: fmt::Write`).
     let impls = std_trait::impls(&mut std_traits, items, items.len(), host);
     items.extend(impls);
     let items = items.as_mut_slice();
-    resolve_projections(items, &std_traits, host, past)?;
+    resolve_projections((&[], items), &std_traits, host, past)?;
     if past.went {
         return Ok(None);
     }
-    imply_item_bounds(items);
-    let mut traits = trait_table(items, std_traits)?;
+    imply_item_bounds((&[], items));
+    let mut traits = trait_table(&[], items, std_traits)?;
     fill_trait_defaults(items, &traits);
-    fill_type_defaults(items);
+    fill_type_defaults((&[], items));
     fill_dyn_defaults(items, &mut traits);
-    check_generic_arity(items, &traits, past)?;
+    check_generic_arity((&[], items), &traits, past)?;
     check_trait_bounds(items, &traits, past)?;
     if past.went {
         return Ok(None);
@@ -4071,6 +4071,213 @@ fn resolve_methods(
             erase_iterator_owner(item);
         }
     }
+    // A default body no impl receives is checked as the method of a
+    // check-only `impl<Self: Trait> Trait for Self` (#191).
+    let mut checks = default_check::shells(items, &traits);
+    #[cfg(any(test, feature = "test-fixtures"))]
+    for span in default_check::unchecked(items, &traits) {
+        crate::borrowck::note_unlowered("a trait's default body that no impl receives", span);
+    }
+    let Defined {
+        methods,
+        builtin_methods,
+        checked_defaults,
+    } = define_methods(
+        (items, &mut checks),
+        &traits,
+        definitions,
+        host,
+        Numbered::default(),
+    )?;
+
+    let std_traits = traits
+        .into_iter()
+        .filter(|(_, (_, declared))| declared.std.is_some())
+        .map(|(name, (_, declared))| (name, declared))
+        .collect();
+    Ok(Some((
+        methods,
+        builtin_methods,
+        checked_defaults,
+        std_traits,
+    )))
+}
+
+/// The methods of `items`, a batch of types, impls and functions that
+/// joins `program` (`Program::append_piece`, D1187.3), defined as
+/// [`resolve_methods`] defines a program's: the program's traits, types
+/// and impls are read beside the batch's, every pass runs over the batch
+/// alone, and its methods number on past the program's. Each facade trait
+/// the batch names that the program doesn't declare joins `items`.
+///
+/// A batch that would change what one of the program's lookups found is
+/// refused (D1187.4): an impl for a type the batch doesn't declare (`declared`),
+/// as a blanket impl, an impl for a builtin or facade type or a second
+/// impl for a program type, and a std trait the program never named, whose
+/// std impls would join the program's types.
+#[cfg(feature = "rust-import")]
+pub(crate) fn appended_methods(
+    program: &Program,
+    items: &mut Vec<item::Shell>,
+    (declared, definitions): (
+        &std::collections::BTreeSet<type_def::Id>,
+        &[type_def::Definition],
+    ),
+    host: &host::Registry,
+) -> Result<Defined, LocatedError> {
+    let refused = |shell: &item::Shell, construct: &str| {
+        LocatedError::primary(
+            shell.source,
+            Error::UnsupportedNominalSyntax {
+                construct: construct.to_owned().into(),
+                source: shell.span,
+            },
+        )
+    };
+    for shell in items.iter() {
+        match &shell.kind {
+            item::Kind::Impl(implementation) => {
+                // An impl of a trait at one of the batch's types, as `From<
+                // Container<..>>` for a facade's `Element`, is a member no
+                // earlier lookup names either: the trait's instance names
+                // it (`trait_instance`).
+                let arguments = match &implementation.trait_ {
+                    Some(
+                        item::TraitImpl::User { arguments, .. }
+                        | item::TraitImpl::Native { arguments, .. },
+                    ) => &arguments[..],
+                    None => &[],
+                };
+                let owned = is_declared(&implementation.owner, declared)
+                    || !matches!(&implementation.owner, resolved::Type::Path(path)
+                        if path.target == resolved::Target::Parameter)
+                        && arguments
+                            .iter()
+                            .any(|argument| names_declared(argument, declared));
+                if !owned {
+                    return Err(refused(
+                        shell,
+                        "an impl for a type the compiled program can name joining it",
+                    ));
+                }
+            }
+            item::Kind::Trait(_) => {
+                return Err(refused(shell, "a trait joining a compiled program"));
+            }
+            item::Kind::Struct(_)
+            | item::Kind::Enum(_)
+            | item::Kind::Function(_)
+            | item::Kind::Use(_) => {}
+        }
+    }
+    let context = &program.items[..];
+    let batch = items.len();
+    declare_facade_traits((context, items), host)?;
+    // A facade trait no item of the program named is one no lookup of the
+    // program found (`facade_traits`).
+    debug_assert!(items[batch..].iter().all(|shell| {
+        matches!(&shell.kind, item::Kind::Trait(declared)
+            if !context.iter().any(|known| matches!(&known.kind,
+                item::Kind::Trait(own) if own.name.text == declared.name.text)))
+    }));
+    elaborate_supertraits((context, items))?;
+    let named = std_trait::declarations(items, host);
+    if let Some(name) = named
+        .keys()
+        .find(|name| !program.std_traits.contains_key(*name))
+    {
+        return Err(LocatedError::primary(
+            items[0].source,
+            Error::UnsupportedNominalSyntax {
+                construct: format!(
+                    "a std trait `{name}` the compiled program never names joining it"
+                )
+                .into(),
+                source: Span::NONE,
+            },
+        ));
+    }
+    let std_traits = program.std_traits.clone();
+    let mut fail = Err;
+    let mut past = Past::new(&mut fail);
+    resolve_projections((context, items), &std_traits, host, &mut past)?;
+    imply_item_bounds((context, items));
+    let mut traits = trait_table(context, items, std_traits)?;
+    fill_trait_defaults(items, &traits);
+    fill_type_defaults((context, items));
+    fill_dyn_defaults(items, &mut traits);
+    check_generic_arity((context, items), &traits, &mut past)?;
+    check_trait_bounds(items, &traits, &mut past)?;
+    define_methods(
+        (items, &mut []),
+        &traits,
+        definitions,
+        host,
+        Numbered {
+            methods: program.methods.len(),
+            builtin_methods: program.builtin_methods.len(),
+        },
+    )
+}
+
+/// Whether `ty` is one of the types `declared`, by reference or not.
+#[cfg(feature = "rust-import")]
+fn is_declared(ty: &resolved::Type, declared: &std::collections::BTreeSet<type_def::Id>) -> bool {
+    matches!(referent(ty), resolved::Type::Path(path)
+        if matches!(path.target, resolved::Target::Script { definition, .. }
+            if declared.contains(&definition)))
+}
+
+/// Whether `ty` names one of the types `declared` anywhere in it.
+#[cfg(feature = "rust-import")]
+fn names_declared(
+    ty: &resolved::Type,
+    declared: &std::collections::BTreeSet<type_def::Id>,
+) -> bool {
+    match ty {
+        resolved::Type::Unit(_) => false,
+        resolved::Type::Tuple { members, .. } => {
+            members.iter().any(|member| names_declared(member, declared))
+        }
+        resolved::Type::Reference { target, .. } => names_declared(target, declared),
+        resolved::Type::Path(path) => {
+            is_declared(ty, declared)
+                || path.arguments.iter().any(|argument| {
+                    matches!(argument, resolved::Argument::Type(ty) if names_declared(ty, declared))
+                })
+        }
+    }
+}
+
+/// The methods an impl pass defines: the program's methods, its impls'
+/// functions for builtin and facade types, and the default bodies checked
+/// at their traits.
+pub(crate) struct Defined {
+    pub(crate) methods: Vec<method::Definition>,
+    pub(crate) builtin_methods: Vec<method::Definition>,
+    checked_defaults: Vec<method::Definition>,
+}
+
+/// Where an impl pass numbers its methods from: past the program's own
+/// methods and its methods for builtin types (`Program::append_piece`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Numbered {
+    methods: usize,
+    builtin_methods: usize,
+}
+
+/// The methods of the impls of `items`, and of the check-only impls
+/// `checks` of trait defaults no impl receives, each impl's functions
+/// validated, numbered from `first` and marked with its method's id.
+/// `traits` are the traits the impls may name, and `definitions` the
+/// types their owners may be.
+fn define_methods(
+    (items, checks): (&mut [item::Shell], &mut [item::Shell]),
+    traits: &BTreeMap<ImmutableString, (program::source::Id, item::Trait)>,
+    definitions: &[type_def::Definition],
+    host: &host::Registry,
+    first: Numbered,
+) -> Result<Defined, LocatedError> {
     let definitions: BTreeMap<_, _> = definitions
         .iter()
         .map(|definition| (definition.id(), definition))
@@ -4103,16 +4310,9 @@ fn resolve_methods(
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    // A default body no impl receives is checked as the method of a
-    // check-only `impl<Self: Trait> Trait for Self` (#191).
-    let mut checks = default_check::shells(items, &traits);
-    #[cfg(any(test, feature = "test-fixtures"))]
-    for span in default_check::unchecked(items, &traits) {
-        crate::borrowck::note_unlowered("a trait's default body that no impl receives", span);
-    }
     let mut checked_defaults = Vec::new();
     let shells = items.len();
-    for (index, shell) in items.iter_mut().chain(&mut checks).enumerate() {
+    for (index, shell) in items.iter_mut().chain(checks.iter_mut()).enumerate() {
         let check = index >= shells;
         let item::Kind::Impl(item) = &mut shell.kind else {
             continue;
@@ -4332,9 +4532,11 @@ fn resolve_methods(
                 let id = if check {
                     method::Id::from_index(CHECKED_METHOD_IDS + checked_defaults.len())
                 } else if builtin.is_some() {
-                    method::Id::from_index(BUILTIN_METHOD_IDS + builtin_methods.len())
+                    method::Id::from_index(
+                        BUILTIN_METHOD_IDS + first.builtin_methods + builtin_methods.len(),
+                    )
                 } else {
-                    method::Id::from_index(methods.len())
+                    method::Id::from_index(first.methods + methods.len())
                 };
                 let kind = if function.receiver.is_some() {
                     rawr_runtime::item::Kind::Method
@@ -4452,7 +4654,9 @@ fn resolve_methods(
                         },
                     ));
                 }
-                let id = method::Id::from_index(BUILTIN_METHOD_IDS + builtin_methods.len());
+                let id = method::Id::from_index(
+                    BUILTIN_METHOD_IDS + first.builtin_methods + builtin_methods.len(),
+                );
                 let kind = if function.receiver.is_some() {
                     rawr_runtime::item::Kind::Method
                 } else {
@@ -4513,7 +4717,7 @@ fn resolve_methods(
                         },
                     ));
                 }
-                let id = method::Id::from_index(methods.len());
+                let id = method::Id::from_index(first.methods + methods.len());
                 let kind = if function.receiver.is_some() {
                     rawr_runtime::item::Kind::Method
                 } else {
@@ -4558,7 +4762,7 @@ fn resolve_methods(
                 ));
             }
 
-            let id = method::Id::from_index(methods.len());
+            let id = method::Id::from_index(first.methods + methods.len());
             let kind = if function.receiver.is_some() {
                 rawr_runtime::item::Kind::Method
             } else {
@@ -4575,18 +4779,11 @@ fn resolve_methods(
     }
     key_by_self_type(&mut methods, &self_types);
     key_by_self_type(&mut builtin_methods, &builtin_self_types);
-
-    let std_traits = traits
-        .into_iter()
-        .filter(|(_, (_, declared))| declared.std.is_some())
-        .map(|(name, (_, declared))| (name, declared))
-        .collect();
-    Ok(Some((
+    Ok(Defined {
         methods,
         builtin_methods,
         checked_defaults,
-        std_traits,
-    )))
+    })
 }
 
 /// An impl's parameters as `function` sees them. A parameter its
@@ -4911,10 +5108,18 @@ fn fill_trait_defaults(
 /// `type Output: Named;`) implies its supertraits' capabilities and traits,
 /// so a generic body can use them. Unknown supertraits and cycles (E0391)
 /// are errors.
-fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> {
-    let uses = std_trait::uses(items);
-    let declared: BTreeMap<ImmutableString, (program::source::Id, item::Trait)> = items
+///
+/// The traits and `use` items of `context`, a program `items` join
+/// (`Program::append_piece`), are read beside theirs, and only `items`
+/// are elaborated.
+fn elaborate_supertraits(
+    (context, items): (&[item::Shell], &mut [item::Shell]),
+) -> Result<(), LocatedError> {
+    let mut uses = std_trait::uses(context);
+    uses.extend(std_trait::uses(items));
+    let declared: BTreeMap<ImmutableString, (program::source::Id, item::Trait)> = context
         .iter()
+        .chain(items.iter())
         .filter_map(|shell| match &shell.kind {
             item::Kind::Trait(declared) => {
                 Some((declared.name.text.clone(), (shell.source, declared.clone())))
@@ -5209,13 +5414,16 @@ fn self_parameter(span: Span) -> resolved::Type {
 /// The facade traits the crate's items name (iced's
 /// `component::Component`), resolved from their declarations as the
 /// crate's own traits are; a crate trait of the same name shadows one.
+/// Those `context`, a program `items` join (`Program::append_piece`),
+/// declares are declared already.
 fn declare_facade_traits(
-    items: &mut Vec<item::Shell>,
+    (context, items): (&[item::Shell], &mut Vec<item::Shell>),
     host: &host::Registry,
 ) -> Result<(), LocatedError> {
     {
-        let declared = items
+        let declared = context
             .iter()
+            .chain(items.iter())
             .filter_map(|shell| match &shell.kind {
                 item::Kind::Trait(own) => Some(own.name.text.clone()),
                 _ => None,
@@ -5256,13 +5464,15 @@ fn declare_facade_traits(
 
 /// The crate's trait declarations by name, with their sources, and the std
 /// traits it names (`std_trait::declarations`), unless it declares its own
-/// of that name.
+/// of that name: those of `context`, a program `items` join
+/// (`Program::append_piece`), and of `items`.
 fn trait_table(
+    context: &[item::Shell],
     items: &[item::Shell],
     std_traits: BTreeMap<ImmutableString, item::Trait>,
 ) -> Result<BTreeMap<ImmutableString, (program::source::Id, item::Trait)>, LocatedError> {
     let mut traits = BTreeMap::<ImmutableString, (program::source::Id, item::Trait)>::new();
-    for shell in items {
+    for shell in context.iter().chain(items) {
         let item::Kind::Trait(declared) = &shell.kind else {
             continue;
         };
@@ -5446,9 +5656,12 @@ fn is_self(ty: &resolved::Type) -> bool {
 /// as in Rust. A std trait the crate names and doesn't declare itself
 /// (`std_traits`) declares std's: `T::Err` of `T: FromStr`.
 ///
-/// Each function's failure is an item's that `past` may go on past.
+/// Each function's failure is an item's that `past` may go on past. The
+/// traits and impls of `context`, a program `items` join
+/// (`Program::append_piece`), are read beside theirs, and only `items`
+/// are resolved.
 fn resolve_projections(
-    items: &mut [item::Shell],
+    (context, items): (&[item::Shell], &mut [item::Shell]),
     std_traits: &BTreeMap<ImmutableString, item::Trait>,
     host: &host::Registry,
     past: &mut Past<'_>,
@@ -5460,8 +5673,9 @@ fn resolve_projections(
             .map(|name| name.text.clone())
             .collect()
     };
-    let mut declared: BTreeMap<ImmutableString, Box<[ImmutableString]>> = items
+    let mut declared: BTreeMap<ImmutableString, Box<[ImmutableString]>> = context
         .iter()
+        .chain(items.iter())
         .filter_map(|shell| match &shell.kind {
             item::Kind::Trait(declared) => Some((declared.name.text.clone(), associated(declared))),
             _ => None,
@@ -5473,8 +5687,9 @@ fn resolve_projections(
             .or_insert_with(|| associated(std_trait));
     }
     // Each program trait's supertraits, as it writes them.
-    let supertraits: BTreeMap<ImmutableString, Vec<ImmutableString>> = items
+    let supertraits: BTreeMap<ImmutableString, Vec<ImmutableString>> = context
         .iter()
+        .chain(items.iter())
         .filter_map(|shell| match &shell.kind {
             item::Kind::Trait(declared) => Some((
                 declared.name.text.clone(),
@@ -5513,8 +5728,9 @@ fn resolve_projections(
     // The traits bounding each associated type (`type A: Program;`), whose
     // own associated types a projection of it names (`<T::A as
     // Program>::State`).
-    let item_bounds: BTreeMap<(ImmutableString, ImmutableString), Vec<ImmutableString>> = items
+    let item_bounds: BTreeMap<(ImmutableString, ImmutableString), Vec<ImmutableString>> = context
         .iter()
+        .chain(items.iter())
         .filter_map(|shell| match &shell.kind {
             item::Kind::Trait(declared) => Some(declared),
             _ => None,
@@ -5534,7 +5750,7 @@ fn resolve_projections(
         .collect();
     let mut implemented: BTreeMap<(type_def::Id, ImmutableString), Vec<ImmutableString>> =
         BTreeMap::new();
-    for shell in items.iter() {
+    for shell in context.iter().chain(items.iter()) {
         let item::Kind::Impl(item) = &shell.kind else {
             continue;
         };
@@ -5857,7 +6073,7 @@ impl ItemBounds {
     /// reads its values by. An iterator's or a callable's are rawr's own
     /// types (`erase_fn_bounds`, T379), and a type with equalities is read
     /// through them, so neither is one.
-    fn of(items: &[item::Shell]) -> Self {
+    fn of<'i>(items: impl Iterator<Item = &'i item::Shell>) -> Self {
         let mut bounds = BTreeMap::new();
         for shell in items {
             let item::Kind::Trait(declared) = &shell.kind else {
@@ -6043,9 +6259,10 @@ impl ItemBounds {
 }
 
 /// Each function's parameters with their projections' implied item bounds
-/// ([`ItemBounds::imply`]).
-fn imply_item_bounds(items: &mut [item::Shell]) {
-    let bounds = ItemBounds::of(items);
+/// ([`ItemBounds::imply`]), of `items` alone; the traits of `context`, a
+/// program they join, are read too.
+fn imply_item_bounds((context, items): (&[item::Shell], &mut [item::Shell])) {
+    let bounds = ItemBounds::of(context.iter().chain(items.iter()));
     for shell in items.iter_mut() {
         match &mut shell.kind {
             item::Kind::Function(function) => bounds.imply(&mut function.generics),
@@ -7602,10 +7819,13 @@ fn dyn_own_incompatibility(
 /// write it without them, as rustc reads a type: `-> Preedit` of `struct
 /// Preedit<T = String>` is `-> Preedit<String>`, and a default naming an
 /// earlier parameter takes that parameter's argument. A missing argument
-/// without a default stays missing, for the arity check to report.
-fn fill_type_defaults(items: &mut [item::Shell]) {
-    let declared = items
+/// without a default stays missing, for the arity check to report. The
+/// types of `context`, a program `items` join, are read too, and only
+/// `items` are filled.
+fn fill_type_defaults((context, items): (&[item::Shell], &mut [item::Shell])) {
+    let declared = context
         .iter()
+        .chain(items.iter())
         .filter_map(|shell| match &shell.kind {
             item::Kind::Struct(item) => Some((item.definition, item.generics.clone())),
             item::Kind::Enum(item) => Some((item.definition, item.generics.clone())),
@@ -7808,14 +8028,17 @@ fn fill_dyn_defaults(
 
 /// Each use of a script type in an item header gives it exactly as many
 /// type arguments as it declares generic parameters, as Rust requires; each
-/// `dyn Trait` names a crate trait that can be made into an object.
+/// `dyn Trait` names a crate trait that can be made into an object. The
+/// types of `context`, a program `items` join, are read too, and only
+/// `items` are checked.
 fn check_generic_arity(
-    items: &[item::Shell],
+    (context, items): (&[item::Shell], &[item::Shell]),
     traits: &BTreeMap<ImmutableString, (program::source::Id, item::Trait)>,
     past: &mut Past<'_>,
 ) -> Result<(), LocatedError> {
-    let arity = items
+    let arity = context
         .iter()
+        .chain(items)
         .filter_map(|shell| match &shell.kind {
             item::Kind::Struct(item) => Some((item.definition, item.generics.len())),
             item::Kind::Enum(item) => Some((item.definition, item.generics.len())),

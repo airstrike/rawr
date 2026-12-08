@@ -1,15 +1,18 @@
 //! A compile's checked admission of function fragments into a program it
 //! already assembled (D1187.3): a template the reveal first needs
 //! mid-compile, fetched from its crate's source and resolved in its
-//! crate module's scope, joins the program here. The per-item passes run
-//! over the new items alone, and a fragment the program can't take
-//! publishes nothing.
+//! crate module's scope, joins the program here. A piece may bring a
+//! type with its impls as one batch (D1186.3, D1186 (d)). The per-item
+//! passes run over the new items alone, and a fragment the program can't
+//! take publishes nothing.
 
 use std::collections::BTreeMap;
 
+use std::collections::BTreeSet;
+
 use super::{item, Error, LocatedError, Program};
 use rawr_runtime::resolved;
-use rawr_runtime::{program, type_def, ImmutableString, Span};
+use rawr_runtime::{host, program, type_def, ImmutableString, Span};
 
 /// One function item a compile resolved after its program was assembled,
 /// as its unit's resolution leaves it, with the paths its body names
@@ -46,7 +49,7 @@ impl Fragment {
 /// program (D1186.3, D1187.3): its own source, the next after the
 /// program's, holding the module's `use` items and the functions the
 /// compile needs at their places in the module's file, resolved in the
-/// module's scope.
+/// module's scope, and the types it first uses there with their impls.
 pub struct Piece {
     pub source: program::source::Id,
     pub map: rawr_runtime::source::Map,
@@ -62,7 +65,11 @@ pub struct Piece {
     pub statements: String,
     /// Its `use` items' shells.
     pub uses: Vec<item::Shell>,
+    /// Its functions, and its types and their impls.
     pub fragments: Vec<Fragment>,
+    /// The types its fragments declare, each by the id the compile gave
+    /// it, which no type of the program holds.
+    pub declarations: Vec<type_def::Declaration>,
 }
 
 impl Program {
@@ -83,10 +90,19 @@ impl Program {
     /// Admit `piece`, a new piece of a crate module's program module
     /// (D1186.3): its source joins the program's as the next one, with its
     /// imports, its aliases and its statements, and its `use` items and
-    /// functions join as [`Self::append`] admits functions. A piece whose
-    /// source isn't the next one is refused, and a refusal publishes
-    /// nothing.
-    pub fn append_piece(&mut self, piece: Piece) -> Result<Vec<usize>, LocatedError> {
+    /// functions join as [`Self::append`] admits functions. Its types join
+    /// with their impls as one checked batch, the definitions and methods
+    /// passes run over the batch alone against `host`, the build's
+    /// registry, and its methods number on past the program's: no earlier
+    /// lookup changes, so a batch with an impl for a type it doesn't
+    /// declare, a trait, or a std trait the program never named is
+    /// refused (D1187.4). A piece whose source isn't the next one is
+    /// refused too, and a refusal publishes nothing.
+    pub fn append_piece(
+        &mut self,
+        piece: Piece,
+        host: &host::Registry,
+    ) -> Result<Vec<usize>, LocatedError> {
         let Piece {
             source,
             map,
@@ -99,6 +115,7 @@ impl Program {
             statements,
             uses,
             fragments,
+            declarations,
         } = piece;
         if source.index() != self.source.len() {
             return Err(LocatedError::primary(
@@ -114,7 +131,14 @@ impl Program {
             .map(Fragment::of)
             .chain(fragments)
             .collect();
-        let at = self.admit(admitted, Some(source))?;
+        let at = self.admit(
+            admitted,
+            Some(Admitting {
+                source,
+                declarations,
+                host,
+            }),
+        )?;
         let (appended, id) = self.source.appended(map, evidence);
         debug_assert_eq!(id, source);
         self.source = appended;
@@ -138,13 +162,23 @@ impl Program {
         Ok(at)
     }
 
-    /// [`Self::append`], with the `use` items of `piece`, a new source,
-    /// admitted beside the functions.
+    /// [`Self::append`], with the `use` items, the types and the impls of
+    /// `piece`, a new source, admitted beside the functions.
     fn admit(
         &mut self,
         fragments: Vec<Fragment>,
-        piece: Option<program::source::Id>,
+        piece: Option<Admitting<'_>>,
     ) -> Result<Vec<usize>, LocatedError> {
+        let refused = |shell: &item::Shell, construct: &str| {
+            LocatedError::primary(
+                shell.source,
+                Error::UnsupportedNominalSyntax {
+                    construct: construct.to_owned().into(),
+                    source: shell.span,
+                },
+            )
+        };
+        let source = piece.as_ref().map(|piece| piece.source);
         let mut keys = self
             .items
             .iter()
@@ -152,26 +186,26 @@ impl Program {
             .collect::<BTreeMap<_, _>>();
         for fragment in &fragments {
             let shell = &fragment.shell;
-            if matches!(shell.kind, item::Kind::Use(_)) && Some(shell.source) == piece {
-                continue;
-            }
-            if !matches!(shell.kind, item::Kind::Function(_)) {
-                return Err(LocatedError::primary(
-                    shell.source,
-                    Error::UnsupportedNominalSyntax {
-                        construct: "an item other than a function joining a compiled program"
-                            .into(),
-                        source: shell.span,
-                    },
-                ));
+            let pieced = Some(shell.source) == source;
+            match &shell.kind {
+                item::Kind::Use(_) if pieced => continue,
+                item::Kind::Function(_) => {}
+                // A piece's type joins with its impls (D1186 (d)).
+                item::Kind::Struct(_) | item::Kind::Enum(_) | item::Kind::Impl(_) if pieced => {}
+                _ => {
+                    return Err(refused(
+                        shell,
+                        "an item other than a function joining a compiled program",
+                    ));
+                }
             }
             let Some(key) = shell.key.as_ref() else {
-                return Err(LocatedError::primary(
-                    shell.source,
-                    Error::UnsupportedNominalSyntax {
-                        construct: "a function with no key joining a compiled program".into(),
-                        source: shell.span,
-                    },
+                if matches!(shell.kind, item::Kind::Impl(_)) {
+                    continue;
+                }
+                return Err(refused(
+                    shell,
+                    "an item with no key joining a compiled program",
                 ));
             };
             if let Some(previous) = keys.insert(key.clone(), shell) {
@@ -224,12 +258,40 @@ impl Program {
                 ..fragment.shell.clone()
             })
             .collect::<Vec<_>>();
+        let typed = shells.iter().any(|shell| {
+            matches!(
+                shell.kind,
+                item::Kind::Struct(_) | item::Kind::Enum(_) | item::Kind::Impl(_)
+            )
+        });
+        let batch = match piece {
+            Some(Admitting {
+                declarations, host, ..
+            }) if typed => Some(self.batch(&mut shells, declarations, host, next)?),
+            _ => None,
+        };
+        super::elided_lifetimes(&shells)?;
         super::resolve_functions(&mut shells)?;
         shells.iter().try_for_each(super::invocation_storage)?;
         let first = self.items.len();
         let mut items = std::mem::take(&mut self.items).into_vec();
         items.extend(shells);
         self.items = items.into_boxed_slice();
+        if let Some(Batch {
+            definitions,
+            defined,
+        }) = batch
+        {
+            let mut types = std::mem::take(&mut self.types).into_vec();
+            types.extend(definitions);
+            self.types = types.into_boxed_slice();
+            let mut methods = std::mem::take(&mut self.methods).into_vec();
+            methods.extend(defined.methods);
+            self.methods = methods.into_boxed_slice();
+            let mut builtin_methods = std::mem::take(&mut self.builtin_methods).into_vec();
+            builtin_methods.extend(defined.builtin_methods);
+            self.builtin_methods = builtin_methods.into_boxed_slice();
+        }
         for fragment in fragments {
             self.qualified_functions
                 .extend(fragment.qualified_functions);
@@ -242,6 +304,129 @@ impl Program {
         }
         Ok((first..self.items.len()).collect())
     }
+
+    /// The definitions and methods of `shells`, a piece's batch numbered
+    /// from `next`, whose types `declarations` declare (D1186 (d)): each
+    /// type numbered as its item is, and defined; the batch's methods,
+    /// each facade trait it first names joining `shells`. Refused when a
+    /// type's id is one of the program's, or the methods pass refuses.
+    fn batch(
+        &self,
+        shells: &mut Vec<item::Shell>,
+        declarations: Vec<type_def::Declaration>,
+        host: &host::Registry,
+        next: usize,
+    ) -> Result<Batch, LocatedError> {
+        let items = shells
+            .iter()
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Struct(own) => Some((own.definition, shell)),
+                item::Kind::Enum(own) => Some((own.definition, shell)),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        let held = self
+            .types
+            .iter()
+            .map(type_def::Definition::id)
+            .collect::<BTreeSet<_>>();
+        let mut numbered = Vec::with_capacity(declarations.len());
+        for declaration in declarations {
+            let Some(shell) = items.get(&declaration.id()) else {
+                continue;
+            };
+            if held.contains(&declaration.id()) {
+                return Err(LocatedError::primary(
+                    shell.source,
+                    Error::UnsupportedNominalSyntax {
+                        construct: "a type whose id the compiled program holds joining it".into(),
+                        source: shell.span,
+                    },
+                ));
+            }
+            numbered.push(declaration.numbered(shell.id));
+        }
+        if let Some((_, shell)) = items
+            .iter()
+            .find(|(id, _)| !numbered.iter().any(|declaration| declaration.id() == **id))
+        {
+            return Err(LocatedError::primary(
+                shell.source,
+                Error::UnsupportedNominalSyntax {
+                    construct: "a type no declaration numbers joining a compiled program".into(),
+                    source: shell.span,
+                },
+            ));
+        }
+        let declared = numbered
+            .iter()
+            .map(type_def::Declaration::id)
+            .collect::<BTreeSet<_>>();
+        let definitions = super::assembly::finish_definitions(
+            numbered,
+            shells,
+            host,
+            &super::derive::Expanded::new(),
+            false,
+        )?;
+        let known = self
+            .types
+            .iter()
+            .chain(&definitions)
+            .cloned()
+            .collect::<Vec<_>>();
+        let batch = shells.len();
+        let defined = super::appended_methods(self, shells, (&declared, &known), host)?;
+        // Each impl is for a type the batch declares, or of a trait at
+        // one, so its members are new: asserted, not assumed, as an
+        // overlap would answer a lookup the program made already.
+        let keys = self
+            .methods
+            .iter()
+            .chain(self.builtin_methods.iter())
+            .map(crate::method::Definition::key)
+            .collect::<BTreeSet<_>>();
+        if let Some(overlap) = defined
+            .methods
+            .iter()
+            .chain(&defined.builtin_methods)
+            .find(|method| keys.contains(method.key()))
+        {
+            return Err(LocatedError::primary(
+                overlap.source(),
+                Error::UnsupportedNominalSyntax {
+                    construct: format!(
+                        "a member `{}` the compiled program declares already joining it",
+                        overlap.key().name()
+                    )
+                    .into(),
+                    source: Span::NONE,
+                },
+            ));
+        }
+        // A facade trait the batch first names joins after it.
+        for (offset, shell) in shells[batch..].iter_mut().enumerate() {
+            shell.id = rawr_runtime::item::Id::from_index(next + batch + offset);
+        }
+        Ok(Batch {
+            definitions,
+            defined,
+        })
+    }
+}
+
+/// What a piece that brings types admits beside its source
+/// ([`Program::append_piece`]).
+struct Admitting<'h> {
+    source: program::source::Id,
+    declarations: Vec<type_def::Declaration>,
+    host: &'h host::Registry,
+}
+
+/// A piece's types, defined, and the methods of its impls.
+struct Batch {
+    definitions: Vec<type_def::Definition>,
+    defined: super::Defined,
 }
 
 /// The first place `added` holds that `held` holds already.

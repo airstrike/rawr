@@ -3137,7 +3137,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 let Some(piece) = sourcing.piece(need, program) else {
                     continue;
                 };
-                if let Ok(items) = program.append_piece(piece) {
+                if let Ok(items) = program.append_piece(piece, &models.host) {
                     appended.extend(items);
                 }
             }

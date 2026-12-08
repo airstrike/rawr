@@ -545,9 +545,13 @@ impl<'a> Resolver<'a> {
             slots: Vec::new(),
             blocks: BlockItems::new(),
         };
-        // Its ids are the program's to give (`Program::append`).
+        // Its ids are the program's to give (`Program::append`), and the
+        // types it declares join with it (D1186 (d)).
         let mut next_item = 0;
-        self.declare_unit(&mut unit, &mut next_item).ok()?;
+        let declared = self.type_declarations.len();
+        let declaring = self.declare_unit(&mut unit, &mut next_item);
+        let declarations = self.type_declarations.split_off(declared);
+        declaring.ok()?;
         let calls = self.unit_qualified_calls(&unit).ok()?;
         let owners = self.unit_pattern_owners(&unit).ok()?;
         let Unit {
@@ -607,6 +611,7 @@ impl<'a> Resolver<'a> {
             statements,
             uses,
             fragments: functions,
+            declarations,
         })
     }
 
