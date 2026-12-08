@@ -720,6 +720,15 @@ impl Base {
                     .filter(|kept| kept.stamp == stamp && kept.outline == outline.key)
             })
             .collect::<Vec<_>>();
+        #[cfg(any(test, feature = "test-fixtures"))]
+        {
+            remembered.kept = identities
+                .iter()
+                .zip(&kept)
+                .filter(|(_, kept)| kept.is_some())
+                .map(|(identity, _)| Box::from(*identity))
+                .collect();
+        }
         let scopes = Scopes::new((program, &models.instances), &outlines, native);
         let mut reusing = Reusing {
             kept: kept
@@ -3319,6 +3328,11 @@ pub(super) struct Remembered {
     /// The identities of the sources whose walks the last first build
     /// walked again (`Earlier::walks`).
     rewalked: Vec<Box<str>>,
+    /// The identities of the sources whose resolution stamp and text the
+    /// last first build found as they were, so it kept what the one before
+    /// read of them (`Earlier`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    kept: Vec<Box<str>>,
 }
 
 impl Remembered {
@@ -3334,6 +3348,8 @@ impl Remembered {
             walks_made: 0,
             earlier: None,
             rewalked: Vec::new(),
+            #[cfg(any(test, feature = "test-fixtures"))]
+            kept: Vec::new(),
         }
     }
 
@@ -3347,6 +3363,13 @@ impl Remembered {
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) fn rewalked(&self) -> &[Box<str>] {
         &self.rewalked
+    }
+
+    /// The identities of the sources whose earlier reads the last first
+    /// build of an interface kept, in order.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(super) fn kept(&self) -> &[Box<str>] {
+        &self.kept
     }
 
     /// A compile begins: what the one before kept is what it reuses.

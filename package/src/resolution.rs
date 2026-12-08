@@ -1805,8 +1805,9 @@ impl<'a> Resolver<'a> {
                 }
             };
             if let Some(kept) = self.kept {
+                let text = self.evidence[context.source.index()].text();
                 kept.borrow_mut()
-                    .read_header(context.source, &resolved.shells, &mut names);
+                    .read_header((context.source, text), &resolved.shells, &mut names);
             }
             around.extend(resolved.around);
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

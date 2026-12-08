@@ -393,6 +393,12 @@ impl Interfaces {
         };
         (written(&kept), written(&fresh), rewalked)
     }
+
+    /// The identities of the sources whose earlier reads the last
+    /// interface kept, as their resolution stamps and texts held.
+    pub fn kept(&self) -> Vec<String> {
+        self.0.kept().iter().map(ToString::to_string).collect()
+    }
 }
 
 /// The instances `engine`'s reveal of `program`, lent `kept`, has, each

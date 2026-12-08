@@ -50,9 +50,13 @@
 //! resolutions is made or bound again, and for every unit when what the
 //! last passes read of the units another reads moved (`header`): a unit
 //! resolved again whose items but for its functions' bodies, its traits
-//! whole and its `use`s of std's paths aren't as they were, a unit gone
-//! or one more. So a save that edits one body moves its unit's stamp
-//! alone (#2698).
+//! whole and its `use`s of std's paths aren't as they were, or a unit
+//! gone. A unit that joins moves the root's stamp and those of the units
+//! its items may reach (`Reach`): the types its impls are for, or every
+//! unit's when it declares a trait, names one another declares, or binds
+//! a std trait. So a save that edits one body moves its unit's stamp
+//! alone, and one that opens a module the stamps of the units it may
+//! reach (#2698).
 //!
 //! [`Tables`]: super::tables::Tables
 
@@ -104,8 +108,62 @@ pub(crate) struct Resolutions {
     /// (`stamps`).
     stamped: Option<std::collections::BTreeSet<ImmutableString>>,
     /// What the last passes read of each unit this compile resolved again
-    /// (`header`), by its source's identity, which its stamping compares.
-    headers: BTreeMap<ImmutableString, Option<[u8; 32]>>,
+    /// (`header`), by its source's identity, which its stamping compares,
+    /// with what a unit the last stamping didn't stamp may move of the
+    /// others' (`Reach`).
+    headers: BTreeMap<ImmutableString, (Header, Reach)>,
+}
+
+/// What the last passes read of a unit that another unit's items may hold
+/// once they are finished (`header`), with the types and the traits it
+/// declares, which a unit that joins a compile may reach (`Reach`,
+/// #2698).
+#[derive(Clone, Default)]
+struct Header {
+    /// Its digest: `None` when it can't be written, which moves every
+    /// unit's stamp.
+    digest: Option<[u8; 32]>,
+    /// The types its items declare.
+    declares: Box<[rawr_runtime::type_def::Id]>,
+    /// The names of the traits its items declare.
+    traits: Box<[ImmutableString]>,
+}
+
+/// What a unit that joins a compile may move of what the program holds of
+/// the other units as the last passes finish their items (#2698).
+#[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+enum Reach {
+    /// Any unit's: it declares a trait, a `use` of it binds a std trait,
+    /// which the passes declare for the whole program by name, one of its
+    /// facade traits has a std trait's name, or one of its impls is for a
+    /// type the stamping can't place.
+    Every,
+    /// The units that declare a type one of its impls is for, `owners`,
+    /// and every unit when a trait another declares is one of the names
+    /// its text writes, `written`, as an impl of that trait, a bound or a
+    /// trait object would.
+    Units {
+        owners: Box<[rawr_runtime::type_def::Id]>,
+        written: std::collections::BTreeSet<Box<str>>,
+    },
+}
+
+/// The units whose stamps a compile's stamping moves (`Resolutions::
+/// moving`).
+enum Moving {
+    Every,
+    /// These units', by their sources' identities.
+    Units(std::collections::BTreeSet<ImmutableString>),
+}
+
+impl Moving {
+    /// Whether the unit `identity` is one whose stamp moves.
+    fn moves(&self, identity: &ImmutableString) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Units(units) => units.contains(identity),
+        }
+    }
 }
 
 /// A glob import of a unit, by its source's identity and its prefix, read
@@ -165,7 +223,7 @@ pub(super) struct Unit {
     stamp: Option<Stamp>,
     /// What the last passes read of it when it was last stamped
     /// (`header`).
-    header: Option<[u8; 32]>,
+    header: Header,
 }
 
 /// What a unit's own resolution gives (`Resolver::resolve_unit`).
@@ -349,7 +407,10 @@ impl Resolutions {
             // What the last passes read of the unit when it was last
             // stamped, which its stamping compares, whether or not it is
             // kept.
-            let header = kept.as_ref().and_then(|kept| kept.header);
+            let header = kept
+                .as_ref()
+                .map(|kept| kept.header.clone())
+                .unwrap_or_default();
             // A kept unit holds the current compile's id of its source.
             let kept = kept.filter(|_| differs.is_none()).map(|kept| Unit {
                 context: unit.context.clone(),
@@ -400,7 +461,7 @@ impl Resolutions {
     /// rest share.
     pub(super) fn read_header(
         &mut self,
-        source: source::Id,
+        (source, text): (source::Id, &str),
         shells: &[item::Shell],
         names: &mut Option<std::rc::Rc<[Box<str>]>>,
     ) {
@@ -413,7 +474,19 @@ impl Resolutions {
             let names = names
                 .get_or_insert_with(|| self.identities().sources().names())
                 .clone();
-            self.headers.insert(identity, header(shells, names));
+            // What a unit the last stamping didn't stamp may move of the
+            // others', read of it alone.
+            let joins = self
+                .stamped
+                .as_ref()
+                .is_some_and(|stamped| !stamped.contains(&identity));
+            let reach = if joins {
+                reach(shells, text)
+            } else {
+                Reach::Every
+            };
+            self.headers
+                .insert(identity, (header(shells, names), reach));
         }
     }
 
@@ -421,7 +494,8 @@ impl Resolutions {
     /// compile resolved: the one a unit holds while none of its
     /// resolutions was made or bound again and what the last passes read
     /// of the units another reads is as it was when they were stamped,
-    /// else a fresh one, which the unit then holds.
+    /// else a fresh one, which the unit then holds. A unit that joins
+    /// moves only the stamps of the units it may reach (`moving`).
     pub(super) fn stamps(
         &mut self,
         sources: impl Iterator<Item = source::Id>,
@@ -434,32 +508,109 @@ impl Resolutions {
             .map(|(_, identity)| identity.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let headers = std::mem::take(&mut self.headers);
-        // What another unit reads moved: every unit's stamp does.
-        let moved = self.stamped.as_ref() != Some(&stamped)
-            || headers.iter().any(|(identity, header)| {
-                header.is_none()
-                    || self
-                        .units
-                        .get(identity)
-                        .is_none_or(|unit| unit.header != *header)
-            });
+        let moving = self.moving(&identities, &stamped, &headers);
         self.stamped = Some(stamped);
         let mut stamps = BTreeMap::new();
         for (source, identity) in identities {
             let Some(unit) = self.units.get_mut(&identity) else {
                 continue;
             };
-            if let Some(header) = headers.get(&identity) {
-                unit.header = *header;
+            if let Some((header, _)) = headers.get(&identity) {
+                unit.header = header.clone();
             }
             let stamp = match unit.stamp {
-                Some(stamp) if !moved => stamp,
+                Some(stamp) if !moving.moves(&identity) => stamp,
                 _ => Stamp::fresh(),
             };
             unit.stamp = Some(stamp);
             stamps.insert(program::source::Id::from_index(source.index()), stamp);
         }
         stamps
+    }
+
+    /// The units whose stamps this compile's stamping moves besides those
+    /// resolved again, of `identities`, whose identities are `stamped`,
+    /// with what the last passes read of those resolved again, `headers`.
+    /// Every unit's when a unit is gone or what the last passes read of
+    /// one the last stamping stamped moved. Else each unit that joins, the
+    /// unit of the program's first source, which holds the facade traits
+    /// and std's impls the passes declare for the whole program, and those
+    /// each joining unit may reach (`Reach`), when none may reach every
+    /// unit (#2698).
+    fn moving(
+        &self,
+        identities: &[(source::Id, ImmutableString)],
+        stamped: &std::collections::BTreeSet<ImmutableString>,
+        headers: &BTreeMap<ImmutableString, (Header, Reach)>,
+    ) -> Moving {
+        let Some(was) = self.stamped.as_ref() else {
+            return Moving::Every;
+        };
+        if !was.is_subset(stamped) {
+            return Moving::Every;
+        }
+        let moved = headers.iter().any(|(identity, (header, _))| {
+            was.contains(identity)
+                && (header.digest.is_none()
+                    || self
+                        .units
+                        .get(identity)
+                        .is_none_or(|unit| unit.header.digest != header.digest))
+        });
+        if moved {
+            return Moving::Every;
+        }
+        let joining = stamped.difference(was).collect::<Vec<_>>();
+        let mut moving = std::collections::BTreeSet::new();
+        if joining.is_empty() {
+            return Moving::Units(moving);
+        }
+        let mut reaches = Vec::with_capacity(joining.len());
+        for identity in &joining {
+            // One that may reach every unit, or one whose header this
+            // compile didn't read, as it held a stamp from before.
+            let Some((header, Reach::Units { owners, written })) = headers.get(*identity) else {
+                return Moving::Every;
+            };
+            if header.digest.is_none() {
+                return Moving::Every;
+            }
+            reaches.push((header, owners, written));
+            moving.insert((*identity).clone());
+        }
+        if let Some((_, root)) = identities.iter().find(|(source, _)| source.index() == 0) {
+            moving.insert(root.clone());
+        }
+        let stayed = || {
+            self.units
+                .iter()
+                .filter(|(identity, _)| was.contains(*identity))
+        };
+        let traits = stayed()
+            .flat_map(|(_, unit)| unit.header.traits.iter())
+            .map(ImmutableString::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        let declared = reaches
+            .iter()
+            .flat_map(|(header, ..)| header.declares.iter())
+            .collect::<std::collections::BTreeSet<_>>();
+        for (_, owners, written) in reaches {
+            if written.iter().any(|word| traits.contains(&**word)) {
+                return Moving::Every;
+            }
+            for owner in owners.iter().filter(|owner| !declared.contains(owner)) {
+                let declaring = stayed()
+                    .filter(|(_, unit)| unit.header.declares.contains(owner))
+                    .map(|(identity, _)| identity.clone())
+                    .collect::<Vec<_>>();
+                // A type no unit declares is no program unit's own.
+                if declaring.is_empty() {
+                    return Moving::Every;
+                }
+                moving.extend(declaring);
+            }
+        }
+        Moving::Units(moving)
     }
 
     /// Name each source of `resolver`'s compile by its identity, with the
@@ -987,9 +1138,29 @@ impl Resolver<'_> {
 /// functions as they are written; and each binding of its `use`s of a
 /// std path, by which the passes name the std traits they declare. Each
 /// source is written by its identity at its index in `names` (D1167.4).
-/// `None` when it can't be written, which moves every unit's stamp.
+/// No digest when it can't be written, which moves every unit's stamp.
+/// Beside it, the types and the traits its items declare.
+fn header(shells: &[item::Shell], names: std::rc::Rc<[Box<str>]>) -> Header {
+    let mut declares = Vec::new();
+    let mut traits = Vec::new();
+    for shell in shells {
+        match &shell.kind {
+            item::Kind::Struct(declared) => declares.push(declared.definition),
+            item::Kind::Enum(declared) => declares.push(declared.definition),
+            item::Kind::Trait(declared) => traits.push(declared.name.text.clone()),
+            item::Kind::Use(_) | item::Kind::Impl(_) | item::Kind::Function(_) => {}
+        }
+    }
+    Header {
+        digest: digest(shells, names),
+        declares: declares.into(),
+        traits: traits.into(),
+    }
+}
+
+/// The digest of what [`header`] reads.
 #[cfg(feature = "rust-import")]
-fn header(shells: &[item::Shell], names: std::rc::Rc<[Box<str>]>) -> Option<[u8; 32]> {
+fn digest(shells: &[item::Shell], names: std::rc::Rc<[Box<str>]>) -> Option<[u8; 32]> {
     use sha2::Digest as _;
     use std::fmt::Write as _;
 
@@ -1045,10 +1216,121 @@ fn header(shells: &[item::Shell], names: std::rc::Rc<[Box<str>]>) -> Option<[u8;
     Some(written.0.finalize().into())
 }
 
-/// [`header`] without rawr-import's writing of positions and ids: none.
+/// [`digest`] without rawr-import's writing of positions and ids: none.
 #[cfg(not(feature = "rust-import"))]
-fn header(_: &[item::Shell], _: std::rc::Rc<[Box<str>]>) -> Option<[u8; 32]> {
+fn digest(_: &[item::Shell], _: std::rc::Rc<[Box<str>]>) -> Option<[u8; 32]> {
     None
+}
+
+/// What a unit whose resolution gave `shells`, of the text `text`, may
+/// move of the other units' as it joins a compile (#2698): every unit's
+/// when it declares a trait, when one of its `use`s binds a std trait,
+/// which the passes declare for the whole program by the names any unit's
+/// `use`s bind, or when one of its facade traits has a std trait's name,
+/// which the passes would declare in its place; else the units that
+/// declare the types its impls are for, but for an impl at one of its own
+/// types, or one whose trait's arguments name one of them, as
+/// `Program::append_piece` admits (D1187.4), and every unit when its text
+/// writes the name of a trait another declares. An impl for a type
+/// parameter or any type no unit declares reaches every unit.
+#[cfg(feature = "rust-import")]
+fn reach(shells: &[item::Shell], text: &str) -> Reach {
+    use rawr_runtime::resolved;
+    let own = shells
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Struct(declared) => Some(declared.definition),
+            item::Kind::Enum(declared) => Some(declared.definition),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let script = |ty: &resolved::Type| {
+        let mut ty = ty;
+        while let resolved::Type::Reference { target, .. } = ty {
+            ty = target;
+        }
+        match ty {
+            resolved::Type::Path(path) => match &path.target {
+                resolved::Target::Script { definition, .. } => Some(*definition),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let mut owners = Vec::new();
+    for shell in shells {
+        for facade in shell.facades.iter() {
+            let named_std = rawr_runtime::parser::parse_trait(facade).is_none_or(|parsed| {
+                rawr_resolve::std_trait::anywhere(&parsed.name.text).is_some()
+            });
+            if named_std {
+                return Reach::Every;
+            }
+        }
+        match &shell.kind {
+            item::Kind::Trait(_) => return Reach::Every,
+            item::Kind::Use(used) => {
+                let std_trait = used.bindings.iter().any(|binding| {
+                    rawr_runtime::std_table::stable_trait(&binding.qualified).is_some()
+                });
+                if std_trait {
+                    return Reach::Every;
+                }
+            }
+            item::Kind::Impl(implementation) => {
+                let arguments = match &implementation.trait_ {
+                    Some(
+                        item::TraitImpl::User { arguments, .. }
+                        | item::TraitImpl::Native { arguments, .. },
+                    ) => &arguments[..],
+                    None => &[],
+                };
+                match script(&implementation.owner) {
+                    Some(owner) if own.contains(&owner) => {}
+                    Some(owner) => owners.push(owner),
+                    None if arguments.iter().any(|argument| names(argument, &own)) => {}
+                    None => return Reach::Every,
+                }
+            }
+            item::Kind::Struct(_) | item::Kind::Enum(_) | item::Kind::Function(_) => {}
+        }
+    }
+    let identifier = |character: char| character == '_' || character.is_alphanumeric();
+    Reach::Units {
+        owners: owners.into(),
+        written: text
+            .split(|character: char| !identifier(character))
+            .filter(|word| !word.is_empty())
+            .map(Box::from)
+            .collect(),
+    }
+}
+
+/// [`reach`] without rawr-import's writing of items: every unit's.
+#[cfg(not(feature = "rust-import"))]
+fn reach(_: &[item::Shell], _: &str) -> Reach {
+    Reach::Every
+}
+
+/// Whether `ty` names one of the types `own` anywhere in it.
+#[cfg(feature = "rust-import")]
+fn names(
+    ty: &rawr_runtime::resolved::Type,
+    own: &std::collections::BTreeSet<rawr_runtime::type_def::Id>,
+) -> bool {
+    use rawr_runtime::resolved::{Argument, Target, Type};
+    match ty {
+        Type::Unit(_) => false,
+        Type::Tuple { members, .. } => members.iter().any(|member| names(member, own)),
+        Type::Reference { target, .. } => names(target, own),
+        Type::Path(path) => {
+            matches!(path.target, Target::Script { definition, .. } if own.contains(&definition))
+                || path
+                    .arguments
+                    .iter()
+                    .any(|argument| matches!(argument, Argument::Type(ty) if names(ty, own)))
+        }
+    }
 }
 
 /// `kind` but for its function's or its impl's functions' bodies, which
@@ -2502,13 +2784,28 @@ pub fn outline(circle: &Circle) -> f64 {
         kept: &mut Resolutions,
         (main, shapes, paint): (&str, &str, &str),
     ) -> Program {
+        kept_program_of(
+            engine,
+            kept,
+            &[
+                ("main.rs", main),
+                ("shapes.rs", shapes),
+                ("paint.rs", paint),
+            ],
+        )
+    }
+
+    /// The program of `files`, each by its name in `src` beside the root
+    /// `main.rs`, resolved with what `kept` holds.
+    fn kept_program_of(engine: &Engine, kept: &mut Resolutions, files: &[(&str, &str)]) -> Program {
         let manifest = "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-        let files = vec![
-            ("/shapes/Cargo.toml".into(), manifest.into()),
-            ("/shapes/src/main.rs".into(), main.into()),
-            ("/shapes/src/shapes.rs".into(), shapes.into()),
-            ("/shapes/src/paint.rs".into(), paint.into()),
-        ];
+        let files = std::iter::once(("/shapes/Cargo.toml".into(), manifest.into()))
+            .chain(
+                files
+                    .iter()
+                    .map(|(name, text)| (format!("/shapes/src/{name}").into(), (*text).into())),
+            )
+            .collect();
         let snapshot = crate::snapshot::Snapshot::new("/shapes/src/main.rs".into(), files).unwrap();
         let graph = crate::Graph::load_snapshot(
             engine,
@@ -2529,8 +2826,17 @@ pub fn outline(circle: &Circle) -> f64 {
         files: (&str, &str, &str),
     ) -> std::collections::BTreeMap<&'static str, rawr_resolve::stamp::Stamp> {
         let program = kept_program(engine, kept, files);
-        ["main.rs", "shapes.rs", "paint.rs"]
-            .into_iter()
+        stamps_of(&program, &["main.rs", "shapes.rs", "paint.rs"])
+    }
+
+    /// Each resolution stamp of `program`'s modules of `files`, by file.
+    fn stamps_of(
+        program: &Program,
+        files: &[&'static str],
+    ) -> std::collections::BTreeMap<&'static str, rawr_resolve::stamp::Stamp> {
+        files
+            .iter()
+            .copied()
             .map(|file| {
                 let script = program
                     .scripts()
@@ -2580,6 +2886,102 @@ pub fn outline(circle: &Circle) -> f64 {
         for file in ["main.rs", "shapes.rs", "paint.rs"] {
             assert_ne!(traited[file], edited[file], "{file}'s stamp moves");
         }
+    }
+
+    /// A module of a type with its own impl and a function, as a save
+    /// that opens a crate module brings: it declares no trait, names no
+    /// other module's, binds no std trait and has no impl for another
+    /// module's type.
+    const GAUGE: &str = r#"// rawr
+pub struct Gauge {
+    pub level: f64,
+}
+
+impl Gauge {
+    pub fn full() -> Self {
+        Gauge { level: 1.0 }
+    }
+}
+
+pub fn level(gauge: &Gauge) -> f64 {
+    gauge.level
+}
+"#;
+
+    /// The files of `MAIN`'s program, `gauge.rs` among them when it joins.
+    fn joined<'f>(gauge: Option<&'f str>, main: &'f str) -> Vec<(&'f str, &'f str)> {
+        let mut files = vec![
+            ("main.rs", main),
+            ("shapes.rs", SHAPES),
+            ("paint.rs", PAINT),
+        ];
+        files.extend(gauge.map(|gauge| ("gauge.rs", gauge)));
+        files
+    }
+
+    /// A module that joins a compile moves its own stamp and the root's,
+    /// and keeps those of the modules none of its items may reach, so the
+    /// interface keeps what it read of them; it is the interface built
+    /// afresh (#2698).
+    #[test]
+    fn a_joining_module_keeps_the_stamps_of_the_modules_it_cant_reach() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let mut interfaces = rawr_lower::fixtures::Interfaces::default();
+        let main = MAIN.replace("mod shapes;\n", "mod shapes;\nmod gauge;\n");
+        let files = ["main.rs", "shapes.rs", "paint.rs"];
+        let program = kept_program_of(&engine, &mut kept, &joined(None, MAIN));
+        let before = stamps_of(&program, &files);
+        interfaces.interface(&engine, &program);
+        let program = kept_program_of(&engine, &mut kept, &joined(Some(GAUGE), &main));
+        let after = stamps_of(&program, &files);
+        assert_eq!(after["shapes.rs"], before["shapes.rs"], "shapes' holds");
+        assert_eq!(after["paint.rs"], before["paint.rs"], "paint's holds");
+        assert_ne!(after["main.rs"], before["main.rs"], "the root's moves");
+        let (reused, fresh, _) = interfaces.interface(&engine, &program);
+        assert_eq!(reused, fresh, "the interface is the one built afresh");
+        let mut kept_sources = interfaces
+            .kept()
+            .iter()
+            .map(|identity| identity.rsplit('/').next().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        kept_sources.sort_unstable();
+        assert_eq!(kept_sources, ["paint.rs", "shapes.rs"]);
+        // The program resolved afresh holds what the kept one does.
+        let (reused, fresh) = resolved_files(&engine, &mut kept, &joined(Some(GAUGE), &main));
+        assert_eq!(reused, fresh);
+    }
+
+    /// A module that joins with an impl for a type another declares moves
+    /// that module's stamp, and one whose items name a trait another
+    /// declares moves every module's (#2698).
+    #[test]
+    fn a_joining_module_moves_the_stamps_of_the_modules_it_reaches() {
+        let engine = Engine::new();
+        let main = MAIN.replace("mod shapes;\n", "mod shapes;\nmod gauge;\n");
+        let files = ["main.rs", "shapes.rs", "paint.rs"];
+        let joins = |gauge: &str| {
+            let mut kept = Resolutions::new();
+            let program = kept_program_of(&engine, &mut kept, &joined(None, MAIN));
+            let before = stamps_of(&program, &files);
+            let program = kept_program_of(&engine, &mut kept, &joined(Some(gauge), &main));
+            let after = stamps_of(&program, &files);
+            let (reused, fresh) = resolved_files(&engine, &mut kept, &joined(Some(gauge), &main));
+            assert_eq!(reused, fresh);
+            files
+                .iter()
+                .filter(|file| after[*file] != before[*file])
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let inherent = format!(
+            "{GAUGE}\nimpl super::shapes::Circle {{\n    pub fn gauge(&self) -> Gauge {{\n        Gauge {{ level: self.radius }}\n    }}\n}}\n"
+        );
+        assert_eq!(joins(&inherent), ["main.rs", "shapes.rs"]);
+        let named = format!(
+            "{GAUGE}\nimpl super::shapes::Named for Gauge {{\n    fn name(&self) -> String {{\n        \"gauge\".to_string()\n    }}\n}}\n"
+        );
+        assert_eq!(joins(&named), ["main.rs", "shapes.rs", "paint.rs"]);
     }
 
     /// A save's interface walks again only the sources whose resolution
