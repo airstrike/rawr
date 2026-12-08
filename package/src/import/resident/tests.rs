@@ -3005,6 +3005,45 @@ fn a_type_piece_joins_the_compile_s_models_by_key() {
     assert_eq!(rebuilt, program);
 }
 
+/// A later runner whose first save joins the piece an earlier runner's
+/// save joined reuses each of that save's readings (#2698): the rounds
+/// before and after `Boxed<u8>` joins read `main` under one key, and the
+/// later round reaches the piece's declarations, which the earlier didn't.
+/// Each round's reading is kept beside the other's, so neither runner's
+/// later round replaces what its earlier round reads again.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_later_runner_whose_save_joins_a_piece_reuses_each_round_s_readings() {
+    let (growing, owner) = standing_boxed("joined-runners");
+    let directory = growing.root.join("target/rawr");
+    // One engine for both runners: a runner's keys read the facades
+    // registered in its process, which a second engine's moves.
+    let owner = owner();
+    // Each runner on a thread of its own, of fresh process state but the
+    // same disk.
+    let run = || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let mut cache = Cache::in_directory(&directory);
+                    let (program, _) = grown(&owner, &mut cache, &growing);
+                    (program, cache.revealed())
+                })
+                .join()
+                .unwrap()
+        })
+    };
+    let (earlier, read) = run();
+    assert!(
+        earlier.contains("__rawr_crate__parts__boxes::Boxed"),
+        "`Boxed<u8>` joins as a piece: {earlier}"
+    );
+    assert!(read > 0, "the earlier runner reads the bodies afresh");
+    let (later, read) = run();
+    assert_eq!(read, 0, "the later runner reads no body again");
+    assert_eq!(later, earlier);
+}
+
 /// A crate function that builds a type first used at a stand-in joins the
 /// same compile as a piece of its own beside the type's (#2698): the build
 /// holds `wrap`, which builds `Boxed { value }`, at `i64` alone, so

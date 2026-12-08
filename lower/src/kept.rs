@@ -757,11 +757,16 @@ struct Scanned {
 
 impl Scanned {
     /// Whether `other`, kept under the same key, is a reading of the same
-    /// reads, which this one replaces.
+    /// reads, which this one replaces: the same instances, lookups and
+    /// stamp, and each declaration its names reached as it reached it. A
+    /// round that a piece joined reaches what the round before didn't, so
+    /// each round's reading is kept beside the others, and a later
+    /// runner's same round finds its own (#2698).
     fn same(&self, other: &Self) -> bool {
         self.stamp == other.stamp
             && self.instances == other.instances
             && self.looked == other.looked
+            && Lookup::changed(&self.reached, &other.reached).is_none()
     }
 
     /// This reading where its body now is, on `lines`, read against
@@ -1759,10 +1764,7 @@ impl<'e> Readings<'e> {
         };
         self.made.insert(key, body.source);
         let kept = self.kept.entry(key).or_default();
-        match kept
-            .iter_mut()
-            .find(|kept| kept.instances == scanned.instances && kept.looked == scanned.looked)
-        {
+        match kept.iter_mut().find(|kept| kept.same(&scanned)) {
             Some(kept) => *kept = scanned,
             None => kept.push(scanned),
         }
