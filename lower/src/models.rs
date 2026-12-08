@@ -53,6 +53,25 @@ pub(super) struct Models {
 pub(super) type Blocks<T> =
     BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Vec<(Span, T)>>;
 
+/// Bind in `to` each name `from` binds in `map` that `to` doesn't, and
+/// that `module_level` says `from` binds outside its blocks
+/// (`Tables::inherit_module_scopes`).
+#[cfg(feature = "rust-import")]
+fn inherit<V: Clone>(
+    map: &mut BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), V>,
+    from: rawr_runtime::program::source::Id,
+    to: rawr_runtime::program::source::Id,
+    module_level: impl Fn(&ImmutableString) -> bool,
+) {
+    let bound = map
+        .range((from, ImmutableString::new())..)
+        .take_while(|((source, _), _)| *source == from)
+        .filter(|((_, name), _)| module_level(name) && !map.contains_key(&(to, name.clone())))
+        .map(|((_, name), value)| ((to, name.clone()), value.clone()))
+        .collect::<Vec<_>>();
+    map.extend(bound);
+}
+
 /// The program-wide lowering tables, built once per lowering.
 pub(super) struct Tables {
     /// Each type's `IndexMut::index_mut` whose body is `&mut <place>`: its
@@ -1358,6 +1377,12 @@ impl Models {
                 })
                 .collect(),
         };
+        #[cfg(feature = "rust-import")]
+        let tables = {
+            let mut tables = tables;
+            tables.inherit_module_scopes(0);
+            tables
+        };
         Self {
             context: program.source().entry(),
             tables: Shared::new(tables),
@@ -2636,6 +2661,120 @@ impl Tables {
         self.sources = program.source().table().clone();
         self.glob_names = super::trimmed::glob_names(program);
         self.sources_read = program.source().len();
+        self.inherit_module_scopes(start);
+    }
+
+    /// Give each source from index `from` on that is a piece of a crate
+    /// module's program module (`Program::append_piece`) the names the
+    /// module's earlier sources bind at its top level, where the piece
+    /// binds none of its own: its declarations, its `use`s and the names
+    /// they put in scope. A declaration of the module shadows the piece's
+    /// own glob import of its name, as in Rust. A piece reads the module's
+    /// scope, as the resolver resolved it (D1187.3, #2698), and a body's
+    /// lowering reads names by its own source. An earlier source never
+    /// reads a later one's, so no lookup made before the piece joined
+    /// changes (D1187.4).
+    fn inherit_module_scopes(&mut self, from: usize) {
+        let mut earlier = BTreeMap::<(&str, &[ImmutableString]), Vec<_>>::new();
+        let mut inheriting = Vec::new();
+        for (source, namespace) in &self.namespaces {
+            let crate_module = namespace
+                .modules()
+                .first()
+                .is_some_and(|module| rawr_runtime::naming::is_name(module));
+            if !crate_module {
+                continue;
+            }
+            let module = (namespace.package().as_str(), namespace.modules());
+            let sources = earlier.entry(module).or_default();
+            if source.index() >= from && !sources.is_empty() {
+                inheriting.push((*source, sources.clone()));
+            }
+            sources.push(*source);
+        }
+        for (source, sources) in inheriting {
+            let module_level = |from: rawr_runtime::program::source::Id, name: &ImmutableString| {
+                !self.block_scopes.contains_key(&(from, name.clone()))
+            };
+            // The module's declarations first: an item a source of the
+            // module declares shadows a glob's import of its name, as
+            // `Container` an earlier piece declares shadows the native one
+            // the load's glob bound, as in Rust.
+            for &from in &sources {
+                let module_level = |name: &ImmutableString| module_level(from, name);
+                inherit(&mut self.by_name, from, source, module_level);
+                inherit(&mut self.functions, from, source, module_level);
+            }
+            // The source's own imports of those names are its glob's,
+            // since an explicit one beside a declaration is rustc's E0255:
+            // the declaration shadows them.
+            let shadowed = self
+                .imports
+                .range((source, ImmutableString::new())..)
+                .take_while(|((at, _), _)| *at == source)
+                .filter(|((_, name), binding)| {
+                    let key = (source, name.clone());
+                    match binding.target.namespace() {
+                        item::Namespace::Type => self.by_name.contains_key(&key),
+                        item::Namespace::Value => self.functions.contains_key(&key),
+                        item::Namespace::Both | item::Namespace::Macro => false,
+                    }
+                })
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            for key in shadowed {
+                self.imports.remove(&key);
+            }
+            for &from in &sources {
+                let declared = |name: &ImmutableString, namespace: item::Namespace| {
+                    let key = (source, name.clone());
+                    match namespace {
+                        item::Namespace::Type => self.by_name.contains_key(&key),
+                        item::Namespace::Value => self.functions.contains_key(&key),
+                        item::Namespace::Both => {
+                            self.by_name.contains_key(&key) || self.functions.contains_key(&key)
+                        }
+                        item::Namespace::Macro => false,
+                    }
+                };
+                let imported = self
+                    .imports
+                    .range((from, ImmutableString::new())..)
+                    .take_while(|((at, _), _)| *at == from)
+                    .filter(|((_, name), binding)| {
+                        module_level(from, name)
+                            && !self.imports.contains_key(&(source, name.clone()))
+                            && !declared(name, binding.target.namespace())
+                    })
+                    .map(|((_, name), binding)| ((source, name.clone()), binding.clone()))
+                    .collect::<Vec<_>>();
+                self.imports.extend(imported);
+                let module_level = |name: &ImmutableString| module_level(from, name);
+                inherit(&mut self.macro_imports, from, source, module_level);
+                inherit(&mut self.variants, from, source, module_level);
+                inherit(&mut self.host_variants, from, source, module_level);
+                inherit(&mut self.trait_names, from, source, module_level);
+                inherit(&mut self.aliases, from, source, module_level);
+                let traits = self
+                    .trait_imports
+                    .get(&from)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(block, _)| block.is_none())
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !traits.is_empty() {
+                    let own = self.trait_imports.remove(&source).unwrap_or_default();
+                    let mut joined = own.into_vec();
+                    for imported in traits {
+                        if !joined.contains(&imported) {
+                            joined.push(imported);
+                        }
+                    }
+                    self.trait_imports.insert(source, joined.into_boxed_slice());
+                }
+            }
+        }
     }
 
     /// Add what `program` appended since these tables read it: its

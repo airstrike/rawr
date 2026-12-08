@@ -908,6 +908,22 @@ impl Growing {
                             ),
                         )
                         .unwrap();
+                    if resident == Resident::Shown {
+                        // `boxes::wrap<T>(T) -> Boxed<T>`, by its identity.
+                        let mut wrap = signature::Builder::new();
+                        wrap.type_parameter("T", &[]).unwrap();
+                        wrap.parameter(type_ref::Type::parameter("T").unwrap());
+                        wrap.output(boxed());
+                        facade
+                            .item(
+                                item::Definition::function("boxes::wrap", wrap.finish())
+                                    .unwrap()
+                                    .imported(rawr_identity::Selector::Function {
+                                        item: rawr_identity::Definition::authenticated([0x77; 32]),
+                                    }),
+                            )
+                            .unwrap();
+                    }
                     let mut get = signature::Builder::new();
                     get.type_parameter("T", &[]).unwrap();
                     get.output(type_ref::Type::parameter("T").unwrap());
@@ -2799,6 +2815,69 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
     assert_eq!(fresh, program);
 }
 
+/// A crate function that builds a type first used at a stand-in joins the
+/// same compile as a piece of its own beside the type's (#2698): the build
+/// holds `wrap`, which builds `Boxed { value }`, at `i64` alone, so
+/// `wrap(2u8)` runs from source, and `shown` holds its `Boxed<u8>` at
+/// `Show`'s stand-in, both read in one round, as M1's `container(..)` and
+/// its coercion are. The function's piece reads the module's scope across
+/// its pieces, where the joined `Boxed` shadows its glob's resident one,
+/// whose fields are private, so its literal builds the joined type. The
+/// save completes in its first compile and compiles the program a fresh
+/// runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_function_piece_names_the_type_another_piece_of_its_module_joined() {
+    let growing = Growing::with_twice(
+        "wrapped",
+        "// rawr\nfn main() {}\n",
+        "(value.clone(), value)",
+    );
+    let boxes = growing.root.join("parts/src/boxes.rs");
+    std::fs::write(
+        &boxes,
+        format!("{BOXED}{SHOWN}pub fn wrap<T>(value: T) -> Boxed<T> {{ Boxed {{ value }} }}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::{wrap, Boxed};\nuse parts::shapes::shown;\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); \
+                let _ = wrap(1i64); }\n";
+    let carrier = holding_shown(&growing, held);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::boxes::{wrap, Boxed};\nuse parts::shapes::shown;\n\
+         fn kept<T: Clone>(value: T) -> T { value }\n\
+         fn main() {\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+         let _ = shown(kept(boxed));\n    \
+         let _ = wrap(1i64);\n    \
+         let _ = shown(wrap(2u8));\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_showing(),
+            account::Native::transform(
+                rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                    .expect("the fixture carrier reads"),
+            ),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (#2698)");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::wrap"),
+        "`wrap` runs its piece's declaration: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
 /// A type first used at a stand-in joins as a piece of a module the load
 /// already opened (#2698): `Plain(3u8)` opens `boxes` at load, with its
 /// `pub use`, and `Boxed<u8>` then joins the same compile as a piece of
@@ -2809,7 +2888,11 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_type_piece_of_a_module_the_load_opened_declares_its_reexport_once() {
-    let growing = Growing::with_twice("opened-uses", "// rawr\nfn main() {}\n", "(value.clone(), value)");
+    let growing = Growing::with_twice(
+        "opened-uses",
+        "// rawr\nfn main() {}\n",
+        "(value.clone(), value)",
+    );
     let boxes = growing.root.join("parts/src/boxes.rs");
     std::fs::write(
         &boxes,

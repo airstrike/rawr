@@ -1543,41 +1543,53 @@ pub(super) fn instance_templates(program: &Program, instances: &mut Instances) -
     // functions are templates, compiled for each use a crate's bound makes
     // of the impl.
     for (index, shell) in program.items().iter().enumerate() {
-        let item::Kind::Impl(implementation) = &shell.kind else {
-            continue;
-        };
-        // Its parameters touch a crate's types where a crate's trait bounds
-        // one, or where a function's signature names one, which the runner
-        // writes at a type (a component's `update(..) -> Option<Message>`).
-        let signatures = || {
-            implementation.functions.iter().any(|function| {
-                function
-                    .parameters
-                    .iter()
-                    .map(|parameter| &parameter.ty)
-                    .chain(function.output.as_ref())
-                    .any(mentions_parameter)
-            })
-        };
-        if !matches!(implementation.trait_, Some(item::TraitImpl::Native { .. }))
-            || implementation.generics.is_empty()
-            || !(implementation.generics.iter().any(|generic| generic.host) || signatures())
-        {
-            continue;
-        }
-        instances.impls.entry(index).or_default();
-        for function in implementation.functions.iter() {
-            if let item::Lowering::NominalMethod(id) = function.body.lowering
-                && let Some(definition) = program.methods().get(id.index())
-            {
-                instances
-                    .templates
-                    .entry(definition.key().clone())
-                    .or_default();
-            }
+        if let item::Kind::Impl(implementation) = &shell.kind {
+            impl_templates(program, instances, index, implementation);
         }
     }
     !instances.templates.is_empty()
+}
+
+/// List the impl at `index` and its functions as templates when it is a
+/// script impl of a crate's trait whose own parameters touch a crate's
+/// types ([`instance_templates`]).
+#[cfg(feature = "rust-import")]
+fn impl_templates(
+    program: &Program,
+    instances: &mut Instances,
+    index: usize,
+    implementation: &item::Impl,
+) {
+    // Its parameters touch a crate's types where a crate's trait bounds
+    // one, or where a function's signature names one, which the runner
+    // writes at a type (a component's `update(..) -> Option<Message>`).
+    let signatures = || {
+        implementation.functions.iter().any(|function| {
+            function
+                .parameters
+                .iter()
+                .map(|parameter| &parameter.ty)
+                .chain(function.output.as_ref())
+                .any(mentions_parameter)
+        })
+    };
+    if !matches!(implementation.trait_, Some(item::TraitImpl::Native { .. }))
+        || implementation.generics.is_empty()
+        || !(implementation.generics.iter().any(|generic| generic.host) || signatures())
+    {
+        return;
+    }
+    instances.impls.entry(index).or_default();
+    for function in implementation.functions.iter() {
+        if let item::Lowering::NominalMethod(id) = function.body.lowering
+            && let Some(definition) = program.methods().get(id.index())
+        {
+            instances
+                .templates
+                .entry(definition.key().clone())
+                .or_default();
+        }
+    }
 }
 
 /// Which of a program's generic members [`body_templates`] reads.
@@ -1613,19 +1625,40 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// Each function of `appended`, the items a round's pieces appended
+/// Each member of `appended`, the items a round's pieces appended
 /// (`Program::append_piece`), that is compiled per instance, as
-/// [`instance_templates`] finds of the program's: a piece holds no impl,
-/// so no other template changed.
+/// [`instance_templates`] finds of the program's: a function, a method of
+/// an appended type's impl, and an impl of a crate's trait with its
+/// functions, so the next round instantiates what a coercion of the type
+/// to that trait's object dispatches to (D1186 (d), #2698). No earlier
+/// member changed.
 #[cfg(feature = "rust-import")]
 fn appended_templates(program: &Program, instances: &mut Instances, appended: &[usize]) {
     for &index in appended {
-        if let Some(shell) = program.items().get(index)
-            && let item::Kind::Function(definition) = &shell.kind
-            && instanced(definition)
-            && let Some(key) = &shell.key
-        {
-            instances.templates.entry(key.clone()).or_default();
+        let Some(shell) = program.items().get(index) else {
+            continue;
+        };
+        match &shell.kind {
+            item::Kind::Function(definition) if instanced(definition) => {
+                if let Some(key) = &shell.key {
+                    instances.templates.entry(key.clone()).or_default();
+                }
+            }
+            item::Kind::Impl(implementation) => {
+                for function in implementation.functions.iter() {
+                    if let item::Lowering::NominalMethod(id) = function.body.lowering
+                        && let Some(definition) = program.methods().get(id.index())
+                        && instanced_method(definition)
+                    {
+                        instances
+                            .templates
+                            .entry(definition.key().clone())
+                            .or_default();
+                    }
+                }
+                impl_templates(program, instances, index, implementation);
+            }
+            _ => {}
         }
     }
 }
