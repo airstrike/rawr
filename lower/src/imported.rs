@@ -2634,12 +2634,13 @@ fn crate_source_key(shell: &item::Shell) -> bool {
     )
 }
 
-/// The uses of `uses` at type arguments: those the verdict decides
-/// (D1186.1).
+/// The uses of `uses` at type arguments, or of an item generic over the
+/// closure it takes alone, as iced's `container::layout`: those the
+/// verdict decides (D1186.1).
 #[cfg(feature = "rust-import")]
 fn generic_uses(uses: Vec<ImportedUse>) -> Vec<ImportedUse> {
     uses.into_iter()
-        .filter(|using| !using.types.is_empty())
+        .filter(|using| !using.types.is_empty() || using.callable)
         .collect()
 }
 

@@ -126,7 +126,8 @@ impl<'a> Build<'a> {
 /// turns on it.
 ///
 /// A concrete use runs native where the build holds it, and is refused
-/// elsewhere. A generic one runs from source where it needs what no
+/// elsewhere, unless the closure it takes makes it generic, which runs
+/// from source there. A generic one runs from source where it needs what no
 /// native instance can give (`Why`), unless it names a resident type;
 /// native where the build holds it; at a stand-in where the build holds
 /// its item there; from source where it has a source form; and is refused
@@ -138,8 +139,14 @@ pub(crate) fn of(
 ) -> Verdict {
     let impls = (build.impls)(using);
     if using.types.is_empty() {
-        return if build.covers(using, &impls) {
-            Verdict::Native
+        if build.covers(using, &impls) {
+            return Verdict::Native;
+        }
+        // An item generic over the closure it takes alone, as iced's
+        // `container::layout(.., impl FnOnce(..))`, is generic to rustc:
+        // where the build holds it at no closure, it runs from source.
+        return if using.callable && !(build.resident)(using) && source_form() {
+            Verdict::Source(Why::Unheld)
         } else {
             Verdict::Refused
         };

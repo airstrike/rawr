@@ -772,6 +772,13 @@ impl Growing {
         Self::engine_of(&[], held, Resident::Holder)
     }
 
+    /// [`Self::engine`], `parts`'s facade holding `shapes::applied(i64,
+    /// impl FnOnce(i64) -> i64) -> i64` too, by its identity, as a
+    /// runner's facade holds iced's `container::layout`.
+    pub(crate) fn engine_applying() -> rawr_runtime::Engine {
+        Self::engine_of(&[], &[], Resident::Applied)
+    }
+
     /// [`Self::engine`], `parts`'s facade holding `shapes::twice` and
     /// `boxes::again` too, each `fn<T>(T) -> T` by its identity
     /// ([`chain_selector`]), as a runner's build holds a crate generic at
@@ -950,6 +957,23 @@ impl Growing {
                         )
                         .unwrap();
                 }
+                if resident == Resident::Applied {
+                    use rawr_runtime::host::{item, signature, type_ref};
+                    let i64 = || type_ref::Type::builtin(type_ref::Builtin::I64);
+                    let mut applied = signature::Builder::new();
+                    applied.parameter(i64());
+                    applied.parameter(type_ref::Type::callable(i64(), i64()));
+                    applied.output(i64());
+                    facade
+                        .item(
+                            item::Definition::function("shapes::applied", applied.finish())
+                                .unwrap()
+                                .imported(rawr_identity::Selector::Function {
+                                    item: rawr_identity::Definition::authenticated([0x41; 32]),
+                                }),
+                        )
+                        .unwrap();
+                }
                 if resident == Resident::Chain {
                     use rawr_runtime::host::{item, signature, type_ref};
                     for path in ["shapes::twice", "boxes::again"] {
@@ -1100,6 +1124,8 @@ enum Resident {
     Mark,
     /// `parts::shapes::twice<T>` and `parts::boxes::again<T>`.
     Chain,
+    /// `parts::shapes::applied`, generic over the closure it takes alone.
+    Applied,
 }
 
 /// The selector of the fixture's `parts::shapes::twice` or
@@ -3234,6 +3260,43 @@ fn a_piece_names_a_resident_method_that_runs_from_source_as_a_value() {
     assert!(
         program.contains("::__rawr_member__Marker__marked#"),
         "`Marker::marked` as a value calls the piece's function's instance: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
+/// A crate function generic over the closure it takes alone, which the
+/// build holds at no closure, as iced's `container::layout(.., |tree,
+/// limits| ..)` that a save's first `Container` calls (#2698): its use
+/// has no types, yet the function has a source form, so it runs from
+/// source with the program's closure rather than being refused. No round
+/// grows, and the save compiles the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_function_generic_over_its_closure_alone_runs_from_source_when_unheld() {
+    let growing = Growing::new(
+        "applied",
+        "// rawr\nuse parts::shapes::applied;\n\
+         fn main() { let _ = applied(2, |value| value + 1); }\n",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!("{twice}pub fn applied(value: i64, with: impl FnOnce(i64) -> i64) -> i64 {{ with(value) }}\n"),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_applying(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1187.3)");
+    assert!(
+        program.contains("__rawr_crate__parts__shapes::applied"),
+        "`applied` runs its piece's declaration: {program}"
     );
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
