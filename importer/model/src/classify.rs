@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 352;
+const CLASSIFIER_VERSION: u32 = 353;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -12308,6 +12308,16 @@ impl<'graph> Context<'graph> {
         } else {
             None
         };
+        // A frame that copies a call's inputs reaches its receiver borrowed,
+        // for the call alone: a method that takes its receiver by value, as
+        // ratatui's `MergeStrategy::merge(self, &'a str, &'a str) -> &'a
+        // str` does, has no frame that holds it, so it refuses as any other
+        // borrow does.
+        if scope == Some(rawr_identity::signature::Scope::Opens)
+            && matches!(signature.receiver(), model::Receiver::Value { .. })
+        {
+            return Err(representability::reject::Kind::LifetimeOrConstGeneric.into());
+        }
         // A parameter bounded by a crate's trait over `Fn`, as iced's
         // `impl UpdateFn<State, Message>` is, takes the callable the trait's
         // blanket implementation takes (D594).
@@ -20992,6 +21002,60 @@ mod tests {
                         Some(rawr_import_vocabulary::api::ledger::Reason::InvalidAliasChain)
                     )
         ));
+    }
+
+    #[test]
+    fn a_by_value_receiver_opens_no_frame_that_copies_its_inputs() {
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
+
+        let graph = crate::test_fixture::graph();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let shared = graph.share();
+        let context = super::Context::new(&shared, super::Authority::production(&limits))
+            .expect("fixture context is bounded");
+        let id = graph
+            .definitions()
+            .next()
+            .expect("fixture retains a definition")
+            .id()
+            .clone();
+        let binder = model::Binder::new(id, 0, 0, "'a".into());
+        let text = model::Type::Reference {
+            lifetime: model::Lifetime::Late {
+                binder: binder.clone(),
+                index: 0,
+            },
+            mutability: model::Mutability::Shared,
+            ty: Box::new(model::Type::Primitive("str".into())),
+        };
+        // `merge<'a>(self, prev: &'a str, next: &'a str) -> &'a str`, as
+        // ratatui's `MergeStrategy::merge`, against the same function
+        // with no receiver, whose frame copies both strings.
+        let merge = |receiver| {
+            model::Signature::new(
+                model::Safety::Safe,
+                false,
+                false,
+                "\"Rust\"".into(),
+                false,
+                Box::from([binder.clone()]),
+                receiver,
+                Box::from([text.clone(), text.clone()]),
+                text.clone(),
+            )
+        };
+        let empty = model::Generics::new(Box::default(), Box::default());
+        assert!(context
+            .function(&merge(model::Receiver::None), &empty)
+            .is_ok());
+        let by_value = merge(model::Receiver::Value {
+            ty: model::Type::Primitive("u8".into()),
+        });
+        assert_eq!(
+            rejection(context.function(&by_value, &empty)),
+            Kind::LifetimeOrConstGeneric
+        );
     }
 
     #[test]
