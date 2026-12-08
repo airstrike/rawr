@@ -2555,6 +2555,34 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Whether `member` is an inherent member of the crate type
+    /// `receiver` is, or refers to, that the build holds no native code
+    /// for: a call of it runs from source ([`Self::crate_source_method_call`]),
+    /// its turbofish included, as `tree.diff_children::<M, T, R>(..)`.
+    pub(super) fn crate_source_member(&self, receiver: &Ty, member: &ImmutableString) -> bool {
+        #[cfg(feature = "rust-import")]
+        {
+            let mut receiver = self.inference.resolve(receiver);
+            while let Ty::Reference { target, .. } = receiver {
+                receiver = self.inference.resolve(&target);
+            }
+            let Ty::Host { proof, .. } = receiver else {
+                return false;
+            };
+            let definition = &proof.definition;
+            definition.inherent(rawr_runtime::tokenizer::unraw(member))
+                && self
+                    .models
+                    .host_items(&format!("{}::{member}", definition.path()))
+                    .is_none()
+        }
+        #[cfg(not(feature = "rust-import"))]
+        {
+            let _ = (receiver, member);
+            false
+        }
+    }
+
     pub(super) fn program_method(&self, receiver: &Ty, member: &ImmutableString) -> bool {
         let mut receiver = self.inference.resolve(receiver);
         while let Ty::Reference { target, .. } | Ty::Boxed(target) = receiver {

@@ -502,7 +502,9 @@ pub(super) fn parse_postfix_steps<'a>(
         // which its generic parameters take, as `f::<T>(..)`'s do.
         if matches!(parser.peek(), Token::DoubleColon)
             && matches!(parser.peek_second(), Token::LessThan)
-            && (parser.program_method(&value.ty, &member) || parser.host_method(&value.ty, &member))
+            && (parser.program_method(&value.ty, &member)
+                || parser.host_method(&value.ty, &member)
+                || parser.crate_source_member(&value.ty, &member))
         {
             parser.next();
             parser.next();

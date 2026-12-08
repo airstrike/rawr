@@ -2895,10 +2895,13 @@ impl<'a> Parser<'a> {
                 .push((at, format!("{}::{member}", definition.path()).into()));
             return Ok(Err(receiver));
         };
+        // Each argument may lend a place to a `&mut` parameter of the
+        // function over the owner, as `std::slice::from_mut(&mut
+        // self.content)` lends its one element.
         let (arguments, end) = match self.pending_arguments.take() {
             Some(pending) => pending,
             None if matches!(self.peek(), Token::Unit) => (Vec::new(), self.next().1),
-            None => self.parse_call_arguments("method arguments")?,
+            None => self.parse_borrowing_arguments("method arguments")?,
         };
         self.member_call(receiver, function, (arguments, end), member_span)
             .map(Ok)

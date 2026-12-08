@@ -2687,6 +2687,51 @@ fn a_transitive_resident_type_s_unheld_members_join_as_pieces_in_one_compile() {
     }
 }
 
+/// A from-source body's call of a resident type's generic inherent member
+/// with a turbofish, lending its one element through `slice::from_mut`,
+/// as a from-source `Framer::diff` calls iced_core's
+/// `tree.diff_children::<Message, Theme, Renderer>(std::slice::from_mut(..))`
+/// (#2698): the turbofish names the member's own parameters, so the call
+/// is kept for the reveal as one without it is, the member joins as a
+/// piece, and its argument lends the place to the function over `Tree`.
+/// No round grows, and the save compiles the program a fresh runner
+/// compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_resident_type_s_unheld_member_called_with_a_turbofish_joins_as_a_piece() {
+    let growing = transitive_tree("tree-turbofish", false);
+    std::fs::write(
+        growing.root.join("deep/src/cells.rs"),
+        "pub struct Tree;\n\
+         impl Tree {\n    pub fn adopt<T>(&mut self, values: &mut [T]) -> usize { values.len() }\n    \
+         pub fn of<T>(value: T) -> T { value }\n}\n\
+         pub fn tree() -> Tree { Tree }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n\
+         pub fn relay<T>(value: T) -> T {\n    let mut tree = deep::cells::tree();\n    \
+         let mut value = value;\n    \
+         let _ = tree.adopt::<T>(std::slice::from_mut(&mut value));\n    value\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            engine_tree("__rawr_source_deep"),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (#2698)");
+    assert!(
+        program.contains("__rawr_crate____rawr_source_deep__cells::__rawr_member__Tree__adopt"),
+        "`adopt` joins as a piece: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod templates;
 
