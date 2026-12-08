@@ -1744,7 +1744,14 @@ fn next_round(
 /// seed includes that item (`reached` holds what seeds include, by the
 /// module, and `origins` each source's module): its module declares it
 /// with its other items (D1152.4), and nothing the program uses reaches
-/// it. `None` for a failure anywhere else.
+/// it. A type a `use` of the module names that resolves to nothing rawr
+/// can name, as `LocalPinned` of events' `pub use parts::tally::
+/// {LocalPinned, Pinned};`, fails alike where no seed includes that name:
+/// the `use`'s name is kept by its [`refused_import`] key, as a check's
+/// refusal keeps it (D1120.4), and the module's next text leaves that name
+/// alone out. `None` for a failure anywhere else.
+///
+/// [`refused_import`]: super::crate_source::generic::refused_import
 #[cfg(not(target_arch = "wasm32"))]
 fn unreached_item(
     origins: &[super::crate_source::Origin],
@@ -1777,10 +1784,27 @@ fn unreached_item(
         .filter(|item| {
             matches!(
                 item.keyword,
-                "fn" | "struct" | "enum" | "union" | "type" | "impl"
+                "fn" | "struct" | "enum" | "union" | "type" | "impl" | "use"
             )
         })
         .find(|item| item.bytes.contains(&at))?;
+    // Only a type the `use` names that resolves to nothing nameable: an
+    // unknown import a save may still grow from source
+    // (`Rounds::function_from_source`).
+    if item.keyword == "use" {
+        if !matches!(error, rawr_resolve::Error::UnknownType { .. }) {
+            return None;
+        }
+        let named = text.get(at..)?;
+        let name = &named[..named
+            .find(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .unwrap_or(named.len())];
+        if name.is_empty() || reached.contains(name) {
+            return None;
+        }
+        let import = super::crate_source::generic::refused_import(text, at)?;
+        return Some((module.clone(), import));
+    }
     // A method of an impl is a member its module declares by its own
     // name, as a concrete type's generic method (`generic::Asked`).
     let name = match item.keyword {
@@ -7540,6 +7564,64 @@ mod tests {
         assert_eq!(
             refused.map(|(_, items)| items),
             Some(vec!["use parts::tally::{@0#23".to_owned()])
+        );
+    }
+
+    /// The same group's name in a module a runner's save opens, which no
+    /// check refused and no seed reaches, as events' `framed` once a save
+    /// first uses its `Framed` (D1187.5), fails where no seed includes it:
+    /// a round keeps it by the key a check's refusal keeps it by, so the
+    /// module's next text leaves that name alone out (D1152.4). A name a
+    /// seed includes, or an import a round may grow from source, is no
+    /// such failure.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_unnameable_type_at_an_opened_modules_group_is_left_out_by_its_name() {
+        let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
+        let at = rawr_runtime::Span::new(
+            rawr_runtime::Position::new(1, 24),
+            rawr_runtime::Position::new(1, 34),
+        );
+        let error = rawr_resolve::Error::UnknownType {
+            name: "__rawr_source_parts::tally::LocalPinned".into(),
+            reference: at,
+            path: false,
+            imports: Default::default(),
+        };
+        let module: Box<[rawr_runtime::ImmutableString]> =
+            Box::new(["events".into(), "framed".into()]);
+        let origins = [
+            crate::crate_source::Origin::Other,
+            crate::crate_source::Origin::Module(module.clone()),
+        ];
+        let sources = [
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("framed.rs", text).expect("source"),
+        ];
+        let mut reached = std::collections::BTreeMap::from([(
+            module.clone(),
+            std::collections::BTreeSet::from(["Framed".to_owned()]),
+        )]);
+        assert_eq!(
+            super::unreached_item(&origins, &reached, &sources, 1, &error),
+            Some((module.clone(), "use parts::tally::{@0#23".to_owned()))
+        );
+        let import = rawr_resolve::Error::UnknownImport {
+            path: "parts::tally::LocalPinned".into(),
+            reference: at,
+            missing: rawr_resolve::Unresolved::Path,
+        };
+        assert_eq!(
+            super::unreached_item(&origins, &reached, &sources, 1, &import),
+            None
+        );
+        reached
+            .get_mut(&module)
+            .expect("reached")
+            .insert("LocalPinned".to_owned());
+        assert_eq!(
+            super::unreached_item(&origins, &reached, &sources, 1, &error),
+            None
         );
     }
 

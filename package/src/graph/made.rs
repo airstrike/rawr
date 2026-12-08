@@ -52,7 +52,9 @@ pub(super) struct ModuleText<'a> {
     /// no instance includes it (D1156.1).
     pub(super) sourced: &'a BTreeSet<String>,
     /// The names of its items that failed to resolve where no seed
-    /// included them (`crate_source::failed_in`): its text leaves them out.
+    /// included them (`crate_source::failed_in`), and the key of each name
+    /// of its `use`s that did (`generic::refused_import`): its text leaves
+    /// them out.
     pub(super) failed: &'a BTreeSet<String>,
     /// The names its `use`s bind of functions the build binds only once a
     /// seed includes them, none of which does: its text leaves them out
@@ -161,8 +163,11 @@ impl ModuleText<'_> {
         let reexports = generic::reexports(self.selected);
         // An import rawr's check refused is gone from both forms: a
         // sysroot crate's from every module, as it names the same in each.
+        // So is one that failed where no seed included its name, which a
+        // runner's round keeps as a check's refusal would (D1152.4).
         let selected = generic::without_refused_imports(self.selected, &|import| {
             self.prepared.refused_anywhere(import)
+                || self.failed.contains(import)
                 || self
                     .refusing
                     .is_some_and(|module| self.prepared.refused(module, import))
