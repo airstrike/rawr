@@ -2454,8 +2454,9 @@ impl Tables {
     /// Whether these tables can take the sources `program` appended since
     /// they read it (`Program::append_piece`, D1187.3) by key, as
     /// [`Self::add_sources`] does: each `use` of theirs binds at module
-    /// level a crate's path, a module or a crate source's function, and
-    /// their aliases name no program type.
+    /// level a crate's path, a module or a crate source's function, their
+    /// aliases name no program type, and their bounds no std trait these
+    /// tables lack.
     fn takes_sources(&self, program: &Program) -> bool {
         let appended = self.sources_read..program.source().len();
         if appended.is_empty() {
@@ -2495,7 +2496,18 @@ impl Tables {
                         if matches!(path.target, resolved::Target::Script { .. }))
                 })
             });
-        bindings && aliases
+        // A std trait an appended item's bounds name that these tables
+        // don't declare, as the `Into` of a piece's `impl Into<Tint>` the
+        // program never named, is declared as `Models::new` declares it.
+        let traits = program.items()[self.read.items()..]
+            .iter()
+            .flat_map(|shell| item_generics(&shell.kind))
+            .flat_map(|generic| generic.traits.iter())
+            .all(|name| {
+                self.traits.contains_key(&name.text)
+                    || !program.std_traits().contains_key(&name.text)
+            });
+        bindings && aliases && traits
     }
 
     /// Add what the sources `program` appended since these tables read it

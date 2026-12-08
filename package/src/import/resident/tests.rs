@@ -2767,3 +2767,40 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
 }
+
+/// A save's first call of a crate generic whose bound names a std trait
+/// the program never names, as events' `outline::tint(tint: impl
+/// Into<Tint>)`, joins as a piece that declares the trait (#2698): the
+/// program meets `i64: Into<i64>` through std's blanket impl, as rustc
+/// does, never "the trait bound `i64: Into<i64>` is not satisfied". The
+/// save completes in its first compile, and the models a round extends
+/// with the piece are those a build of the program reads.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_piece_whose_bound_names_a_std_trait_the_program_never_names_declares_it() {
+    let growing = Growing::new(
+        "piece-into",
+        "// rawr\nuse parts::shapes::twice;\nfn main() { let _ = twice(1i64); }\n",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn twice(value: impl Into<i64>) -> (i64, i64) {\n    \
+         let value = value.into();\n    (value, value)\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "the first compile grew nothing");
+    assert!(
+        program.contains("__rawr_crate__parts__shapes::twice"),
+        "the call runs its piece's declaration: {program}"
+    );
+    let (rebuilt, _) =
+        rawr_lower::fixtures::rebuilt(|| grown(&owner(), &mut Cache::new(), &growing));
+    assert_eq!(rebuilt, program);
+}

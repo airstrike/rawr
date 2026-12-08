@@ -264,6 +264,18 @@ impl Program {
                 item::Kind::Struct(_) | item::Kind::Enum(_) | item::Kind::Impl(_)
             )
         });
+        // A piece's function whose bounds name a std trait the program
+        // never named, as `outline::tint`'s `impl Into<Tint>`, declares it
+        // as a batch with types does: a function brings no std impl, so no
+        // lookup the program made changes.
+        let named = match &piece {
+            Some(Admitting { host, .. }) if !typed => {
+                let mut named = super::std_trait::declarations(&shells, host);
+                named.retain(|name, _| !self.std_traits.contains_key(name));
+                named
+            }
+            _ => BTreeMap::new(),
+        };
         let batch = match piece {
             Some(Admitting {
                 declarations, host, ..
@@ -277,6 +289,7 @@ impl Program {
         let mut items = std::mem::take(&mut self.items).into_vec();
         items.extend(shells);
         self.items = items.into_boxed_slice();
+        self.std_traits.extend(named);
         if let Some(Batch {
             definitions,
             defined,
