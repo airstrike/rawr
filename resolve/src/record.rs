@@ -11,7 +11,7 @@ use rawr_runtime::{ImmutableString, Span};
 /// it by, the types its named generic parameters take, as the crate's root
 /// names them, and the key its instance is named by, which native code's
 /// trampoline calls it by.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub struct Native {
     pub path: ImmutableString,

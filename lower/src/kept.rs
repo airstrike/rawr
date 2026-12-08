@@ -395,12 +395,30 @@ impl Read {
     }
 }
 
-/// The digest of an application's item's contract (`item::Fingerprint`).
+/// The digest of an application's item's contract (`item::Fingerprint`),
+/// by its structure: each facade it names by its proof's content digest,
+/// rather than by `Debug`, which writes out the facade's whole contract
+/// (#2698).
 fn application_digest(item: &host::item::Definition) -> [u8; 32] {
-    let mut written = Written(Sha256::new());
-    // A fingerprint's `Debug` can't fail to write.
-    let _ = write!(written, "{:?}", item.fingerprint());
-    written.0.finalize().into()
+    let mut hashed = Hashed(Sha256::new());
+    std::hash::Hash::hash(&item.fingerprint(), &mut hashed);
+    hashed.0.finalize().into()
+}
+
+/// A hasher that writes what it hashes into a SHA-256 digest, for a
+/// digest of values whose `Debug` writes out what their `Hash` reads by a
+/// digest, as a facade's proof (`application_digest`, `replay::outputs`).
+pub(super) struct Hashed(pub(super) Sha256);
+
+impl std::hash::Hasher for Hashed {
+    fn finish(&self) -> u64 {
+        // Only the digest is read.
+        0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
 }
 
 impl Parser<'_> {
@@ -1357,8 +1375,11 @@ impl<'e> Readings<'e> {
     /// what the rounds after it read of the program.
     pub(super) fn revealed(
         &mut self,
-        revealed: &dyn std::fmt::Debug,
-        waiting: &dyn std::fmt::Debug,
+        revealed: &[(
+            rawr_resolve::instantiation::Member,
+            rawr_runtime::resolved::Type,
+        )],
+        waiting: &[rawr_resolve::instantiation::Member],
     ) {
         self.replay.outputs(replay::outputs(revealed, waiting));
     }

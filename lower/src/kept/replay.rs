@@ -19,14 +19,16 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{name, write_body, Asking, Found, Lowerings, Outside, Read, Reading, Recording};
+use super::{
+    name, write_body, Asking, Found, Hashed, Lowerings, Outside, Read, Reading, Recording,
+};
 use crate::instances::BodySourced;
 use crate::interface::framed;
 use crate::models::Models;
 use rawr_resolve::Program;
 use rawr_runtime::program::source;
 use rawr_runtime::types::position::{self, Edited};
-use rawr_runtime::{host, Engine, Position, Span};
+use rawr_runtime::{host, resolved, Engine, Position, Span};
 use sha2::{Digest as _, Sha256};
 
 /// How a compile's reveal found what it found (#2698).
@@ -451,11 +453,13 @@ impl Before {
             })
             .collect();
         let mut written = crate::interface::Written(Sha256::new());
-        // `Debug` into a digest can't fail to write.
+        // `Debug` into a digest can't fail to write. The recorded native
+        // instances' types are hashed by their structure, after: `Debug`
+        // writes out each crate type's whole shape (#2698).
         let _ = std::fmt::Write::write_fmt(
             &mut written,
             format_args!(
-                "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+                "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|",
                 program.package(),
                 program.features(),
                 program.editions(),
@@ -466,17 +470,18 @@ impl Before {
                 program.own(),
                 program.crates(),
                 program.native().is_some(),
-                program.natives(),
                 models.access,
                 models.features,
             ),
         );
+        let mut hashed = Hashed(written.0);
+        std::hash::Hash::hash(program.natives(), &mut hashed);
         Self {
             registry: models.host.clone(),
             how,
             carrier: lowerings.carrier,
             carried: lowerings.carried.len(),
-            configuration: written.0.finalize().into(),
+            configuration: hashed.0.finalize().into(),
             counts: [
                 program.items().len(),
                 program.types().len(),
@@ -649,13 +654,20 @@ fn declares(line: &[char], first: usize, last: usize) -> bool {
         .any(|word| DECLARING.contains(&word))
 }
 
-/// A digest of the opaque outputs one stage revealed, and the members
-/// that wait, each written out.
-pub(super) fn outputs(revealed: &dyn std::fmt::Debug, waiting: &dyn std::fmt::Debug) -> [u8; 32] {
-    let mut written = crate::interface::Written(Sha256::new());
-    // `Debug` into a digest can't fail to write.
-    let _ = std::fmt::Write::write_fmt(&mut written, format_args!("{revealed:?}|{waiting:?}"));
-    written.0.finalize().into()
+/// A digest of the opaque outputs one stage revealed, each member with
+/// its hidden type, and of the members that wait, by their structure: a
+/// crate's type by its path and identity, and a facade's proof by its
+/// content's digest, rather than by `Debug`, which writes out each crate
+/// type's whole shape (#2698).
+pub(super) fn outputs(
+    revealed: &[(rawr_resolve::instantiation::Member, resolved::Type)],
+    waiting: &[rawr_resolve::instantiation::Member],
+) -> [u8; 32] {
+    use std::hash::Hash as _;
+    let mut hashed = Hashed(Sha256::new());
+    revealed.hash(&mut hashed);
+    waiting.hash(&mut hashed);
+    hashed.0.finalize().into()
 }
 
 /// Read `read` again, as a reading no reveal kept is read, charging
@@ -765,5 +777,29 @@ mod tests {
             replay.first,
             Some("a carried instance the last reveal didn't carry")
         );
+    }
+
+    /// The builtin type `name`, as a body's opaque output reveals it.
+    fn builtin(name: &str) -> rawr_runtime::resolved::Type {
+        rawr_runtime::resolved::Type::Path(rawr_runtime::resolved::Path {
+            name: name.into(),
+            target: rawr_runtime::resolved::Target::Builtin,
+            arguments: Box::default(),
+            span: rawr_runtime::Span::NONE,
+        })
+    }
+
+    /// A stage's outputs digest the same when they are equal, and
+    /// otherwise when a hidden type or a waiting member differs.
+    #[test]
+    fn the_outputs_digest_changes_exactly_with_the_outputs() {
+        use rawr_resolve::instantiation::Member;
+        let outputs = |ty: &str, waiting: &[Member]| {
+            super::outputs(&[(Member::Function(3), builtin(ty))], waiting)
+        };
+        let waiting = [Member::Function(4)];
+        assert_eq!(outputs("i64", &waiting), outputs("i64", &waiting));
+        assert_ne!(outputs("i64", &waiting), outputs("u32", &waiting));
+        assert_ne!(outputs("i64", &waiting), outputs("i64", &[]));
     }
 }

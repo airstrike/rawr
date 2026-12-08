@@ -48,6 +48,16 @@ pub struct Definition {
     generics: Option<Box<Generics>>,
 }
 
+/// A definition hashes as its path and its identity, which tell it apart
+/// within its registry. Its shape, which equality also compares, can be as
+/// large as a crate's whole type, so hashing it is left out (#2698).
+impl std::hash::Hash for Definition {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.path.hash(state);
+        self.identity.hash(state);
+    }
+}
+
 /// The rarely present parts of a [`Definition`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]

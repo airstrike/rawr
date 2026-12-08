@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// among the program's items, a method by its id. Function items order
 /// before methods, and the program's own methods before those of impls for
 /// builtin and crate types, which number apart.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Member {
     Function(usize),
     Method(method::Id),

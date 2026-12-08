@@ -5,7 +5,7 @@ use crate::{host, type_def, ImmutableString, Span};
 
 // Large through a path's `Target::Host`; see `Target` for why it stays unboxed.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Type {
     Unit(Span),
@@ -22,7 +22,7 @@ pub enum Type {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Path {
     pub name: ImmutableString,
@@ -34,7 +34,7 @@ pub struct Path {
 // Boxing `Host` would rewrite its ~70 construction and match sites; header
 // types are built while resolving, not per call.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Target {
     Builtin,
@@ -70,7 +70,7 @@ pub enum Target {
 /// Which opaque output a [`Target::Opaque`] is: the `index`th `impl` its
 /// defining function's output writes, the function named at `function` in
 /// `source`.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Opaque {
     source: crate::program::source::Id,
@@ -116,7 +116,7 @@ impl Opaque {
 /// it the same (D1167.2). A use expands it at its own place
 /// ([`Self::expand`]), and an error in a script alias's target is reported
 /// while it resolves, at its place in its source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Alias {
     pub params: Box<[ImmutableString]>,
@@ -254,7 +254,7 @@ pub fn substitute(ty: &mut Type, params: &[ImmutableString], arguments: &[Type],
 
 // Large through a path's `Target::Host`; see `Target` for why it stays unboxed.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Argument {
     Type(Type),
