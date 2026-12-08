@@ -7783,4 +7783,73 @@ mod tests {
             "the piece holds a stamp"
         );
     }
+
+    /// A piece's stamp is its content's (#2698): a later compile that
+    /// takes the same piece holds the stamp the earlier one did, so its
+    /// interface keeps what the earlier one read of the piece, as M1's
+    /// saves after `Container` joined walked each joined piece again. A
+    /// piece of other text holds another stamp.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_later_compile_that_takes_the_same_piece_holds_its_stamp() {
+        let engine = rawr_runtime::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let snapshot = crate::snapshot::Snapshot::new(
+            "/pair/src/main.rs".into(),
+            vec![
+                ("/pair/Cargo.toml".into(), manifest.into()),
+                (
+                    "/pair/src/main.rs".into(),
+                    "// rawr\nmod left;\n\nfn main() {\n    left::left();\n}\n".into(),
+                ),
+                (
+                    "/pair/src/left.rs".into(),
+                    "// rawr\npub fn left() {}\n".into(),
+                ),
+            ],
+        )
+        .unwrap();
+        // One compile of the program that takes a piece of `text`, and the
+        // piece's stamp.
+        let taken = |text: &str| {
+            let graph = crate::Graph::load_snapshot(
+                &engine,
+                &snapshot,
+                &mut rawr_resolve::project::cargo::Answers::new(),
+            )
+            .unwrap();
+            let none = |_: super::source::Id, _: &super::Error, _: super::Passing| false;
+            let others = RefCell::new(Vec::new());
+            let (mut program, scope) =
+                super::resolve_scoped(graph, engine.host_registry(), None, None, &none, &others)
+                    .unwrap_or_else(|failure| panic!("{:?}", failure.error));
+            let next = super::source::Id::from_index(program.source().len());
+            let piece = scope
+                .piece(
+                    &engine,
+                    next,
+                    super::PieceText {
+                        module: "left".into(),
+                        path: Box::new(["left".into()]),
+                        identity: "left#Pair".into(),
+                        text: text.into(),
+                    },
+                )
+                .expect("the piece resolves");
+            assert!(program.append_piece(piece, engine.host_registry()).is_ok());
+            program.resolution(rawr_runtime::program::source::Id::from_index(next.index()))
+        };
+        let first = taken("pub struct Pair;\n");
+        assert!(first.is_some());
+        assert_eq!(
+            taken("pub struct Pair;\n"),
+            first,
+            "the same piece, the same stamp"
+        );
+        assert_ne!(
+            taken("pub struct Pair(i64);\n"),
+            first,
+            "another piece, another stamp"
+        );
+    }
 }

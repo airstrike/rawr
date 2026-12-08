@@ -142,6 +142,13 @@ impl Program {
             fragments,
             declarations,
         } = piece;
+        // Everything the program holds of the piece, which its stamp is
+        // of: a later compile that joins it as it is keeps its stamp.
+        let content = format!(
+            "{source:?}|{}|{edition:?}|{namespace:?}|{lexical:?}|{placement:?}|{aliases:?}|\
+             {statements}|{uses:?}|{fragments:?}|{declarations:?}",
+            map.text()
+        );
         if source.index() != self.source.len() {
             return Err(LocatedError::primary(
                 source,
@@ -184,11 +191,12 @@ impl Program {
         let mut scripts = std::mem::take(&mut self.scripts).into_vec();
         scripts.push(super::Script::new(source, namespace, statements));
         self.scripts = scripts.into_boxed_slice();
-        // What the program holds of the piece holds for the rest of the
-        // compile, as a resolved unit's does while its stamp holds: a later
-        // round's interface keeps what it read of the piece (#2698).
+        // What the program holds of the piece holds while its content is
+        // as it was, as a resolved unit's does while its stamp holds: a
+        // later round's interface, and a later save's that joins the same
+        // piece, keeps what it read of it (#2698).
         self.resolutions
-            .insert(source, super::stamp::Stamp::fresh());
+            .insert(source, super::stamp::Stamp::of_piece(content));
         Ok(at)
     }
 
