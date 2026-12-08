@@ -3034,11 +3034,27 @@ pub fn level(gauge: &Gauge) -> f64 {
     /// built afresh, each walk's lookups among it.
     fn walked_again(
         engine: &Engine,
-        (kept, interfaces): (&mut Resolutions, &mut rawr_lower::fixtures::Interfaces),
-        files: (&str, &str, &str),
+        kept: (&mut Resolutions, &mut rawr_lower::fixtures::Interfaces),
+        (main, shapes, paint): (&str, &str, &str),
         crates: &[&str],
     ) -> Vec<String> {
-        let program = kept_program(engine, kept, files).renamed_scripts(|script| {
+        let files = [
+            ("main.rs", main),
+            ("shapes.rs", shapes),
+            ("paint.rs", paint),
+        ];
+        walked_again_of(engine, kept, &files, crates)
+    }
+
+    /// [`walked_again`] of the program of `files`, each by its name in
+    /// `src` beside the root `main.rs`.
+    fn walked_again_of(
+        engine: &Engine,
+        (kept, interfaces): (&mut Resolutions, &mut rawr_lower::fixtures::Interfaces),
+        files: &[(&str, &str)],
+        crates: &[&str],
+    ) -> Vec<String> {
+        let program = kept_program_of(engine, kept, files).renamed_scripts(|script| {
             let namespace = script.namespace();
             let [module] = namespace.modules() else {
                 return None;
@@ -3128,6 +3144,126 @@ pub fn level(gauge: &Gauge) -> f64 {
         assert_eq!(
             save((&main, &shapes, &bound("measure"))),
             ["main.rs", "paint.rs", "shapes.rs"]
+        );
+    }
+
+    /// A module that joins a save's compile declaring only names no other
+    /// module wrote walks itself and the root that declares it, and keeps
+    /// every other module's walk, a crate-source module's too: a walk
+    /// holds while what it reached, and the names it asked, hold
+    /// (#2698). The interface is the one built afresh.
+    #[test]
+    fn a_joining_module_of_new_names_keeps_the_other_modules_walks() {
+        let engine = Engine::new();
+        let main = MAIN.replace("mod shapes;\n", "mod shapes;\nmod gauge;\n");
+        // `shapes` as the app's module, then as a crate's source module.
+        for crates in [&[][..], &["shapes"][..]] {
+            let mut kept = (
+                Resolutions::new(),
+                rawr_lower::fixtures::Interfaces::default(),
+            );
+            let mut save = |gauge: Option<&str>, main: &str| {
+                walked_again_of(
+                    &engine,
+                    (&mut kept.0, &mut kept.1),
+                    &joined(gauge, main),
+                    crates,
+                )
+            };
+            save(None, MAIN);
+            assert_eq!(save(None, MAIN), Vec::<String>::new());
+            assert_eq!(save(Some(GAUGE), &main), ["gauge.rs", "main.rs"]);
+            assert_eq!(save(Some(GAUGE), &main), Vec::<String>::new());
+        }
+    }
+
+    /// A module that joins declaring a name another module's walk asked
+    /// and found nothing of walks that module again; a crate-source
+    /// module's walk, which never reaches a declaration the app owns,
+    /// holds (#2698).
+    #[test]
+    fn a_joining_module_walks_again_what_asked_a_name_it_declares() {
+        let engine = Engine::new();
+        let mut kept = (
+            Resolutions::new(),
+            rawr_lower::fixtures::Interfaces::default(),
+        );
+        let main = MAIN.replace("mod shapes;\n", "mod shapes;\nmod gauge;\n");
+        // Each module asks `level`, a local alone.
+        let shapes = SHAPES.replace(
+            "    circle.radius * circle.radius\n",
+            "    let level = circle.radius * circle.radius;\n    level\n",
+        );
+        let paint = PAINT.replace(
+            "    circle.radius\n",
+            "    let level = circle.radius;\n    level\n",
+        );
+        let mut save = |gauge: Option<&str>, main: &str| {
+            let files = [
+                ("main.rs", main),
+                ("shapes.rs", shapes.as_str()),
+                ("paint.rs", paint.as_str()),
+            ];
+            let files = files
+                .into_iter()
+                .chain(gauge.map(|gauge| ("gauge.rs", gauge)));
+            walked_again_of(
+                &engine,
+                (&mut kept.0, &mut kept.1),
+                &files.collect::<Vec<_>>(),
+                &["shapes"],
+            )
+        };
+        save(None, MAIN);
+        assert_eq!(save(None, MAIN), Vec::<String>::new());
+        assert_eq!(
+            save(Some(GAUGE), &main),
+            ["gauge.rs", "main.rs", "paint.rs"]
+        );
+    }
+
+    /// A glob that reaches a module that joins walks again the walks of
+    /// the module that writes it, which asked a name the module declares,
+    /// and keeps the others' (#2698).
+    #[test]
+    fn a_glob_that_reaches_a_joining_module_walks_its_walks_again() {
+        let engine = Engine::new();
+        let mut kept = (
+            Resolutions::new(),
+            rawr_lower::fixtures::Interfaces::default(),
+        );
+        let main = MAIN
+            .replace("mod shapes;\n", "mod shapes;\nmod gauge;\n")
+            .replace("Named};\n", "Named};\npub use gauge::*;\n");
+        // The root's glob of `gauge` follows its other `use`s: a `use` is
+        // known by its place among its source's, so one written before
+        // them would move theirs.
+        // `shapes` globs the root and asks `full`, a local alone.
+        let shapes = format!(
+            "// rawr\n#[allow(unused_imports)]\nuse super::*;\n{}\npub fn filled(circle: &Circle) -> f64 {{\n    let full = circle.radius;\n    full\n}}\n",
+            SHAPES.trim_start_matches("// rawr\n")
+        );
+        let mut save = |gauge: Option<&str>, main: &str| {
+            let files = [
+                ("main.rs", main),
+                ("shapes.rs", shapes.as_str()),
+                ("paint.rs", PAINT),
+            ];
+            let files = files
+                .into_iter()
+                .chain(gauge.map(|gauge| ("gauge.rs", gauge)));
+            walked_again_of(
+                &engine,
+                (&mut kept.0, &mut kept.1),
+                &files.collect::<Vec<_>>(),
+                &[],
+            )
+        };
+        save(None, MAIN);
+        assert_eq!(save(None, MAIN), Vec::<String>::new());
+        assert_eq!(
+            save(Some(GAUGE), &main),
+            ["gauge.rs", "main.rs", "shapes.rs"]
         );
     }
 }

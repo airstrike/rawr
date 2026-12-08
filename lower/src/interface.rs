@@ -776,17 +776,21 @@ impl Base {
             .collect::<HashSet<_>>();
         let scoped = scoped(program, &opened, &outlines);
         let shapes = declarations.shapes(&identities, &opened);
-        let walking = walking(program, &identities, native, drops);
+        let walking = walking(program, native, drops);
+        let placed = Modules::of(program, &identities);
         // A program no resolution stamped walks by the key of what its
         // walks read, which keeps every walk of a save that moves no name.
         let stamped = kept.iter().any(Option::is_some);
         let (walked, followed) = match earlier
             .as_ref()
-            .filter(|earlier| stamped && earlier.walking == walking)
+            .filter(|_| stamped)
+            .and_then(|earlier| earlier.under(&walking, &placed))
         {
             // A source's walk is walked again when its stamp or its text
             // moved, or a name it asked is one a declaration it may reach
-            // that moved declares (#2698).
+            // that moved declares (#2698). A source that joins declares
+            // only declarations that weren't, so it moves each name they
+            // declare, for the walks that may reach them.
             Some(earlier) => {
                 let (walks, places) = earlier.walks(
                     (&identities, &kept),
@@ -1041,6 +1045,7 @@ impl Base {
             .collect();
         remembered.earlier = Some(Earlier {
             walking,
+            modules: placed,
             identities: identities
                 .iter()
                 .map(|identity| Box::from(*identity))
@@ -3602,8 +3607,12 @@ impl Reusing<'_> {
 /// and what it resolved, and its walk, while it asked no name whose
 /// declarations moved. Never on disk: a stamp is one process's.
 struct Earlier {
-    /// What every walk reads beside the declarations (`walking`).
+    /// What every walk reads beside the declarations and the sources'
+    /// modules (`walking`).
     walking: [u8; 32],
+    /// Each source's module, by its identity: a later build keeps its
+    /// walks while each source is in the module it was (`Earlier::under`).
+    modules: Modules,
     /// Each source's identity, by its index then.
     identities: Box<[Box<str>]>,
     /// What it read of each source a resolution stamped, by its identity.
@@ -3631,6 +3640,16 @@ struct Earliest {
 }
 
 impl Earlier {
+    /// This build, when a later one whose walks read `walking` beside the
+    /// declarations, of sources in `modules`, may keep its walks: every
+    /// walk reads the same beside the declarations, and each source then
+    /// is a source now in the module it was. A source that joins reads
+    /// nothing of a walk but the declarations it declares, which are new,
+    /// so they move their names (`walks`, #2698).
+    fn under(&self, walking: &[u8; 32], modules: &Modules) -> Option<&Self> {
+        (self.walking == *walking && self.modules.within(modules)).then_some(self)
+    }
+
     /// Each walk of this build, by its place among the sources' then
     /// `scoped`'s, kept from these: one of a source whose resolution stamp
     /// and text are as they were (`kept`) that asked no name a declaration
@@ -3757,39 +3776,52 @@ impl Earlier {
     }
 }
 
-/// What every walk reads of `program` beside the declarations and its
-/// own source's text and names (`Earlier`): each source by its identity
-/// among `identities` with its module, which say which sources see which
-/// private fields and which are crate-source modules, the crates a path
-/// may start with, the facades' roots, and whether every struct is read
-/// whole (`drops`).
-fn walking(program: &Program, identities: &[&str], native: &Native, drops: bool) -> [u8; 32] {
+/// What every walk reads of `program` beside the declarations, its own
+/// source's text and names, and the sources' modules (`Modules`): the
+/// crates a path may start with, the facades' roots, and whether every
+/// struct is read whole (`drops`). A source that joins moves none of it,
+/// so it keeps the other sources' walks (#2698).
+fn walking(program: &Program, native: &Native, drops: bool) -> [u8; 32] {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.walking/v1");
+    written.0.update(b"rawr.lowering.walking/v2");
     written.0.update([u8::from(drops)]);
-    let mut sources = identities.to_vec();
-    sources.sort_unstable();
-    written.0.update(sources.len().to_le_bytes());
-    for identity in sources {
-        framed(&mut written.0, identity);
-    }
-    let mut namespaces = program
-        .scripts()
-        .iter()
-        .filter_map(|script| {
-            let identity = identities.get(script.source().index())?;
-            Some((*identity, format!("{:?}", script.namespace())))
-        })
-        .collect::<Vec<_>>();
-    namespaces.sort_unstable();
-    for (identity, namespace) in namespaces {
-        framed(&mut written.0, identity);
-        framed(&mut written.0, &namespace);
-    }
     // A prelude's and a name's `Debug` can't fail to write.
     let _ = write_crates(&mut written, program);
     let _ = write!(written, "{:?}|{:?}|", program.own(), native.roots);
     written.0.finalize().into()
+}
+
+/// Each source's module, by the source's identity (`Earlier`): which
+/// sources see which private fields and which are crate-source modules, as
+/// every walk reads them. `None` for a source no script holds.
+struct Modules(HashMap<Box<str>, Option<Box<str>>>);
+
+impl Modules {
+    /// The module of each of `program`'s sources, whose identities are
+    /// `identities`.
+    fn of(program: &Program, identities: &[&str]) -> Self {
+        let mut modules = identities
+            .iter()
+            .map(|identity| (Box::from(*identity), None))
+            .collect::<HashMap<_, _>>();
+        for script in program.scripts() {
+            let Some(identity) = identities.get(script.source().index()) else {
+                continue;
+            };
+            if let Some(module) = modules.get_mut(*identity) {
+                // A namespace's `Debug` writes its package and its path.
+                *module = Some(format!("{:?}", script.namespace()).into());
+            }
+        }
+        Self(modules)
+    }
+
+    /// Each of these sources is one of `now`'s, in the module it was in.
+    fn within(&self, now: &Self) -> bool {
+        self.0
+            .iter()
+            .all(|(identity, module)| now.0.get(identity) == Some(module))
+    }
 }
 
 /// What one walk over the declarations marked (`Declarations::reached`),
