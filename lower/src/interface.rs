@@ -726,6 +726,9 @@ pub(super) struct Base {
     /// What a later round that reveals outputs updates, rather than
     /// reading the program again (`Base::revealed`).
     digested: Kept,
+    /// What it read of each declaration, which a later round's build
+    /// carries over for each declaration as it was (`Base::extend`).
+    prior: rawr_runtime::Shared<Prior>,
 }
 
 /// Each declaration's digest and kind of input as a `Base` read them, with
@@ -751,6 +754,34 @@ struct Kept {
     outlines: rawr_runtime::Shared<Outlines>,
     /// Where each holding is in the program, and which holds each method.
     holders: rawr_runtime::Shared<Holders>,
+}
+
+impl Kept {
+    /// Each declaration that holds one of `revealed`, members whose
+    /// outputs the models revealed, by its index (`Base::extend`).
+    fn holding(&self, revealed: &[rawr_resolve::instantiation::Member]) -> HashSet<usize> {
+        use rawr_resolve::instantiation::Member;
+        let holders = &*self.holders;
+        revealed
+            .iter()
+            .filter_map(|member| {
+                let holder = match *member {
+                    Member::Function(index) => {
+                        holders.places.get(&index).copied().map(Holder::Declaration)
+                    }
+                    Member::Method(id) => holders.methods.get(&id).copied(),
+                };
+                match holder? {
+                    Holder::Declaration(at) => Some(match at.checked_sub(self.items) {
+                        None => at,
+                        Some(offset) => self.functions + offset,
+                    }),
+                    Holder::Unheld(offset) => Some(self.unheld_at + offset),
+                    Holder::Residual => None,
+                }
+            })
+            .collect()
+    }
 }
 
 /// What one source reads of the declarations (`Base::sources`).
@@ -788,20 +819,167 @@ impl Base {
         let names = super::naming::source_names(program).into();
         rawr_runtime::program::source::named(names, || {
             rawr_runtime::host::facade::Fingerprint::rooted(|| {
-                Self::rooted(engine, program, models, remembered, disk, native, carrier)
+                Self::rooted(
+                    engine,
+                    (program, models),
+                    (remembered, disk),
+                    (native, carrier),
+                    None,
+                )
             })
         })
     }
 
-    /// [`Self::new`], each facade's proof written as its root.
+    /// This base of a compile's last round, built again for `program` a
+    /// later round of the compile grew, as [`Self::new`] builds it: each
+    /// declaration of a source as it was, whose holdings are where they
+    /// were and none of whose outputs the models revealed since, is
+    /// carried over with what it writes and its shape, rather than read
+    /// again, and the sources a piece appended (D1187.3, D1187.4) and the
+    /// holdings a round moved are read (#2698). A piece only adds items,
+    /// reachable by key, so no earlier lookup changes: what the round
+    /// reads is what it added. `None` when it can't be written.
+    pub(super) fn extend(
+        &self,
+        engine: &Engine,
+        (program, models): (&Program, &Models),
+        (remembered, disk): (&mut Remembered, Option<&mut Disk>),
+        (native, carrier): (&Native, Option<[u8; 32]>),
+    ) -> Option<Self> {
+        let drops = models.std_traits.contains("Drop");
+        // What the last build kept for the next is this base's, and every
+        // walk reads what it read beside the declarations.
+        let kept = remembered.earlier.as_ref().is_some_and(|earlier| {
+            rawr_runtime::Shared::ptr_eq(&earlier.walked, &self.reads.walked)
+        }) && self.prior.walking == walking(program, native, drops);
+        let revealed = models.revealed_members.get(self.prior.revealed..);
+        let extending = kept
+            .then_some(revealed)
+            .flatten()
+            .map(|revealed| Extending {
+                prior: &self.prior,
+                digests: &self.digested.digests,
+                holders: &self.digested.holders,
+                stale: self.digested.holding(revealed),
+            });
+        let names = super::naming::source_names(program).into();
+        let extended = rawr_runtime::program::source::named(names, || {
+            rawr_runtime::host::facade::Fingerprint::rooted(|| {
+                Self::rooted(
+                    engine,
+                    (program, models),
+                    (remembered, disk),
+                    (native, carrier),
+                    extending.as_ref(),
+                )
+            })
+        });
+        #[cfg(any(test, feature = "test-fixtures"))]
+        if super::models::checking() {
+            let fresh = Self::new(
+                engine,
+                program,
+                models,
+                &mut Remembered::new(),
+                None,
+                native,
+                carrier,
+            );
+            match (&extended, &fresh) {
+                (Some(extended), Some(fresh)) => {
+                    if let Some(part) = extended.differs(fresh, (program, models)) {
+                        panic!("the extended base differs from the one built afresh: {part}");
+                    }
+                }
+                (extended, fresh) => assert_eq!(
+                    extended.is_some(),
+                    fresh.is_some(),
+                    "the extended base is written where the base built afresh is"
+                ),
+            }
+        }
+        extended
+    }
+
+    /// The first part of this base, of `program` and `models`, that isn't
+    /// as in `fresh`, built afresh of them (`Base::extend`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(super) fn differs(
+        &self,
+        fresh: &Self,
+        (program, models): (&Program, &Models),
+    ) -> Option<String> {
+        let (now, then) = (&self.prior, &fresh.prior);
+        if now.declarations.len() != then.declarations.len() {
+            return Some(format!(
+                "{} declarations, not {}",
+                now.declarations.len(),
+                then.declarations.len()
+            ));
+        }
+        let writes = |prior: &Prior, declaration: &Declaration| {
+            let mut writes = declaration
+                .writes
+                .iter()
+                .map(|(number, by)| (prior.names.get(*number).cloned(), *by))
+                .collect::<Vec<_>>();
+            writes.sort_unstable();
+            writes
+        };
+        for (index, (one, other)) in now.declarations.iter().zip(&then.declarations).enumerate() {
+            if one.label != other.label {
+                return Some(format!(
+                    "declaration {index}: `{}`, not `{}`",
+                    one.label, other.label
+                ));
+            }
+            if one.digest != other.digest {
+                return Some(format!("the digest of {}", one.label));
+            }
+            if (one.source, one.std_trait, one.category)
+                != (other.source, other.std_trait, other.category)
+            {
+                return Some(format!("what {} is", one.label));
+            }
+            if writes(now, one) != writes(then, other) {
+                return Some(format!("what {} writes", one.label));
+            }
+        }
+        // A shape as it is but for the names only new declarations
+        // declare is of what the build before it declared, which a base
+        // built afresh has none of.
+        for (index, (one, other)) in now.shapes.iter().zip(&then.shapes).enumerate() {
+            let part = if one.digest != other.digest {
+                "what it writes"
+            } else if one.declares != other.declares {
+                "what it declares"
+            } else if one.owned != other.owned {
+                "whether the program owns it"
+            } else {
+                continue;
+            };
+            let label = now
+                .declarations
+                .get(index)
+                .map(|declaration| &declaration.label);
+            return Some(format!("the shape of {label:?}: {part}"));
+        }
+        if self.digested.residual != fresh.digested.residual || self.everywhere != fresh.everywhere
+        {
+            return Some("what every source reads of no name".into());
+        }
+        let finish = |base: &Self| base.finish(program, &models.instances);
+        (finish(self) != finish(fresh)).then(|| "the interface it finishes".into())
+    }
+
+    /// [`Self::new`], each facade's proof written as its root, carrying
+    /// over what `extending` read where it holds (`Self::extend`).
     fn rooted(
         engine: &Engine,
-        program: &Program,
-        models: &Models,
-        remembered: &mut Remembered,
-        mut disk: Option<&mut Disk>,
-        native: &Native,
-        carrier: Option<[u8; 32]>,
+        (program, models): (&Program, &Models),
+        (remembered, mut disk): (&mut Remembered, Option<&mut Disk>),
+        (native, carrier): (&Native, Option<[u8; 32]>),
+        extending: Option<&Extending<'_>>,
     ) -> Option<Self> {
         let outlines = outlines(
             engine,
@@ -864,6 +1042,7 @@ impl Base {
                 },
                 &mut reusing,
             ),
+            extending,
         )?;
         // A runner's compiler reads the facades its own registry holds as
         // its image holds them; a check reads its registry's facades alone,
@@ -901,7 +1080,14 @@ impl Base {
         // Which declarations are new, and so which names only new ones
         // declare, which a declaration that was may now write.
         let added = following.map_or_else(Vec::new, |earlier| earlier.added(&declarations));
-        let shapes = declarations.shapes(&identities, &opened, &declarations.only_in(&added));
+        let shapes = declarations.shapes(
+            &identities,
+            &opened,
+            (
+                &declarations.only_in(&added),
+                extending.map(|extending| &extending.prior.shapes[..]),
+            ),
+        );
         let (walked, followed) = match following {
             // A source's walk is walked again when its stamp or its text
             // moved, or a name it asked is one a declaration it may reach
@@ -1145,6 +1331,7 @@ impl Base {
                 Some((Box::from(*identity), earliest))
             })
             .collect();
+        let prior_shapes = shapes.clone().into_boxed_slice();
         let shaped = declarations
             .idents()
             .into_iter()
@@ -1190,6 +1377,12 @@ impl Base {
         remembered.sums = Some(sums);
         remembered.reads = Some(reads.clone());
         let everywhere = declarations.everywhere;
+        let mut prior_names = vec![Box::<str>::default(); declarations.declaring.len()];
+        for (name, number) in &declarations.names {
+            if let Some(slot) = prior_names.get_mut(*number) {
+                *slot = Box::from(*name);
+            }
+        }
         let Declarations {
             unnamed,
             residual,
@@ -1197,9 +1390,21 @@ impl Base {
             functions,
             unheld_at,
             holders,
+            declarations: read,
+            layout,
+            natives,
             ..
         } = declarations;
         drop(scopes);
+        let prior = rawr_runtime::Shared::new(Prior {
+            names: prior_names.into(),
+            declarations: read.into(),
+            shapes: prior_shapes,
+            layout,
+            natives: natives.into(),
+            revealed: models.revealed,
+            walking,
+        });
         let digested = Kept {
             digests,
             kinds,
@@ -1223,6 +1428,7 @@ impl Base {
             types,
             reads,
             digested,
+            prior,
         })
     }
 
@@ -1402,6 +1608,7 @@ impl Base {
                 residual,
                 ..kept.clone()
             },
+            prior: self.prior.clone(),
         })
     }
 
@@ -2141,6 +2348,183 @@ struct Declarations<'p> {
     unheld_at: usize,
     /// Where each holding is in the program (`Base::revealed`).
     holders: Holders,
+    /// Where each kind of declaration starts.
+    layout: Layout,
+    /// How each facade entry is declared (`Scopes::entry`).
+    natives: Vec<Declared>,
+    /// Each declaration a build of the compile's last round read as it is
+    /// now, the names it declares and writes and how, by its index then
+    /// (`Base::extend`): a walk reads it as it did.
+    carried: Vec<Option<usize>>,
+}
+
+/// Where the kinds of declaration a later build carries over start among
+/// a build's declarations (`Declarations::new`): the items first, then
+/// the facade entries, the mirrors, the `macro_rules!` definitions and the
+/// std traits, then the functions of impls, what the program holds of no
+/// item and the bindings of `use`s, to the end.
+#[derive(Clone, Copy)]
+struct Layout {
+    natives: usize,
+    mirrors: usize,
+    functions: usize,
+    unheld: usize,
+    bindings: usize,
+    end: usize,
+}
+
+/// What a build of an interface's `Base` read of each declaration, which
+/// the next build of the same compile carries over for each declaration
+/// as it was rather than reading it again (`Base::extend`, #2698): each
+/// name declared then, by its number then, each declaration with its
+/// shape, and how each facade entry was declared.
+struct Prior {
+    names: Box<[Box<str>]>,
+    declarations: Box<[Declaration]>,
+    shapes: Box<[Shape]>,
+    layout: Layout,
+    natives: Box<[Declared]>,
+    /// How many outputs the models had revealed (`Models::revealed`): a
+    /// declaration that holds one revealed since is read again.
+    revealed: usize,
+    /// What every walk read beside the declarations (`walking`).
+    walking: [u8; 32],
+}
+
+/// What a build of a compile's later round carries over from the last
+/// build (`Base::extend`): that build's `Prior`, its declarations'
+/// digests as its base holds them now, which a round that revealed
+/// outputs updated (`Base::revealed`), where each holding was, and each
+/// declaration of it, by its index then, that holds a member whose output
+/// was revealed since `Prior` was read.
+struct Extending<'e> {
+    prior: &'e Prior,
+    digests: &'e [Digest],
+    holders: &'e Holders,
+    stale: HashSet<usize>,
+}
+
+/// What `Declarations::new` carries over of the last build's
+/// declarations (`Extending`): one of the items, the functions of impls
+/// and the bindings is carried while each kind's then is a prefix of its
+/// kind's now.
+struct Carry<'e> {
+    extending: &'e Extending<'e>,
+    /// Each name then's number now; `None` for one no declaration declares
+    /// now.
+    numbers: Vec<Option<usize>>,
+    /// Each source whose text writes a name no declaration declared then,
+    /// by its index: its declarations' names are written again.
+    fresh: Vec<bool>,
+    /// A name is declared now that none was then.
+    grew: bool,
+}
+
+impl<'e> Carry<'e> {
+    /// What `declarations` carry over of `extending`'s, whose names are
+    /// now `names` and whose items, by their places among the program's,
+    /// and impls' functions are now `indices` and `members`, of sources
+    /// whose outlines are `outlines`. `None` when a kind's declarations
+    /// then are no prefix of its declarations now.
+    fn of(
+        extending: &'e Extending<'e>,
+        names: &HashMap<&str, usize>,
+        (indices, members): (&[usize], &[(usize, Span, &item::Function)]),
+        outlines: &Outlines,
+    ) -> Option<Self> {
+        let holders = extending.holders;
+        let prefix = indices.get(..holders.items.len())? == &holders.items[..]
+            && members.len() >= holders.members.len()
+            && members
+                .iter()
+                .zip(&holders.members)
+                .all(|((index, span, _), was)| (*index, *span) == *was);
+        if !prefix {
+            return None;
+        }
+        let prior = extending.prior;
+        let numbers = prior
+            .names
+            .iter()
+            .map(|name| names.get(name.as_ref()).copied())
+            .collect::<Vec<_>>();
+        let then = prior
+            .names
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<HashSet<&str>>();
+        let new = names
+            .keys()
+            .copied()
+            .filter(|name| !then.contains(name))
+            .collect::<HashSet<&str>>();
+        let fresh = outlines
+            .sources
+            .iter()
+            .map(|outline| {
+                !new.is_empty()
+                    && outline
+                        .mentioned
+                        .iter()
+                        .any(|(name, _)| new.contains(name.as_ref()))
+            })
+            .collect();
+        Some(Self {
+            extending,
+            numbers,
+            fresh,
+            grew: !new.is_empty(),
+        })
+    }
+
+    /// The names the declaration `then` wrote, numbered now, in order;
+    /// `None` when one of them no declaration declares now.
+    fn writes(&self, then: usize) -> Option<Vec<(usize, By)>> {
+        let declaration = self.extending.prior.declarations.get(then)?;
+        let mut writes = declaration
+            .writes
+            .iter()
+            .map(|(number, by)| Some(((*self.numbers.get(*number)?)?, *by)))
+            .collect::<Option<Vec<_>>>()?;
+        writes.sort_unstable();
+        Some(writes)
+    }
+
+    /// The names a declaration of `source`, which was `then`, writes now:
+    /// those it wrote, numbered now, while its source's text writes no
+    /// name declared since, else what `write` writes; with whether they
+    /// are the ones it wrote.
+    fn written(
+        &self,
+        (source, then): (Option<source::Id>, usize),
+        write: impl FnOnce() -> Vec<(usize, By)>,
+    ) -> (Vec<(usize, By)>, bool) {
+        let fresh = source.map_or(self.grew, |source| {
+            self.fresh.get(source.index()).copied().unwrap_or(true)
+        });
+        let carried = self.writes(then);
+        match carried {
+            Some(carried) if !fresh => (carried, true),
+            carried => {
+                let writes = write();
+                let same = carried.as_ref() == Some(&writes);
+                (writes, same)
+            }
+        }
+    }
+
+    /// The last build's declaration `then`, and its digest as its base
+    /// holds it, while no output it holds was revealed since.
+    fn declaration(&self, then: usize) -> Option<(&'e Declaration, Digest)> {
+        let extending = self.extending;
+        if extending.stale.contains(&then) {
+            return None;
+        }
+        Some((
+            extending.prior.declarations.get(then)?,
+            *extending.digests.get(then)?,
+        ))
+    }
 }
 
 /// A declaration's digests: as a source's lowering and reveal's reading of
@@ -2178,6 +2562,7 @@ impl Digest {
 }
 
 /// One declaration: an item and what the program resolved of it.
+#[derive(Clone)]
 struct Declaration {
     digest: Digest,
     /// What a miss calls it: its name and where it is (`Lookup`).
@@ -2197,7 +2582,7 @@ struct Declaration {
 }
 
 /// Which texts' names reach a declaration that declares them (#1886).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum Declared {
     /// A name its source writes alone, or one any text names through a
     /// path or an import that may lead there: an item, or an impl of its
@@ -2214,7 +2599,7 @@ enum Declared {
 }
 
 /// How a text names a declared name (`Scopes::reach`).
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum By {
     /// Through a path or an import that may lead to any module.
     Open,
@@ -2288,13 +2673,16 @@ impl Declared {
 impl<'p> Declarations<'p> {
     /// The program's declarations, whose sources' outlines are `outlines`,
     /// and the entries of its own facades, `native`'s. An item whose digest
-    /// `digesting` holds as it is now isn't digested again.
+    /// `digesting` holds as it is now isn't digested again, and a
+    /// declaration `extending`'s build read as it is now is carried over
+    /// from it rather than read again (`Base::extend`).
     fn new(
         (program, tables): (&'p Program, &'p instances::Instances),
         outlines: &'p Outlines,
         scopes: &Scopes<'p>,
         native: &'p Native,
         (digesting, reusing): (Digesting<'_, '_>, &mut Reusing<'_>),
+        extending: Option<&Extending<'_>>,
     ) -> Option<Self> {
         let mut digesting = digesting;
         let Holding {
@@ -2442,27 +2830,38 @@ impl<'p> Declarations<'p> {
             declaring[number].push((bindings_at + offset, Declared::In(items[*index].source)));
         }
         let declares = scopes.declares(&names);
+        let layout = Layout {
+            natives: items.len(),
+            mirrors,
+            functions,
+            unheld: unheld_at,
+            bindings: bindings_at,
+            end: bindings_at + bindings.len(),
+        };
+        let carry = extending
+            .and_then(|extending| Carry::of(extending, &names, (&indices, &members), outlines));
+        // Each declaration carried over, by its index then.
+        let mut carried = Vec::with_capacity(layout.end);
         let mut unnamed_at = Vec::new();
         let mut own_uses = HashMap::<source::Id, Written>::new();
-        let mut declarations = Vec::with_capacity(macros + program.macros().definitions().count());
+        let mut declarations = Vec::with_capacity(layout.end);
         for ((index, shell), held) in items.iter().enumerate().zip(&held) {
             let outline = outlines.sources.get(shell.source.index());
-            let identity = program.source().identity_at(shell.source);
-            let held_key = (shell.span, held_key(held, tables)?);
-            let found = reusing.digest((shell.source, Category::Item), held_key, || {
-                item_digest(&mut digesting, (program, tables), outline, shell, held)
-            })?;
             // An impl's functions write their own names.
-            let own = members_of
-                .get(&index)
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .map(|(span, _)| *span)
-                .collect::<Vec<_>>();
+            let own = || {
+                members_of
+                    .get(&index)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .map(|(span, _)| *span)
+                    .collect::<Vec<_>>()
+            };
             // A `use`'s bindings write its names.
-            let writes = if let item::Kind::Use(_) = &shell.kind {
-                Vec::new()
-            } else {
+            let write = || {
+                if let item::Kind::Use(_) = &shell.kind {
+                    return Vec::new();
+                }
+                let own = own();
                 scopes.writes(
                     shell.source,
                     outline
@@ -2470,6 +2869,41 @@ impl<'p> Declarations<'p> {
                         .flat_map(|outline| outline.identifiers_but(shell.span, &own)),
                     &names,
                 )
+            };
+            // An item of the last build, whose holdings are where they
+            // were, is carried over with its digest (`Base::extend`).
+            let was = carry.as_ref().and_then(|carry| {
+                let extending = carry.extending;
+                (index < extending.prior.layout.natives).then_some(())?;
+                let (was, digest) = carry.declaration(index)?;
+                let holds = extending.holders.held.get(index)?;
+                if holders.held.get(index)? != holds {
+                    return None;
+                }
+                let found =
+                    reusing.carry((shell.source, Category::Item), || rekeyed(held, tables))?;
+                debug_assert!(found == digest, "a carried item's digest is its base's");
+                let (writes, same) = carry.written((Some(shell.source), index), write);
+                Some((was, found, writes, same))
+            });
+            let (found, label, writes) = match was {
+                Some((was, found, writes, same)) => {
+                    carried.push(same.then_some(index));
+                    (found, was.label.clone(), writes)
+                }
+                None => {
+                    let identity = program.source().identity_at(shell.source);
+                    let held_key = (shell.span, held_key(held, tables)?);
+                    let found = reusing.digest((shell.source, Category::Item), held_key, || {
+                        item_digest(&mut digesting, (program, tables), outline, shell, held)
+                    })?;
+                    let named = shell
+                        .key
+                        .as_ref()
+                        .map_or_else(|| unkeyed(&shell.kind), |key| format!("`{}`", key.name()));
+                    carried.push(None);
+                    (found, format!("{named} in {identity}").into(), write())
+                }
             };
             if unnamed[index] {
                 everywhere.0.update(found.lowering);
@@ -2481,28 +2915,55 @@ impl<'p> Declarations<'p> {
                     .0
                     .update(found.lowering);
             }
-            let named = shell
-                .key
-                .as_ref()
-                .map_or_else(|| unkeyed(&shell.kind), |key| format!("`{}`", key.name()));
             declarations.push(Declaration {
                 digest: found,
-                label: format!("{named} in {identity}").into(),
+                label,
                 source: Some(shell.source),
                 std_trait: false,
                 writes,
                 category: Category::Item,
             });
         }
-        for entry in native.entries() {
-            let writes = open(entry.writes(), &names);
+        // The facade entries are the last build's while each is as it was
+        // and declared as it was.
+        let natives = native
+            .entries()
+            .iter()
+            .map(|entry| scopes.entry(entry))
+            .collect::<Vec<_>>();
+        let same_natives = carry.as_ref().filter(|carry| {
+            let prior = carry.extending.prior;
+            prior.natives.len() == natives.len()
+                && prior.layout.mirrors - prior.layout.natives == natives.len()
+        });
+        for (offset, (entry, declared)) in native.entries().iter().zip(&natives).enumerate() {
+            let digest = Digest::plain(*entry.digest());
+            let was = same_natives.and_then(|carry| {
+                let prior = carry.extending.prior;
+                let then = prior.layout.natives + offset;
+                let was = prior.declarations.get(then)?;
+                (was.digest == digest && prior.natives.get(offset) == Some(declared))
+                    .then_some((carry, then, was))
+            });
+            let write = || open(entry.writes(), &names);
+            let (label, writes) = match was {
+                Some((carry, then, was)) => {
+                    let (writes, same) = carry.written((None, then), write);
+                    carried.push(same.then_some(then));
+                    (was.label.clone(), writes)
+                }
+                None => {
+                    carried.push(None);
+                    let label = format!(
+                        "the facade entry `{}`",
+                        entry.names().next().unwrap_or_default()
+                    );
+                    (label.into(), write())
+                }
+            };
             declarations.push(Declaration {
-                digest: Digest::plain(*entry.digest()),
-                label: format!(
-                    "the facade entry `{}`",
-                    entry.names().next().unwrap_or_default()
-                )
-                .into(),
+                digest,
+                label,
                 source: None,
                 std_trait: false,
                 writes,
@@ -2510,6 +2971,7 @@ impl<'p> Declarations<'p> {
             });
         }
         for mirror in program.mirrors() {
+            carried.push(None);
             declarations.push(Declaration {
                 digest: Digest::plain(digest(None, |written| write!(written, "{mirror:?}"))?),
                 label: format!("the mirror {mirror:?}").into(),
@@ -2551,6 +3013,7 @@ impl<'p> Declarations<'p> {
                     .map(|(name, _)| name),
                 &names,
             );
+            carried.push(None);
             declarations.push(Declaration {
                 digest: Digest::plain(digest),
                 label: format!(
@@ -2584,6 +3047,7 @@ impl<'p> Declarations<'p> {
                 &names,
             );
             let declared = required(declared);
+            carried.push(None);
             declarations.push(Declaration {
                 digest: Digest::plain(digest(None, |written| {
                     write!(written, "{name:?}|{declared:?}")
@@ -2599,38 +3063,106 @@ impl<'p> Declarations<'p> {
             let shell = items[*index];
             let held = &held[items.len() + offset];
             let outline = outlines.sources.get(shell.source.index());
-            let identity = program.source().identity_at(shell.source);
-            let held_key = (*span, held_key(held, tables)?);
-            let found = reusing.digest((shell.source, Category::Member), held_key, || {
-                member_digest(
-                    &mut digesting,
-                    (program, tables),
-                    outline,
-                    (shell, *span, function),
-                    held,
+            let write = || {
+                scopes.writes(
+                    shell.source,
+                    outline
+                        .into_iter()
+                        .flat_map(|outline| outline.identifiers(*span)),
+                    &names,
                 )
-            })?;
-            let writes = scopes.writes(
-                shell.source,
-                outline
-                    .into_iter()
-                    .flat_map(|outline| outline.identifiers(*span)),
-                &names,
-            );
+            };
+            // A function of the last build's impl, whose holdings are
+            // where they were, is carried over with its digest.
+            let was = carry.as_ref().and_then(|carry| {
+                let extending = carry.extending;
+                let layout = extending.prior.layout;
+                let then = layout.functions + offset;
+                (then < layout.unheld).then_some(())?;
+                let (was, digest) = carry.declaration(then)?;
+                let holds = extending
+                    .holders
+                    .held
+                    .get(extending.holders.items.len() + offset)?;
+                if holders.held.get(items.len() + offset)? != holds {
+                    return None;
+                }
+                let found =
+                    reusing.carry((shell.source, Category::Member), || rekeyed(held, tables))?;
+                debug_assert!(found == digest, "a carried function's digest is its base's");
+                let (writes, same) = carry.written((Some(shell.source), then), write);
+                Some((then, was, found, writes, same))
+            });
+            let (found, label, writes) = match was {
+                Some((then, was, found, writes, same)) => {
+                    carried.push(same.then_some(then));
+                    (found, was.label.clone(), writes)
+                }
+                None => {
+                    let identity = program.source().identity_at(shell.source);
+                    let held_key = (*span, held_key(held, tables)?);
+                    let found =
+                        reusing.digest((shell.source, Category::Member), held_key, || {
+                            member_digest(
+                                &mut digesting,
+                                (program, tables),
+                                outline,
+                                (shell, *span, function),
+                                held,
+                            )
+                        })?;
+                    carried.push(None);
+                    let label = format!("`{}` in {identity}", function.name.text);
+                    (found, label.into(), write())
+                }
+            };
             declarations.push(Declaration {
                 digest: found,
-                label: format!("`{}` in {identity}", function.name.text).into(),
+                label,
                 source: Some(shell.source),
                 std_trait: false,
                 writes,
                 category: Category::Member,
             });
         }
-        for (named, _, held) in &unheld {
+        // What the program held of no item then, by where it held it.
+        let held_then = carry.as_ref().map(|carry| {
+            carry
+                .extending
+                .holders
+                .unheld
+                .iter()
+                .enumerate()
+                .map(|(offset, at)| (at, offset))
+                .collect::<HashMap<_, _>>()
+        });
+        for (offset, (named, _, held)) in unheld.iter().enumerate() {
+            // What the program held of no item then at the same place, whose
+            // output wasn't revealed since, is carried over with its digest.
+            let was = carry
+                .as_ref()
+                .zip(held_then.as_ref())
+                .and_then(|(carry, then)| {
+                    let at = holders.unheld.get(offset)?;
+                    let then = carry.extending.prior.layout.unheld + then.get(at)?;
+                    let (was, digest) = carry.declaration(then)?;
+                    Some((then, was, digest))
+                });
             let held = std::slice::from_ref(held);
+            let (digest, label) = match was {
+                Some((then, was, digest)) => {
+                    carried.push(Some(then));
+                    (digest, was.label.clone())
+                }
+                None => {
+                    carried.push(None);
+                    let label = format!("what the program holds of no item, `{}`", named[0]);
+                    (holding_digest(held, tables)?, label.into())
+                }
+            };
             declarations.push(Declaration {
-                digest: holding_digest(held, tables)?,
-                label: format!("what the program holds of no item, `{}`", named[0]).into(),
+                digest,
+                label,
                 source: match held {
                     [Held::Method(definition)] => Some(definition.source()),
                     _ => None,
@@ -2640,9 +3172,47 @@ impl<'p> Declarations<'p> {
                 category: Category::Unheld,
             });
         }
-        for (index, declaration, binding) in &bindings {
+        for (offset, (index, declaration, binding)) in bindings.iter().enumerate() {
             let shell = items[*index];
             let outline = outlines.sources.get(shell.source.index());
+            // A binding of the last build's `use`: its own text and its
+            // `use`'s, as it was.
+            let was = carry.as_ref().and_then(|carry| {
+                let layout = carry.extending.prior.layout;
+                let then = layout.bindings + offset;
+                (then < layout.end).then_some(())?;
+                let (was, digest) = carry.declaration(then)?;
+                Some((carry, then, was, digest))
+            });
+            // The names its path writes, but the other bindings'.
+            let write = || {
+                let others = declaration
+                    .bindings
+                    .iter()
+                    .filter(|other| other.name.span != binding.name.span)
+                    .map(|other| other.name.span)
+                    .collect::<Vec<_>>();
+                scopes.writes(
+                    shell.source,
+                    outline
+                        .into_iter()
+                        .flat_map(|outline| outline.identifiers_but(shell.span, &others)),
+                    &names,
+                )
+            };
+            if let Some((carry, then, was, digest)) = was {
+                let (writes, same) = carry.written((Some(shell.source), then), write);
+                carried.push(same.then_some(then));
+                declarations.push(Declaration {
+                    digest,
+                    label: was.label.clone(),
+                    source: Some(shell.source),
+                    std_trait: false,
+                    writes,
+                    category: Category::Binding,
+                });
+                continue;
+            }
             let identity = program.source().identity_at(shell.source);
             // Its own text: from its name's place, and the traits the
             // `use` puts in scope by its name.
@@ -2665,26 +3235,13 @@ impl<'p> Declarations<'p> {
                     shell.key, declaration.header.visibility,
                 )
             })?;
-            // The names its path writes, but the other bindings'.
-            let others = declaration
-                .bindings
-                .iter()
-                .filter(|other| other.name.span != binding.name.span)
-                .map(|other| other.name.span)
-                .collect::<Vec<_>>();
-            let writes = scopes.writes(
-                shell.source,
-                outline
-                    .into_iter()
-                    .flat_map(|outline| outline.identifiers_but(shell.span, &others)),
-                &names,
-            );
+            carried.push(None);
             declarations.push(Declaration {
                 digest: Digest::plain(found),
                 label: format!("the import `{}` in {identity}", binding.name.text).into(),
                 source: Some(shell.source),
                 std_trait: false,
-                writes,
+                writes: write(),
                 category: Category::Binding,
             });
         }
@@ -2706,6 +3263,9 @@ impl<'p> Declarations<'p> {
             functions,
             unheld_at,
             holders,
+            layout,
+            natives,
+            carried,
         })
     }
 
@@ -2932,7 +3492,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v14");
+        written.0.update(b"rawr.lowering.walks/v15");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -3078,12 +3638,15 @@ impl<'p> Declarations<'p> {
     /// source written by its identity among `identities`, with the hashes
     /// of the names it declares (`name_hash`), and whether a source outside
     /// `opened`, the crate-source modules, declares it. A walk that reaches
-    /// the same declarations of the same shapes walks the same.
+    /// the same declarations of the same shapes walks the same. A
+    /// declaration carried over from the last build (`carried`), which
+    /// writes no name only `new` declarations declare, has the shape it
+    /// had then, of `prior`'s.
     fn shapes(
         &self,
         identities: &[&str],
         opened: &HashSet<source::Id>,
-        new: &[bool],
+        (new, prior): (&[bool], Option<&[Shape]>),
     ) -> Vec<Shape> {
         let mut names = vec![""; self.declaring.len()];
         for (name, number) in &self.names {
@@ -3101,10 +3664,28 @@ impl<'p> Declarations<'p> {
                 declares[*index].push((names[number], how, source));
             }
         }
+        let new_name = |number: &usize| new.get(*number).copied().unwrap_or_default();
         self.declarations
             .iter()
             .zip(declares)
-            .map(|(declaration, declares)| {
+            .zip(&self.carried)
+            .map(|((declaration, declares), carried)| {
+                let was = prior
+                    .zip(*carried)
+                    .and_then(|(prior, then)| prior.get(then));
+                // It writes no name only new declarations declare: as it
+                // is but for those is as it is.
+                if let Some(was) = was
+                    && !declaration
+                        .writes
+                        .iter()
+                        .any(|(number, _)| new_name(number))
+                {
+                    return Shape {
+                        but_new: was.digest,
+                        ..was.clone()
+                    };
+                }
                 let mut writes = declaration
                     .writes
                     .iter()
@@ -3666,6 +4247,7 @@ impl Remembered {
 }
 
 /// What a walk reads of one declaration (`Declarations::shapes`).
+#[derive(Clone)]
 struct Shape {
     /// Its source, whether it is a std trait, and what it writes.
     digest: [u8; 32],
@@ -3675,7 +4257,7 @@ struct Shape {
     but_new: [u8; 32],
     /// Each name it declares, by its hash (`name_hash`), with the hash of
     /// the name and which texts' names reach it, in order.
-    declares: Box<[(u64, u64)]>,
+    declares: Arc<[(u64, u64)]>,
     /// A program source declares it, one no crate-source module is: a
     /// crate-source module's walk never reaches it (`Declarations::
     /// walked`), so it moves no name that walk asked.
@@ -3691,7 +4273,7 @@ impl Shape {
     fn moved(&self, was: &Self, moved: &mut Moved) {
         let owned = self.owned && was.owned;
         if self.digest != was.digest {
-            let names = self.declares.iter().chain(&was.declares);
+            let names = self.declares.iter().chain(was.declares.iter());
             moved.add(names.map(|(name, _)| *name), owned);
             return;
         }
@@ -3883,6 +4465,25 @@ fn held_key(held: &[Held<'_>], tables: &instances::Instances) -> Option<[u8; 32]
     Some(written.0.finalize().into())
 }
 
+/// The key of what `held`, a declaration's holdings, holds now
+/// (`held_key`) when it may be other than what a build of the compile's
+/// last round read while they are where they were: a template's
+/// instances, an impl's and an instance's types, which a round adds to
+/// (`Reusing::carry`). `Some(None)` when it holds none of those, and
+/// `None` when it can't be written.
+fn rekeyed(held: &[Held<'_>], tables: &instances::Instances) -> Option<Option<[u8; 32]>> {
+    let grows = held.iter().any(|held| {
+        matches!(
+            held,
+            Held::Template(..) | Held::Impl(..) | Held::Instance(..)
+        )
+    });
+    if !grows {
+        return Some(None);
+    }
+    held_key(held, tables).map(Some)
+}
+
 /// The digests of one source's items and of its inherent impls'
 /// functions, in order, each with where it is and what the program holds
 /// of it (`held_key`).
@@ -3934,6 +4535,30 @@ impl Reusing<'_> {
             None => make()?,
         };
         made.push((held, digest));
+        Some(digest)
+    }
+
+    /// The digest the last build kept of the next item, or impl's
+    /// function, of its source, as `category` says, taken as it is: what
+    /// the program holds of it is where it was and no output it holds
+    /// was revealed since (`Base::extend`). `rekey` gives what it holds
+    /// now (`held_key`) when that may be other than then, as a template's
+    /// instances are, which its digest leaves out (`write_held`). `None`,
+    /// taking nothing, when the last build kept none.
+    fn carry(
+        &mut self,
+        (source, category): (source::Id, Category),
+        rekey: impl FnOnce() -> Option<Option<[u8; 32]>>,
+    ) -> Option<Digest> {
+        let made = self.made.get_mut(source.index())?;
+        let kept = self.kept.get(source.index()).copied().flatten()?;
+        let (made, kept) = match category {
+            Category::Member => (&mut made.members, &kept.members),
+            _ => (&mut made.items, &kept.items),
+        };
+        let ((span, key), digest) = *kept.get(made.len())?;
+        let key = rekey()?.unwrap_or(key);
+        made.push(((span, key), digest));
         Some(digest)
     }
 }
@@ -4728,7 +5353,7 @@ type NamedHeld<'p> = (Vec<&'p str>, HeldIn, Held<'p>);
 /// (`Held`): what a later round of the same models reads it at again
 /// (`Base::revealed`), as its program's items, types and methods and its
 /// tables' entries are only ever added to (#2698).
-#[derive(Clone)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 enum HeldIn {
     Type(usize),
     /// A method, by its place among the program's methods, or among its
@@ -5869,7 +6494,10 @@ impl<'p> Scopes<'p> {
                 Some((number, self.reach(source, name, head).by(source)))
             })
             .collect::<Vec<_>>();
-        writes.sort_unstable_by_key(|(number, by)| (*number, *by == By::Open));
+        // In one order whatever order the text writes them in, so the
+        // names a later build carries over from the last (`Base::extend`)
+        // are the ones it would write.
+        writes.sort_unstable();
         writes.dedup();
         writes
     }

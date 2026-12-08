@@ -410,6 +410,82 @@ impl Interfaces {
     }
 }
 
+/// An interface's base of a program, kept to be extended to the program a
+/// piece grows it to (`interface::Base::extend`, #2698).
+#[cfg(feature = "rust-import")]
+pub struct Bases {
+    base: super::interface::Base,
+    remembered: super::interface::Remembered,
+}
+
+#[cfg(feature = "rust-import")]
+impl Bases {
+    /// The base of `program`'s interface.
+    pub fn new(engine: &Engine, program: &rawr_resolve::Program) -> Self {
+        let mut remembered = super::interface::Remembered::new();
+        let models = Self::models(engine, program);
+        let native = super::interface::Native::new(program, &models.host);
+        let base = super::interface::Base::new(
+            engine,
+            program,
+            &models,
+            &mut remembered,
+            None,
+            &native,
+            None,
+        )
+        .expect("the base is written");
+        Self { base, remembered }
+    }
+
+    /// Where the base extended to `program`, which a piece grew, differs
+    /// from the base built afresh of it, and where the base before it does,
+    /// each the first part that differs: `None` where none does.
+    pub fn extended(
+        &mut self,
+        engine: &Engine,
+        program: &rawr_resolve::Program,
+    ) -> (Option<String>, Option<String>) {
+        let models = Self::models(engine, program);
+        let native = super::interface::Native::new(program, &models.host);
+        let extended = self
+            .base
+            .extend(
+                engine,
+                (program, &models),
+                (&mut self.remembered, None),
+                (&native, None),
+            )
+            .expect("the extended base is written");
+        let fresh = super::interface::Base::new(
+            engine,
+            program,
+            &models,
+            &mut super::interface::Remembered::new(),
+            None,
+            &native,
+            None,
+        )
+        .expect("the base is written");
+        let differs = extended.differs(&fresh, (program, &models));
+        let before = self.base.differs(&fresh, (program, &models));
+        self.base = extended;
+        (differs, before)
+    }
+
+    fn models(engine: &Engine, program: &rawr_resolve::Program) -> super::models::Models {
+        let runtime =
+            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
+        super::models::Models::new(
+            program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            engine,
+        )
+    }
+}
+
 /// The instances `engine`'s reveal of `program`, lent `kept`, has, each
 /// instance's name by its template's and its types' names.
 #[cfg(feature = "rust-import")]

@@ -3127,6 +3127,14 @@ thread_local! {
     static READ_AGAIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Whether each extension of a compile's models, and of the interface
+/// base its rounds keep (`interface::Base::extend`), is compared with
+/// one built again (`CHECKED`).
+#[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+pub(super) fn checking() -> bool {
+    CHECKED.get()
+}
+
 /// Run `compile` with each extension of its models compared with models
 /// built again (`CHECKED`), and give how many extensions read the program
 /// again instead (#2698).

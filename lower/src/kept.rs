@@ -3174,14 +3174,24 @@ pub(super) fn interface(
         Some((at, base)) if at == stamp => Some(base),
         // A round that revealed outputs since, and changed nothing else
         // the base reads, digests again only what holds those (#2698).
-        Some((at, base)) => at.revealing(&stamp, models).and_then(|revealed| {
-            base.revealed(
+        Some((at, base)) => match at.revealing(&stamp, models) {
+            Some(revealed) => base.revealed(
                 (engine, lowerings.disk.as_mut()),
                 (program, &models.instances),
                 &mut lowerings.remembered,
                 revealed,
-            )
-        }),
+            ),
+            // A later round of the compile, whose pieces joined or whose
+            // instances moved what a declaration holds, carries over each
+            // declaration as it was (#2698).
+            None if at.grows_into(&stamp) => base.extend(
+                engine,
+                (program, models),
+                (&mut lowerings.remembered, lowerings.disk.as_mut()),
+                (&native, lowerings.carrier),
+            ),
+            None => None,
+        },
         None => None,
     };
     let base = base.or_else(|| {
@@ -3221,6 +3231,15 @@ struct Stamp {
 }
 
 impl Stamp {
+    /// Whether `now` is of a later round of this stamp's compile against
+    /// the same facades: the base of this one is extended to it
+    /// (`Base::extend`).
+    fn grows_into(&self, now: &Self) -> bool {
+        self.generation == now.generation
+            && self.registered == now.registered
+            && self.sources <= now.sources
+    }
+
     /// The members whose outputs `models` revealed since this stamp, when
     /// `now` differs from it by those alone.
     fn revealing<'m>(
