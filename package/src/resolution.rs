@@ -594,7 +594,7 @@ impl<'a> Resolver<'a> {
         }
         // A name an earlier source of the module re-exports through its
         // public glob is that source's binding: the piece leaves its own
-        // `use` of it out, as that source's form of the module does. The
+        // `pub use` of it out, as that source's form of the module does. The
         // load's form of iced's `helpers` leaves out `pub use
         // crate::component::component;`, which names a function no seed
         // includes (`generic::without_unheld_reexports`), and binds
@@ -604,7 +604,7 @@ impl<'a> Resolver<'a> {
         let globbed = self
             .tables
             .globbed_exports(&self.package, std::slice::from_ref(&piece.module));
-        let text = crate::crate_source::generic::without_unheld_reexports(&piece.text, &globbed);
+        let text = crate::crate_source::generic::without_globbed_reexports(&piece.text, &globbed);
         let evidence = rawr_runtime::diagnostic::Source::new(piece.identity, text.clone()).ok()?;
         let parsed = engine.parse_unit(&text).ok()?;
         let namespace = Namespace::from_parts(self.package.clone(), Box::new([piece.module]));

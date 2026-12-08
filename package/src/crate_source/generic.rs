@@ -338,6 +338,34 @@ pub(crate) fn without_unheld_reexports(
     text: &str,
     unheld: &std::collections::BTreeSet<String>,
 ) -> String {
+    without_uses_of(text, unheld, Uses::Every)
+}
+
+/// `text`, a piece of a program module, with each name a `pub use` binds
+/// that `globbed` holds blank, as [`without_unheld_reexports`] blanks
+/// them: an earlier source of the module re-exports each through its
+/// public glob, which is the module's binding of it (#2698). A private
+/// `use` stays, as `use crate::core::layout;` beside the glob's function
+/// `layout`, which binds the other namespace.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn without_globbed_reexports(
+    text: &str,
+    globbed: &std::collections::BTreeSet<String>,
+) -> String {
+    without_uses_of(text, globbed, Uses::Public)
+}
+
+/// Which `use` items [`without_uses_of`] reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Uses {
+    Every,
+    /// Those declared `pub` alone.
+    Public,
+}
+
+/// `text` with each name of `names` a `use` of `uses` binds blank, with
+/// its comma, and a `use` that binds only such names blank whole.
+fn without_uses_of(text: &str, unheld: &std::collections::BTreeSet<String>, uses: Uses) -> String {
     use rawr_resolve::project::polyglot::Token;
     if unheld.is_empty() {
         return text.to_owned();
@@ -368,7 +396,7 @@ pub(crate) fn without_unheld_reexports(
     };
     let mut kept = text.to_owned();
     for item in rawr_resolve::project::polyglot::module_items(text, &tokens) {
-        if item.keyword != "use" {
+        if item.keyword != "use" || uses == Uses::Public && !super::bound::public(&tokens, &item) {
             continue;
         }
         let names = group_names(&tokens, &item.bytes);
@@ -1091,6 +1119,28 @@ mod tests {
         );
         let none = std::collections::BTreeSet::new();
         assert_eq!(super::without_unheld_reexports(text, &none), text);
+    }
+
+    /// A piece leaves out a `pub use` of a name an earlier source's glob
+    /// re-exports, as iced's `helpers` re-exports `component`, and keeps a
+    /// private `use` of the same name, as iced's `container` imports the
+    /// module `layout` beside the glob's function `layout` (#2698).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_globbed_reexport_is_blank_and_a_private_use_stays() {
+        let text = "use crate::core::layout;\n\
+                    pub use crate::component::component;\n";
+        let globbed = ["component", "layout"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let kept = super::without_globbed_reexports(text, &globbed);
+        assert_eq!(
+            kept.lines()
+                .map(|line| line.split_whitespace().collect::<String>())
+                .collect::<Vec<_>>(),
+            ["usecrate::core::layout;", ""]
+        );
     }
 
     /// A failure at one name of a `use` group refuses that name alone, as
