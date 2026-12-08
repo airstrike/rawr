@@ -109,7 +109,7 @@ pub(super) struct Interface {
     /// Each name a program type has, the crate-source modules' aside, with
     /// what reveal reads of the declarations of that name, the type and
     /// its impls among them (`types`).
-    types: BTreeMap<Box<str>, [u8; 32]>,
+    types: BTreeMap<Box<str>, Typed>,
     /// What each instance of a crate-source module's template reads of the
     /// program's types its types name, by the instance's key (`instance`).
     instances: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
@@ -466,17 +466,17 @@ impl Interface {
 
     /// What a reading of the instance `key` of a crate-source module's
     /// template reads of the program's types its types name: their
-    /// declarations and impls. `None` for any other body, and for an
-    /// instance whose types name none.
+    /// declarations and impls, as its body reads them (`Through`). `None`
+    /// for any other body, and for an instance whose types name none.
     pub(super) fn instance(&self, key: &rawr_runtime::item::Key) -> Option<[u8; 32]> {
         self.instances.get(key).copied()
     }
 
     /// What reveal reads of the declarations of the program type's name
-    /// `name`: the type's, and its impls'. `None` for a name no program
-    /// type has.
-    pub(super) fn types(&self, name: &str) -> Option<[u8; 32]> {
-        self.types.get(name).copied()
+    /// `name`: the type's, and its impls', as a body reads it `through`
+    /// (D1188.3). `None` for a name no program type has.
+    pub(super) fn types(&self, name: &str, through: Through) -> Option<[u8; 32]> {
+        self.types.get(name).map(|typed| typed.read(through))
     }
 
     /// Where a result of the body at `body` in `source` reads from: the
@@ -611,7 +611,7 @@ pub(super) struct Base {
     /// The crate-source modules.
     opened: HashSet<source::Id>,
     /// What reveal reads of each program type's declarations (`types`).
-    types: BTreeMap<Box<str>, [u8; 32]>,
+    types: BTreeMap<Box<str>, Typed>,
     /// Each declaration each source's lowering reaches (`Interface::
     /// reached`).
     reads: rawr_runtime::Shared<Reads>,
@@ -1385,9 +1385,11 @@ impl Base {
 
 /// What the instances of crate-source modules' templates read of the
 /// program's types their types name: each program type's declarations and
-/// impls (`Declarations::types`).
+/// impls (`Declarations::types`), the type's own as the template's body
+/// reads it (`Through`, D1188.3).
 struct Instanced {
-    /// By the module whose template it is, for each of its instances.
+    /// By the module whose template it is, for each of its instances,
+    /// each type read whole: the module's other bodies may read it so.
     sources: BTreeMap<source::Id, [u8; 32]>,
     /// By the instance's key, for each instance whose types name one.
     instances: BTreeMap<rawr_runtime::item::Key, [u8; 32]>,
@@ -1399,27 +1401,40 @@ impl Instanced {
     fn new(
         (program, tables): (&Program, &instances::Instances),
         opened: &HashSet<source::Id>,
-        types: &BTreeMap<Box<str>, [u8; 32]>,
+        types: &BTreeMap<Box<str>, Typed>,
     ) -> Self {
         let functions = program
             .items()
             .iter()
-            .filter_map(|shell| Some((shell.key.as_ref()?, shell.source)));
+            .filter(|shell| opened.contains(&shell.source))
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Function(function) => Some((
+                    shell.key.as_ref()?,
+                    (shell.source, super::entry::Body::Function(shell, function)),
+                )),
+                _ => None,
+            });
         let methods = program
             .methods()
             .iter()
             .chain(program.builtin_methods())
-            .map(|definition| (definition.key(), definition.source()));
-        let at = functions
-            .chain(methods)
-            .filter(|(_, source)| opened.contains(source))
-            .collect::<HashMap<_, _>>();
+            .filter(|definition| opened.contains(&definition.source()))
+            .map(|definition| {
+                (
+                    definition.key(),
+                    (definition.source(), super::entry::Body::Method(definition)),
+                )
+            });
+        let at = functions.chain(methods).collect::<HashMap<_, _>>();
         let mut sources = BTreeMap::<source::Id, BTreeSet<&str>>::new();
         let mut instances = BTreeMap::new();
         for (template, each) in &tables.templates {
-            let Some(source) = at.get(template) else {
+            let Some((source, body)) = at.get(template) else {
                 continue;
             };
+            // Read once per template, when one of its instances names a
+            // program type.
+            let mut through = None;
             for (names, key) in each {
                 let named = names
                     .iter()
@@ -1429,14 +1444,15 @@ impl Instanced {
                 if named.is_empty() {
                     continue;
                 }
-                instances.insert(key.clone(), declared(&named, types));
+                let through = *through.get_or_insert_with(|| Through::of(&body.text(program)));
+                instances.insert(key.clone(), declared(&named, types, through));
                 sources.entry(*source).or_default().extend(named);
             }
         }
         Self {
             sources: sources
                 .into_iter()
-                .map(|(source, named)| (source, declared(&named, types)))
+                .map(|(source, named)| (source, declared(&named, types, Through::Representation)))
                 .collect(),
             instances,
         }
@@ -1444,12 +1460,21 @@ impl Instanced {
 }
 
 /// The digest of the declarations of each of `named`, program types of
-/// `types`.
-fn declared(named: &BTreeSet<&str>, types: &BTreeMap<Box<str>, [u8; 32]>) -> [u8; 32] {
+/// `types`, as a body reads them `through`.
+fn declared(
+    named: &BTreeSet<&str>,
+    types: &BTreeMap<Box<str>, Typed>,
+    through: Through,
+) -> [u8; 32] {
     let mut digest = Sha256::new();
     for name in named {
         framed(&mut digest, name);
-        digest.update(types.get(*name).copied().unwrap_or_default());
+        digest.update(
+            types
+                .get(*name)
+                .map(|typed| typed.read(through))
+                .unwrap_or_default(),
+        );
     }
     digest.finalize().into()
 }
@@ -1993,6 +2018,12 @@ struct Digest {
     /// of a plain type (`plain`): without it, when nothing the lowering
     /// asks of the struct's type answers otherwise for it (`lowered`).
     lowered: Option<[u8; 32]>,
+    /// As an instance of a crate-source module's template reads a program
+    /// struct or enum its types name, whose body reads it through its
+    /// bounds alone (`bounded`, D1188.3): without its plain fields and
+    /// payloads. `None` when it reads it as `lowering`.
+    #[serde(default)]
+    bounded: Option<[u8; 32]>,
 }
 
 impl Digest {
@@ -2002,6 +2033,7 @@ impl Digest {
             lowering,
             outside: None,
             lowered: None,
+            bounded: None,
         }
     }
 }
@@ -2935,17 +2967,95 @@ fn read_walk(digests: &[Digest], reached: &Reached, reader: Reader, kinds: &[Inp
 fn types_of(
     types: &BTreeMap<Box<str>, Box<[usize]>>,
     digests: &[Digest],
-) -> BTreeMap<Box<str>, [u8; 32]> {
+) -> BTreeMap<Box<str>, Typed> {
     types
         .iter()
         .map(|(name, declaring)| {
-            let mut digest = Sha256::new();
+            let mut declared = Sha256::new();
+            let mut bounded = Sha256::new();
             for index in declaring {
-                digest.update(digests[*index].lowering);
+                let digest = digests[*index];
+                declared.update(digest.lowering);
+                bounded.update(digest.bounded.unwrap_or(digest.lowering));
             }
-            (name.clone(), digest.finalize().into())
+            let typed = Typed {
+                declared: declared.finalize().into(),
+                bounded: bounded.finalize().into(),
+            };
+            (name.clone(), typed)
         })
         .collect()
+}
+
+/// What a reading reads of the declarations of a program type's name
+/// (`types_of`): the type's, its impls' and any other of that name.
+#[derive(Clone, Copy)]
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+pub(super) struct Typed {
+    /// Each read whole.
+    declared: [u8; 32],
+    /// The type's as a template's body that reads it through its bounds
+    /// alone reads it (`Digest::bounded`), each other whole.
+    bounded: [u8; 32],
+}
+
+impl Typed {
+    /// What a body reads of them: `bounded` when it reads the type
+    /// through its bounds alone, else `declared`.
+    pub(super) const fn read(self, through: Through) -> [u8; 32] {
+        match through {
+            Through::Bounds => self.bounded,
+            Through::Representation => self.declared,
+        }
+    }
+}
+
+/// How a crate-source module's template's body reads the program types
+/// its instances' types name (D1188.3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Through {
+    /// Through the impls its bounds select alone: it can't name the type,
+    /// and asks nothing of its layout.
+    Bounds,
+    /// Its representation too, as a body that asks a type's size or
+    /// layout does, or one nothing says reads it through its bounds alone.
+    Representation,
+}
+
+impl Through {
+    /// How `text`, a template's body, reads its parameters' types: through
+    /// its representation when it names an item that asks a type's size,
+    /// alignment, layout, discriminant or bytes, which a type's variants
+    /// and fields decide, else through its bounds alone. A word that only
+    /// looks like one reads it through its representation too.
+    pub(super) fn of(text: &str) -> Self {
+        const LAYOUT: &[&str] = &[
+            "size_of",
+            "size_of_val",
+            "align_of",
+            "align_of_val",
+            "min_align_of",
+            "offset_of",
+            "Layout",
+            "transmute",
+            "transmute_copy",
+            "zeroed",
+            "uninit",
+            "MaybeUninit",
+            "needs_drop",
+            "discriminant",
+            "Discriminant",
+            "variant_count",
+        ];
+        let layout = text
+            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .any(|word| LAYOUT.contains(&word));
+        if layout {
+            Self::Representation
+        } else {
+            Self::Bounds
+        }
+    }
 }
 
 /// A text a walk starts from (`Declarations::reached`): the source that
@@ -3907,6 +4017,115 @@ fn plain(ty: &super::ty::Ty) -> bool {
     }
 }
 
+/// The digest of `item`, a program struct or enum, as an instance of a
+/// crate-source module's template reads it when the template's body
+/// reads it through its bounds alone (D1188.3): the body can't name the
+/// type, so it builds, matches or reads no value of it but through the
+/// impls its bounds select, which are each a declaration of the type's
+/// name of their own (`types_of`). What else the instance's lowering asks
+/// of the type, whether a value of it is `Send`, holds a cell or a
+/// reference or needs a drop, a plain field or payload answers as none
+/// does (`lowered`, #1885). So it is the type's declaration without its
+/// plain fields and its variants whose payloads are plain, each other
+/// written whole, with whether it has any variant or field, and written
+/// with no place: a variant a save adds before another keeps it. Whether
+/// its variants hold payloads is left out: only a body that names the
+/// type asks it (an `as` cast, a pattern, a variant's path).
+/// What the program holds of it is written but for its type's schema,
+/// which its variants write too. `None` for any other item, and for a
+/// type whose plain fields a lowering may read whole: one that derives
+/// `Default`, whose value a lowering folds from its fields, or that
+/// holds a borrow, whose fields a borrow's check reads.
+fn bounded(item: Item<'_>, instances: &instances::Instances) -> Option<Option<[u8; 32]>> {
+    let ty = |ty: &resolved::Type| super::ty::Ty::from_resolved(ty);
+    let defaults = |header: &rawr_runtime::item::Header| {
+        header
+            .attributes
+            .iter()
+            .any(|attribute| attribute.text.contains("Default"))
+    };
+    let (kind, empty) = match &item.shell.kind {
+        item::Kind::Struct(declared) => {
+            if declared.lifetimes > 0
+                || defaults(&declared.header)
+                || declared.fields.iter().any(|field| {
+                    field.shared_str || matches!(field.ty, resolved::Type::Reference { .. })
+                })
+            {
+                return Some(None);
+            }
+            let mut bare = declared.clone();
+            bare.unnamed = Box::default();
+            bare.fields = declared
+                .fields
+                .iter()
+                .filter(|field| !plain(&ty(&field.ty)))
+                .cloned()
+                .collect();
+            let empty = declared.fields.is_empty();
+            (item::Kind::Struct(bare), empty)
+        }
+        item::Kind::Enum(declared) => {
+            if declared.lifetimes > 0
+                || defaults(&declared.header)
+                || declared.variants.iter().any(|variant| {
+                    variant.default.is_some()
+                        || variant
+                            .payload
+                            .iter()
+                            .any(|ty| matches!(ty, resolved::Type::Reference { .. }))
+                })
+            {
+                return Some(None);
+            }
+            let mut bare = declared.clone();
+            bare.unnamed = Box::default();
+            bare.variants = declared
+                .variants
+                .iter()
+                .filter(|variant| {
+                    variant.discriminant.is_some()
+                        || variant
+                            .attributes
+                            .iter()
+                            .any(|attribute| !attribute.inert())
+                        || variant
+                            .field_attributes
+                            .iter()
+                            .flatten()
+                            .any(|attribute| !attribute.inert())
+                        || !variant.payload.iter().all(|payload| plain(&ty(payload)))
+                })
+                .cloned()
+                .collect();
+            (item::Kind::Enum(bare), declared.variants.is_empty())
+        }
+        _ => return Some(None),
+    };
+    let kind = outlined(&kind);
+    let identity = item.identity;
+    let shell = item.shell;
+    let unplaced = Places::new(Vec::new());
+    let digest = digest(Some(&unplaced), |written| {
+        write!(
+            written,
+            "bounded|{identity}|{:?}|{:?}|{kind:?}|{empty}|",
+            shell.key, shell.facades,
+        )?;
+        for held in item.held {
+            match held {
+                Held::Type(definition) => {
+                    definition.write_without_schema(written)?;
+                    write!(written, "|")?;
+                }
+                held => write_held(std::slice::from_ref(held), instances, written)?,
+            }
+        }
+        Ok(())
+    })?;
+    Some(Some(digest))
+}
+
 /// One item an interface digests, with what its digest is written from
 /// besides: its source's identity and outline, and what the program holds
 /// of it.
@@ -3929,7 +4148,7 @@ impl Item<'_> {
     fn key(self, instances: &instances::Instances) -> Option<[u8; 32]> {
         let outline = self.outline?;
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.item/v7");
+        written.0.update(b"rawr.lowering.item/v8");
         framed(&mut written.0, self.identity);
         written.0.update(outline);
         let shell = self.shell;
@@ -4405,6 +4624,7 @@ fn item_digest(
             lowering,
             outside,
             lowered,
+            bounded: bounded(item, tables)?,
         })
     };
     match item.key(tables) {

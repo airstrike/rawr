@@ -515,7 +515,7 @@ pub fn demand_reads(engine: &Engine, program: rawr_resolve::Program) -> Reads {
         demand: interface.opened(held).key(b""),
         reveal: interface.revealed(held).key(b""),
         lowering: interface.of(held).key(b""),
-        message: interface.types("Message"),
+        message: interface.types("Message", super::interface::Through::Representation),
     }
 }
 

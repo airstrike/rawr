@@ -1,7 +1,9 @@
 //! A save's first use of a crate generic with its crate's template rows
 //! kept (D1188.1, #2698): the rows' facts read as the parser does, a save
 //! with them equals one without them and a fresh compile, and a cell of
-//! another format or key is no cell.
+//! another format or key is no cell. A crate generic's instance at a
+//! program type reads that type through its bounds alone unless its body
+//! asks a layout (D1188.3).
 
 use super::{account, grown, Cache, Growing, Owner, BOXED};
 use crate::crate_source::index::scope::Crates;
@@ -176,4 +178,95 @@ fn a_cell_of_another_format_or_key_is_ignored() {
             row.fragment.text
         );
     }
+}
+
+/// The program that calls `marked` at its enum `Message`, whose variants
+/// are `variants`.
+fn at_message(variants: &str) -> String {
+    format!(
+        "// rawr\n#[derive(Clone, Debug)]\nenum Message {{ {variants} }}\n\
+         fn main() {{ let _ = more::inner::marked(Message::Tick, None); }}\n"
+    )
+}
+
+/// What a runner makes of a program that calls `marked`, whose body is
+/// `body`, at its enum `Message`, once with the variant `Tick` and once
+/// more after a save that adds two variants: the readings and lowerings
+/// of `marked`'s instance at `Message` the save made afresh, and whether
+/// the save compiles the program a fresh runner compiles. `marked<T>`'s
+/// signature names `T` inside the crate type `Mark<T>`, so it is compiled
+/// per instance (D629), and the build holds it at none, so it runs from
+/// source.
+fn variant_added(name: &str, body: &str) -> (Vec<Box<str>>, bool) {
+    let growing = Growing::new(name, &at_message("Tick"));
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        format!(
+            "pub fn once<T>(value: T) -> T {{ value }}\n\
+             pub struct Mark<T>(pub T);\n\
+             pub fn marked<T: Clone>(value: T, _mark: Option<Mark<T>>) -> T {{ {body} }}\n"
+        ),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_marking(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let runner = owner();
+    let mut cache = Cache::new();
+    let (_, records) = grown(&runner, &mut cache, &growing);
+    assert_eq!(records, "", "no round grew (D1187.3)");
+    let instance = |afresh: &[Box<str>]| {
+        afresh
+            .iter()
+            .filter(|made| made.contains("name: \"marked#"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let before = cache.lowerings.afresh().len();
+    let first = instance(cache.lowerings.afresh());
+    assert!(
+        first.iter().any(|made| made.starts_with("read"))
+            && first.iter().any(|made| made.starts_with("lowered")),
+        "the first compile reads and lowers `marked` at `Message`: {:#?}",
+        cache.lowerings.afresh()
+    );
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        at_message("Tick, Typed(String), Count(i64)"),
+    )
+    .unwrap();
+    let (saved, _) = grown(&runner, &mut cache, &growing);
+    let again = instance(&cache.lowerings.afresh()[before..]);
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    (again, saved == fresh)
+}
+
+/// A save that adds variants to the program's `Message` keeps the
+/// reading and the lowering of `marked`'s instance at `Message`, whose
+/// body reads it through its bound `Clone` alone, and compiles the
+/// program a fresh runner compiles (D1188.3, D1167.2).
+#[test]
+fn a_crate_generic_at_a_program_enum_through_a_bound_keeps_its_cells_when_a_variant_is_added() {
+    let (again, fresh) = variant_added("bounded", "value.clone()");
+    assert!(again.is_empty(), "made afresh: {again:#?}");
+    assert!(fresh, "the save compiles the program a fresh runner does");
+}
+
+/// `marked`'s body that asks a layout, here of `i64`, reads its
+/// instance's types through their representation: a save that adds
+/// variants to `Message` reads and lowers its instance at `Message` again
+/// (D1188.3).
+#[test]
+fn a_crate_generic_that_asks_a_layout_misses_when_a_variant_is_added() {
+    let body = "let _ = std::mem::size_of::<i64>(); value.clone()";
+    let (again, fresh) = variant_added("layout", body);
+    assert!(
+        again.iter().any(|made| made.starts_with("read"))
+            && again.iter().any(|made| made.starts_with("lowered")),
+        "read and lowered again: {again:#?}"
+    );
+    assert!(fresh, "the save compiles the program a fresh runner does");
 }

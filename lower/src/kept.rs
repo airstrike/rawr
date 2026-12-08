@@ -76,7 +76,8 @@ use super::entry::{Body, Lowered};
 use super::imported::ImplUse;
 use super::instances::BodySourced;
 use super::interface::{
-    framed, Base, Calls, Instances, Interface, Looked, Lookup, Native, Remembered, Site, Written,
+    framed, Base, Calls, Instances, Interface, Looked, Lookup, Native, Remembered, Site, Through,
+    Written,
 };
 use super::models::{Models, Nominal};
 use super::op::ExecutableOp;
@@ -971,6 +972,9 @@ pub struct Lowerings {
     /// reveal's last pass (`item_keys`).
     #[cfg(any(test, feature = "test-fixtures"))]
     item_keys: Option<super::fixtures::Keys>,
+    /// Each body its compiles read or lowered afresh, in order (`afresh`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    afresh: Vec<Box<str>>,
 }
 
 impl Lowerings {
@@ -1004,6 +1008,8 @@ impl Lowerings {
             revealing: None,
             #[cfg(any(test, feature = "test-fixtures"))]
             item_keys: None,
+            #[cfg(any(test, feature = "test-fixtures"))]
+            afresh: Vec::new(),
         }
     }
 
@@ -1012,6 +1018,15 @@ impl Lowerings {
     #[cfg(any(test, feature = "test-fixtures"))]
     pub fn item_keys(&self) -> Option<&super::fixtures::Keys> {
         self.item_keys.as_ref()
+    }
+
+    /// Each body its compiles read or lowered rather than reusing what an
+    /// earlier compile kept, in order: a reading by its key, as `read
+    /// <key>`, a lowering by its key and source, as `lowered <key> in
+    /// <source>`.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn afresh(&self) -> &[Box<str>] {
+        &self.afresh
     }
 
     /// How the last successful reveal lent these found what it found: by
@@ -1666,6 +1681,10 @@ impl<'e> Readings<'e> {
                 read.push(now);
             }
         }
+        #[cfg(any(test, feature = "test-fixtures"))]
+        self.lowerings
+            .afresh
+            .push(format!("read {:?}", body.key).into());
         let mut recording = Recording {
             inner: allocation,
             charges: Vec::new(),
@@ -1893,7 +1912,8 @@ impl Pass {
             })
             .written(Input::Item, |digest| framed(digest, &format!("{key:?}")));
         // An instance of a crate-source module's template reads the
-        // program's types its types name (D1167.2).
+        // program's types its types name as its body reads them (D1167.2,
+        // D1188.3).
         let parts = match interface.instance(key) {
             Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
             None => parts,
@@ -1926,7 +1946,8 @@ impl Pass {
     /// instances it binds, by its named inputs. A demand read reads its
     /// template's source and what its bodies read of the crate-source
     /// modules (`Interface::opened`), the declarations and impls of the
-    /// program's types among its fixed types (`Interface::types`), and its
+    /// program's types among its fixed types as its body reads them
+    /// (`Interface::types`, D1188.3), and its
     /// node's other reads (`demand::Node`): a save that changes another of
     /// the program's declarations, as a `use` of `row` where one of
     /// `container` was, keeps it. Other readings read nothing beyond.
@@ -1945,18 +1966,24 @@ impl Pass {
         });
         // A function of a crate-source module's own text, at places
         // counted from its first line, as its readings' keys write it.
-        let own = match (place, body.body) {
-            (Site::Item(_), Some(read)) => Parts::new().written(Input::Body, |digest| {
-                write_body(digest, program, read);
-            }),
-            _ => Parts::new(),
+        // Its body can't name a program type, so it reads one through its
+        // bounds alone unless it asks its layout (D1188.3); a program's
+        // template may name it, and reads it whole.
+        let (own, through) = match (place, body.body) {
+            (Site::Item(_), Some(read)) => (
+                Parts::new().written(Input::Body, |digest| {
+                    write_body(digest, program, read);
+                }),
+                Through::of(&read.text(program)),
+            ),
+            _ => (Parts::new(), Through::Representation),
         };
         text.clone()
             .and(&own)
             .and(&node.reads())
             .written(Input::FixedTypeDeclarations, |digest| {
                 for name in node.declaring() {
-                    digest.update(interface.types(name).unwrap_or_default());
+                    digest.update(interface.types(name, through).unwrap_or_default());
                 }
             })
     }
@@ -2507,8 +2534,8 @@ impl<'e> Session<'e> {
             _ => parts.and(&read),
         };
         // An instance of a crate-source module's template reads the
-        // program's types its types name, its module's other instances
-        // aside (D1167.2).
+        // program's types its types name as its body reads them, its
+        // module's other instances aside (D1167.2, D1188.3).
         let parts = match (place, item.and_then(|item| interface.instance(item))) {
             (Site::Item(_), Some(digest)) => parts.with(Input::InstanceTypeDeclarations, digest),
             _ => parts,
@@ -2702,6 +2729,10 @@ impl<'e> Session<'e> {
         let Some(key) = key else {
             return;
         };
+        #[cfg(any(test, feature = "test-fixtures"))]
+        self.lowerings
+            .afresh
+            .push(format!("lowered {}", key.identity).into());
         let lowered = std::slice::from_ref(lowered);
         let looked = self.looked(lowered);
         let reached = self.reached(key.site);
