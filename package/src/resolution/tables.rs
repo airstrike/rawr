@@ -1178,6 +1178,21 @@ impl Tables {
         self.exports.get(address)
     }
 
+    /// Each name of the module `modules` of `package` that a public glob
+    /// re-exports, which no read notes: what a piece of the module leaves
+    /// its own `use` of out (`Resolver::resolve_piece`).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn globbed_exports(
+        &self,
+        package: &ImmutableString,
+        modules: &[ImmutableString],
+    ) -> std::collections::BTreeSet<String> {
+        in_module(&self.exports, package, modules)
+            .filter(|(_, export)| export.glob)
+            .map(|(address, _)| address.name.to_string())
+            .collect()
+    }
+
     /// Whether a declaration or an import binds `address`, which no read
     /// notes: what binding glob imports reads (`Resolver::predeclare_globs`).
     pub(super) fn binds(&self, address: &Address) -> bool {

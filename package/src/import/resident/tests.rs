@@ -3087,3 +3087,37 @@ fn a_type_piece_resolves_the_alias_its_members_name() {
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
 }
+
+/// A piece of a module the load opened, which re-exports a function the
+/// build holds no code for, as iced's `helpers` has `pub use
+/// crate::component::component;` (#2698): the load's form of the module
+/// leaves that `use` out and binds `twice` through its glob of the native
+/// module, so the piece leaves it out too and reads that binding, never
+/// "duplicate item `twice`" nor an import of a function no seed includes.
+/// The save completes in its first compile and compiles the program a
+/// fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_piece_leaves_out_the_reexport_its_loaded_modules_glob_binds() {
+    let growing = Growing::new(
+        "loaded-glob",
+        "// rawr\nuse parts::boxes::{again, Plain};\n\
+         fn main() { let _ = Plain(3u8); let _ = again(1i64); }\n",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        "pub use crate::shapes::twice;\npub struct Plain<T>(pub T);\n\
+         pub fn again<T>(value: T) -> T { value }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_holding(&[], &["boxes::twice"]),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "the first compile grew nothing");
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}

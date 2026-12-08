@@ -592,9 +592,21 @@ impl<'a> Resolver<'a> {
                 piece.path.join("::")
             );
         }
-        let evidence =
-            rawr_runtime::diagnostic::Source::new(piece.identity, piece.text.clone()).ok()?;
-        let parsed = engine.parse_unit(&piece.text).ok()?;
+        // A name an earlier source of the module re-exports through its
+        // public glob is that source's binding: the piece leaves its own
+        // `use` of it out, as that source's form of the module does. The
+        // load's form of iced's `helpers` leaves out `pub use
+        // crate::component::component;`, which names a function no seed
+        // includes (`generic::without_unheld_reexports`), and binds
+        // `component` through its glob, so a piece of `helpers` that kept
+        // the `use` would bind it a second time and name a function the
+        // build has no code for (#2698).
+        let globbed = self
+            .tables
+            .globbed_exports(&self.package, std::slice::from_ref(&piece.module));
+        let text = crate::crate_source::generic::without_unheld_reexports(&piece.text, &globbed);
+        let evidence = rawr_runtime::diagnostic::Source::new(piece.identity, text.clone()).ok()?;
+        let parsed = engine.parse_unit(&text).ok()?;
         let namespace = Namespace::from_parts(self.package.clone(), Box::new([piece.module]));
         let mut unit = Unit {
             context: Context {
