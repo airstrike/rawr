@@ -680,6 +680,12 @@ impl rawr_lower::Sourcing for Boundary<'_> {
 
     fn admitted(&self) {
         if let Some(joined) = self.building.take() {
+            if rawr_resolve::miss::verbose() {
+                eprintln!(
+                    "rawr: the piece of `{}` joins the compile",
+                    joined.text.identity
+                );
+            }
             self.joined.borrow_mut().push(joined);
         }
     }
