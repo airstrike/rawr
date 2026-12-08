@@ -2828,19 +2828,14 @@ fn holding_shown(growing: &Growing, held: &str) -> Vec<u8> {
     manifest::carrier_fixture_covering(&entries, &covered)
 }
 
-/// A save that builds a resident generic type at the instance the running
-/// build holds and at one it doesn't, and hands each to a crate generic
-/// that calls the trait's member (D1186 (d), D1152.5, #2698): the build
-/// holds `Boxed::new` and `shown` at `i64` and `shown` at `Show`'s
-/// stand-in. `Boxed<u8>` is first used there, so it joins the compile with
-/// its impls, `Show`'s among them, and crosses as the stand-in, while
-/// `Boxed<i64>` and its call stay native. The save completes in its first
-/// compile, keeps no record, and compiles the program a fresh runner
-/// compiles.
+/// The project `name` whose save builds the resident `Boxed` at the
+/// instance the running build holds and at one it doesn't, and hands each
+/// to `shown`, which the build holds at `i64` and at `Show`'s stand-in, and
+/// the owner whose build that is: `Boxed<u8>` joins the save's compile as a
+/// type piece with its impls (D1186 (d)).
 #[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_instance() {
-    let growing = Growing::with_twice("shown", "// rawr\nfn main() {}\n", "(value.clone(), value)");
+fn standing_boxed(name: &str) -> (Growing, impl Fn() -> Owner) {
+    let growing = Growing::with_twice(name, "// rawr\nfn main() {}\n", "(value.clone(), value)");
     let boxes = growing.root.join("parts/src/boxes.rs");
     std::fs::write(&boxes, format!("{BOXED}{SHOWN}")).unwrap();
     std::fs::write(
@@ -2861,7 +2856,7 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
          let _ = shown(Boxed::new(2u8));\n}\n",
     )
     .unwrap();
-    let owner = || {
+    let owner = move || {
         Owner::new(
             Growing::engine_showing(),
             account::Native::transform(
@@ -2870,6 +2865,22 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
             ),
         )
     };
+    (growing, owner)
+}
+
+/// A save that builds a resident generic type at the instance the running
+/// build holds and at one it doesn't, and hands each to a crate generic
+/// that calls the trait's member (D1186 (d), D1152.5, #2698): the build
+/// holds `Boxed::new` and `shown` at `i64` and `shown` at `Show`'s
+/// stand-in. `Boxed<u8>` is first used there, so it joins the compile with
+/// its impls, `Show`'s among them, and crosses as the stand-in, while
+/// `Boxed<i64>` and its call stay native. The save completes in its first
+/// compile, keeps no record, and compiles the program a fresh runner
+/// compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_instance() {
+    let (growing, owner) = standing_boxed("shown");
     let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(records, "", "no round grew (D1186 (d))");
     assert!(
@@ -2890,6 +2901,27 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
     );
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
+}
+
+/// A type piece's struct, impls and methods join the compile's models by
+/// key (#2698): the round after `Boxed<u8>` joins extends the models it
+/// built rather than reading the program again, and every extension holds
+/// what models built again from the program hold. The compile is the one
+/// whose models are built again at each round.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_type_piece_joins_the_compile_s_models_by_key() {
+    let (growing, owner) = standing_boxed("keyed");
+    let ((program, _), read_again) =
+        rawr_lower::fixtures::checked(|| grown(&owner(), &mut Cache::new(), &growing));
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::Boxed"),
+        "`Boxed<u8>` joins as a piece: {program}"
+    );
+    assert_eq!(read_again, 0, "no extension reads the program again");
+    let (rebuilt, _) =
+        rawr_lower::fixtures::rebuilt(|| grown(&owner(), &mut Cache::new(), &growing));
+    assert_eq!(rebuilt, program);
 }
 
 /// A crate function that builds a type first used at a stand-in joins the
@@ -3207,7 +3239,11 @@ fn a_function_piece_names_by_its_use_the_type_another_modules_piece_joined() {
             ),
         )
     };
-    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    // The piece of `shapes` imports the program's `Boxed`, which the
+    // models take by key (#2698).
+    let ((program, records), read_again) =
+        rawr_lower::fixtures::checked(|| grown(&owner(), &mut Cache::new(), &growing));
+    assert_eq!(read_again, 0, "no extension reads the program again");
     assert_eq!(records, "", "no round grew (#2698)");
     assert!(
         program.contains("__rawr_crate__parts__shapes::wrapped"),

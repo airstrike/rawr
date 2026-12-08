@@ -330,6 +330,58 @@ pub(super) struct ScriptTraitImpl {
     pub(super) associated: Box<[(ImmutableString, resolved::Type)]>,
 }
 
+impl ScriptTraitImpl {
+    /// The impl at `index` among `program`'s items, `shell`, when it is a
+    /// script's impl of a crate trait for a script type.
+    fn of(program: &Program, index: usize, shell: &item::Shell) -> Option<Self> {
+        let _ = program;
+        let item::Kind::Impl(implementation) = &shell.kind else {
+            return None;
+        };
+        let Some(item::TraitImpl::Native {
+            path, arguments, ..
+        }) = &implementation.trait_
+        else {
+            return None;
+        };
+        matches!(
+            &implementation.owner,
+            resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Script { .. },
+                ..
+            })
+        )
+        .then(|| Self {
+            index,
+            #[cfg(feature = "rust-import")]
+            methods: super::demand::impl_methods(program, implementation),
+            path: path.clone(),
+            generics: implementation
+                .generics
+                .iter()
+                .map(|generic| generic.name.text.clone())
+                .collect(),
+            owner: implementation.owner.clone(),
+            arguments: arguments.clone(),
+            crate_bounds: implementation
+                .generics
+                .iter()
+                .flat_map(|generic| {
+                    generic
+                        .crate_bounds
+                        .iter()
+                        .map(|bound| (generic.name.text.clone(), bound.clone()))
+                })
+                .collect(),
+            associated: implementation
+                .associated
+                .iter()
+                .map(|(name, ty)| (name.text.clone(), ty.clone()))
+                .collect(),
+        })
+    }
+}
+
 impl std::ops::Deref for Models {
     type Target = Tables;
 
@@ -852,275 +904,20 @@ impl Models {
         let mut impl_arguments = BTreeMap::<(ImmutableString, type_def::Id), ImplArguments>::new();
         let mut impl_bounds = BTreeMap::<_, Vec<obligation::Impl>>::new();
         let mut reference_impls = BTreeMap::<_, Vec<obligation::Impl>>::new();
-        let mut trait_instances = BTreeMap::<ImmutableString, Vec<Box<[resolved::Type]>>>::new();
+        let mut implemented = Implemented {
+            associated: &mut associated,
+            impl_arguments: &mut impl_arguments,
+            impl_bounds: &mut impl_bounds,
+            reference_impls: &mut reference_impls,
+            impls: &mut impls,
+        };
         for shell in program.items().iter() {
-            let item::Kind::Impl(implementation) = &shell.kind else {
-                continue;
-            };
-            // `type State = ..` of the program's impl of a crate trait for a
-            // type of its own, as the_matrix's `impl canvas::Program for
-            // Ticker`: `<Ticker as canvas::Program>::State`, by the trait's
-            // path (D1138.3).
-            if let Some(item::TraitImpl::Native { path, .. }) = &implementation.trait_
-                && let resolved::Type::Path(owner) = &implementation.owner
-                && let resolved::Target::Script { definition, .. } = &owner.target
-            {
-                let (parameters, written) = owner_arguments(owner);
-                for (assoc, ty) in &implementation.associated {
-                    let key = (*definition, path.clone(), assoc.text.clone());
-                    let mut impls = associated
-                        .impls
-                        .remove(&key)
-                        .map(Vec::from)
-                        .unwrap_or_default();
-                    impls.push((ty.clone(), parameters.clone(), written.clone()));
-                    associated.impls.insert(key, impls.into_boxed_slice());
-                }
-                continue;
-            }
-            let Some(item::TraitImpl::User {
-                name,
-                arguments: trait_arguments,
-            }) = &implementation.trait_
-            else {
-                continue;
-            };
-            // `impl Describe for &Point` is `Point`'s impl for `&Point`.
-            let (reference, referent) = match &implementation.owner {
-                resolved::Type::Reference {
-                    mutable, target, ..
-                } => (Some(*mutable), &**target),
-                owner => (None, owner),
-            };
-            let resolved::Type::Path(owner) = referent else {
-                continue;
-            };
-            // An impl for a builtin type is keyed by its witness.
-            let definition = &match &owner.target {
-                resolved::Target::Script { definition, .. } => *definition,
-                _ => match rawr_resolve::builtin_owner(referent) {
-                    Some((code, _)) => type_def::Id::builtin(code),
-                    None => continue,
-                },
-            };
-            let (parameters, written) = owner_arguments(owner);
-            if let Some(mutable) = reference {
-                for (assoc, ty) in &implementation.associated {
-                    let key = (*definition, name.text.clone(), assoc.text.clone(), mutable);
-                    let mut impls = associated
-                        .reference_impls
-                        .remove(&key)
-                        .map(Vec::from)
-                        .unwrap_or_default();
-                    impls.push((ty.clone(), parameters.clone(), written.clone()));
-                    associated
-                        .reference_impls
-                        .insert(key, impls.into_boxed_slice());
-                }
-                reference_impls
-                    .entry((name.text.clone(), *definition, mutable))
-                    .or_default()
-                    .push(obligation::Impl::new(
-                        shell.source,
-                        implementation,
-                        name.span,
-                        parameters,
-                    ));
-                continue;
-            }
-            // `impl PartialEq<Feet> for Meters` is no comparison of a
-            // `Meters` with itself, which the capability is.
-            let at_self = rawr_runtime::capability::Kind::from_derive(&name.text).is_none()
-                || rawr_resolve::derive::compares_with_self(trait_arguments, &implementation.owner);
-            if at_self {
-                impls.insert((name.text.clone(), *definition));
-                impl_bounds
-                    .entry((name.text.clone(), *definition))
-                    .or_default()
-                    .push(obligation::Impl::new(
-                        shell.source,
-                        implementation,
-                        name.span,
-                        parameters.clone(),
-                    ));
-            }
-            if !trait_arguments.is_empty() {
-                impl_arguments
-                    .entry((name.text.clone(), *definition))
-                    .or_default()
-                    .push((
-                        implementation
-                            .generics
-                            .iter()
-                            .map(|generic| generic.name.text.clone())
-                            .collect(),
-                        parameters.clone(),
-                        trait_arguments.clone(),
-                    ));
-                if !trait_arguments.iter().any(mentions_parameter) {
-                    let instances = trait_instances.entry(name.text.clone()).or_default();
-                    let text = instance_text(trait_arguments);
-                    if !instances
-                        .iter()
-                        .any(|instance| instance_text(instance) == text)
-                    {
-                        instances.push(trait_arguments.clone());
-                    }
-                }
-            }
-            // Keyed by trait: two traits may each give one type an
-            // `Output`.
-            for (assoc, ty) in &implementation.associated {
-                let key = (*definition, name.text.clone(), assoc.text.clone());
-                let mut impls = associated
-                    .impls
-                    .remove(&key)
-                    .map(Vec::from)
-                    .unwrap_or_default();
-                impls.push((ty.clone(), parameters.clone(), written.clone()));
-                associated.impls.insert(key, impls.into_boxed_slice());
-            }
+            implemented.add(shell);
         }
-        // A lending std trait's instance a bound names, as `T: AsRef<[u8]>`:
-        // a call on the bounded value runs that instance's dispatcher, which
-        // lends a native value the view the instance names (#1676). Only a
-        // trait whose method borrows its receiver (`native_borrow`) has one.
-        // The prelude's `Into` has one per target a bound names too, as
-        // `T: Into<u32>`, whose dispatcher runs std's `From` of the value's
-        // runtime type.
-        for shell in program.items().iter() {
-            let (generics, functions): (&[item::Generic], &[item::Function]) = match &shell.kind {
-                item::Kind::Function(function) => (&function.generics, &[]),
-                item::Kind::Impl(implementation) => {
-                    (&implementation.generics, &implementation.functions)
-                }
-                item::Kind::Trait(declared) => (&[], &declared.functions),
-                _ => continue,
-            };
-            let bounds = generics
-                .iter()
-                .chain(
-                    functions
-                        .iter()
-                        .flat_map(|function| function.generics.iter()),
-                )
-                .flat_map(|generic| generic.trait_arguments.iter());
-            for (trait_name, arguments) in bounds {
-                let lends = traits.get(trait_name).is_some_and(|(_, declared)| {
-                    declared.name.span == Span::NONE
-                        && (trait_name.as_str() == "Into"
-                            || declared.functions.iter().any(|function| {
-                                super::dispatch::native_borrow(declared, function).is_some()
-                            }))
-                });
-                if !lends || arguments.is_empty() || arguments.iter().any(mentions_parameter) {
-                    continue;
-                }
-                let instances = trait_instances.entry(trait_name.clone()).or_default();
-                let text = instance_text(arguments);
-                if !instances
-                    .iter()
-                    .any(|instance| instance_text(instance) == text)
-                {
-                    instances.push(arguments.clone());
-                }
-            }
-        }
-        // `impl<T: For> For for &T`, forwarding to `T`'s.
         for (_, declared) in traits.values() {
-            for forward in declared.reference_forwards.iter() {
-                associated
-                    .reference_forwards
-                    .insert((declared.name.text.clone(), forward.mutable));
-            }
+            trait_associated(&mut associated, declared);
         }
-        // `type Fore: Iterator;`, its item no equality names.
-        for (_, declared) in traits.values() {
-            for (index, name) in declared.associated.iter().enumerate() {
-                let iterator = declared
-                    .associated_bounds
-                    .get(index)
-                    .is_some_and(|(_, bounds)| {
-                        bounds.iter().any(|bound| is_iterator_trait(&bound.text))
-                    });
-                let item = declared
-                    .associated_equalities
-                    .get(index)
-                    .is_some_and(|equalities| {
-                        equalities
-                            .iter()
-                            .any(|(bound, item, _)| is_iterator_trait(bound) && item.text == "Item")
-                    });
-                if iterator && !item {
-                    associated
-                        .iterators
-                        .insert((declared.name.text.clone(), name.text.clone()));
-                }
-            }
-        }
-        // `type Fore: Iterator<Item = Self::For>;`.
-        for (_, declared) in traits.values() {
-            for (name, equalities) in declared
-                .associated
-                .iter()
-                .zip(declared.associated_equalities.iter())
-                .filter(|(_, equalities)| !equalities.is_empty())
-            {
-                if !declared.generics.is_empty() {
-                    associated.trait_parameters.insert(
-                        declared.name.text.clone(),
-                        declared
-                            .generics
-                            .iter()
-                            .map(|generic| generic.name.text.clone())
-                            .collect(),
-                    );
-                }
-                associated.equalities.insert(
-                    (declared.name.text.clone(), name.text.clone()),
-                    equalities
-                        .iter()
-                        .map(|(bound, item, ty)| (bound.clone(), item.text.clone(), ty.clone()))
-                        .collect(),
-                );
-            }
-        }
-
-        // The prelude's own `From` instances (`From<bool>` for `i64`), and
-        // one `Into` instance per conversion target.
-        let prelude = |name: &str| {
-            traits
-                .get(name)
-                .is_some_and(|(_, declared)| declared.name.span == Span::NONE)
-        };
-        let builtin_path = |name: &str| {
-            resolved::Type::Path(resolved::Path {
-                name: name.into(),
-                target: resolved::Target::Builtin,
-                arguments: Box::default(),
-                span: Span::NONE,
-            })
-        };
-        let mut add_instance = |trait_name: &str, instance: resolved::Type| {
-            let instances = trait_instances.entry(trait_name.into()).or_default();
-            let text = instance_text(std::slice::from_ref(&instance));
-            if !instances.iter().any(|known| instance_text(known) == text) {
-                instances.push(Box::new([instance]));
-            }
-        };
-        if prelude("From") {
-            for source in ["bool", "char"] {
-                add_instance("From", builtin_path(source));
-            }
-        }
-        if prelude("Into") {
-            for target in ["i64", "f64", "String"] {
-                add_instance("Into", builtin_path(target));
-            }
-            for target in conversions.values().flatten().filter_map(into_target) {
-                add_instance("Into", target);
-            }
-        }
+        let trait_instances = trait_instances(program.items(), &traits, &conversions);
 
         // An alias of a script type names it in expressions too:
         // `Alias { .. }` and `Alias::new()`.
@@ -1239,22 +1036,7 @@ impl Models {
             traits,
             glob_names: super::trimmed::glob_names(program),
             impls,
-            static_impls: program
-                .items()
-                .iter()
-                .filter_map(|shell| match &shell.kind {
-                    item::Kind::Impl(implementation) if implementation.statics => {
-                        match &implementation.owner {
-                            resolved::Type::Path(resolved::Path {
-                                target: resolved::Target::Script { definition, .. },
-                                ..
-                            }) => Some(*definition),
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                })
-                .collect(),
+            static_impls: program.items().iter().filter_map(static_impl).collect(),
             impl_arguments,
             impl_bounds,
             reference_impls,
@@ -1329,52 +1111,7 @@ impl Models {
                 .items()
                 .iter()
                 .enumerate()
-                .filter_map(|(index, shell)| {
-                    let item::Kind::Impl(implementation) = &shell.kind else {
-                        return None;
-                    };
-                    let Some(item::TraitImpl::Native {
-                        path, arguments, ..
-                    }) = &implementation.trait_
-                    else {
-                        return None;
-                    };
-                    matches!(
-                        &implementation.owner,
-                        resolved::Type::Path(resolved::Path {
-                            target: resolved::Target::Script { .. },
-                            ..
-                        })
-                    )
-                    .then(|| ScriptTraitImpl {
-                        index,
-                        #[cfg(feature = "rust-import")]
-                        methods: super::demand::impl_methods(program, implementation),
-                        path: path.clone(),
-                        generics: implementation
-                            .generics
-                            .iter()
-                            .map(|generic| generic.name.text.clone())
-                            .collect(),
-                        owner: implementation.owner.clone(),
-                        arguments: arguments.clone(),
-                        crate_bounds: implementation
-                            .generics
-                            .iter()
-                            .flat_map(|generic| {
-                                generic
-                                    .crate_bounds
-                                    .iter()
-                                    .map(|bound| (generic.name.text.clone(), bound.clone()))
-                            })
-                            .collect(),
-                        associated: implementation
-                            .associated
-                            .iter()
-                            .map(|(name, ty)| (name.text.clone(), ty.clone()))
-                            .collect(),
-                    })
-                })
+                .filter_map(|(index, shell)| ScriptTraitImpl::of(program, index, shell))
                 .collect(),
         };
         #[cfg(feature = "rust-import")]
@@ -1452,13 +1189,10 @@ impl Models {
         let tables = Shared::get_mut(&mut self.tables)
             .expect("no parser holds a compile's models between its rounds");
         // A piece whose sources hold what the tables can't take by key is
-        // read with the program again, as one that brings a type with its
-        // impls is (D1186 (d)).
-        let typed = program
-            .types()
-            .iter()
-            .any(|definition| !tables.by_definition.contains_key(&definition.id()));
-        if typed || !tables.takes_sources(program) {
+        // read with the program again.
+        if !tables.takes_types(program) || !tables.takes_sources(program) {
+            #[cfg(any(test, feature = "test-fixtures"))]
+            READ_AGAIN.set(READ_AGAIN.get() + 1);
             if rawr_resolve::miss::verbose() {
                 eprintln!(
                     "rawr: an appended piece holds what the models can't take by key: they \
@@ -1471,6 +1205,29 @@ impl Models {
         tables.add(engine, program, instances);
         tables.add_sources(program);
         tables.instanced(instances);
+        #[cfg(any(test, feature = "test-fixtures"))]
+        if CHECKED.get() {
+            let runtime = rawr_resolve::model::mirroring(
+                rawr_resolve::model::new(self.runtime.generation(), program),
+                program,
+                &self.host,
+            );
+            let fresh = Self::new(
+                program,
+                instances,
+                runtime,
+                Shared::clone(&self.host),
+                engine,
+            );
+            let (extended, rebuilt) = (self.tables.outline(), fresh.tables.outline());
+            if extended != rebuilt {
+                let differs = extended
+                    .lines()
+                    .zip(rebuilt.lines())
+                    .find(|(one, other)| one != other);
+                panic!("the extended models differ from rebuilt ones: {differs:?}");
+            }
+        }
     }
 
     /// These models with the outputs of `revealed` as `program` names them
@@ -2476,12 +2233,33 @@ impl Nominal {
 /// its `use` is in.
 #[cfg(feature = "rust-import")]
 impl Tables {
+    /// Whether these tables can take the items `program` appended since
+    /// they read it by key, as [`Self::add_types`] does: a type joins with
+    /// its impls (D1186 (d)), but a trait they name already, or a derive's
+    /// expansion, which names what its item's source does, is read with
+    /// the program again.
+    fn takes_types(&self, program: &Program) -> bool {
+        let traits = program.items()[self.read.items()..]
+            .iter()
+            .all(|shell| match &shell.kind {
+                item::Kind::Trait(declared) => !self.traits.contains_key(&declared.name.text),
+                _ => true,
+            });
+        let expansions = program
+            .source()
+            .expansions()
+            .iter()
+            .all(|(expansion, ..)| expansion.index() < self.sources_read);
+        traits && expansions
+    }
+
     /// Whether these tables can take the sources `program` appended since
     /// they read it (`Program::append_piece`, D1187.3) by key, as
     /// [`Self::add_sources`] does: each `use` of theirs binds at module
-    /// level a crate's path, a module or a crate source's function, their
-    /// aliases name no program type, and their bounds no std trait these
-    /// tables lack.
+    /// level a crate's path, a module, a crate source's function or a
+    /// program type or function, and their aliases name no program type.
+    /// A std trait their bounds name joins with their items
+    /// ([`Self::add_types`]).
     fn takes_sources(&self, program: &Program) -> bool {
         let appended = self.sources_read..program.source().len();
         if appended.is_empty() {
@@ -2508,6 +2286,8 @@ impl Tables {
                             | item::Import::Derive
                             | item::Import::CrateMacro
                             | item::Import::CrateSource
+                            | item::Import::ScriptType { .. }
+                            | item::Import::ScriptItem { .. }
                     )
                 })
         });
@@ -2521,18 +2301,7 @@ impl Tables {
                         if matches!(path.target, resolved::Target::Script { .. }))
                 })
             });
-        // A std trait an appended item's bounds name that these tables
-        // don't declare, as the `Into` of a piece's `impl Into<Tint>` the
-        // program never named, is declared as `Models::new` declares it.
-        let traits = program.items()[self.read.items()..]
-            .iter()
-            .flat_map(|shell| item_generics(&shell.kind))
-            .flat_map(|generic| generic.traits.iter())
-            .all(|name| {
-                self.traits.contains_key(&name.text)
-                    || !program.std_traits().contains_key(&name.text)
-            });
-        bindings && aliases && traits
+        bindings && aliases
     }
 
     /// Add what the sources `program` appended since these tables read it
@@ -2583,7 +2352,23 @@ impl Tables {
                     }
                     _ => binding.clone(),
                 };
-                self.imports.insert(key, joined);
+                self.imports.insert(key.clone(), joined);
+                // A program type or function a piece imports, as the
+                // `Container` an earlier piece joined, is named as
+                // `Models::new` names it.
+                match &binding.target {
+                    item::Import::ScriptType { identity, .. } => {
+                        if let Some(nominal) = self.by_identity.get(identity).cloned() {
+                            self.by_name.insert(key, nominal);
+                        }
+                    }
+                    item::Import::ScriptItem { key: item_key } => {
+                        if let Some(function) = self.functions_by_key.get(item_key).cloned() {
+                            self.functions.insert(key, function);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         let owned = shells
@@ -2787,7 +2572,15 @@ impl Tables {
         if items.is_empty() && methods.is_empty() && builtin_methods.is_empty() {
             return;
         }
+        let first = read.items();
         rawr_resolve::model::extend(&mut self.runtime, program, read);
+        // A piece's types join with their impls (D1186 (d)), before its
+        // functions and methods, as `Models::new` reads them.
+        let traits = self.add_types(engine, program, (items, methods, builtin_methods));
+        let converted = methods
+            .iter()
+            .chain(builtin_methods)
+            .any(|method| method.conversion().is_some());
         let functions = items
             .iter()
             .filter_map(|shell| match &shell.kind {
@@ -2801,6 +2594,261 @@ impl Tables {
         for method in methods.iter().chain(builtin_methods) {
             self.add_method(program, instances, method);
         }
+        self.add_impls(program, items, first, traits || converted);
+    }
+
+    /// Add the types and traits of `items`, which `program` appended with
+    /// `methods` and `builtin_methods`, where [`Models::new`] would: each
+    /// type by its name and its identity, each trait the items declare, and
+    /// each std trait their impls and bounds name, with its supertraits, or
+    /// their sources' trait objects name, that these tables lack. Gives
+    /// whether a trait joined. [`Self::takes_types`] holds of them.
+    fn add_types(
+        &mut self,
+        engine: &Engine,
+        program: &Program,
+        (items, methods, builtin_methods): (
+            &[item::Shell],
+            &[method::Definition],
+            &[method::Definition],
+        ),
+    ) -> bool {
+        let added = items
+            .iter()
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Struct(own) => Some((shell, own.definition)),
+                item::Kind::Enum(own) => Some((shell, own.definition)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if !added.is_empty() {
+            let definitions = program
+                .types()
+                .iter()
+                .filter(|definition| !self.by_definition.contains_key(&definition.id()))
+                .map(|definition| (definition.id(), definition))
+                .collect::<BTreeMap<_, _>>();
+            for (shell, id) in added {
+                let definition = definitions[&id].clone();
+                let nominal = match &shell.kind {
+                    item::Kind::Struct(item) => Nominal::Struct {
+                        definition,
+                        item: item.clone(),
+                    },
+                    item::Kind::Enum(item) => Nominal::Enum {
+                        definition,
+                        item: item.clone(),
+                    },
+                    _ => unreachable!("only types are added"),
+                };
+                let key = (shell.source, nominal.name().into());
+                match shell.scope() {
+                    Some(block) => self
+                        .block_nominals
+                        .entry(key)
+                        .or_default()
+                        .push((block, nominal.clone())),
+                    None => {
+                        self.by_name.insert(key, nominal.clone());
+                    }
+                }
+                self.declared_in.insert(id, shell.source);
+                self.by_definition.insert(id, nominal.clone());
+                self.by_identity.insert(nominal.identity(), nominal);
+            }
+        }
+        let mut joined = Vec::new();
+        for shell in items {
+            if let item::Kind::Trait(declared) = &shell.kind {
+                self.traits
+                    .insert(declared.name.text.clone(), (shell.source, declared.clone()));
+                joined.push(declared.name.text.clone());
+            }
+        }
+        // The std traits the items implement or bound by, with their
+        // supertraits, and each a trait object their sources write names.
+        let std = program.std_traits();
+        let mut used = methods
+            .iter()
+            .chain(builtin_methods)
+            .filter_map(|method| method.trait_name().cloned())
+            .chain(
+                items
+                    .iter()
+                    .flat_map(|shell| item_generics(&shell.kind))
+                    .flat_map(|generic| generic.traits.iter())
+                    .chain(items.iter().flat_map(|shell| {
+                        match &shell.kind {
+                            item::Kind::Trait(declared) => declared
+                                .associated_bounds
+                                .iter()
+                                .flat_map(|(_, traits)| traits.iter())
+                                .collect::<Vec<_>>(),
+                            _ => Vec::new(),
+                        }
+                    }))
+                    .map(|name| name.text.clone())
+                    .filter(|name| std.contains_key(name)),
+            )
+            .filter(|name| !self.traits.contains_key(name))
+            .collect::<BTreeSet<_>>();
+        let mut pending = used.iter().cloned().collect::<Vec<_>>();
+        while let Some(name) = pending.pop() {
+            let Some(declared) = std.get(&name) else {
+                continue;
+            };
+            for parent in declared.supertraits.1.iter() {
+                if !self.traits.contains_key(&parent.text) && used.insert(parent.text.clone()) {
+                    pending.push(parent.text.clone());
+                }
+            }
+        }
+        let mut declarations = BTreeMap::new();
+        let sources = items
+            .iter()
+            .map(|shell| shell.source.index())
+            .filter(|index| *index >= self.sources_read)
+            .collect::<BTreeSet<_>>();
+        if !sources.is_empty() {
+            let uses = rawr_resolve::std_trait::uses(program.items());
+            let texts = sources.iter().map(|index| {
+                program
+                    .source()
+                    .text_at(rawr_runtime::program::source::Id::from_index(*index))
+            });
+            for segments in trait_objects(engine, texts) {
+                let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
+                let Some(name) = segments.last().copied() else {
+                    continue;
+                };
+                if is_iterator_trait(name) {
+                    continue;
+                }
+                let definition = match &segments[..] {
+                    [_] => rawr_resolve::std_trait::named(
+                        name,
+                        uses.iter()
+                            .map(|(binding, qualified)| (binding.as_str(), qualified.as_str())),
+                    ),
+                    _ => rawr_resolve::std_trait::by_path(&segments),
+                };
+                let Some(definition) = definition else {
+                    continue;
+                };
+                let name = ImmutableString::from(rawr_resolve::std_trait::known(definition));
+                if self.traits.contains_key(&name) {
+                    continue;
+                }
+                if !std.contains_key(&name)
+                    && let Some(declared) =
+                        rawr_resolve::std_trait::declaration(definition, &[], &self.host)
+                {
+                    declarations.insert(name.clone(), declared);
+                }
+                used.insert(name);
+            }
+        }
+        for name in used {
+            let Some(declared) = std.get(&name).or_else(|| declarations.get(&name)) else {
+                continue;
+            };
+            if declared
+                .std
+                .is_some_and(rawr_resolve::std_trait::runs_builtin)
+            {
+                self.std_traits.insert(name.clone());
+            }
+            self.traits.insert(
+                name.clone(),
+                (rawr_runtime::program::source::Id::ROOT, declared.clone()),
+            );
+            joined.push(name);
+        }
+        let associated = Shared::make_mut(&mut self.associated);
+        for name in &joined {
+            if let Some((_, declared)) = self.traits.get(name) {
+                trait_associated(associated, declared);
+            }
+        }
+        !joined.is_empty()
+    }
+
+    /// Add what the impls among `items`, which `program` appended at its
+    /// item `first` on, give these tables, where [`Models::new`] would,
+    /// and the crate traits all of `items` name with associated types.
+    /// With `traits`, a trait joined, or with a bound or an impl that may
+    /// give a trait an instance, the traits' instances are read again.
+    fn add_impls(&mut self, program: &Program, items: &[item::Shell], first: usize, traits: bool) {
+        let mut implemented = Implemented {
+            associated: Shared::make_mut(&mut self.associated),
+            impl_arguments: &mut self.impl_arguments,
+            impl_bounds: &mut self.impl_bounds,
+            reference_impls: &mut self.reference_impls,
+            impls: &mut self.impls,
+        };
+        let mut instanced = traits;
+        for (offset, shell) in items.iter().enumerate() {
+            implemented.add(shell);
+            instanced |= item_generics(&shell.kind)
+                .iter()
+                .any(|generic| !generic.trait_arguments.is_empty());
+            let item::Kind::Impl(implementation) = &shell.kind else {
+                continue;
+            };
+            instanced |= UserImpl::of(implementation).is_some();
+            self.static_impls.extend(static_impl(shell));
+            Shared::make_mut(&mut self.opaque_outputs).extend(
+                implementation
+                    .functions
+                    .iter()
+                    .flat_map(|function| function.opaque_outputs.iter().cloned()),
+            );
+            self.script_impls
+                .extend(ScriptTraitImpl::of(program, first + offset, shell));
+        }
+        for shell in items {
+            if let item::Kind::Trait(declared) = &shell.kind {
+                Shared::make_mut(&mut self.opaque_outputs).extend(
+                    declared
+                        .functions
+                        .iter()
+                        .flat_map(|function| function.opaque_outputs.iter().cloned()),
+                );
+            }
+        }
+        if instanced {
+            self.trait_instances =
+                trait_instances(program.items(), &self.traits, &self.conversions);
+        }
+        let added = native_projected(items.iter(), &self.host);
+        let fresh = added
+            .iter()
+            .filter(|name| self.native_projected.binary_search(name).is_err())
+            .cloned()
+            .collect::<Vec<_>>();
+        if fresh.is_empty() {
+            return;
+        }
+        // `impl<T: Program> Program for &T` of a crate whose associated
+        // types are `T`'s: `<&Ticker as Program>::State` is Ticker's.
+        let associated = Shared::make_mut(&mut self.associated);
+        for trait_name in &fresh {
+            let Some(header) = rawr_runtime::host::path::Path::parse(trait_name.as_str())
+                .ok()
+                .and_then(|path| self.host.trait_header(&path))
+            else {
+                continue;
+            };
+            for mutable in header.reference_forwards().iter() {
+                associated
+                    .reference_forwards
+                    .insert((trait_name.clone(), *mutable));
+            }
+        }
+        let mut all = self.native_projected.to_vec();
+        all.extend(fresh);
+        all.sort();
+        self.native_projected = Shared::new(all.into_boxed_slice());
     }
 
     /// Add `functions`, function items `program` appended.
@@ -2813,7 +2861,6 @@ impl Tables {
     ) {
         let expansions = program.source().expansions();
         let mut provided = self.provided.to_vec();
-        let mut projected = Vec::new();
         let mut statics = false;
         for &(shell, function) in functions {
             let key = shell
@@ -2872,19 +2919,10 @@ impl Tables {
             }
             Shared::make_mut(&mut self.opaque_outputs)
                 .extend(function.opaque_outputs.iter().cloned());
-            projected.push(shell);
             statics |= function.body.static_item && shell.scope().is_some();
             self.functions_by_key.insert(key, script);
         }
         self.provided = provided.into_boxed_slice();
-        let added = native_projected(projected.into_iter(), &self.host);
-        if !added.is_empty() {
-            let mut all = self.native_projected.to_vec();
-            all.extend(added);
-            all.sort();
-            all.dedup();
-            self.native_projected = Shared::new(all.into_boxed_slice());
-        }
         if statics {
             self.block_static_sites = super::block_static::sites(program, engine);
         }
@@ -3082,6 +3120,193 @@ thread_local! {
     /// as they were before a compile built them once: what a test of the
     /// extended models compares them with (#2698).
     static REBUILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether each extension of a compile's models is compared with the
+    /// models built again from the program it extended to (#2698).
+    static CHECKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many times an extension read the program again instead.
+    static READ_AGAIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Run `compile` with each extension of its models compared with models
+/// built again (`CHECKED`), and give how many extensions read the program
+/// again instead (#2698).
+#[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+pub(super) fn checked<T>(compile: impl FnOnce() -> T) -> (T, usize) {
+    CHECKED.set(true);
+    READ_AGAIN.set(0);
+    let compiled = compile();
+    CHECKED.set(false);
+    (compiled, READ_AGAIN.get())
+}
+
+#[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+impl Tables {
+    /// What a test compares extended and rebuilt tables by: each table's
+    /// keys and what it holds, as far as it can be written.
+    fn outline(&self) -> String {
+        use std::fmt::Write;
+        let mut written = String::new();
+        let mut line = |name: &str, value: String| {
+            let _ = writeln!(written, "{name}: {value}");
+        };
+        let nominals = |map: &BTreeMap<_, Nominal>| -> Vec<String> {
+            map.iter()
+                .map(
+                    |(key, nominal): (&(rawr_runtime::program::source::Id, ImmutableString), _)| {
+                        format!("{key:?}={:?}", nominal.identity())
+                    },
+                )
+                .collect()
+        };
+        line("runtime", self.runtime.outline());
+        line("by_name", format!("{:?}", nominals(&self.by_name)));
+        line(
+            "block_nominals",
+            format!(
+                "{:?}",
+                self.block_nominals
+                    .iter()
+                    .map(|(key, bound)| (
+                        key,
+                        bound
+                            .iter()
+                            .map(|(block, nominal)| (*block, nominal.identity()))
+                            .collect::<Vec<_>>()
+                    ))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        line("declared_in", format!("{:?}", self.declared_in));
+        line(
+            "by_definition",
+            format!(
+                "{:?}",
+                self.by_definition
+                    .iter()
+                    .map(|(id, nominal)| (id, nominal.identity()))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        line(
+            "by_identity",
+            format!("{:?}", self.by_identity.keys().collect::<Vec<_>>()),
+        );
+        line("methods", format!("{:?}", self.methods));
+        line(
+            "self_typed_methods",
+            format!("{:?}", self.self_typed_methods),
+        );
+        line("conversions", format!("{:?}", self.conversions));
+        line("trait_methods", format!("{:?}", self.trait_methods));
+        line(
+            "traits",
+            format!(
+                "{:?}",
+                self.traits
+                    .iter()
+                    .map(|(name, (source, declared))| (name, source, declared))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        line("std_traits", format!("{:?}", self.std_traits));
+        line("impls", format!("{:?}", self.impls));
+        line("static_impls", format!("{:?}", self.static_impls));
+        line("impl_arguments", format!("{:?}", self.impl_arguments));
+        line(
+            "impl_bounds",
+            format!(
+                "{:?}",
+                self.impl_bounds
+                    .iter()
+                    .map(|(key, impls)| (key, impls.len()))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        line(
+            "reference_impls",
+            format!(
+                "{:?}",
+                self.reference_impls
+                    .iter()
+                    .map(|(key, impls)| (key, impls.len()))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        line("trait_instances", format!("{:?}", self.trait_instances));
+        line("associated", format!("{:?}", self.associated));
+        line("native_projected", format!("{:?}", self.native_projected));
+        line(
+            "opaque_outputs",
+            format!("{:?}", self.opaque_outputs.keys().collect::<Vec<_>>()),
+        );
+        line(
+            "functions",
+            format!(
+                "{:?}",
+                // An instance's name is one no text writes, so a piece
+                // that inherits its module's names needs none of them.
+                self.functions
+                    .iter()
+                    .filter(|((source, name), function)| {
+                        *source == function.source || !name.contains('#')
+                    })
+                    .map(|(key, function)| (key, &function.key, function.source))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        line(
+            "functions_by_key",
+            format!("{:?}", self.functions_by_key.keys().collect::<Vec<_>>()),
+        );
+        line("provided", format!("{:?}", self.provided));
+        line("templates", format!("{:?}", self.templates));
+        line(
+            "script_impls",
+            format!(
+                "{:?}",
+                self.script_impls
+                    .iter()
+                    .map(|script| (
+                        script.index,
+                        &script.methods,
+                        &script.path,
+                        &script.generics,
+                        &script.owner,
+                        &script.arguments,
+                        &script.crate_bounds,
+                        &script.associated
+                    ))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        line("imports", format!("{:?}", self.imports));
+        line("macro_imports", format!("{:?}", self.macro_imports));
+        line("trait_imports", format!("{:?}", self.trait_imports));
+        line("placements", format!("{:?}", self.placements));
+        line("block_scopes", format!("{:?}", self.block_scopes));
+        line("variants", format!("{:?}", self.variants));
+        line("host_variants", format!("{:?}", self.host_variants));
+        line(
+            "aliases",
+            format!("{:?}", self.aliases.keys().collect::<Vec<_>>()),
+        );
+        line("namespaces", format!("{:?}", self.namespaces));
+        line("files", format!("{:?}", self.files));
+        line(
+            "qualified_functions",
+            format!("{:?}", self.qualified_functions),
+        );
+        line("qualified_owners", format!("{:?}", self.qualified_owners));
+        line("qualified_rust", format!("{:?}", self.qualified_rust));
+        line("qualified_traits", format!("{:?}", self.qualified_traits));
+        line("index_mut", format!("{:?}", self.index_mut));
+        line("glob_names", format!("{:?}", self.glob_names));
+        line(
+            "instances",
+            format!("{:?}", self.instances.templates.keys().collect::<Vec<_>>()),
+        );
+        written
+    }
 }
 
 /// Whether a compile's models, and the interfaces they read, are built
@@ -3201,6 +3426,350 @@ fn laid_out_reading(
         }
     }
     laid_out
+}
+
+/// The tables the program's impls give, which [`Models::new`] reads from
+/// every impl and a piece that joins with its impls adds to
+/// (`Tables::add_types`, D1186 (d)).
+struct Implemented<'t> {
+    associated: &'t mut AssociatedTypes,
+    impl_arguments: &'t mut BTreeMap<(ImmutableString, type_def::Id), ImplArguments>,
+    impl_bounds: &'t mut BTreeMap<(ImmutableString, type_def::Id), Vec<obligation::Impl>>,
+    reference_impls: &'t mut BTreeMap<(ImmutableString, type_def::Id, bool), Vec<obligation::Impl>>,
+    impls: &'t mut BTreeSet<(ImmutableString, type_def::Id)>,
+}
+
+impl Implemented<'_> {
+    /// Add what `shell` gives these tables when it is an impl, after each
+    /// impl before it.
+    fn add(&mut self, shell: &item::Shell) {
+        let item::Kind::Impl(implementation) = &shell.kind else {
+            return;
+        };
+        // `type State = ..` of the program's impl of a crate trait for a
+        // type of its own, as the_matrix's `impl canvas::Program for
+        // Ticker`: `<Ticker as canvas::Program>::State`, by the trait's
+        // path (D1138.3).
+        if let Some(item::TraitImpl::Native { path, .. }) = &implementation.trait_
+            && let resolved::Type::Path(owner) = &implementation.owner
+            && let resolved::Target::Script { definition, .. } = &owner.target
+        {
+            let (parameters, written) = owner_arguments(owner);
+            for (assoc, ty) in &implementation.associated {
+                let key = (*definition, path.clone(), assoc.text.clone());
+                push_associated(
+                    &mut self.associated.impls,
+                    key,
+                    (ty.clone(), parameters.clone(), written.clone()),
+                );
+            }
+            return;
+        }
+        let Some(UserImpl {
+            name,
+            arguments: trait_arguments,
+            reference,
+            owner,
+            definition,
+        }) = UserImpl::of(implementation)
+        else {
+            return;
+        };
+        let (parameters, written) = owner_arguments(owner);
+        if let Some(mutable) = reference {
+            for (assoc, ty) in &implementation.associated {
+                let key = (definition, name.text.clone(), assoc.text.clone(), mutable);
+                push_associated(
+                    &mut self.associated.reference_impls,
+                    key,
+                    (ty.clone(), parameters.clone(), written.clone()),
+                );
+            }
+            self.reference_impls
+                .entry((name.text.clone(), definition, mutable))
+                .or_default()
+                .push(obligation::Impl::new(
+                    shell.source,
+                    implementation,
+                    name.span,
+                    parameters,
+                ));
+            return;
+        }
+        // `impl PartialEq<Feet> for Meters` is no comparison of a
+        // `Meters` with itself, which the capability is.
+        let at_self = rawr_runtime::capability::Kind::from_derive(&name.text).is_none()
+            || rawr_resolve::derive::compares_with_self(trait_arguments, &implementation.owner);
+        if at_self {
+            self.impls.insert((name.text.clone(), definition));
+            self.impl_bounds
+                .entry((name.text.clone(), definition))
+                .or_default()
+                .push(obligation::Impl::new(
+                    shell.source,
+                    implementation,
+                    name.span,
+                    parameters.clone(),
+                ));
+        }
+        if !trait_arguments.is_empty() {
+            self.impl_arguments
+                .entry((name.text.clone(), definition))
+                .or_default()
+                .push((
+                    implementation
+                        .generics
+                        .iter()
+                        .map(|generic| generic.name.text.clone())
+                        .collect(),
+                    parameters.clone(),
+                    trait_arguments.to_vec().into_boxed_slice(),
+                ));
+        }
+        // Keyed by trait: two traits may each give one type an `Output`.
+        for (assoc, ty) in &implementation.associated {
+            let key = (definition, name.text.clone(), assoc.text.clone());
+            push_associated(
+                &mut self.associated.impls,
+                key,
+                (ty.clone(), parameters.clone(), written.clone()),
+            );
+        }
+    }
+}
+
+/// The crate type `shell` writes an impl for its `'static` instance of
+/// (`impl Copy for Foo<'static>`), when it does (`Tables::static_impls`).
+fn static_impl(shell: &item::Shell) -> Option<type_def::Id> {
+    match &shell.kind {
+        item::Kind::Impl(implementation) if implementation.statics => match &implementation.owner {
+            resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Script { definition, .. },
+                ..
+            }) => Some(*definition),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `associated` with `ty` after the types it has at `key`.
+fn push_associated<K: Ord>(
+    associated: &mut BTreeMap<K, Box<[super::inference::AssociatedType]>>,
+    key: K,
+    ty: super::inference::AssociatedType,
+) {
+    let mut impls = associated.remove(&key).map(Vec::from).unwrap_or_default();
+    impls.push(ty);
+    associated.insert(key, impls.into_boxed_slice());
+}
+
+/// An impl of a trait known by its name (`TraitImpl::User`), as the
+/// models key it.
+struct UserImpl<'i> {
+    /// The trait, as the header names it.
+    name: &'i rawr_runtime::item::Name,
+    /// The trait's arguments.
+    arguments: &'i [resolved::Type],
+    /// Its mutability when the impl is for a reference: `impl Describe for
+    /// &Point` is `Point`'s impl for `&Point`.
+    reference: Option<bool>,
+    /// The owner, the referent of a reference.
+    owner: &'i resolved::Path,
+    /// The owner's definition: an impl for a builtin type is keyed by its
+    /// witness.
+    definition: type_def::Id,
+}
+
+impl<'i> UserImpl<'i> {
+    /// `implementation`, when it is one; `None` for another impl.
+    fn of(implementation: &'i item::Impl) -> Option<Self> {
+        let Some(item::TraitImpl::User { name, arguments }) = &implementation.trait_ else {
+            return None;
+        };
+        let (reference, referent) = match &implementation.owner {
+            resolved::Type::Reference {
+                mutable, target, ..
+            } => (Some(*mutable), &**target),
+            owner => (None, owner),
+        };
+        let resolved::Type::Path(owner) = referent else {
+            return None;
+        };
+        let definition = match &owner.target {
+            resolved::Target::Script { definition, .. } => *definition,
+            _ => type_def::Id::builtin(rawr_resolve::builtin_owner(referent)?.0),
+        };
+        Some(Self {
+            name,
+            arguments,
+            reference,
+            owner,
+            definition,
+        })
+    }
+}
+
+/// Add what the trait `declared` says of its associated types to
+/// `associated`: its forwarding impls for references, its associated
+/// types bounded by `Iterator` with no `Item =`, and the equalities of
+/// their bounds.
+fn trait_associated(associated: &mut AssociatedTypes, declared: &item::Trait) {
+    // `impl<T: For> For for &T`, forwarding to `T`'s.
+    for forward in declared.reference_forwards.iter() {
+        associated
+            .reference_forwards
+            .insert((declared.name.text.clone(), forward.mutable));
+    }
+    // `type Fore: Iterator;`, its item no equality names.
+    for (index, name) in declared.associated.iter().enumerate() {
+        let iterator = declared
+            .associated_bounds
+            .get(index)
+            .is_some_and(|(_, bounds)| bounds.iter().any(|bound| is_iterator_trait(&bound.text)));
+        let item = declared
+            .associated_equalities
+            .get(index)
+            .is_some_and(|equalities| {
+                equalities
+                    .iter()
+                    .any(|(bound, item, _)| is_iterator_trait(bound) && item.text == "Item")
+            });
+        if iterator && !item {
+            associated
+                .iterators
+                .insert((declared.name.text.clone(), name.text.clone()));
+        }
+    }
+    // `type Fore: Iterator<Item = Self::For>;`.
+    for (name, equalities) in declared
+        .associated
+        .iter()
+        .zip(declared.associated_equalities.iter())
+        .filter(|(_, equalities)| !equalities.is_empty())
+    {
+        if !declared.generics.is_empty() {
+            associated.trait_parameters.insert(
+                declared.name.text.clone(),
+                declared
+                    .generics
+                    .iter()
+                    .map(|generic| generic.name.text.clone())
+                    .collect(),
+            );
+        }
+        associated.equalities.insert(
+            (declared.name.text.clone(), name.text.clone()),
+            equalities
+                .iter()
+                .map(|(bound, item, ty)| (bound.clone(), item.text.clone(), ty.clone()))
+                .collect(),
+        );
+    }
+}
+
+/// The distinct argument lists without parameters of each generic trait's
+/// instances among `items` (`Tables::trait_instances`), `traits` the
+/// program's and `conversions` its `From` functions: each impl's, each
+/// lending std trait's instance a bound names, and the prelude's own.
+fn trait_instances(
+    items: &[item::Shell],
+    traits: &BTreeMap<ImmutableString, (rawr_runtime::program::source::Id, item::Trait)>,
+    conversions: &BTreeMap<type_def::Id, Vec<method::Definition>>,
+) -> BTreeMap<ImmutableString, Vec<Box<[resolved::Type]>>> {
+    let mut trait_instances = BTreeMap::<ImmutableString, Vec<Box<[resolved::Type]>>>::new();
+    let mut add = |trait_name: &ImmutableString, arguments: &[resolved::Type]| {
+        let instances = trait_instances.entry(trait_name.clone()).or_default();
+        let text = instance_text(arguments);
+        if !instances
+            .iter()
+            .any(|instance| instance_text(instance) == text)
+        {
+            instances.push(arguments.into());
+        }
+    };
+    for shell in items {
+        let item::Kind::Impl(implementation) = &shell.kind else {
+            continue;
+        };
+        if let Some(UserImpl {
+            name,
+            arguments,
+            reference: None,
+            ..
+        }) = UserImpl::of(implementation)
+            && !arguments.is_empty()
+            && !arguments.iter().any(mentions_parameter)
+        {
+            add(&name.text, arguments);
+        }
+    }
+    // A lending std trait's instance a bound names, as `T: AsRef<[u8]>`:
+    // a call on the bounded value runs that instance's dispatcher, which
+    // lends a native value the view the instance names (#1676). Only a
+    // trait whose method borrows its receiver (`native_borrow`) has one.
+    // The prelude's `Into` has one per target a bound names too, as
+    // `T: Into<u32>`, whose dispatcher runs std's `From` of the value's
+    // runtime type.
+    for shell in items {
+        let (generics, functions): (&[item::Generic], &[item::Function]) = match &shell.kind {
+            item::Kind::Function(function) => (&function.generics, &[]),
+            item::Kind::Impl(implementation) => {
+                (&implementation.generics, &implementation.functions)
+            }
+            item::Kind::Trait(declared) => (&[], &declared.functions),
+            _ => continue,
+        };
+        let bounds = generics
+            .iter()
+            .chain(
+                functions
+                    .iter()
+                    .flat_map(|function| function.generics.iter()),
+            )
+            .flat_map(|generic| generic.trait_arguments.iter());
+        for (trait_name, arguments) in bounds {
+            let lends = traits.get(trait_name).is_some_and(|(_, declared)| {
+                declared.name.span == Span::NONE
+                    && (trait_name.as_str() == "Into"
+                        || declared.functions.iter().any(|function| {
+                            super::dispatch::native_borrow(declared, function).is_some()
+                        }))
+            });
+            if lends && !arguments.is_empty() && !arguments.iter().any(mentions_parameter) {
+                add(trait_name, arguments);
+            }
+        }
+    }
+    // The prelude's own `From` instances (`From<bool>` for `i64`), and
+    // one `Into` instance per conversion target.
+    let prelude = |name: &str| {
+        traits
+            .get(name)
+            .is_some_and(|(_, declared)| declared.name.span == Span::NONE)
+    };
+    let builtin_path = |name: &str| {
+        resolved::Type::Path(resolved::Path {
+            name: name.into(),
+            target: resolved::Target::Builtin,
+            arguments: Box::default(),
+            span: Span::NONE,
+        })
+    };
+    if prelude("From") {
+        for source in ["bool", "char"] {
+            add(&"From".into(), &[builtin_path(source)]);
+        }
+    }
+    if prelude("Into") {
+        for target in ["i64", "f64", "String"] {
+            add(&"Into".into(), &[builtin_path(target)]);
+        }
+        for target in conversions.values().flatten().filter_map(into_target) {
+            add(&"Into".into(), &[target]);
+        }
+    }
+    trait_instances
 }
 
 /// The impl parameter each of `owner`'s type arguments names, as `T` of

@@ -274,9 +274,26 @@ impl Model {
         declared: impl IntoIterator<Item = Declared<'program>>,
         crossing: Box<[Crossed]>,
     ) -> Self {
-        let mut runtime = Definitions::default();
-        let mut by_schema = BySchema::default();
-        let mut by_id = ById::default();
+        let mut model = Self {
+            generation,
+            definitions: Definitions::default(),
+            by_schema: BySchema::default(),
+            by_id: ById::default(),
+            members: BTreeMap::new(),
+            inputs: BTreeMap::new(),
+            associated: BTreeMap::new(),
+            crossing,
+            #[cfg(feature = "rust-import")]
+            mirrored: BTreeMap::new(),
+        };
+        model.declare(declared);
+        model
+    }
+
+    /// Add the script types `declared`, which the program appended since
+    /// this model read it, as [`Self::new`] of the program would hold them
+    /// (#2698): a type joins a compile only with an id of its own.
+    pub fn declare<'program>(&mut self, declared: impl IntoIterator<Item = Declared<'program>>) {
         for Declared {
             definition,
             name,
@@ -339,22 +356,22 @@ impl Model {
                 default_variant,
                 kind,
             });
-            by_schema.insert(entry.schema.address(), entry.clone());
-            by_id.insert(definition.id(), entry.clone());
-            runtime.insert(identity, entry);
+            self.by_schema.insert(entry.schema.address(), entry.clone());
+            self.by_id.insert(definition.id(), entry.clone());
+            self.definitions.insert(identity, entry);
         }
-        Self {
-            generation,
-            definitions: runtime,
-            by_schema,
-            by_id,
-            members: BTreeMap::new(),
-            inputs: BTreeMap::new(),
-            associated: BTreeMap::new(),
-            crossing,
-            #[cfg(feature = "rust-import")]
-            mirrored: BTreeMap::new(),
-        }
+    }
+
+    /// Name the script types as `crossing` gives, in the place of the
+    /// names this model gave them ([`Self::new`]).
+    pub fn cross(&mut self, crossing: Box<[Crossed]>) {
+        self.crossing = crossing;
+    }
+
+    /// Add `associated` to the associated types this model has
+    /// ([`Self::with_associated`]).
+    pub fn associate(&mut self, associated: BTreeMap<String, resolved::Type>) {
+        self.associated.extend(associated);
     }
 
     /// This model with `associated`, each associated type of a script's
@@ -385,6 +402,36 @@ impl Model {
         inputs: BTreeMap<(bool, String), Box<[Option<resolved::Type>]>>,
     ) -> Self {
         Self { inputs, ..self }
+    }
+
+    /// What a test compares two models by: each type's identity, id and
+    /// names, each member's, input's and associated type's path, and the
+    /// names a universe runner gives the types.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn outline(&self) -> String {
+        let mut types = self
+            .definitions
+            .iter()
+            .map(|(identity, definition)| {
+                format!(
+                    "{identity:?} {:?} {:?} {:?}",
+                    definition.id, definition.names.name, definition.generics
+                )
+            })
+            .collect::<Vec<_>>();
+        types.sort();
+        let crossing = self
+            .crossing
+            .iter()
+            .map(|crossed| format!("{}={}", crossed.path, crossed.name))
+            .collect::<Vec<_>>();
+        format!(
+            "types {types:?}\nmembers {:?}\ninputs {:?}\nassociated {:?}\ncrossing {crossing:?}",
+            self.members.keys().collect::<Vec<_>>(),
+            self.inputs.keys().collect::<Vec<_>>(),
+            self.associated,
+        )
     }
 
     /// The generation this model was issued for.

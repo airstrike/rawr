@@ -49,7 +49,7 @@ pub(super) struct Inference {
 }
 
 /// The associated types of `impl Trait for Owner` blocks.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct AssociatedTypes {
     /// `type Name = T;` by owner, trait and name, one per impl for the
     /// owner's instances (`impl Shape for Foo<i32>` beside `impl Shape for

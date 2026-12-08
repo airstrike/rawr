@@ -34,6 +34,15 @@ pub fn rebuilt<T>(compile: impl FnOnce() -> T) -> T {
     super::models::rebuilt(compile)
 }
 
+/// Run `compile` with each extension of a compile's models compared with
+/// models built again from the program it extended to, which panics where
+/// they differ, and give how many extensions read the program again
+/// instead (#2698).
+#[cfg(feature = "rust-import")]
+pub fn checked<T>(compile: impl FnOnce() -> T) -> (T, usize) {
+    super::models::checked(compile)
+}
+
 #[cfg(feature = "rust-import")]
 pub fn imported_program(engine: &Engine, source: &str) -> rawr_resolve::Program {
     rawr_resolve::resolve(

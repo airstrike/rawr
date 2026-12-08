@@ -76,7 +76,7 @@ pub fn new(generation: GenerationId, program: &Program) -> Model {
         .map(|declared| declared.definition().id())
         .collect::<BTreeSet<_>>();
     let model = Model::new(generation, declared, crossing(program, &ids));
-    let associated = associated(program, &model);
+    let associated = associated(program.items(), &model);
     let model = model.with_associated(associated);
     let members = members(program, &model);
     model.with_members(members).with_inputs(inputs(program))
@@ -211,11 +211,11 @@ fn crossing(program: &Program, declared: &BTreeSet<type_def::Id>) -> Box<[Crosse
         .collect::<Box<[_]>>()
 }
 
-/// Each associated type of a script's impl of a crate trait in `program`,
+/// Each associated type of a script's impl of a crate trait among `items`,
 /// by the path `model`'s runner names it by ([`associated_path`]).
-fn associated(program: &Program, model: &Model) -> BTreeMap<String, resolved::Type> {
+fn associated(items: &[item::Shell], model: &Model) -> BTreeMap<String, resolved::Type> {
     let mut associated = BTreeMap::new();
-    for shell in program.items() {
+    for shell in items {
         let crate::item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
@@ -475,6 +475,39 @@ pub fn extend(model: &mut Model, program: &Program, read: Extent) {
     let (items, methods, builtin_methods) = read.added(program);
     if items.is_empty() && methods.is_empty() && builtin_methods.is_empty() {
         return;
+    }
+    // A piece's types join with their impls (D1186 (d)): each is declared,
+    // the script types are named again in the order the program defines
+    // them, and their impls' associated types join, before their members
+    // are read.
+    let typed = items
+        .iter()
+        .any(|shell| matches!(shell.kind, item::Kind::Struct(_) | item::Kind::Enum(_)));
+    if typed {
+        let definitions = program
+            .types()
+            .iter()
+            .map(|definition| (definition.id(), definition))
+            .collect::<BTreeMap<_, _>>();
+        model.declare(
+            items
+                .iter()
+                .filter_map(|shell| declared(&shell.kind, &definitions)),
+        );
+        let ids = program
+            .items()
+            .iter()
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Struct(own) => Some(own.definition),
+                item::Kind::Enum(own) => Some(own.definition),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        model.cross(crossing(program, &ids));
+    }
+    let associated = associated(items, model);
+    if !associated.is_empty() {
+        model.associate(associated);
     }
     let builtin_members = || {
         program
