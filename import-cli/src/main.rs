@@ -5,6 +5,12 @@ use std::process::ExitCode;
 use rawr_cli::color;
 
 fn main() -> ExitCode {
+    // Cargo's runner build runs rustc through rawr-import, before anything
+    // else this process would set up.
+    if let Some(code) = rawr_import::runner::wrapper::run() {
+        return code;
+    }
+    rawr_import::runner::wrapper::install();
     // The sources this binary carries, before anything reads the host, so
     // it never builds against a development checkout.
     rawr_import_model::host::Embedded::new(

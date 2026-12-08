@@ -282,6 +282,9 @@ impl Setup {
             .entries()
             .map(|(key, value)| (OsString::from(key), OsString::from(value)))
             .collect::<Vec<_>>();
+        // rustc runs through rawr-import, which caps the lints of the
+        // canonical copies Cargo takes for path packages.
+        crate::runner::wrapper::configure(&mut environment);
         let toolchain = crate::runner::runtime::project_toolchain(lane.compilers(), context)?;
         // The runner links its resident crates from one floor (D1149).
         let floor = toolchain

@@ -28,6 +28,8 @@ pub(crate) mod piece;
 pub mod runtime;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod workspace;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod wrapper;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
