@@ -14,6 +14,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::rebase::{Identities, Rebase, Rebased, Sources};
 use super::{Address, Declaration, Export, Target};
@@ -21,24 +22,28 @@ use crate::graph;
 use rawr_resolve::extern_prelude::Prelude;
 use rawr_runtime::{type_def, ImmutableString, Span};
 
+/// The tables a stamp marks the modules of, each shared with what
+/// [`Tables::keep`] took of it and copied when it is first written after,
+/// so a piece the compile's reveal appends copies only the tables it
+/// writes (D1187.2, #2698).
 pub(super) struct Tables {
-    declarations: BTreeMap<Address, Declaration>,
-    exports: BTreeMap<Address, Export>,
+    declarations: Arc<BTreeMap<Address, Declaration>>,
+    exports: Arc<BTreeMap<Address, Export>>,
     /// Private `use` bindings, so a path may start with an imported module.
-    aliases: BTreeMap<Address, Export>,
+    aliases: Arc<BTreeMap<Address, Export>>,
     /// A second private `use` of a name `aliases` binds, in Rust's other
     /// namespace: the function `use badge::{self, badge};` binds beside
     /// the module (`through_alias`).
-    other_aliases: BTreeMap<Address, Export>,
+    other_aliases: Arc<BTreeMap<Address, Export>>,
     /// The names each module's private glob imports bind (`use super::*;`,
     /// `use Shape::*;`), which its declarations and explicit imports
     /// shadow, as in Rust.
-    globs: BTreeMap<Address, Export>,
+    globs: Arc<BTreeMap<Address, Export>>,
     /// A glob's name an explicit re-export of the module binds too: the
     /// glob's binding, which holds the name in the namespaces the
     /// re-export doesn't, as a glob's function `text` beside `pub use
     /// crate::m as text;` (`Resolver::with_glob_values`).
-    beside_globs: BTreeMap<Address, Export>,
+    beside_globs: Arc<BTreeMap<Address, Export>>,
     /// Each crate enum's variant names, for `use Shape::Circle;` and
     /// `use Shape::*;`.
     enum_variants: BTreeMap<type_def::Id, Box<[ImmutableString]>>,
@@ -54,13 +59,13 @@ pub(super) struct Tables {
     /// What [`Tables::keep`] took of them for the next compile, which a
     /// piece the compile's reveal appends resolves against
     /// ([`Tables::restore`], D1187.2).
-    kept: Option<std::sync::Arc<Contents>>,
+    kept: Option<Arc<Contents>>,
 }
 
 /// What the tables held when a compile last resolved, with each module's
 /// change stamp in each table: what the next compile's stamps start from.
 pub(super) struct History {
-    contents: Option<std::sync::Arc<Contents>>,
+    contents: Option<Arc<Contents>>,
     /// The sources of the compile whose ids `contents` hold.
     sources: Option<Sources>,
     stamps: BTreeMap<Part, u64>,
@@ -68,15 +73,15 @@ pub(super) struct History {
     last: u64,
 }
 
-/// The tables a stamp marks the modules of.
-#[derive(Clone)]
+/// The tables a stamp marks the modules of, as a compile that resolved
+/// left them.
 struct Contents {
-    declarations: BTreeMap<Address, Declaration>,
-    exports: BTreeMap<Address, Export>,
-    aliases: BTreeMap<Address, Export>,
-    other_aliases: BTreeMap<Address, Export>,
-    globs: BTreeMap<Address, Export>,
-    beside_globs: BTreeMap<Address, Export>,
+    declarations: Arc<BTreeMap<Address, Declaration>>,
+    exports: Arc<BTreeMap<Address, Export>>,
+    aliases: Arc<BTreeMap<Address, Export>>,
+    other_aliases: Arc<BTreeMap<Address, Export>>,
+    globs: Arc<BTreeMap<Address, Export>>,
+    beside_globs: Arc<BTreeMap<Address, Export>>,
 }
 
 /// One table.
@@ -458,12 +463,12 @@ impl Rebased for Reads {
 impl Tables {
     pub(super) fn new(packages: Box<[graph::Package]>, prelude: Option<Prelude>) -> Self {
         Self {
-            declarations: BTreeMap::new(),
-            exports: BTreeMap::new(),
-            aliases: BTreeMap::new(),
-            other_aliases: BTreeMap::new(),
-            globs: BTreeMap::new(),
-            beside_globs: BTreeMap::new(),
+            declarations: Arc::default(),
+            exports: Arc::default(),
+            aliases: Arc::default(),
+            other_aliases: Arc::default(),
+            globs: Arc::default(),
+            beside_globs: Arc::default(),
             enum_variants: BTreeMap::new(),
             packages,
             prelude,
@@ -492,34 +497,34 @@ impl Tables {
         stamping.table(
             Table::Declarations,
             &self.declarations,
-            earlier.map(|earlier| &earlier.declarations),
+            earlier.map(|earlier| &*earlier.declarations),
             |now, was| now.reach == was.reach && now.target == was.target,
         );
         let tables = [
             (
                 Table::Exports,
-                &self.exports,
-                earlier.map(|earlier| &earlier.exports),
+                &*self.exports,
+                earlier.map(|earlier| &*earlier.exports),
             ),
             (
                 Table::Aliases,
-                &self.aliases,
-                earlier.map(|earlier| &earlier.aliases),
+                &*self.aliases,
+                earlier.map(|earlier| &*earlier.aliases),
             ),
             (
                 Table::OtherAliases,
-                &self.other_aliases,
-                earlier.map(|earlier| &earlier.other_aliases),
+                &*self.other_aliases,
+                earlier.map(|earlier| &*earlier.other_aliases),
             ),
             (
                 Table::Globs,
-                &self.globs,
-                earlier.map(|earlier| &earlier.globs),
+                &*self.globs,
+                earlier.map(|earlier| &*earlier.globs),
             ),
             (
                 Table::BesideGlobs,
-                &self.beside_globs,
-                earlier.map(|earlier| &earlier.beside_globs),
+                &*self.beside_globs,
+                earlier.map(|earlier| &*earlier.beside_globs),
             ),
         ];
         for (table, now, was) in tables {
@@ -539,7 +544,7 @@ impl Tables {
         };
         history.stamps = stamps;
         history.sources = Some(sources);
-        let contents = std::sync::Arc::new(Contents {
+        let contents = Arc::new(Contents {
             declarations: std::mem::take(&mut self.declarations),
             exports: std::mem::take(&mut self.exports),
             aliases: std::mem::take(&mut self.aliases),
@@ -547,25 +552,25 @@ impl Tables {
             globs: std::mem::take(&mut self.globs),
             beside_globs: std::mem::take(&mut self.beside_globs),
         });
-        history.contents = Some(std::sync::Arc::clone(&contents));
+        history.contents = Some(Arc::clone(&contents));
         self.kept = Some(contents);
     }
 
     /// The tables as [`Self::keep`] took them, for a piece the compile's
-    /// reveal appends (D1187.2): copied back only when the compile resolves
-    /// one, so a compile that appends none copies nothing.
+    /// reveal appends (D1187.2): shared with what the next compile's
+    /// stamps start from, each copied only when a piece first writes it
+    /// (#2698).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(super) fn restore(&mut self) {
         let Some(contents) = self.kept.take() else {
             return;
         };
-        let contents = std::sync::Arc::unwrap_or_clone(contents);
-        self.declarations = contents.declarations;
-        self.exports = contents.exports;
-        self.aliases = contents.aliases;
-        self.other_aliases = contents.other_aliases;
-        self.globs = contents.globs;
-        self.beside_globs = contents.beside_globs;
+        self.declarations = Arc::clone(&contents.declarations);
+        self.exports = Arc::clone(&contents.exports);
+        self.aliases = Arc::clone(&contents.aliases);
+        self.other_aliases = Arc::clone(&contents.other_aliases);
+        self.globs = Arc::clone(&contents.globs);
+        self.beside_globs = Arc::clone(&contents.beside_globs);
     }
 
     /// The stamp of each part `reads` reads, once the tables are stamped.
@@ -723,7 +728,7 @@ impl Tables {
     }
 
     /// The table of one kind of import.
-    const fn imports_of(&self, imports: Imports) -> &BTreeMap<Address, Export> {
+    fn imports_of(&self, imports: Imports) -> &BTreeMap<Address, Export> {
         match imports {
             Imports::Exports => &self.exports,
             Imports::Aliases => &self.aliases,
@@ -1140,17 +1145,17 @@ impl Tables {
         address: Address,
         declaration: Declaration,
     ) -> Option<Declaration> {
-        self.declarations.insert(address, declaration)
+        Arc::make_mut(&mut self.declarations).insert(address, declaration)
     }
 
     pub(super) fn declaration_mut(&mut self, address: &Address) -> Option<&mut Declaration> {
-        self.declarations.get_mut(address)
+        Arc::make_mut(&mut self.declarations).get_mut(address)
     }
 
     /// Re-export `export` at `address`; the re-export there before, when
     /// there was one.
     pub(super) fn export_at(&mut self, address: Address, export: Export) -> Option<Export> {
-        self.exports.insert(address, export)
+        Arc::make_mut(&mut self.exports).insert(address, export)
     }
 
     /// Bind a private `use` at `address`: in the other namespace when a
@@ -1161,7 +1166,7 @@ impl Tables {
         } else {
             &mut self.aliases
         };
-        aliases.insert(address, export);
+        Arc::make_mut(aliases).insert(address, export);
     }
 
     /// Bind a glob import's name at `address`: a re-export when the glob is
@@ -1172,13 +1177,13 @@ impl Tables {
         } else {
             &mut self.globs
         };
-        bound.insert(address, export);
+        Arc::make_mut(bound).insert(address, export);
     }
 
     /// Keep a glob's binding of `address`, which an explicit re-export
     /// binds too (`beside_globs`).
     pub(super) fn glob_beside(&mut self, address: Address, export: Export) {
-        self.beside_globs.insert(address, export);
+        Arc::make_mut(&mut self.beside_globs).insert(address, export);
     }
 
     pub(super) fn declare_variants(
