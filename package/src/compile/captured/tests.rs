@@ -1336,3 +1336,34 @@ fn a_module_that_inherits_macros_is_parsed_once() {
     assert_eq!(started, 2, "the start parses both modules");
     assert_eq!(compile("Bar") - started, 1, "the save parses only main");
 }
+
+/// A use the carrier doesn't cover that no loaded source holds, as one in
+/// a crate item's source a save appended, is reported by what it uses,
+/// with no position, never as "diagnostic source identity is empty"
+/// (#2698).
+#[test]
+fn an_unbound_use_in_an_appended_source_is_reported_by_name() {
+    let unbound = super::Unbound {
+        at: None,
+        miss: None,
+        what: Some("`parts::shapes::applied`".to_owned()),
+        types: Box::default(),
+        resident: None,
+    };
+    let report = unbound
+        .refused()
+        .report()
+        .expect("the report needs no position");
+    assert!(
+        report.message().contains("no native code"),
+        "{}",
+        report.message()
+    );
+    assert!(
+        report
+            .notes()
+            .any(|note| note.contains("`parts::shapes::applied`")),
+        "{:?}",
+        report.notes().collect::<Vec<_>>()
+    );
+}

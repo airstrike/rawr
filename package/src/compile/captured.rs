@@ -741,8 +741,26 @@ impl Unbound {
         note: Option<&str>,
     ) -> crate::Error {
         let Some((source, span)) = self.at else {
+            // A use no loaded source holds lies in a crate item's source a
+            // save appended: the report names it, with no position, rather
+            // than failing to place it (#2698).
+            let what = self.what;
             return self.miss.unwrap_or_else(|| {
-                crate::Error::diagnostic(diagnostic::Error::EmptySourceIdentity)
+                let report = diagnostic::Report::error(
+                    diagnostic::code::RESOLVE_HOST_OPERATION,
+                    message(None),
+                )
+                .note(match what {
+                    Some(what) => {
+                        format!("the use of {what} is in a crate item's source a save appended")
+                    }
+                    None => "the use is in a crate item's source a save appended".to_owned(),
+                });
+                let report = match note {
+                    Some(note) => report.note(note),
+                    None => report,
+                };
+                crate::Error::import_diagnostic(report.finish())
             });
         };
         let message = message(written(&source, span));
