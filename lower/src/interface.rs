@@ -2836,11 +2836,9 @@ impl<'p> Declarations<'p> {
             within,
         } = start;
         let (was_lowering, was_reveal) = kept.reached;
-        for entry in was_lowering.0.iter() {
-            walk.reached[Reached::split(*entry).0] = true;
-        }
         // Each name a new declaration declares that the walk saw, as it
-        // saw it.
+        // saw it: one its text writes, or one a declaration it reached
+        // writes, found in what it reached by halves.
         for &number in &growing.names {
             // Its text's names are each among those it asked.
             if kept.asked.binary_search(&hashes[number]).is_ok() {
@@ -2852,10 +2850,19 @@ impl<'p> Declarations<'p> {
                 }
             }
             for &(writer, by) in growing.writers.get(&number).into_iter().flatten() {
-                if walk.reached[writer] {
+                if was_lowering.holds(writer) {
                     walk.see(number, by);
                 }
             }
+        }
+        // A walk that saw no new declaration's name reaches what it
+        // reached and asked what it asked: it costs the names it saw, never
+        // what it reached (#2698).
+        if walk.next.is_empty() {
+            return ((was_lowering, was_reveal), kept.asked);
+        }
+        for entry in was_lowering.0.iter() {
+            walk.reached[Reached::split(*entry).0] = true;
         }
         let mut found = Vec::new();
         while let Some((name, by)) = walk.next.pop() {
@@ -2890,6 +2897,9 @@ impl<'p> Declarations<'p> {
             walk.reached[*index] = false;
         }
         let grow = |was: &Reached, outside: Option<Outside<'_>>| {
+            if found.is_empty() {
+                return was.clone();
+            }
             let mut entries = was.0.to_vec();
             entries.extend(found.iter().map(|index| {
                 let unseen = outside
@@ -3359,16 +3369,20 @@ impl Reached {
         ((entry >> 1) as usize, entry & 1 == 1)
     }
 
+    /// Whether it reached the declaration `index`, found by halves: its
+    /// entries are in order.
+    fn holds(&self, index: usize) -> bool {
+        let seen = Self::entry(index, false);
+        let at = self.0.partition_point(|entry| *entry < seen);
+        self.0.get(at).is_some_and(|entry| *entry >> 1 == seen >> 1)
+    }
+
     /// Whether it reached a declaration `changed` marks, whose indices,
     /// in order, are `indices`.
     fn reaches(&self, (changed, indices): (&[bool], &[usize])) -> bool {
         if indices.len().saturating_mul(16) < self.0.len() {
             // Its entries are in order: each changed one is found by halves.
-            indices.iter().any(|index| {
-                let seen = Self::entry(*index, false);
-                let at = self.0.partition_point(|entry| *entry < seen);
-                self.0.get(at).is_some_and(|entry| *entry >> 1 == seen >> 1)
-            })
+            indices.iter().any(|index| self.holds(*index))
         } else {
             self.0
                 .iter()
