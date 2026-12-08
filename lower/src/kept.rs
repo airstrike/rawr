@@ -1173,6 +1173,12 @@ impl Loaded {
         read
     }
 
+    /// Read `held`'s file under `key` again the next time it is asked
+    /// for: memory dropped what this runner read of it.
+    fn forget(&mut self, held: Held, key: &[u8; 32]) {
+        self.read.remove(&(held, *key));
+    }
+
     /// Write `value` as `held`'s file under `key` of the source
     /// `identity`, joined with what it holds (`Disk::join_later`), and
     /// remove the source's file of an earlier format the first time.
@@ -1222,6 +1228,9 @@ pub(super) struct Readings<'e> {
     /// Each key a reading of this reveal was read afresh under, with its
     /// source: its file is written once the reveal succeeds.
     made: BTreeMap<[u8; 32], source::Id>,
+    /// Each key whose file this reveal read again, as one whose readings
+    /// an earlier reveal dropped from memory: at most once a reveal.
+    reread: BTreeSet<[u8; 32]>,
     /// Under `RAWR_VERBOSE`, the inputs of each reading this reveal read,
     /// by its identity (`Lowerings::readings_read`).
     parts: BTreeMap<[u8; 32], Vec<Parts>>,
@@ -1297,6 +1306,7 @@ impl<'e> Readings<'e> {
             kept: BTreeMap::new(),
             read: BTreeSet::new(),
             made: BTreeMap::new(),
+            reread: BTreeSet::new(),
             parts: BTreeMap::new(),
             misses: Misses::new(Family::Reading),
             demand_misses: Misses::new(Family::Demand),
@@ -1506,6 +1516,29 @@ impl<'e> Readings<'e> {
         if let Some(earlier) = self.earlier.remove(&key) {
             self.kept.entry(key).or_insert(earlier);
         }
+        // Whether a reading kept under the key reads what this one reads.
+        let reads = |scanned: &Scanned| {
+            scanned.stamp == stamp
+                && scanned
+                    .instances
+                    .iter()
+                    .all(|(template, instances)| pass.instances.of(template) == *instances)
+                && pass.instances.holds(&scanned.looked)
+                && scanned.reached.same(&reached)
+        };
+        // A reveal drops from memory the readings of each key it didn't
+        // look up, and the readings under a key it did that it and the
+        // reveal before left unused, which the key's file still holds: a
+        // key memory holds no such reading of is read again, once a
+        // reveal, so the first save after a join finds a later round's
+        // reading an earlier save kept (#2698).
+        let held = self
+            .kept
+            .get(&key)
+            .is_some_and(|kept| kept.iter().any(&reads));
+        if !held && self.reread.insert(key) {
+            self.lowerings.loaded.forget(Held::Readings, &key);
+        }
         // What the runners kept under the key on disk, the first time this
         // runner looks it up: its key's file alone, whichever source and
         // round it is of (#2698).
@@ -1529,15 +1562,7 @@ impl<'e> Readings<'e> {
             .get_mut(&key)
             .into_iter()
             .flatten()
-            .find(|scanned| {
-                scanned.stamp == stamp
-                    && scanned
-                        .instances
-                        .iter()
-                        .all(|(template, instances)| pass.instances.of(template) == *instances)
-                    && pass.instances.holds(&scanned.looked)
-                    && scanned.reached.same(&reached)
-            })
+            .find(|scanned| reads(scanned))
             // A body a save moved by whole lines is read where it now is.
             .and_then(|scanned| {
                 if scanned.lines != lines {
@@ -4438,6 +4463,12 @@ mod tests {
             compile(&mut later, first, "later"),
             ["first"; 4],
             "the first round's results stay in the file the second round wrote"
+        );
+        assert_eq!(compile(&mut later, grown, "later"), ["second"; 4]);
+        assert_eq!(
+            compile(&mut later, first, "again"),
+            ["first"; 4],
+            "a key the reveal before dropped from memory is read from its file again"
         );
         let _ = std::fs::remove_dir_all(&directory);
     }
