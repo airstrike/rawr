@@ -3896,18 +3896,60 @@ impl<'a> Resolver<'a> {
         let spelled = self
             .tables
             .crate_source_path(context.package, module, supers, rest)?;
-        // A path into another opened module of the crate is that module's
-        // program module (`crate_source_path`).
+        // A path to an item another program module of the crate binds is
+        // that module's (`crate_source_sibling`): any other is the crate's
+        // own, whatever program module stands for its module (D1186.2).
         if self
             .tables
             .crate_source_module(context.package, &spelled)
-            .is_some()
+            .is_some_and(|mapped| self.crate_source_binds(context, &mapped))
         {
             return None;
         }
+
         // A path through a module no other crate can name is its items'
         // route (`crate_source_routed`).
         Some(self.tables.crate_source_routed(context.package, spelled))
+    }
+
+    /// Whether `mapped`, the path `crate::<program module>::..` a crate
+    /// path names through the program module of the crate module it goes
+    /// through, names what that program module binds itself: the module,
+    /// or an item it declares or imports by name, as a round's opened
+    /// module declares iced_widget's `Container`, or a provided method of
+    /// a crate trait it declares over the trait's `Self`. The crate path is then
+    /// that binding's. Any other item of the module, as the `Style` no
+    /// round declared, is the crate's own item, the one the crate path
+    /// names wherever no program module stands for its module: whether a
+    /// load opened the module, or a piece of it joined the compile, plays
+    /// no part (D1186.2).
+    fn crate_source_binds(&self, context: &Context, mapped: &[ImmutableString]) -> bool {
+        let [_, module, rest @ ..] = mapped else {
+            return true;
+        };
+        let Some(name) = rest.first() else {
+            return true;
+        };
+        let address = |name: ImmutableString| Address {
+            package: self.tables.package_name(context.package).into(),
+            modules: Box::new([module.clone()]),
+            name,
+        };
+        let named = address(name.clone());
+        // A crate trait stays native, and a provided method of it the
+        // program module declares as a function over its `Self` is the
+        // module's, as `$crate::widgets::Widget::boxed` (`provided`).
+        let provided = rest.get(1).is_some_and(|member| {
+            self.tables
+                .declaration(&address(
+                    rawr_runtime::naming::provided(name, member).into(),
+                ))
+                .is_some()
+        });
+        self.tables.declaration(&named).is_some()
+            || self.tables.export(&named).is_some()
+            || self.tables.alias(&named).is_some()
+            || provided
     }
 
     /// `path` in a program module of a crate module's generic items whose
@@ -4117,8 +4159,9 @@ impl<'a> Resolver<'a> {
 
     /// `path` in a program module of a crate module's generic items when it
     /// starts at `crate` or `super` and goes through a module of the crate
-    /// whose generic items the package holds too: that module's program
-    /// path (`Package::crate_source_module`).
+    /// whose generic items the package holds too, to an item that module's
+    /// program module binds itself (`crate_source_binds`): that module's
+    /// program path (`Package::crate_source_module`).
     fn crate_source_sibling(
         &self,
         context: &Context,
@@ -4151,7 +4194,9 @@ impl<'a> Resolver<'a> {
         let spelled = self
             .tables
             .crate_source_path(context.package, module, supers, rest)?;
-        self.tables.crate_source_module(context.package, &spelled)
+        self.tables
+            .crate_source_module(context.package, &spelled)
+            .filter(|mapped| self.crate_source_binds(context, mapped))
     }
 
     /// The crate's macro at `path`, the crate path an import writes, with

@@ -2134,6 +2134,66 @@ fn a_piece_s_crate_paths_resolve_with_no_module_open() {
     assert_eq!(fresh, program);
 }
 
+/// A crate path through a module a program module stands for names what
+/// that program module binds itself, and any other item of the module is
+/// the crate's own, whether or not a load opened the module (D1186.2,
+/// #2698): the compile opens `shapes` for `Pair`, which `twice`'s body
+/// builds, and appends `again`'s piece of `boxes`. The piece's
+/// `crate::shapes::Pair` is the declaration the opened module holds, and
+/// its `crate::shapes::stay`, which the opened module doesn't declare and
+/// the build holds, is the native function. The save completes in its
+/// first compile and compiles the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_piece_s_crate_path_binds_an_opened_module_s_declaration_and_its_other_items_native() {
+    let growing = Growing::with_twice(
+        "opened-identity",
+        "// rawr\nuse parts::boxes::again;\nuse parts::shapes::twice;\n\
+         fn main() { let _ = twice(1i64); let _ = again(2i64); }\n",
+        PAIRED,
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!("{twice}{PAIR}pub fn stay<T>(value: T) -> T {{ value }}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!(
+            "{BOXED}pub fn again<T: Clone>(value: T) -> T {{\n    \
+             let pair = crate::shapes::Pair {{ first: value.clone(), second: value }};\n    \
+             let _ = crate::shapes::stay(3i64);\n    \
+             pair.second\n}}\n"
+        ),
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_holding(&[], &["shapes::stay"]),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1186.2)");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::again"),
+        "`again` runs its piece's declaration: {program}"
+    );
+    assert!(
+        program.contains("__rawr_crate__parts__shapes::Pair"),
+        "the piece builds the opened module's `Pair`: {program}"
+    );
+    assert!(
+        program.contains("rawr.intrinsic.parts::shapes::stay")
+            && !program.contains("__rawr_crate__parts__shapes::stay"),
+        "the piece calls the native `stay`: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
 /// A save's first call of a crate function whose body calls a function of
 /// another module that builds a type of its own module no facade holds
 /// (D1186.3, #2698): `twice` calls `crate::boxes::wrap`, which builds
