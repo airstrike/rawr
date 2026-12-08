@@ -69,10 +69,16 @@ impl Roots {
     }
 
     /// Keep `root` as the root the pieces of its program module read by,
-    /// when no load opened that module.
+    /// when no load opened that module, or opened it with its prepared
+    /// bindings alone, which no path goes through (D1120.5).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(super) fn piece(&mut self, root: CrateSourceRoot) {
-        if self.by_module.contains_key(&root.module) || self.pieces.contains_key(&root.module) {
+        let opened = self
+            .by_module
+            .get(&root.module)
+            .and_then(|at| self.roots.get(*at))
+            .is_some_and(|opened| !opened.prepared);
+        if opened || self.pieces.contains_key(&root.module) {
             return;
         }
         let own = root.root.iter().chain(&root.path).cloned().collect();
@@ -183,5 +189,33 @@ mod tests {
         assert!(roots
             .module("inner")
             .is_some_and(|root| *root.path == *path("widget::tree")));
+    }
+
+    /// A module the load opened with its prepared bindings alone, which
+    /// no path goes through, is the root of a piece that joins it: a
+    /// later piece's path into it reaches what the piece declares, as
+    /// iced_widget's `helpers` names by `crate::container::Container` the
+    /// `Container` a piece of the prepared `container` declared (#2698).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_piece_of_a_prepared_module_is_the_root_paths_go_through() {
+        let mut roots = Roots::default();
+        let prepared = CrateSourceRoot {
+            prepared: true,
+            ..root("boxes", "parts", "boxes", None)
+        };
+        roots.push(prepared.clone());
+        assert!(roots.through(&path("parts::boxes::Boxed")).is_none());
+        roots.piece(CrateSourceRoot {
+            prepared: false,
+            ..prepared
+        });
+        assert_eq!(
+            roots
+                .through(&path("parts::boxes::Boxed"))
+                .map(|(root, taken)| (root.module.to_string(), taken)),
+            Some(("boxes".into(), 2))
+        );
+        assert!(roots.module("boxes").is_some_and(|root| root.prepared));
     }
 }

@@ -628,7 +628,18 @@ impl Package {
         module: &ImmutableString,
         path: &[ImmutableString],
     ) -> bool {
-        if self.crate_source_roots.module(module).is_some() {
+        if let Some(known) = self.crate_source_roots.module(module) {
+            // A piece of a module the load opened with its prepared
+            // bindings alone, as iced_widget's `container` whose piece
+            // declares `Container`, is that module's root for the paths
+            // a later piece writes into it (D1187.4).
+            if known.prepared {
+                let joined = CrateSourceRoot {
+                    prepared: false,
+                    ..known.clone()
+                };
+                self.crate_source_roots.piece(joined);
+            }
             return true;
         }
         let Some(manifest) = self.cargo.as_ref().map(|cargo| cargo.path.clone()) else {
