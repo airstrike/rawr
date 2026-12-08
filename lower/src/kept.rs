@@ -2280,13 +2280,16 @@ impl<'e> Session<'e> {
             Box::<str>::from(self.identities.identity(key.source)),
             key.part,
         );
+        // What the compile before kept in memory, at the key; else what a
+        // runner kept on disk at it, each key in a file of its own (#2698).
         let earlier = match self.earlier.remove(&place) {
-            Some(kept) => Some(kept),
-            None => self
+            Some(kept) if kept.key == key.digest => Some(kept),
+            held => self
                 .lowerings
                 .disk
                 .as_mut()
-                .and_then(|disk| disk.read::<Kept>(self.engine, key.entry())),
+                .and_then(|disk| disk.read::<Kept>(self.engine, key.entry()))
+                .or(held),
         };
         let parts = self.parts.borrow();
         let rebase = earlier

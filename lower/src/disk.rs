@@ -2,10 +2,17 @@
 //! project's `target/rawr`, so the next runner's start lowers and reads
 //! again only the sources whose key changed (#1638).
 //!
-//! Each source's part has one file, named for the source's path, holding
-//! the key it was made at. A file another build of rawr wrote, a file
-//! whose key isn't the one asked for, and a file that doesn't decode are
-//! each a miss: the part is made again and its file written over.
+//! Each source's part has a file of its own for each key it was made at,
+//! under `keyed`, named for the source's path and the key, so a save that
+//! makes the part at another key keeps the earlier one for a later runner
+//! whose save makes it at that key again (#2698). A file another build of
+//! rawr wrote and a file that doesn't decode are each a miss.
+//!
+//! A runner that keeps its compiles here collects what no runner of its
+//! build reads, once, off its compiles (`Disk::collect_later`): each file
+//! another build wrote, which no read of this build decodes, and each file
+//! of an earlier format. A file is retired by what reads it, never by its
+//! age (D1153.6).
 //!
 //! The outline of the image's own facades (`host::outline::Outline`) has one
 //! file too, at the key of its facades' digests, so a respawned runner of
@@ -287,6 +294,17 @@ impl Disk {
         }));
     }
 
+    /// Remove, off the compile, each file of this disk's directory that
+    /// no read of this build decodes: one another build wrote, by the
+    /// stamp its header holds, and one of a format this build no longer
+    /// reads or writes, as a source's one file of its part or of all its
+    /// readings or bodies' lowerings. A partial file another write is
+    /// still writing stays (D1153.6, #2698).
+    pub fn collect_later(&mut self) {
+        let (directory, stamp) = (self.directory.clone(), self.stamp);
+        self.hand_off(Box::new(move || collect(&directory, &stamp)));
+    }
+
     /// Whether `entry`'s file is there, whether or not it decodes.
     pub(super) fn holds(&self, entry: Entry<'_>) -> bool {
         self.path(entry).is_file()
@@ -362,8 +380,8 @@ impl Disk {
             name.push_str(&format!("{byte:02x}"));
         }
         let (extension, keyed) = match entry.kind {
-            Kind::Part(super::kept::Part::Bodies) => (".bodies", false),
-            Kind::Part(super::kept::Part::Script) => (".script", false),
+            Kind::Part(super::kept::Part::Bodies) => (".bodies", true),
+            Kind::Part(super::kept::Part::Script) => (".script", true),
             Kind::Readings => (".readings", false),
             Kind::Reading => (".reading", true),
             Kind::Outline => (".outline", false),
@@ -424,6 +442,46 @@ impl Drop for Writer {
         drop(self.jobs.take());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+    }
+}
+
+/// The extensions of the files of a format no build reads now: a
+/// source's one file of a part, of its readings, or of its bodies'
+/// lowerings, straight under the directory.
+const RETIRED: [&str; 4] = ["bodies", "script", "readings", "body-lowerings"];
+
+/// Remove each file under `directory`, its `keyed` and `lookups` folders
+/// among them, that the build `stamp` didn't write or of a format it no
+/// longer reads (`Disk::collect_later`).
+fn collect(directory: &Path, stamp: &[u8; 32]) {
+    use std::io::Read as _;
+    let folders = [
+        (directory.to_path_buf(), true),
+        (directory.join("keyed"), false),
+        (directory.join("lookups"), false),
+    ];
+    for (folder, top) in folders {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            if extension.is_some_and(|extension| extension.ends_with("partial")) {
+                continue;
+            }
+            let retired = top && extension.is_some_and(|extension| RETIRED.contains(&extension));
+            let mut header = [0; 36];
+            let ours = std::fs::File::open(&path)
+                .and_then(|mut file| file.read_exact(&mut header))
+                .is_ok_and(|()| header[..4] == MAGIC[..] && header[4..] == stamp[..]);
+            if retired || !ours {
+                let _ = std::fs::remove_file(&path);
+            }
         }
     }
 }
@@ -493,6 +551,50 @@ impl Encoded {
 mod tests {
     use super::{Disk, Entry, Kind};
     use rawr_runtime::Engine;
+
+    /// Collecting keeps what this build wrote and a partial file, and
+    /// removes a file another build wrote and a source's one file of its
+    /// part, an earlier format (D1153.6, #2698).
+    #[test]
+    fn collecting_removes_what_no_read_of_this_build_decodes() {
+        let engine = Engine::new();
+        let directory =
+            std::env::temp_dir().join(format!("rawr-disk-collect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let entry = |key: &'static [u8; 32]| Entry {
+            identity: "src/main.rs",
+            kind: Kind::Reading,
+            key,
+        };
+        let mut other = Disk::new(directory.clone(), "another build");
+        other.write(&engine, entry(&[1; 32]), &vec![1_u32]);
+        let mut disk = Disk::new(directory.clone(), "this build");
+        disk.write(&engine, entry(&[2; 32]), &vec![2_u32]);
+        let part = Entry {
+            identity: "src/main.rs",
+            kind: Kind::Part(crate::kept::Part::Bodies),
+            key: &[3; 32],
+        };
+        disk.write(&engine, part, &vec![3_u32]);
+        let earlier = directory.join("0123.bodies");
+        std::fs::write(&earlier, b"a part's one file").unwrap();
+        let partial = directory.join("keyed").join("0123.reading.1-0.partial");
+        std::fs::write(&partial, b"being written").unwrap();
+        disk.collect_later();
+        disk.settle();
+        assert_eq!(
+            disk.read::<Vec<u32>>(&engine, entry(&[2; 32])),
+            Some(vec![2])
+        );
+        assert_eq!(disk.read::<Vec<u32>>(&engine, part), Some(vec![3]));
+        assert!(
+            !other.path(entry(&[1; 32])).exists(),
+            "another build's file goes"
+        );
+        assert!(!earlier.exists(), "a file of an earlier format goes");
+        assert!(partial.exists(), "a partial file stays");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     /// A file handed off to the disk's thread reads back as the value
     /// written, and of two writes of one file handed off in turn the later

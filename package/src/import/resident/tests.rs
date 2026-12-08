@@ -3044,6 +3044,49 @@ fn a_later_runner_whose_save_joins_a_piece_reuses_each_round_s_readings() {
     assert_eq!(later, earlier);
 }
 
+/// A runner's parts are kept one file per key (#2698): a save that joins
+/// `Boxed<u8>` keeps its parts, a later runner's other save, `Boxed<u16>`,
+/// keeps the joined piece's part at another key beside it, and a third
+/// runner whose save is the first's again lowers no part, reusing each
+/// part whole as the first runner kept it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_later_runner_reuses_the_parts_of_an_earlier_save_after_another_save_kept_its_own() {
+    let (growing, owner) = standing_boxed("parts-runners");
+    let directory = growing.root.join("target/rawr");
+    let owner = owner();
+    let main = growing.root.join("src/main.rs");
+    let first = std::fs::read_to_string(&main).unwrap();
+    let run = || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let mut cache = Cache::in_directory(&directory);
+                    let (program, _) = grown(&owner, &mut cache, &growing);
+                    (program, cache.lowered(), cache.bodies_lowered())
+                })
+                .join()
+                .unwrap()
+        })
+    };
+    let (earlier, lowered, _) = run();
+    assert!(lowered > 0, "the first runner lowers its parts");
+    std::fs::write(&main, first.replace("Boxed::new(2u8)", "Boxed::new(2u16)")).unwrap();
+    let (other, ..) = run();
+    assert!(
+        other.contains("__rawr_crate__parts__boxes::Boxed") && other != earlier,
+        "the other save joins `Boxed` at another type: {other}"
+    );
+    std::fs::write(&main, &first).unwrap();
+    let (later, lowered, bodies) = run();
+    assert_eq!(
+        (lowered, bodies),
+        (0, 0),
+        "the third runner lowers no part and no body again"
+    );
+    assert_eq!(later, earlier);
+}
+
 /// A crate function that builds a type first used at a stand-in joins the
 /// same compile as a piece of its own beside the type's (#2698): the build
 /// holds `wrap`, which builds `Boxed { value }`, at `i64` alone, so
