@@ -2202,7 +2202,7 @@ impl<'a> Builder<'a> {
         made::begin();
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         let _load = super::crate_source::located::Load::begin();
-        let finding = std::time::Instant::now();
+        let finding = rawr_runtime::Instant::now();
         // The items of crate modules run from source that failed where no
         // seed included them, which their modules' texts leave out.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

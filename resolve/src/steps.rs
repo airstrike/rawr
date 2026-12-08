@@ -13,7 +13,10 @@
 //! none names nothing.
 
 use std::cell::RefCell;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// std's clock panics on wasm32-unknown-unknown; rawr's reads the page's.
+use rawr_runtime::Instant;
 
 /// The steps a compile on this thread took so far, and the one it is in.
 struct Steps {

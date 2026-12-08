@@ -4932,7 +4932,6 @@ dependencies = [
  "rawr-runtime",
  "rawr-snippet",
  "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

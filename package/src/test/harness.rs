@@ -5,10 +5,10 @@
 //! prints is captured and shown only when it fails. `rawr test` runs it on
 //! the base language, and a runner runs it for a program that imports Rust.
 
+use rawr_runtime::Instant;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::Path;
-use std::time::Instant;
 
 use super::{Expected, Test};
 use rawr_runtime::harness::{capture_text, captured, Output};

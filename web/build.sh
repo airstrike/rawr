@@ -49,6 +49,10 @@ CARGO_TARGET_DIR=target/wasm cargo build -p rawr-web --target wasm32-unknown-unk
 mkdir -p "$out"
 "$(bindgen Cargo.lock)" --target web --no-typescript --remove-name-section --out-dir "$out" \
   target/wasm/wasm32-unknown-unknown/release/rawr_web.wasm
+# The module runs web/tests' snippets in Node, as the page runs them, so a
+# module that traps on any snippet (std's clock, which wasm32 has none of)
+# never reaches the site.
+node web/tests/run.ts "$out"
 
 # rawr-import packs the universe's runner as it packs any project's for
 # `rawr run --web`, with the wasm-bindgen its Cargo.lock names.

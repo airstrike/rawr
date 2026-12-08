@@ -61,16 +61,8 @@ const panicked = run(m, 'let v: Vec<i32> = Vec::new();\nprintln!("{}", v[3]);');
 check(panicked.status === 101, "a program that panics exits with 101", JSON.stringify(panicked));
 check(stdout(run(m, 'println!("after");')) === "after\n", "and the module runs the next program");
 
-// `std::thread::sleep` has no clock to wait on in the browser: it traps.
-let trapped = false;
-try {
-  run(m, "std::thread::sleep(std::time::Duration::from_millis(1));");
-} catch {
-  trapped = true;
-}
-if (trapped) {
-  const fresh = await load();
-  check(stdout(run(fresh, 'println!("fresh");')) === "fresh\n", "a fresh copy runs after a trap");
-}
+// A sleep waits on the host's clock, which Node has as a page does.
+const slept = run(m, 'std::thread::sleep(std::time::Duration::from_millis(1));\nprintln!("woke");');
+check(stdout(slept) === "woke\n", "a sleep ends on the host's clock", JSON.stringify(slept));
 
 process.exit(failed ? 1 : 0);

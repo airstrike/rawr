@@ -23,4 +23,3 @@ rawr-resolve = { path = "../resolve" }
 # How a snippet becomes a program, shared with rawr-play.
 rawr-snippet = { path = "../play/snippet" }
 wasm-bindgen = "0.2.105"
-web-sys = { version = "0.3.105", features = ["Performance", "Window"] }

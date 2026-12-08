@@ -257,7 +257,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
     if let Some(kept) = kept(&file, &refusals) {
         return kept;
     }
-    let started = std::time::Instant::now();
+    let started = rawr_runtime::Instant::now();
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
         return Arc::default();
     };

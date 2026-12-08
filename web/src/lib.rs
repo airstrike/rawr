@@ -23,8 +23,12 @@ pub fn run_text(code: &str) -> String {
     text::run(code)
 }
 
+/// Milliseconds on the host's clock since this thread first read it:
+/// rawr's `Instant`, which reads `performance.now()` from the global
+/// scope, a page's window or Node's, where no `window` is.
 fn now() -> f64 {
-    web_sys::window()
-        .and_then(|window| window.performance())
-        .map_or(0.0, |performance| performance.now())
+    thread_local! {
+        static ORIGIN: rawr_runtime::Instant = rawr_runtime::Instant::now();
+    }
+    ORIGIN.with(|origin| origin.elapsed().as_secs_f64() * 1000.0)
 }
