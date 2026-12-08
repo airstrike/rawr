@@ -1309,6 +1309,66 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// `path`, written `Owner::member`, named as a value where a call of
+    /// it lowers to `function`: the closure `|a, ..| Owner::member(a, ..)`
+    /// over the function's parameter types. Its call is read at the
+    /// path's own positions, so it lowers as a call written there does,
+    /// at the instance the value's use gives it, as rustc's function item
+    /// of `Tree::diff` given to `diff_children_custom` is.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn path_call_value(
+        &mut self,
+        function: &ScriptFunction,
+        path: &[(ImmutableString, Span)],
+    ) -> Result<ParsedExpr, Error> {
+        let (Some((_, first)), Some((_, last))) = (path.first(), path.last()) else {
+            return Err(self.unsupported("a path named as a value"));
+        };
+        let value = span(first.start(), last.end());
+        let substitution = self.fresh_generics(&function.definition.generics, value);
+        let inputs: Box<[Ty]> = function
+            .definition
+            .parameters
+            .iter()
+            .map(|parameter| instantiate(&Ty::from_resolved(&parameter.ty), &substitution))
+            .collect();
+        let at = first.start();
+        let parameter = |index: usize| {
+            (
+                Token::Identifier(Box::new(format!("__rawr_argument_{index}").into())),
+                at,
+            )
+        };
+        let mut tokens = Vec::new();
+        for index in 0..inputs.len() {
+            if index > 0 {
+                tokens.push((Token::Comma, at));
+            }
+            tokens.push(parameter(index));
+        }
+        tokens.push((Token::Pipe, at));
+        for (index, (segment, segment_span)) in path.iter().enumerate() {
+            if index > 0 {
+                tokens.push((Token::DoubleColon, segment_span.start()));
+            }
+            tokens.push((
+                Token::Identifier(Box::new(segment.as_str().into())),
+                segment_span.start(),
+            ));
+        }
+        tokens.push((Token::LeftParen, last.end()));
+        for index in 0..inputs.len() {
+            if index > 0 {
+                tokens.push((Token::Comma, last.end()));
+            }
+            tokens.push(parameter(index));
+        }
+        tokens.push((Token::RightParen, last.end()));
+        self.splice_tokens(tokens);
+        self.closure_hint = Some(inputs);
+        self.parse_closure(Token::Pipe, value, false)
+    }
+
     /// A named function with a `&mut` parameter used as a value: the
     /// closure `|a, ..| name(a, ..)` over its parameter types, as a call of
     /// it copies the `&mut` arguments in and back out.

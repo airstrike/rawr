@@ -3190,3 +3190,51 @@ fn a_function_piece_names_by_its_use_the_type_another_modules_piece_joined() {
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
 }
+
+/// A crate function run from source that names a resident type's generic
+/// method as a value, as iced's `tree::diff_children` hands `Tree::diff`
+/// to `diff_children_custom` (#2698): the build holds `Marker::marked` at
+/// `i32` alone, so `apply(&marker, 3u8)` runs from source and its
+/// `Marker::marked` is the closure that calls the function a piece
+/// declares for the method, at the instance its use gives it, as a call
+/// written there is. No round grows, and the save compiles the program a
+/// fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_piece_names_a_resident_method_that_runs_from_source_as_a_value() {
+    let growing = Growing::new(
+        "method-value",
+        "// rawr\nfn main() {\n    let marker = more::inner::marker();\n    \
+         let _ = marker.marked(2i32, None);\n    let _ = more::inner::apply(&marker, 3u8);\n}\n",
+    );
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        "pub fn once<T>(value: T) -> T { value }\n\
+         pub struct Mark<T>(pub T);\n\
+         pub struct Marker;\n\
+         impl Marker {\n    \
+         pub fn marked<T>(&self, value: T, _mark: Option<Mark<T>>) -> T { value }\n}\n\
+         pub fn marker() -> Marker { Marker }\n\
+         pub fn apply<T>(marker: &Marker, value: T) -> T { call(marker, value, Marker::marked) }\n\
+         fn call<T>(marker: &Marker, value: T, marked: impl Fn(&Marker, T, Option<Mark<T>>) -> T) -> T {\n    \
+         marked(marker, value, None)\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_marking(),
+            account::Native::transform(holding_at_i32(
+                "more::inner::Marker::marked",
+                &marker_marked(),
+            )),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1187.3)");
+    assert!(
+        program.contains("::__rawr_member__Marker__marked#"),
+        "`Marker::marked` as a value calls the piece's function's instance: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}

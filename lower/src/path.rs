@@ -855,12 +855,20 @@ impl<'a> Parser<'a> {
             }
             // `Marker::make(..)` of a resident crate type whose associated
             // function the verdict runs from source: the function over its
-            // owner a piece declares for it (D1187.3).
+            // owner a piece declares for it (D1187.3). Named as a value, as
+            // iced's `diff_children` hands `Tree::diff` to
+            // `diff_children_custom`, it is that function's value.
             #[cfg(feature = "rust-import")]
             if matches!(binding.target, item::Import::Type { .. })
                 && let Some(function) = self.sourced_member(owner_span.start())
             {
                 let name = function.definition.name.text.clone();
+                if !matches!(self.peek(), Token::LeftParen | Token::Unit) {
+                    return self.path_call_value(
+                        &function,
+                        &[(owner.clone(), owner_span), (member.clone(), member_span)],
+                    );
+                }
                 return self.parse_script_call(name, Some(function), member_span);
             }
             // `Boxed::new(..)` of a resident crate type that joined the
