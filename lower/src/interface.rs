@@ -775,27 +775,30 @@ impl Base {
             .map(|script| script.source())
             .collect::<HashSet<_>>();
         let scoped = scoped(program, &opened, &outlines);
-        let shapes = declarations.shapes(&identities, &opened);
         let walking = walking(program, native, drops);
         let placed = Modules::of(program, &identities);
         // A program no resolution stamped walks by the key of what its
         // walks read, which keeps every walk of a save that moves no name.
         let stamped = kept.iter().any(Option::is_some);
-        let (walked, followed) = match earlier
+        let following = earlier
             .as_ref()
             .filter(|_| stamped)
-            .and_then(|earlier| earlier.under(&walking, &placed))
-        {
+            .and_then(|earlier| earlier.under(&walking, &placed));
+        // Which declarations are new, and so which names only new ones
+        // declare, which a declaration that was may now write.
+        let added = following.map_or_else(Vec::new, |earlier| earlier.added(&declarations));
+        let shapes = declarations.shapes(&identities, &opened, &declarations.only_in(&added));
+        let (walked, followed) = match following {
             // A source's walk is walked again when its stamp or its text
             // moved, or a name it asked is one a declaration it may reach
             // that moved declares (#2698). A source that joins declares
-            // only declarations that weren't, so it moves each name they
-            // declare, for the walks that may reach them.
+            // only declarations that weren't: a walk that asked a name
+            // they declare grows by what they reach (`Declarations::grown`).
             Some(earlier) => {
                 let (walks, places) = earlier.walks(
                     (&identities, &kept),
                     (&scoped, &opened),
-                    (&declarations, &shapes),
+                    (&declarations, &shapes, &added),
                 );
                 remembered.rewalked = identities
                     .iter()
@@ -803,12 +806,23 @@ impl Base {
                     .filter(|(_, walk)| walk.is_none())
                     .map(|(identity, _)| Box::from(*identity))
                     .collect();
+                // A walk that grows reached more than the one it keeps:
+                // what it reads is read again.
                 let from = walks
                     .iter()
-                    .map(|walk| walk.as_ref().map(|walk| walk.from))
+                    .map(|walk| {
+                        walk.as_ref()
+                            .filter(|walk| !walk.grows)
+                            .map(|walk| walk.from)
+                    })
                     .collect();
-                let walked =
-                    declarations.walked((&outlines, &scoped), &scopes, &namespaces, drops, walks);
+                let walked = declarations.walked(
+                    (&outlines, &scoped),
+                    &scopes,
+                    &namespaces,
+                    drops,
+                    (walks, &added),
+                );
                 let followed = Followed {
                     was: &earlier.walked,
                     from,
@@ -828,7 +842,7 @@ impl Base {
                         &scopes,
                         &namespaces,
                         drops,
-                        Vec::new(),
+                        (Vec::new(), &[]),
                     ))
                 })?;
                 remembered.rewalked = if walked {
@@ -2601,13 +2615,14 @@ impl<'p> Declarations<'p> {
         scopes: &Scopes<'_>,
         namespaces: &BTreeMap<source::Id, &rawr_resolve::Namespace>,
         drops: bool,
-        mut kept: Vec<Option<KeptWalk>>,
+        (mut kept, added): (Vec<Option<KeptWalk>>, &[bool]),
     ) -> Walked {
         let mut walk = Walk::new(self);
         let mut hashes = vec![0; self.declaring.len()];
         for (name, number) in &self.names {
             hashes[*number] = name_hash(name);
         }
+        let growing = Growing::of(self, added, &kept);
         let mentioned = outlines
             .sources
             .iter()
@@ -2623,8 +2638,9 @@ impl<'p> Declarations<'p> {
             .into_iter()
             .enumerate()
             .map(|(index, (source, mentioned))| {
-                if let Some(kept) = kept.get_mut(index).and_then(Option::take) {
-                    return (kept.reached, kept.asked);
+                let kept = kept.get_mut(index).and_then(Option::take);
+                if let Some(kept) = kept.as_ref().filter(|kept| !kept.grows) {
+                    return (kept.reached.clone(), Arc::clone(&kept.asked));
                 }
                 // Another module's struct, unless the source is that module
                 // or below it: as the source's lowering reads it, without
@@ -2650,6 +2666,14 @@ impl<'p> Declarations<'p> {
                         .is_some_and(|here| opened(here))
                         .then_some(&crate_source),
                 };
+                if let (Some(kept), Some(growing)) = (kept, growing.as_ref()) {
+                    return self.grown(
+                        start,
+                        (&mut walk, &hashes),
+                        (growing, kept),
+                        ((!drops).then_some(&outside), &outside),
+                    );
+                }
                 // Each name it asked of the declarations, whether one
                 // declares it or not.
                 let mut asked = mentioned
@@ -2677,6 +2701,96 @@ impl<'p> Declarations<'p> {
             items: items.into(),
             asked: asked.into(),
         })
+    }
+
+    /// `kept`, a walk from `start` of the declarations as they were, grown
+    /// by what the new declarations `growing` holds reach (#2698). A walk
+    /// reaches the closure of the names it sees, so one whose declarations
+    /// each declare and write as they did reaches what it reached and, from
+    /// each name it saw that a new declaration declares, the new one and
+    /// what that one's names reach in turn: what walking it again reaches.
+    /// The names it saw are those its text writes and those the
+    /// declarations it reached write, as `outside`'s two readers see them.
+    fn grown(
+        &self,
+        start: Start<'_, '_>,
+        (walk, hashes): (&mut Walk, &[u64]),
+        (growing, kept): (&Growing, KeptWalk),
+        (lowering, reveal): (Option<Outside<'_>>, Outside<'_>),
+    ) -> ((Reached, Reached), Arc<[u64]>) {
+        let Start {
+            source,
+            scopes,
+            mentioned,
+            within,
+        } = start;
+        let (was_lowering, was_reveal) = kept.reached;
+        for entry in was_lowering.0.iter() {
+            walk.reached[Reached::split(*entry).0] = true;
+        }
+        // Each name a new declaration declares that the walk saw, as it
+        // saw it.
+        for &number in &growing.names {
+            // Its text's names are each among those it asked.
+            if kept.asked.binary_search(&hashes[number]).is_ok() {
+                let name = growing.spelled[number];
+                for (written, head) in mentioned {
+                    if written.as_ref() == name {
+                        walk.see(number, scopes.reach(source, name, head).by(source));
+                    }
+                }
+            }
+            for &(writer, by) in growing.writers.get(&number).into_iter().flatten() {
+                if walk.reached[writer] {
+                    walk.see(number, by);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        while let Some((name, by)) = walk.next.pop() {
+            for &(index, declared) in &self.declaring[name] {
+                if walk.reached[index]
+                    || !declared.reached(by, |source| self.declares.contains(&(source, name)))
+                {
+                    continue;
+                }
+                let declaration = &self.declarations[index];
+                if let (Some(within), Some(declared)) = (within, declaration.source)
+                    && !within(declared)
+                {
+                    continue;
+                }
+                walk.reached[index] = true;
+                found.push(index);
+                for &(written, by) in &declaration.writes {
+                    walk.see(written, by);
+                }
+            }
+        }
+        let mut asked = kept.asked.to_vec();
+        asked.extend(walk.seen.iter().map(|(name, _)| hashes[*name]));
+        asked.sort_unstable();
+        asked.dedup();
+        walk.seen.clear();
+        for entry in was_lowering.0.iter() {
+            walk.reached[Reached::split(*entry).0] = false;
+        }
+        for index in &found {
+            walk.reached[*index] = false;
+        }
+        let grow = |was: &Reached, outside: Option<Outside<'_>>| {
+            let mut entries = was.0.to_vec();
+            entries.extend(found.iter().map(|index| {
+                let unseen = outside
+                    .is_some_and(|outside| self.declarations[*index].source.is_some_and(outside));
+                Reached::entry(*index, unseen)
+            }));
+            entries.sort_unstable();
+            Reached(entries.into())
+        };
+        let lowering = grow(&was_lowering, lowering);
+        let reveal = grow(&was_reveal, Some(reveal));
+        ((lowering, reveal), asked.into())
     }
 
     /// What `walked` reads, and so what its walks are made from: the
@@ -2796,6 +2910,23 @@ impl<'p> Declarations<'p> {
         Reached(found.into())
     }
 
+    /// Whether each declared name, by its number, is declared only by
+    /// declarations `new` marks, by their places: none when `new` marks
+    /// none.
+    fn only_in(&self, new: &[bool]) -> Vec<bool> {
+        if !new.contains(&true) {
+            return Vec::new();
+        }
+        self.declaring
+            .iter()
+            .map(|declaring| {
+                declaring
+                    .iter()
+                    .all(|(index, _)| new.get(*index).copied().unwrap_or_default())
+            })
+            .collect()
+    }
+
     /// Each declaration's digests, in order.
     fn digests(&self) -> Vec<Digest> {
         self.declarations
@@ -2827,7 +2958,12 @@ impl<'p> Declarations<'p> {
     /// of the names it declares (`name_hash`), and whether a source outside
     /// `opened`, the crate-source modules, declares it. A walk that reaches
     /// the same declarations of the same shapes walks the same.
-    fn shapes(&self, identities: &[&str], opened: &HashSet<source::Id>) -> Vec<Shape> {
+    fn shapes(
+        &self,
+        identities: &[&str],
+        opened: &HashSet<source::Id>,
+        new: &[bool],
+    ) -> Vec<Shape> {
         let mut names = vec![""; self.declaring.len()];
         for (name, number) in &self.names {
             names[*number] = name;
@@ -2857,27 +2993,37 @@ impl<'p> Declarations<'p> {
                             By::Local(source) => (1, identity(*source)),
                             By::Foreign => (2, None),
                         };
-                        (names[*number], how, source)
+                        let new = new.get(*number).copied().unwrap_or_default();
+                        ((names[*number], how, source), new)
                     })
                     .collect::<Vec<_>>();
                 writes.sort_unstable();
-                let mut digest = Sha256::new();
-                digest.update(b"rawr.lowering.shape/v2");
-                let write = |digest: &mut Sha256, name: Option<&str>| match name {
-                    Some(name) => {
-                        digest.update([1]);
-                        framed(digest, name);
+                let digest = |but_new: bool| {
+                    let mut digest = Sha256::new();
+                    digest.update(b"rawr.lowering.shape/v2");
+                    let write = |digest: &mut Sha256, name: Option<&str>| match name {
+                        Some(name) => {
+                            digest.update([1]);
+                            framed(digest, name);
+                        }
+                        None => digest.update([0]),
+                    };
+                    write(&mut digest, declaration.source.and_then(identity));
+                    digest.update([u8::from(declaration.std_trait)]);
+                    let writes = writes
+                        .iter()
+                        .filter(|(_, new)| !(but_new && *new))
+                        .collect::<Vec<_>>();
+                    digest.update(writes.len().to_le_bytes());
+                    for ((name, how, source), _) in writes {
+                        framed(&mut digest, name);
+                        digest.update([*how]);
+                        write(&mut digest, *source);
                     }
-                    None => digest.update([0]),
+                    <[u8; 32]>::from(digest.finalize())
                 };
-                write(&mut digest, declaration.source.and_then(identity));
-                digest.update([u8::from(declaration.std_trait)]);
-                digest.update(writes.len().to_le_bytes());
-                for (name, how, source) in writes {
-                    framed(&mut digest, name);
-                    digest.update([how]);
-                    write(&mut digest, source);
-                }
+                let whole = digest(false);
+                let grown = writes.iter().any(|(_, new)| *new).then(|| digest(true));
                 // Each name it declares, by its hash, with that of how.
                 let mut declares = declares
                     .into_iter()
@@ -2888,7 +3034,8 @@ impl<'p> Declarations<'p> {
                     .collect::<Vec<_>>();
                 declares.sort_unstable();
                 Shape {
-                    digest: digest.finalize().into(),
+                    digest: whole,
+                    but_new: grown.unwrap_or(whole),
                     declares: declares.into(),
                     owned: declaration
                         .source
@@ -3397,6 +3544,10 @@ impl Remembered {
 struct Shape {
     /// Its source, whether it is a std trait, and what it writes.
     digest: [u8; 32],
+    /// The same, but for the names it writes that only new declarations
+    /// declare (`Earlier::added`): what it was, when it is a declaration
+    /// that was and writes as it did but for those.
+    but_new: [u8; 32],
     /// Each name it declares, by its hash (`name_hash`), with the hash of
     /// the name and which texts' names reach it, in order.
     declares: Box<[(u64, u64)]>,
@@ -3423,6 +3574,64 @@ impl Shape {
         let then = was.declares.iter().collect::<HashSet<_>>();
         let names = now.symmetric_difference(&then).map(|(name, _)| *name);
         moved.add(names, owned);
+    }
+}
+
+/// Whether a walk's module doesn't see the private items of a source's
+/// module, which its reader reads the declarations there without
+/// (`Declarations::grown`).
+type Outside<'o> = &'o dyn Fn(source::Id) -> bool;
+
+/// What the walks that grow read of the declarations that are new
+/// (`Declarations::grown`): each name a new declaration declares, by its
+/// number, as it is spelled, and each declaration that writes one of
+/// those names, with how.
+struct Growing<'d> {
+    names: Vec<usize>,
+    spelled: Vec<&'d str>,
+    writers: HashMap<usize, Vec<(usize, By)>>,
+}
+
+impl<'d> Growing<'d> {
+    /// What `declarations`' walks that grow read of the new ones, `added`
+    /// by their places; `None` when no walk of `kept` grows.
+    fn of(
+        declarations: &'d Declarations<'_>,
+        added: &[bool],
+        kept: &[Option<KeptWalk>],
+    ) -> Option<Self> {
+        if !kept.iter().flatten().any(|kept| kept.grows) {
+            return None;
+        }
+        let names = declarations
+            .declaring
+            .iter()
+            .enumerate()
+            .filter(|(_, declaring)| {
+                declaring
+                    .iter()
+                    .any(|(index, _)| added.get(*index).copied().unwrap_or(true))
+            })
+            .map(|(number, _)| number)
+            .collect::<Vec<_>>();
+        let mut spelled = vec![""; declarations.declaring.len()];
+        for (name, number) in &declarations.names {
+            spelled[*number] = name;
+        }
+        let wanted = names.iter().copied().collect::<HashSet<_>>();
+        let mut writers = HashMap::<usize, Vec<(usize, By)>>::new();
+        for (index, declaration) in declarations.declarations.iter().enumerate() {
+            for &(written, by) in &declaration.writes {
+                if wanted.contains(&written) {
+                    writers.entry(written).or_default().push((index, by));
+                }
+            }
+        }
+        Some(Self {
+            names,
+            spelled,
+            writers,
+        })
     }
 }
 
@@ -3488,6 +3697,9 @@ struct KeptWalk {
     reached: (Reached, Reached),
     asked: Arc<[u64]>,
     from: usize,
+    /// It asked a name a new declaration declares, and none one that moved
+    /// declares: it grows by what the new declarations reach.
+    grows: bool,
 }
 
 /// The hash of the name `name` a walk asks (`Walks::asked`), by FNV-1a,
@@ -3658,13 +3870,16 @@ impl Earlier {
     /// and whose shapes are `shapes`. A walk of one of `opened`, the
     /// crate-source modules, never reaches a declaration the program owns,
     /// so such a declaration moves none of its names (`Moved`). `None` for
-    /// each other, which is walked again. Beside them, each declaration's
-    /// place now by its index then, while it writes as it did.
+    /// each other, which is walked again. A walk that asked a name only a
+    /// declaration that wasn't declares grows instead (`KeptWalk::grows`).
+    /// Beside them, each declaration's place now by its index then, while
+    /// it writes as it did, but for names only `new` declarations, the
+    /// ones it didn't have, declare.
     fn walks(
         &self,
         (identities, kept): (&[&str], &[Option<&Earliest>]),
         (scoped, opened): (&[Scoped], &HashSet<source::Id>),
-        (declarations, shapes): (&Declarations<'_>, &[Shape]),
+        (declarations, shapes, new): (&Declarations<'_>, &[Shape], &[bool]),
     ) -> (Vec<Option<KeptWalk>>, Vec<Option<usize>>) {
         let identity = |source: source::Id| identities.get(source.index()).copied();
         let now = declarations
@@ -3676,16 +3891,28 @@ impl Earlier {
         // Each name a declaration that moved declares, now or then, and
         // each declaration's place now.
         let mut moved = Moved::default();
-        let mut found = vec![false; shapes.len()];
+        let mut added = Moved::default();
         let mut places = vec![None; self.declarations.len()];
-        for (place, (ident, shape)) in places.iter_mut().zip(&self.declarations) {
+        // Each declaration then that now writes a name only new
+        // declarations declare, and otherwise writes as it did.
+        let mut wrote = vec![false; self.declarations.len()];
+        for (then, (place, (ident, shape))) in places.iter_mut().zip(&self.declarations).enumerate()
+        {
             let at = now.get(&ident.key()).copied();
             match at {
                 // One that writes as it did is where it is now: a walk
                 // that reaches it through a name it still declares so
-                // reaches it the same.
+                // reaches it the same. One that writes a new name beside
+                // is where it is too, and a walk that reaches it grows.
+                Some(at)
+                    if shapes[at].digest != shape.digest
+                        && shapes[at].but_new == shape.digest
+                        && shapes[at].declares == shape.declares =>
+                {
+                    *place = Some(at);
+                    wrote[then] = true;
+                }
                 Some(at) => {
-                    found[at] = true;
                     shapes[at].moved(shape, &mut moved);
                     *place = (shapes[at].digest == shape.digest).then_some(at);
                 }
@@ -3695,8 +3922,13 @@ impl Earlier {
                 }
             }
         }
-        for (shape, _) in shapes.iter().zip(&found).filter(|(_, found)| !**found) {
-            moved.add(shape.declares.iter().map(|(name, _)| *name), shape.owned);
+        // A declaration that wasn't, as a joining source's, moves no
+        // declaration that was: a walk that asked a name it declares, or
+        // reached one that writes such a name, and asked none a declaration
+        // that was moved, keeps what it reached and grows by what the new
+        // ones reach (`Declarations::grown`).
+        for (shape, _) in shapes.iter().zip(new).filter(|(_, new)| **new) {
+            added.add(shape.declares.iter().map(|(name, _)| *name), shape.owned);
         }
         let keep = |walk: usize, visible: Visible| -> Option<KeptWalk> {
             let asked = self.walked.asked.get(walk)?;
@@ -3704,7 +3936,13 @@ impl Earlier {
             if asked.iter().any(|name| moved.contains(name)) {
                 return None;
             }
+            let added = added.of(visible);
             let (lowering, reveal) = self.walked.walk(walk)?;
+            let grows = asked.iter().any(|name| added.contains(name))
+                || lowering
+                    .0
+                    .iter()
+                    .any(|entry| wrote.get(Reached::split(*entry).0) == Some(&true));
             let placed = |reached: &Reached| {
                 // A walk whose declarations each stay where they were is
                 // the one it was.
@@ -3730,6 +3968,7 @@ impl Earlier {
                 reached: (placed(lowering)?, placed(reveal)?),
                 asked: Arc::clone(asked),
                 from: walk,
+                grows,
             })
         };
         let sources = self
@@ -3773,6 +4012,21 @@ impl Earlier {
             walks.push(walk);
         }
         (walks, places)
+    }
+
+    /// Whether each of `declarations` is new: one whose kind, label and
+    /// ordinal no declaration of this build's had (`Ident`).
+    fn added(&self, declarations: &Declarations<'_>) -> Vec<bool> {
+        let then = self
+            .declarations
+            .iter()
+            .map(|(ident, _)| ident.key())
+            .collect::<HashSet<_>>();
+        declarations
+            .idents()
+            .into_iter()
+            .map(|ident| !then.contains(&ident))
+            .collect()
     }
 }
 

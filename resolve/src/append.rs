@@ -184,6 +184,11 @@ impl Program {
         let mut scripts = std::mem::take(&mut self.scripts).into_vec();
         scripts.push(super::Script::new(source, namespace, statements));
         self.scripts = scripts.into_boxed_slice();
+        // What the program holds of the piece holds for the rest of the
+        // compile, as a resolved unit's does while its stamp holds: a later
+        // round's interface keeps what it read of the piece (#2698).
+        self.resolutions
+            .insert(source, super::stamp::Stamp::fresh());
         Ok(at)
     }
 

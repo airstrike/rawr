@@ -3177,12 +3177,16 @@ pub fn level(gauge: &Gauge) -> f64 {
         }
     }
 
-    /// A module that joins declaring a name another module's walk asked
-    /// and found nothing of walks that module again; a crate-source
-    /// module's walk, which never reaches a declaration the app owns,
-    /// holds (#2698).
+    /// A module that joins declaring names other modules' walks asked
+    /// grows those walks by what its declarations reach rather than
+    /// walking them again (#2698): `paint` asks `level`, which the joining
+    /// `gauge` declares as a function of its own that `paint`'s local
+    /// name never reaches, and `full`, which `Gauge::full` declares as a
+    /// member any call reaches. A crate-source module's walk, which never
+    /// reaches a declaration the app owns, holds. Each interface is the
+    /// one built afresh.
     #[test]
-    fn a_joining_module_walks_again_what_asked_a_name_it_declares() {
+    fn a_joining_module_grows_the_walks_that_asked_a_name_it_declares() {
         let engine = Engine::new();
         let mut kept = (
             Resolutions::new(),
@@ -3196,7 +3200,7 @@ pub fn level(gauge: &Gauge) -> f64 {
         );
         let paint = PAINT.replace(
             "    circle.radius\n",
-            "    let level = circle.radius;\n    level\n",
+            "    let level = circle.radius;\n    let full = level;\n    full\n",
         );
         let mut save = |gauge: Option<&str>, main: &str| {
             let files = [
@@ -3216,10 +3220,50 @@ pub fn level(gauge: &Gauge) -> f64 {
         };
         save(None, MAIN);
         assert_eq!(save(None, MAIN), Vec::<String>::new());
-        assert_eq!(
-            save(Some(GAUGE), &main),
-            ["gauge.rs", "main.rs", "paint.rs"]
+        assert_eq!(save(Some(GAUGE), &main), ["gauge.rs", "main.rs"]);
+        assert_eq!(save(Some(GAUGE), &main), Vec::<String>::new());
+    }
+
+    /// A declaration that writes a name only a joining module declares
+    /// grows the walks that reach it rather than moving (#2698): `paint`'s
+    /// `topped!` writes `Gauge::full`, which no declaration declares until
+    /// `gauge` joins, and `paint`'s walk reaches the macro by its name
+    /// alone. The walk grows by `Gauge` and `full` and is not walked
+    /// again, and each interface is the one built afresh.
+    #[test]
+    fn a_declaration_that_writes_a_name_a_joining_module_declares_grows_the_walks_that_reach_it() {
+        let engine = Engine::new();
+        let mut kept = (
+            Resolutions::new(),
+            rawr_lower::fixtures::Interfaces::default(),
         );
+        let main = MAIN.replace("mod shapes;\n", "mod shapes;\nmod gauge;\n");
+        let paint = format!(
+            "{}#[allow(unused_macros)]\nmacro_rules! topped {{\n    () => {{\n        Gauge::full()\n    }};\n}}\n",
+            PAINT.replace(
+                "    circle.radius\n",
+                "    let topped = circle.radius;\n    topped\n",
+            )
+        );
+        let mut save = |gauge: Option<&str>, main: &str| {
+            let files = [
+                ("main.rs", main),
+                ("shapes.rs", SHAPES),
+                ("paint.rs", &paint),
+            ];
+            let files = files
+                .into_iter()
+                .chain(gauge.map(|gauge| ("gauge.rs", gauge)));
+            walked_again_of(
+                &engine,
+                (&mut kept.0, &mut kept.1),
+                &files.collect::<Vec<_>>(),
+                &[],
+            )
+        };
+        save(None, MAIN);
+        assert_eq!(save(None, MAIN), Vec::<String>::new());
+        assert_eq!(save(Some(GAUGE), &main), ["gauge.rs", "main.rs"]);
     }
 
     /// A glob that reaches a module that joins walks again the walks of

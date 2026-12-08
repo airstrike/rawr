@@ -7723,4 +7723,64 @@ mod tests {
         let again = declared(piece("pub struct Pair;\n"));
         assert_eq!(first, again);
     }
+
+    /// A piece the program takes holds a resolution stamp of its own
+    /// (#2698): its resolution holds for the rest of the compile, so a
+    /// later round's interface keeps what it read of the piece, as it
+    /// keeps a resolved unit's, rather than walking it again.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_piece_the_program_takes_holds_a_resolution_stamp() {
+        let engine = rawr_runtime::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let snapshot = crate::snapshot::Snapshot::new(
+            "/pair/src/main.rs".into(),
+            vec![
+                ("/pair/Cargo.toml".into(), manifest.into()),
+                (
+                    "/pair/src/main.rs".into(),
+                    "// rawr\nmod left;\n\nfn main() {\n    left::left();\n}\n".into(),
+                ),
+                (
+                    "/pair/src/left.rs".into(),
+                    "// rawr\npub fn left() {}\n".into(),
+                ),
+            ],
+        )
+        .unwrap();
+        let graph = crate::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let none = |_: super::source::Id, _: &super::Error, _: super::Passing| false;
+        let others = RefCell::new(Vec::new());
+        let (mut program, scope) =
+            super::resolve_scoped(graph, engine.host_registry(), None, None, &none, &others)
+                .unwrap_or_else(|failure| panic!("{:?}", failure.error));
+        let next = super::source::Id::from_index(program.source().len());
+        let piece = scope
+            .piece(
+                &engine,
+                next,
+                super::PieceText {
+                    module: "left".into(),
+                    path: Box::new(["left".into()]),
+                    identity: "left#Pair".into(),
+                    text: "pub struct Pair;\n".into(),
+                },
+            )
+            .expect("the piece resolves");
+        let stamped = rawr_runtime::program::source::Id::from_index(next.index());
+        assert!(program.resolution(stamped).is_none());
+        assert!(
+            program.append_piece(piece, engine.host_registry()).is_ok(),
+            "the program takes the piece"
+        );
+        assert!(
+            program.resolution(stamped).is_some(),
+            "the piece holds a stamp"
+        );
+    }
 }
